@@ -13,6 +13,8 @@ Physical occupancy remains independent of persistent search deadends.
 A failed attempt must release only its own newly acquired leases.
 Unrelated occupied resources must remain unchanged.
 Repeated attempts must not inherit a rejected placement decision.
+An unrouted Tile releases all of its CB leases for the affected route.
+A preceding Tile retains its SRC and describes the now-unleased landing.
 
 Directional contract:
 Forward routing reads SRC deadends.
@@ -27,4 +29,5 @@ Changed unrelated masks indicate an incorrect lease restoration.
 
 History: updated for symmetric persistent SRC and DST deadends.
 History: full Docking remains a reader of both directional masks.
+History: aligned backstep and cut checks with whole-Tile unrouting.
 Scope: focused regression; excludes the generated 50K routing run.

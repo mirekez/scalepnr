@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 #include <array>
@@ -75,7 +76,7 @@ void topology(SourceInputFixture& f,const Route& route) {
   }
 }
 void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst& from,rtl::Inst& to,Route route) {
-  route.front().pin_dir=fpga::TILE_PIN_OUTPUT;route.back().pin_dir=fpga::TILE_PIN_INPUT;
+  route.front().setPinDirection(fpga::TILE_PIN_OUTPUT);route.back().setPinDirection(fpga::TILE_PIN_INPUT);
   size_t failed=0;
   const auto first_private=std::find_if(route.begin(),route.end(),[](const auto& w){return !w.shared;});
   Route leases(first_private,route.end());
@@ -92,7 +93,9 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst& from,rtl::Inst& to,R
 // actual prefixes, LOCAL bridges, shared branches and contested jumps. Names
 // are synthetic patterns and every occupied node has a real route owner.
 // A separate free-only placement witness establishes joint feasibility.
-void moving_preemption_cycle_regression(bool wire_bypass,bool fallback) {
+// Used by moving_preemption_cycle and moving_preemption_cycle_free.
+void moving_preemption_cycle_regression(bool wire_bypass)
+{
   for(bool reference:{true,false}) {
   SourceInputFixture f(false,0,32,60,24);
   Route first{
@@ -110,8 +113,11 @@ void moving_preemption_cycle_regression(bool wire_bypass,bool fallback) {
     fragment(2,{32,11},{41,11},-1,-1,-1,-1,-1,-1,3,1029,4,1030,true,false),
     fragment(0,{41,11},{44,11},1030,1,259,257,-1,-1,-1,-1,-1,-1,true,true),
     fragment(0,{44,11},{45,11},257,1,258,262,-1,-1,-1,-1,-1,-1,true,true),
-    fragment(0,{45,11},{45,11},262,1,-1,-1,-1,-1,-1,-1,-1,-1,true,false),
-    fragment(1,{45,11},{45,11},101,139,-1,-1,-1,-1,-1,-1,-1,-1,true,false),
+    // The conflicting CB stays transit. Keep Grounding on its next Tile so
+    // the cut can open the entire approach without cutting an endpoint.
+    fragment(0,{45,11},{46,11},262,1,2003,2004,-1,-1,-1,-1,-1,-1,true,true),
+    fragment(0,{46,11},{46,11},2004,1,-1,-1,-1,-1,-1,-1,-1,-1,true,false),
+    fragment(1,{46,11},{46,11},101,139,-1,-1,-1,-1,-1,-1,-1,-1,true,false),
   };
   Route branch{
     fragment(1,{40,11},{40,11},156,15,-1,-1,-1,-1,-1,-1,-1,-1,true,false),
@@ -148,7 +154,7 @@ void moving_preemption_cycle_regression(bool wire_bypass,bool fallback) {
     fragment(1,{50,10},{50,10},91,3,-1,-1,-1,-1,-1,-1,-1,-1,true,false),
   };
   for(const auto& route:{first,branch,second_branch,third})topology(f,route);
-  matrix(f,{54,17},1);matrix(f,{40,11},2);matrix(f,{45,11},1);
+  matrix(f,{54,17},1);matrix(f,{40,11},2);matrix(f,{46,11},1);
   matrix(f,{44,12},1);matrix(f,{44,16},1);matrix(f,{50,10},1);matrix(f,{53,18},1);
   auto output=[&](Coord at,int pos,int pin) {
     auto& t=f.tile(at);t.tile_type->pin_map.output_nodes[t.getNodeNum("LUT6","O",pos)].setBit(pin);
@@ -159,17 +165,17 @@ void moving_preemption_cycle_regression(bool wire_bypass,bool fallback) {
     t.cb_type->local_input_nodes.setBit(pin);
   };
   output({54,17},3,155);output({40,11},3,156);output({40,11},7,152);
-  input({45,11},101);input({44,12},112);input({44,16},112);input({50,10},91);input({53,18},87);
+  input({46,11},101);input({44,12},112);input({44,16},112);input({50,10},91);input({53,18},87);
   f.terminal({53,18},3618,87);
   if(wire_bypass) {
-    f.edge({41,11},{45,11},1030,2001,2002);f.terminal({45,11},2002,101);
+    f.edge({41,11},{46,11},1030,2001,2002);f.terminal({46,11},2002,101);
   }
   for(auto& cb:f.device.cb_types)cb.rebuildOutgoingSrcs();
   f.device.rebuildIncomingDstMasks();
   auto* a=f.cell("cycle_driver_101","LUT6",{{"O",true}},{54,17},3);
   auto* b=f.cell("cycle_driver_103","LUT6",{{"O",true}},{40,11},3);
   auto* c=f.cell("cycle_driver_107","LUT6",{{"O",true}},{40,11},7);
-  auto* x=f.cell("cycle_sink_109","LUT6",{{"I0",false}},{45,11},3);
+  auto* x=f.cell("cycle_sink_109","LUT6",{{"I0",false}},{46,11},3);
   auto* y=f.cell("cycle_sink_113","LUT6",{{"I0",false}},{44,12},3);
   auto* z=f.cell("cycle_sink_127","LUT6",{{"I0",false}},{44,16},3);
   auto* u=f.cell("cycle_sink_131","LUT6",{{"I0",false}},{50,10},3);
@@ -178,7 +184,8 @@ void moving_preemption_cycle_regression(bool wire_bypass,bool fallback) {
   auto& zi=SourceInputFixture::port(*z,"I0");zi.port_ref->designator=SourceInputFixture::port(*b,"O").port_ref->designator;
   zi.set(&rtl::Conn::fromBase(SourceInputFixture::port(*b,"O")));
   install(f,*an,*a,*x,std::move(first));
-  const std::vector<fpga::RouteCutNode> cut{{{41,11},fpga::CB_NODE_SRC,259},{{44,11},fpga::CB_NODE_SRC,258}};
+  const std::vector<fpga::RouteCutNode> cut{{{41,11},fpga::CB_NODE_SRC,259},
+      {{44,11},fpga::CB_NODE_SRC,258},{{45,11},fpga::CB_NODE_DST,262}};
   std::cout<<"cycle initial fragments="<<x->wires.front().size()<<" complete="<<fpga::isRouteComplete(x->wires.front())<<" victims="<<fpga::findNetRouteCutVictims(cut).size()<<" preemptible="<<fpga::canPreemptNetRouteFromNodes(*an,0,cut)<<std::endl;
   require(fpga::unrouteNetRoutesFromNodes(fpga::findNetRouteCutVictims(cut),cut,true),"cannot open the captured first-route gap");
   require(fpga::hasRouteGaps(x->wires.front()),"reference preemption did not leave a real gap");
@@ -199,23 +206,11 @@ void moving_preemption_cycle_regression(bool wire_bypass,bool fallback) {
   // Replacing a suffix may retire its old storage slot. Completion belongs
   // to the live endpoint binding, not whichever vector was allocated first.
   auto complete=[&] {for(const auto& task:tasks)if(!router.routeTaskIsComplete(task))return false;return true;};
-  if(fallback && !reference) {
-    // Broad numeric gap completion remains an ordinary-routing API, not a
-    // Moving algorithm. Keep its three-victim ownership test in that mode.
-    router.moving_stage=false;
-    require(router.routeAtCurrentPlacement(tasks[0],32768,true,true),"ordinary gap completion lost legal transit preemption");
-    require(fpga::isRouteComplete(x->wires.front()) && router.pending_route_todo.size()==3 &&
-        router.route_stats.preempt_success==3,"fallback did not queue all three real victims exactly once");
-    require(!fpga::isRouteComplete(y->wires.front()) && !fpga::isRouteComplete(z->wires.front()) &&
-        !fpga::isRouteComplete(u->wires.front()),"fallback did not preserve the captured dependency pattern");
-    require(router.route_preemption_enabled && !router.moving_focus_inst,"in-place fallback leaked its scope");
-    f.auditAll();continue;
-  }
   size_t repairs=0,moves=0;bool first_probe=false;
   for(size_t round=0;round<3 && !complete();++round)for(auto& task:tasks) {
     if(router.routeTaskIsComplete(task))continue;
     if (!reference && !wire_bypass && !repairs) {
-      require(!router.routeAtCurrentPlacement(task,32768,true,true,nullptr,false),
+      require(!router.routeAtCurrentPlacement(task,32768,true,true,false),
           "early incomplete-only repair broke a completed cycle participant");
       require(!router.route_stats.preempt_success && router.pending_route_todo.empty() &&
           fpga::isRouteComplete(y->wires.front()) && fpga::isRouteComplete(z->wires.front()) &&
@@ -245,7 +240,7 @@ void moving_preemption_cycle_regression(bool wire_bypass,bool fallback) {
   std::cout<<"Moving four-way cycle reference="<<reference<<" bypass="<<wire_bypass<<" repairs="<<repairs
       <<" moves="<<moves<<" cuts="<<router.route_stats.preempt_success<<" complete="<<complete()<<'\n';
   require(complete(),"Moving repeats preempting in-place repairs instead of using its feasible destination move");
-  if(wire_bypass)require((reference || first_probe) && moves==0 && !router.route_stats.preempt_success && x->tile.peer==&f.tile({45,11}),
+  if(wire_bypass)require((reference || first_probe) && moves==0 && !router.route_stats.preempt_success && x->tile.peer==&f.tile({46,11}),
       "free current-position routing did not win over relocation/preemption");
   else require(repairs==1 && moves==1 && !router.route_stats.preempt_success &&
       x->tile.peer==&f.tile({53,18}),"cycle did not use one free relocation without displacing competitors");

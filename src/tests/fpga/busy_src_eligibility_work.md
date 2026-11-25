@@ -10,15 +10,15 @@ Busy SRC ownership query work.
 - The free exit can finish at the first incoming DST.
 - A shared SRC is reusable only from its actual incoming arc.
 - The matching shared arrival is deliberately last.
-- Read the existing angle order to count checks before success.
-- Do not assume equal-angle SRCs have numeric order.
+- Read the nearby full-search order to count checks before success.
+- The check covers all alternatives before the reusable shared route.
 - Count owner visits independently of wall-clock time.
 - Increasing arrivals and exits must not multiply whole-owner scans.
 - Keep all foreign routes and sibling fragments unchanged.
 - Check the exact successful physical hop count.
 - Immediate cancellation must leave ownership unchanged.
 - Audit all occupied resources and route registrations.
-- Derive both the shared arrival and exit positions from loaded angle priority.
+- Derive both positions from the loaded SRC connectivity order.
 History:
 
 - Revised the existing regression for recursive routing and immediate deadends.

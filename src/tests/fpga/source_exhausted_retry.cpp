@@ -1,3 +1,4 @@
+#include "route/RouteDump.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 
@@ -73,8 +74,7 @@ void source_exhausted_budget_retry_regression() {
     task.endpoints_prepared = true;
     bool moved = false;
     std::string reason;
-    require(!router.moveUnfinishedSource(task, nullptr, &reason, nullptr, &moved,
-                nullptr, nullptr, false),
+    require(!router.moveUnfinishedSource(task, nullptr, &reason, nullptr, &moved),
             "disconnected source unexpectedly found a CE-compatible relocation");
     unchanged();
 
@@ -87,8 +87,7 @@ void source_exhausted_budget_retry_regression() {
     // it between calls, so rebuild the router's cached physical reverse graph.
     router.docking_resolved_arcs = {};
     router.docking_resolved_arcs_complete = false;
-    require(router.moveUnfinishedSource(task, nullptr, &reason, nullptr, &moved,
-                nullptr, nullptr, false) && !moved &&
+    require(router.moveUnfinishedSource(task, nullptr, &reason, nullptr, &moved) && !moved &&
             f.source->tile.peer == &f.tile({7,0}) && f.sink->wires.size() == 1 &&
             fpga::isRouteComplete(f.sink->wires.front()),
             "new physical continuation did not complete at the current placement");

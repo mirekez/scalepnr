@@ -1,11 +1,10 @@
 #include "TraceRouteBackward.h"
+#include "FastSearch.h"
+#include "RouteDiagnostic.h"
 #include "Device.h"
 #include "Docking.h"
 #include "InputRepairBudget.h"
-#include "MovingSourceReachability.h"
-#include "RouteDiagnostics.h"
 #include "RoutePreemption.h"
-#include "RouteSearch.h"
 #include "RouteTaskTiming.h"
 #include "TraceRouteCommon.h"
 
@@ -36,6 +35,37 @@ void logBackwardDeadend(const fpga::Tile &tile, int dst)
 
 } // namespace
 
+const DirectionMasks *TraceRouteBackward::backwardDirections(
+    const BackwardResolveIndex &index, const fpga::Tile &tile)
+{
+    const auto &trace =
+        index.shared_cache ? index.shared_cache->trace : index.trace;
+    const auto rows = trace.dst_directions.find(&tile);
+    return rows == trace.dst_directions.end() ? nullptr : &rows->second;
+}
+
+// Borrow a direction-group view; this lookup neither copies nor enumerates it.
+BackwardIncomingCursor
+TraceRouteBackward::incomingCursor(const BackwardResolveIndex &index,
+                        BackwardResolveKey key)
+{
+    const auto &trace =
+        index.shared_cache ? index.shared_cache->trace : index.trace;
+    const auto found = trace.hops.find(key);
+    return {found == trace.hops.end() ? nullptr : &found->second};
+}
+
+// Read direct inverse masks already prepared for this immutable CB type.
+const BackwardCrossbarMasks *
+TraceRouteBackward::reverseMasks(const BackwardResolveIndex &index,
+                      const fpga::CBType &type)
+{
+    const auto &trace =
+        index.shared_cache ? index.shared_cache->trace : index.trace;
+    const auto found = trace.crossbars.find(&type);
+    return found == trace.crossbars.end() ? nullptr : &found->second;
+}
+
 // Reverse jumps may terminate in the source Tile without another DST.
 bool TraceRouteBackward::isDeadend(fpga::Tile &tile, int dst,
                                    fpga::Coord destination,
@@ -45,10 +75,10 @@ bool TraceRouteBackward::isDeadend(fpga::Tile &tile, int dst,
         return false;
     Docking::prepareBackwardTrace(index);
     auto incoming =
-        Docking::incomingCursor(index, {tile.coord.x, tile.coord.y, dst});
+        incomingCursor(index, {tile.coord.x, tile.coord.y, dst});
     const auto *resource =
         fpga::Device::current().getTile(destination.x, destination.y);
-    while (const auto *source = Docking::nextIncoming(incoming, {0, 0}))
+    while (const auto *source = fastSearch(incoming, {0, 0}))
         if (source->tile->coord == destination ||
             (resource && resource->cb_coord == source->tile->coord))
             return false;
@@ -63,9 +93,9 @@ bool TraceRouteBackward::markDeadend(fpga::Tile &tile, int dst,
         return false;
     Docking::prepareBackwardTrace(index);
     auto incoming =
-        Docking::incomingCursor(index, {tile.coord.x, tile.coord.y, dst});
+        incomingCursor(index, {tile.coord.x, tile.coord.y, dst});
     bool reached = false;
-    while (const auto *source = Docking::nextIncoming(incoming, {0, 0}))
+    while (const auto *source = fastSearch(incoming, {0, 0}))
     {
         reached = true;
         source->tile->cb_type->ensureDerivedMasks();
@@ -117,6 +147,43 @@ void TraceRouteBackward::retain_failure(
 
 }
 
+// Complete the known suffix at a packable driver with an exact first jump.
+// Used only by the endpoint-only second pass of Source Moving.
+bool TraceRouteBackward::tryBlockedTakeoff(
+    fpga::Tile &arrival_tile, int arrival_dst, fpga::Coord source_hint,
+    BackwardResolveIndex &index, BackwardTakeoffRoute &result,
+    const TerminalIngress &ingress, const BackwardResolveSource *known_source)
+{
+    if (!docking->blocked_driver_probe)
+        return false;
+    auto incoming = incomingCursor(
+        index, {arrival_tile.coord.x, arrival_tile.coord.y, arrival_dst});
+    auto source = known_source ? known_source : fastSearch(incoming, source_hint - arrival_tile.coord);
+    for (; source && !docking->driverStopped();
+         source = known_source ? nullptr : fastSearch(incoming, source_hint - arrival_tile.coord))
+    {
+        auto &tile = *source->tile;
+        BackwardTakeoffChoice takeoff;
+        if (!docking->canPlaceIn(tile) ||
+            !docking->blocked_driver_probe(tile, source->src, arrival_tile,
+                                          arrival_dst, takeoff))
+            continue;
+        writeSuffix(result.fragments, reverse_edges, ingress);
+        result.fragments.insert(result.fragments.begin(),
+            EdgeBuilder{arrival_tile, arrival_dst, *source}(
+                takeoff.local, takeoff.joint, takeoff.joint2, true));
+        markGraphArrivals(result.fragments);
+        result.source_tile = &tile;
+        result.source_src = source->src;
+        result.takeoff = takeoff;
+        result.takeoff_needs_preemption = true;
+        result.success = true;
+        return true;
+    }
+
+    return false;
+}
+
 // Recurse through one reverse physical hop; local bridge checks are mask pops.
 bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               fpga::Coord source_hint,
@@ -135,15 +202,19 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     }
 
     --remaining_expansions;
+    result.free_terminal_ingress = true;
     ++result.expanded;
+    countRouteSearchExpansion(engine);
     debug_trace(decisions, arrival_tile, arrival_dst, source_hint);
-    auto incoming = Docking::incomingCursor(
+    auto incoming = incomingCursor(
         index, {arrival_tile.coord.x, arrival_tile.coord.y, arrival_dst});
     const BackwardResolveSource *source = nullptr;
     const BackwardCrossbarMasks *masks = nullptr;
-    NodeMask destinations, blocked_destinations, locals, joints;
-    Docking::DstCursor exits;
-    unsigned bridge_phase = 0;
+    static const NodeMask empty;
+    const NodeMask *destinations = &empty;
+    NodeMask blocked_destinations, locals, joints;
+    BackwardDstCursor exits;
+    CrossbarBridgeCursor bridges;
     int local = -1, joint = -1;
 
     // Each iteration consumes one physical source, DST, LOCAL or JOINT bit.
@@ -152,7 +223,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     {
         if (!source)
         {
-            source = Docking::nextIncoming(incoming,
+            source = fastSearch(incoming,
                                            source_hint - arrival_tile.coord);
             if (!source)
             {
@@ -169,8 +240,14 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             if (tile.cb.src.jump.testBit(source->src))
             {
                 if (placement_allowed)
+                {
+                    if (tryBlockedTakeoff(arrival_tile, arrival_dst, source_hint,
+                                          index, result, ingress, source))
+                        return true;
                     docking->recordBackwardSourceBlock(result, tile,
                                                        source->src);
+                }
+
                 source = nullptr;
                 continue;
             }
@@ -210,75 +287,89 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 return true;
             }
 
+            if (placement_allowed &&
+                tryBlockedTakeoff(arrival_tile, arrival_dst, source_hint,
+                                  index, result, ingress, source))
+                return true;
+
             if (marked)
             {
                 source = nullptr;
                 continue;
             }
 
-            masks = Docking::reverseMasks(index, *tile.cb_type);
+            masks = reverseMasks(index, *tile.cb_type);
             if (!masks)
             {
                 source = nullptr;
                 continue;
             }
 
-            destinations = masks->source_dsts.get(source->src).jump;
-            blocked_destinations = destinations & tile.cb.dst.jump;
+            destinations = &masks->source_dsts.get(source->src).jump;
+            blocked_destinations = *destinations & tile.cb.dst.jump;
             locals = masks->source_locals.get(source->src).local &
                      ~(tile.cb.local.local | tile.pin_state.leased_nodes);
             joints = masks->source_joints.get(source->src).joint &
                      ~tile.cb.joint.jump;
-            exits = {};
-            bridge_phase = 0;
+            exits.reset();
+            bridges = {};
             local = joint = -1;
         }
 
         auto &tile = *source->tile;
-        const int dst =
-            Docking::nextBackwardDst(index, tile, source_hint - tile.coord,
-                                     exits, destinations & ~tile.cb.dst.jump);
+        int dst =
+            fastSearch(backwardDirections(index, tile), source_hint - tile.coord,
+                       exits, *destinations, tile.cb.dst.jump);
+        bool occupied_dst = false;
         if (dst < 0)
         {
             const int blocked = blocked_destinations.firstSetBit();
             if (blocked >= 0)
             {
                 blocked_destinations.clearBit(blocked);
-                docking->recordBackwardDstBlock(result, tile, blocked, index);
-                continue;
-            }
-
-            exits = {};
-            if (bridge_phase == 0)
-                bridge_phase = 1;
-            if (bridge_phase == 1)
-            {
-                local = locals.firstSetBit();
-                if (local >= 0)
+                if (!docking->blocked_driver_probe)
                 {
-                    locals.clearBit(local);
-                    joint = -1;
-                    destinations = inputLocalReserved(tile, local)
-                                       ? NodeMask{}
-                                       : masks->local_dsts.get(local).jump;
-                    blocked_destinations = destinations & tile.cb.dst.jump;
+                    docking->recordBackwardDstBlock(result, tile, blocked, index);
                     continue;
                 }
 
-                bridge_phase = 2;
+                dst = blocked;
+                occupied_dst = true;
             }
 
-            joint = joints.firstSetBit();
+        }
+
+        if (dst < 0)
+        {
+            exits.reset();
+            const auto bridge = fastSearch(bridges, locals, joints);
+            if (bridge.type == fpga::CB_NODE_LOCAL)
+            {
+                local = bridge.node;
+                joint = -1;
+                destinations = inputLocalReserved(tile, local)
+                    ? &empty : &masks->local_dsts.get(local).jump;
+                blocked_destinations = *destinations & tile.cb.dst.jump;
+                continue;
+            }
+
+            joint = bridge.node;
             if (joint < 0)
             {
+                if (docking->searchBackwardInternal(
+                        tile, source->src, stopped,
+                        InternalBridgeVisitor{*this, arrival_tile, arrival_dst,
+                                              *source, source_hint, index,
+                                              decisions, result, stopped,
+                                              ingress}))
+                    return true;
                 source = nullptr;
                 continue;
             }
 
-            joints.clearBit(joint);
             local = -1;
-            destinations = masks->joint_dsts.get(joint).jump;
-            blocked_destinations = destinations & tile.cb.dst.jump;
+            destinations = &masks->joint_dsts.get(joint).jump;
+            blocked_destinations = *destinations & tile.cb.dst.jump;
             continue;
         }
 
@@ -311,12 +402,37 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                                                 *source}(dst, joint, -1));
         }
 
-        if (next(tile, dst, source_hint, index, decisions, result, stopped,
-                 ingress))
+        if (occupied_dst ? tryBlockedTakeoff(tile, dst, source_hint, index,
+                                              result, ingress)
+                         : next(tile, dst, source_hint, index, decisions,
+                                result, stopped, ingress))
             return true;
         reverse_edges.resize(path_size);
     }
 
+    return false;
+}
+
+bool TraceRouteBackward::InternalBridgeVisitor::operator()(
+    int dst, std::span<const fpga::Wire> reversed) const
+{
+    fpga::Tile &tile = *source.tile;
+    if (tile.cb.dst_deadend.jump.testBit(dst) &&
+        !trace.docking->canPlaceAtReverseLanding(tile, dst, index))
+    {
+        ++result.failure_cache_hits;
+        return false;
+    }
+
+    auto &path = trace.reverse_edges;
+    const size_t path_size = path.size();
+    arc(path, tile.coord, fpga::CB_NODE_SRC, source.src, arrival_tile.coord,
+        fpga::CB_NODE_DST, arrival_dst);
+    path.insert(path.end(), reversed.begin(), reversed.end());
+    if (trace.next(tile, dst, source_hint, index, decisions, result, stopped,
+                   ingress))
+        return true;
+    path.resize(path_size);
     return false;
 }
 
@@ -356,15 +472,18 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     BackwardResolveIndex &index, const BackwardTakeoffProbe &probe,
     const BackwardTakeoffCancel &cancel,
     const BackwardTakeoffStateView *state_view, std::ostream *decisions,
-    size_t max_expansions, const Docking::PlacementAllowed &placement_allowed)
+    size_t max_expansions, const Docking::PlacementAllowed &placement_allowed,
+    RouteSearchEngine engine, BackwardBlockedTakeoffProbe blocked_driver_probe)
 {
     Docking docking;
     docking.placement_allowed = placement_allowed;
     docking.driver_probe = &probe;
+    docking.blocked_driver_probe = std::move(blocked_driver_probe);
     docking.driver_cancel = &cancel;
     docking.driver_state = state_view;
     TraceRouteBackward trace;
     trace.docking = &docking;
+    trace.engine = engine;
     trace.max_expansions = max_expansions;
     return trace.run(target, pins, source_hint, index, decisions);
 }

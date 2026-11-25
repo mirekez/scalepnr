@@ -11,13 +11,26 @@ set(sources ${PLACING_PUZZLE_SOURCES})
 list(REMOVE_ITEM sources src/tests/puzzle/placing_puzzle.cpp)
 list(TRANSFORM sources PREPEND "${CMAKE_SOURCE_DIR}/")
 add_executable(placing_synth_test placing_synth.cpp ${sources} "${CMAKE_SOURCE_DIR}/src/pnr/pnr.cpp")
+target_sources(placing_synth_test PRIVATE
+    "${CMAKE_SOURCE_DIR}/src/pnr/route/FastSearch.cpp"
+    "${CMAKE_SOURCE_DIR}/src/pnr/route/FullSearch.cpp"
+    "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteDump.cpp"
+    "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteFanouts.cpp"
+    "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteHelpers.cpp"
+    "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteMoving.cpp"
+    "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteRepair.cpp")
+target_compile_definitions(placing_synth_test PRIVATE
+    SCALEPNR_ROUTE_DESIGN_DUMP
+    SCALEPNR_ROUTE_DESIGN_REPAIR
+    SCALEPNR_ROUTE_DESIGN_PREEMPTION)
 # Source properties set in the root directory do not propagate to sources
 # compiled by this subdirectory; honor the same configured placer settings.
 set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/pnr/place/PlaceDesign.cpp" APPEND PROPERTY
     COMPILE_DEFINITIONS
         SCALEPNR_PLACE_REDISTRIBUTION_STEP=${SCALEPNR_PLACE_REDISTRIBUTION_STEP}
         SCALEPNR_PLACE_REDISTRIBUTION_PASSES_FACTOR=${SCALEPNR_PLACE_REDISTRIBUTION_PASSES_FACTOR})
-target_link_libraries(placing_synth_test PRIVATE PNG::PNG)
+target_link_libraries(placing_synth_test PRIVATE
+    PNG::PNG scalepnr_repair_hash Threads::Threads)
 if(WIN32)
     target_link_libraries(placing_synth_test PRIVATE stdc++exp.lib)
 else()

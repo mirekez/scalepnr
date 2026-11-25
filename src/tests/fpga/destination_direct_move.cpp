@@ -1,14 +1,13 @@
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
-#include "RepairStatistics.h"
+#include "RouteRepair.h"
 #include <iostream>
 
 using routing_tests::SourceInputFixture;
 using routing_tests::require;
 
-// A real transit owner blocks the old CE connection, while a nearby register
-// bank is reachable. Moving must reach that placement by angle-led tracing,
-// without a broad input proof or a pre-relocation search budget.
+// Verify that angle-led Moving can relocate a sink after a real transit cut.
+// Used by the destination_direct_move regression.
 // Node and instance labels are synthetic patterns, not device wire names.
 void destination_direct_move_regression() {
   const char* old_profile=std::getenv("SCALEPNR_PROFILE_REPAIR");
@@ -28,7 +27,10 @@ void destination_direct_move_regression() {
     auto* driver=f.cell("pattern_driver_47","LUT6",{{"O",true}},{5,2});
     auto* sink=f.cell("pattern_sink_53","LUT6",{{"I0",false}},{5,1});
     auto* competitor=f.connect(*driver,"O",*sink,"I0");
-    std::vector<fpga::RouteCutNode> cuts{{{6,1},fpga::CB_NODE_SRC,911}};
+    // The competitor needs both CBs. A cut of the departure Tile alone
+    // preserves the victim's complete CB path through the landing DST.
+    const std::vector<fpga::RouteCutNode> cuts{
+        {{6,1},fpga::CB_NODE_SRC,911}, {{5,1},fpga::CB_NODE_DST,711}};
     const auto victims=fpga::findNetRouteCutVictims(cuts);
     require(fpga::unrouteNetRoutesFromNodes(victims,cuts,true),"cannot cut registered victim transit");
     require(fpga::hasRouteGaps(f.source->wires[0]),"cut did not retain a real gap");
@@ -39,7 +41,10 @@ void destination_direct_move_regression() {
       f.terminal({5,1},711,87),SourceInputFixture::pin({5,1},87,false)};
     for (auto& cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
     f.device.rebuildIncomingDstMasks();
-    require(pnr::commitPreparedRoute(route),"cannot install competing route");
+    size_t failed_fragment = 0;
+    const bool installed = pnr::commitPreparedRoute(route, &failed_fragment);
+    require(installed, "cannot install competing route at fragment " +
+                       std::to_string(failed_fragment));
     sink->wires.push_back(std::move(route));
     const auto id=fpga::attachNetRoute(*competitor,*sink,0,driver,sink,"O","I0",competitor->name);
     fpga::registerNetRouteTiles(*competitor,sink->wires[0],id);

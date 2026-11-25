@@ -9,6 +9,7 @@ Captured deadline-region free completion.
 - Its route must remain unchanged throughout the source trace.
 - Immediate cancellation must allocate no binding or route fragment.
 - Use the production sequence of explicit source budgets.
+- Allow a final fixture-only budget of 2,097,152 labels for the free witness.
 - Bounded failure must release every lease owned by that attempt.
 - Proved deadends remain marked after the attempt returns.
 - Check registrations independently from persistent deadend state.
@@ -22,9 +23,8 @@ Captured deadline-region free completion.
 History:
 
 - Updated the existing case for recursive routing.
-- Preserve immediate deadends independently of route leases.
+- Give this capture a final explicit budget based on its completion work.
 
 Implementation:
 
 - Exercise the production routing entry points directly.
-Fixture connectivity and node names are vendor-agnostic.

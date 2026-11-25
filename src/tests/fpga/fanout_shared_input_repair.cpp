@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -207,7 +208,10 @@ struct Fixture {
 };
 } // namespace
 
-void fanout_shared_input_repair_regression(bool repair_control, bool blocked_control) {
+// Check the owner completes before another Fanout can share its input.
+// Used by the shared-input repair cases and their blocked control.
+void fanout_shared_input_repair_regression(bool repair_control, bool blocked_control)
+{
   debug_level=1;
   Fixture f(!blocked_control);
   f.run({f.owner,f.stable});
@@ -227,6 +231,23 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
     require(expected,
             "unexpected fixture failure: "+failure);
     auto *owner=f.route(*f.signal,*f.owner);
+    if (blocked_control)
+    {
+      require(owner && !fpga::isRouteComplete(*owner) &&
+              f.tech.route.route_stage_failed && f.tech.route.moving_stage &&
+              !f.tech.route.moving_sources_stage,
+              "blocked owner did not end the Moving destinations stage");
+      require(f.complete(*f.request,*f.request_sink) &&
+              f.complete(*f.signal,*f.stable) &&
+              !f.complete(*f.signal,*f.sibling),
+              "blocked owner changed the requester, stable branch or later sibling");
+      require(!f.device.getTile(3,1)->isPinNodeLeased(80) &&
+              fpga::findNetOwnersByNode(
+                *f.device.getTile(3,1), fpga::CB_NODE_LOCAL, 80).empty(),
+              "discarded Grounding CB kept the shared input leased");
+      f.audit();
+      return;
+    }
     require(owner && fpga::hasRouteGaps(*owner),"preempted owner has no retained gap");
     require(f.complete(*f.request,*f.request_sink),"preempting fanout did not complete");
     require(f.complete(*f.signal,*f.stable) &&
@@ -239,23 +260,9 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
     bool pending=false;
     for(auto &task:f.tech.route.pending_route_todo)
       if(task.net==f.signal && task.to==f.owner) pending=true;
-    // Soft Fanout failure hands the repair to Moving's active queue instead
-    // of terminating while it is still in the pending queue.
-    if(blocked_control) {
-      require(f.tech.route.moving_stage && !f.tech.route.moving_sources_stage,
-              "blocked shared-input repair did not reach Moving destinations");
-      for(auto &task:f.tech.route.route_todo)
-        if(task.net==f.signal && task.to==f.owner) pending=true;
-    }
     require(pending,"owner repair is not pending behind new sibling");
     require(!f.complete(*f.signal,*f.sibling),"new sibling was already routed");
     f.audit();
-    if(blocked_control) {
-      // Fixed placement still permits in-place repair. With no free bypass,
-      // that attempt must fail without releasing the retained input lease.
-      std::puts("BLOCKED CONTROL PASSED: owner repair failed explicitly; retained owners and completed routes intact");
-      return;
-    }
     std::printf("shared-input state: owner=%s slot=%d, sibling=%s slot=%d, CB=(3,1)/LOCAL80; "
                 "owner_gapped=1 repair_pending=1 stable_complete=1 input_owners=%zu\n",
                 f.owner->cell_ref->name.c_str(),f.owner->pos,

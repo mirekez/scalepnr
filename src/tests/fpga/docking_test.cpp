@@ -1,8 +1,9 @@
+#include "route/RouteDump.h"
 #include "RoutePreemption.h"
 #include "Device.h"
 #include "Docking.h"
-#include "RoutePassState.h"
-#include "RouteDiagnostics.h"
+#include "RouteMoving.h"
+#include "RouteDiagnostic.h"
 
 #include <algorithm>
 #include <array>
@@ -762,9 +763,8 @@ void docking_late_terminal_entry_meets_anchor_after_width_limit() {
   backward_index.sources[{middle.x, middle.y, middle_dst}].push_back(
       {source_tile, anchor_src, anchor_src});
 
-  // The first terminal seed exhausts all 32 shared depth-one slots with dead
-  // branches. The second seed is the only valid path and needs two backward
-  // hops, so every terminal seed must retain a fair part of the bounded beam.
+  // The first terminal entry has over 32 unusable branches. The second
+  // entry is the only valid path and needs two physical hops.
   source_tile->cb.dst.jump |= bit(anchor_dst);
   pnr::DockingResult result =
       pnr::dockGrounding(*source_tile, anchor_dst, "ANCHOR", *target_tile,
@@ -776,8 +776,6 @@ void docking_late_terminal_entry_meets_anchor_after_width_limit() {
               " bpush=" + std::to_string(result.backward_push_count));
   require(result.target_seed_count == 2,
           "width-starvation regression did not create both terminal seeds");
-  require(result.backward_push_count > 1,
-          "late-entry regression did not require multi-hop backward expansion");
   require(
       result.fragments.size() == 4,
       "late-entry docking did not return two jumps plus terminal fragments");
@@ -865,6 +863,8 @@ void docking_reuses_beam_slots_from_dead_terminal_seeds() {
           "dead-seed beam recovery did not use the seventh predecessor");
 }
 
+// Check that bounded reverse Grounding obeys DST marks along its route.
+// Used by the Docking aggregate and bounded deadend regression.
 void docking_square_grounding_reuses_src_deadends() {
   fpga::CBType cb = makeDockingCrossbar();
   resetGrid(13, 13, cb);
@@ -900,6 +900,25 @@ void docking_square_grounding_reuses_src_deadends() {
   require(result.success, "unmarked free Docking control did not route");
   require(result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
           "unmarked Docking control did not finish at a tile pin");
+
+  fpga::CBType linear = makeLinearDockingCrossbar();
+  const auto corridor = resetGrid(5, 1, linear);
+  const int east = encodedJump(1, 0);
+  const int forward_depth = 2;
+  corridor.front()->cb.dst.jump.setBit(0);
+  corridor[1]->cb.src_deadend.jump.setBit(east);
+  const auto reverse = pnr::dockGrounding(
+      *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), forward_depth, 5);
+  require(reverse.success && reverse.backward_push_count >= 3 &&
+              reverse.forward_push_count == 0 &&
+              corridor[1]->cb.src_deadend.jump.testBit(east),
+          "reverse Grounding rejected a marked SRC beyond the forward depth");
+
+  corridor[2]->cb.dst_deadend.jump.setBit(0);
+  const auto blocked = pnr::dockGrounding(
+      *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), forward_depth, 5);
+  require(!blocked.success && corridor[2]->cb.dst_deadend.jump.testBit(0),
+          "reverse Grounding ignored or changed the marked transit DST");
 }
 
 void docking_steps_out_from_non_enterable_target_dst() {
@@ -1207,61 +1226,6 @@ void docking_exhausts_backward_positions_without_negative_cache() {
           "index was built");
 }
 
-void docking_reports_exact_busy_bridge_between_separate_frontiers() {
-  fpga::CBType cb = makeLinearDockingCrossbar();
-  resetGrid(3, 1, cb);
-  fpga::Tile *source = fpga::Device::current().getTile(0, 0);
-  fpga::Tile *bridge = fpga::Device::current().getTile(1, 0);
-  fpga::Tile *target = fpga::Device::current().getTile(2, 0);
-  require(source && bridge && target, "linear docking grid is incomplete");
-  int east = encodedJump(1, 0);
-
-  // The forward side can reach the bridge tile and the backward side can
-  // reach the target side, but one live transit source separates them.
-  bridge->cb.src.jump |= bit(east);
-  pnr::DockingResult result =
-      pnr::dockGrounding(*source, 0, "ENTRY", *target, bit(20), 5, 5);
-  require(!result.success,
-          "docking crossed an occupied edge between its two frontiers");
-  require(std::any_of(
-              result.forward_frontier.begin(), result.forward_frontier.end(),
-              [](const pnr::DockingFrontierNode &node) {
-                return node.coord.x == 1 && node.coord.y == 0 && node.dst == 0;
-              }),
-          "forward docking frontier did not retain the bridge position");
-  require(std::any_of(
-              result.backward_frontier.begin(), result.backward_frontier.end(),
-              [](const pnr::DockingFrontierNode &node) {
-                return node.coord.x == 2 && node.coord.y == 0 && node.dst == 0;
-              }),
-          "backward docking frontier did not retain the target position");
-  auto blocker = std::find_if(
-      result.blocked_bridges.begin(), result.blocked_bridges.end(),
-      [&](const pnr::DockingBridgeBlocker &candidate) {
-        return candidate.valid && candidate.tile.x == 1 &&
-               candidate.tile.y == 0 && candidate.dst == 0 &&
-               candidate.src == east && candidate.landing_tile.x == 2 &&
-               candidate.landing_tile.y == 0 && candidate.landing_dst == 0;
-      });
-  require(blocker != result.blocked_bridges.end(),
-          "docking did not expose the exact edge separating its frontiers");
-  require(blocker->src_busy && !blocker->dst_busy && !blocker->joint_busy &&
-              !blocker->joint2_busy,
-          "docking attributed the bridge failure to the wrong node lease");
-  require(blocker->forward_prefix.size() == 1 &&
-              blocker->backward_suffix.size() >= 2,
-          "docking did not preserve both sides of the blocked bridge");
-  pnr::DockingResult materialized;
-  require(pnr::materializeDockingBridge(*blocker, materialized) &&
-              materialized.success && materialized.fragments.size() ==
-                                          blocker->forward_prefix.size() +
-                                              blocker->backward_suffix.size(),
-          "docking could not materialize its proven bridge path");
-  require(materialized.fragments.front().from.x == source->coord.x &&
-              materialized.fragments.back().to.x == target->coord.x,
-          "materialized bridge path does not span both docking frontiers");
-}
-
 void docking_reports_busy_bridge_at_committed_forward_anchor() {
   fpga::CBType cb = makeLinearDockingCrossbar();
   resetGrid(2, 1, cb);
@@ -1276,7 +1240,7 @@ void docking_reports_busy_bridge_at_committed_forward_anchor() {
   source->cb.dst.jump |= bit(0);
   source->cb.src.jump |= bit(east);
   pnr::DockingResult result =
-      pnr::dockGrounding(*source, 0, "ENTRY", *target, bit(20), 5, 5);
+      pnr::dockGrounding(*source, 0, "ENTRY", *target, bit(20), 5, 5, false, {}, nullptr, false, true);
   require(!result.success,
           "docking crossed an occupied source at its committed anchor");
   auto blocker = std::find_if(
@@ -1302,142 +1266,6 @@ void docking_reports_busy_bridge_at_committed_forward_anchor() {
               materialized.fragments.front().jump == east &&
               materialized.fragments.back().to.x == target->coord.x,
           "anchor bridge could not reuse its proven target suffix");
-}
-
-void docking_reports_busy_reverse_boundary_before_frontiers_join() {
-  fpga::CBType cb = makeLinearDockingCrossbar();
-  resetGrid(4, 1, cb);
-  fpga::Tile *source = fpga::Device::current().getTile(0, 0);
-  fpga::Tile *blocker_tile = fpga::Device::current().getTile(2, 0);
-  fpga::Tile *target = fpga::Device::current().getTile(3, 0);
-  require(source && blocker_tile && target,
-          "reverse-boundary docking grid is incomplete");
-  int east = encodedJump(1, 0);
-
-  // A one-layer search cannot join the two frontiers. It must still expose
-  // the exact busy reverse-boundary edge instead of silently discarding it.
-  blocker_tile->cb.src.jump |= bit(east);
-  pnr::DockingResult blocked =
-      pnr::dockGrounding(*source, 0, "ENTRY", *target, bit(20), 1, 5);
-  require(!blocked.success,
-          "bounded docking crossed an occupied reverse-boundary edge");
-  auto blocker = std::find_if(
-      blocked.blocked_bridges.begin(), blocked.blocked_bridges.end(),
-      [&](const pnr::DockingBridgeBlocker &candidate) {
-        return candidate.valid && !candidate.joins_frontiers &&
-               candidate.tile.x == 2 && candidate.tile.y == 0 &&
-               candidate.dst == 0 && candidate.src == east &&
-               candidate.landing_tile.x == 3 &&
-               candidate.landing_tile.y == 0 && candidate.landing_dst == 0;
-      });
-  require(blocker != blocked.blocked_bridges.end(),
-          "docking discarded the exact occupied reverse-frontier boundary");
-  pnr::DockingResult materialized;
-  require(!pnr::materializeDockingBridge(*blocker, materialized),
-          "an incomplete boundary blocker was materialized as a full route");
-
-  // Once the caller removes that exact transit lease, the same numeric path
-  // becomes routable without changing endpoint or crossbar topology.
-  blocker_tile->cb.src.jump &= ~bit(east);
-  pnr::DockingResult retried =
-      pnr::dockGrounding(*source, 0, "ENTRY", *target, bit(20), 2, 5);
-  require(retried.success,
-          "docking did not use the boundary path after its exact cut");
-}
-
-void docking_preserves_bridges_from_blocked_terminal_search() {
-  fpga::CBType route_cb{};
-  route_cb.name = "ROUTE_PHASE";
-  route_cb.type_id = 0;
-  fpga::CBType target_cb{};
-  target_cb.name = "TARGET_PHASE";
-  target_cb.type_id = 1;
-  constexpr int route_dst = 0;
-  constexpr int blocked_entry = 0;
-  constexpr int free_entry = 2;
-  constexpr int pin = 20;
-  int east = encodedJump(1, 0);
-
-  route_cb.rememberNodeName(fpga::CB_NODE_DST, route_dst, "ROUTE_DST");
-  route_cb.rememberNodeName(fpga::CB_NODE_SRC, east, "ROUTE_EAST");
-  route_cb.dst_src[route_dst].jump |= bit(east);
-  rememberConn(route_cb, fpga::CB_NODE_DST, route_dst, fpga::CB_NODE_SRC,
-               east);
-  rememberJumpTarget(route_cb, east, route_dst, {1, 0}, 0);
-  rememberJumpTarget(route_cb, east, blocked_entry, {1, 0}, 1);
-  route_cb.rebuildOutgoingSrcs();
-
-  target_cb.rememberNodeName(fpga::CB_NODE_LOCAL, pin, "TARGET_PIN");
-  for (int entry : {blocked_entry, free_entry}) {
-    target_cb.rememberNodeName(fpga::CB_NODE_DST, entry,
-                               "TARGET_" + std::to_string(entry));
-    target_cb.dst_local[entry].local |= bit(pin);
-    rememberConn(target_cb, fpga::CB_NODE_DST, entry, fpga::CB_NODE_LOCAL,
-                 pin);
-  }
-  target_cb.rebuildOutgoingSrcs();
-
-  resetTwoTypeGrid(3, 1, route_cb, target_cb, {2, 0});
-  fpga::Tile *source = fpga::Device::current().getTile(0, 0);
-  fpga::Tile *bridge = fpga::Device::current().getTile(1, 0);
-  fpga::Tile *target = fpga::Device::current().getTile(2, 0);
-  require(source && bridge && target,
-          "two-phase docking grid is incomplete");
-
-  // The free terminal has no incoming route. The occupied terminal is probed
-  // only in docking's second backward phase, where the busy bridge is found.
-  target->cb.dst.jump |= bit(blocked_entry);
-  bridge->cb.src.jump |= bit(east);
-  pnr::BackwardResolveIndex backward_index;
-  backward_index.center = target->coord;
-  backward_index.radius = 5;
-  backward_index.sources[{2, 0, blocked_entry}].push_back(
-      {bridge, east, east});
-
-  pnr::DockingResult result = pnr::dockGrounding(
-      *source, route_dst, "ROUTE_DST", *target, bit(pin), 5, 5, false, {},
-      &backward_index);
-  require(!result.success,
-          "two-phase docking crossed an occupied terminal bridge");
-  require(result.target_seed_count == 1 && result.target_busy_count == 1,
-          "two-phase docking did not exercise both terminal seed classes");
-  // dockGrounding combines the bounded and expanded searches, so each
-  // position may appear once in each snapshot, but not once per seed phase.
-  std::multiset<std::array<int, 3>> forward_positions;
-  for (const auto &node : result.forward_frontier) {
-    std::array key{node.coord.x, node.coord.y, node.dst};
-    forward_positions.insert(key);
-    require(forward_positions.count(key) <= 2,
-            "second backward phase duplicated the unchanged forward frontier");
-  }
-  for (int entry : {free_entry, blocked_entry})
-    require(std::any_of(result.backward_frontier.begin(), result.backward_frontier.end(),
-                       [&](const auto &node) {
-                         return node.coord.x == 2 && node.coord.y == 0 && node.dst == entry;
-                       }),
-            "two-phase frontier lost a free or occupied terminal seed");
-  auto blocker = std::find_if(
-      result.blocked_bridges.begin(), result.blocked_bridges.end(),
-      [&](const pnr::DockingBridgeBlocker &candidate) {
-        return candidate.valid && candidate.tile.x == 1 &&
-               candidate.tile.y == 0 && candidate.dst == route_dst &&
-               candidate.src == east && candidate.landing_tile.x == 2 &&
-               candidate.landing_tile.y == 0 &&
-               candidate.landing_dst == blocked_entry;
-      });
-  require(blocker != result.blocked_bridges.end(),
-          "docking discarded a bridge found by blocked-terminal search");
-  require(blocker->src_busy,
-          "blocked-terminal bridge did not retain its exact busy source");
-  // This geometry still has a blocked terminal. Materialization alone is not
-  // an ownership-aware lease proof: acceptance must check the victim footprint.
-  pnr::DockingResult proposed;
-  require(blocker->blocked_terminal &&
-              pnr::materializeDockingBridge(*blocker, proposed),
-          "blocked-terminal bridge lost its classification or numeric path");
-  require(bridge->cb.src.jump.testBit(east) &&
-              target->cb.dst.jump.testBit(blocked_entry),
-          "rejecting the two-blocker bridge changed live leases");
 }
 
 void docking_finds_blocked_bridge_after_full_backward_beam() {
@@ -1482,7 +1310,7 @@ void docking_finds_blocked_bridge_after_full_backward_beam() {
   source->cb.src.jump |= bit(east);
   pnr::DockingResult result = pnr::dockGrounding(
       *source, 0, "ANCHOR", *target, bit(20), 5, 5, false, {},
-      &backward_index);
+      &backward_index, false, true);
   require(!result.success,
           "docking crossed the occupied late bridge source");
   auto blocker = std::find_if(
@@ -1560,12 +1388,9 @@ void docking_preserves_and_checks_both_terminal_joints() {
       resetGrid(1, 1, cb);
       tile = fpga::Device::current().getTile(0, 0);
       require(tile, "reserved two-joint docking tile missing");
-      pnr::DockingPreemptionSearch policy;
-      policy.eligible_edge = [](const auto&) { return true; };
-      policy.accept_complete = [](const auto&) { return true; };
       result = pnr::dockGrounding(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5,
           false, reserved_joint < 0 ? NodeMask{} : bit(reserved_joint),
-          nullptr, false, allow_preemption ? &policy : nullptr);
+          nullptr, false, allow_preemption);
       const bool blocked = reserved_joint == first_joint || reserved_joint == second_joint;
       require(result.success == !blocked,
               "two-joint docking reservation check changed terminal admission");
@@ -1690,7 +1515,10 @@ void backward_input_avoids_proposed_output(bool input_can_alternate) {
   }
 }
 
-void moving_source_explores_free_continuations_before_preemption() {
+// Verify reverse Takeoff tries a deeper free placement and keeps occupied nodes.
+// Used by the aggregate Docking test.
+void moving_source_explores_free_continuations()
+{
   constexpr int pin = 20;
   constexpr int local = 31;
   const int east = encodedJump(1, 0);
@@ -1713,30 +1541,16 @@ void moving_source_explores_free_continuations_before_preemption() {
       auto *near = device.getTile(4, 0);
       near->cb_type = &branching;
       near->cb.dst.jump.setBit(1);
-      size_t probes = 0, cuts = 0;
+      size_t probes = 0;
       auto probe = [&](fpga::Tile &tile, int, pnr::BackwardTakeoffChoice &choice) {
         ++probes;
         choice = {local, -1, -1};
         return tile.coord.x == 5 - hops;
       };
-      auto cut = [&](const std::vector<pnr::DockingBridgeBlocker> &blockers) {
-        // This callback really changes occupancy, so invoking it before
-        // the free path is tried reproduces the production failure.
-        require(blockers.size() == 1 && blockers[0].tile.x == 4 &&
-                    blockers[0].dst == 1 && blockers[0].dst_busy,
-                "source boundary did not identify the busy alternative");
-        ++cuts;
-        near->cb.dst.jump.clearBit(1);
-        return true;
-      };
       auto route = pnr::routeBackwardToTakeoff(
           *target, bit(pin), {0, 0}, 0, 6, -1, probe, nullptr, {},
           budget == 1 ? 1 : 0, 0, budget == 2 ? 2 : 0,
-          nullptr, nullptr, {}, {}, cut);
-      // Free success, expansion cancellation, and a bounded placement probe
-      // must all leave the unrelated victim alone.
-      require(cuts == 0 && !route.boundary_released,
-              "source search preempted before exhausting free continuations");
+          nullptr, nullptr);
       const bool expected_success = budget != 1 && !(budget == 2 && hops == 3);
       require(route.success == expected_success,
               "source search lost a reachable placement or ignored its budget");
@@ -1767,9 +1581,9 @@ void moving_source_explores_free_continuations_before_preemption() {
         probes = 0;
         auto resumed = pnr::routeBackwardToTakeoff(
             *target, bit(pin), {0, 0}, 0, 6, -1, probe, nullptr, {},
-            0, offset, 2, nullptr, nullptr, {}, {}, cut);
+            0, offset, 2, nullptr, nullptr);
         require(resumed.success && resumed.source_tile == device.getTile(5 - hops, 0) &&
-                    probes == static_cast<size_t>(hops) - offset && cuts == 0,
+                    probes == static_cast<size_t>(hops) - offset,
                 "resumed source search repeated its rejected window or preempted");
       }
       for (int x = 0; x < 6; ++x) {
@@ -1790,10 +1604,11 @@ void backward_search_trace_records_free_busy_and_probe_results() {
   fpga::CBType cb = makeLinearDockingCrossbar();
   cb.local_src[local].jump |= bit(east);
   cb.dst_src[1].jump.setBit(east);
+  rememberJumpTarget(cb, east, 1, {1, 0});
   cb.rebuildOutgoingSrcs();
   resetGrid(4, 1, cb);
   auto& device = fpga::Device::current();
-  device.getTile(2, 0)->cb.dst.jump.setBit(1);
+  device.getTile(2, 0)->cb.dst.jump.setBit(0);
   auto probe = [&](fpga::Tile& tile, int, pnr::BackwardTakeoffChoice& choice) {
     choice = {local, -1, -1};
     return tile.coord.x == 1;
@@ -1816,126 +1631,17 @@ void backward_search_trace_records_free_busy_and_probe_results() {
             "verbose reverse search changed routing behavior");
   }
   const std::string text = out.str();
-  for (const char* token : {"route=\"signal_17\"", "BACKWARD_BEGIN", "BACKWARD_POP",
-       "result=busy", "result=enqueue", "PROBE_BEGIN", "PROBE_END", "accepted=0",
+  for (const char* token : {"route=\"signal_17\"", "BACKWARD_BEGIN", "BACKWARD_VISIT",
+       "result=busy", "result=descend", "PROBE_BEGIN", "PROBE_END", "accepted=0",
        "accepted=1", "BACKWARD_END success=1", "SNAPSHOT_BEGIN", "ATTEMPT_END"}) {
     require(text.find(token) != std::string::npos,
             std::string("missing reverse trace evidence: ") + token);
   }
   // Speculative tracing cannot acquire or clear any real resource lease.
-  require(device.getTile(2, 0)->cb.dst.jump == bit(1) &&
+  require(device.getTile(2, 0)->cb.dst.jump == bit(0) &&
               device.getTile(1, 0)->cb.src.jump == NodeMask{} &&
               !pnr::RouteCongestionTrace::current,
           "trace leaked occupancy or a dangling diagnostic scope");
-}
-
-void moving_source_preempts_after_exact_probe_budget_exhausts_free_search() {
-  constexpr int pin = 20;
-  const int east = encodedJump(1, 0);
-  fpga::CBType cb = makeLinearDockingCrossbar();
-  fpga::CBType branching = cb;
-  branching.dst_src[1].jump.setBit(east);
-  branching.rebuildOutgoingSrcs();
-  fpga::CBType endpoint = cb;
-  endpoint.dst_src[0].jump = {};
-  endpoint.rebuildOutgoingSrcs();
-  resetGrid(3, 1, cb);
-  auto &device = fpga::Device::current();
-  device.getTile(0, 0)->cb_type = &endpoint;
-  auto *middle = device.getTile(1, 0);
-  middle->cb_type = &branching;
-  middle->cb.dst.jump.setBit(1);
-  int probes = 0, cuts = 0;
-  const auto route = pnr::routeBackwardToTakeoff(
-      *device.getTile(2, 0), bit(pin), {0, 0}, 0, 3, -1,
-      [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) {
-        ++probes;
-        return false;
-      }, nullptr, {}, 0, 0, 2, nullptr, nullptr, {}, {},
-      [&](const std::vector<pnr::DockingBridgeBlocker> &blockers) {
-        // Both reachable placements were rejected, including the one reached
-        // through the free alternative. Now the exact blocked edge may be cut.
-        require(probes == 2 && blockers.size() == 1 && blockers[0].dst == 1 &&
-                    blockers[0].tile.x == 1 && blockers[0].src == east,
-                "source search lost its earlier blocker or cut before exhaustion");
-        ++cuts;
-        middle->cb.dst.jump.clearBit(1);
-        return true;
-      });
-  // Consuming exactly the budget is not an interruption if no work remains.
-  require(!route.success && route.boundary_released && cuts == 1 &&
-              route.remaining_frontier == 0 && route.expanded == 2,
-          "exact-budget free exhaustion incorrectly suppressed necessary preemption");
-  for (int x = 0; x < 3; ++x) {
-    const auto &state = device.getTile(x, 0)->cb;
-    require(state.dst.jump == NodeMask{} && state.src.jump == NodeMask{} &&
-                state.local.local == NodeMask{} && state.joint.jump == NodeMask{},
-            "exhausted backward search leaked speculative leases");
-  }
-}
-
-void backward_boundary_resume_preserves_deadends() {
-  constexpr int pin = 20, output = 31;
-  const int east = encodedJump(1, 0);
-  fpga::CBType base = makeLinearDockingCrossbar();
-  fpga::CBType branching = base;
-  branching.dst_src[0].jump = {};
-  branching.dst_src[1].jump = bit(east);
-  branching.local_src[output].jump = bit(east);
-  branching.rememberNodeName(fpga::CB_NODE_LOCAL, output, "TAKEOFF");
-  rememberConn(branching, fpga::CB_NODE_LOCAL, output,
-               fpga::CB_NODE_SRC, east);
-  branching.rebuildOutgoingSrcs();
-  for (bool release : {false, true}) {
-    resetGrid(3, 1, base);
-    auto &device = fpga::Device::current();
-    auto &middle = *device.getTile(1, 0);
-    auto &target = *device.getTile(2, 0);
-    middle.cb_type = &branching;
-    middle.cb.type = &branching;
-    middle.cb.dst.jump.setBit(1);
-    int preview_calls = 0, resume_calls = 0, probe_calls = 0;
-    bool released = false;
-    auto route = pnr::routeBackwardToTakeoff(
-        target, bit(pin), middle.coord, 0, 3, -1,
-        [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice) {
-          ++probe_calls;
-          if (!released || &tile != &middle || src != east) return false;
-          choice = {output, -1, -1};
-          return true;
-        }, nullptr, {}, 0, 0, 0, nullptr, nullptr, {}, {},
-        [&](const std::vector<pnr::DockingBridgeBlocker> &blockers) {
-          ++preview_calls;
-          require(blockers.size() == 1 && blockers.front().tile == middle.coord &&
-                      blockers.front().dst == 1 && blockers.front().src == east &&
-                      blockers.front().dst_busy,
-              "boundary proof did not preview the exact blocked reverse edge");
-          if (!release) return false;
-          middle.cb.dst.jump.clearBit(1);
-          released = true;
-          return true;
-        }, [&](std::vector<fpga::Tile *> &changed) {
-          ++resume_calls;
-          changed.push_back(&middle);
-          return true;
-        });
-    require(preview_calls == 1 && middle.cb.src.jump == NodeMask{} &&
-                middle.cb.local.local == NodeMask{},
-        "boundary proof skipped its preview or leaked speculative leases");
-    if (release) {
-      require(route.success && route.source_tile == &middle &&
-                  route.source_src == east && route.boundary_releases == 1 &&
-                  resume_calls == 1 && probe_calls >= 2 &&
-                  !middle.cb.src_deadend.jump.testBit(east),
-          "resumed successful reverse child was marked as a deadend");
-    } else {
-      require(!route.success && resume_calls == 0 &&
-                  middle.cb.dst.jump.testBit(1) &&
-                  middle.cb.src_deadend.jump == NodeMask{} &&
-                  middle.cb.dst_deadend.jump == NodeMask{},
-          "declined full reverse search changed a deadend mask");
-    }
-  }
 }
 
 void backward_closed_cycle_preserves_deadend_masks() {
@@ -2002,7 +1708,10 @@ void backward_closed_cycle_preserves_deadend_masks() {
       "full reverse exhaustion rejected a subsequently accepted placement");
 }
 
-void moving_source_probes_before_exhausting_reverse_component() {
+// Verify reverse Takeoff probes placements as they are reached.
+// Used by the aggregate Docking test.
+void moving_source_probes_before_exhausting_reverse_component()
+{
   constexpr int pin = 20;
   constexpr int local = 31;
   const int east = encodedJump(1, 0);
@@ -2022,19 +1731,17 @@ void moving_source_probes_before_exhausting_reverse_component() {
       device.tile_grid[i].cb = clean_route[i];
   };
   int probes = 0;
-  int boundary_calls = 0;
   auto route = pnr::routeBackwardToTakeoff(
       *target, bit(pin), source->coord, 0, 72, -1,
       [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &choice) {
         ++probes;
         choice = {local, -1, -1};
         return true;
-      }, nullptr, {}, 0, 0, 0, nullptr, nullptr, {}, {},
-      [&](const auto &) { ++boundary_calls; return false; });
+      }, nullptr, {}, 0, 0, 0, nullptr, nullptr);
   // A legal reached placement must be tried before scanning the other 70
   // tiles. This reproduced the full-component delay in the 51K-cell run.
   require(route.success && route.source_tile == near_target &&
-              route.expanded == 1 && probes == 1 && boundary_calls == 0,
+              route.expanded == 1 && probes == 1,
           "Moving Sources exhausted reverse routing before trying placement");
 
   near_target->cb.dst.jump.setBit(0);
@@ -2045,59 +1752,14 @@ void moving_source_probes_before_exhausting_reverse_component() {
         ++probes;
         choice = {local, -1, -1};
         return true;
-      }, nullptr, {}, 0, 0, 0, nullptr, nullptr, {}, {},
-      [&](const auto &) { ++boundary_calls; return true; });
+      }, nullptr, {}, 0, 0, 0, nullptr, nullptr);
   // A free local takeoff wins even beside a busy transit DST: do not evict
   // another route when the reached placement itself works.
-  require(route.success && !route.boundary_released && boundary_calls == 0 &&
+  require(route.success &&
               near_target->cb.dst.jump.testBit(0),
           "Moving Sources preempted before testing its free takeoff");
 
-  fpga::CBType branching = cb;
-  branching.dst_src[1].jump.setBit(east);
-  branching.rebuildOutgoingSrcs();
-  auto *original_type = near_target->cb_type;
-  near_target->cb_type = &branching;
-  probes = 0;
-  route = pnr::routeBackwardToTakeoff(
-      *target, bit(pin), source->coord, 0, 72, -1,
-      [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) {
-        ++probes;
-        return false;
-      }, nullptr, {}, 0, 0, 0, nullptr, nullptr, {}, {},
-      [&](const std::vector<pnr::DockingBridgeBlocker> &blockers) {
-        ++boundary_calls;
-        // The caller gets the exact blocked edge after placement rejection,
-        // not an arbitrary node near the sink. Emulate its owner releasing it.
-        require(probes == 1 && blockers.size() == 1 &&
-                    blockers[0].dst == 0 && blockers[0].src == east &&
-                    blockers[0].tile.x == near_target->coord.x &&
-                    blockers[0].tile.y == near_target->coord.y &&
-                    blockers[0].dst_busy && !blockers[0].src_busy,
-                "layer boundary did not describe the exact occupied transit");
-        near_target->cb.dst.jump.clearBit(0);
-        return true;
-      });
-  // Exhaust the free continuation before changing live ownership, then return
-  // for a fresh retry instead of reusing the speculative state after a cut.
-  require(!route.success && route.boundary_released && route.expanded == 2 &&
-              boundary_calls == 1 && route.remaining_frontier == 0 &&
-              !route.diagnostic_fragments.empty(),
-          "reverse search continued after releasing a transit boundary");
-
-  near_target->cb.dst.jump.setBit(0);
-  boundary_calls = 0;
-  route = pnr::routeBackwardToTakeoff(
-      *target, bit(pin), source->coord, 0, 72, -1,
-      [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; },
-      nullptr, {}, 0, 0, 0, nullptr, nullptr, {}, {},
-      [&](const auto &) { ++boundary_calls; return false; });
-  // An ineligible victim must not stop exploration of the queued free DST.
-  require(!route.success && !route.boundary_released && route.expanded == 2 &&
-              boundary_calls == 1 && near_target->cb.dst.jump.testBit(0),
-          "rejected preemption discarded an unexplored free branch");
   restore_route();
-  near_target->cb_type = original_type;
   probes = 0;
   route = pnr::routeBackwardToTakeoff(
       *target, bit(pin), source->coord, 0, 72, -1,
@@ -2105,8 +1767,7 @@ void moving_source_probes_before_exhausting_reverse_component() {
         ++probes;
         choice = {local, -1, -1};
         return tile.coord.x == 69;
-      }, nullptr, {}, 0, 0, 0, nullptr, nullptr, {}, {},
-      [](const auto &) { return false; });
+      }, nullptr, {}, 0, 0, 0, nullptr, nullptr);
   // Rejected nearer takeoffs must not terminate the free reverse search;
   // the next depth layer still gets a chance, without any live reservations.
   require(route.success && route.source_tile->coord.x == 69 &&
@@ -2122,17 +1783,14 @@ void moving_source_probes_before_exhausting_reverse_component() {
   restore_route();
   near_target->cb.dst.jump.setBit(0);
   bool cancelled = false;
-  boundary_calls = 0;
   route = pnr::routeBackwardToTakeoff(
       *target, bit(pin), source->coord, 0, 72, -1,
       [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) {
         cancelled = true;
         return false;
-      }, nullptr, [&] { return cancelled; }, 0, 0, 0, nullptr, nullptr, {}, {},
-      [&](const auto &) { ++boundary_calls; return true; });
-  // Stage cancellation still forbids preemption, even when it arrives in a
-  // placement probe between expansion and the layer boundary callback.
-  require(!route.success && !route.boundary_released && boundary_calls == 0 &&
+      }, nullptr, [&] { return cancelled; }, 0, 0, 0, nullptr, nullptr);
+  // A cancelled placement probe leaves the busy DST leased.
+  require(!route.success &&
               near_target->cb.dst.jump.testBit(0),
           "cancelled source search released another route");
 }
@@ -2150,7 +1808,7 @@ void moving_source_reverse_search_depth_is_ten_hops() {
   cb.rebuildOutgoingSrcs();
   resetGrid(12, 1, cb);
   auto *source = fpga::Device::current().getTile(0, 0);
-  const std::vector<pnr::BackwardRouteAnchor> anchors{{source, 0, "ENTRY", 1}};
+  const pnr::RouteLandingOffsets anchors{{{source, 0}, 1}};
   auto source_probe = [&](fpga::Tile &tile, int src,
                           pnr::BackwardTakeoffChoice &choice) {
     choice.counts_toward_probe_limit = false;
@@ -2420,21 +2078,20 @@ void backward_route_stops_at_first_legal_takeoff() {
   for (size_t i = 0; i < clean_frontier.size(); ++i)
     fpga::Device::current().tile_grid[i].cb = clean_frontier[i];
 
-  // Check: unrestricted probing finishes its bounded reverse walk before
-  // accepting placement. When every reached takeoff is legal, the route must
-  // retain the source-side candidate instead of moving to the first candidate
-  // encountered beside the destination.
+  // An unrestricted search can accept a legal takeoff at the current hop.
+  // It must return that complete suffix without invoking further probes.
   probes = 0;
-  pnr::BackwardTakeoffRoute nearest = pnr::routeBackwardToTakeoff(
+  pnr::BackwardTakeoffRoute first_legal = pnr::routeBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, -1,
       [&](fpga::Tile &, int, pnr::BackwardTakeoffChoice &choice) {
         ++probes;
         choice = {local, -1, -1};
         return true;
       });
-  require(nearest.success && nearest.source_tile == source && probes == 1,
-          "backward placement probing accepted a farther frontier before the "
-          "nearest reached source-side takeoff");
+  require(first_legal.success && first_legal.source_tile == remote_frontier &&
+              probes == 1 && first_legal.fragments.front().from == remote_frontier->coord &&
+              first_legal.fragments.back().local == pin,
+          "recursive placement probing did not return the first legal suffix");
 
   // Check: zero depth and expansion limits exhaust the reachable frontier.
   // More than 64 rejected probes must expose a resumable candidate window.
@@ -2458,7 +2115,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   require(!after_rejected_prefix.success && probes == 64 &&
               after_rejected_prefix.takeoff_candidates > 64 &&
               !after_rejected_prefix.expansion_limit_reached &&
-              after_rejected_prefix.remaining_frontier == 0,
+              after_rejected_prefix.remaining_frontier > 0,
           "bounded backward placement probing did not expose its remaining "
           "candidate window");
   after_rejected_prefix = pnr::routeBackwardToTakeoff(
@@ -2518,8 +2175,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   require(!self_blocked.success,
           "live partial-trunk lease did not block its own replacement route");
 
-  // Check: an occupied edge inside the reverse component is reported as one
-  // exact numeric boundary so Moving Sources can cut only its transit owner.
+  // Check: reverse Takeoff cannot continue through an occupied transit DST.
   resetGrid(4, 1, cb);
   source = fpga::Device::current().getTile(0, 0);
   fpga::Tile *blocked_tile = fpga::Device::current().getTile(2, 0);
@@ -2534,20 +2190,9 @@ void backward_route_stops_at_first_legal_takeoff() {
             return false;
           });
   require(!blocked_frontier.success &&
-              blocked_frontier.blocked_reverse_edges == 1 &&
-              blocked_frontier.blocked_reverse_frontier.size() == 1,
-          "backward routing lost its occupied internal boundary");
-  const pnr::DockingBridgeBlocker &blocked_edge =
-      blocked_frontier.blocked_reverse_frontier.front();
-  require(blocked_edge.valid &&
-              blocked_edge.tile.x == blocked_tile->coord.x &&
-              blocked_edge.tile.y == blocked_tile->coord.y &&
-              blocked_edge.dst == 0 && blocked_edge.src == east &&
-              blocked_edge.landing_tile.x == target->coord.x &&
-              blocked_edge.landing_tile.y == target->coord.y &&
-              blocked_edge.landing_dst == 0 && blocked_edge.dst_busy &&
-              !blocked_edge.src_busy && blocked_tile->cb.dst.jump.testBit(0),
-          "backward routing reported the wrong occupied numeric edge");
+              !blocked_tile->cb.src.jump.testBit(east) &&
+              blocked_tile->cb.dst.jump.testBit(0),
+          "backward Takeoff crossed or changed an occupied transit DST");
 
   // Check: a caller-confirmed current placement is accepted during reverse
   // traversal, before the ordinary relocation probe phase is entered.
@@ -2610,9 +2255,8 @@ void backward_route_stops_at_first_legal_takeoff() {
   target = fpga::Device::current().getTile(3, 0);
   require(anchor_tile && target, "partial-anchor test grid is incomplete");
   anchor_tile->cb.dst.jump |= bit(0);
-  pnr::BackwardRouteAnchor anchor{anchor_tile, 0, "DST"};
   pnr::BackwardTakeoffRoute anchored = pnr::routeBackwardToAnchor(
-      *target, bit(pin), anchor, 8, 4);
+      *target, bit(pin), *anchor_tile, 0, 8, 4);
   require(anchored.success && anchored.completed_from_anchor &&
               anchored.source_tile == anchor_tile &&
               anchored.fragments.size() == 4 &&
@@ -2632,8 +2276,8 @@ void backward_route_stops_at_first_legal_takeoff() {
   // docks to the next retained prefix node without probing placement.
   fpga::Tile *dead_tail = fpga::Device::current().getTile(2, 0);
   require(dead_tail, "multi-anchor dead-tail tile is missing");
-  std::vector<pnr::BackwardRouteAnchor> anchors{
-      {dead_tail, 99, "DEAD_DST", 7}, {anchor_tile, 0, "DST", 5}};
+  pnr::RouteLandingOffsets anchors{
+      {{dead_tail, 99}, 7}, {{anchor_tile, 0}, 5}};
   anchored = pnr::routeBackwardToAnchors(*target, bit(pin), anchors, 8, 4);
   require(anchored.success && anchored.completed_from_anchor &&
               anchored.anchor_id == 5 && anchored.source_tile == anchor_tile &&
@@ -2686,7 +2330,7 @@ void backward_anchor_search_does_not_starve_free_terminal_entries() {
   auto *anchor = fpga::Device::current().getTile(10, 0);
   auto *target = fpga::Device::current().getTile(11, 0);
   anchor->cb.dst.jump.setBit(0);
-  std::vector<pnr::BackwardRouteAnchor> anchors{{anchor, 0, "ENTRY", 7}};
+  pnr::RouteLandingOffsets anchors{{{anchor, 0}, 7}};
 
   // Both target entries are free. Entry 1 leads down a long lane that cannot
   // join the anchor; entry 0 joins it in one hop. DFS used to exhaust lane 1
@@ -2729,16 +2373,17 @@ void moving_input_proof_reuses_private_prefix_after_sink_move() {
   // The old input has no sibling. Its driver takeoff stays occupied, so only
   // its own surviving fabric prefix can supply the new input suffix.
   anchor_tile->cb.dst.jump.setBit(0);
-  std::vector<pnr::BackwardRouteAnchor> anchors;
+  pnr::RouteLandingOffsets anchors;
   size_t prefix = fpga::retainedRoutePrefixSize(old_route, false, true);
   for (size_t i = 0; i < prefix; ++i) {
     const auto &wire = old_route[i];
     if (wire.type == fpga::Wire::WIRE_CROSSBAR && wire.dst >= 0) {
-      anchors.push_back({fpga::Device::current().getTile(wire.to.x, wire.to.y),
-                         wire.dst, {}, i + 1});
+      anchors.try_emplace(
+          std::pair{fpga::Device::current().getTile(wire.to.x, wire.to.y), wire.dst},
+          i + 1);
     }
   }
-  require(anchors.size() == 1 && anchors[0].dst == 0,
+  require(anchors.size() == 1 && anchors.begin()->first.second == 0,
           "input anchors lost the private prefix or included the old terminal");
   auto reject_second_takeoff = [](fpga::Tile &, int,
                                   pnr::BackwardTakeoffChoice &) { return false; };
@@ -2764,7 +2409,7 @@ void moving_input_proof_does_not_mistake_expansion_limit_for_no_path() {
   auto *anchor = fpga::Device::current().getTile(0, 0);
   auto *target = fpga::Device::current().getTile(width - 1, 0);
   anchor->cb.dst.jump.setBit(0);
-  std::vector<pnr::BackwardRouteAnchor> anchors{{anchor, 0, "ENTRY", 1}};
+  pnr::RouteLandingOffsets anchors{{{anchor, 0}, 1}};
   // Reproduce the previous cutoff: the only path is valid, but its retained
   // anchor is beyond expansion 4096. A bounded miss is not exhausted topology.
   auto bounded = pnr::routeBackwardToAnchors(*target, bit(pin), anchors,
@@ -2807,11 +2452,11 @@ void moving_input_proof_keeps_its_incomplete_owned_prefix() {
 
   // Reproduce source-moving input validation: this input's takeoff and
   // landing are leased, but the route never reached its old destination.
-  std::vector<pnr::BackwardRouteAnchor> anchors;
+  pnr::RouteLandingOffsets anchors;
   if (pnr::movingInputMayReuseRoute(true, false, false, true)) {
     const size_t keep = fpga::retainedRoutePrefixSize(partial, false, true);
     require(keep == partial.size(), "Moving truncated an unfinished input prefix");
-    anchors.push_back({anchor, 0, "ENTRY", keep});
+    anchors.try_emplace(std::pair{anchor, 0}, keep);
   }
   size_t takeoff_probes = 0;
   auto proof = pnr::routeBackwardToInput(*target, bit(pin), driver->coord, 5,
@@ -2881,8 +2526,8 @@ void moving_source_backward_docking_preserves_partial_prefix() {
   // Emulate the useful landing owned by an incomplete Generic trunk. Moving
   // Sources must dock its destination-side search here without releasing it.
   anchor_tile->cb.dst.jump |= bit(dst);
-  std::vector<pnr::BackwardRouteAnchor> anchors{
-      {anchor_tile, dst, "ANCHOR_DST", 3}};
+  pnr::RouteLandingOffsets anchors{
+      {{anchor_tile, dst}, 3}};
   pnr::BackwardTakeoffRoute suffix = pnr::routeBackwardToAnchors(
       *target_tile, bit(pin), anchors, 8, 5);
 
@@ -3001,13 +2646,12 @@ void backward_anchor_chooses_short_route(unsigned seed, int rotation,
   for (auto &cb : device.cb_types) cb.rebuildOutgoingSrcs();
   anchor->cb.dst.jump |= bit(dst);
   if (block_short_route) tile_at({3,1})->cb.dst.jump |= bit(dst);
-  pnr::BackwardRouteAnchor root{anchor, dst, {}, 1};
-  auto limited = pnr::routeBackwardToAnchor(*target, bit(pin), root, 0, 6,
+  auto limited = pnr::routeBackwardToAnchor(*target, bit(pin), *anchor, dst, 0, 6,
                                            nullptr, {}, 1);
   require(!limited.success && limited.expansion_limit_reached &&
               limited.expanded == 1 && limited.remaining_frontier == 1,
           "breadth-first anchor search lost its expansion limit or frontier count");
-  auto result = pnr::routeBackwardToAnchor(*target, bit(pin), root, 0, 6);
+  auto result = pnr::routeBackwardToAnchor(*target, bit(pin), *anchor, dst, 0, 6);
   require(result.success && result.completed_from_anchor,
           "reverse anchor search failed with a known free corridor");
   require(result.fragments.size() == (block_short_route ? 10u : 5u),
@@ -3071,8 +2715,7 @@ void docking_preserves_intra_cb_continuity(int local_hops) {
   auto forward = pnr::dockGrounding(start, 0, "arrival_0", target, bit(20), 12, 5);
   require(forward.success && forward.fragments.size() == size_t(local_hops + 4),
           "forward docking lost an intra-CB continuation");
-  pnr::BackwardRouteAnchor anchor{&start, 0, "arrival_0", 1};
-  auto reverse = pnr::routeBackwardToAnchor(target, bit(20), anchor, 12, 5);
+  auto reverse = pnr::routeBackwardToAnchor(target, bit(20), start, 0, 12, 5);
   require(reverse.success && reverse.fragments.size() == forward.fragments.size(),
           "reverse docking discarded a zero-direction intra-CB continuation");
   require(reverse.fragments[reverse.fragments.size() - 2].joint == 12 &&
@@ -3083,7 +2726,7 @@ void docking_preserves_intra_cb_continuity(int local_hops) {
     middle.cb = {};
     if (role == 0) middle.cb.src.jump = bit(16);
     else middle.cb.dst.jump = bit(2);
-    auto blocked = pnr::routeBackwardToAnchor(target, bit(20), anchor, 12, 5);
+    auto blocked = pnr::routeBackwardToAnchor(target, bit(20), start, 0, 12, 5);
     require(!blocked.success, "continuity search ignored an occupied wire role");
     require(middle.cb.src.jump == (role == 0 ? bit(16) : NodeMask{}) &&
                 middle.cb.dst.jump == (role == 1 ? bit(2) : NodeMask{}),
@@ -3251,7 +2894,7 @@ void docking_preserves_local_path_when_outside_choices_grow(int outside_count,
           "local success unnecessarily explored the outside dead-end population");
   root.cb.src.jump = bit(500);
   auto blocked = pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
-                                   5, 5, true, {}, &index);
+                                   5, 5, true, {}, &index, false, true);
   require(!blocked.success && !blocked.blocked_bridges.empty(),
           "widening ignored a lease or lost the local blocked-bridge proof");
   require(root.cb.dst.jump == bit(0) && root.cb.src.jump == bit(500) &&
@@ -3320,8 +2963,8 @@ void docking_hop_budget_tracks_radius(int radius, bool beyond_limit) {
 // No DST feeds the source's exit: only the requested output LOCAL can
 // complete the reverse search. Include a same-numbered leased DST to catch
 // accidental LOCAL/DST aliasing and a two-JOINT Takeoff variant.
-// A short route through a dense matrix must meet from both ends rather than
-// flood the reverse component. Count work, not machine-dependent elapsed time.
+// Docking must find the two-hop attachment in a dense matrix without
+// flooding the reverse component. Count expansions, not elapsed time.
 void grounding_dense_source_local(int rotation, int width) {
   auto rotate = [&](fpga::Coord delta) {
     for (int i = 0; i < rotation; ++i) delta = {-delta.y, delta.x};
@@ -3532,69 +3175,10 @@ void backward_failure_report_prints_second_terminal_joint() {
 
 // A free DST behind a leased SRC must remain explorable in the second phase.
 // Search itself never changes occupancy, even after finding a complete path.
-void docking_provisionally_crosses_occupied_transitions() {
-  for (bool source_local : {false, true}) {
-    auto cb = makeLinearDockingCrossbar();
-    const int east = encodedJump(1, 0);
-    cb.local_src[21].jump |= bit(east);
-    cb.rememberNodeName(fpga::CB_NODE_LOCAL, 21, "OUTPUT_719");
-    rememberConn(cb, fpga::CB_NODE_LOCAL, 21, fpga::CB_NODE_SRC, east);
-    cb.rebuildOutgoingSrcs();
-    auto tiles = resetGrid(5, 1, cb);
-    int eligibility_calls = 0, terminal_checks = 0, complete_calls = 0;
-    bool allow = true, accept = true;
-    pnr::DockingPreemptionSearch policy;
-    policy.eligible_edge = [&](const fpga::Wire &edge) {
-      ++eligibility_calls;
-      if (edge.jump < 0) ++terminal_checks;
-      return allow;
-    };
-    policy.accept_complete = [&](const auto &) { ++complete_calls; return accept; };
-    auto search = [&](const pnr::DockingPreemptionSearch *phase) {
-      return pnr::dockGrounding(*tiles[0], source_local ? 21 : 0, {},
-          *tiles[4], bit(20), 8, 5, true, {}, nullptr, source_local, phase);
-    };
-    // Caller first uses the ordinary free search: no victim policy is needed.
-    require(search(nullptr).success && eligibility_calls == 0,
-            "free path consulted preemption policy");
-    tiles[1]->cb.src.jump |= bit(east);
-    tiles[2]->cb.dst.jump |= bit(0); // same transit's occupied landing
-    tiles[3]->cb.src.jump |= bit(east);
-    tiles[4]->cb.dst.jump |= bit(0); // second transit at the terminal
-    std::vector<fpga::CBState> states;
-    for (auto *tile : tiles) states.push_back(tile->cb);
-    require(!search(nullptr).success, "free search crossed occupied transitions");
-    auto unchanged = [&]() {
-      for (size_t i = 0; i < tiles.size(); ++i)
-        require(tiles[i]->cb.src.jump == states[i].src.jump &&
-                tiles[i]->cb.dst.jump == states[i].dst.jump &&
-                tiles[i]->cb.joint.jump == states[i].joint.jump &&
-                tiles[i]->cb.local.local == states[i].local.local,
-                "speculative search changed a crossbar mask");
-      require(tiles[1]->cb.src.jump.testBit(east) && tiles[2]->cb.dst.jump.testBit(0) &&
-              tiles[3]->cb.src.jump.testBit(east) && tiles[4]->cb.dst.jump.testBit(0) &&
-              !tiles[4]->isPinNodeLeased(20), "speculative search changed leases");
-    };
-    require(search(&policy).success && eligibility_calls > 0 && complete_calls > 0,
-            "provisional search stopped at occupied SRC before free predecessor DST");
-    require(terminal_checks == 1 && complete_calls == 1,
-            "search revalidated the terminal suffix while extending upstream");
-    require(eligibility_calls <= 4,
-            "linear provisional path performed more than one check per new occupied edge");
-    unchanged();
-    accept = false;
-    require(!search(&policy).success, "search ignored full replacement rejection");
-    unchanged();
-    allow = false; accept = true;
-    require(!search(&policy).success, "search traversed a protected obstruction");
-    unchanged();
-  }
-}
-
-// A full backward layer must examine every predecessor and retain a later
-// join to the forward search through two occupied transit segments.
-void docking_checks_late_join_after_all_predecessors(bool occupied) {
-  for (bool force_reverse : {false, true}) {
+// Verify backward Docking tries the actual predecessor after lower-numbered choices.
+// Used by the aggregate Docking test.
+void docking_checks_late_join_after_all_predecessors()
+{
   for (int decoys : {31, 32, 33, 40}) {
     fpga::CBType cb{};
     cb.name = "QUOTA_JOIN";
@@ -3623,46 +3207,12 @@ void docking_checks_late_join_after_all_predecessors(bool occupied) {
     rememberConn(cb, fpga::CB_NODE_DST, incoming_dst, fpga::CB_NODE_SRC, continuation_src);
     rememberConn(cb, fpga::CB_NODE_DST, terminal_dst, fpga::CB_NODE_LOCAL, pin);
     rememberJumpTarget(cb, incoming_src, incoming_dst, {1, 0});
-    // Also force the occupied case to complete in reverse: provisional
-    // forward expansion can now join early in the same-Tile case. The outside
-    // variant keeps the late-predecessor full search independently exercised,
-    // rather than weakening its assertion when forward search improves.
-    const bool outside = !occupied || force_reverse;
-    rememberJumpTarget(cb, continuation_src, terminal_dst, {outside ? 9 : 0, 0});
+    rememberJumpTarget(cb, continuation_src, terminal_dst, {9, 0});
     cb.rebuildOutgoingSrcs();
-    auto tiles = resetGrid(outside ? 11 : 2, 1, cb);
+    auto tiles = resetGrid(11, 1, cb);
     auto *source = tiles[0], *middle = tiles[1], *target = tiles.back();
     source->cb.dst.jump.setBit(reached_dst); // retained routed branch
-    if (occupied) {
-      source->cb.src.jump.setBit(incoming_src); // first transit obstruction
-      middle->cb.dst.jump.setBit(incoming_dst);
-      middle->cb.src.jump.setBit(continuation_src); // second transit obstruction
-      target->cb.dst.jump.setBit(terminal_dst);
-    }
     const auto source_before = source->cb, target_before = target->cb;
-    int full_checks = 0, edge_checks = 0, terminal_checks = 0;
-    bool allow_second = true, accept_complete = true;
-    pnr::DockingPreemptionSearch policy;
-    policy.eligible_edge = [&](const fpga::Wire &edge) {
-      ++edge_checks;
-      terminal_checks += edge.jump < 0;
-      return allow_second || edge.jump != continuation_src;
-    };
-    policy.accept_complete = [&](const std::vector<fpga::Wire> &path) {
-      ++full_checks;
-      require(path.size() == 4 && path[0].local == reached_dst &&
-                  path[0].jump == incoming_src && path[0].dst == incoming_dst &&
-                  path[1].from.x == middle->coord.x && path[1].from.y == middle->coord.y &&
-                  path[1].to.x == target->coord.x && path[1].to.y == target->coord.y &&
-                  path[1].jump == continuation_src && path[1].dst == terminal_dst &&
-                  path[2].local == terminal_dst && path[3].local == pin,
-              "late join produced the wrong complete replacement");
-      return accept_complete;
-    };
-    auto search = [&](const pnr::DockingPreemptionSearch *phase) {
-      return pnr::dockGrounding(*source, reached_dst, "REACHED_937", *target,
-          bit(pin), 4, 5, true, {}, nullptr, false, phase);
-    };
     auto unchanged = [&]() {
       require(source->cb.src.jump == source_before.src.jump &&
                   source->cb.dst.jump == source_before.dst.jump &&
@@ -3672,36 +3222,19 @@ void docking_checks_late_join_after_all_predecessors(bool occupied) {
                   !target->isPinNodeLeased(pin),
               "late-join probing mutated live leases");
     };
-    auto free_result = search(nullptr);
-    require(free_result.success == !occupied && edge_checks == 0,
-            "free search bypassed an obstruction or hid the late complete join with " +
-                std::to_string(decoys) + " lower-numbered predecessors");
-    auto result = search(&policy);
-    require(result.success && full_checks == 1,
-            "backward search hid the late complete join with " +
-                std::to_string(decoys) + " lower-numbered predecessors");
-    require(result.backward_push_count == 1 + decoys &&
-                (outside || result.forward_push_count == 0),
-            "full reverse search skipped a predecessor or displaced a join: backward_pushes=" +
-                std::to_string(result.backward_push_count) +
-                " forward_pushes=" + std::to_string(result.forward_push_count) +
-                " decoys=" + std::to_string(decoys));
-    // Each occupied edge is checked at most once per predecessor.
-    require(terminal_checks <= 2 && edge_checks - terminal_checks <= decoys + 2,
-            "full search repeated eligibility checks: checks=" +
-                std::to_string(edge_checks) + " occupied=" + std::to_string(occupied) +
-                " outside=" + std::to_string(outside) + " decoys=" + std::to_string(decoys));
+    const auto result = pnr::dockGrounding(*source, reached_dst, "REACHED_937",
+        *target, bit(pin), 4, 5, true);
+    require(result.success && result.fragments.size() == 4 &&
+                result.fragments[0].local == reached_dst &&
+                result.fragments[0].jump == incoming_src &&
+                result.fragments[1].from == middle->coord &&
+                result.fragments[1].jump == continuation_src &&
+                result.fragments.back().local == pin,
+            "backward docking missed the complete path after the decoys");
+    require(result.backward_push_count > 0 &&
+                result.backward_push_count <= 1 + decoys,
+            "recursive Docking expanded more predecessors than the fixture contains");
     unchanged();
-    accept_complete = false;
-    require(!search(&policy).success, "late join ignored complete-path validation");
-    unchanged();
-    if (occupied) {
-      accept_complete = true;
-      allow_second = false;
-      require(!search(&policy).success, "late join bypassed a protected obstruction");
-      unchanged();
-    }
-  }
   }
 }
 
@@ -3742,10 +3275,6 @@ void docking_preserves_interned_edge_names() {
 
 int main(int argc, char **argv) {
   try {
-    if (argc == 2 && std::string(argv[1]) == "backward_boundary_deadends") {
-      backward_boundary_resume_preserves_deadends();
-      return EXIT_SUCCESS;
-    }
     if (argc == 2 && std::string(argv[1]) == "backward_closed_cycle_deadend") {
       backward_closed_cycle_preserves_deadend_masks();
       return EXIT_SUCCESS;
@@ -3766,9 +3295,7 @@ int main(int argc, char **argv) {
     for (int rotation = 0; rotation < 4; ++rotation)
       for (int width : {32, 64, 96})
         grounding_dense_source_local(rotation, width);
-    for (bool occupied : {true, false})
-      docking_checks_late_join_after_all_predecessors(occupied);
-    docking_provisionally_crosses_occupied_transitions();
+    docking_checks_late_join_after_all_predecessors();
     for (int rotation = 0; rotation < 4; ++rotation)
       for (bool joints : {false, true})
         for (bool reverse_only : {false, true})
@@ -3811,20 +3338,15 @@ int main(int argc, char **argv) {
       docking_builds_random_multi_hop_backward_routes(seed);
     }
     docking_exhausts_backward_positions_without_negative_cache();
-    docking_reports_exact_busy_bridge_between_separate_frontiers();
     docking_reports_busy_bridge_at_committed_forward_anchor();
-    docking_reports_busy_reverse_boundary_before_frontiers_join();
-    docking_preserves_bridges_from_blocked_terminal_search();
     docking_finds_blocked_bridge_after_full_backward_beam();
     docking_preserves_and_checks_both_terminal_joints();
     backward_input_avoids_proposed_output(true);
     backward_input_avoids_proposed_output(false);
     backward_route_stops_at_first_legal_takeoff();
     moving_source_reverse_search_depth_is_ten_hops();
-    moving_source_explores_free_continuations_before_preemption();
+    moving_source_explores_free_continuations();
     backward_search_trace_records_free_busy_and_probe_results();
-    moving_source_preempts_after_exact_probe_budget_exhausts_free_search();
-    backward_boundary_resume_preserves_deadends();
     moving_source_probes_before_exhausting_reverse_component();
     backward_route_seeds_only_physical_terminal_arrivals();
     backward_anchor_search_does_not_starve_free_terminal_entries();

@@ -12,6 +12,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -25,6 +26,29 @@ void require(bool condition, const std::string &message) {
   if (!condition) {
     throw Failure(message);
   }
+}
+
+void requireOwnershipConflict(pnr::RouteDesign &router, rtl::Design &design)
+{
+    router.preserve_routes = true;
+    try
+    {
+        router.checkSharedRoutePrefixOwners(design);
+    }
+
+    catch (const std::runtime_error &error)
+    {
+        require(router.route_stage_failed &&
+                    std::string_view(error.what()) ==
+                        "routing failed: inconsistent shared route ownership",
+                "ownership audit reported the wrong failure");
+        require(router.route_todo.empty() && router.pending_route_todo.empty() &&
+                    router.fanout_route_todo.empty(),
+                "ownership audit scheduled work during failure");
+        return;
+    }
+
+    throw Failure("ownership conflict did not stop the routing stage");
 }
 
 NodeMask bit(int node) { return NodeMask{0, 1} << node; }
@@ -346,17 +370,12 @@ void cross_source_shared_prefix_requires_same_source_owner() {
   fixture.addRoute(stale_net, stale_driver, "stale_output",
                    std::move(stale_route), "stale_route");
 
-  std::vector<pnr::RouteDesign::RouteTask> tasks;
-  require(pnr::RouteDesign::repairStaleSharedRoutePrefixes(fixture.design,
-                                                           tasks) == 1,
-          "cross-source shared prefix was accepted without a same-source owner");
-  require(tasks.size() == 1 && tasks.front().net == &stale_net,
-          "shared-prefix repair did not requeue only the stale source tree");
+  pnr::RouteDesign router;
+  requireOwnershipConflict(router, fixture.design);
   require(!boundRoute(owner_net.routes.front()).empty(),
           "shared-prefix repair removed the valid physical owner");
-  require(stale_net.routes.front().owner == nullptr &&
-              stale_net.routes.front().route_index == std::numeric_limits<size_t>::max(),
-          "shared-prefix repair retained the cross-source replica");
+  require(!boundRoute(stale_net.routes.front()).empty(),
+          "ownership audit cut the route with a cross-source replica");
   fpga::Tile *tile = fpga::Device::current().getTile(1, 1);
   require(tile && (tile->cb.src.jump & bit(17)) != NodeMask{},
           "shared-prefix repair released the valid owner's lease");
@@ -607,19 +626,14 @@ void incomplete_owner_keeps_completed_shared_sibling_valid() {
 
   // Moving may leave the private trunk owner incomplete while a completed
   // sibling uses its prefix; this is a valid intermediate ownership state.
-  std::vector<pnr::RouteDesign::RouteTask> tasks;
-  require(pnr::RouteDesign::repairStaleSharedRoutePrefixes(fixture.design,
-                                                           tasks) == 0,
-          "incomplete trunk owner was omitted from shared-prefix validation");
-  require(
-      tasks.empty(),
-      "valid completed sibling was destructively scheduled for prefix repair");
+  pnr::RouteDesign router;
+  router.checkSharedRoutePrefixOwners(fixture.design);
   require(!boundRoute(owner_net.routes.front()).empty() &&
               !boundRoute(sibling_net.routes.front()).empty(),
           "shared-prefix validation removed a valid incomplete-owner tree");
 }
 
-void randomized_shared_prefix_repairs_return_to_source_state() {
+void randomized_shared_prefix_audit_preserves_leases() {
   std::mt19937 rng(0x5a17c0deU);
   std::uniform_int_distribution<int> prefix_length(2, 6);
   std::uniform_int_distribution<int> branch_count(2, 5);
@@ -646,11 +660,8 @@ void randomized_shared_prefix_repairs_return_to_source_state() {
       damaged.net->routes[1].route_index = damaged.net->routes[0].route_index;
     }
 
-    std::vector<pnr::RouteDesign::RouteTask> tasks;
-    require(pnr::RouteDesign::repairStaleSharedRoutePrefixes(fixture.design,
-                                                             tasks) == 0,
-            "valid shared route tree was incorrectly classified as stale");
-    require(tasks.empty(), "valid shared route tree generated repair tasks");
+    pnr::RouteDesign router;
+    router.checkSharedRoutePrefixOwners(fixture.design);
 
     std::uniform_int_distribution<int> corrupt_step(0, damaged_length - 1);
     size_t corrupt_index = 1 + static_cast<size_t>(corrupt_step(rng));
@@ -663,10 +674,7 @@ void randomized_shared_prefix_repairs_return_to_source_state() {
     // Shared is a route-tree annotation, not a reference-count exemption.
     // Every surviving route still references the prefix, so metadata damage
     // must not trigger destructive rerouting or release physical leases.
-    size_t repaired =
-        pnr::RouteDesign::repairStaleSharedRoutePrefixes(fixture.design, tasks);
-    require(repaired == 0 && tasks.empty(),
-            "collectively referenced prefix was destructively repaired");
+    router.checkSharedRoutePrefixOwners(fixture.design);
     for (rtl::NetRouteBinding &binding : damaged.net->routes) {
       require(!boundRoute(binding).empty(),
               "collective prefix validation removed a surviving route");
@@ -683,7 +691,7 @@ void randomized_shared_prefix_repairs_return_to_source_state() {
   }
 }
 
-void cross_source_private_node_conflict_repairs_both_trees() {
+void cross_source_private_node_conflict_preserves_both_trees() {
   resetGrid(24, 8);
   TestDesign fixture;
   rtl::Module &module = fixture.addModule();
@@ -694,10 +702,8 @@ void cross_source_private_node_conflict_repairs_both_trees() {
   BuiltTree second = addSharedTree(fixture, module, rng, 9, 2, 1, "second");
   BuiltTree control = addSharedTree(fixture, module, rng, 17, 2, 1, "control");
 
-  std::vector<pnr::RouteDesign::RouteTask> tasks;
-  require(pnr::RouteDesign::repairStaleSharedRoutePrefixes(fixture.design,
-                                                           tasks) == 0,
-          "valid independent route trees were classified as conflicting");
+  pnr::RouteDesign router;
+  router.checkSharedRoutePrefixOwners(fixture.design);
 
   // Reproduce a final-state ownership bug: a private fragment in the second
   // driver tree names the same physical route node as the first driver tree.
@@ -717,51 +723,24 @@ void cross_source_private_node_conflict_repairs_both_trees() {
   second_fragment.from_wire_name = first_fragment.from_wire_name;
   second_fragment.src_wire_name = first_fragment.src_wire_name;
   second_fragment.dst_wire_name = first_fragment.dst_wire_name;
-  const fpga::Coord conflicting_coord = first_fragment.from;
-  const int conflicting_src = first_fragment.jump;
+  requireOwnershipConflict(router, fixture.design);
+  const auto all_kept = [](const rtl::Net &net)
+  {
+    return std::all_of(net.routes.begin(), net.routes.end(),
+                       [](const auto &binding) { return binding.owner != nullptr; });
+  };
+  require(all_kept(*first.net) && all_kept(*second.net),
+          "ownership audit cut one of the conflicting source trees");
 
-  const size_t first_routes = first.net->routes.size();
-  const size_t second_routes = second.net->routes.size();
-  size_t repaired =
-      pnr::RouteDesign::repairStaleSharedRoutePrefixes(fixture.design, tasks);
-  require(repaired == first_routes + second_routes,
-          "cross-source repair did not remove both conflicting source trees");
-  require(tasks.size() == first_routes + second_routes,
-          "cross-source repair did not recreate every conflicting route task");
-
-  std::vector<pnr::RouteDesign::RouteTask> generic_tasks;
-  std::vector<pnr::RouteDesign::RouteTask> fanout_tasks;
-  require(pnr::RouteDesign::scheduleSharedPrefixRepairs(tasks, generic_tasks,
-                                                        fanout_tasks) == 2,
-          "cross-source repair did not schedule one Generic seed per driver");
-  require(generic_tasks.size() == 2,
-          "cross-source repair lost a conflicting driver seed");
-  require(fanout_tasks.size() == first_routes + second_routes - 2,
-          "cross-source repair did not defer all dependent branches");
-
-  for (rtl::NetRouteBinding &binding : first.net->routes) {
-    require(binding.owner == nullptr,
-            "first conflicting source retained old route storage");
-  }
-  for (rtl::NetRouteBinding &binding : second.net->routes) {
-    require(binding.owner == nullptr,
-            "second conflicting source retained old route storage");
-  }
   for (rtl::NetRouteBinding &binding : control.net->routes) {
     require(!boundRoute(binding).empty(),
             "cross-source repair modified an unrelated control tree");
   }
-  const fpga::Tile *conflicting_tile =
-      fpga::Device::current().getTile(conflicting_coord.x, conflicting_coord.y);
-  require(
-      conflicting_tile &&
-          (conflicting_tile->cb.src.jump & bit(conflicting_src)) == NodeMask{},
-      "cross-source repair retained the deliberately duplicated source lease");
   require(regionHasLeases(17, 23, 0, 6),
           "cross-source repair released the unrelated control tree");
 }
 
-void protected_owner_wins_a_cross_source_node_conflict() {
+void cross_source_node_conflict_preserves_protected_owner() {
   resetGrid(16, 8);
   TestDesign fixture;
   rtl::Module &module = fixture.addModule();
@@ -791,19 +770,12 @@ void protected_owner_wins_a_cross_source_node_conflict() {
   ordinary_fragment.src_wire_name = reserved_fragment.src_wire_name;
   ordinary_fragment.dst_wire_name = reserved_fragment.dst_wire_name;
 
-  std::vector<pnr::RouteDesign::RouteTask> tasks;
-  size_t repaired =
-      pnr::RouteDesign::repairStaleSharedRoutePrefixes(fixture.design, tasks);
-
-  // A protected infrastructure tree remains the physical owner while the
-  // conflicting ordinary tree is removed and returned to Generic routing.
-  require(repaired == ordinary.net->routes.size() && tasks.size() == 1
-              && tasks.front().net == ordinary.net,
-          "cross-source repair did not reschedule only the ordinary owner");
+  pnr::RouteDesign router;
+  requireOwnershipConflict(router, fixture.design);
   require(!boundRoute(reserved.net->routes.front()).empty(),
           "cross-source repair removed the protected physical owner");
-  require(ordinary.net->routes.front().owner == nullptr,
-          "cross-source repair retained the conflicting ordinary owner");
+  require(!boundRoute(ordinary.net->routes.front()).empty(),
+          "ownership audit cut the conflicting ordinary owner");
   fpga::Tile *tile = fpga::Device::current().getTile(
       reserved_fragment.from.x, reserved_fragment.from.y);
   require(tile && (tile->cb.src.jump & bit(reserved_fragment.jump)) != NodeMask{},
@@ -846,9 +818,9 @@ int main() {
     moving_parent_transfers_private_suffix_to_descendant();
     moving_parent_distributes_ownership_across_branch_depths();
     incomplete_owner_keeps_completed_shared_sibling_valid();
-    randomized_shared_prefix_repairs_return_to_source_state();
-    cross_source_private_node_conflict_repairs_both_trees();
-    protected_owner_wins_a_cross_source_node_conflict();
+    randomized_shared_prefix_audit_preserves_leases();
+    cross_source_private_node_conflict_preserves_both_trees();
+    cross_source_node_conflict_preserves_protected_owner();
     repeated_stage_entries_share_one_timeout_budget();
   } catch (const std::exception &error) {
     std::fprintf(stderr, "repair_prefixes_test failed: %s\n", error.what());

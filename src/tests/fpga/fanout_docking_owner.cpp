@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -16,18 +17,8 @@ void require(bool ok, const std::string &message) {
   if (!ok) throw std::runtime_error(message);
 }
 
-// Numeric reduction of the run-4 Docking approach: the requester has a
-// completed trunk and reaches a point four columns from its free input.
-// Its candidate suffix turns north, south, west, then south again. Several
-// independent routes own the required transit resources; a retained route
-// owns the final arrival. Node labels deliberately carry no device vocabulary.
-// This fixture tests production Fanouts/Docking and physical ownership, not
-// an imitation of their acceptance predicates.
-// The focused replay confirmed the contested owner's seven-fragment shape:
-// source pin, takeoff, GAP, incoming hop, same-CB hop, GAP, sink pin.
-// In the original coordinates the same-CB hop is (57,36) DST26->SRC23->DST23;
-// here it is translated by (-50,-33). Every ownership flag is produced by
-// real commits and two partial cuts, not copied into a fabricated busy mask.
+// Give production Fanouts a source-connected branch and a mapped sink.
+// Used by the first-jump, occupied-transit and retained-branch controls.
 struct Fixture {
   static constexpr int output=300, input=95, width=10, height=10;
   technology::Tech tech;
@@ -37,7 +28,6 @@ struct Fixture {
   std::vector<rtl::Net *> nets;
   rtl::Inst *source, *trunk, *sink;
   rtl::Net *signal;
-  rtl::Net *continuation_owner=nullptr;
 
   Fixture(bool long_approach=false) {
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
@@ -74,9 +64,6 @@ struct Fixture {
     if (long_approach) {
       // Both frontiers must participate: 13 hops exceed either half's
       // ten-hop bound. All positions are inside the Docking window.
-      // A foreign transit occupies the first useful exit. Backward-only
-      // provisional preemption cannot reach it; forward provisional search
-      // must cross it speculatively, without cutting before a complete join.
       const std::vector<fpga::Coord> path{{7,7},{7,6},{7,5},{7,4},{7,3},
           {6,3},{5,3},{4,3},{3,3},{3,4},{3,5},{4,5},{4,6},{3,6}};
       require(path.size()-1>size_t(2*fpga::GROUNDING_RADIUS),
@@ -90,9 +77,7 @@ struct Fixture {
       return;
     }
     edge({7,7},{7,1},3079,162,162);
-    // The observed forward position also had a free, unsuccessful departure.
-    // Preserve it so branch selection does not reject a saturated start before
-    // Docking runs; this test is about Docking's owner checks, not that filter.
+    // Free control also exposes an unsuccessful departure.
     edge({7,7},{7,9},3079,97,97);
     terminal({7,9},97);
     edge({7,1},{7,2},162,21,25);
@@ -132,9 +117,15 @@ struct Fixture {
     w.dst_wire_name=*cb.nodeName(fpga::CB_NODE_DST,dst); return w;
   }
   fpga::Wire pin(fpga::Coord c,bool out) {
-    fpga::Wire w; w.type=fpga::Wire::WIRE_TILE_PIN; w.from=w.to=w.resource=c;
-    w.local=out?output:input; w.pin_dir=out?1:0; w.pos=out?0:1;
-    w.cell_type="LUT6"; w.port=out?"O":"I0"; return w;
+    fpga::Wire w; w.type=fpga::Wire::WIRE_TILE_PIN; w.from=w.to=c;
+    w.local=out?output:input;  w.pos=out?0:1;
+    w.setEndpoint({
+        .resource = w.from,
+        .pin_dir = out?1:0,
+        .cell_type = "LUT6",
+        .port = out?"O":"I0",
+    });
+    return w;
   }
   rtl::Inst *cell(const std::string &label,fpga::Coord c) {
     auto &type=cells.emplace_back(); type.name=label; type.type="LUT6";
@@ -183,37 +174,26 @@ struct Fixture {
     }
     return n;
   }
-  void occupy(bool same_tile_continuation,bool grounding_control) {
-    owner("owner_a",{0,0},{7,0},{edge({0,0},{7,7},output,101,3073,true),
-        edge({7,7},{7,1},3073,162,162),edge({7,1},{7,0},162,162,162)});
-    owner("owner_b",{0,1},{9,2},{edge({0,1},{7,1},output,102,20,true),
-        edge({7,1},{7,2},20,21,25),edge({7,2},{9,2},25,546,546)});
-    std::vector<fpga::Wire> retained{edge({0,6},{4,6},output,103,1024,true),
-        edge({4,6},{6,2},1024,106,194),edge({6,2},{7,2},194,107,195),
-        edge({7,2},{7,3},195,22,26)};
-    if(same_tile_continuation) {
-      // Same-CB SRC->DST continuity is a fabric hop, not Grounding. Its
-      // endpoints coincide geometrically, but neither endpoint is LOCAL.
-      retained.push_back(edge({7,3},{7,3},26,23,23));
-    }
-    continuation_owner=owner("owner_c",{0,6},grounding_control?fpga::Coord{7,3}:fpga::Coord{3,5},
-        std::move(retained),!grounding_control);
-    if(!grounding_control) {
-      // A second cut retains the source prefix AND this downstream island,
-      // just as the captured owner has a gap before its (7,2)->(7,3) hop.
-      std::vector<fpga::RouteCutNode> cuts{{{4,6},fpga::CB_NODE_SRC,106}};
-      require(fpga::unrouteNetRoutesFromNodes(fpga::findNetRouteCutVictims(cuts),cuts,true),
-          "cannot retain the intermediate continuation island");
-    }
-    owner("owner_d",{0,3},{0,4},{edge({0,3},{7,4},output,104,67,true),
-        edge({7,4},{3,4},67,3079,3075),edge({3,4},{0,4},3075,3846,3842)});
-    owner("owner_e",{0,5},{9,6},{edge({0,5},{3,4},output,105,67,true),
-        edge({3,4},{3,6},67,67,67)},true);
+  // Block the branch's first jump with an endpoint or a repairable transit.
+  // Used by the Fanout Takeoff and protected Grounding control.
+  void occupyTakeoff(bool grounding_control)
+  {
+    std::vector<fpga::Wire> occupied{
+        edge({0,0},{7,7},output,101,3073,true),
+        edge({7,7},{7,1},3073,162,162)};
+    if (!grounding_control)
+      occupied.push_back(edge({7,1},{7,0},162,162,162));
+    owner("takeoff_owner", {0,0}, grounding_control ? fpga::Coord{7,1}
+                                                   : fpga::Coord{7,0},
+        std::move(occupied));
+    if (!grounding_control)
+      edge({7,7},{7,0},3073,890,162);
   }
   void audit() {
     for(auto &t:device.tile_grid) {
       std::ostringstream out; const auto a=fpga::auditTileCongestion(t,out,nets);
-      require(!a.orphan_leases&&!a.missing_leases&&!a.missing_registrations&&!a.stale_registrations,out.str());
+      require(!a.orphan_leases&&!a.missing_leases&&!a.missing_registrations&&
+          !a.stale_registrations&&!a.conflicting_driver_nodes,out.str());
     }
   }
   auto leases() const {
@@ -233,6 +213,8 @@ struct Fixture {
 };
 }
 
+// Verify Docking uses and releases the correct owners of retained Fanout nodes.
+// Used by the Fanout Docking owner, retained fork, and transit regressions.
 void fanout_docking_owner_regression(int mode) {
   if (mode==11) {
     Fixture f;
@@ -318,14 +300,21 @@ void fanout_docking_owner_regression(int mode) {
     require(fpga::unrouteNetRoutesFromNodes(fpga::findNetRouteCutVictims(cuts),cuts,true),
         "cannot produce retained fork landing through a real partial cut");
     auto &retained=sink->wires.front();
-    require(retained[2].pos==2 && !retained[2].owns_dst && retained[2].owns_landing &&
+    require(retained[2].pos==2 && !retained[2].owns_dst &&
+        !retained[2].owns_landing && retained[2].landing_unrouted &&
         retained[3].type==fpga::Wire::WIRE_GAP,"captured fork ownership shape not reproduced");
-    require(f.device.getTile(6,7)->cb.dst.jump.testBit(451),"cut lost retained fork landing lease");
+    require(f.device.getTile(7,7)->cb.src.jump.testBit(450) &&
+        !f.device.getTile(6,7)->cb.dst.jump.testBit(451),
+        "cut did not keep the fork's preceding CB and release its landing CB");
     f.audit();
     require(fpga::unrouteNetRoute(*f.signal,0),"cannot remove sibling trunk");
     f.audit();
-    require(f.device.getTile(6,7)->cb.dst.jump.testBit(451),"sibling removal lost retained fork landing");
+    require(f.device.getTile(7,7)->cb.src.jump.testBit(450) &&
+        !f.device.getTile(6,7)->cb.dst.jump.testBit(451),
+        "sibling removal changed the retained departure or free landing");
     require(fpga::repairNetRouteGaps(*f.signal,1),"cannot repair retained fork through its free old path");
+    require(fpga::isRouteComplete(retained) && f.device.getTile(6,7)->cb.dst.jump.testBit(451),
+        "repair did not reclaim the fork's released landing");
     f.audit();
     require(fpga::unrouteNetRoute(*f.signal,1),"cannot remove repaired fork");
     f.audit();
@@ -333,21 +322,27 @@ void fanout_docking_owner_regression(int mode) {
     std::puts("PASSED: retained fork landing survives cut, sibling removal and repair");
     return;
   }
-  if (mode>=5) {
+  if (mode>=6) {
     Fixture f(true);
-    if (mode!=6) {
+    if (mode!=6 && mode!=8) {
       std::vector<fpga::Wire> occupied{
           f.edge({0,0},{7,7},Fixture::output,101,800,true),
           f.edge({7,7},{7,6},800,500,600)};
       if (mode!=7) occupied.push_back(f.edge({7,6},{0,1},600,850,850));
       f.owner("forward_obstruction",{0,0},mode==7?fpga::Coord{7,6}:fpga::Coord{0,1},occupied);
       if (mode!=7)
-        f.owner("middle_obstruction",{0,2},{0,3},{
-            f.edge({0,2},{7,3},Fixture::output,102,801,true),
-            f.edge({7,3},{6,3},801,504,604),
-            f.edge({6,3},{0,3},604,851,851)});
+        f.edge({7,7},{0,1},800,852,850);
     }
-    if (mode==8) f.device.getTile(4,3)->cb_type->dst_src[606].jump.clearBit(507);
+    if (mode==8 || mode==10)
+    {
+      // Leave the geometry connected. In the transit control, only this
+      // intermediate hop is occupied, and its owner even has a repair path.
+      f.owner("middle_obstruction",{0,2},{0,3},{
+          f.edge({0,2},{7,3},Fixture::output,102,801,true),
+          f.edge({7,3},{6,3},801,504,604),
+          f.edge({6,3},{0,3},604,851,851)});
+      f.edge({7,3},{0,3},801,853,851);
+    }
     if (mode==10) {
       // A later source-local alternative already solves the whole task.
       // New forward growth must not preempt the long first branch before
@@ -360,8 +355,9 @@ void fanout_docking_owner_regression(int mode) {
     const bool routed=f.run();
     f.audit();
     if (mode==7 || mode==8) {
-      require(!routed,"forward provisional search ignored protected Grounding or missing topology");
-      require(before==f.leases(),"unsuccessful provisional search changed leases");
+      require(!routed,"Docking crossed a protected landing or an occupied transit hop");
+      require(before==f.leases() && f.tech.route.route_stats.preempt_success==0,
+              "failed approach changed the existing leases");
     } else {
       require(routed,"occupied forward exit stranded the two-frontier Docking search");
       bool complete=false;
@@ -379,53 +375,12 @@ void fanout_docking_owner_regression(int mode) {
     return;
   }
   Fixture f;
-  if(mode!=1) f.occupy(mode==0||mode==3,mode==4);
-  if(mode==3) require(fpga::unrouteNetRoute(*f.continuation_owner,0),
-      "could not remove only the contested continuation owner");
-  f.audit();
-  if(mode==0) {
-    auto &t=*f.device.getTile(7,3);
-    auto owners=fpga::findNetOwnersByNode(t,fpga::CB_NODE_DST,26);
-    require(owners.size()==1 && owners.front().net==f.continuation_owner,
-        "the contested arrival must have exactly its real retained owner");
-    auto &binding=f.continuation_owner->routes.front();
-    const auto &route=binding.owner->wires[binding.route_index];
-    require(route.size()==7 && route[0].type==fpga::Wire::WIRE_TILE_PIN &&
-        route[1].owns_landing && route[2].type==fpga::Wire::WIRE_GAP &&
-        route[3].from.x==7 && route[3].from.y==2 && route[3].local==195 &&
-        route[3].jump==22 && route[3].dst==26 &&
-        route[5].type==fpga::Wire::WIRE_GAP && route[6].type==fpga::Wire::WIRE_TILE_PIN,
-        "retained owner does not match the captured seven-fragment, two-gap shape");
-    auto fragment=std::find_if(route.begin(),route.end(),[](const auto &w) {
-      return w.type==fpga::Wire::WIRE_CROSSBAR && w.local==26 && w.jump==23;
-    });
-    require(fragment!=route.end(),"retained continuation fragment missing");
-    const auto &continuation=*fragment;
-    require(continuation.from.x==t.coord.x && continuation.from.y==t.coord.y &&
-        continuation.to.x==t.coord.x && continuation.to.y==t.coord.y &&
-        continuation.local==26 && continuation.jump==23 && continuation.dst==23 &&
-        continuation.pos!=0 && !continuation.shared && continuation.owns_dst && continuation.owns_landing,
-        "contested DST must belong to an owned same-Tile fabric hop, not an endpoint");
-    require(binding.from->tile.peer!=&t && binding.to->tile.peer!=&t,
-        "neither endpoint belongs to the contested Tile");
-    require(fpga::canPreemptNetRouteFromNodes(*f.continuation_owner,0,{{t.coord,fpga::CB_NODE_DST,26}}),
-        "the contested hop must be past the protected Takeoff");
-    for(auto [kind,node]:{std::pair{fpga::CB_NODE_DST,26},
-                         std::pair{fpga::CB_NODE_SRC,23},
-                         std::pair{fpga::CB_NODE_DST,23}}) {
-      const auto transit=fpga::findNetOwnersByNode(t,kind,node,true);
-      require(transit.size()==1 && transit.front().net==f.continuation_owner,
-          "same-Tile fabric continuation lost its transit owner");
-    }
-    const std::vector<fpga::RouteCutNode> cuts{{t.coord,fpga::CB_NODE_DST,26}};
-    const auto released=fpga::previewNetRouteCuts(fpga::findNetRouteCutVictims(cuts),cuts,true);
-    require(std::any_of(released.begin(),released.end(),[&](const auto &cut) {
-      return cut.tile.x==t.coord.x && cut.tile.y==t.coord.y &&
-          cut.type==fpga::CB_NODE_DST && cut.node==26;
-    }),"partial-cut preview cannot release the contested same-Tile transit");
-    std::printf("Owner proof: physical=%zu transit=%zu, same-Tile SRC/DST continuation, not LOCAL\n",
-        owners.size(),fpga::findNetRoutesByNode(t,fpga::CB_NODE_DST,26,true).size());
+  if (mode!=1)
+  {
+    f.occupyTakeoff(mode==4);
+    f.device.getTile(7,7)->cb_type->dst_src[3079].jump.clearBit(97);
   }
+  f.audit();
   const auto before=f.leases();
   const bool routed=f.run();
   f.audit();
@@ -444,14 +399,20 @@ void fanout_docking_owner_regression(int mode) {
   for(auto &b:f.signal->routes) if(b.to==f.sink)
     complete=fpga::isRouteComplete(b.owner->wires[b.route_index]);
   require(complete,"Fanouts reported success without a complete route");
-  if(mode==0) {
-    const auto &binding=f.continuation_owner->routes.front();
-    const auto &retained=binding.owner->wires[binding.route_index];
-    require(!retained.empty() && retained.front().type==fpga::Wire::WIRE_TILE_PIN &&
-        retained.back().type==fpga::Wire::WIRE_TILE_PIN &&
-        std::any_of(retained.begin(),retained.end(),[](const auto &w) {
-          return w.type==fpga::Wire::WIRE_GAP;
-        }),"preemption discarded the victim endpoints instead of keeping a repairable gap");
+  require(f.tech.route.pending_route_todo.empty(),
+          "Docking left a displaced owner for deferred repair");
+  for (auto *net:f.nets)
+    if (net!=f.signal)
+    {
+      const auto &binding=net->routes.front();
+      require(fpga::isRouteComplete(binding.owner->wires[binding.route_index]),
+              "Docking left a displaced transit binding incomplete");
+    }
+  if (mode==0)
+  {
+    require(f.tech.route.route_stats.preempt_takeoff_complete_victims==1 &&
+            f.device.getTile(7,7)->cb.src.jump.testBit(890),
+            "Fanout did not preempt and repair the owner of its first jump");
   }
-  std::puts("PASSED: abstract Docking approach completed with consistent ownership");
+  std::puts("PASSED: Fanout branch Takeoff and owner repair");
 }

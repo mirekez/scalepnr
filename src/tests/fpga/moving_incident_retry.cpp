@@ -7,6 +7,8 @@
 using routing_tests::SourceInputFixture;
 using routing_tests::require;
 
+// Verify a second move finishes the failed input and the output it invalidates.
+// Used by the moving_incident_retry regression.
 void moving_incident_retry_regression() {
   // The native failure moved a register for one input, rerouted its output,
   // then hard-exited on another input before trying a second placement.
@@ -68,8 +70,8 @@ void moving_incident_retry_regression() {
       // Both top-level dispatch paths must repair the failed input at the new location.
       require(done && f.source->tile.peer == &f.tile({1,0}),
           "remaining input hard-failed before alternative destination search: " + failure);
-      // Earlier-run placement protection must survive, but its completion
-      // flag cannot survive a move with incident output repairs still pending.
+      // Earlier-run placement protection survives the move. Marking the cell
+      // completed again is the stage's job.
       if (mode == 3)
         require(f.source->outline.fixed && !f.source->pnr_completed,
             "fixed-cell routing lost protection or kept stale completion");
@@ -77,13 +79,10 @@ void moving_incident_retry_regression() {
           "destination retry replaced the logical input binding");
       require(f.tile({2,0}).hasFreeElement(fpga::ELEMENT_FD) &&
           !f.tile({1,0}).hasFreeElement(fpga::ELEMENT_FD), "move leaked a register reservation");
-      // Rerouting the moved output is mandatory work, not a lost completed task.
-      auto pending = std::find_if(router.pending_route_todo.begin(), router.pending_route_todo.end(),
-          [&](const auto& task) { return task.from == f.source && task.to == f.sink; });
-      require(pending != router.pending_route_todo.end(), "retry lost the invalidated output task");
-      auto reroute = *pending;
-      require(router.routeTaskOrFail(reroute, "Moving destinations", 5, true, false),
-          "output could not be rerouted after successful input relocation");
+      require(router.routeTaskIsComplete(output) &&
+              std::none_of(router.pending_route_todo.begin(), router.pending_route_todo.end(),
+                  [&](const auto& task) { return task.from == f.source && task.to == f.sink; }),
+              "destination retry did not finish the moved output in the same call");
       for (auto* net : {f.enable, f.signal})
         for (const auto& binding : net->routes)
           require(binding.owner && binding.route_index < binding.owner->wires.size() &&

@@ -1,4 +1,5 @@
 #include "Docking.h"
+#include "route/RouteFanouts.h"
 #include "RoutePreemption.h"
 #include "RegBunch.h"
 #include "TimingPath.h"
@@ -9,8 +10,13 @@
 #include "Module.h"
 #include "NetDesignatorIndex.h"
 #include "Tile.h"
-#include "route/RoutePassState.h"
-#include "route/RouteDiagnostics.h"
+#include "route/Docking.h"
+#include "route/FastSearch.h"
+#include "route/RouteDump.h"
+#include "route/RouteHelpers.h"
+#include "route/RouteTaskTiming.h"
+#include "route/RouteMoving.h"
+#include "route/RouteDiagnostic.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -549,7 +555,6 @@ void addRoute(fpga::Tile& tile, TestRoute& route, const std::string& name)
     fragment.jump = route.exit;
     fragment.dst = route.exit;
     fragment.joint = route.joint;
-    fragment.net_name = name;
     wires.push_back(fragment);
 
     tile.cb.src.jump |= bit(route.exit);
@@ -1117,13 +1122,6 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
     require(pnr::canPreemptMovingRoute(false, true),
         "Generic/Fanout routing inherited the Moving endpoint restriction");
 
-    // Generic and Fanout skip source-tree reset scans; Moving alone needs the
-    // state while rebuilding a relocated cell hierarchy.
-    require(!pnr::routeBatchNeedsSourceTreeResetState(false),
-        "non-Moving batch requested source-tree reset scans");
-    require(pnr::routeBatchNeedsSourceTreeResetState(true),
-        "Moving batch skipped required source-tree reset scans");
-
     // Check: partial Fanout advancement keeps the Fanout stage active.
     require(pnr::fanoutPassMadeProgress(0, 1, 0),
         "Fanout advancement was treated as a low_progress pass");
@@ -1262,16 +1260,6 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
             && !pnr::immediateMovingInputMayPreempt(false, true, true),
         "Moving input repair did not preserve focused transit preemption");
 
-    pnr::RouteAttemptPreemption enabled_attempt =
-        pnr::genericRouteAttemptPreemption(true);
-    pnr::RouteAttemptPreemption disabled_attempt =
-        pnr::genericRouteAttemptPreemption(false);
-    // Check: initial Generic routing cannot enable transit displacement while
-    // silently leaving its final docking boundary non-preemptible.
-    require(enabled_attempt.transit && enabled_attempt.docking
-            && !disabled_attempt.transit && !disabled_attempt.docking,
-        "initial Generic route lost docking preemption argument propagation");
-
     struct RollbackTask {
         int source = 0;
     };
@@ -1285,21 +1273,6 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
             && rollback_tasks[0].source == 1 && rollback_tasks[1].source == 3,
         "Moving rollback forgot a foreign transit-preemption victim");
 
-    // Check: a Moving Generic seed first releases stale partial source siblings.
-    require(pnr::resetIncompleteSourceTree(true, false, false, true),
-        "Moving retained an incomplete source tree ahead of its Generic seed");
-    require(!pnr::resetIncompleteSourceTree(true, true, false, true),
-        "Moving reset the source tree while processing a Fanout sibling");
-    require(!pnr::resetIncompleteSourceTree(true, false, true, true),
-        "Moving reset a source tree that already had a complete seed");
-    require(!pnr::resetIncompleteSourceTree(false, false, false, true),
-        "Generic/Fanout routing inherited Moving source-tree repair");
-    require(!pnr::incompleteBindingBlocksMovingSeed(true, true, false),
-        "Moving treated its current incremental prefix as a stale sibling");
-    require(pnr::incompleteBindingBlocksMovingSeed(false, true, false),
-        "Moving ignored an incomplete sibling holding the source tree");
-    require(!pnr::incompleteBindingBlocksMovingSeed(false, true, true),
-        "Moving treated a complete Fanout seed as stale state");
     require(pnr::movingFocusPlacementsExhausted(71, 71),
         "Moving did not defer a focus after exhausting its placement set");
     require(!pnr::movingFocusPlacementsExhausted(70, 71),
@@ -1729,14 +1702,6 @@ void preempted_fanout_siblings_remain_deferred_during_basic_routing()
             && !pnr::deferFanoutRepairToMoving(true, true)
             && !pnr::deferFanoutRepairToMoving(false, false),
         "Fanout demoted repair did not preserve stage ordering");
-
-    // Check: only actual Fanout work owns a removable branch suffix.
-    require(pnr::failedContinuationOwnsOnlyBranch(false, true, true),
-        "Fanout continuation failure selected whole-tree cleanup");
-    require(!pnr::failedContinuationOwnsOnlyBranch(true, false, false),
-        "Moving Generic continuation was mislabeled as a removable fanout branch");
-    require(!pnr::failedContinuationOwnsOnlyBranch(false, false, false),
-        "Generic trunk failure selected branch-only cleanup");
 
     // Check: a Generic repair cannot remain mislabeled inside the deferred Fanout queue.
     require(pnr::promoteGenericOutOfFanoutQueue(false, true),
@@ -2296,7 +2261,6 @@ void routeRegressionTasks(RegressionRoutingMode mode, std::vector<RegressionTask
             fragment.local = task.source_local;
             fragment.jump = task.source_exit;
             fragment.pos = 0;
-            fragment.net_name = task.name;
             task.route = {fragment};
             leaseRegressionFragment(fragment);
             task.routed = true;
@@ -2312,7 +2276,6 @@ void routeRegressionTasks(RegressionRoutingMode mode, std::vector<RegressionTask
         shared.jump = task.source_exit;
         shared.pos = 1;
         shared.shared = true;
-        shared.net_name = task.name;
 
         fpga::Wire branch;
         branch.type = fpga::Wire::WIRE_CROSSBAR;
@@ -2321,7 +2284,6 @@ void routeRegressionTasks(RegressionRoutingMode mode, std::vector<RegressionTask
         branch.local = task.source_local + 1;
         branch.jump = task.source_exit + 1;
         branch.pos = 1;
-        branch.net_name = task.name;
 
         task.route = {shared, branch};
         leaseRegressionFragment(branch);
@@ -2829,7 +2791,6 @@ void unroute_net_clears_multifragment_route_state()
     source_fragment.local = 64;
     source_fragment.jump = 10;
     source_fragment.pos = 0;
-    source_fragment.net_name = net.name;
     route.push_back(source_fragment);
 
     fpga::Wire transit_fragment;
@@ -2840,7 +2801,6 @@ void unroute_net_clears_multifragment_route_state()
     transit_fragment.jump = 11;
     transit_fragment.joint = 5;
     transit_fragment.pos = 1;
-    transit_fragment.net_name = net.name;
     route.push_back(transit_fragment);
 
     fpga::Wire sink_fragment;
@@ -2851,7 +2811,6 @@ void unroute_net_clears_multifragment_route_state()
     sink_fragment.jump = -1;
     sink_fragment.joint = 6;
     sink_fragment.pos = 1;
-    sink_fragment.net_name = net.name;
     route.push_back(sink_fragment);
 
     fpga::Wire pin_fragment;
@@ -2860,7 +2819,6 @@ void unroute_net_clears_multifragment_route_state()
     pin_fragment.to = sink.coord;
     pin_fragment.local = 70;
     pin_fragment.pos = 2;
-    pin_fragment.net_name = net.name;
     route.push_back(pin_fragment);
 
     source.cb.local.local |= bit(source_fragment.local);
@@ -2919,7 +2877,7 @@ void grounding_preemption_route_tree_unroute_frees_terminal_masks()
     driver.wires.resize(2);
 
     auto add_source_fragment = [&](std::vector<fpga::Wire>& route, int local, int src_bit,
-                                   fpga::Coord to, const std::string& name) {
+                                   fpga::Coord to) {
         fpga::Wire fragment;
         fragment.type = fpga::Wire::WIRE_CROSSBAR;
         fragment.from = source.coord;
@@ -2927,13 +2885,12 @@ void grounding_preemption_route_tree_unroute_frees_terminal_masks()
         fragment.local = local;
         fragment.jump = src_bit;
         fragment.pos = 0;
-        fragment.net_name = name;
         route.push_back(fragment);
         source.cb.local.local |= bit(local);
         source.cb.src.jump |= bit(src_bit);
     };
     auto add_transit_fragment = [](std::vector<fpga::Wire>& route, fpga::Tile& tile, fpga::Coord to,
-                                   int dst_bit, int src_bit, int joint_bit, const std::string& name) {
+                                   int dst_bit, int src_bit, int joint_bit) {
         fpga::Wire fragment;
         fragment.type = fpga::Wire::WIRE_CROSSBAR;
         fragment.from = tile.coord;
@@ -2942,14 +2899,13 @@ void grounding_preemption_route_tree_unroute_frees_terminal_masks()
         fragment.jump = src_bit;
         fragment.joint = joint_bit;
         fragment.pos = 1;
-        fragment.net_name = name;
         route.push_back(fragment);
         tile.cb.dst.jump |= bit(dst_bit);
         tile.cb.src.jump |= bit(src_bit);
         tile.cb.joint.jump |= bit(joint_bit);
     };
     auto add_terminal_fragment = [](std::vector<fpga::Wire>& route, fpga::Tile& tile,
-                                    int dst_bit, int joint_bit, int pin_bit, const std::string& name) {
+                                    int dst_bit, int joint_bit, int pin_bit) {
         fpga::Wire entry;
         entry.type = fpga::Wire::WIRE_CROSSBAR;
         entry.from = tile.coord;
@@ -2958,7 +2914,6 @@ void grounding_preemption_route_tree_unroute_frees_terminal_masks()
         entry.jump = -1;
         entry.joint = joint_bit;
         entry.pos = 1;
-        entry.net_name = name;
         route.push_back(entry);
 
         fpga::Wire pin;
@@ -2967,7 +2922,6 @@ void grounding_preemption_route_tree_unroute_frees_terminal_masks()
         pin.to = tile.coord;
         pin.local = pin_bit;
         pin.pos = 2;
-        pin.net_name = name;
         route.push_back(pin);
 
         tile.cb.dst.jump |= bit(dst_bit);
@@ -2978,13 +2932,13 @@ void grounding_preemption_route_tree_unroute_frees_terminal_masks()
 
     std::vector<fpga::Wire>& route0 = driver.wires[0];
     std::vector<fpga::Wire>& route1 = driver.wires[1];
-    add_source_fragment(route0, 80, 12, transit0.coord, net.name);
-    add_transit_fragment(route0, transit0, target0.coord, 30, 13, 5, net.name);
-    add_terminal_fragment(route0, target0, 31, 6, 90, net.name);
+    add_source_fragment(route0, 80, 12, transit0.coord);
+    add_transit_fragment(route0, transit0, target0.coord, 30, 13, 5);
+    add_terminal_fragment(route0, target0, 31, 6, 90);
 
-    add_source_fragment(route1, 81, 14, transit1.coord, net.name);
-    add_transit_fragment(route1, transit1, target1.coord, 32, 15, 7, net.name);
-    add_terminal_fragment(route1, target1, 33, 8, 91, net.name);
+    add_source_fragment(route1, 81, 14, transit1.coord);
+    add_transit_fragment(route1, transit1, target1.coord, 32, 15, 7);
+    add_terminal_fragment(route1, target1, 33, 8, 91);
 
     source.cb.src_deadend.jump |= bit(12);
     source.cb.src_deadend.jump |= bit(14);
@@ -3044,7 +2998,7 @@ void remote_endpoints_require_crossbar_fabric()
         wire.type = fpga::Wire::WIRE_TILE_PIN;
         wire.from = coord;
         wire.to = coord;
-        wire.resource = coord;
+        wire.setEndpoint({.resource = coord});
         wire.local = local;
         return wire;
     };
@@ -3135,6 +3089,8 @@ void releasing_fanout_suffix_keeps_parent_destination_lease()
         "parent trunk cleanup did not release its owned source");
 }
 
+// Check that a Fanout backstep frees the removed Tile's entire CB visit.
+// Used by the aggregate routing regression.
 void blocked_fanout_backstep_releases_only_last_private_hop()
 {
     std::vector<fpga::Tile*> tiles = resetDeviceGrid(4, 1);
@@ -3159,8 +3115,7 @@ void blocked_fanout_backstep_releases_only_last_private_hop()
     parent.jump = 21;
     parent.dst = 30;
     parent.shared = false;
-    // Once a continuation is appended, its source DST owns this landing.
-    // Backstepping must transfer ownership back to this retained fragment.
+    // The outgoing fragment from Tile 2 owns that Tile's incoming DST.
     parent.owns_landing = false;
 
     fpga::Wire blocked = parent;
@@ -3182,33 +3137,29 @@ void blocked_fanout_backstep_releases_only_last_private_hop()
 
     require(fpga::unrouteLastRouteStep(net, 0),
         "blocked Fanout backstep did not release its last private hop");
-    // Check: the shared trunk and private parent remain the next retry prefix.
+    // The preceding Tile keeps its private exit and describes the unleased landing.
     require(sink.wires[0].size() == 2 && sink.wires[0][0].shared
-            && !sink.wires[0][1].shared && sink.wires[0][1].owns_landing
-            && isSet(tiles[1]->cb.src.jump, 21)
-            && isSet(tiles[2]->cb.dst.jump, 30),
+            && !sink.wires[0][1].shared && !sink.wires[0][1].owns_landing
+            && sink.wires[0][1].landing_unrouted && sink.wires[0][1].dst == 30
+            && isSet(tiles[1]->cb.src.jump, 21),
         "blocked Fanout backstep damaged its shared trunk or private parent");
-    // Check: only the blocked final hop and its landing are released.
-    require(!isSet(tiles[2]->cb.src.jump, 31)
+    // Both the removed Tile and the final landing are free for another route.
+    require(!isSet(tiles[2]->cb.dst.jump, 30)
+            && !isSet(tiles[2]->cb.src.jump, 31)
             && !isSet(tiles[3]->cb.dst.jump, 40),
         "blocked Fanout backstep retained its failed final-hop leases");
     auto owners = fpga::findNetOwnersByNode(*tiles[2], fpga::CB_NODE_DST, 30);
-    require(owners.size() == 1 && owners.front().net == &net
-            && owners.front().binding_index == 0,
-        "backstepped prefix landing has no live owner");
+    require(owners.empty(), "backstepped prefix still owns the unrouted landing");
     std::ostringstream audit_log;
     auto audit = fpga::auditTileCongestion(*tiles[2], audit_log, {&net});
     require(audit.missing_leases == 0 && audit.orphan_leases == 0,
         "backstepped prefix failed congestion audit");
-    // Reproduce the old corruption. A physical unfinished hop still requires
-    // a reserved landing even when its ownership flag was lost.
-    sink.wires[0].back().owns_landing = false;
-    tiles[2]->cb.dst.jump &= ~bit(30);
+    // Mislabel the landing as routed to verify the audit detects a missing lease.
+    sink.wires[0].back().landing_unrouted = false;
     audit = fpga::auditTileCongestion(*tiles[2], audit_log, {&net});
     require(audit.missing_leases == 1,
         "congestion audit missed a dangling unfinished-route landing");
-    sink.wires[0].back().owns_landing = true;
-    tiles[2]->cb.dst.jump |= bit(30);
+    sink.wires[0].back().landing_unrouted = true;
     require(fpga::unrouteNetRoute(net, 0) && !isSet(tiles[2]->cb.dst.jump, 30),
         "removing the backstepped prefix leaked its retained landing");
 }
@@ -3381,7 +3332,9 @@ void unrouting_binding_preserves_foreign_local_owner()
         "last endpoint owner removal retained a stale lease");
 }
 
-void protected_preemption_truncates_only_blocked_suffix()
+// Check that a JOINT conflict removes all route fragments in its Tile.
+// Used by the aggregate routing regression.
+void protected_preemption_removes_whole_conflicting_tile()
 {
     fpga::Tile& tile = resetDevice();
     rtl::Inst owner;
@@ -3417,18 +3370,17 @@ void protected_preemption_truncates_only_blocked_suffix()
     require(fpga::unrouteNetRouteFromNode(
                 net, 0, tile.coord, fpga::CB_NODE_JOINT, blocked_joint),
         "protected-node preemption did not truncate the conflicting suffix");
-    // Check: the committed route before the blocked node remains available as
-    // the continuation point for the requeued Generic task.
-    require(owner.wires[0].size() == 1
-            && isSet(tile.cb.joint.jump, prefix_joint),
-        "protected-node preemption discarded or released the valid prefix");
-    // Check: every lease from the blocked node through the endpoint is freed.
-    require(!isSet(tile.cb.joint.jump, blocked_joint)
+    // Both JOINTs and the sink are in the cut Tile.
+    require(owner.wires[0].empty()
+            && !isSet(tile.cb.joint.jump, prefix_joint)
+            && !isSet(tile.cb.joint.jump, blocked_joint)
             && !isSet(tile.cb.local.local, terminal_local)
             && !isSet(tile.pin_state.leased_nodes, terminal_local),
-        "protected-node preemption retained a blocked suffix lease");
+        "protected-node preemption retained a fragment or lease in the cut Tile");
 }
 
+// Verify that a transit cut keeps the source Tile's Takeoff.
+// Used by the aggregate routing regression.
 void transit_preemption_preserves_source_takeoff()
 {
     std::vector<fpga::Tile*> tiles = resetDeviceGrid(3, 1);
@@ -3480,12 +3432,12 @@ void transit_preemption_preserves_source_takeoff()
     require(fpga::unrouteNetRouteFromNode(
                 net, 0, transit_tile.coord, fpga::CB_NODE_SRC, 21),
             "transit preemption did not remove the conflicting suffix");
-    // Check: transit preemption keeps the already-routed physical takeoff and
-    // its landing as the continuation point for the displaced route.
+    // Takeoff stays in the source Tile and describes a free landing.
     require(owner.wires[0].size() == 2 &&
                 isSet(source.cb.local.local, 10) &&
                 isSet(source.cb.src.jump, 20) &&
-                isSet(transit_tile.cb.dst.jump, 30),
+                owner.wires[0].back().landing_unrouted &&
+                !isSet(transit_tile.cb.dst.jump, 30),
             "transit preemption discarded the source takeoff or prefix");
     // Check: only resources at and after the conflicting transit source are
     // released, including the old destination endpoint.
@@ -3496,6 +3448,8 @@ void transit_preemption_preserves_source_takeoff()
             "transit preemption retained leases from the removed suffix");
 }
 
+// Verify that a transit cut retains all fully routed preceding Tiles.
+// Used by the aggregate routing regression.
 void transit_preemption_preserves_long_committed_prefix()
 {
     std::vector<fpga::Tile*> tiles = resetDeviceGrid(4, 1);
@@ -3558,12 +3512,13 @@ void transit_preemption_preserves_long_committed_prefix()
     require(fpga::unrouteNetRouteFromNode(
                 net, 0, transit1.coord, fpga::CB_NODE_SRC, 22),
             "exact transit conflict did not remove its suffix");
-    // Check: every committed hop before the exact conflict remains leased,
-    // rather than collapsing the displaced route back to its first takeoff.
+    // Preceding Tiles keep their whole CB visits through their outgoing SRCs.
     require(owner.wires[0].size() == 3 &&
                 isSet(source.cb.src.jump, 20) &&
+                isSet(transit0.cb.dst.jump, 30) &&
                 isSet(transit0.cb.src.jump, 21) &&
-                isSet(transit1.cb.dst.jump, 31),
+                owner.wires[0].back().landing_unrouted &&
+                !isSet(transit1.cb.dst.jump, 31),
             "transit preemption discarded a valid multi-hop prefix");
     // Check: the conflicting source and complete old endpoint are released.
     require(!isSet(transit1.cb.src.jump, 22) &&
@@ -3679,6 +3634,8 @@ void bridge_preemption_removes_only_the_exact_suffix()
         "exact bridge preemption released a sibling or retained its victim");
 }
 
+// Verify that a Generic retry can trim to the complete Takeoff Tile.
+// Used by the aggregate routing regression.
 void bounded_generic_retry_preserves_source_takeoff()
 {
     std::vector<fpga::Tile*> tiles = resetDeviceGrid(3, 1);
@@ -3729,12 +3686,12 @@ void bounded_generic_retry_preserves_source_takeoff()
 
     require(fpga::unrouteNetRouteToTakeoff(net, 0),
             "bounded Generic retry did not trim its unsuccessful suffix");
-    // Check: the retry starts at the first landing without reacquiring or
-    // preempting another source takeoff.
+    // The retry keeps its source reservation and starts at the free landing.
     require(owner.wires[0].size() == 2 &&
                 isSet(source.cb.local.local, 10) &&
                 isSet(source.cb.src.jump, 20) &&
-                isSet(transit_tile.cb.dst.jump, 30),
+                owner.wires[0].back().landing_unrouted &&
+                !isSet(transit_tile.cb.dst.jump, 30),
             "bounded Generic retry discarded its source reservation");
     // Check: only the unsuccessful suffix and destination endpoint are free.
     require(!isSet(transit_tile.cb.src.jump, 21) &&
@@ -4042,6 +3999,8 @@ void duplicate_endpoint_identity_updates_exact_physical_binding()
         "duplicate endpoint identity created a second physical binding");
 }
 
+// Verify that Moving detaches the complete sink Tile and retains prior CB visits.
+// Used by the aggregate routing regression.
 void moving_sink_detaches_destination_but_keeps_unique_source_prefix()
 {
     std::vector<fpga::Tile*> tiles = resetDeviceGrid(3, 1);
@@ -4113,9 +4072,9 @@ void moving_sink_detaches_destination_but_keeps_unique_source_prefix()
     require(fpga::detachNetRouteDestination(net, 0),
         "moving sink destination detach returned false");
 
-    // Check: the route's private fabric is a reusable continuation prefix even
-    // without siblings; only the old terminal is removed.
-    require(route.size() == 3 && route.back().owns_landing,
+    // The private prefix ends at an SRC whose landing is now free.
+    require(route.size() == 3 && route.back().landing_unrouted &&
+                !route.back().owns_landing && route.back().dst == 31,
         "moving sink cleanup lost its reusable private route prefix");
     // Check: source and transit leases remain, while the destination joint,
     // local, and pin are released for a replacement terminal.
@@ -4123,13 +4082,10 @@ void moving_sink_detaches_destination_but_keeps_unique_source_prefix()
             && isSet(source_tile.cb.src.jump, 20)
             && isSet(middle_tile.cb.dst.jump, 30)
             && isSet(middle_tile.cb.src.jump, 21)
-            && isSet(sink_tile.cb.dst.jump, 31) && !isSet(sink_tile.cb.joint.jump, 40)
+            && !isSet(sink_tile.cb.dst.jump, 31) && !isSet(sink_tile.cb.joint.jump, 40)
             && !isSet(sink_tile.cb.local.local, 50) && !isSet(sink_tile.pin_state.leased_nodes, 50),
         "moving sink cleanup did not preserve its prefix or release its terminal");
 
-    tail_jump.owns_dst = false;
-    route.push_back(tail_jump);
-    middle_tile.cb.src.jump |= bit(21);
     std::vector<fpga::Wire> committed_route = route;
 
     // Check: bounded Moving Generic failure is not permission to remove a
@@ -4263,6 +4219,8 @@ void moved_sink_binding_is_always_invalidated()
         "moved-sink invalidation retained an unowned shared fragment");
 }
 
+// Verify that removing a branch frees its private LOCAL and preserves its live trunk.
+// Used by the aggregate routing regression.
 void shared_terminal_fanout_releases_only_its_local()
 {
     std::vector<fpga::Tile*> tiles = resetDeviceGrid(1, 1);
@@ -4271,6 +4229,7 @@ void shared_terminal_fanout_releases_only_its_local()
     rtl::Inst driver;
     rtl::Inst sink;
     rtl::Inst owner;
+    rtl::Inst trunk_sink;
     owner.wires.emplace_back();
     std::vector<fpga::Wire>& route = owner.wires.back();
 
@@ -4297,9 +4256,23 @@ void shared_terminal_fanout_releases_only_its_local()
     tile.cb.joint.jump |= bit(40) | bit(41);
     tile.cb.local.local |= bit(50) | bit(51);
     tile.pin_state.leased_nodes |= bit(50) | bit(51);
-    fpga::attachNetRoute(net, owner, 0, &driver, &sink, "OUT", "IN", "shared-terminal");
+    const size_t branch_binding =
+        fpga::attachNetRoute(net, owner, 0, &driver, &sink,
+                            "OUT", "IN", "shared-terminal");
+    fpga::registerNetRouteTiles(net, route, branch_binding);
 
-    require(fpga::unrouteNetBranch(net, 0),
+    fpga::Wire trunk_terminal = shared_terminal;
+    trunk_terminal.shared = false;
+    trunk_terminal.owns_dst = true;
+    fpga::Wire trunk_pin = branch_pin;
+    trunk_pin.local = 50;
+    trunk_sink.wires.push_back({trunk_terminal, trunk_pin});
+    const size_t trunk_binding =
+        fpga::attachNetRoute(net, trunk_sink, 0, &driver, &trunk_sink,
+                            "OUT", "IN", "terminal-trunk");
+    fpga::registerNetRouteTiles(net, trunk_sink.wires[0], trunk_binding);
+
+    require(fpga::unrouteNetBranch(net, branch_binding),
         "shared-terminal fanout branch could not be removed");
 
     // Check: removing the private sink local does not release its shared dst/joints.
@@ -5097,14 +5070,14 @@ void congestion_audit_rechecks_fragments_and_indexes()
     source_pin.type = fpga::Wire::WIRE_TILE_PIN;
     source_pin.from = source_pin.to = tile.coord;
     source_pin.local = 123;
-    source_pin.pin_dir = fpga::TILE_PIN_OUTPUT;
+    source_pin.setPinDirection(fpga::TILE_PIN_OUTPUT);
     sibling.wires[0] = {source_pin, wire};
     std::ostringstream source_output;
     audit = fpga::auditTileCongestion(tile, source_output, {&shared});
     require(audit.missing_leases == 0 &&
                 source_output.str().find("status=SOURCE_REFERENCE") != std::string::npos,
         "intentionally unleased takeoff output was reported as a missing lease");
-    sibling.wires[0][0].pin_dir = fpga::TILE_PIN_INPUT;
+    sibling.wires[0][0].setPinDirection(fpga::TILE_PIN_INPUT);
     audit = fpga::auditTileCongestion(tile, output, {&shared});
     require(audit.missing_leases == 1,
         "unleased sink pin was incorrectly treated as a shareable source");
@@ -5175,7 +5148,7 @@ int main(int argc, char** argv)
         fanout_fork_requires_existing_trunk_destination();
         fanout_exact_local_reuse_rejects_foreign_owner();
         unrouting_binding_preserves_foreign_local_owner();
-        protected_preemption_truncates_only_blocked_suffix();
+        protected_preemption_removes_whole_conflicting_tile();
         transit_preemption_preserves_source_takeoff();
         transit_preemption_preserves_long_committed_prefix();
         bridge_preemption_removes_only_the_exact_suffix();

@@ -118,6 +118,8 @@ std::pair<rtl::Inst*,rtl::Inst*> routing_tests::SourceInputFixture::installCEFro
     return {alias,sibling};
 }
 
+// Check whether locally compatible CE arrivals can reach the actual source tree.
+// Used by source_fan_input_frontier in its disconnected and connected modes.
 void moving_source_fan_input_frontier_regression() {
   // The last real failure had a fixed generated CE source, five retained
   // sibling landings, and sixteen CE fan-in alternatives: fourteen blocked,
@@ -149,7 +151,20 @@ void moving_source_fan_input_frontier_regression() {
         SourceInputFixture::port(*f.sink,"I0").makeNetName()};
     task.endpoints_prepared=true;bool moved=false;std::string reason;
     std::vector<pnr::RouteDesign::RouteTask> affected;
-    const bool done=router.moveUnfinishedSource(task,&affected,&reason,nullptr,&moved);
+    bool done = false;
+    bool failed_after_cut = false;
+    router.preserve_routes = !connect_branch;
+    try
+    {
+      done=router.moveUnfinishedSource(task,&affected,&reason,nullptr,&moved);
+    }
+    catch (const std::runtime_error &error)
+    {
+      if (connect_branch || std::string_view(error.what()) !=
+          "routing failed: requesting connection failed after a routing cut")
+        throw;
+      failed_after_cut = true;
+    }
     std::cout << "CE frontier branch=" << connect_branch << " complete=" << done
               << " moved=" << moved << " reason=" << reason << '\n';
     audit();
@@ -159,16 +174,12 @@ void moving_source_fan_input_frontier_regression() {
         "source routing missed the reachable parent placement");
     require(fpga::isRouteComplete(sibling->wires.front()),"source routing damaged the fixed sibling");
     if(!connect_branch) {
-      // Failed recursive input routing may leave a committed parent placement,
-      // but it must not claim completion or drop the remaining CE task.
-      auto pending_input=[&](const auto& next) {return next.to==f.source && next.to_port=="CE";};
-      require(!reason.empty() && (std::any_of(affected.begin(),affected.end(),pending_input) ||
-          std::any_of(router.pending_route_todo.begin(),router.pending_route_todo.end(),pending_input)),
-          "disconnected recursive CE was not retained as unfinished work");
-      for(const auto& next:affected) if(pending_input(next))
-        require(!router.routeTaskIsComplete(next),"disconnected CE acquired a complete binding");
-      for(const auto& next:router.pending_route_todo) if(pending_input(next))
-        require(!router.routeTaskIsComplete(next),"queued disconnected CE acquired a complete binding");
+      pnr::RouteDesign::RouteTask input{f.control,f.source,f.enable,"O","CE",
+          SourceInputFixture::port(*f.source,"CE").makeNetName()};
+      require(failed_after_cut && router.route_stage_failed &&
+          !router.routeTaskIsComplete(input) && router.pending_route_todo.empty() &&
+          router.route_stats.preempt_success == 0,
+          "disconnected CE did not stop with its input unfinished and other owners intact");
     }
     for(auto &net:f.parent->nets) if(net.name.starts_with("signal_"))
       for(auto &binding:net.routes) if(binding.owner && binding.owner!=f.sink && binding.owner!=f.source)

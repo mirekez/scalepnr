@@ -1,5 +1,7 @@
 #pragma once
 
+#include "RouteMoving.h"
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 
 #include "Clocks.h"
@@ -8,18 +10,23 @@
 #include "Docking.h"
 #include "Inst.h"
 #include "RegBunch.h"
-#include "RoutePassState.h"
-#include "RouteSearchStack.h"
+#include "RouteTaskTiming.h"
 #include "TileSet.h"
 #include "png_draw.h"
 
+#include <absl/functional/function_ref.h>
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <iosfwd>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
+#include <span>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -32,6 +39,39 @@ struct Tech;
 namespace pnr
 {
 struct InputRepairBudget;
+
+namespace route_detail
+{
+struct RouteStageReport;
+}
+
+// Continuation state for the scheduler’s retained route prefix.
+// One level records the SRC choices already tried at each retained Tile.
+struct RouteSearchStack
+{
+    struct Edge
+    {
+        fpga::Coord from{}, to{};
+        int local = -1, src = -1, dst = -1, joint = -1, joint2 = -1;
+        bool operator==(const Edge &other) const;
+
+    };
+
+    struct Level
+    {
+        Edge incoming;
+        NodeMask tried_sources{};
+    };
+
+    std::vector<Level> levels;
+    fpga::Coord target{-1, -1};
+    int target_pos = -1;
+
+    void clear();
+    void resume(std::span<const fpga::Wire> route, fpga::Coord destination,
+                int position);
+
+};
 
 struct RouteDesign
 {
@@ -172,8 +212,6 @@ struct RouteDesign
         size_t preempt_removed_fragments = 0;
         size_t preempt_takeoff_complete_victims = 0;
         size_t preempt_takeoff_partial_victims = 0;
-        size_t preempt_bridge_complete_victims = 0;
-        size_t preempt_bridge_partial_victims = 0;
         size_t preempt_grounding_complete_victims = 0;
         size_t preempt_grounding_partial_victims = 0;
         bool has_last_busy = false;
@@ -235,8 +273,6 @@ struct RouteDesign
         size_t no_progress_passes = 0;
         bool endpoints_prepared = false;
         bool remove_after_pass = false;
-        bool source_tree_rebuilt = false;
-        bool source_tree_rebuild_attempted = false;
         // Last numeric tile where this unfinished task could not continue.
         fpga::Coord failure_coord{-1, -1};
         uint64_t failure_sequence = 0;
@@ -244,6 +280,31 @@ struct RouteDesign
         int failure_node = -1;
         RouteSearchStack search;
     };
+
+    // A requesting connection owns its cuts until it has published its route.
+    // Nested connections finish their own repairs before returning.
+    struct BlockingRouteRepair
+    {
+        RouteDesign &router;
+        const RouteTask &request;
+        BlockingRouteRepair *previous;
+        bool hard_failure;
+        std::vector<fpga::Tile::RoutedBinding> cuts;
+
+        BlockingRouteRepair(RouteDesign &router, const RouteTask &request,
+                            bool hard_failure);
+        ~BlockingRouteRepair();
+        bool finish(bool completed);
+    };
+
+    BlockingRouteRepair *active_route_repair = nullptr;
+    std::optional<RouteTask> failed_repair_task;
+    bool canCutRoutes() const;
+    bool hasCutRoutes() const;
+    bool routeWasCut(const RouteTask &task) const;
+    void rememberCutRoute(rtl::Net &net, size_t index);
+    bool repairCutRoute(RouteTask &task, size_t binding_index, bool hard_failure);
+    void prioritizeFailedRepair(std::vector<RouteTask> &tasks);
 
     struct RouteBatchResult
     {
@@ -268,15 +329,8 @@ struct RouteDesign
         bool initialized = false;
     };
 
-    // Validate shared fanout prefixes and reduce every damaged source tree to
-    // one Generic seed followed by its dependent Fanout reroute tasks.
-    static size_t
-    repairStaleSharedRoutePrefixes(rtl::Design &design,
-                                   std::vector<RouteTask> &fanout_tasks);
-    static size_t
-    scheduleSharedPrefixRepairs(std::vector<RouteTask> &repairs,
-                                std::vector<RouteTask> &generic_tasks,
-                                std::vector<RouteTask> &fanout_tasks);
+    // Validate shared fanout prefixes and rebuild damaged source trees in place.
+    void checkSharedRoutePrefixOwners(rtl::Design &design);
     static void scheduleOneSeedPerSource(std::vector<RouteTask> &tasks,
                                          std::vector<RouteTask> &generic_tasks,
                                          std::vector<RouteTask> &fanout_tasks);
@@ -390,6 +444,34 @@ struct RouteDesign
     bool routeNetTask(RouteTask &task, int depth = 0);
     // Query the live physical binding, not a cached whole-net completion flag.
     bool routeTaskIsComplete(const RouteTask &task) const;
+    bool movingFocusContainsEndpoint(MovingStageState<RouteTask> &moving,
+                                    rtl::Inst *endpoint);
+    bool taskMatchesMovingFocus(MovingStageState<RouteTask> &moving,
+                                const RouteTask &task);
+    const RouteTask *
+    firstUnfinishedTask(const MovingStageState<RouteTask> &moving) const;
+    size_t stageRemainingTasks(const MovingStageState<RouteTask> &moving,
+                               size_t stage_index) const;
+    int movingCooldownEpochs(rtl::Inst *inst) const;
+    size_t dropCompletedMovingTasks(std::vector<RouteTask> &tasks,
+                                   const char *queue_name);
+    void restoreMovingDeferredTasks(MovingStageState<RouteTask> &moving);
+    bool movingFocusIsComplete(rtl::Inst &inst);
+    size_t collectMovingFocusTasks(rtl::Inst &inst, std::vector<RouteTask> &tasks);
+    bool yieldExhaustedMovingFocus(MovingStageState<RouteTask> &moving,
+                                   size_t moving_focus_retry_limit,
+                                   int &low_progress_passes,
+                                   const char *context);
+    bool performMovingRelocation(
+        MovingStageState<RouteTask> &moving, size_t moving_focus_retry_limit,
+        int &low_progress_passes,
+        std::span<route_detail::RouteStageReport> stage_reports,
+        const std::function<void(const char *)> &print_stage_report);
+    std::unordered_set<std::string>
+    collectMovingSeedSources(std::vector<RouteTask> &tasks, bool active);
+    static bool movingSourceSeedPending(
+        const std::unordered_set<std::string> &sources, const RouteTask &task);
+    void normalizeMovingQueue();
     size_t retireCompletedMovingTasks(std::vector<RouteTask> &tasks);
     std::vector<RouteTask> movingInputTasks(rtl::Inst &inst);
     bool moveInputSources(std::vector<RouteTask> &inputs, std::string *reason);
@@ -398,7 +480,6 @@ struct RouteDesign
         RouteTask &task, bool retained_prefix = false,
         size_t max_states = fpga::UNBOUND_ROUTE_STATE_BUDGETS.back(),
         bool two_ended_probe = false, bool free_only = false,
-        const fpga::RouteCutNode *required_branch = nullptr,
         bool allow_complete_victim = true);
     // Full initial/final wire routing, or a free-only check after a transit
     // cut.
@@ -406,7 +487,6 @@ struct RouteDesign
     bool repairTaskGaps(RouteTask &task, size_t binding_index,
                         size_t max_states = fpga::DEFAULT_ROUTE_REPAIR_STATES,
                         bool source_probe = false,
-                        const fpga::RouteCutNode *required_branch = nullptr,
                         bool allow_complete_victim = true);
     // Probe in-place completion before relocating. Early preemption may cut
     // incomplete victims only; the final fallback may also cut completed
@@ -414,7 +494,6 @@ struct RouteDesign
     bool
     routeAtCurrentPlacement(RouteTask &task, size_t states, bool source_probe,
                             bool allow_preemption = false,
-                            const fpga::RouteCutNode *required_branch = nullptr,
                             bool allow_complete_victim = true);
     bool routeBeforeMoving(RouteTask &task,
                            InputRepairBudget *probe_budget = nullptr);
@@ -440,13 +519,11 @@ struct RouteDesign
     void routeDesign(std::list<Referable<RegBunch>> &bunch_list);
     void recurseDrawDesign(rtl::Inst &inst, RegBunch *bunch, bool place,
                            int depth = 0);
-    bool routeNet(rtl::Inst &from, const std::string &from_port, rtl::Inst &to,
-                  const std::string &to_port, std::vector<Wire> &wire,
-                  bool &complete, size_t attempt = 0, rtl::Net *net = nullptr,
-                  const std::string &route_name = std::string{});
-    bool routeNet(rtl::Inst &from, rtl::Inst &to, const std::string &to_port,
-                  std::vector<Wire> &wire);
-    bool routeNet(rtl::Inst &from, rtl::Inst &to, std::vector<Wire> &wire);
+    bool routePlacedConnection(
+        rtl::Inst &from, const std::string &from_port, rtl::Inst &to,
+        const std::string &to_port, std::vector<Wire> &wire, bool &complete,
+        size_t attempt = 0, rtl::Net *net = nullptr,
+        const std::string &route_name = std::string{});
     bool enqueueRouteTask(const RouteTask &task, std::vector<RouteTask> &queue);
     bool canonicalizeRouteTaskSource(RouteTask &task);
     void indexSourceRoute(rtl::Net *net, rtl::Inst *from,
@@ -463,7 +540,8 @@ struct RouteDesign
                              const std::string &from_port,
                              std::vector<RouteTask> *tasks = nullptr,
                              bool fanout = false,
-                             bool include_empty_bindings = true);
+                             bool include_empty_bindings = true,
+                             bool repair_cuts = false);
     bool moveUnfinishedCell(const RouteTask &task,
                             std::vector<RouteTask> *moved_tasks = nullptr,
                             const RouteTask *trigger_task = nullptr,
@@ -487,11 +565,7 @@ struct RouteDesign
                               std::string *fail_reason = nullptr,
                               size_t *released_prefixes = nullptr,
                               bool *source_moved = nullptr,
-                              bool *candidate_retryable = nullptr,
-                              bool *boundary_released = nullptr,
-                              bool current_position_exhausted = false,
-                              size_t *continued_boundaries = nullptr,
-                              InputRepairBudget *input_repair_budget = nullptr);
+                              bool *candidate_retryable = nullptr);
     // Retain the most precise numeric frontier reached by an unsuccessful task.
     // Failure visualization uses this coordinate instead of guessing from pins.
     void
@@ -509,7 +583,7 @@ struct RouteDesign
                      BackwardTakeoffChoice &takeoff,
                      std::string *fail_reason = nullptr,
                      const BackwardTakeoffStateView *state_view = nullptr,
-                     bool allow_input_preemption = false);
+                     bool allow_busy_takeoff = false);
     bool
     routeInputSourceTry(rtl::Inst &driver, const std::string &port,
                         fpga::Tile &route_tile, int src,
@@ -526,8 +600,9 @@ struct RouteDesign
     GroundingTerminalPath preemptGroundingTerminal(
         fpga::Tile &tile, int local, NodeMask incoming_dsts,
         NodeMask unavailable_joints, const RouteTask &task,
-        const GroundingTerminalPath *required_path = nullptr,
-        std::vector<fpga::RouteCutNode> *preview_releases = nullptr);
+        const GroundingTerminalPath &required_path,
+        std::vector<fpga::RouteCutNode> *preview_releases = nullptr,
+        bool allow_complete_victim = true);
     bool movingSourceTrunksComplete(rtl::Inst &inst);
     size_t collectMovingSourceTasks(rtl::Inst &inst,
                                     std::vector<RouteTask> &trunk_tasks,
@@ -535,7 +610,172 @@ struct RouteDesign
     // Release only unfinished Basic prefixes before route-first source routing.
     // Completed source trees and deferred fanout branches remain leased.
 
+
+    // Cut only the exact first jump of a proven Takeoff.
+    static bool preemptTakeoff(
+        RouteDesign *router, const fpga::Wire &takeoff, const RouteTask &task,
+        bool allow_complete_victim,
+        std::vector<fpga::RouteCutNode> *preview_releases = nullptr,
+        bool preview_moving_placement = false);
+    static bool visitTakeoffJumps(
+        RouteDesign &router, fpga::Tile &tile, int node,
+        fpga::CBNodeNameType type, fpga::Coord aim,
+        absl::FunctionRef<bool(const fpga::Wire &, fpga::Tile &)> visit);
+    bool routeNetTaskImpl(RouteTask &task, int depth);
+    bool routeFanoutConnection(RouteTask &task, int depth);
+    bool prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &result);
+    bool completeTaskFromSourceImpl(
+        RouteTask &task, bool retained_prefix, size_t max_states,
+        bool two_ended_probe, bool free_only,
+        bool allow_complete_victim);
+    bool routeAtCurrentPlacementImpl(
+        RouteTask &task, size_t states, bool source_probe, bool allow_preemption,
+        bool allow_complete_victim);
+
+    // Apply the caller's victim protection to Grounding during a repair.
+    bool repairTaskGapsImpl(
+        RouteTask &task, size_t binding_index, size_t max_states, bool source_probe,
+        bool allow_complete_victim,
+        bool blocking_cut = false);
+
+    bool moveUnfinishedCellImpl(
+        const RouteTask &task, std::vector<RouteTask> *moved_tasks,
+        const RouteTask *trigger_task, std::string *fail_reason,
+        bool replay_failed_candidates, bool *wire_only_completed,
+        InputRepairBudget *input_repair_budget, bool try_current_placement);
+
+    bool moveUnfinishedSourceImpl(
+        RouteTask &task, std::vector<RouteTask> *moved_tasks,
+        std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
+        bool *candidate_retryable);
+
+    bool moveUnfinishedDestinationImpl(
+        RouteTask &task, std::vector<RouteTask> *moved_tasks,
+        std::string *fail_reason, bool allow_source_relocation, bool try_current_placement);
+
     png_draw image;
 };
 
+// Reuse a completed same-source input when Fanouts or repair reaches it.
+bool attachSharedDestinationLocalFanout(
+    RouteDesign::RouteTask &task,
+    const RouteDesign::FanoutBranchIndex &branch_index,
+    const std::vector<fpga::Tile *> &to_route_tiles);
+
+class RouteCongestionTrace;
+
+// Shared scheduler utilities used by RouteDesign and its repair dispatcher.
+std::string sourceRouteKey(const rtl::Inst *inst, const std::string &port);
+bool appendUniqueRouteTask(std::vector<RouteDesign::RouteTask> &queue,
+                           const RouteDesign::RouteTask &task);
 } // namespace pnr
+
+namespace pnr::route_detail
+{
+
+void logTargetTileEntryTable(const RouteDesign::RouteTask &task,
+                             const char *context);
+
+void dumpTargetCandidateSummaryLog(const RouteDesign::RouteTask &task,
+                                   size_t task_index);
+
+void dumpRouteFragmentDiagnostics(const RouteDesign::RouteTask &task,
+                                  size_t task_index,
+                                  const std::vector<fpga::Wire> &route);
+
+void dumpBasicUnfinishedDiagnosticsLog(
+    const std::vector<RouteDesign::RouteTask> &route_todo, int stage_pass,
+    const char *reason, bool detailed = true);
+
+void dumpFullRoutingState(
+    const std::string &filename,
+    const std::vector<RouteDesign::RouteTask> &route_todo,
+    const std::vector<RouteDesign::RouteTask> &fanout_route_todo,
+    const std::vector<RouteDesign::RouteTask> &pending_route_todo,
+    const std::vector<RouteDesign::RouteTask> &moving_deferred_todo,
+    rtl::Design *active_design);
+
+void dumpTimeoutQueue(const std::vector<RouteDesign::RouteTask> &tasks,
+                      const char *queue_name, const char *stage_name,
+                      const char *failure_kind, int stage_pass);
+
+} // namespace pnr::route_detail
+
+namespace pnr::route_detail
+{
+
+inline constexpr size_t fixed_trace_budget = 200;
+struct RouteSearchReport;
+
+bool traceFixedConnection(
+    fpga::Tile &from, fpga::Tile &to, int from_pos, rtl::Inst &dst_inst,
+    const std::string &to_port, std::vector<fpga::Wire> &wire, int iteration_limit,
+    bool start_from_dst, const std::string &start_dst_wire, bool *complete,
+    RouteDesign::RouteStats *stats, RouteDesign *router, rtl::Net *current_net,
+    bool branch_from_existing, rtl::Inst *current_source,
+    const std::string &current_source_port,
+    const std::string &current_route_name, NodeMask pins,
+    bool debug_attempt, RouteSearchReport *report, bool allow_takeoff_preempt,
+    bool allow_docking_terminal_preempt, const NodeMask *resume_sources = nullptr,
+    std::span<const fpga::Wire> retained_prefix = {},
+    size_t *docking_budget = nullptr);
+
+bool extendPartialRoute(
+    std::vector<fpga::Wire> &route, rtl::Inst &to, const std::string &to_port,
+    int iteration_limit, bool &complete,
+    RouteDesign::RouteStats *stats = nullptr, RouteDesign *router = nullptr,
+    rtl::Net *current_net = nullptr, rtl::Inst *current_source = nullptr,
+    const std::string &current_source_port = std::string{},
+    const std::string &current_route_name = std::string{},
+    bool *root_blocked = nullptr, bool allow_docking_terminal_preempt = false,
+    RouteSearchStack *search = nullptr);
+bool reuseCompletedDestinationInput(RouteDesign::RouteTask &task);
+void mergeRouteTaskState(RouteDesign::RouteTask &old,
+                         const RouteDesign::RouteTask &task);
+bool sameRouteTask(const RouteDesign::RouteTask &left,
+                   const RouteDesign::RouteTask &right);
+void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks);
+bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
+                           bool allow_complete_victim = true);
+class TaskCongestionDiagnostic
+{
+  public:
+    inline static thread_local TaskCongestionDiagnostic *current = nullptr;
+
+    TaskCongestionDiagnostic(RouteDesign &router,
+                             const RouteDesign::RouteTask &task,
+                             const char *operation,
+                             bool sample_source_input = false);
+
+    // Detection can occur inside a running search. Activate lazily there too,
+    // rather than waiting for the next task to construct its diagnostic scope.
+    void refresh();
+
+    bool tracingSourceInput() const;
+
+    ~TaskCongestionDiagnostic();
+
+  private:
+    RouteDesign &router;
+    const RouteDesign::RouteTask &task;
+    const char *operation;
+    TaskCongestionDiagnostic *previous;
+    bool counted;
+    fpga::RouteHistoryScope history;
+    RouteTaskTiming timing;
+    std::unique_ptr<RouteCongestionTrace> trace;
+    bool timeout_trace = false;
+    bool sampled_source_input = false;
+    uint64_t attempt = 0;
+    uint64_t parent_attempt = 0;
+    bool record_attempt = false;
+    std::chrono::steady_clock::time_point started;
+    size_t searches_before = 0, pops_before = 0, cuts_before = 0;
+
+    void definition();
+
+    void state(const char *phase);
+
+};
+
+} // namespace pnr::route_detail

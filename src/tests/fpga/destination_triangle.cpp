@@ -2,6 +2,8 @@
 #include "SourceInputFixture.h"
 
 #include <iomanip>
+#include <stdexcept>
+#include <string_view>
 
 using namespace routing_tests;
 
@@ -72,6 +74,8 @@ size_t expansions(const std::string& trace) {
 // candidate; a disconnected input must fail without reviving preflight search.
 // Every resource/node name is a synthetic pattern, and every busy node has
 // a committed, registered route owner. No real-device node names are used.
+// Check that a moved endpoint completes its incident routes or stops on a cut failure.
+// Used by the source and destination triangle cases for each packing family.
 void run_moving_triangle(int family,bool open,bool source_moving) {
   SourceInputFixture f(false,0,32,55,55);
   const Coord original{46,4},relay{45,5},reg_at{38,37},trunk_at{37,39},candidate{40,49};
@@ -226,17 +230,32 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   task.fanout=!source_moving;task.endpoints_prepared=true;
   std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;
   std::ostringstream trace;
-  bool done=false,moved=false;
+  bool done=false,moved=false,failed_after_cut=false;
   {
     std::vector<rtl::Net*> nets;for(auto& net:f.parent->nets)nets.push_back(&net);
     pnr::RouteCongestionTrace capture(task.net_name,source_moving?"source_triangle":"destination_triangle",nets,&trace);
-    done=source_moving ? router.moveUnfinishedSource(task,&affected,&reason,nullptr,&moved)
-        : router.moveUnfinishedCell(task,&affected,&task,&reason);
+    try
+    {
+        done = source_moving
+            ? router.moveUnfinishedSource(task, &affected, &reason, nullptr, &moved)
+            : router.moveUnfinishedCell(task, &affected, &task, &reason);
+    }
+
+    catch (const std::runtime_error &error)
+    {
+        if (open || std::string_view(error.what()) !=
+                        "routing failed: requesting connection failed after a routing cut")
+            throw;
+        failed_after_cut = true;
+    }
+
   }
   const size_t work=expansions(trace.str());
   std::cout<<(source_moving?"source":"destination")<<" triangle kind="<<kind<<" open="<<open<<" complete="<<done
       <<" input_expansions="<<work<<" reason="<<reason<<'\n';
   require(done==open,"triangle gave the wrong reachability result: "+reason);
+  require(open || (failed_after_cut && router.route_stage_failed),
+          "closed triangle did not stop after incident cut repair failed");
   if(source_moving)require(moved,"source triangle did not attempt the reachable candidate");
   require(reg->tile.peer==&f.tile(reg_at) && first->tile.peer==&f.tile(original),
       "triangle Moving changed a stationary endpoint");
@@ -260,39 +279,21 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
     require(fabric && endpoint,"former internal input did not become fabric connected at the moved cell");
     if(source_moving)require(complete(*output,*reg,"D"),"moved source did not complete its output");
   } else {
-    // A real input failure happens after placement, not in a speculative
-    // proof. Keep committed child work and explicitly account for unfinished inputs.
-    require(!reason.empty() && !complete(*other,*receiver,other_port.c_str()),
+    // The failed recursive input is visible on its live binding.
+    require(!complete(*other,*receiver,other_port.c_str()),
         "disconnected triangle input was silently reported complete");
     size_t unfinished=0;
     for(const auto& input_task:router.movingInputTasks(*receiver)) {
       if(router.routeTaskIsComplete(input_task))continue;
       ++unfinished;
-      const auto queued=[&](const auto& tasks) {
-        return std::any_of(tasks.begin(),tasks.end(),[&](const auto& t) {
-          return t.net==input_task.net && t.from==input_task.from && t.to==input_task.to &&
-              t.from_port==input_task.from_port && t.to_port==input_task.to_port;
-        });
-      };
-      require(queued(affected)||queued(router.pending_route_todo),
-          "failed triangle input disappeared from pending work");
     }
     require(unfinished>0,"closed triangle has no recorded unfinished input");
   }
   for(auto& net:f.parent->nets)for(const auto& b:net.routes)
     if(b.owner && b.route_index<b.owner->wires.size() && !b.owner->wires[b.route_index].empty() &&
         !fpga::isRouteComplete(b.owner->wires[b.route_index])) {
-      // A failed recursive child can retain its leased prefix for the pending
-      // connection. Successful moves must leave no such unfinished binding.
-      require(!open,"successful triangle left an incomplete routing binding");
-      const auto queued=[&](const auto& tasks) {
-        return std::any_of(tasks.begin(),tasks.end(),[&](const auto& t) {
-          return t.net==&net && t.from==b.from && t.to==b.to &&
-              t.from_port==b.from_port && t.to_port==b.to_port;
-        });
-      };
-      require(queued(affected)||queued(router.pending_route_todo),
-          "incomplete triangle prefix has no pending routing task");
+      require(failed_after_cut,
+          "successful triangle left an incomplete routing binding");
     }
   f.auditAll();
   // Neither successful nor failed recursive moves may invoke the removed

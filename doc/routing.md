@@ -5,6 +5,8 @@
 
 ## In brief
 
+We use two types of routing: fast (angle-guided) and full (combinational search). We use bounded full search within five Tiles to start or finish a path (Takeoff/Grounding) or to repair a small gap.
+
 ### Routing stages, in order
 
 1. **Clock:** connect clock sinks through dedicated resources; protect the completed clock trees.
@@ -14,6 +16,24 @@
 5. **Fanouts:** connect the remaining sinks by branching from source-connected trunks or completed sibling branches.
 6. **Moving destinations (Fanouts moving):** trace forward from an existing branch point, find a legal new sink placement, and recursively route its inputs through Source Moving.
 
+`RouteFanouts.cpp` owns Fanout seed tracking, branch selection, branch retries, and reuse of completed sink inputs. `RouteDesign.cpp` dispatches the routing stages.
+
+### Routing engines
+
+1. TraceRouteBackward.cpp fast trace
+2. TraceRouteForward.cpp fast trace
+3. Docking.cpp forward full 5x5
+4. Docking.cpp backward full 5x5
+5. RouteRepair.cpp forward fast trace
+6. RouteRepair.cpp forward full 5x5
+7. RouteMoving.cpp moving Destination forward fast trace
+8. RouteMoving.cpp moving Source backward fast trace
+
+Only these 8 places have their own routing search/trace engines.
+They use 2 shared algo primitives:
+A. fastSearch() FastSearch.cpp
+B. fullSearch() FullSearch.cpp
+
 ### Tracing (angle-guided) and routing (full search)
 
 **Angle-guided tracing (direction-driven routing):** try the target direction first, then nearby angles to go around obstacles; prefer short hops at the same angle.
@@ -21,12 +41,17 @@ Select each next hop with precomputed array ordering, numeric masks and first-se
 
 **Recursive hop iteration:** each angle-guided frame represents one Tile/CB hop and keeps its next untried choice in local variables. After a child fails, resume that cursor rather than restarting explored paths.
 Use direct `dst_src`, `local_src` and `joint_src` masks with `connected & ~(occupied | deadends)` for transit; retain the destination/eligible Moving endpoint exceptions described below.
-Each LOCAL or JOINT cursor step pops one available bit and takes that node's direct exit mask. It does not walk an internal chain or create another recursive frame. Recurse only after a resolved physical jump; backward tracing uses inverse masks and the direction from destination toward source.
+Each LOCAL or JOINT cursor step pops one available bit and takes that node's direct exit mask. It does not walk an internal chain or create another recursive frame. Recurse after a physical jump or a resolved dedicated LOCAL connection that crosses into another Tile. Backward tracing uses inverse masks and the direction from destination toward source.
 Angle-guided tracing may revisit a Tile; it has no Tile-visit guard or extra distance-improvement acceptance rule.
-Runtime vector enumeration belongs to `FullSearch`, accessed through Docking. Longer internal terminal chains belong to Docking's bounded full search. Database loading and its stored vectors are separate and unchanged.
+Runtime vector enumeration belongs to `FullSearch`, used by Docking and RouteRepair. Longer internal transit and terminal chains belong to Docking's bounded full search. Database loading and its stored vectors are separate and unchanged.
 
 **Full search (combinatorial routing):** explore usable alternatives within explicit limits instead of primarily following the target angle.
-For ordinary routes and Moving, use it only in bounded Grounding/Takeoff helpers, not chip-wide input proofs. Clock and local Const routing have their own combinatorial engines; their search paths and Docking's own candidate paths allow at most two visits to a CB. An angle-guided prefix is outside Docking's visit count.
+For ordinary routes and Moving, use it in bounded Grounding/Takeoff helpers and nearby partial-net repair, not chip-wide input proofs. Clock and local Const routing have their own combinatorial engines; their search paths and Docking's own candidate paths allow at most two visits to a CB. An angle-guided prefix is outside Docking's visit count.
+Fixed-endpoint Fanout branches try Grounding when they reach the target window. Grounding probes share one expansion allowance across the candidate branch points in a Fanout attempt.
+
+`fastSearch()` in `FastSearch.cpp` selects angle-ordered SRCs and DSTs from loaded masks, including exits available through a single LOCAL or JOINT. `fullSearch()` in `FullSearch.cpp` visits numeric alternatives in order within the engine's bounded window. Each engine owns its recursive path and leases. Basic starts, retained continuations and Fanout branches all enter `TraceRouteForward`. Moving destinations and Moving sources use the corresponding trace direction with distinct counters. Repair advances forward in both its fast and full modes. A reverse Docking probe called by repair counts as Docking work.
+
+`ROUT_SEARCH_STATS` reports expanded search states for fast backward and forward traces, full forward and backward Docking, fast and full forward repair, and Moving destination and source traces. Repair counts each expansion in the mode selected at that point, so one repair can contribute to both counters. Stage-end reports give stage and process totals. With `SCALEPNR_DEBUG_LEVEL=1` or higher, reports also appear every five seconds during routing, including during a blocking search. `interval` counts expansions since the previous report or stage start, and `interval_s` gives the elapsed time.
 
 **Moving.** Source moving is trying to achieve a new, routable source cell place from destination. Destination movng is trying to achieve a new, routable destination cell place from source.
 Select a legal cell packing position along the trace before trying its other inputs; do not run broad input/output routability searches to approve a position.
@@ -70,7 +95,8 @@ Numeric masks and resolved transitions determine whether a connection exists.
 Routes are stored driver-to-sink, including routes discovered by backward tracing.
 
 **Trunk / fanout / sibling:** the trunk is the first routed connection from a driver; a fanout adds another sink; siblings share that driver and existing tree.
-**Anchor / branch point:** a source-connected node where tracing starts or a new suffix can fork. A disconnected island is not an anchor.
+**Anchor:** the first Tile whose CB path the search must build. Forward search selects the Tile's SRC and backward search selects its DST. A neighboring retained route supplies the physical connection at the boundary.
+**Branch point:** a connection on an existing route tree from which a new branch can start.
 
 **Prefix / suffix / fragment:** a prefix is the source-connected beginning; a suffix is the continuation toward a sink; a fragment records part of the physical route and its node usage.
 **GAP / island:** a GAP records missing connectivity after a cut without owning resources; an island is retained routing beyond that gap.
@@ -78,7 +104,7 @@ Routes are stored driver-to-sink, including routes discovered by backward tracin
 **Lease / owner / commit:** a lease reserves a numeric resource for a route owner; committing records accepted routing and its ownership.
 Shared routes may have several dependent owners. Speculative paths must not leave live occupation, and a busy bit must have a real owner.
 
-**Unrouting:** remove the selected route or private branch and release only resources no surviving route needs; keep persistent deadends.
+**Unrouting:** remove whole CB visits of the selected route or private branch. An adjacent Tile keeps its complete CB path. Its jump can describe the next landing without leasing the unrouted Tile's node. Surviving wires keep their leases and persistent deadends stay marked.
 Moving a driver invalidates its output trees; moving a sink invalidates its private input suffixes, not unrelated trunks or siblings.
 
 ### Endpoints, docking and preemption
@@ -86,22 +112,25 @@ Moving a driver invalidates its output trees; moving a sink invalidates its priv
 **Takeoff:** leave a driver LOCAL, or extend an existing source-connected branch point, into routing fabric.
 **Grounding:** connect an arriving route to the sink's mapped input LOCAL. Reaching the Tile alone is not completion.
 
-**Docking:** join a forward route frontier with a backward frontier from the sink using bounded local exploration.
-Ordinary Grounding uses a radius-five square; I/O docking uses radius twelve. A frontier is the current end of one direction's exploration, not necessarily committed routing.
+**Docking:** find a connection between a source-side anchor and the mapped sink with bounded recursive exploration.
+Ordinary Grounding uses a radius-five square and I/O docking uses radius twelve. Each recursive call holds one active hop and returns to its caller for the next candidate.
 
-**Transit / preemption:** transit passes through fabric without using that segment as its protected start or finish. Preemption cuts eligible foreign transit to make a required endpoint connection possible.
-Try free alternatives first; protect takeoffs, groundings and the current source tree, validate the complete replacement and all affected owners, then apply the cut atomically.
+**Transit / preemption:** transit passes through fabric without using that segment as its protected start or finish. Only Takeoff and Grounding may preempt eligible foreign transit.
+Try free alternatives first. Protect Takeoff, Grounding and the current source tree, and check all dependent owners before cutting. The requesting connection routes and takes ownership of its nodes first. Its routing call then repairs each cut binding before returning. A repair that needs its own preemption follows the same order and protects the active requesters. A failed repair calls `failRouting` for the broken binding and ends the stage.
 
-**Takeoff / Grounding preemption:** Takeoff can displace eligible transit blocking its exit; Grounding can displace eligible transit blocking required ingress when no free completion works.
-Neither permits ordinary transit to evict other transit merely to advance.
+**Takeoff preemption:** verify the path to the mapped sink input before cutting the exact occupied resources of the first jump. The first jump starts at a driver LOCAL or a live, source-connected Fanout branch DST. It can use its departure SRC and JOINTs and the DST where that jump lands.
 
-**Repair:** reconnect a route broken by preemption, preserving its unaffected prefix and islands. Use ordinary angle-guided tracing, with bounded endpoint docking where needed.
-Displaced bindings remain pending work; already completed bindings are skipped when encountered again.
+**Grounding preemption:** verify the free approach to the sink and its exact connection to the mapped input LOCAL. Only the final DST and JOINTs in the sink CB can require a cut. The rest of the path must use free or legitimately shared resources even inside the Docking window.
+
+**Repair:** `RouteRepair.h/.cpp` routes partially routed nets from a source-connected anchor to the nearest retained routed fragment, preserving unaffected prefixes and islands. If those boundaries cannot connect, repair may start earlier in the connected source tree and finish later along the retained suffix or at the sink.
+`RouteRepair::next` follows one GAP hop per recursive call. The parent keeps its next exit in a local cursor while the child searches from the next Tile's DST.
+Use angle-driven `fastSearch()` when the remaining square distance is greater than five Tiles. Use `fullSearch()` or Docking at distance five or less. Square distance is `max(abs(dx), abs(dy))`. Docking and RoutePreemption may call the repair API. The shared-prefix ownership check reports conflicting source trees without cutting them. If an authorized cut cannot be repaired, `failRouting` stops the stage.
 
 `Wire.cpp` contains route-vector operations. Ownership, lease release, cut
-validation, repair coordination and Takeoff retry belong in `RoutePreemption.cpp`,
-including their successor traversal, worklists and reachability tables.
-Crossbar provides angle-priority ordering.
+validation and blocking repair of cut bindings belong in `RoutePreemption.cpp`.
+Partial-route completion, repair search, and repair diagnostics belong in
+`RouteRepair.cpp`. `FullSearch.cpp` supplies numeric enumeration and
+`FastSearch.cpp` supplies angle-ranked selection.
 
 ### Work and failure
 
@@ -203,8 +232,9 @@ Failure state is retained by the router: a subsequent batch or direct task
 call in the same stage returns failure without attempting work or changing
 queues or leases. Resetting that stage's timer cannot resume it. Only an
 explicit scheduler transition to the designated next stage, or a new run,
-clears this state. Preemption victims that have not failed a routing attempt
-remain legitimate pending work; they are not the task that just failed.
+clears this state. If a cut binding fails repair in Basic or Fanouts, that
+binding enters the designated Moving stage first. Preserve any other unfinished
+bindings at the stage boundary.
 
 ## Routing failure
 
@@ -227,8 +257,8 @@ are internal to that task. A rejected candidate need not abort the search, but
 a failed Moving task must not be deferred to an imaginary later routing
 stage. Unsuccessful speculative suffixes must not be committed as
 live routing congestion. Takeoffs and the current task's own source tree remain
-protected; a foreign shared transit segment may be preempted only by cutting
-all and only its dependent paths after full replacement validation. Scheduling
+protected. When a proven Takeoff or Grounding needs a shared transit node,
+the cut must account for all dependent paths. Scheduling
 not-yet-attempted tasks and repairing preempted victims must preserve every
 unfinished task. Soft reports do not unroute anything or mutate ownership.
 Basic/Fanouts deadline and watchdog cancellation end their current pass and
@@ -381,36 +411,32 @@ ownership reuse or preemption. Reverse Moving applies this rule to DST marks.
 
 Grounding is the final search step for a Basic route. It uses the special
 Docking algorithm and performs a full
-combinational search in both directions within a square of radius five Tiles. One search
-frontier grows forward from the routed prefix and the other grows backward from
-the destination. Reverse passes filter DST marks; forward passes filter SRC marks.
-Both permit a direct destination landing without another jump.
+combinational search using both directions within a square of radius five Tiles.
+Forward exploration follows SRC exits from the routed prefix and reverse
+exploration follows incoming wires from the destination. Reverse passes filter
+DST marks and forward passes filter SRC marks. Both allow the last connection
+to finish at the endpoint without another jump.
 
 If the destination is already within five Tiles of the source (the existing
 Docking metric, `max(abs(dx), abs(dy)) <= 5`), try Grounding before ordinary
 forward routing. Its backward search starts at the destination input LOCAL
 and may finish at the exact source output LOCAL, including its Takeoff and
 any intervening JOINTs. LOCAL and DST identifiers are separate namespaces.
-The source output also seeds Docking's forward half through its legal
-`LOCAL -> SRC` Takeoff transitions. Do not insert the LOCAL itself into a DST
-frontier or disable this forward half: on dense CrossBars, backward-only
-breadth-first search can enumerate thousands of states for a two-hop route.
-Both halves remain speculative, and backward search can still reach the
-source when its Tile lies outside the forward window. No narrower breadth
-limit is used to obtain this speedup.
+The source output also seeds the forward walk through its legal `LOCAL -> SRC`
+Takeoff transitions. Match direct attachments and attachments through one relay
+against the exact anchor before descending into longer paths. This keeps a dense
+Crossbar from hiding a short completion behind deeper alternatives. Backward
+exploration can still follow an incoming wire whose source Tile lies outside
+the forward window, within the reverse hop limit.
 A successful short-route Grounding skips ordinary forward routing; a failed attempt
 leaves leases unchanged and allows the normal forward search to continue.
 
-Within a tile, Grounding (`DST` to local) and Takeoff (local to `SRC`) may
-preempt a transit route that occupies a required resource. A preempted victim
-must be unrouted and queued for routing again. The safe default is to unroute
-the complete victim route; an implementation may preserve a prefix or other
-part only when that part is ownership-separable and retaining it cannot leave
-stale leases or an invalid route tree.
-
-Basic does not hand failed attempts to another stage. Completed trunks stay
-leased; preempted or otherwise invalidated routes are explicit repair work.
-Every selected repair task follows the same finish-or-fail boundary.
+Grounding and Takeoff may preempt foreign transit on the exact endpoint
+paths defined above. A cut removes
+whole CB visits and preserves any valid prefix or island. After the requesting
+connection holds its leases, repair each affected binding before the request
+returns. A failed repair ends Basic with the same soft handoff as a failed
+requesting connection.
 
 Basic throughput must be measured separately from device loading and later
 stages. `SCALEPNR_ROUTE_PROFILE=1` with `SCALEPNR_ROUTE_PASS_DETAIL=1` prints
@@ -455,7 +481,8 @@ starts.
    on success, failure, and cancellation before any real move is committed.
    Exhaust the free traces before considering a blocked incoming edge. Keep
    the exact numeric SRC/DST obstruction, validate its real transit owners
-   through the existing preemption rules, and requeue every displaced binding.
+   through the existing preemption rules, and repair every displaced binding
+   after the selected connection is routed.
    Retry only after the selected occupied bits were actually released; rebuild
    the temporary ownership view from the new live state. Protected endpoints
    and disconnected LOCAL bridges do not authorize a cut.
@@ -496,8 +523,8 @@ Fanout routing is direction-driven with immediate combinatorial Grounding/Dockin
 attempts. It starts only after Moving sources reaches zero and routes every
 deferred suffix of each multi-fanout net from the trunk state established by
 Basic or repaired by Moving sources. Fanout routing uses the same persistent
-SRC deadend mask. It may still preempt a transit route when that route blocks Grounding,
-subject to the same victim-safety and requeue requirements.
+SRC deadend mask. It may preempt eligible transit on the first jump from a
+source-connected branch point or on the sink CB's final Grounding path.
 
 Fanout search advances through downstream arrivals on the trunk and then
 completed sibling branches. Prefer Tiles with fewer existing private forks;
@@ -510,13 +537,12 @@ This includes a complete local-only trunk: its source-position fragment can
 have no SRC jump (`jump == -1`) while its driver LOCAL is still a valid start
 for a remote suffix. Do not require an existing inter-Tile hop to discover
 that source. Keep the local trunk and its input lease intact.
-Repairing a preempted route must also consider a replacement Takeoff from its
-real driver when the retained prefix is trapped outside the Grounding window.
-Try free paths first. A new Takeoff may provisionally displace eligible transit
-at its source and first landing; intermediate LOCAL bridges do not grant new
-Takeoff rights. Subsequent transit must be free until bounded Grounding.
-Validate the complete replacement and combined cut footprint before changing
-any lease, retain unaffected victim sections, and requeue affected bindings.
+Repair can start again at the mapped driver when the retained prefix cannot
+reach a surviving fragment. A retained continuation or an intermediate LOCAL
+relay does not create a Takeoff. A proven final Grounding can preempt its exact
+DST and JOINTs after the free approach is found.
+If a replacement starts at the driver, its first jump can use the same
+Takeoff check as a newly routed connection.
 A reached destination Tile must be
 tested for Grounding even when it has no free outgoing SRC: completing at its
 input does not require leaving that Tile. Existing same-signal prefixes remain
@@ -541,6 +567,10 @@ same persistent SRC deadend mask as other forward searches.
 2. Trace forward with angle priority toward the old destination and short-hop
    priority within that direction. At each reachable next hop crossbar, test packing and
    the triggering input's connection from the actual reached DST.
+   Before cutting an occupied Takeoff, check Grounding from the exact landing
+   DST to the candidate input LOCAL. A packable Tile alone cannot justify a cut.
+   For a placed input, retain the branch points that reached Docking while
+   checking free driver exits. Bounded preemption can still use those branches.
 3. Once the candidate is selected, move the destination's strict packing
    cluster and commit the triggering grounded suffix. Invalidate all private
    input suffixes whose sink position changed, not the unrelated shared trunks
@@ -678,24 +708,26 @@ local entry from another route that is using the tile as its endpoint.
 
 ### Takeoff Preemption
 
-Takeoff preemption is allowed only for a route start at depth 0 and only after
-the start local cannot leave the tile through any currently usable direct or
-joint path.
+Takeoff preemption applies to the first jump from a driver LOCAL or a
+source-connected Fanout branch DST, after the free search for the connection.
+
+Prove a path from the exact landing DST to the mapped input LOCAL before
+handing the occupied Takeoff nodes to preemption. For Source Moving, verify
+the output LOCAL of the candidate placement against the same first jump.
 
 The preempted route must be a transit route through the tile. A local-to-exit
 route is not a legal victim for takeoff preemption, because it is also starting
 from the same tile-local resource class.
 
-After preemption, the victim net is queued for rerouting and the starting route
-may use the freed exit node.
-
-### Grounding Preemption
+The starting route claims the freed exit and reaches its sink. Repair then
+uses the live ownership state to reconnect each displaced binding. If the
+requesting connection or a repair fails, end the stage through `failRouting`.
 
 ### Grounding Docking
 
 Grounding Docking runs immediately when forward search reaches a Tile/DST
 inside the destination window, before that position's ordinary exits are
-expanded. It tries free completion first, then permitted transit preemption
+expanded. It tries free completion first, then exact endpoint preemption
 with full replacement validation. Success ends the current connection search;
 failure resumes ordinary tracing. Revisiting a search-stack frame does not
 repeat an already attempted Docking operation for that same candidate prefix.
@@ -703,28 +735,10 @@ There is no post-search sweep of saved positions and no single-position
 preemption fallback. The search stack itself retains the current prefix and
 untried exits, as required for backtracking.
 
-Docking searches from both ends without committing speculative wire fragments.
-One side walks backward from the destination local through possible incoming
-destination tracks. The other side walks forward from the current route frontier
-through possible outgoing source tracks. If the two searches meet, the collected
-fragments are committed to the route and leased normally.
-
-The additional provisional-preemption fallback expands **both** directions through
-eligible transit obstructions. In particular, a busy first forward exit must
-not silently reduce bidirectional Docking to a backward-only search. Both
-directions use the same read-only ownership/eligibility predicate. No victim
-is cut while growing either frontier: the complete joined path, retained
-prefix and combined release footprint must pass validation before the atomic
-commit. Genuine Takeoff/Grounding owners remain protected. The free searches
-still run before this provisional pass.
-For complete Fanouts tasks, all established branch/source attempts run first.
-Only after the whole task exhausts them does a second bounded traversal enable
-occupied forward growth. This adds a completion opportunity without replacing
-an already successful later branch by an earlier preempting path. Within that
-fallback, established provisional joins are still preferred. No failed task is
-handed to another task, and cancellation prevents starting the fallback.
-If no provisional Docking attempt occurred, the fallback is skipped: enabling
-forward Docking cannot help a search that never reached a Docking attempt.
+Docking keeps active paths in recursive calls. Each call tries a numeric hop
+and returns to its caller on failure. It reports free attachments and complete
+paths that need only the first Takeoff jump or final Grounding entry released.
+An occupied transit hop stops that branch of either search.
 
 When source repair replaces a route that supplied another fanout's shared
 prefix, prefix ownership transfer includes its ending DST. That lease may

@@ -8,19 +8,21 @@
 
 using namespace technology;
 
-namespace {
-
-void collectRoutedNetNames(rtl::Inst& inst, std::set<std::string>& nets)
+namespace
 {
-    for (const auto& route : inst.wires) {
-        if (!route.empty() && !route.front().net_name.empty()) {
-            nets.insert(route.front().net_name);
-        }
+void collectRoutedNetNames(const rtl::Inst &inst,
+                           const rtl::Design::RouteNames &route_names,
+                           std::set<std::string> &nets)
+{
+    for (const auto &route : inst.wires)
+    {
+        const auto name = route_names.find(&route);
+        if (!route.empty() && name != route_names.end())
+            nets.emplace(name->second);
     }
 
-    for (auto& sub_inst : inst.insts) {
-        collectRoutedNetNames(sub_inst, nets);
-    }
+    for (const auto &child : inst.insts)
+        collectRoutedNetNames(child, route_names, nets);
 }
 
 }
@@ -62,7 +64,8 @@ get_nets_cmd(
 
     re2::RE2 regex(mask);
     std::set<std::string> nets;
-    collectRoutedNetNames(Tech::current().design.top, nets);
+    const auto &design = Tech::current().design;
+    collectRoutedNetNames(design.top, design.routeNames(), nets);
 
     Tcl_Obj *list_obj = Tcl_NewListObj(0, NULL);
     for (const std::string& net : nets) {

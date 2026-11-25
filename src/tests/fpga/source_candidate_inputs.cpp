@@ -1,3 +1,5 @@
+#include "route/RouteDump.h"
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 #include "TraceRouteBackward.h"
@@ -939,10 +941,10 @@ void moving_source_candidate_input_depth_regression() {
   const size_t sibling_binding=fpga::attachNetRoute(*f.enable,*sibling,0,f.control,sibling,
       "O","CE",ce.makeNetName());
   fpga::registerNetRouteTiles(*f.enable,sibling->wires[0],sibling_binding);
-  std::vector<pnr::BackwardRouteAnchor> anchors;
+  pnr::RouteLandingOffsets anchors;
   for(const auto &w:sibling->wires.front())
     if(w.type==fpga::Wire::WIRE_CROSSBAR && w.dst>=0)
-      anchors.push_back({&f.tile(w.to),w.dst,w.dst_wire_name,anchors.size()+1});
+      anchors.try_emplace(std::pair{&f.tile(w.to), w.dst}, anchors.size() + 1);
   require(anchors.size()==8,"fixture lost the eight real control-tree landings");
   auto index=router.backwardDockingIndex({1,0},16);
   auto probe=[&](fpga::Tile &tile,int src,pnr::BackwardTakeoffChoice &choice) {
@@ -1135,6 +1137,8 @@ void moving_fixed_sink_source_relocation_regression() {
   }
 }
 
+// Distinguish a disconnected CE input from an explicit retained-tree path.
+// Used by source_disconnected_control in both topology modes.
 void moving_source_disconnected_control_regression() {
   // The latest example stopped on a movable register whose CE tree had one
   // complete sibling with six fabric landings, all outside the explored Q
@@ -1181,10 +1185,10 @@ void moving_source_disconnected_control_regression() {
     const size_t binding=fpga::attachNetRoute(*f.enable,*sibling,0,f.control,sibling,
                                             "O","CE",input.makeNetName());
     fpga::registerNetRouteTiles(*f.enable,sibling->wires[0],binding);
-    std::vector<pnr::BackwardRouteAnchor> landings;
+    pnr::RouteLandingOffsets landings;
     for(const auto &w:sibling->wires.front())
       if(w.type==fpga::Wire::WIRE_CROSSBAR && w.dst>=0)
-        landings.push_back({&f.tile(w.to),w.dst,w.dst_wire_name,landings.size()+1});
+        landings.try_emplace(std::pair{&f.tile(w.to), w.dst}, landings.size() + 1);
     require(landings.size()==6,"fixture does not match six retained CE landings");
     auto index=router.backwardDockingIndex({1,0},16);
     auto probe=[&](fpga::Tile &tile,int src,pnr::BackwardTakeoffChoice &choice) {
@@ -1200,7 +1204,20 @@ void moving_source_disconnected_control_regression() {
     task.endpoints_prepared=true;
     bool moved=false; std::string reason;
     std::vector<pnr::RouteDesign::RouteTask> affected;
-    const bool done=router.moveUnfinishedSource(task,&affected,&reason,nullptr,&moved);
+    bool done = false;
+    bool failed_after_cut = false;
+    router.preserve_routes = !open_control;
+    try
+    {
+      done=router.moveUnfinishedSource(task,&affected,&reason,nullptr,&moved);
+    }
+    catch (const std::runtime_error &error)
+    {
+      if (open_control || std::string_view(error.what()) !=
+          "routing failed: requesting connection failed after a routing cut")
+        throw;
+      failed_after_cut = true;
+    }
     std::cout << "six-landing CE replay open=" << open_control << " complete=" << done
               << " moved=" << moved << " reason=" << reason << '\n';
     require(done==open_control,
@@ -1210,16 +1227,11 @@ void moving_source_disconnected_control_regression() {
     require(sibling->tile.peer==&f.tile({3,0}) &&
         fpga::isRouteComplete(sibling->wires.front()),"source probing damaged its fixed CE sibling");
     if(!open_control) {
-      // Recursive Moving commits a parent before its inputs are attempted.
-      // A rejected input must remain unfinished and queued, not roll placement back.
-      auto pending_input=[&](const auto& next) {return next.to==f.source && next.to_port=="CE";};
-      require(!reason.empty() && (std::any_of(affected.begin(),affected.end(),pending_input) ||
-          std::any_of(router.pending_route_todo.begin(),router.pending_route_todo.end(),pending_input)),
-          "closed recursive input was lost after a committed parent attempt");
-      for(const auto& next:affected) if(pending_input(next))
-        require(!router.routeTaskIsComplete(next),"disconnected CE acquired a complete binding");
-      for(const auto& next:router.pending_route_todo) if(pending_input(next))
-        require(!router.routeTaskIsComplete(next),"queued disconnected CE acquired a complete binding");
+      pnr::RouteDesign::RouteTask input{f.control,f.source,f.enable,"O","CE",
+          SourceInputFixture::port(*f.source,"CE").makeNetName()};
+      require(failed_after_cut && router.route_stage_failed &&
+          !router.routeTaskIsComplete(input) && router.pending_route_todo.empty(),
+          "closed recursive input did not stop with its unfinished binding");
     }
     f.audit();
   }

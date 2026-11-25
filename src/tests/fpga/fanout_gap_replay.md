@@ -6,7 +6,7 @@ Implementation: `fanout_gap_replay_regression` in `fanout_gap_replay.cpp`.
 Run: `ctest --test-dir build -R '^fpga.fanout_gap_replay$' --output-on-failure`.
 
 Production transit cuts interrupt an initially complete eighteen-fragment route.
-The resulting binding has two GAPs and fifteen retained fragments.
+The resulting binding has two GAPs and sixteen fragments, including the original Grounding CB.
 Its first GAP starts at (16,28)/DST242.
 The frontier has two reachable states, twenty busy SRCs and three busy landings.
 Every busy node has registered foreign owners; no naked busy bits are injected.

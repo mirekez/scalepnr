@@ -1,3 +1,5 @@
+#include "route/RouteDump.h"
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -118,10 +120,15 @@ struct Fixture {
     tile(c).assign(&i); return &i;
   }
   Wire pin(bool output) {
-    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=w.resource=output?Coord{136,96}:Coord{11,19};
+    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=output?Coord{136,96}:Coord{11,19};
     w.local=output?150:119; w.pos=0;
-    w.pin_dir=output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT;
-    w.cell_type=output?"FDRE":"LUT6"; w.port=output?"Q":"I4"; return w;
+    w.setEndpoint({
+        .resource = w.from,
+        .pin_dir = output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT,
+        .cell_type = output?"FDRE":"LUT6",
+        .port = output?"Q":"I4",
+    });
+    return w;
   }
   void install() {
     std::ifstream in(std::filesystem::path(__FILE__).replace_filename("fanout_source_priority_route.txt"));
@@ -137,7 +144,7 @@ struct Fixture {
       auto &at=tile(w.from); auto &cb=*at.cb_type;
       if(w.type==Wire::WIRE_TILE_PIN) {
         w=pin(route.empty());
-        if(w.pin_dir==fpga::TILE_PIN_INPUT) {
+        if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT) {
           at.cb.local.local.setBit(w.local);
           at.pin_state.leased_nodes.setBit(w.local);
         }

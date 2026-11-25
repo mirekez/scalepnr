@@ -1,5 +1,6 @@
+#include "route/RouteDump.h"
 #include "SourceInputFixture.h"
-#include "route/FailurePlacementMap.h"
+#include "route/RouteDiagnostic.h"
 
 using routing_tests::SourceInputFixture;
 using routing_tests::require;

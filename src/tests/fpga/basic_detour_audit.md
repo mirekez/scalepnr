@@ -17,7 +17,7 @@ No callback invocation may request an accepted mutation.
 Call the public read-only completion audit after the failed request.
 Use the same endpoints, hop bound and cut callback as the request.
 Capture the one-label frontier before the larger diagnostic probe.
-Allow 4194304 recursive labels for that diagnostic probe.
+Allow 1,048,576 recursive labels for that diagnostic probe.
 Require a complete physical witness in the diagnostic output.
 The original request must remain failed after diagnosis.
 The diagnostic path must not become live routing or alter foreign owners.
@@ -27,4 +27,4 @@ Keep each test variant's output in its own working directory.
 ## History
 
 Updated the existing test to call the explicit completion audit interface.
-Removed reliance on a failure-report setting from low-level source routing.
+Calibrated the diagnostic budget and timeout for the fixed nineteen-hop route.

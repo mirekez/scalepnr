@@ -48,11 +48,13 @@ void cut_preview_work_regression() {
   for (std::string line; std::getline(file, line);) {
     if (line.empty() || line[0] == '#') continue;
     std::istringstream in(line); char tag; int index, type; fpga::Wire w;
+    fpga::WireEndpoint endpoint;
     in >> tag >> index >> w.from.x >> w.from.y >> w.to.x >> w.to.y
-       >> w.resource.x >> w.resource.y >> type >> w.local >> w.pos >> w.jump
+       >> endpoint.resource.x >> endpoint.resource.y >> type >> w.local >> w.pos >> w.jump
        >> w.route_jump >> w.dst >> w.joint >> w.joint2 >> w.from_node_type
-       >> w.from_node >> w.to_node_type >> w.to_node >> w.resource_node
-       >> w.pin_dir >> w.shared >> w.owns_dst >> w.owns_landing;
+       >> w.from_node >> w.to_node_type >> w.to_node >> endpoint.resource_node
+       >> endpoint.pin_dir >> w.shared >> w.owns_dst >> w.owns_landing;
+    w.setEndpoint(endpoint);
     check(bool(in) && tag == 'W' && index >= 0 && index < 17, "invalid captured fragment");
     w.type = fpga::Wire::Type(type); captured[index].push_back(w);
     for (auto [kind, node] : {std::pair{fpga::CB_NODE_SRC, w.jump},
@@ -123,9 +125,13 @@ void cut_preview_work_regression() {
       std::set<Node> nodes; for (const auto &n : preview) nodes.insert(key(n));
       check(nodes.size() == preview.size() && nodes.contains({49,10,3,1030}) &&
             nodes.contains({53,10,4,1027}), "preview lost the actual contested resources");
-      check(!nodes.contains({49,10,4,240}), "preview released the retained prefix landing");
+      check(nodes.contains({49,10,4,240}) &&
+                !nodes.contains({57,10,3,3072}),
+            "preview left a partial visit or cut the previous Tile");
       if (partial) {
-        const std::set<Node> expected{{49,10,3,1030},{53,10,3,819},{53,10,4,1027}};
+        const std::set<Node> expected{
+            {49,10,3,245},{49,10,3,1030},{49,10,4,240},
+            {49,10,4,3077},{53,10,3,819},{53,10,4,1027}};
         check(nodes == expected, "partial cut changed its exact release footprint");
       }
       std::cout << "cut preview authoritative=" << authoritative << " partial=" << partial
@@ -143,12 +149,12 @@ void cut_preview_work_regression() {
     check(live.size() == captured[i].size(), "preview resized a completed sibling");
     for (size_t j = 0; j < live.size(); ++j) {
       const auto &a = live[j], &b = captured[i][j];
-      check(a.type == b.type && a.from == b.from && a.to == b.to && a.resource == b.resource &&
+      check(a.type == b.type && a.from == b.from && a.to == b.to && a.endpoint().resource == b.endpoint().resource &&
             a.local == b.local && a.pos == b.pos && a.jump == b.jump && a.dst == b.dst &&
             a.route_jump == b.route_jump && a.joint == b.joint && a.joint2 == b.joint2 &&
             a.from_node_type == b.from_node_type && a.from_node == b.from_node &&
             a.to_node_type == b.to_node_type && a.to_node == b.to_node &&
-            a.resource_node == b.resource_node && a.pin_dir == b.pin_dir &&
+            a.endpoint().resource_node == b.endpoint().resource_node && a.endpoint().pin_dir == b.endpoint().pin_dir &&
             a.shared == b.shared && a.owns_dst == b.owns_dst && a.owns_landing == b.owns_landing,
             "read-only preview rewrote a captured fragment");
     }
@@ -168,7 +174,9 @@ void cut_preview_work_regression() {
   const auto combined = fpga::previewNetRouteCuts(both, cuts, true);
   std::set<Node> combined_nodes;
   for (const auto &n : combined) combined_nodes.insert(key(n));
-  const std::set<Node> expected{{49,10,3,1030},{53,10,3,819},{53,10,4,1027}};
+  const std::set<Node> expected{
+            {49,10,3,245},{49,10,3,1030},{49,10,4,240},
+            {49,10,4,3077},{53,10,3,819},{53,10,4,1027}};
   check(combined_nodes == expected && combined.size() == expected.size(),
         "selecting both shared dependencies changed the release footprint");
   audit();

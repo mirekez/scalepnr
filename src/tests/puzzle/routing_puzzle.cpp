@@ -617,7 +617,6 @@ void installPerfectRoute(PuzzleDesign& design, const PuzzleCell& from,
             step == 0 ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST, wire.local);
         wire.src_wire_name = nodeName(*tile->cb_type, fpga::CB_NODE_SRC, src);
         wire.dst_wire_name = nodeName(*landing->cb_type, fpga::CB_NODE_DST, dst);
-        wire.net_name = net.name;
         route.push_back(std::move(wire));
         incoming_dst = dst;
     }
@@ -646,23 +645,23 @@ void installPerfectRoute(PuzzleDesign& design, const PuzzleCell& from,
     enter.from_wire_name = nodeName(*sink_tile->cb_type,
         fpga::CB_NODE_DST, incoming_dst);
     enter.dst_wire_name = enter.from_wire_name;
-    enter.net_name = net.name;
     route.push_back(std::move(enter));
 
     fpga::Wire pin;
     pin.type = fpga::Wire::WIRE_TILE_PIN;
     pin.from = sink_tile->coord;
     pin.to = sink_tile->coord;
-    pin.resource = sink_tile->coord;
     pin.local = pin_local;
     pin.pos = to.inst->pos;
-    pin.resource_node = sink_tile->getResourceNodeNum(
-        to.inst->cell_ref->type, to.inputPort(), to.inst->pos,
-        fpga::TILE_PIN_INPUT, pin_local);
-    pin.pin_dir = fpga::TILE_PIN_INPUT;
-    pin.cell_type = to.inst->cell_ref->type;
-    pin.port = to.inputPort();
-    pin.net_name = net.name;
+    pin.setEndpoint({
+        .resource = sink_tile->coord,
+        .resource_node = sink_tile->getResourceNodeNum(
+            to.inst->cell_ref->type, to.inputPort(), to.inst->pos,
+            fpga::TILE_PIN_INPUT, pin_local),
+        .pin_dir = fpga::TILE_PIN_INPUT,
+        .cell_type = to.inst->cell_ref->type,
+        .port = to.inputPort(),
+    });
     route.push_back(std::move(pin));
 
     require(fpga::isRouteComplete(route),

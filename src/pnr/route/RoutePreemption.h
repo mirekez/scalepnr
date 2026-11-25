@@ -1,9 +1,14 @@
 #pragma once
 
+#include <algorithm>
+
+
+#include "RouteHelpers.h"
 #include "Wire.h"
 
 #include <functional>
 #include <iosfwd>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -58,6 +63,22 @@ struct OwnershipQueryWork
     size_t fragment_visits = 0;
     size_t tile_builds = 0;
 };
+
+// Read physical node use in route fragments; repair and owner queries share
+// these identity and ownership rules.
+bool routeUsesNode(std::span<const Wire> route, const Tile &tile,
+                  CBNodeNameType type, int node, bool transit_only,
+                  bool owned_only, OwnershipQueryWork *work = nullptr);
+
+// Preserve a surviving sibling's source prefix before replacing a binding.
+void preserveSurvivingSourcePrefix(
+    rtl::Net &net, size_t binding_index,
+    const std::unordered_set<const rtl::NetRouteBinding *> *excluded = nullptr,
+    size_t first_removed_fragment = 0);
+
+// Refresh registrations after replacement, visiting only affected route Tiles.
+void refreshNetRouteTiles(rtl::Net &net,
+                         const std::vector<std::vector<Wire>> &affected);
 
 // Search-local, bounded tile owner index; predicates run anew on every call.
 // Route publication/unroute invalidates it via routeMutationRevision(). Raw
@@ -133,7 +154,6 @@ CongestionAudit auditTileCongestion(Tile &tile, std::ostream &out,
                                     const std::vector<rtl::Net *> &design_nets);
 CongestionAudit auditTileCongestion(Tile &tile, std::ostream &out,
                                     const CongestionAuditIndex &index);
-NodeMask congestionNodeMask(const CBState &state, CBNodeNameType type);
 // Invalidates diagnostics and request-local free-search snapshots after route
 // edits.
 uint64_t routeMutationRevision();
@@ -163,7 +183,6 @@ bool unrouteNetRoutesFromNodes(const std::vector<NetRouteRef> &victims,
 
 // Opt-in history for an exact RTL net (SCALEPNR_ROUTE_HISTORY_NET). Records
 // complete before/after route trees, including the task causing preemption.
-void dumpNetRouteHistory(rtl::Net &net, std::ostream &out);
 
 class RouteHistoryScope
 {
@@ -212,136 +231,17 @@ void registerNetRouteTiles(
 void registerNetRouteTilesFrom(
     rtl::Net &net, const std::vector<Wire> &route, size_t first_fragment,
     size_t binding_index = std::numeric_limits<size_t>::max());
-// Router-owned atomic Grounding preemption: preview returns the complete
-// release footprint; commit repeats validation, cuts and schedules victims.
-using RepairGroundingPreemption =
-    std::function<bool(const std::vector<RouteCutNode> &cuts, bool commit,
-                       std::vector<RouteCutNode> &released)>;
-using RepairIncomingSourceVisitor =
-    std::function<void(Coord, CBNodeNameType, int)>;
-// Physical jump and resolved LOCAL predecessors; no live ownership is cached.
-using RepairIncomingSources = std::function<void(
-    Coord, CBNodeNameType, int, const RepairIncomingSourceVisitor &)>;
-// Reconnect retained islands with ordinary angle-priority tracing. Optional
-// preemption applies ONLY to terminal Grounding on a fully validated
-// source-to-sink path. Optional incoming_sources must enumerate ALL physical
-// predecessors, allowing a proven foreign-owned DST ingress cut to bypass an
-// impossible free gap search.
-inline constexpr size_t DEFAULT_ROUTE_REPAIR_STATES = 262144;
-bool repairNetRouteGaps(
-    rtl::Net &net, size_t binding_index,
-    const std::function<bool()> &cancelled = {},
-    size_t max_states = DEFAULT_ROUTE_REPAIR_STATES, int max_hops = 200,
-    const std::function<void(Tile &)> &audit_failure = {},
-    const RepairGroundingPreemption &grounding_preemption = {},
-    const RepairIncomingSources &incoming_sources = {});
-// Preliminary Moving completion from the actual source of a retained GAP.
-// Free angle-led tracing precedes validated terminal preemption; failed tracing
-// preserves leases and bindings but may mark exhausted SRCs as deadends.
-// Physical predecessor information must not select a different fabric engine.
-// Only bounded Grounding/Takeoff completion may use combinatorial search.
-bool completeNetRouteFromSource(
-    rtl::Net &net, size_t binding_index, const std::function<bool()> &cancelled,
-    size_t max_states, int max_hops,
-    const RepairGroundingPreemption &preemption,
-    const RepairIncomingSources &incoming_sources = {},
-    const RouteCutNode *required_branch = nullptr);
-// Read-only whole-source diagnostic. Reports paths to retained gap ends and
-// the sink using loaded topology; never preempts foreign owners. When true,
-// preserve_inputs forbids a second input into any retained same-source node.
-// Returns whether the sink is reached, not whether a route was committed.
-bool auditNetRouteReachability(rtl::Net &net, size_t binding_index,
-                               std::ostream &out, bool preserve_inputs = true,
-                               size_t max_states = 1000000);
-// Same read-only search for a task which has no stored route yet. The two
-// WIRE_TILE_PIN endpoints and source identity are inspected, never registered.
-bool auditUnroutedReachability(rtl::Net &net,
-                               const rtl::NetRouteBinding &endpoints,
-                               const Wire &source, const Wire &sink,
-                               std::ostream &out, size_t max_states = 1000000);
-// Read-only replay at the ACTUAL failure snapshot, without a net-name filter.
-// Records a bounded frontier and, if needed, a larger preview-only completion.
-// A true result is a witness, never a committed route or victim cut.
-// Existing bindings retain their private-tail ownership and gap context.
-bool auditRouteCompletion(rtl::Net &net, const rtl::NetRouteBinding &endpoints,
-                          const Wire &source, const Wire &sink,
-                          std::ostream &out,
-                          const RepairGroundingPreemption &preemption = {},
-                          size_t frontier_states = 65536,
-                          size_t probe_states = 4000000, int max_hops = 200,
-                          bool capture_probe_frontier = false);
-// Last-resort completion of an unbound task through arbitrary numeric CB
-// edges (including internal LOCAL bridges). Reuses angle-priority source
-// tracing; Tries free paths first; optional bounded Grounding/Takeoff
-// preemption uses the same complete-path validation as repairs. Never a
-// placeholder binding.
-inline constexpr std::array<size_t, 4> UNBOUND_ROUTE_STATE_BUDGETS{
-    32768, 65536, 131072, 524288};
-// Supplying incoming_sources does not change angle priority or start a second
-// reverse frontier. Combinatorial tracing is restricted to endpoint docking.
-// Optional budget_limited reports whether any production frontier rejected a
-// state for lack of space. A non-cancelled false result without that flag is
-// exhausted at this topology/occupancy, persistent deadends and hop limit,
-// not a reason to raise budgets.
-bool routeUnboundNetFromSource(
-    rtl::Net &net, const rtl::NetRouteBinding &endpoints, const Wire &source,
-    const Wire &sink, const std::function<bool()> &cancelled = {},
-    size_t max_states = 32768, int max_hops = 200,
-    const RepairGroundingPreemption &grounding_preemption = {},
-    const RepairIncomingSources &incoming_sources = {},
-    bool *budget_limited = nullptr);
-
-// Maintains one binding identity across candidate source/sink placements.
-class UnboundRouteSearch
-{
-  public:
-    UnboundRouteSearch(rtl::Net &net, const rtl::NetRouteBinding &endpoints);
-    ~UnboundRouteSearch();
-    UnboundRouteSearch(const UnboundRouteSearch &) = delete;
-    UnboundRouteSearch &operator=(const UnboundRouteSearch &) = delete;
-    void clear(); // Compatibility hook; no failed-search state is retained.
-    bool route(const Wire &source, const Wire &sink,
-               const std::function<bool()> &cancelled = {},
-               size_t max_states = 32768, int max_hops = 200,
-               const RepairGroundingPreemption &preemption = {},
-               const RepairIncomingSources &incoming_sources = {},
-               bool *budget_limited = nullptr,
-               const RouteCutNode *required_branch = nullptr);
-
-  private:
-    struct Impl;
-    std::unique_ptr<Impl> impl;
-};
-
-// Read-only complete-path probe for a proposed SOURCE relocation, whose old
-// source tree will be invalidated on commit. Its same-source owned nodes may
-// be reused/repointed. No leases, bindings or victims are changed. A limited
-// negative is unknown, not proof that the placement is impossible. Preemption
-// callbacks are preview-only.
-bool previewUnboundNetRoute(rtl::Net &net,
-                            const rtl::NetRouteBinding &endpoints,
-                            const Wire &source, const Wire &sink,
-                            const std::function<bool()> &cancelled,
-                            size_t max_states, int max_hops,
-                            const RepairGroundingPreemption &preemption,
-                            bool *budget_limited);
-// Complete a source-only prefix after endpoint relocation. Search the whole
-// connected source tree; atomically replace only this binding after a complete
-// path is validated. Failed searches leave all prefixes and leases unchanged.
-bool completeNetRoutePrefixFromSource(
-    rtl::Net &net, size_t binding_index, const Wire &source, const Wire &sink,
-    const std::function<bool()> &cancelled = {}, size_t max_states = 32768,
-    int max_hops = 200,
-    const RepairGroundingPreemption &grounding_preemption = {},
-    const RouteCutNode *required_branch = nullptr);
 // Prefix surviving endpoint relocation; callers establish route completeness.
 size_t retainedRoutePrefixSize(const std::vector<Wire> &route,
                                bool source_moves, bool destination_moves);
+// Give a completed replacement ownership of a landing released by a cut.
+void leaseRebuiltArrival(Wire &departure, Wire &entry);
 void releaseRouteFragmentLease(const std::vector<Wire> &route,
                                size_t fragment_index,
                                OwnershipQueryWork *work = nullptr);
 // Release a route fragment set using one owner scan per affected tile.
 void releaseRouteLeases(const std::vector<Wire> &route);
+void releaseRouteLeases(const std::vector<const std::vector<Wire> *> &routes);
 rtl::Net *findNetByNode(Tile &tile, CBNodeNameType node_type, int node,
                         bool transit_only = false);
 // Return every route binding using a physical node so shared/stale ownership is
@@ -404,11 +304,6 @@ bool canPreemptNetRouteFromNodes(rtl::Net &net, size_t route_binding_index,
 // Retain the source endpoint and first physical takeoff while releasing the
 // rest of one incomplete route.
 bool unrouteNetRouteToTakeoff(rtl::Net &net, size_t route_binding_index);
-// Verify one conflicting transit node, then retain only the source endpoint
-// and first physical takeoff while releasing the displaced route remainder.
-bool unrouteNetRouteToTakeoffFromNode(rtl::Net &net, size_t route_binding_index,
-                                      Coord tile, CBNodeNameType node_type,
-                                      int node);
 // Release one unique route tail step while retaining the preceding committed
 // prefix.
 bool unrouteLastRouteStep(rtl::Net &net, size_t route_binding_index);
@@ -432,7 +327,6 @@ struct GroundingReplacement
     std::span<const RoutingNode> tail;
     int prefix_hops = 0;
     int max_hops = 0;
-    std::optional<RoutingNode> required_branch;
     std::function<bool(const RoutingNode &, const RoutingNode &,
                        const std::vector<fpga::RouteCutNode> &)>
         allowed;
@@ -453,14 +347,6 @@ struct GroundingReplacementResult
 GroundingReplacementResult
 tryGroundingReplacement(const GroundingReplacement &request);
 
-struct DockingPreemptionSearch
-{
-    std::function<bool(const fpga::Wire &)> eligible_edge;
-    std::function<bool(const std::vector<fpga::Wire> &)> accept_complete;
-    // Production exhausts its existing full-task alternatives before enabling
-    // occupied forward growth; standalone probes can exercise both directions.
-    bool allow_forward_expansion = true;
-};
 
 } // namespace pnr
 
@@ -491,7 +377,6 @@ bool leasePreparedJump(fpga::CBState &cb, int dst, int src, int joint,
                        int joint2, bool source, bool fork);
 bool leaseConcreteIn(fpga::CBState &cb, int dst, int local, int joint = -1,
                      int joint2 = -1);
-bool numericRouteEdgeExists(const fpga::Wire &wire);
 
 // Commit an already-proven numeric route atomically, restoring leases on
 // failure.
@@ -508,3 +393,238 @@ bool commitPreparedRouteWithPreemption(
     size_t *failed_fragment = nullptr);
 
 } // namespace pnr
+
+namespace pnr
+{
+
+struct DockingLocalNode;
+
+// Inspect the leases and foreign transit owners of a mandatory local path.
+NodeMask &leasedLocalRouteNodes(fpga::Tile &tile, fpga::CBNodeNameType type);
+bool localRouteNodeOwnedByNet(fpga::Tile &tile, const DockingLocalNode &node,
+                              const rtl::Net &net);
+bool distributedLocalNodeAvailable(fpga::Tile &tile, const DockingLocalNode &node,
+                                   const rtl::Net &net);
+
+} // namespace pnr
+
+// Scheduler-facing Takeoff and Grounding preemption.
+namespace pnr
+{
+
+struct RouteDesign;
+
+// Diagnostic history, not an eligibility policy. Grounding/takeoff can displace
+// transit, but cannot displace another endpoint. Route names are not resources.
+using PreemptionBlockers =
+    std::unordered_map<std::string, std::vector<std::string>>;
+
+// Used by routing_test.cpp, arena_test.cpp, RoutePreemption.cpp.
+inline void rememberPreemptionBlocker(PreemptionBlockers &blockers,
+                                      const std::string &victim,
+                                      const std::string &blocker)
+{
+    if (!victim.empty() && !blocker.empty())
+    {
+        auto &parents = blockers[victim];
+        if (std::find(parents.begin(), parents.end(), blocker) == parents.end())
+        {
+            parents.push_back(blocker);
+        }
+
+    }
+
+}
+
+// Logical aliases of one physical source tree must never preempt each other.
+// Net identity is sufficient, while a canonical source key joins split nets.
+// Used by routing_test.cpp, RoutePreemption.cpp.
+inline bool preemptionOwnerIsCurrentTree(bool same_net,
+                                         const std::string &current_source_key,
+                                         const std::string &owner_source_key)
+{
+    return same_net || (!current_source_key.empty() &&
+                        current_source_key == owner_source_key);
+}
+
+// Routes participating in one atomic relocation transaction cannot preempt
+// each other while their endpoint connectivity is rebuilt.
+// Used by moving_test.cpp, RoutePreemption.cpp.
+inline bool preemptionOwnerIsTransactionProtected(
+    const std::unordered_set<std::string> &protected_source_keys,
+    const std::string &owner_source_key)
+{
+    return !owner_source_key.empty() &&
+           protected_source_keys.contains(owner_source_key);
+}
+
+// Takeoff may preempt a remembered transit victim only after every free exit
+// failed.
+// Used by routing_test.cpp.
+inline bool shouldPreemptTakeoff(bool accepted_free_path, bool takeoff)
+{
+    return !accepted_free_path && takeoff;
+}
+
+// A complete docking bridge wins immediately. An incomplete reverse boundary
+// may be cut only after the bounded search found no free suffix to commit.
+// Used by routing_test.cpp.
+inline bool dockingBoundaryMayPreempt(bool joins_frontiers,
+                                      bool has_free_partial)
+{
+    return joins_frontiers || !has_free_partial;
+}
+
+// Used by routing_test.cpp.
+inline bool transitPreemptionStepAllowed(bool preemption_enabled,
+                                         bool protected_route,
+                                         bool first_committed_step)
+{
+    return preemption_enabled && (first_committed_step || protected_route);
+}
+
+// Grounding may evict a transit destination only when every physically incoming
+// destination node that can reach the requested local is already leased.
+// Used by grounding_preemption.cpp, grounding_preemption.cpp.
+template <typename IsTransitOwned>
+int groundingPreemptionDst(fpga::CBType &type, const fpga::CBState &state,
+                           int local, NodeMask incoming_dsts,
+                           IsTransitOwned &&is_transit_owned)
+{
+    if (local < 0 || local >= CB_MAX_NODES)
+    {
+        return -1;
+    }
+
+    type.ensureDerivedMasks();
+    NodeMask candidates =
+        type.dsts_reaching_local.get(local).jump & incoming_dsts;
+    if (candidates == NodeMask{} ||
+        (candidates & ~state.dst.jump) != NodeMask{})
+    {
+        return -1;
+    }
+
+    int victim_dst = -1;
+    candidates.for_each_set_bit(
+        [&](int dst)
+        {
+            if (!is_transit_owned(dst))
+            {
+                return false;
+            }
+
+            victim_dst = dst;
+            return true;
+        });
+    return victim_dst;
+}
+
+// Used by grounding_preemption.cpp, grounding_preemption.cpp.
+template <typename IsTransitOwned>
+int groundingPreemptionDst(fpga::CBType &type, const fpga::CBState &state,
+                           int local, IsTransitOwned &&is_transit_owned)
+{
+    if (local < 0 || local >= CB_MAX_NODES)
+    {
+        return -1;
+    }
+
+    type.ensureDerivedMasks();
+    return groundingPreemptionDst(
+        type, state, local, type.dsts_reaching_local.get(local).jump,
+        std::forward<IsTransitOwned>(is_transit_owned));
+}
+
+struct GroundingTerminalPath
+{
+    int dst = -1;
+    int joint = -1;
+    int joint2 = -1;
+};
+
+std::vector<fpga::RouteCutNode>
+groundingTerminalCuts(fpga::Tile &tile, const GroundingTerminalPath &entry);
+
+// A logical sink assignment protects its terminal resources only after the
+// route actually reaches that sink; an unfinished prefix remains preemptible.
+// Used by grounding_preemption.cpp, RouteHelpers.cpp.
+inline bool groundingOwnerProtectsEndpoint(bool binding_targets_tile,
+                                           bool route_complete)
+{
+    return binding_targets_tile && route_complete;
+}
+
+// Grounding may preempt only the exact terminal path proven reachable by
+// docking; sharing its destination node is not sufficient.
+// Used by grounding_preemption.cpp, RoutePreemption.cpp, RouteMoving.cpp.
+inline bool sameGroundingTerminalPath(const GroundingTerminalPath &lhs,
+                                      const GroundingTerminalPath &rhs)
+{
+    return lhs.dst == rhs.dst && lhs.joint == rhs.joint &&
+           lhs.joint2 == rhs.joint2;
+}
+
+// A successful grounding preemption must claim the freed terminal path before
+// the displaced victim can be routed again by the outer pass scheduler.
+// Used by grounding_preemption.cpp.
+template <typename RetryGrounding>
+bool retryGroundingAfterPreemption(bool preempted,
+                                   RetryGrounding &&retry_grounding)
+{
+    return preempted && retry_grounding();
+}
+
+// Candidate iteration already encodes angle and wire-length priority. Keep
+// the first candidate in each completion class, preferring a partial victim
+// so one takeoff does not destroy completed work unnecessarily.
+// Used by routing_test.cpp.
+inline bool selectPreemptionCandidate(bool already_selected,
+                                      bool selected_complete,
+                                      bool candidate_complete)
+{
+    return !already_selected || (selected_complete && !candidate_complete);
+}
+
+// Diagnostic accounting uses the committed outcome, not a proposed bridge
+// or a pre-commit completion flag. Positive means unfinished work grew.
+// Used by routing_test.cpp.
+inline int bridgePreemptionTaskDelta(size_t complete_victims, bool committed,
+                                     bool requester_complete)
+{
+    return static_cast<int>(complete_victims) -
+           static_cast<int>(committed && requester_complete);
+}
+
+// Inspect partial victims first, then allow completed foreign transit
+// victim in every stage. The caller separately protects the current source
+// tree, endpoint owners, and reciprocal preemption cycles. Every dependent
+// binding of a shared segment must pass those checks and be cut together.
+// Used by routing_test.cpp, RoutePreemption.cpp.
+inline bool bridgePreemptionPhaseAccepts(bool fanout_stage, bool moving_stage,
+                                         bool allow_complete_victim,
+                                         size_t complete_victims)
+{
+    (void)fanout_stage;
+    (void)moving_stage;
+    return complete_victims == 0 || allow_complete_victim;
+}
+
+// Fanout transit preemption follows its stage policy without changing Generic
+// preemption.
+// Used by routing_test.cpp.
+inline bool transitPreemptionEnabled(bool requested, bool fanout_stage,
+                                     bool fanout_preemption_enabled)
+{
+    return requested && (!fanout_stage || fanout_preemption_enabled);
+}
+
+} // namespace pnr
+
+namespace pnr::route_detail
+{
+
+bool leaseConcreteOut(fpga::CBState &cb, int local, int src, int joint = -1,
+                      int joint2 = -1);
+
+} // namespace pnr::route_detail

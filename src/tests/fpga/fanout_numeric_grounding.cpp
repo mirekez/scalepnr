@@ -1,7 +1,9 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
 
+#include <algorithm>
 #include <list>
 #include <sstream>
 #include <stdexcept>
@@ -66,11 +68,13 @@ struct Fixture {
   terminal(trunk,{66,11},258,56,64); install(*net,source,first,std::move(trunk));
   Route occupied{pin(other_source->coord,156,true)};
   if(mode!=1) occupied.push_back(hop({22,11},{25,11},156,259,257,true));
-  occupied.push_back(hop({25,11},{25,12},mode==1?156:257,17,20,mode==1));
+  // The positive case has a free upstream SRC and needs only the sink CB's DST.
+  occupied.push_back(hop({25,11},{25,12},mode==1?156:257,mode==1?17:16,20,mode==1));
   occupied.push_back(hop({25,12},{22,12},20,3844,3840));
   terminal(occupied,{22,12},3840,56,64);
   install(*victim,other_source,other_sink,std::move(occupied));
-  arc({25,11,4,261},{25,11,3,17});
+  if(mode==1) arc({25,11,4,261},{25,11,3,17});
+  else hop({25,11},{25,12},261,17,20);
   Route unused; terminal(unused,{25,12},20,55,63);
   // Repair alternative for the preempted transit; not reachable by requester.
   hop({25,11},{25,12},257,18,19);
@@ -114,8 +118,14 @@ struct Fixture {
   }
  }
  Wire pin(Coord p,int local,bool out) {
-  Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=w.resource=p; w.local=local;
-  w.pin_dir=out?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT; w.cell_type="LUT6"; w.port=out?"O":"I0"; return w;
+  Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=p; w.local=local;
+  w.setEndpoint({
+      .resource = w.from,
+      .pin_dir = out?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT,
+      .cell_type = "LUT6",
+      .port = out?"O":"I0",
+  });
+  return w;
  }
  Wire hop(Coord a,Coord b,int in,int src,int dst,bool local=false) {
   arc({a.x,a.y,local?0:4,in},{a.x,a.y,3,src}); arc({a.x,a.y,3,src},{b.x,b.y,4,dst});
@@ -145,12 +155,12 @@ struct Fixture {
  void install(rtl::Net &n,rtl::Inst *from,rtl::Inst *to,Route r) {
   auto name=to->conns[0].makeNetName(nullptr,1000000);
   for(auto &w:r) {
-   w.net_name=name; auto &t=tile(w.from);
+   auto &t=tile(w.from);
    if(w.type==Wire::WIRE_CROSSBAR) {
     if(w.pos!=0) t.cb.dst.jump.setBit(w.local);
     if(w.jump>=0) {t.cb.src.jump.setBit(w.jump);tile(w.to).cb.dst.jump.setBit(w.dst);}
     if(w.joint>=0) t.cb.joint.jump.setBit(w.joint);
-   } else if(w.pin_dir==fpga::TILE_PIN_INPUT) {t.cb.local.local.setBit(w.local);t.pin_state.leased_nodes.setBit(w.local);}
+   } else if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT) {t.cb.local.local.setBit(w.local);t.pin_state.leased_nodes.setBit(w.local);}
   }
   to->wires.push_back(std::move(r));
   auto b=fpga::attachNetRoute(n,*to,0,from,to,"O","I0",name); fpga::registerNetRouteTiles(n,to->wires[0],b);
@@ -164,6 +174,8 @@ struct Fixture {
 };
 }
 
+// Verify numeric Fanout Grounding through a contested terminal approach.
+// Used by the numeric Grounding, protected Takeoff, and disconnected regressions.
 void fanout_numeric_grounding_regression(int mode)
 {
     debug_level = 1;
@@ -178,7 +190,7 @@ void fanout_numeric_grounding_regression(int mode)
     check(!fpga::routeUnboundNetFromSource(
               *f.net, endpoints, f.pin({63, 11}, 156, true),
               f.pin({25, 12}, 63, false), [] { return true; }, 32768, 200,
-              [&](const auto &, bool, auto &)
+              [&](auto &, int, const auto &, bool, auto &)
               {
                   ++cancelled_previews;
                   return false;
@@ -250,26 +262,20 @@ void fanout_numeric_grounding_regression(int mode)
 
     check(hops == 18 && internal_local && same_tile_jump,
           "completion did not use the recorded 18-hop witness");
-    check(fpga::hasRouteGaps(f.other_sink->wires[0]),
-          "victim was not preserved with a repairable gap");
+    const auto &repaired = f.other_sink->wires[0];
+    check(fpga::isRouteComplete(repaired) &&
+              std::any_of(repaired.begin(), repaired.end(), [](const Wire &wire)
+              {
+                  return wire.type == Wire::WIRE_CROSSBAR &&
+                         wire.from == Coord{25, 11} && wire.local == 257 &&
+                         wire.jump == 18 && wire.dst == 19;
+              }) &&
+              f.tech.route.pending_route_todo.empty(),
+          "Fanout Grounding did not repair the victim through its bypass");
     auto owners =
-        fpga::findNetOwnersByNode(f.tile({25, 11}), fpga::CB_NODE_SRC, 17);
+        fpga::findNetOwnersByNode(f.tile({25, 12}), fpga::CB_NODE_DST, 20);
     check(!owners.empty() && owners.front().net == f.net,
           "final jump ownership was not transferred");
-    pnr::RouteDesign::RouteTask repair{
-        .from = f.other_source,
-        .to = f.other_sink,
-        .net = f.victim,
-        .from_port = "O",
-        .to_port = "I0",
-        .net_name = f.other_sink->conns[0].makeNetName(nullptr, 1000000),
-        .fanout = true,
-        .endpoints_prepared = true};
-    f.tech.route.routeTaskOrFail(repair, "Fanouts routing", 200);
-    f.audit();
-    check(fpga::isRouteComplete(f.other_sink->wires[0]) &&
-              fpga::isRouteComplete(f.sink->wires[0]),
-          "victim repair failed");
     check(fpga::unrouteNetRoute(*f.net, 1), "suffix teardown failed");
     f.audit();
     check(fpga::isRouteComplete(f.first->wires[0]) &&

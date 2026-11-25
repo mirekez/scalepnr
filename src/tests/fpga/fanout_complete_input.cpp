@@ -1,7 +1,8 @@
+#include "route/RouteDump.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
-#include "RepairStatistics.h"
+#include "RouteRepair.h"
 
 #include <cstdio>
 #include <chrono>
@@ -142,9 +143,15 @@ struct Fixture {
     tile(c).assign(&i);return &i;
   }
   Wire pin(const Node &n,bool output,int pos) {
-    name(n);Wire w;w.type=Wire::WIRE_TILE_PIN;w.from=w.to=w.resource=n.c;w.local=n.id;w.pos=pos;
-    w.pin_dir=output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT;
-    w.cell_type=output?"LUT6":"FDRE";w.port=output?"O":"CE";w.shared=output;return w;
+    name(n);Wire w;w.type=Wire::WIRE_TILE_PIN;w.from=w.to=n.c;w.local=n.id;w.pos=pos;
+    w.shared=output;
+    w.setEndpoint({
+        .resource = w.from,
+        .pin_dir = output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT,
+        .cell_type = output?"LUT6":"FDRE",
+        .port = output?"O":"CE",
+    });
+    return w;
   }
   Route makeRoute(const std::vector<Node> &path,bool gap,int pos) {
     Route r{pin(path.front(),true,0)};
@@ -174,7 +181,7 @@ struct Fixture {
       else if(kind==3)t.cb.src.jump.setBit(id);else if(kind==4)t.cb.dst.jump.setBit(id);
     };
     for(const auto &w:r) {
-      if(w.type==Wire::WIRE_TILE_PIN&&w.pin_dir==fpga::TILE_PIN_INPUT){lease(w.from,0,w.local);tile(w.from).pin_state.leased_nodes.setBit(w.local);}
+      if(w.type==Wire::WIRE_TILE_PIN&&w.endpoint().pin_dir==fpga::TILE_PIN_INPUT){lease(w.from,0,w.local);tile(w.from).pin_state.leased_nodes.setBit(w.local);}
       else if(w.type==Wire::WIRE_ROUTE_EDGE){lease(w.from,w.from_node_type,w.from_node);lease(w.to,w.to_node_type,w.to_node);}
       else if(w.type==Wire::WIRE_CROSSBAR){lease(w.from,w.pos?4:0,w.local);lease(w.from,3,w.jump);lease(w.to,4,w.dst);}
     }

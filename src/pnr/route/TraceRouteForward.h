@@ -1,28 +1,22 @@
 #pragma once
 
 #include "Docking.h"
-#include "ForwardRouteDiagnostic.h"
-#include "RouteDiagnostics.h"
+#include "RouteDiagnostic.h"
 #include "TraceRouteCommon.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
+#include <tuple>
 #include <vector>
 
 namespace pnr
 {
 
-// A source-connected starting node for one atomic routing attempt.
-struct RoutingAnchor
-{
-    fpga::Tile *tile = nullptr;
-    int node = -1;
-    bool starts_at_dst = true;
-    // Existing, owned source-to-anchor fabric retained by the caller.
-    std::vector<fpga::Wire> prefix;
-};
+using RouteStartNodes =
+    std::vector<std::tuple<fpga::Tile *, int, fpga::CBNodeNameType>>;
 
 // Trace one source-connected anchor toward a movable destination.
 // Moving callers try anchors per connection; Basic and Fanouts use the
@@ -42,7 +36,7 @@ struct TraceRouteForward
     struct LeaseScope
     {
         fpga::Tile &tile;
-        ForwardRouteDiagnostic *diagnostic;
+        RouteDiagnostic *diagnostic;
 
         struct Bit
         {
@@ -55,7 +49,7 @@ struct TraceRouteForward
         size_t count = 0;
         bool diagnostic_added = false;
 
-        LeaseScope(fpga::Tile &tile, ForwardRouteDiagnostic *diagnostic,
+        LeaseScope(fpga::Tile &tile, RouteDiagnostic *diagnostic,
                    TraceRouteForward &trace)
             : tile(tile), diagnostic(diagnostic)
         {
@@ -117,7 +111,6 @@ struct TraceRouteForward
     struct InternalPathAttempt
     {
         TraceRouteForward &trace;
-        const RoutingAnchor &anchor;
         fpga::Coord aim;
         size_t &queued;
         size_t cursor;
@@ -132,8 +125,26 @@ struct TraceRouteForward
 
     // The caller owns sink decisions for the lifetime of one forward trace.
     const Docking *docking = nullptr;
-    ForwardRouteDiagnostic *diagnostic = nullptr;
+    bool try_grounding_before_exit = false;
+    RouteSearchEngine engine = RouteSearchEngine::trace_forward;
+    RouteDiagnostic *diagnostic = nullptr;
     size_t max_expansions = 1000000;
+    size_t max_hops = std::numeric_limits<size_t>::max();
+    NodeMask root_exclusions;
+    NodeMask root_tried;
+    std::vector<fpga::Wire> *partial_prefix = nullptr;
+    fpga::Coord partial_landing{-1, -1};
+    int partial_dst = -1;
+    size_t partial_distance = std::numeric_limits<size_t>::max();
+    // The deepest fully exhausted hop is reported independently of any
+    // prefix that is long enough to retain for a later routing task.
+    struct ExhaustedHop
+    {
+        fpga::Coord coord;
+        fpga::CBNodeNameType type = fpga::CB_NODE_LOCAL;
+        int node = -1;
+        size_t depth = 0;
+    } exhausted_hop;
     size_t expansions_used = 0;
     bool success = false;
     bool cancelled = false;
@@ -148,7 +159,11 @@ struct TraceRouteForward
     // The recursive path becomes the returned route on success.
     std::vector<fpga::Wire> fragments;
 
-    bool run(const RoutingAnchor &anchor, fpga::Coord aim);
+    bool run(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
+             fpga::Coord aim, size_t prefix_size = 0);
+
+    void rememberExhaustion(fpga::Coord coord, fpga::CBNodeNameType type,
+                            int node, size_t depth);
 
     // Map a coordinate delta to the octant used for LOCAL link priority.
     static int direction(fpga::Coord delta)
@@ -178,6 +193,7 @@ struct TraceRouteForward
     // A marked exit remains a candidate only for an eligible next-hop endpoint.
     bool canFinishJump(fpga::Tile &tile, int src, fpga::Coord aim) const;
 
+    bool markedForTransit(fpga::Tile &tile, int src) const;
     void recordDeadend(fpga::Tile &tile, int src, size_t depth, size_t cursor);
 
     // Report an occupied node without changing deadend proof.
@@ -208,16 +224,18 @@ struct TraceRouteForward
                           size_t cursor);
 
     // Ask bounded Docking full search for longer LOCAL/JOINT paths.
-    bool tryFullInternal(const RoutingAnchor &anchor, fpga::Coord aim,
+    bool tryFullInternal(fpga::Coord aim,
                          size_t &queued, fpga::Tile &tile,
                          fpga::CBNodeNameType type, int arrival, size_t cursor,
                          size_t depth, size_t same_tile_depth,
                          bool terminal_only);
     bool tryInternalPath(const InternalPathAttempt &attempt,
                          const std::vector<DockingForwardNode> &path);
+    bool finishApproach(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
+                        bool terminal_only, size_t cursor);
 
     // Each call owns one Tile hop; LOCAL/JOINT bridges use fixed mask checks.
-    bool next(const RoutingAnchor &anchor, fpga::Coord aim, size_t &queued,
+    bool next(fpga::Coord aim, size_t &queued,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,
               bool terminal_only = false);
@@ -226,9 +244,12 @@ struct TraceRouteForward
 // Count recursive node visits across all anchors. Zero selects the default
 // budget; reaching the budget leaves the attempt incomplete.
 TraceRouteForward routeForwardToPlacement(
-    const std::vector<RoutingAnchor> &anchors, const Docking &docking,
+    const RouteStartNodes &starts, const Docking &docking,
     size_t max_expansions = 0, std::ostream *decisions = nullptr,
-    const ForwardRouteDiagnostic::Observer &observe = {},
-    fpga::Coord aim = {-1, -1}, std::ostream *audit = nullptr);
+    const RouteDiagnostic::Observer &observe = {},
+    fpga::Coord aim = {-1, -1}, std::ostream *audit = nullptr,
+    RouteDiagnostic::DeadendReplay *deadend_replay = nullptr,
+    const std::function<size_t(size_t)> &prefix_size = {},
+    RouteSearchEngine engine = RouteSearchEngine::trace_forward);
 
 } // namespace pnr

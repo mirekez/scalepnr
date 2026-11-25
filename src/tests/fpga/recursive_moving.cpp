@@ -1,8 +1,8 @@
 #include "RoutePreemption.h"
 #include "Tech.h"
-#include "RepairStatistics.h"
-#include "route/RouteDiagnostics.h"
-#include "route/RoutePassState.h"
+#include "RouteRepair.h"
+#include "route/RouteDiagnostic.h"
+#include "route/RouteMoving.h"
 
 #include <list>
 #include <sstream>
@@ -80,7 +80,7 @@ struct RecursiveMovingFixture {
   }
   fpga::Wire pin(int x, int local, bool out) {
     fpga::Wire w; w.type=fpga::Wire::WIRE_TILE_PIN; w.from=w.to={x,0};
-    w.local=local; w.pin_dir=out?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT; return w;
+    w.local=local; w.setPinDirection(out?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT); return w;
   }
   explicit RecursiveMovingFixture(bool destination) {
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
@@ -143,6 +143,8 @@ struct RecursiveMovingFixture {
 };
 }
 
+// Exercise recursive Moving with complete inputs, retryable positions, and hard failure.
+// Used by the recursive source and destination Moving regressions.
 void recursive_moving_inputs(bool destination, bool binding_only, bool disconnected,
                             bool retry_destination) {
   RecursiveMovingFixture f(destination); auto &router=f.tech.route;
@@ -173,6 +175,8 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
     f.port(*f.c,bc.to_port).clear();
   }
   if (disconnected) {
+    // Preserve route data so the hard-failure path throws for inspection.
+    router.preserve_routes = true;
     f.tile(1).cb_type->dst_by_src[20].clear();
     f.tile(1).cb_type->rebuildOutgoingSrcs();
     f.device.rebuildIncomingDstMasks();
@@ -188,8 +192,20 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
     ~Profile(){if(present)setenv("SCALEPNR_PROFILE_REPAIR",old.c_str(),1);else unsetenv("SCALEPNR_PROFILE_REPAIR");}
   } profile;
   std::vector<Task> affected; std::string reason;
-  const bool done=destination?router.moveUnfinishedCell(root,&affected,&root,&reason)
-                             :router.moveUnfinishedSource(root,&affected,&reason);
+  bool done = false;
+  bool failed_after_cut = false;
+  try
+  {
+    done = destination ? router.moveUnfinishedCell(root,&affected,&root,&reason)
+                       : router.moveUnfinishedSource(root,&affected,&reason);
+  }
+  catch (const std::runtime_error &error)
+  {
+    if (!disconnected || std::string_view(error.what()) !=
+        "routing failed: requesting connection failed after a routing cut")
+      throw;
+    failed_after_cut = true;
+  }
   // Completing the parent requires real nested source relocations, not previews.
   if (!disconnected) {
   check(done,"recursive move failed: "+reason);
@@ -225,18 +241,21 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
         "missing-seed promotion returned failure without attempting Generic routing");
   } else {
     // A failed grandchild must not turn the parent into a successful move.
-    check(!done && !reason.empty() && !router.routeTaskIsComplete(ab),
-          "disconnected upstream input was silently accepted");
+    check(!done && !router.routeTaskIsComplete(ab) &&
+          (failed_after_cut == router.route_stage_failed),
+          "disconnected upstream input was silently accepted: "+reason);
     // Report the failing grandchild, not only the parent's completed trunk.
-    check(reason.find(ab.net_name)!=std::string::npos &&
-              reason.find("upstream_a")!=std::string::npos,
+    std::ostringstream history;
+    router.dumpFailureDecisions(history);
+    check(history.str().find("CONNECTION_REJECT reason=no_available_terminal net=\"" +
+                                 ab.net_name + "\"") != std::string::npos,
           "recursive failure lost the actual unfinished input's identity");
-    // Preserve committed child placements, but retain their unfinished work.
+    // Keep placements reached by the real moves and stop at the failed input.
     check(f.c->coord.x==3 && f.b->coord.x==2 && f.a->coord.x==10,
           "failed grandchild restored stale parent placement snapshots");
-    check(std::any_of(router.pending_route_todo.begin(),router.pending_route_todo.end(),
+    check(std::none_of(router.pending_route_todo.begin(),router.pending_route_todo.end(),
         [&](const Task &task){return task.from==f.a && task.to==f.b;}),
-        "failed recursive input disappeared from pending work");
+        "failed recursive input was deferred after stopping the stage");
   }
   // All blockers remain complete, and every leased resource has a real owner.
   for(auto &sink:f.noise_sinks) check(fpga::isRouteComplete(sink.wires[0]),"nested move damaged transit route");

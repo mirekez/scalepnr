@@ -9,6 +9,7 @@
 
 #include "referable.h"
 
+#include <absl/functional/function_ref.h>
 #include <set>
 #include <unordered_map>
 
@@ -140,6 +141,9 @@ struct Device
 
     std::vector<TileJumpTarget> resolveJumpTargets(const Tile& from, int src_node) const;
     TileJumpTarget resolveJumpToward(const Tile& from, int src_node, const Coord& target) const;
+    // Stream resolved numeric LOCAL links for source repair and its vector callers.
+    bool visitLocalTargets(const Tile& from, int local_node,
+                           absl::FunctionRef<bool(const TileLocalTarget&)> visit) const;
     std::vector<TileLocalTarget> resolveLocalTargets(const Tile& from, int local_node) const;
 
     static Device& current();

@@ -7,10 +7,8 @@
 
 using namespace routing_tests;
 
-// The saved source-relocation failure had a three-hop CE suffix from a
-// retained tree landing. Only the first jump was foreign transit; the final
-// DST -> JOINT -> input was free. A terminal-only preview cannot discover it.
-// Preserve that nine-node structure with synthetic coordinates and names.
+// Route a relocated source's CE via a retained tree with an occupied hop.
+// Used by the source input branch preemption cases and disconnected controls.
 void source_input_branch_preemption_regression(int mode) {
   const bool control_only=mode==1, far=mode==2, blocked=mode==3;
   SourceInputFixture f(false,0,12,mode==7?40:far?16:8);
@@ -143,6 +141,7 @@ void source_input_branch_preemption_regression(int mode) {
         f.edge({4,0},{6,2},1801,1802,1802),f.terminal({6,2},1802,87),
         SourceInputFixture::pin({6,2},87,false)};
     f.tile({30,1}).cb_type->dst_src[1880].jump.setBit(1801);
+    f.edge({30,1},{6,2},1800,1803,1802);
     // This occupied landing is on the bad input's exact boundary. Its owner
     // is real transit, but releasing it does not bring the remote anchor
     // inside the configured radius. Every Q exit otherwise repeats the walk.
@@ -181,19 +180,28 @@ void source_input_branch_preemption_regression(int mode) {
         "ordinary CE branching cannot use the transit-preemptible reference");
   } else {
     pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","branch_register_output_83"};
-    std::string reason;size_t released=0,retries=0;bool moved=false,retryable=false;
-    const bool done=router.moveUnfinishedSource(task, nullptr, &reason, &released, &moved, &retryable, nullptr, false, &retries);
+    std::string reason;size_t released=0;bool moved=false,retryable=false;
+    bool done = false;
+    bool failed_after_cut = false;
+    try
+    {
+      done=router.moveUnfinishedSource(task, nullptr, &reason, &released, &moved, &retryable);
+    }
+    catch (const std::runtime_error &error)
+    {
+      if (!blocked || std::string_view(error.what()) !=
+          "routing failed: requesting connection failed after a routing cut")
+        throw;
+      failed_after_cut = true;
+    }
     if(blocked) {
-      require(!done,"disconnected CE branch unexpectedly completed relocation");
-      // The parent was committed before its recursive input failed. Both the
-      // input and any preempted transit must remain accounted scheduler work.
-      const auto queued=[&](rtl::Net* net,rtl::Inst* target) {
-        return std::any_of(router.pending_route_todo.begin(),router.pending_route_todo.end(),
-            [&](const auto& next){return next.net==net && next.to==target;});
-      };
-      require(!reason.empty() && queued(f.enable,f.source),"failed recursive input was not queued");
-      require(fpga::isRouteComplete(receiver->wires[0]) || queued(victim,receiver),
-          "failed branch attempt lost its transit victim");
+      require(!done && failed_after_cut && router.route_stage_failed,
+          "disconnected CE branch did not stop the routing stage");
+      require(router.route_stats.preempt_success == 0 &&
+          fpga::isRouteComplete(receiver->wires[0]) &&
+          std::none_of(router.pending_route_todo.begin(), router.pending_route_todo.end(),
+              [&](const auto &task){return task.net==victim;}),
+          "failed branch attempt cut or deferred its foreign transit owner");
       require(fpga::isRouteComplete(sibling->wires[0]),"failed branch preview damaged its retained sibling");
       f.auditAll();return;
     }
@@ -231,7 +239,7 @@ void source_input_branch_preemption_regression(int mode) {
       const auto signature=[](const fpga::Wire& w) {
         return std::tuple{w.type,w.from.x,w.from.y,w.to.x,w.to.y,w.local,w.pos,
           w.jump,w.dst,w.joint,w.joint2,w.from_node_type,w.from_node,
-          w.to_node_type,w.to_node,w.pin_dir,w.shared,w.owns_dst,w.owns_landing};
+          w.to_node_type,w.to_node,w.endpoint().pin_dir,w.shared,w.owns_dst,w.owns_landing};
       };
       require(sibling->tile.peer==&f.tile({3,2}) &&
           sibling->wires[0].size()==retained_before.size() &&
@@ -247,8 +255,8 @@ void source_input_branch_preemption_regression(int mode) {
       const auto queued=std::count_if(router.pending_route_todo.begin(),router.pending_route_todo.end(),
           [&](const auto& next){return next.net==remote_victim && next.to==remote_receiver &&
               next.net_name==remote_victim->routes[0].route_name;});
-      require(fpga::isRouteComplete(remote) || queued==1,
-          "recursive input routing lost a remote transit owner");
+      require(fpga::isRouteComplete(remote) && queued==0,
+          "recursive input routing failed to repair the remote owner immediately");
       f.auditAll();
     }
   }

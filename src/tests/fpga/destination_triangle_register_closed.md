@@ -16,15 +16,15 @@ Bound failed destination relocation with a disconnected register logic input.
 - Share that allowance across compact and typed terminal ingress.
 - Budget exhaustion must not set a forward SRC deadend.
 - Failed driver placement does not prove forward continuation exhausted.
-- Require the relocation task to report incomplete routing.
+- Require a hard stage failure when the cut connection stays incomplete.
 - Keep the stationary register and original input driver in place.
 - Preserve the completed register trunk.
-- Keep any unfinished binding represented as work for its actual connection.
+- Inspect the live binding and verify the disconnected input stays incomplete.
 - Audit live ownership, registration and resource leases.
 - The matching open test supplies a real fabric completion.
 
 History:
 
-- Added bounded backward recursion after removing false forward deadends.
+- Added bounded backward recursion and aligned failure checks with blocking cuts.
 
 Fixture connectivity and node names are vendor-agnostic.

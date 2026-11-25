@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -104,9 +105,15 @@ struct Fixture {
     t.cb_type->rememberNodeName(kind,id,"node_"+std::to_string(unsigned(id)*2654435761U+unsigned(kind)));
   }
   Wire pin(Coord c,int local,bool output) {
-    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=w.resource=c; w.local=local;
-    w.pos=0; w.pin_dir=output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT;
-    w.cell_type="LUT6"; w.port=output?"O":"I0"; return w;
+    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=c; w.local=local;
+    w.pos=0;
+    w.setEndpoint({
+        .resource = w.from,
+        .pin_dir = output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT,
+        .cell_type = "LUT6",
+        .port = output?"O":"I0",
+    });
+    return w;
   }
   Wire edge(Coord a,Coord b,int in,int src,int dst,bool local=false) {
     auto &t=tile(a); auto &to=tile(b); auto &cb=*t.cb_type;
@@ -143,12 +150,12 @@ struct Fixture {
   void install(Route r) {
     const auto route_name=first->conns[0].makeNetName(nullptr,1000000);
     for(auto &w:r) {
-      w.net_name=route_name; auto &cb=tile(w.from).cb;
+      auto &cb=tile(w.from).cb;
       if(w.type==Wire::WIRE_CROSSBAR) {
         if(w.pos!=0) cb.dst.jump.setBit(w.local);
         if(w.jump>=0) {cb.src.jump.setBit(w.jump);tile(w.to).cb.dst.jump.setBit(w.dst);}
         if(w.joint>=0) cb.joint.jump.setBit(w.joint);
-      } else if(w.pin_dir==fpga::TILE_PIN_INPUT) {
+      } else if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT) {
         cb.local.local.setBit(w.local); tile(w.from).pin_state.leased_nodes.setBit(w.local);
       }
     }

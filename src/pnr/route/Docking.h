@@ -1,5 +1,10 @@
 #pragma once
 
+#include <cstdlib>
+
+#include <algorithm>
+
+#include "RouteRepair.h"
 #include "FullSearch.h"
 #include "RoutePreemption.h"
 
@@ -8,6 +13,7 @@
 #include "Wire.h"
 
 #include <functional>
+#include <map>
 #include <iosfwd>
 #include <optional>
 #include <span>
@@ -72,13 +78,6 @@ struct BackwardResolveKeyHash
         return hash * 0x9e3779b1U + static_cast<uint32_t>(key.dst);
     }
 
-};
-
-struct BackwardResolveSource
-{
-    fpga::Tile *tile = nullptr;
-    int src = -1;
-    int route_jump = -1;
 };
 
 // Dedicated LOCAL transitions can land on any node kind. Keep the kind in
@@ -205,15 +204,6 @@ resolveBackwardSources(BackwardResolveIndex &index,
                        const BackwardResolveKey &key,
                        bool include_external_sources = false);
 
-// Read-only terminal-state diagnostic, not a replay of search decisions.
-// Supply a chip-wide reverse index to expose sources outside the docking
-// window.
-void dumpBackwardTerminalReport(fpga::Tile &target, NodeMask pins,
-                                BackwardResolveIndex &index, int docking_radius,
-                                const std::vector<rtl::Net *> &design_nets,
-                                std::ostream &out,
-                                NodeMask reserved_terminal_joints = {});
-
 struct DockingBackwardAttempt
 {
     int target_dst = -1;
@@ -221,8 +211,7 @@ struct DockingBackwardAttempt
     std::vector<fpga::Wire> fragments;
 };
 
-// One numeric destination position reached independently by one side of the
-// bidirectional docking search.
+// Diagnostic landing associated with a terminal seed or occupied boundary.
 struct DockingFrontierNode
 {
     fpga::Coord coord;
@@ -230,12 +219,9 @@ struct DockingFrontierNode
     int depth = 0;
 };
 
-// One concrete edge joining the forward and backward frontiers whose live
-// leases prevented docking. The flags identify only resources to be released.
+// One occupied Takeoff jump with a proven free suffix.
 struct DockingBridgeBlocker
 {
-    // A complete provisional path can require cuts in several crossbars.
-    std::vector<fpga::RouteCutNode> provisional_cuts;
     bool valid = false;
     bool joins_frontiers = false;
     // Diagnostic frontier from a blocked terminal is not a one-cut route proof.
@@ -301,14 +287,8 @@ struct BackwardTakeoffChoice
     bool counts_toward_probe_limit = true;
 };
 
-// One already-leased partial-route landing that reverse routing may extend.
-struct BackwardRouteAnchor
-{
-    fpga::Tile *tile = nullptr;
-    int dst = -1;
-    std::string dst_wire;
-    size_t id = 0;
-};
+// The route-vector offset of each retained numeric DST.
+using RouteLandingOffsets = std::map<std::pair<fpga::Tile *, int>, size_t>;
 
 // A complete free route discovered from a destination pin back to a source
 // tile whose local resource placement was accepted by the caller.
@@ -320,13 +300,12 @@ struct BackwardTakeoffRoute
     // later SRC trace fails; it is not an ingress-relocation diagnosis.
     bool free_terminal_ingress = false;
     // A caller released an exact transit boundary; restart with fresh leases.
-    bool boundary_released = false;
-    size_t boundary_releases = 0;
     bool completed_from_anchor = false;
     size_t anchor_id = 0;
     fpga::Tile *source_tile = nullptr;
     int source_src = -1;
     BackwardTakeoffChoice takeoff;
+    bool takeoff_needs_preemption = false;
     std::vector<fpga::Wire> fragments;
     // Unleased attempted path from the last blocked hop (or deepest free
     // frontier when no occupied hop was seen) to the target.
@@ -343,8 +322,7 @@ struct BackwardTakeoffRoute
     size_t tile_visit_reject_count = 0;
     size_t probe_offset_used = 0;
     size_t blocked_reverse_edges = 0;
-    // First blocked numeric alternative on the bounded reverse search. The
-    // caller must validate ownership and cut eligibility before retrying.
+    // First blocked numeric alternative, for reverse trace diagnostics.
     std::vector<fpga::RouteCutNode> blocked_reverse_cut;
     bool expansion_limit_reached = false;
     size_t remaining_frontier = 0;
@@ -360,54 +338,12 @@ struct BackwardTakeoffRoute
     // Last blocked reverse hop, falling back to the deepest explored frontier.
     fpga::Tile *failure_tile = nullptr;
     int failure_dst = -1;
-    // Preserve inspected numeric blocked alternatives so Moving
-    // Sources can cut one precise transit suffix and retry the same trunk.
-    std::vector<DockingBridgeBlocker> blocked_reverse_frontier;
 };
 
 // Combinatorial route candidates may pass one crossbar once or twice, but a
 // third visit indicates unproductive local circulation and is rejected.
 bool combinatorialRouteVisitsValid(const std::vector<fpga::Wire> &route,
                                    unsigned max_visits = 2);
-
-// Reached angle-trace nodes are seeds; this bounded search explores only the
-// sink's square and asks the caller to validate completed paths and cuts.
-struct DockingGroundingSeed
-{
-    RoutingNode node;
-    int root = -1;
-    int prefix_hops = 0;
-};
-
-struct DockingGroundingSearch
-{
-    RoutingNode sink;
-    fpga::Coord center;
-    int radius = 0;
-    int max_hops = 0;
-    size_t max_states = 0;
-    std::span<const DockingGroundingSeed> seeds;
-    std::function<void(const RoutingNode &,
-                       const std::function<void(const RoutingNode &)> &)>
-        successors;
-    std::function<bool(const RoutingNode &, const RoutingNode &)> free_edge;
-    std::function<bool(const RoutingNode &, const RoutingNode &)> cut_edge;
-    std::function<bool(int, std::vector<RoutingNode>)> complete;
-    std::function<bool()> stopped;
-};
-
-struct DockingGroundingSearchResult
-{
-    bool found = false;
-    bool budget_limited = false;
-    bool stopped = false;
-    size_t states = 0;
-    size_t expanded = 0;
-    size_t rejected_complete = 0;
-};
-
-DockingGroundingSearchResult
-searchGroundingFromFrontier(const DockingGroundingSearch &request);
 
 struct DockingLocalNode
 {
@@ -436,6 +372,9 @@ std::vector<DockingLocalNode> searchDockingLocalPath(
 
 using BackwardTakeoffProbe =
     std::function<bool(fpga::Tile &, int, BackwardTakeoffChoice &)>;
+using BackwardBlockedTakeoffProbe =
+    std::function<bool(fpga::Tile &, int, fpga::Tile &, int,
+                       BackwardTakeoffChoice &)>;
 // Materialize the proposed trunk only after cheap placement/takeoff checks.
 // The returned path is local to this probe; changing the choice updates
 // takeoff.
@@ -479,6 +418,12 @@ struct Docking
                                    fpga::Tile &tile, int src) const;
     void recordBackwardDstBlock(BackwardTakeoffRoute &result, fpga::Tile &tile,
                                 int dst, BackwardResolveIndex &index) const;
+
+    // Follow longer LOCAL/JOINT chains after the reverse hop's direct masks.
+    bool searchBackwardInternal(
+        fpga::Tile &tile, int src, bool &stopped,
+        const std::function<bool(int, std::span<const fpga::Wire>)> &visit)
+        const;
 
     // Follow a longer typed chain until it reaches a source-connected DST.
     struct TerminalSearch
@@ -524,77 +469,38 @@ struct Docking
             return edge;
         }
 
-        // Preserve the rejected terminal chain and the first blocked
-        // predecessor.
-        static void retain_typed_diagnostic(
-            const BackwardTerminalNode &at, const BackwardTerminalNode *blocked,
-            const std::vector<fpga::Wire> &reversed, fpga::Tile &target,
-            int pin, BackwardTakeoffRoute &result)
+        // One typed terminal node held by its active recursive call.
+        struct Frame
         {
-            if (reversed.empty() && !blocked)
-                return;
-            if (reversed.size() + (blocked ? 2 : 1) <
-                result.diagnostic_fragments.size())
-                return;
-            result.diagnostic_fragments.assign(reversed.rbegin(),
-                                               reversed.rend());
-            if (blocked)
-                result.diagnostic_fragments.insert(
-                    result.diagnostic_fragments.begin(),
-                    typed_edge(*blocked, at));
-            fpga::Wire endpoint;
-            endpoint.type = fpga::Wire::WIRE_TILE_PIN;
-            endpoint.from = endpoint.to = target.coord;
-            endpoint.local = pin;
-            endpoint.pin_dir = fpga::TILE_PIN_INPUT;
-            result.diagnostic_fragments.push_back(endpoint);
-            const auto &failure = blocked ? *blocked : at;
-            result.failure_tile = failure.tile;
-            result.failure_dst =
-                failure.type == fpga::CB_NODE_DST ? failure.node : -1;
-        }
+            BackwardTerminalNode node;
+            const Frame *parent;
+            size_t size = parent ? parent->size + 1 : 1;
 
-        // Avoid retrying a complete short ingress handled by terminalEntries.
-        static bool tried_compact_path(int dst,
-                                       const BackwardTerminalIngress &ingress,
-                                       fpga::Tile &target, int pin)
-        {
-            if (ingress.nodes.size() > 3)
-                return false;
-            for (const auto &node : ingress.nodes)
-                if (node.tile != &target)
-                    return false;
-            for (size_t i = 1; i < ingress.nodes.size(); ++i)
-                if (ingress.nodes[i].type != fpga::CB_NODE_JOINT)
-                    return false;
-            const int joint =
-                ingress.nodes.size() > 1 ? ingress.nodes[1].node : -1;
-            const int joint2 =
-                ingress.nodes.size() > 2 ? ingress.nodes[2].node : -1;
-            for (const auto &entry :
-                 pnr::Docking::terminalEntries(*(target.cb_type), pin))
-                if (entry.dst == dst && entry.joint == joint &&
-                    entry.joint2 == joint2)
-                    return true;
-            return false;
-        }
+            bool contains(const BackwardTerminalNode &candidate) const;
+            unsigned tileVisits(const fpga::Tile &tile) const;
+            void appendNodes(std::vector<BackwardTerminalNode> &nodes) const;
+            void appendSuffix(std::vector<fpga::Wire> &suffix) const;
+        };
+
+        static void retain_typed_diagnostic(
+            const Frame &frame, const BackwardTerminalNode *blocked,
+            fpga::Tile &target, int pin, BackwardTakeoffRoute &result);
+        static bool tried_compact_path(int dst, const Frame &frame,
+                                       fpga::Tile &target, int pin);
 
         // Collect a predecessor for this recursive call's ordered cursor.
-        void consider(const BackwardTerminalNode &current, fpga::Tile *tile,
+        void consider(const Frame &current, fpga::Tile *tile,
                       fpga::CBNodeNameType type, int node,
                       std::vector<Candidate> &choices,
                       BackwardTerminalNode &blocked, int &blocked_angle,
                       int &blocked_distance, fpga::Tile &target,
-                      fpga::Coord source_hint, int pin,
-                      const BackwardTerminalIngress &ingress,
-                      const std::unordered_set<BackwardLocalKey,
-                                               BackwardLocalKeyHash> &seen);
+                      fpga::Coord source_hint, int pin);
 
         // Feed physical LOCAL predecessors into the same ranked choice.
         struct PhysicalSourceVisitor
         {
             TerminalSearch &trace;
-            const BackwardTerminalNode &current;
+            const Frame &current;
             std::vector<Candidate> &choices;
             BackwardTerminalNode &blocked;
             int &blocked_angle;
@@ -602,22 +508,16 @@ struct Docking
             fpga::Tile &target;
             fpga::Coord source_hint;
             int pin;
-            const BackwardTerminalIngress &ingress;
-            const std::unordered_set<BackwardLocalKey, BackwardLocalKeyHash>
-                &seen;
 
             void operator()(fpga::Coord at, fpga::CBNodeNameType type,
                             int node) const;
         };
 
-        // Each call resumes its ordered predecessors after a failed child.
-        bool
-        trace(fpga::Tile &target, fpga::Coord source_hint,
-              BackwardResolveIndex &index, std::ostream *decisions,
-              BackwardTakeoffRoute &result, bool &stopped, int pin,
-              BackwardTerminalIngress &ingress,
-              std::vector<fpga::Wire> &reversed,
-              std::unordered_set<BackwardLocalKey, BackwardLocalKeyHash> &seen);
+        // Each recursive call retains only its node and its untried choices.
+        bool trace(fpga::Tile &target, fpga::Coord source_hint,
+                   BackwardResolveIndex &index, std::ostream *decisions,
+                   BackwardTakeoffRoute &result, bool &stopped, int pin,
+                   const Frame &current);
         // Advance one typed predecessor at a time for this input pin.
         bool run(fpga::Tile &target, fpga::Coord source_hint,
                  BackwardResolveIndex &index, std::ostream *decisions,
@@ -633,7 +533,6 @@ struct Docking
     // Own terminal-search vectors and lease only this selected ingress.
     bool visitLeasedIngress(
         const BackwardTerminalIngress &ingress, fpga::Tile &target,
-        BackwardTakeoffRoute &result,
         const std::function<bool(const BackwardTerminalIngress &)> &visitor)
         const;
     void visitBackwardTerminals(
@@ -660,34 +559,8 @@ struct Docking
 
     static NodeMask &terminalMask(fpga::Tile &tile, fpga::CBNodeNameType type);
 
-    // Only scalar cursors are local to a backward Tile-hop invocation.
-    struct IncomingCursor
-    {
-        const BackwardHopChoices *choices = nullptr;
-        uint16_t angle_rank = 0;
-        uint32_t next = 0;
-        uint32_t end = 0;
-    };
-
-    struct DstCursor
-    {
-        NodeMask remaining;
-        NodeMask bucket;
-        uint16_t angle_rank = 0;
-        bool initialized = false;
-    };
-
-    static int nextBackwardDst(const BackwardResolveIndex &index,
-                               const fpga::Tile &tile, fpga::Coord angle,
-                               DstCursor &cursor, const NodeMask &allowed);
-
+    // Build inverse connectivity and angle-order indexes before tracing.
     static void prepareBackwardTrace(BackwardResolveIndex &index);
-    static IncomingCursor incomingCursor(const BackwardResolveIndex &index,
-                                         BackwardResolveKey key);
-    static const BackwardResolveSource *nextIncoming(IncomingCursor &cursor,
-                                                     fpga::Coord angle);
-    static const BackwardCrossbarMasks *
-    reverseMasks(const BackwardResolveIndex &index, const fpga::CBType &type);
 
     // Docking owns access to vector enumeration; repair uses these entrypoints.
     static const std::vector<uint16_t> *srcNodes(const fpga::CBType &type,
@@ -746,8 +619,12 @@ struct Docking
     SinkProbe sink;
     LocalTerminalProbe local_terminal;
     BlockedArrivalProbe blocked_arrival;
+    // A fixed endpoint can ask for full Docking after its available fast hops.
+    std::function<bool(fpga::Tile &, fpga::CBNodeNameType, int,
+                       std::vector<fpga::Wire> &)> approach;
     // Backward relocation borrows these for the duration of one trace.
     const BackwardTakeoffProbe *driver_probe = nullptr;
+    BackwardBlockedTakeoffProbe blocked_driver_probe;
     const BackwardTakeoffCancel *driver_cancel = nullptr;
     const BackwardTakeoffStateView *driver_state = nullptr;
     // Fixed-endpoint callers borrow their mapped sink Tiles during tracing.
@@ -757,8 +634,13 @@ struct Docking
     // Moving supplies placement eligibility independently of route completion.
     using PlacementAllowed = std::function<bool(fpga::Tile &)>;
     PlacementAllowed placement_allowed;
+    // The Moving reporter classifies every reached candidate and checks
+    // placement eligibility before trying to pack it.
+    bool inspect_ineligible_arrivals = false;
 
     bool canPlaceIn(fpga::Tile &tile) const;
+
+    bool canProbeSink(fpga::Tile &tile) const;
     bool canContinueIn(const fpga::Tile &tile) const;
     bool hasLocalTerminal() const;
     bool canEnterReservedLocal(fpga::Tile &tile, int node) const;
@@ -787,16 +669,9 @@ struct Docking
     const fpga::CBState &driverState(fpga::Tile &tile) const;
 };
 
-// Moving Sources probes placement after each depth layer, but requests a live
+// Moving Sources probes eligible landings as it reaches them. It requests a
 // transit cut only after exhausting free continuations and placement probes.
-// True ends the search immediately; budgets and cancellation never permit a
-// cut.
-using BackwardTakeoffBoundary =
-    std::function<bool(const std::vector<DockingBridgeBlocker> &)>;
-// Refresh the caller's lease/input views after a cut. Changed tiles reopen
-// blocked transitions in the SAME walk; false returns to the legacy caller.
-using BackwardTakeoffResume = std::function<bool(std::vector<fpga::Tile *> &)>;
-
+// Budgets and cancellation never permit a cut.
 // Search destination-to-source through the numeric reverse jump index. Zero
 // depth or expansion limits leave the stage deadline as the only search bound.
 // A rejected driver placement does not exhaust the SRC's forward paths.
@@ -809,11 +684,9 @@ BackwardTakeoffRoute routeBackwardToTakeoff(
     const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768,
     size_t probe_offset = 0, size_t max_probes = 64,
     const BackwardTakeoffStateView *state_view = nullptr,
-    const std::vector<BackwardRouteAnchor> *anchors = nullptr,
+    const RouteLandingOffsets *anchors = nullptr,
     const BackwardTakeoffProbe &preferred_probe = {},
-    const BackwardTakeoffPathProbe &path_probe = {},
-    const BackwardTakeoffBoundary &boundary_probe = {},
-    const BackwardTakeoffResume &resume_boundary = {});
+    const BackwardTakeoffPathProbe &path_probe = {});
 
 // Prove an input using its fixed driver or retained tree, with an optional
 // hop-depth limit and caller cancellation, but no expansion/probe count limit.
@@ -822,13 +695,13 @@ BackwardTakeoffRoute routeBackwardToInput(
     int radius, const BackwardTakeoffProbe &source_probe,
     BackwardResolveIndex *backward_index, const BackwardTakeoffCancel &cancel,
     const BackwardTakeoffStateView *state_view,
-    const std::vector<BackwardRouteAnchor> *anchors, int max_depth = 0);
+    const RouteLandingOffsets *anchors, int max_depth = 0);
 
 // Search destination-to-source until a free suffix reaches an existing
 // partial-route landing; no placement or source-local probe is performed.
 BackwardTakeoffRoute routeBackwardToAnchor(
     fpga::Tile &target_tile, NodeMask pin_nodes,
-    const BackwardRouteAnchor &anchor, int max_depth, int radius,
+    fpga::Tile &landing_tile, int dst, int max_depth, int radius,
     BackwardResolveIndex *backward_index = nullptr,
     const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768);
 
@@ -836,7 +709,7 @@ BackwardTakeoffRoute routeBackwardToAnchor(
 // For duplicate numeric anchors, keep the first (newest) prefix entry.
 BackwardTakeoffRoute routeBackwardToAnchors(
     fpga::Tile &target_tile, NodeMask pin_nodes,
-    const std::vector<BackwardRouteAnchor> &anchors, int max_depth, int radius,
+    const RouteLandingOffsets &anchors, int max_depth, int radius,
     BackwardResolveIndex *backward_index = nullptr,
     const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768);
 
@@ -854,13 +727,9 @@ constexpr int dockingHopLimit(int radius)
     return 2 * radius;
 }
 
-// Lease-preserving second phase, used only after the free search failed. The
-// first callback verifies only the newly encountered edge's occupied resources;
-// the second validates the entire replacement (including the caller's forward
-// prefix). Neither callback may cut victims or retain temporary leases.
-// Docking reads directional deadends without adding marks.
-// source_local selects a complete reverse search ending at this exact output
-// LOCAL, including Takeoff. Otherwise forward_dst denotes an existing DST.
+// Find a free approach or a complete path with an occupied final entry.
+// An explicit Takeoff start may also report its occupied first hop.
+// Docking does not change owners or write deadends.
 DockingResult dockGrounding(
     fpga::Tile &forward_tile, int forward_dst,
     const std::string &forward_dst_wire, fpga::Tile &target_tile,
@@ -868,19 +737,119 @@ DockingResult dockGrounding(
     bool trace_backward_attempts = false,
     NodeMask reserved_terminal_joints = {},
     BackwardResolveIndex *backward_index = nullptr, bool source_local = false,
-    const DockingPreemptionSearch *preemption = nullptr);
+    bool allow_takeoff_preemption = false,
+    size_t *expansions_left = nullptr);
 
 // I/O endpoint docking uses the same bounded full search with a wider window.
 DockingResult dockIOB(fpga::Tile &forward_tile, int forward_dst,
                       const std::string &forward_dst_wire,
                       fpga::Tile &target_tile, NodeMask pin_nodes,
                       bool trace_backward_attempts = false,
-                      NodeMask reserved_terminal_joints = {});
+                      NodeMask reserved_terminal_joints = {},
+                      size_t *expansions_left = nullptr);
 
 // Exact physical predecessors for the numeric reverse trace. LOCAL links
 // retain their literal grid coordinates.
 void visitBackwardPhysicalSources(
     BackwardResolveIndex &index, fpga::Coord at, fpga::CBNodeNameType type,
     int node, const fpga::RepairIncomingSourceVisitor &visit);
+
+
+// Keep the normal incremental search depth inside the docking window. The
+// newest accepted in-window node is selected as the docking anchor afterward.
+// Used by routing_test.cpp, RouteDesign.cpp.
+inline int suffixDepthBeforeDocking(int start_distance, int docking_radius,
+                                    int normal_depth)
+{
+    (void)start_distance;
+    (void)docking_radius;
+    return normal_depth;
+}
+
+// Try Docking on arrival, before ordinary expansion can leave its window.
+// A nearby source LOCAL can complete through reverse Grounding including
+// Takeoff.
+// Used by routing_test.cpp, arena_test.cpp.
+inline bool shouldTryDocking(int depth, int distance, int docking_radius)
+{
+    return depth >= 0 && distance <= docking_radius;
+}
+
+// Docking uses a square coordinate window, matching the bounded search in
+// Docking.cpp.
+// Used by routing_test.cpp, RouteDesign.cpp.
+inline int dockingWindowDistance(const fpga::Coord &from, const fpga::Coord &to)
+{
+    return std::max(std::abs(from.x - to.x), std::abs(from.y - to.y));
+}
+
+// Select an exact blocked terminal path only when no physically incoming path
+// to the requested local has every required DST and joint resource free.
+// Used by RoutePreemption.cpp, grounding_preemption.cpp, and the overload below.
+// Test each terminal because entries can use different JOINTs even with the same DST.
+template <typename IsPreemptible>
+GroundingTerminalPath groundingPreemptionPath(fpga::CBType &type,
+                                              const fpga::CBState &state,
+                                              int local, NodeMask incoming_dsts,
+                                              NodeMask unavailable_joints,
+                                              IsPreemptible &&is_preemptible)
+{
+    GroundingTerminalPath none;
+    if (local < 0 || local >= CB_MAX_NODES)
+    {
+        return none;
+    }
+
+    const std::vector<fpga::CBType::TerminalEntry> &entries =
+        pnr::Docking::terminalEntries(type, local);
+    auto leased = [&](const fpga::CBType::TerminalEntry &entry)
+    {
+        return state.dst.jump.testBit(entry.dst) ||
+               (entry.joint >= 0 &&
+                (state.joint.jump.testBit(entry.joint) ||
+                 unavailable_joints.testBit(entry.joint))) ||
+               (entry.joint2 >= 0 &&
+                (state.joint.jump.testBit(entry.joint2) ||
+                 unavailable_joints.testBit(entry.joint2)));
+    };
+
+    for (const fpga::CBType::TerminalEntry &entry : entries)
+    {
+        if (incoming_dsts.testBit(entry.dst) && !leased(entry))
+        {
+            return none;
+        }
+
+    }
+
+    for (const fpga::CBType::TerminalEntry &entry : entries)
+    {
+        if (!incoming_dsts.testBit(entry.dst) || !leased(entry))
+        {
+            continue;
+        }
+
+        GroundingTerminalPath path{entry.dst, entry.joint, entry.joint2};
+        if (is_preemptible(path))
+        {
+            return path;
+        }
+
+    }
+
+    return none;
+}
+
+// Used by RoutePreemption.cpp and grounding_preemption.cpp.
+template <typename IsPreemptible>
+GroundingTerminalPath groundingPreemptionPath(fpga::CBType &type,
+                                              const fpga::CBState &state,
+                                              int local, NodeMask incoming_dsts,
+                                              IsPreemptible &&is_preemptible)
+{
+    return groundingPreemptionPath(type, state, local, incoming_dsts,
+                                   NodeMask{},
+                                   std::forward<IsPreemptible>(is_preemptible));
+}
 
 } // namespace pnr

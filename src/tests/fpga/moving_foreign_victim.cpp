@@ -6,6 +6,8 @@
 using routing_tests::SourceInputFixture;
 using routing_tests::require;
 
+// Exercise routing a cut binding under a Moving focus on an unrelated cell.
+// Used by the moving_foreign_victim regression.
 void moving_foreign_victim_regression() {
   // Example 1: a committed move preempted a different net. Its retained
   // prefix and suffix could not be joined at the original placement. Both
@@ -29,7 +31,9 @@ void moving_foreign_victim_regression() {
     auto* driver=f.cell("pattern_driver_47","LUT6",{{"O",true}},{5,2});
     auto* sink=f.cell("pattern_sink_53","LUT6",{{"I0",false}},{5,1});
     auto* competitor=f.connect(*driver,"O",*sink,"I0");
-    std::vector<fpga::RouteCutNode> cuts{{{6,1},fpga::CB_NODE_SRC,911}};
+    // The competitor uses the arrival as well as the departure.
+    const std::vector<fpga::RouteCutNode> cuts{
+        {{6,1},fpga::CB_NODE_SRC,911}, {{5,1},fpga::CB_NODE_DST,711}};
     const auto victims=fpga::findNetRouteCutVictims(cuts);
     require(fpga::unrouteNetRoutesFromNodes(victims,cuts,true),"cannot cut registered victim transit");
     require(fpga::hasRouteGaps(f.source->wires[0]),"cut did not retain a real gap");
@@ -40,7 +44,10 @@ void moving_foreign_victim_regression() {
       f.terminal({5,1},711,87),SourceInputFixture::pin({5,1},87,false)};
     for (auto& cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
     f.device.rebuildIncomingDstMasks();
-    require(pnr::commitPreparedRoute(route),"cannot install competing route");
+    size_t failed_fragment = 0;
+    const bool installed = pnr::commitPreparedRoute(route, &failed_fragment);
+    require(installed, "cannot install competing route at fragment " +
+                       std::to_string(failed_fragment));
     sink->wires.push_back(std::move(route));
     const auto id=fpga::attachNetRoute(*competitor,*sink,0,driver,sink,"O","I0",competitor->name);
     fpga::registerNetRouteTiles(*competitor,sink->wires[0],id);

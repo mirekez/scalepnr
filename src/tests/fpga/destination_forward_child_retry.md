@@ -11,7 +11,7 @@ Resume the parent cursor after one physically dead child.
 - Record the forward trace decisions.
 - Check that the first SRC is tried before the second.
 - Check successful completion after returning from the dead child.
-- Count frames including the explicit JOINT leaf.
+- Count one trace frame per Tile, including the dead child's Tile.
 - Check that one exhausted SRC is persisted.
 - Check the selected-edge count.
 - Check the number of returned route fragments.

@@ -6,6 +6,8 @@ Run: ctest --test-dir build -R "^fpga.bounded_deadend$" --output-on-failure.
 Fixture:
 Forward and reverse frontiers meet through real numeric connectivity.
 The tests use abstract numeric routing-node identities.
+A four-hop corridor extends past the two-hop forward allowance.
+Its marked SRC is useful to reverse Grounding, which already has the suffix.
 
 Focused checks:
 Reverse search ignores SRC marks and uses DST marks.
@@ -27,4 +29,5 @@ Changed unrelated masks indicate an incorrect lease restoration.
 
 History: updated for symmetric persistent SRC and DST deadends.
 History: full Docking remains a reader of both directional masks.
+History: covered the longer reverse path that incorrectly read SRC marks.
 Scope: focused regression; excludes the generated 50K routing run.

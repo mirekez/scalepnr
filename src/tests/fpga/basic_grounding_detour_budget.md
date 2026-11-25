@@ -1,0 +1,30 @@
+# basic_grounding_detour_budget
+
+Complete the captured Basic Grounding approach using an explicit caller limit.
+The connection runs from (41,8)/LOCAL146 to (37,36)/LOCAL83.
+The free prefix reaches the sink's Grounding window.
+A registered foreign transit occupies the required terminal approach.
+
+## Required checks
+
+An independent reachability check must find the sink blocked before the cut.
+Immediate cancellation must leave the requester and the victim alone.
+The explicit positive request has 1,310,720 labels and a 17-hop bound.
+Require completion on the first source attempt after checking existing Takeoff.
+Allow only the exact Grounding cut whose resources belong to the victim.
+Count one accepted cut and one complete physical requester binding.
+Verify both fixed endpoints and the 17-hop route bound.
+The displaced route must retain a GAP and its unaffected fragments.
+Repair the victim through its private bypass and recheck the requester.
+Audit all leases and registrations before and after requester teardown.
+
+## Controls
+
+The protected-owner variant reaches the same owner and refuses the cut.
+The disconnected variant removes the actual terminal continuation.
+The test supplies the search limit directly to the source-routing entry point.
+The fixture uses abstract numeric connectivity and registered owners.
+
+## History
+
+Gave the victim a separate departure so the cut tests only the sink DST.

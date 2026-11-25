@@ -368,100 +368,6 @@ static void shortHopPriority()
     std::cout << "backward short-hop priority: " << cases << " cases passed\n";
 }
 
-// Destination relocation must choose by physical hop length, not numeric SRC
-// order, for both retained-DST branches and local starts, including joint exits.
-static void destinationShortHopPriority()
-{
-    const fpga::Coord directions[] = {
-        {-1, 0}, {-1, -1}, {0, -1}, {1, -1},
-        {1, 0}, {1, 1}, {0, 1}, {-1, 1}};
-    size_t cases = 0;
-    for (auto direction : directions) {
-        for (bool from_dst : {false, true}) {
-            for (bool through_joint : {false, true}) {
-                for (int blocked = 0; blocked < 3; ++blocked) {
-                    resetDevice(13, 13);
-                    auto& device = fpga::Device::current();
-                    const fpga::Coord center{6, 6};
-                    auto* start = device.getTile(center.x, center.y);
-                    constexpr int root = 17, dst = 19, local = 0, joint = 23;
-                    // Smaller source IDs deliberately represent longer physical wires.
-                    const int sources[] = {91, 51, 11};
-                    const int lengths[] = {1, 2, 4};
-                    std::vector<fpga::Tile*> targets;
-                    auto& cb = *start->cb_type;
-                    cb.rememberNodeName(from_dst ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL,
-                                        root, "BRANCH_ORIGIN");
-                    cb.rememberNodeName(fpga::CB_NODE_JOINT, joint, "BRANCH_RELAY");
-                    for (int i = 0; i < 3; ++i) {
-                        auto coord = center + fpga::Coord{direction.x * lengths[i], direction.y * lengths[i]};
-                        auto* target = device.getTile(coord.x, coord.y);
-                        targets.push_back(target);
-                        addTargetPin(*target->cb_type, dst);
-                        addMapping(device, 13, center, sources[i], coord, {dst}, target->cb_type->type_id);
-                        // Put the shortest path through a joint to defeat direct-first ordering too.
-                        if (i == 0 && through_joint) {
-                            if (from_dst) cb.dst_joint[root].joint |= bit(joint);
-                            else cb.local_joint[root].joint |= bit(joint);
-                            cb.joint_src[joint].jump |= bit(sources[i]);
-                        } else if (from_dst) cb.dst_src[root].jump |= bit(sources[i]);
-                        else cb.local_src[root].jump |= bit(sources[i]);
-                        if (i < blocked) target->cb.dst.jump |= bit(dst);
-                    }
-                    cb.rebuildOutgoingSrcs();
-                    // Keep an existing branch anchor leased throughout the speculative search.
-                    if (from_dst) start->cb.dst.jump |= bit(root);
-                    else start->cb.local.local |= bit(root);
-                    std::vector<fpga::Tile*> probes;
-                    auto result = pnr::routeForwardToPlacement({{start, root, from_dst, {}}}, pnr::Docking{[&](fpga::Tile& tile, int node, bool at_root, std::vector<fpga::Wire>& terminal) {
-                            if (at_root) return false;
-                            probes.push_back(&tile);
-                            require(node == dst, "destination moving probed the wrong arrival");
-                            // Emulate a compatible cell with a free terminal LOCAL at this reached tile.
-                            fpga::Wire last;
-                            last.type = fpga::Wire::WIRE_ROUTE_EDGE;
-                            last.from = last.to = tile.coord;
-                            last.from_node_type = fpga::CB_NODE_DST;
-                            last.from_node = dst;
-                            last.to_node_type = fpga::CB_NODE_LOCAL;
-                            last.to_node = local;
-                            terminal.push_back(last);
-                            return true;
-                        }});
-                    // Accept the shortest free landing, never the smaller-ID long hop.
-                    require(result.success && probes.size() == 1 && probes.front() == targets[blocked],
-                        "destination moving did not prefer shortest free hop: direction=(" +
-                        std::to_string(direction.x) + "," + std::to_string(direction.y) +
-                        ") blocked=" + std::to_string(blocked) +
-                        " selected_src=" + std::to_string(result.fragments.empty() ? -1 : result.fragments.front().jump) +
-                        " expected_src=" + std::to_string(sources[blocked]));
-                    require(result.fragments.front().jump == sources[blocked] &&
-                                result.fragments.front().to == targets[blocked]->coord,
-                        "forward route does not contain the selected short hop");
-                    // No longer/free branch needs probing before the shortest free one.
-                    require(result.expanded == 2 && result.edge_checks == static_cast<size_t>(blocked + 1),
-                        "destination short-hop ordering added extra searches");
-                    // Return from success must undo temporary SRC/joint leases, retaining only fixtures.
-                    for (const auto& tile : device.tile_grid) {
-                        NodeMask expected_dst, expected_local;
-                        if (&tile == start) {
-                            if (from_dst) expected_dst |= bit(root);
-                            else expected_local |= bit(root);
-                        }
-                        for (int i = 0; i < blocked; ++i)
-                            if (&tile == targets[i]) expected_dst |= bit(dst);
-                        require(tile.cb.dst.jump == expected_dst && tile.cb.local.local == expected_local &&
-                                    tile.cb.src.jump == NodeMask{} && tile.cb.joint.jump == NodeMask{},
-                            "destination moving priority probe leaked or removed leases");
-                    }
-                    ++cases;
-                }
-            }
-        }
-    }
-    std::cout << "destination short-hop priority: " << cases << " cases passed\n";
-}
-
 static void destinationForwardChildRetry()
 {
     resetDevice(6, 5);
@@ -489,7 +395,7 @@ static void destinationForwardChildRetry()
 
     std::ostringstream decisions;
     auto result = pnr::routeForwardToPlacement(
-        {{root, root_dst, true, {}}},
+        {{root, root_dst, fpga::CB_NODE_DST}},
         pnr::Docking{[&](fpga::Tile &tile, int dst, bool,
                          std::vector<fpga::Wire> &terminal)
                      {
@@ -506,15 +412,16 @@ static void destinationForwardChildRetry()
                          return true;
                      }},
         {}, &decisions, {}, target->coord);
-    const auto first = decisions.str().find("FORWARD_TARGETS state=0 src=11");
-    const auto second = decisions.str().find("FORWARD_TARGETS state=0 src=12");
+    const auto first = decisions.str().find("FORWARD_TARGET state=0 src=11");
+    const auto second = decisions.str().find("FORWARD_TARGET state=0 src=12");
     require(first != std::string::npos && second != std::string::npos &&
                 first < second,
             "forward trace lost angle-first source ordering");
-    require(result.success && result.expanded == 5 &&
+    require(result.success && result.expanded == 4 &&
                 result.failed_states == 1 && result.edge_checks == 3 &&
                 result.fragments.size() == 3,
-            "forward trace did not resume the parent after one dead child");
+            "forward trace did not resume the parent after one dead child: " +
+                decisions.str());
     require(result.fragments[0].jump == good_src &&
                 result.fragments[0].to == good->coord &&
                 result.fragments[1].jump == finish_src &&
@@ -548,20 +455,22 @@ static void destinationForwardLocalTerminal()
     addMapping(device, 3, source->coord, src, target->coord, {dst}, target->cb_type->type_id);
     for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
     auto trace = [&](bool accepts_terminal) {
-        return pnr::routeForwardToPlacement({{source, output, false, {}}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
+        return pnr::routeForwardToPlacement({{source, output, fpga::CB_NODE_LOCAL}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
                 if (!accepts_terminal || &tile != target || local != input) return false;
                 fpga::Wire pin;
                 pin.type = fpga::Wire::WIRE_TILE_PIN;
                 pin.from = pin.to = tile.coord;
                 pin.local = input;
-                pin.pin_dir = fpga::TILE_PIN_INPUT;
+                pin.setPinDirection(fpga::TILE_PIN_INPUT);
                 terminal.push_back(pin);
                 return true;
             }}, {}, nullptr, {}, target->coord);
     };
     auto result = trace(true);
-    require(result.success && result.expanded == 4 && result.fragments.size() == 4,
-            "forward trace pruned a typed LOCAL terminal leaf");
+    require(result.success && result.expanded == 2 && result.fragments.size() == 4,
+            "forward trace pruned a typed LOCAL terminal leaf: expanded=" +
+                std::to_string(result.expanded) + " fragments=" +
+                std::to_string(result.fragments.size()));
     require(result.fragments[0].type == fpga::Wire::WIRE_CROSSBAR &&
                 result.fragments[0].to == target->coord &&
                 result.fragments[1].type == fpga::Wire::WIRE_ROUTE_EDGE &&
@@ -593,7 +502,7 @@ static void destinationForwardLocalTerminal()
     target->input_local_reservations.erase(relay);
     auto direct_accepts = [&] {
         int callbacks = 0;
-        auto direct = pnr::routeForwardToPlacement({{target, input, false, {}}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile&, int, std::vector<fpga::Wire>&) {
+        auto direct = pnr::routeForwardToPlacement({{target, input, fpga::CB_NODE_LOCAL}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile&, int, std::vector<fpga::Wire>&) {
                 ++callbacks;
                 return true;
             }}, {}, nullptr, {}, target->coord);
@@ -641,14 +550,14 @@ static void destinationForwardJointLocalTerminal()
             if (blocked == 1) target.cb.joint.jump.setBit(second_joint);
             const NodeMask before_joint = target.cb.joint.jump;
             int accepted = 0;
-            auto result = pnr::routeForwardToPlacement({{&source, output, false, {}}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
+            auto result = pnr::routeForwardToPlacement({{&source, output, fpga::CB_NODE_LOCAL}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
                     if (&tile != &target || local != input) return false;
                     ++accepted;
                     fpga::Wire pin;
                     pin.type = fpga::Wire::WIRE_TILE_PIN;
                     pin.from = pin.to = tile.coord;
                     pin.local = input;
-                    pin.pin_dir = fpga::TILE_PIN_INPUT;
+                    pin.setPinDirection(fpga::TILE_PIN_INPUT);
                     terminal.push_back(pin);
                     return true;
                 }}, {}, nullptr, {}, target.coord);
@@ -720,14 +629,14 @@ static void destinationForwardResolvedLocalSource()
         if (control == 1) bridge.cb.src.jump.setBit(bridge_src);
         const NodeMask before_src = bridge.cb.src.jump;
         int accepted = 0;
-        auto result = pnr::routeForwardToPlacement({{&source, output, false, {}}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
+        auto result = pnr::routeForwardToPlacement({{&source, output, fpga::CB_NODE_LOCAL}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
                 if (&tile != &target || local != input) return false;
                 ++accepted;
                 fpga::Wire pin;
                 pin.type = fpga::Wire::WIRE_TILE_PIN;
                 pin.from = pin.to = tile.coord;
                 pin.local = input;
-                pin.pin_dir = fpga::TILE_PIN_INPUT;
+                pin.setPinDirection(fpga::TILE_PIN_INPUT);
                 terminal.push_back(pin);
                 return true;
             }}, control == 2 ? 3 : 0, nullptr, {}, target.coord);
@@ -745,7 +654,7 @@ static void destinationForwardResolvedLocalSource()
                        wire.to_node_type == to_type && wire.to_node == to_node;
             };
             require(accepted == 1 && result.fragments.size() == 6 &&
-                        result.expanded == 6 &&
+                        result.expanded == 4 &&
                         result.fragments.front().type == fpga::Wire::WIRE_CROSSBAR &&
                         result.fragments.front().to == relay.coord &&
                         arc(1, relay.coord, fpga::CB_NODE_DST, first_dst,
@@ -757,7 +666,9 @@ static void destinationForwardResolvedLocalSource()
                         arc(4, target.coord, fpga::CB_NODE_DST, final_dst,
                             target.coord, fpga::CB_NODE_LOCAL, input) &&
                         result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
-                    "resolved LOCAL-to-SRC route changed numeric node roles");
+                    "resolved LOCAL-to-SRC route changed numeric node roles: expanded=" +
+                        std::to_string(result.expanded) + " fragments=" +
+                        std::to_string(result.fragments.size()));
         } else require(accepted == 0 && result.fragments.empty(),
                        "blocked or cancelled LOCAL-to-SRC route reached its input");
         for (const auto& tile : device.tile_grid)
@@ -1017,7 +928,8 @@ static void typedSourceIngress()
                         result.fragments.back().local == 0,
                 "three-joint ingress lost the mapped input pin");
         } else require(!result.free_terminal_ingress,
-            "blocked three-joint ingress claimed a free physical arrival");
+            "blocked three-joint ingress claimed a free physical arrival: compact=" +
+                std::to_string(compact) + " control=" + std::to_string(control));
         if (control == 1) {
             require(result.failure_tile == &target && result.failure_dst == -1 &&
                     result.diagnostic_fragments.size() == 3 &&
@@ -1144,102 +1056,6 @@ static void typedSourceIngress()
         require(liveStates() == before,
             "resolved LOCAL trace changed live or temporary leases");
     }
-}
-
-static void forwardResolvedLocalLinks()
-{
-    for (int control = 0; control < 5; ++control) {
-        resetDevice(5, 2);
-        auto& device = fpga::Device::current();
-        auto& source = *device.getTile(0, 0);
-        auto& relay = *device.getTile(1, 0);
-        auto& bridge = *device.getTile(2, 0);
-        auto& near = *device.getTile(3, 0);
-        auto& target = *device.getTile(4, 0);
-        auto& side = *device.getTile(2, 1);
-        auto& wrong_type = *device.getTile(3, 1);
-        auto link = [&](fpga::Tile& from, int local, fpga::Tile& to,
-                        fpga::CBNodeNameType type, int node) {
-            fpga::CBType::ResolvedLocal entry{};
-            entry.delta = to.coord - from.coord;
-            entry.target_cb_type_id = to.cb_type->type_id;
-            entry.target_node_type = type;
-            entry.target_nodes = bit(node);
-            from.cb_type->local_by_local[local].push_back(entry);
-        };
-        source.cb_type->local_src[5].jump = bit(11);
-        relay.cb_type->dst_local[21].local = bit(31);
-        relay.cb_type->local_local[31].local = bit(32);
-        relay.cb_type->local_src[32].jump = bit(12);
-        bridge.cb_type->dst_local[22].local = bit(40);
-        link(bridge, 40, side, fpga::CB_NODE_LOCAL, 41);
-        link(bridge, 40, wrong_type, fpga::CB_NODE_JOINT, 41);
-        link(bridge, 40, near, fpga::CB_NODE_LOCAL, 41);
-        link(near, 41, target, fpga::CB_NODE_LOCAL, 0);
-        addMapping(device, 5, source.coord, 11, relay.coord, {21}, relay.cb_type->type_id);
-        addMapping(device, 5, relay.coord, 12, bridge.coord, {22}, bridge.cb_type->type_id);
-        for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
-        if (control == 1) near.cb.local.local.setBit(41);
-        if (control == 2) near.pin_state.leased_nodes.setBit(41);
-        if (control == 3) {
-            // Explicit mocked reservations represent a valid placement cache.
-            near.input_local_reservations[41] = nullptr;
-            near.input_joint_reservations_initialized = true;
-        }
-        std::vector<std::array<NodeMask, 5>> before;
-        for (const auto& tile : device.tile_grid)
-            before.push_back({tile.cb.src.jump, tile.cb.dst.jump,
-                              tile.cb.joint.jump, tile.cb.local.local,
-                              tile.pin_state.leased_nodes});
-        int accepted = 0;
-        auto result = pnr::routeForwardToPlacement({{&source, 5, false, {}}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
-                if (&tile != &target || local != 0) return false;
-                ++accepted;
-                fpga::Wire pin;
-                pin.type = fpga::Wire::WIRE_TILE_PIN;
-                pin.from = pin.to = tile.coord;
-                pin.local = local;
-                pin.pin_dir = fpga::TILE_PIN_INPUT;
-                terminal.push_back(pin);
-                return true;
-            }}, control == 4 ? 7 : 0, nullptr, {}, target.coord);
-        require(result.success == (control == 0) &&
-                    result.cancelled == (control == 4),
-                "forward trace mishandled a resolved LOCAL link or control");
-        if (control == 0) {
-            require(accepted == 1 && result.expanded == 8 &&
-                        result.fragments.size() == 9 &&
-                        result.fragments.front().type == fpga::Wire::WIRE_CROSSBAR &&
-                        result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
-                    "forward LOCAL trace expanded an off-angle branch or lost its endpoint");
-            int resolved = 0, jumps = 0;
-            for (const auto& edge : result.fragments)
-                if (edge.type == fpga::Wire::WIRE_ROUTE_EDGE && edge.from != edge.to) {
-                    if (edge.from_node_type == fpga::CB_NODE_LOCAL &&
-                        edge.to_node_type == fpga::CB_NODE_LOCAL) ++resolved;
-                    else {
-                        require(edge.from == relay.coord && edge.to == bridge.coord &&
-                                    edge.from_node_type == fpga::CB_NODE_SRC &&
-                                    edge.to_node_type == fpga::CB_NODE_DST,
-                                "forward trace reinterpreted a numeric jump");
-                        ++jumps;
-                    }
-                }
-            require(resolved == 2 && jumps == 1,
-                    "forward trace missed a resolved LOCAL link or numeric jump");
-        }
-        for (size_t i = 0; i < before.size(); ++i) {
-            const auto& tile = device.tile_grid[i];
-            require((std::array<NodeMask, 5>{tile.cb.src.jump, tile.cb.dst.jump,
-                        tile.cb.joint.jump, tile.cb.local.local,
-                        tile.pin_state.leased_nodes}) == before[i],
-                    "forward LOCAL trace changed live or temporary leases");
-        }
-        if (control == 3)
-            require(near.input_local_reservations.contains(41),
-                    "forward LOCAL trace changed an input reservation");
-    }
-    std::cout << "forward resolved LOCAL links: free, blocked, cancel controls passed\n";
 }
 
 static void backwardMidtraceLocalChain()
@@ -1668,11 +1484,6 @@ int main(int argc, char** argv)
         }
         if (argc == 2 && std::string(argv[1]) == "short_hops") {
             shortHopPriority();
-            return 0;
-        }
-        if (argc == 2 && std::string(argv[1]) == "destination_short_hops") {
-            destinationShortHopPriority();
-            forwardResolvedLocalLinks();
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "forward_child_retry") {

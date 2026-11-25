@@ -10,6 +10,7 @@ Recursive GAP label ceiling.
 - Keep any deadends already proved by the failed search.
 - The direct terminal control reaches its goal at label sixty-four.
 - Its earlier branches consume twenty-one, twenty, and twenty-one labels.
+- Select nearby branches in full-search order.
 - The root and successful arrival supply the remaining two.
 - The last permitted frame must still check its immediate terminal.
 - A second positive control grounds through two JOINTs.
@@ -27,4 +28,3 @@ History:
 Implementation:
 
 - Exercise the production routing entry points directly.
-Fixture connectivity and node names are vendor-agnostic.

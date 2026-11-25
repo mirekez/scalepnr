@@ -1,5 +1,6 @@
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -63,6 +64,8 @@ void arc(SourceInputFixture& f,N a,N b) {
 // coordinates and the replacement path. Names are abstract numeric patterns.
 // Unrelated chip congestion/inputs are omitted: this isolates current-position
 // completion after free relocation fails, not the full chip frontier's cost.
+// Verify Grounding can cut and finish a partial transit without touching its siblings.
+// Used by moving_partial_routing and moving_partial_routing_witness.
 void moving_partial_routing_regression(int mode) {
   SourceInputFixture f(false,0,32,90,40);
   std::array<std::vector<W>,4> routes;
@@ -74,11 +77,13 @@ void moving_partial_routing_regression(int mode) {
     std::istringstream in(line);char tag;in>>tag;
     if(tag=='N') {int x,y,k,n;in>>x>>y>>k>>n;witness.emplace_back(x,y,k,n);}
     else {
-      require(tag=='W',"unknown captured record");int r,type;W w;
-      in>>r>>w.from.x>>w.from.y>>w.to.x>>w.to.y>>w.resource.x>>w.resource.y
+      require(tag=='W',"unknown captured record");int r,type; W w;
+      fpga::WireEndpoint endpoint;
+      in>>r>>w.from.x>>w.from.y>>w.to.x>>w.to.y>>endpoint.resource.x>>endpoint.resource.y
         >>type>>w.local>>w.pos>>w.jump>>w.route_jump>>w.dst>>w.joint>>w.joint2
         >>w.from_node_type>>w.from_node>>w.to_node_type>>w.to_node
-        >>w.resource_node>>w.pin_dir>>w.shared>>w.owns_dst>>w.owns_landing;
+        >>endpoint.resource_node>>endpoint.pin_dir>>w.shared>>w.owns_dst>>w.owns_landing;
+      w.setEndpoint(endpoint);
       w.type=W::Type(type);require(r>=0 && r<4,"bad captured route index");routes[r].push_back(w);
     }
     require(bool(in),"incomplete captured record");
@@ -105,10 +110,17 @@ void moving_partial_routing_regression(int mode) {
       edge(w.from,kind,n,w.from,3,w.jump);edge(w.from,3,w.jump,w.to,4,w.dst);
     } else edge(w.from,kind,n,w.from,0,route.back().local);
   }
+  // Give the requester a free SRC into the same occupied sink-CB DST.
+  for(auto &[x,y,kind,node_id] : witness)
+    if(x==49 && y==19 && kind==fpga::CB_NODE_SRC && node_id==736) node_id=737;
   for(size_t i=1;i<witness.size();++i) {
     auto[x,y,k,n]=witness[i-1];auto[u,v,l,m]=witness[i];
     edge({x,y},k,n,{u,v},l,m);
   }
+  // The partial victim needs a route for its old GAP as well as the new cut.
+  // Both bypasses begin at its own arrivals, outside the requester witness.
+  f.edge({57,18},{53,20},96,4000,3616);
+  f.edge({49,19},{50,16},241,4000,192);
   // Preserve actual site/slot identities and the resource/CB split.
   const std::array<C,5> resources{{{61,5},{59,4},{55,16},{51,20},{33,2}}};
   const std::array<C,5> cbs{{{62,5},{58,4},{54,16},{50,20},{32,2}}};
@@ -163,9 +175,9 @@ void moving_partial_routing_regression(int mode) {
   require(witness.size()==39 && routes[0].size()==105 && routes[1].size()==13 && routes[2].size()==11 && routes[3].size()==20,"captured geometry changed");
   require(fpga::isRouteComplete(sinks[0]->wires[0]) && fpga::isRouteComplete(sinks[2]->wires[0]) &&
       fpga::hasRouteGaps(sinks[1]->wires[0]) && fpga::hasRouteGaps(sinks[3]->wires[0]),"incorrect captured completion state");
-  const std::vector<fpga::RouteCutNode> cuts{{{49,19},fpga::CB_NODE_SRC,736},{{50,18},fpga::CB_NODE_DST,736}};
+  const std::vector<fpga::RouteCutNode> cuts{{{50,18},fpga::CB_NODE_DST,736}};
   auto victims=fpga::findNetRouteCutVictims(cuts);
-  require(victims.size()==1 && victims[0].net==victim_net && victims[0].binding_index==1,"captured jump must affect only the incomplete sibling");
+  require(victims.size()==1 && victims[0].net==victim_net && victims[0].binding_index==1,"exact Grounding DST must affect only the incomplete sibling");
   auto& router=f.tech.route;router.moving_stage=router.complete_routes_only=router.preserve_routes=true;
   router.moving_sources_stage=false;router.route_preemption_enabled=true;
   router.route_recursion_budget=router.iteration_limit=router.route_suffix_depth_limit=200;
@@ -186,13 +198,19 @@ void moving_partial_routing_regression(int mode) {
                  : router.move_tried_placements.size()==1 &&
                    router.move_tried_placements.begin()->second.size()==1,
           "wire-only completion recorded unexpected committed relocations");
-  // Completion installs a new route binding before retiring the old slot;
-  // inspect that live binding, while the incomplete victim retains its gap.
-  require(router.routeTaskIsComplete(task) && fpga::hasRouteGaps(sinks[1]->wires[0]),"request/victim completion incorrect");
-  require(router.route_stats.preempt_success==1 && !router.route_stats.preempt_complete_victims &&
-      router.pending_route_todo.size()==1 &&
-      router.pending_route_todo[0].to==sinks[1],"must enqueue only the already-incomplete victim once");
+  const auto &repaired = sinks[1]->wires[0];
+  require(router.routeTaskIsComplete(task) && fpga::isRouteComplete(repaired) &&
+      std::count_if(repaired.begin(), repaired.end(), [](const W &wire)
+      { return wire.type == W::WIRE_CROSSBAR && wire.jump == 4000; }) == 2,
+      "request or victim did not finish through the supplied paths");
+  require(router.route_stats.preempt_partial_victims > 0 &&
+      !router.route_stats.preempt_complete_victims && router.pending_route_todo.empty() &&
+      router.preempted_route_blockers.size() == 1 &&
+      router.preempted_route_blockers.contains(victim_net->routes[1].route_name),
+      "must repair only the already-incomplete victim in place");
   require(affected.empty() && source->coord==C{33,2} && sinks[3]->coord==C{51,18},"wire-only repair changed placement");
+  // The cut can transfer a shared lease to a surviving sibling. Its physical
+  // route must stay intact and the audit below checks the transferred ownership.
   for(int i:{0,2}) {
     const auto& current=sinks[i]->wires[0];require(fpga::isRouteComplete(current) && current.size()==routes[i].size(),"completed sibling was damaged");
     for(size_t j=0;j<current.size();++j) {
@@ -200,8 +218,9 @@ void moving_partial_routing_regression(int mode) {
       require(a.type==b.type && a.from==b.from && a.to==b.to && a.local==b.local && a.jump==b.jump && a.dst==b.dst &&
           a.pos==b.pos && a.route_jump==b.route_jump && a.joint==b.joint && a.joint2==b.joint2 &&
           a.from_node_type==b.from_node_type && a.from_node==b.from_node && a.to_node_type==b.to_node_type && a.to_node==b.to_node &&
-          a.resource==b.resource && a.resource_node==b.resource_node && a.pin_dir==b.pin_dir &&
-          a.shared==b.shared && a.owns_dst==b.owns_dst && a.owns_landing==b.owns_landing,"completed sibling changed");
+          a.endpoint().resource==b.endpoint().resource && a.endpoint().resource_node==b.endpoint().resource_node &&
+          a.endpoint().pin_dir==b.endpoint().pin_dir,"completed sibling changed physical route");
+      require(!a.landing_unrouted, "completed sibling lost a landing lease");
     }
   }
   f.auditAll();

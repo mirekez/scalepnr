@@ -1,6 +1,7 @@
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
-#include "RepairStatistics.h"
+#include "RouteRepair.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -65,6 +66,8 @@ void arc(SourceInputFixture& f,N a,N b) {
 // cost of restarting from the source instead of repairing the existing GAP.
 // The witness runs the existing production gap repair independently; the
 // main test exercises Destination Moving's production entry point.
+// Verify Moving completes a short connected gap and preserves its shared routes.
+// Used by moving_local_gap_routing and moving_local_gap_witness.
 void moving_local_gap_regression(bool witness_only) {
   const char* previous=std::getenv("SCALEPNR_PROFILE_REPAIR");
   struct Restore { bool present; std::string value; ~Restore() {
@@ -82,11 +85,13 @@ void moving_local_gap_regression(bool witness_only) {
     std::istringstream in(line);char tag;in>>tag;
     if(tag=='N') {int x,y,k,n;in>>x>>y>>k>>n;witness.emplace_back(x,y,k,n);}
     else {
-      require(tag=='W',"unknown captured record");int r,type;W w;
-      in>>r>>w.from.x>>w.from.y>>w.to.x>>w.to.y>>w.resource.x>>w.resource.y
+      require(tag=='W',"unknown captured record");int r,type; W w;
+      fpga::WireEndpoint endpoint;
+      in>>r>>w.from.x>>w.from.y>>w.to.x>>w.to.y>>endpoint.resource.x>>endpoint.resource.y
         >>type>>w.local>>w.pos>>w.jump>>w.route_jump>>w.dst>>w.joint>>w.joint2
         >>w.from_node_type>>w.from_node>>w.to_node_type>>w.to_node
-        >>w.resource_node>>w.pin_dir>>w.shared>>w.owns_dst>>w.owns_landing;
+        >>endpoint.resource_node>>endpoint.pin_dir>>w.shared>>w.owns_dst>>w.owns_landing;
+      w.setEndpoint(endpoint);
       w.type=W::Type(type);require(r>=0 && r<6,"bad captured route index");routes[r].push_back(w);
     }
     require(bool(in),"incomplete captured record");
@@ -137,15 +142,15 @@ void moving_local_gap_regression(bool witness_only) {
   std::array<rtl::Inst*,6> sinks;
   for(int i=0;i<6;++i) {
     const W& pin=routes[i].back(); const int pos=pin.pos;
-    slots(f,pin.resource,pin.from,pos/128*4+(pos%128)/4);
-    auto& t=f.tile(pin.resource);
+    slots(f,pin.endpoint().resource,pin.from,pos/128*4+(pos%128)/4);
+    auto& t=f.tile(pin.endpoint().resource);
     t.tile_type->pin_map.nodes[{"LUT6",ports[i],pos}].setBit(pin.local);
     f.tile(pin.from).cb_type->local_input_nodes.setBit(pin.local);
   }
   auto* source=f.cell("FILL_GAP_DRIVER_401","LUT6",{{"O",true}},resource,source_pos);
   for(int i=0;i<6;++i) {
     const W& pin=routes[i].back(); const int pos=pin.pos;
-    sinks[i]=f.cell("FILL_GAP_LOAD_"+std::to_string(409+i),"LUT6",{{ports[i],false}},pin.resource,pos);
+    sinks[i]=f.cell("FILL_GAP_LOAD_"+std::to_string(409+i),"LUT6",{{ports[i],false}},pin.endpoint().resource,pos);
     sinks[i]->outline.fixed=sinks[i]->pnr_completed=true;
   }
   source->outline.fixed=source->pnr_completed=true;
@@ -180,7 +185,7 @@ void moving_local_gap_regression(bool witness_only) {
   task.fanout=true;task.endpoints_prepared=true;
   bool wire_only=false;std::string reason;std::vector<pnr::RouteDesign::RouteTask> affected;
   fpga::resetRepairStatistics();
-  const bool done=witness_only ? router.routeAtCurrentPlacement(task,32768,false,true,nullptr,false)
+  const bool done=witness_only ? router.routeAtCurrentPlacement(task,32768,false,true,false)
       : router.moveUnfinishedCell(task,&affected,&task,&reason,false,&wire_only);
   const auto work=fpga::repairStatistics();
   std::cout<<"local-gap done="<<done<<" wire_only="<<wire_only<<" gap_expanded="<<work[fpga::RepairCounter::gap_expanded]
@@ -216,13 +221,23 @@ void moving_local_gap_regression(bool witness_only) {
         (i==5 || live.size()==preserved),"completed owner changed");
     for(size_t j=0;j<preserved;++j) {
       const auto& a=live[j];const auto& b=routes[i][j];
+      const bool repaired_landing = i == 5 && j + 1 == preserved;
       require(a.type==b.type && a.from==b.from && a.to==b.to && a.local==b.local && a.jump==b.jump && a.dst==b.dst &&
           a.pos==b.pos && a.route_jump==b.route_jump && a.joint==b.joint && a.joint2==b.joint2 &&
           a.from_node_type==b.from_node_type && a.from_node==b.from_node && a.to_node_type==b.to_node_type && a.to_node==b.to_node &&
-          a.resource==b.resource && a.resource_node==b.resource_node && a.pin_dir==b.pin_dir &&
-          a.shared==b.shared && a.owns_dst==b.owns_dst && a.owns_landing==b.owns_landing,"retained prefix or completed owner was rewritten");
+          a.endpoint().resource==b.endpoint().resource && a.endpoint().resource_node==b.endpoint().resource_node && a.endpoint().pin_dir==b.endpoint().pin_dir &&
+          a.shared==b.shared && a.owns_dst==b.owns_dst &&
+          (repaired_landing || a.owns_landing==b.owns_landing),
+          "retained prefix or completed owner was rewritten");
+      if (repaired_landing)
+      {
+        const auto owners = fpga::findNetOwnersByNode(f.tile(a.to), fpga::CB_NODE_DST, a.dst);
+        require(!a.landing_unrouted && f.tile(a.to).cb.dst.jump.testBit(a.dst) &&
+            std::any_of(owners.begin(), owners.end(), [&](const auto &owner)
+            { return owner.net == net; }), "repair lost ownership of the joined landing");
+      }
     }
-    require(sinks[i]->coord==routes[i].back().resource && sinks[i]->pos==routes[i].back().pos,"sink moved");
+    require(sinks[i]->coord==routes[i].back().endpoint().resource && sinks[i]->pos==routes[i].back().pos,"sink moved");
   }
   require(source->coord==resource && source->pos==source_pos,"driver moved");
   f.auditAll();

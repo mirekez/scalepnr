@@ -1197,11 +1197,13 @@ Tile* attachedRouteTileForCbCoord(std::vector<Referable<Tile>>& tile_grid, const
     return nullptr;
 }
 
+// Resolve one jump entry and its landing using the destination CB's validity mask.
+// Used by Device's target lookups and its scalar landing cursor.
 TileJumpTarget resolvedJumpTarget(const Device& device, const Tile& from, int src_node,
                                   Coord delta, uint16_t target_cb_type_id,
-                                  NodeMask dst_candidates, bool target_tile_coord,
+                                  const NodeMask& dst_candidates, bool target_tile_coord,
                                   const std::unordered_map<uint16_t, InternedString>* dst_wires,
-                                  bool debug)
+                                  bool debug, int selected_dst = -1)
 {
     const CBType* expected_cb_type = cbTypeById(device.cb_types, target_cb_type_id);
     Coord source_cb_coord = from.cb_coord.x >= 0 && from.cb_coord.y >= 0 ? from.cb_coord : from.coord;
@@ -1234,25 +1236,28 @@ TileJumpTarget resolvedJumpTarget(const Device& device, const Tile& from, int sr
     }
 
     next_tile->cb_type->ensureDerivedMasks();
-    NodeMask dst_mask = dst_candidates & next_tile->cb_type->valid_dst_nodes;
-    if (debug) {
+    const NodeMask& valid_dsts = next_tile->cb_type->valid_dst_nodes;
+    const auto log_candidates = [&](int candidate_count, int intersection_count) {
         const std::string* src_name = from.cb_type ? from.cb_type->nodeName(CB_NODE_SRC, src_node) : nullptr;
         PNR_LOG("FPGA", "resolveJump try from=({}, {}) tile='{}' cb='{}' src={} '{}' jump={} d=({}, {}) target=({}, {}) tile='{}' cb='{}' target_tile_coord={} candidates={} valid={} intersect={}",
             from.coord.x, from.coord.y, from.name, from.cb_type ? from.cb_type->name : std::string{}, src_node,
             src_name ? *src_name : std::string{},
             src_node, delta.x, delta.y, next.x, next.y, next_tile->name, next_tile->cb_type->name,
-            target_tile_coord, countBits(dst_candidates), countBits(next_tile->cb_type->valid_dst_nodes),
-            countBits(dst_mask));
-    }
+            target_tile_coord, candidate_count, countBits(valid_dsts), intersection_count);
+    };
     int dst_node = -1;
-    if (dst_mask.testBit(src_node)) {
-        dst_node = src_node;
+    if (selected_dst >= 0) {
+        // The hop cursor already selected a set bit in the entry's mask.
+        if (valid_dsts.testBit(selected_dst))
+            dst_node = selected_dst;
+        if (debug)
+            log_candidates(1, dst_node >= 0);
     }
     else {
-        dst_mask.for_each_set_bit([&](int bit) {
-            dst_node = bit;
-            return true;
-        });
+        const NodeMask dst_mask = dst_candidates & valid_dsts;
+        dst_node = dst_mask.testBit(src_node) ? src_node : dst_mask.firstSetBit();
+        if (debug)
+            log_candidates(countBits(dst_candidates), countBits(dst_mask));
     }
     if (dst_node < 0) {
         if (debug) {
@@ -3733,8 +3738,8 @@ TileJumpTarget Device::resolveJump(const Tile& from, int src_node) const
     return {};
 }
 
-// Read one physical landing from the loaded table; used by hop tracing.
-// This does not modify database loading or build a per-hop target container.
+// Read one physical landing from the loaded table using its numeric cursor.
+// Used by angle-guided traces and the search code that streams jump choices.
 bool Device::nextJumpTarget(const Tile& from, int src_node,
                             JumpTargetCursor& cursor, TileJumpTarget& target) const
 {
@@ -3754,8 +3759,8 @@ bool Device::nextJumpTarget(const Tile& from, int src_node,
 
         cursor.next_dst = dst + 1;
         target = resolvedJumpTarget(*this, from, src_node, entry.delta,
-            entry.target_cb_type_id, NodeMask{0, 1} << dst,
-            entry.target_tile_coord, &entry.dst_wires, debugResolveJumpCoord(from.coord));
+            entry.target_cb_type_id, entry.dsts.jump, entry.target_tile_coord,
+            &entry.dst_wires, debugResolveJumpCoord(from.coord), dst);
         if (target.tile)
             return true;
     }
@@ -3779,32 +3784,45 @@ std::vector<TileJumpTarget> Device::resolveJumpTargets(const Tile& from, int src
     return targets;
 }
 
-std::vector<TileLocalTarget> Device::resolveLocalTargets(const Tile& from, int local_node) const
+// Visit loaded LOCAL links in numeric order and stop when the callback accepts.
+// Used by source repair and resolveLocalTargets.
+// Each loaded entry can land on a different Tile and needs its own validation.
+bool Device::visitLocalTargets(
+    const Tile& from, int local_node,
+    absl::FunctionRef<bool(const TileLocalTarget&)> visit) const
 {
-    // Resolve only loader-materialized numeric local links; runtime does not
-    // inspect tile or wire names.
-    std::vector<TileLocalTarget> targets;
-    if (!from.cb_type || local_node < 0 || local_node >= CB_MAX_NODES) {
-        return targets;
-    }
-    for (const CBType::ResolvedLocal& entry : std::as_const(*from.cb_type).local_by_local[local_node]) {
+    if (!from.cb_type || local_node < 0 || local_node >= CB_MAX_NODES)
+        return false;
+    for (const auto& entry : std::as_const(*from.cb_type).local_by_local[local_node])
+    {
         Coord coord{from.coord.x + entry.delta.x, from.coord.y + entry.delta.y};
-        if (coord.x < 0 || coord.y < 0 || coord.x >= size_width || coord.y >= size_height) {
+        if (coord.x < 0 || coord.y < 0 || coord.x >= size_width || coord.y >= size_height)
             continue;
-        }
-        Tile* physical = const_cast<Device*>(this)->getTile(coord.x, coord.y);
         // A loaded local transition lands on this exact grid tile; resource-to-route
         // redirection would silently jump across intervening dedicated fabric.
-        Tile* target = physical;
+        Tile* target = const_cast<Device*>(this)->getTile(coord.x, coord.y);
         if (!target || !target->cb_type
-            || cbBaseTypeId(target->cb_type) != entry.target_cb_type_id) {
+            || cbBaseTypeId(target->cb_type) != entry.target_cb_type_id)
             continue;
-        }
-        entry.target_nodes.for_each_set_bit([&](int target_node) {
-            targets.push_back(TileLocalTarget{target, entry.target_node_type, target_node});
+        if (entry.target_nodes.for_each_set_bit(
+                [&](int node) { return visit({target, entry.target_node_type, node}); }))
+            return true;
+    }
+
+    return false;
+}
+
+// Collect resolved LOCAL links for callers that need to retain them together.
+// Used by Docking, route repair validation, and routing tests.
+std::vector<TileLocalTarget> Device::resolveLocalTargets(const Tile& from, int local_node) const
+{
+    std::vector<TileLocalTarget> targets;
+    visitLocalTargets(from, local_node,
+        [&](const TileLocalTarget& target)
+        {
+            targets.push_back(target);
             return false;
         });
-    }
     return targets;
 }
 

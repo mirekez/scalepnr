@@ -1,30 +1,30 @@
 # fanout_window_entry
 
-Free entry into the Grounding window.
+Check that a Fanout repair treats a busy DST as transit even when that
+DST lies inside the sink's bounded Grounding window.
 
-- Import the abstract retained fanout and genuine transit owners.
-- Keep the captured numeric SRC, DST, LOCAL, and JOINT connectivity.
-- Provide a free physical approach into the terminal region.
-- The requesting binding initially contains a GAP.
-- Check enabled and blocked window-entry controls.
-- No synthetic busy bit may stand in for an owner.
-- Allow legal alternative paths through the captured graph.
-- Do not demand the exact independent witness route.
-- Require completion when the free entry and terminal are connected.
-- Reject disconnected or unavailable terminal controls.
-- Check the selected path against the caller hop allowance.
-- Verify continuity of every completed physical fragment.
-- Keep the original endpoint placements.
-- Failed attempts must preserve all registered routes and leases.
-- Persistent proved deadends may remain after failure.
-- Audit resource ownership and pending repair tasks.
+## Fixture
 
-History:
+- Rebuild the recorded requester route with two retained gaps.
+- Verify each arc of the recorded path through the window.
+- The hop from (25,10)/SRC3539 to (21,6)/DST3539 is physically free at departure.
+- Another route occupies the landing at (21,6)/DST3539.
+- The requester needs a further jump to enter its sink CB at (16,6).
+- Include variants with the first-jump blocker removed or the owner protected.
 
-- Revised the existing regression for recursive routing and immediate deadends.
+## Checks
 
-Coverage:
+- Keep the partial route and both fixed cells in their original locations.
+- Preserve the occupied DST and the existing route that owns it.
+- Count zero endpoint preemptions and leave no deferred repair work.
+- Verify that Moving declines this separate retained-gap search.
+- Audit the fixture before and after the attempt.
 
-- Uses production entry points and explicit ownership assertions.
+A mode with no first-jump blocker isolates the window location as the cause.
+The protected control verifies this result also holds with preemption disabled
+for the owner. No mode needs to move either cell.
 
-Fixture connectivity and node names are vendor-agnostic.
+## History
+
+The earlier expectation treated any blocked window entry as Grounding.
+This replay now checks that only the sink CB's final entry qualifies.

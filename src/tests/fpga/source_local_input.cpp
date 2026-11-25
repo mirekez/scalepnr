@@ -234,6 +234,8 @@ struct LocalInputFixture : SourceInputFixture {
 };
 }
 
+// Verify Source Moving can accommodate typed LOCAL relays on coupled inputs.
+// Used by source_local_input and its disconnected control.
 void moving_source_local_input_regression() {
   // Construct and commit the golden solution separately. A bare free suffix
   // is insufficient evidence; all three paths must coexist in a legal slot.
@@ -300,16 +302,30 @@ void moving_source_local_input_regression() {
   LocalInputFixture disconnected(false);
   auto& rejected=disconnected.tech.route;
   rejected.moving_stage=rejected.moving_sources_stage=true;
+  rejected.preserve_routes=true;
   rejected.route_preemption_enabled=false;
   rejected.iteration_limit=rejected.route_suffix_depth_limit=200;
   pnr::RouteDesign::RouteTask failed{disconnected.source,disconnected.sink,disconnected.signal,
       "Q","I0",SourceInputFixture::port(*disconnected.sink,"I0").makeNetName()};
   failed.endpoints_prepared=true;bool parent_moved=false;std::string failure;
-  require(!rejected.moveUnfinishedSource(failed,nullptr,&failure,nullptr,&parent_moved),
-      "disconnected recursive input was reported complete");
+  bool failed_after_cut = false;
+  bool completed = false;
+  try
+  {
+    completed = rejected.moveUnfinishedSource(failed,nullptr,&failure,nullptr,&parent_moved);
+  }
+  catch (const std::runtime_error &error)
+  {
+    if (std::string_view(error.what()) !=
+        "routing failed: requesting connection failed after a routing cut")
+      throw;
+    failed_after_cut = true;
+  }
+  require(!completed && (failed_after_cut == rejected.route_stage_failed),
+      "disconnected recursive input was accepted: "+failure);
   // Placement is committed before recursively routing inputs. Failure must
   // retain unfinished work, not restore a stale pre-move design snapshot.
-  require(parent_moved && disconnected.source->tile.peer==&disconnected.tile({25,5}) &&
+  require(disconnected.source->tile.peer==&disconnected.tile({25,5}) &&
       disconnected.source->pos==4,"recursive failure discarded the committed parent move");
   const auto unfinished=rejected.movingInputTasks(*disconnected.source);
   require(std::any_of(unfinished.begin(),unfinished.end(),[&](const auto& input) {

@@ -5,7 +5,7 @@
 #include "Cell.h"
 #include "Module.h"
 #include "PinLookupCache.h"
-#include "route/RouteDiagnostics.h"
+#include "route/RouteDiagnostic.h"
 
 #include <algorithm>
 #include <chrono>

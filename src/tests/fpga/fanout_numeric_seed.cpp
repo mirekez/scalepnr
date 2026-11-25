@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -131,9 +132,15 @@ struct Fixture {
     device.getTile(c.x,c.y)->assign(&i); return &i;
   }
   Wire pin(rtl::Inst &inst,bool output) {
-    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=w.resource=inst.coord;
-    w.local=output?output_local:(inst.pos==1?1:80); w.pos=inst.pos; w.cell_type="LUT6"; w.port=output?"O":"I0";
-    w.pin_dir=output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT; return w;
+    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=inst.coord;
+    w.local=output?output_local:(inst.pos==1?1:80); w.pos=inst.pos;
+    w.setEndpoint({
+        .resource = w.from,
+        .pin_dir = output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT,
+        .cell_type = "LUT6",
+        .port = output?"O":"I0",
+    });
+    return w;
   }
   void seed(bool legacy) {
     const auto route_name=first->conns[0].makeNetName(nullptr,1000000);

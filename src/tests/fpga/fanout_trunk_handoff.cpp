@@ -113,7 +113,7 @@ struct Fixture {
       // The requester has a completed seed with no useful downstream fork.
       // Its distant suffix must take off through the victim's transit SRC.
       // Keep the sink outside immediate Grounding so this exercises the
-      // ordinary Takeoff callback, not preemptDockingBridge's correct path.
+      // Takeoff and proves its suffix with the angle-guided trace.
       edge({1,1},{0,0},300,110,201,true); terminal({0,0},201);
       edge({1,1},{2,1},300,246,20,true);
       edge({2,1},{10,1},20,142,222); terminal({10,1},222);

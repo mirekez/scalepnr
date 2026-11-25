@@ -110,6 +110,8 @@ struct Inst
         return ++mark_counter;
     }
     std::vector<std::vector<fpga::Wire>> wires;
+    // Labels for routes without a NetRouteBinding, including version 1 saves.
+    std::vector<std::pair<size_t, std::string>> unbound_route_names;
 };
 
 }

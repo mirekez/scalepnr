@@ -1,3 +1,4 @@
+#include "FastSearch.h"
 #include "Crossbar.h"
 #include "Docking.h"
 
@@ -303,14 +304,14 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     require(std::find(ordered.begin(), ordered.end(),
                       exact_north_but_unreachable) == ordered.end(),
             "node-specific priority retained another local node's source");
-    fpga::CBType::FastSearchCursor cursor;
-    require(cb.fastSearchNextHop({-20, 0}, cursor, fpga::CB_NODE_LOCAL,
+    pnr::FastSearchCursor cursor;
+    require(pnr::fastSearch(cb, {-20, 0}, cursor, fpga::CB_NODE_LOCAL,
                                  selected_local) == west_short,
             "next-hop selector lost the first angle-ranked source");
-    require(cb.fastSearchNextHop({-20, 0}, cursor, fpga::CB_NODE_LOCAL,
+    require(pnr::fastSearch(cb, {-20, 0}, cursor, fpga::CB_NODE_LOCAL,
                                  selected_local) == west_long,
             "next-hop selector lost the second angle-ranked source");
-    require(cb.fastSearchNextHop({-20, 0}, cursor, fpga::CB_NODE_LOCAL,
+    require(pnr::fastSearch(cb, {-20, 0}, cursor, fpga::CB_NODE_LOCAL,
                                  selected_local) < 0,
             "next-hop selector repeated a source after exhaustion");
 
@@ -322,9 +323,8 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     long_jumps.dst_by_src[700].front().delta = {-48, 6};
     long_jumps.dst_by_src[976].front().delta = {5, -4};
     long_jumps.rebuildOutgoingSrcs();
-    fpga::CBType::FastSearchCursor long_cursor;
-    require(long_jumps.fastSearchNextHop(
-                {0, -8}, long_cursor, fpga::CB_NODE_LOCAL, long_local) == 976,
+    pnr::FastSearchCursor long_cursor;
+    require(pnr::fastSearch(long_jumps, {0, -8}, long_cursor, fpga::CB_NODE_LOCAL, long_local) == 976,
             "long resolved jump overrode the nearer directed exit");
 
     // Every resolved displacement outside [-7, 7] must enter an angle bucket.
@@ -341,17 +341,17 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
         boundary.dst_by_src[700].front().delta = delta;
         boundary.dst_by_src[976].front().delta = {-delta.x, -delta.y};
         boundary.rebuildOutgoingSrcs();
-        fpga::CBType::FastSearchCursor boundary_cursor;
-        require(boundary.fastSearchNextHop(delta, boundary_cursor,
+        pnr::FastSearchCursor boundary_cursor;
+        require(pnr::fastSearch(boundary, delta, boundary_cursor,
                                            fpga::CB_NODE_LOCAL,
                                            long_local) == 700,
                 std::format("resolved boundary ({},{}) lost its target angle",
                             delta.x, delta.y));
-        require(boundary.fastSearchNextHop(delta, boundary_cursor,
+        require(pnr::fastSearch(boundary, delta, boundary_cursor,
                                            fpga::CB_NODE_LOCAL,
                                            long_local) == 976,
                 "opposite-angle fallback disappeared after the directed SRC");
-        require(boundary.fastSearchNextHop(delta, boundary_cursor,
+        require(pnr::fastSearch(boundary, delta, boundary_cursor,
                                            fpga::CB_NODE_LOCAL, long_local) < 0,
                 "boundary cursor repeated an exhausted SRC");
     }
@@ -440,36 +440,36 @@ void testTypedAvailabilityMasks()
     {
         require(cb.sourceMask(type, entry) == connected,
                 "typed source mask changed direct connectivity");
-        fpga::CBType::FastSearchCursor cursor;
+        pnr::FastSearchCursor cursor;
         NodeMask occupied, deadends;
         auto available = [&]()
         {
             return cb.sourceMask(type, entry) & ~(occupied | deadends);
         };
 
-        require(cb.fastSearchNextHop({10, 0}, cursor, available()) == east,
+        require(pnr::fastSearch(cb, {10, 0}, cursor, available()) == east,
                 "available exact-angle exit was not first");
         deadends.setBit(north);
-        require(cb.fastSearchNextHop({10, 0}, cursor, available()) == west,
+        require(pnr::fastSearch(cb, {10, 0}, cursor, available()) == west,
                 "live deadend did not yield to the opposite-angle exit");
-        require(cb.fastSearchNextHop({10, 0}, cursor, available()) < 0,
+        require(pnr::fastSearch(cb, {10, 0}, cursor, available()) < 0,
                 "mask cursor repeated a SRC or selected an unrelated one");
         for (bool block_by_deadend : {false, true})
         {
             cursor = {};
             occupied = block_by_deadend ? NodeMask{} : bit(east);
             deadends = block_by_deadend ? bit(east) : NodeMask{};
-            require(cb.fastSearchNextHop({10, 0}, cursor, available()) == north,
+            require(pnr::fastSearch(cb, {10, 0}, cursor, available()) == north,
                     "blocked preferred angle hid a free alternative");
-            require(cb.fastSearchNextHop({10, 0}, cursor, available()) == west,
+            require(pnr::fastSearch(cb, {10, 0}, cursor, available()) == west,
                     "angle priority excluded the opposite direction");
-            require(cb.fastSearchNextHop({10, 0}, cursor, available()) < 0,
+            require(pnr::fastSearch(cb, {10, 0}, cursor, available()) < 0,
                     "filtered source mask did not exhaust");
         }
 
         cursor = {};
         occupied = connected;
-        require(cb.fastSearchNextHop({10, 0}, cursor, available()) < 0,
+        require(pnr::fastSearch(cb, {10, 0}, cursor, available()) < 0,
                 "fully occupied source mask returned an exit");
     }
 

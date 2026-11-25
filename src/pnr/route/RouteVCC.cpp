@@ -1,5 +1,6 @@
 #include "RouteVCC.h"
 
+#include "RouteHelpers.h"
 #include "Design.h"
 #include "Device.h"
 #include "Tech.h"
@@ -12,6 +13,12 @@
 
 namespace
 {
+
+using pnr::findConstantSource;
+using pnr::findModuleNetByName;
+using pnr::hasDistributedSources;
+using pnr::nextGeneratedDesignator;
+using pnr::topModule;
 
 constexpr size_t FULL_NAME_LIMIT = std::numeric_limits<size_t>::max();
 
@@ -45,56 +52,6 @@ void collectConstantSinks(rtl::Inst &inst, rtl::Conn *constant,
         collectConstantSinks(child, constant, sinks);
     }
 
-}
-
-rtl::Module *topModule(technology::Tech &tech)
-{
-    return tech.design.top.cell_ref.peer
-               ? tech.design.top.cell_ref->module_ref.peer
-               : nullptr;
-}
-
-int nextGeneratedDesignator(const rtl::Module &module)
-{
-    int next = 100000000;
-    for (const rtl::Net &net : module.nets)
-    {
-        for (int designator : net.designators)
-        {
-            next = std::max(next, designator + 1);
-        }
-
-    }
-
-    return next;
-}
-
-rtl::Inst *existingSource(rtl::Inst &root, bool one)
-{
-    for (rtl::Inst &child : root.insts)
-    {
-        if (child.cell_ref.peer &&
-            child.cell_ref->attributes.contains("scalepnr_constant") &&
-            child.cell_ref->attributes.at("scalepnr_constant") == "1" &&
-            child.cell_ref->attributes.contains("scalepnr_constant_role") &&
-            child.cell_ref->attributes.at("scalepnr_constant_role") ==
-                "source" &&
-            (child.cell_ref->attributes.contains("scalepnr_constant_value")
-                 ? child.cell_ref->attributes.at("scalepnr_constant_value") ==
-                       (one ? "1" : "0")
-                 : one))
-        {
-            return &child;
-        }
-
-        if (rtl::Inst *nested = existingSource(child, one))
-        {
-            return nested;
-        }
-
-    }
-
-    return nullptr;
 }
 
 Referable<rtl::Cell> *makeSourceCell(rtl::Inst &model, int designator, bool one)
@@ -137,38 +94,12 @@ rtl::Inst &makeSource(technology::Tech &tech, rtl::Inst &model, int designator,
     return source;
 }
 
-rtl::Net *existingNet(rtl::Module &module, const std::string &name)
-{
-    for (rtl::Net &net : module.nets)
-    {
-        if (net.name == name)
-        {
-            return &net;
-        }
-
-    }
-
-    return nullptr;
-}
-
 rtl::Net &makeNet(rtl::Module &module, int designator, const std::string &name)
 {
     rtl::Net &net = module.nets.emplace_back();
     net.name = name;
     net.designators.push_back(designator);
     return net;
-}
-
-bool hasDistributedSources(const fpga::Device &device, bool one)
-{
-    return std::any_of(device.tile_grid.begin(), device.tile_grid.end(),
-                       [one](const Referable<fpga::Tile> &tile)
-                       {
-                           return tile.cb_type &&
-                                  (one ? tile.cb_type->constant_one_nodes
-                                       : tile.cb_type->constant_zero_nodes) !=
-                                      NodeMask{};
-                       });
 }
 
 } // namespace
@@ -205,11 +136,11 @@ pnr::RouteVCC::prepareConstantDesign(rtl::Conn *constant, bool one)
                "constant-{} loads exist but the device declares no distributed "
                "source nodes",
                one ? "one" : "zero");
-    rtl::Module *module = topModule(tech_);
+    rtl::Module *module = topModule(tech_.design.top);
     PNR_ASSERT(module, "distributed constant routing requires a top module");
 
     int designator = nextGeneratedDesignator(*module);
-    rtl::Inst *source = existingSource(tech_.design.top, one);
+    rtl::Inst *source = findConstantSource(tech_.design.top, one);
     if (!source)
     {
         source = &makeSource(tech_, *sinks.front().inst, designator, one);
@@ -221,7 +152,7 @@ pnr::RouteVCC::prepareConstantDesign(rtl::Conn *constant, bool one)
     }
 
     const std::string net_name = one ? "VCC_NET" : "GND_NET";
-    rtl::Net *net = existingNet(*module, net_name);
+    rtl::Net *net = findModuleNetByName(*module, net_name);
     if (!net)
     {
         net = &makeNet(*module, designator, net_name);

@@ -7,6 +7,7 @@
 #include "reporter.h"
 
 #include <list>
+#include <string_view>
 #include <unordered_map>
 
 namespace re2
@@ -19,12 +20,18 @@ namespace rtl
 
 struct Design
 {
+    using RouteNames = std::unordered_map<
+        const std::vector<fpga::Wire> *, std::string_view>;
+
     std::list<Referable<Module>> modules;
     Referable<Inst> top;
     Referable<Cell> top_cell;
     std::unordered_map<std::string,std::pair<Referable<Port>,Referable<Conn>>> global_ports;
     Referable<Conn>* GND;
     Referable<Conn>* VCC;
+
+    // Read-only index for export and diagnostics, valid while routes stay in place.
+    RouteNames routeNames() const;
 
     bool build(const std::string& top_module);
     int build_hier(Referable<Inst>* inst, Referable<Cell>& cell, int level = 0, std::string hier_name = "");

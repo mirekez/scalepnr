@@ -1,14 +1,47 @@
 #include "FullSearch.h"
+#include "FastSearch.h"
 #include "Docking.h"
 #include <bit>
 #include <numeric>
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace pnr
 {
 using namespace fpga;
 using TerminalEntry = CBType::TerminalEntry;
+
+bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius)
+{
+    return std::abs(candidate.x - target.x) <= radius &&
+           std::abs(candidate.y - target.y) <= radius;
+}
+
+// Exhaust numeric alternatives in order. A successful visitor ends the scan.
+bool fullSearch(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit)
+{
+    if (begin >= end)
+        return false;
+    if (end - begin == 1)
+        return visit(begin);
+    const size_t middle = begin + (end - begin) / 2;
+    return fullSearch(begin, middle, visit) || fullSearch(middle, end, visit);
+}
+
+bool fullSearch(const NodeMask &mask, int begin, int end,
+                absl::FunctionRef<bool(int)> visit)
+{
+    const int first = mask.nextSetBit(begin);
+    if (first < 0 || first >= end)
+        return false;
+    const int second = mask.nextSetBit(first + 1);
+    if (second < 0 || second >= end)
+        return visit(first);
+    const int middle = first + (end - first) / 2;
+    return fullSearch(mask, first, middle, visit) ||
+           fullSearch(mask, middle, end, visit);
+}
 
 // Return the first alias for Docking's route fragments and route tests;
 // delegates the lookup to FullSearch::connNames.
@@ -79,8 +112,8 @@ const std::vector<uint16_t> &FullSearch::orderedSrcNodes(CBType &type,
         for (uint16_t src : sources)
             valid.setBit(src);
     auto &ordered = type.ordered_srcs_by_target[key];
-    CBType::FastSearchCursor cursor;
-    for (int src; (src = type.fastSearchNextHop(angle, cursor, valid)) >= 0;)
+    FastSearchCursor cursor;
+    for (int src; (src = fastSearch(type, angle, cursor, valid)) >= 0;)
         ordered.push_back(static_cast<uint16_t>(src));
     return ordered;
 }
@@ -282,6 +315,79 @@ BackwardCrossbarMasks FullSearch::backwardMasks(const CBType &type)
                 return false;
             });
     return result;
+}
+
+// Visit direct CB arcs in typed numeric order until a candidate is accepted.
+// Used by source repair's successor enumeration.
+bool FullSearch::visitSuccessors(
+    const fpga::CBType &cb, fpga::CBNodeNameType kind, int id,
+    absl::FunctionRef<bool(fpga::CBNodeNameType, int)> visit)
+{
+    if (id < 0 || id >= CB_MAX_NODES)
+        return false;
+    auto mask = [&](const NodeMask &bits, fpga::CBNodeNameType type)
+    {
+        return bits.for_each_set_bit([&](int node) { return visit(type, node); });
+    };
+
+    switch (kind)
+    {
+    case CB_NODE_LOCAL:
+        return mask(cb.local_src[id].jump, CB_NODE_SRC) ||
+               mask(cb.local_joint[id].joint, CB_NODE_JOINT) ||
+               mask(cb.local_local[id].local, CB_NODE_LOCAL);
+    case CB_NODE_DST:
+        return mask(cb.dst_src[id].jump, CB_NODE_SRC) ||
+               mask(cb.dst_joint[id].joint, CB_NODE_JOINT) ||
+               mask(cb.dst_local[id].local, CB_NODE_LOCAL);
+    case CB_NODE_JOINT:
+        return mask(cb.joint_src[id].jump, CB_NODE_SRC) ||
+               mask(cb.joint_joint[id].joint, CB_NODE_JOINT) ||
+               mask(cb.joint_local[id].local, CB_NODE_LOCAL);
+    case CB_NODE_SRC:
+        return mask(cb.src_joint[id].joint, CB_NODE_JOINT);
+    case CB_NODE_JUMP:
+        break;
+    }
+
+    return false;
+}
+
+// Visit typed predecessors inside one CB, stopping on the first acceptance.
+bool FullSearch::predecessors(
+    const CBType &cb, CBNodeNameType kind, int id,
+    const std::function<bool(CBNodeNameType, int)> &visit)
+{
+    auto from = [&](const auto &table, auto mask, CBNodeNameType type)
+    {
+        for (const auto &[node, row] : table.values)
+            if ((row.*mask).testBit(id) && visit(type, node))
+                return true;
+        return false;
+    };
+
+    switch (kind)
+    {
+    case CB_NODE_SRC:
+        return from(cb.dst_src, &fpga::CBJumpState::jump, CB_NODE_DST) ||
+               from(cb.local_src, &fpga::CBJumpState::jump, CB_NODE_LOCAL) ||
+               from(cb.joint_src, &fpga::CBJumpState::jump, CB_NODE_JOINT);
+    case CB_NODE_LOCAL:
+        return from(cb.dst_local, &fpga::CBLocalState::local, CB_NODE_DST) ||
+               from(cb.joint_local, &fpga::CBLocalState::local,
+                    CB_NODE_JOINT) ||
+               from(cb.local_local, &fpga::CBLocalState::local, CB_NODE_LOCAL);
+    case CB_NODE_JOINT:
+        return from(cb.dst_joint, &fpga::CBJointState::joint, CB_NODE_DST) ||
+               from(cb.joint_joint, &fpga::CBJointState::joint,
+                    CB_NODE_JOINT) ||
+               from(cb.local_joint, &fpga::CBJointState::joint, CB_NODE_LOCAL);
+    case CB_NODE_DST:
+    case CB_NODE_JUMP:
+        return false;
+    }
+
+    return false;
 }
 
 } // namespace pnr

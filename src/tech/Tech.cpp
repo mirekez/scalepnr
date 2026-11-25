@@ -456,14 +456,15 @@ Json::Value tilePinAnnotation(const fpga::Tile* tile, int local, int resource_no
 
 const fpga::Tile* wireResourceTile(const fpga::Wire& wire)
 {
-    if (wire.resource.x >= 0 && wire.resource.y >= 0) {
-        return fpga::Device::current().getTile(wire.resource.x, wire.resource.y);
+    if (wire.endpoint().resource.x >= 0 && wire.endpoint().resource.y >= 0) {
+        return fpga::Device::current().getTile(wire.endpoint().resource.x, wire.endpoint().resource.y);
     }
     return fpga::Device::current().getTile(wire.from.x, wire.from.y);
 }
 
 Json::Value wireAnnotation(const fpga::Wire& wire)
 {
+    const fpga::WireEndpoint &endpoint = wire.endpoint();
     fpga::Device& device = fpga::Device::current();
     const fpga::Tile* from = device.getTile(wire.from.x, wire.from.y);
     const fpga::Tile* to = device.getTile(wire.to.x, wire.to.y);
@@ -486,12 +487,12 @@ Json::Value wireAnnotation(const fpga::Wire& wire)
         out["resource_tile"] = resourceTileName(resource);
         out["resource_coord"] = coordToJson(resource ? resource->coord : fpga::Coord{});
         out["resource_vendor_coord"] = coordToJson(resource ? resource->name : fpga::Coord{});
-        out["resource_cell_type"] = wire.cell_type.str();
-        out["resource_port"] = wire.port.str();
+        out["resource_cell_type"] = endpoint.cell_type.str();
+        out["resource_port"] = endpoint.port.str();
         out["resource_pos"] = wire.pos;
-        out["resource_node"] = wire.resource_node;
-        out["resource_pin_dir"] = wire.pin_dir == fpga::TILE_PIN_OUTPUT ? "output"
-            : (wire.pin_dir == fpga::TILE_PIN_INPUT ? "input" : "");
+        out["resource_node"] = endpoint.resource_node;
+        out["resource_pin_dir"] = endpoint.pin_dir == fpga::TILE_PIN_OUTPUT ? "output"
+            : (endpoint.pin_dir == fpga::TILE_PIN_INPUT ? "input" : "");
     }
     Json::Value nodes(Json::arrayValue);
     Json::Value features(Json::arrayValue);
@@ -499,13 +500,13 @@ Json::Value wireAnnotation(const fpga::Wire& wire)
     if (wire.type == fpga::Wire::WIRE_TILE_PIN) {
         const std::string* local = cbNodeName(from, fpga::CB_NODE_LOCAL, wire.local);
         nodes.append(namedNodeJson("crossbar_local", cbTileName(from), local ? *local : "", wire.local));
-        out["tile_resource"] = tilePinAnnotation(resource, wire.local, wire.resource_node, wire.pin_dir);
+        out["tile_resource"] = tilePinAnnotation(resource, wire.local, endpoint.resource_node, endpoint.pin_dir);
         const Json::Value& pin_info = out["tile_resource"];
-        if ((wire.pin_dir < 0 || wire.pin_dir == fpga::TILE_PIN_INPUT)
+        if ((endpoint.pin_dir < 0 || endpoint.pin_dir == fpga::TILE_PIN_INPUT)
             && pin_info.isMember("input") && pin_info["input"].isMember("fasm_feature")) {
             appendString(features, pin_info["input"]["fasm_feature"].asString());
         }
-        if ((wire.pin_dir < 0 || wire.pin_dir == fpga::TILE_PIN_OUTPUT)
+        if ((endpoint.pin_dir < 0 || endpoint.pin_dir == fpga::TILE_PIN_OUTPUT)
             && pin_info.isMember("output") && pin_info["output"].isMember("fasm_feature")) {
             appendString(features, pin_info["output"]["fasm_feature"].asString());
         }
@@ -680,8 +681,9 @@ Json::Value wireAnnotation(const fpga::Wire& wire)
     return out;
 }
 
-Json::Value wireToJson(const fpga::Wire& wire)
+Json::Value wireToJson(const fpga::Wire& wire, const std::string& route_name)
 {
+    const fpga::WireEndpoint &endpoint = wire.endpoint();
     Json::Value value(Json::objectValue);
     value["type"] = wire.type == fpga::Wire::WIRE_TILE_PIN ? "tile_pin"
         : (wire.type == fpga::Wire::WIRE_ROUTE_EDGE ? "route_edge" : "crossbar");
@@ -698,12 +700,12 @@ Json::Value wireToJson(const fpga::Wire& wire)
     value["from_node"] = wire.from_node;
     value["to_node_type"] = wire.to_node_type;
     value["to_node"] = wire.to_node;
-    value["resource"] = coordToJson(wire.resource);
-    value["resource_node"] = wire.resource_node;
-    value["pin_dir"] = wire.pin_dir;
-    value["cell_type"] = wire.cell_type.str();
-    value["port"] = wire.port.str();
-    value["net"] = wire.net_name.str();
+    value["resource"] = coordToJson(endpoint.resource);
+    value["resource_node"] = endpoint.resource_node;
+    value["pin_dir"] = endpoint.pin_dir;
+    value["cell_type"] = endpoint.cell_type.str();
+    value["port"] = endpoint.port.str();
+    value["net"] = route_name;
     value["from_wire"] = wire.from_wire_name.str();
     value["src_wire"] = wire.src_wire_name.str();
     value["dst_wire"] = wire.dst_wire_name.str();
@@ -741,8 +743,8 @@ std::string routeBindingRootKey(const rtl::NetRouteBinding& binding)
         return {};
     }
     for (const fpga::Wire& wire : *route) {
-        Json::Value wire_json = wireToJson(wire);
-        const Json::Value& nodes = wire_json["annotation"]["nodes"];
+        const Json::Value annotation = wireAnnotation(wire);
+        const Json::Value& nodes = annotation["nodes"];
         if (nodes.empty()) {
             continue;
         }
@@ -846,13 +848,14 @@ void appendRouteTreeEdge(db::PnrDbRouteTree& tree,
 std::pair<uint32_t, uint32_t> appendRoutePathToTree(db::PnrDbRouteTree& tree,
                                                     std::unordered_map<std::string, uint32_t>& node_ids,
                                                     std::unordered_set<std::string>& edge_ids,
-                                                    const std::vector<fpga::Wire>& route)
+                                                    const std::vector<fpga::Wire>& route,
+                                                    const std::string& route_name)
 {
     bool have_prev = false;
     uint32_t first = std::numeric_limits<uint32_t>::max();
     uint32_t prev = 0;
     for (const fpga::Wire& wire : route) {
-        Json::Value wire_json = wireToJson(wire);
+        Json::Value wire_json = wireToJson(wire, route_name);
         const Json::Value& nodes = wire_json["annotation"]["nodes"];
         for (const Json::Value& node : nodes) {
             fpga::Coord coord = wire.from;
@@ -1007,10 +1010,10 @@ Json::Value routeTreesToJson(rtl::Inst& root)
             branch.source = routeEndpoint(binding.from, binding.from_port);
             branch.sink = routeEndpoint(binding.to, binding.to_port);
             for (const fpga::Wire& wire : *route) {
-                branch.wires.push_back(wireToJson(wire));
+                branch.wires.push_back(wireToJson(wire, binding.route_name));
             }
 
-            auto [first, last] = appendRoutePathToTree(tree, node_ids, edge_ids, *route);
+            auto [first, last] = appendRoutePathToTree(tree, node_ids, edge_ids, *route, binding.route_name);
             branch.source.node = first;
             branch.sink.node = last;
             appendUniqueEndpoint(tree.sinks, branch.sink);
@@ -1044,14 +1047,14 @@ fpga::Wire wireFromJson(const Json::Value& value)
     wire.from_node = value.get("from_node", -1).asInt();
     wire.to_node_type = value.get("to_node_type", -1).asInt();
     wire.to_node = value.get("to_node", -1).asInt();
-    if (value.isMember("resource")) {
-        wire.resource = coordFromJson(value["resource"]);
-    }
-    wire.resource_node = value.get("resource_node", -1).asInt();
-    wire.pin_dir = value.get("pin_dir", -1).asInt();
-    wire.cell_type = value.get("cell_type", "").asString();
-    wire.port = value.get("port", "").asString();
-    wire.net_name = value.get("net", "").asString();
+    wire.setEndpoint({
+        .resource = value.isMember("resource") ? coordFromJson(value["resource"])
+                                              : fpga::Coord{},
+        .resource_node = value.get("resource_node", -1).asInt(),
+        .pin_dir = value.get("pin_dir", -1).asInt(),
+        .cell_type = value.get("cell_type", "").asString(),
+        .port = value.get("port", "").asString(),
+    });
     wire.from_wire_name = value.get("from_wire", "").asString();
     wire.src_wire_name = value.get("src_wire", "").asString();
     wire.dst_wire_name = value.get("dst_wire", "").asString();
@@ -1077,6 +1080,7 @@ void clearInstState(rtl::Inst& inst)
     inst.coord = fpga::Coord{};
     inst.pos = -1;
     inst.wires.clear();
+    inst.unbound_route_names.clear();
     for (auto& sub_inst : inst.insts) {
         clearInstState(sub_inst);
     }
@@ -1106,7 +1110,7 @@ void restoreWireState(const fpga::Wire& wire)
     fpga::Tile* to = device.getTile(wire.to.x, wire.to.y);
 
     if (wire.type == fpga::Wire::WIRE_TILE_PIN) {
-        if (from && (wire.pin_dir < 0 || wire.pin_dir == fpga::TILE_PIN_INPUT)) {
+        if (from && (wire.endpoint().pin_dir < 0 || wire.endpoint().pin_dir == fpga::TILE_PIN_INPUT)) {
             markBit(from->pin_state.leased_nodes, wire.local);
             markBit(from->cb.local.local, wire.local);
         }
@@ -1638,6 +1642,14 @@ void Tech::readDesignState(const std::string& filename)
                     restoreWireState(wire);
                     route.push_back(std::move(wire));
                 }
+                if (!route.empty())
+                {
+                    auto route_name = route_json[0].get("net", "").asString();
+                    if (!route_name.empty())
+                        inst->unbound_route_names.emplace_back(
+                            inst->wires.size(), std::move(route_name));
+                }
+
                 inst->wires.push_back(std::move(route));
             }
         }

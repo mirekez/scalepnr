@@ -77,12 +77,14 @@ struct Fixture {
     // This tests Fanouts, not construction of tile-internal primitive paths.
     fpga::Wire a,b,c;
     a.type=c.type=fpga::Wire::WIRE_TILE_PIN;
-    a.from=a.to=a.resource=b.from=b.to=c.from=c.to=c.resource={8,9};
-    a.local=b.local=144; a.pos=b.pos=0; a.pin_dir=fpga::TILE_PIN_OUTPUT;
-    a.cell_type="LUT6"; a.port="O";
-    c.local=127; c.pos=1; c.pin_dir=fpga::TILE_PIN_INPUT; c.cell_type="LUT6"; c.port="I0";
+    a.from=a.to=b.from=b.to=c.from=c.to={8,9};
+    a.local=b.local=144; a.pos=b.pos=0;
+    a.setEndpoint({.resource = a.from, .pin_dir = fpga::TILE_PIN_OUTPUT,
+                   .cell_type = "LUT6", .port = "O"});
+    c.local=127; c.pos=1;
+    c.setEndpoint({.resource = c.from, .pin_dir = fpga::TILE_PIN_INPUT,
+                   .cell_type = "LUT6", .port = "I0"});
     const auto route_name=local_sink->conns[0].makeNetName(nullptr,1000000);
-    a.net_name=b.net_name=c.net_name=route_name;
     local_sink->wires.push_back({a,b,c});
     auto &tile=*device.getTile(8,9);
     for(int local:{144,127}) {tile.cb.local.local.setBit(local);tile.pin_state.leased_nodes.setBit(local);}

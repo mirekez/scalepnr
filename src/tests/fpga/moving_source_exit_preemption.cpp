@@ -1,6 +1,7 @@
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 
+#include <filesystem>
 #include <iostream>
 
 namespace {
@@ -17,7 +18,7 @@ void addLogicSlot(fpga::Tile &tile) {
   tile.tile_type->elements.push_back(element);
 }
 
-void runSourceExitCase(bool busy_src, bool protected_owner) {
+void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
   SourceInputFixture f(false, 0, 8, 8);
   addLogicSlot(f.tile({3, 0}));
   addLogicSlot(f.tile({5, 0}));
@@ -41,6 +42,10 @@ void runSourceExitCase(bool busy_src, bool protected_owner) {
   if (busy_src) {
     // This SRC has two physical landings; only the owner's landing is busy.
     f.tile({7, 0}).cb_type->dst_by_src[200].front().dsts.jump.setBit(500);
+  }
+  if (repairable) {
+    f.edge({7, 0}, {6, 0}, 600, 305, 750);
+    f.edge({6, 0}, {1, 0}, 750, 405, 700);
   }
   for (auto &cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
   f.device.rebuildIncomingDstMasks();
@@ -72,6 +77,7 @@ void runSourceExitCase(bool busy_src, bool protected_owner) {
 
   auto &router = f.tech.route;
   router.moving_stage = router.complete_routes_only = true;
+  router.preserve_routes = true;
   router.route_preemption_enabled = router.fanout_preemption_enabled = true;
 
   router.iteration_limit = router.route_suffix_depth_limit = 128;
@@ -81,46 +87,71 @@ void runSourceExitCase(bool busy_src, bool protected_owner) {
   std::vector<pnr::RouteDesign::RouteTask> affected;
   std::string reason;
   bool wire_only = false;
-  const bool done = router.moveUnfinishedCell(task, &affected, &task, &reason,
-      false, &wire_only);
+  bool done = false;
+  std::string failure;
+  try {
+    done = router.moveUnfinishedCell(task, &affected, &task, &reason,
+        false, &wire_only);
+  } catch (const std::runtime_error &error) {
+    failure = error.what();
+  }
   std::cout << "source exit busy_src=" << busy_src << " protected="
             << protected_owner << " done=" << done << " cuts="
             << router.route_stats.preempt_success << " reason=" << reason << '\n';
   if (protected_owner) {
-    require(!done && !wire_only && router.route_stats.preempt_success == 0 &&
+    require(!done && failure.empty() && !wire_only &&
+            router.route_stats.preempt_success == 0 &&
             fpga::isRouteComplete(owner_sink->wires[0]) &&
             f.sink->tile.peer == &f.tile({0, 0}) &&
             router.pending_route_todo.empty(),
         "protected source exit was cut or accepted");
   } else {
     const auto &binding = f.signal->routes.at(request_binding);
-    require(done && !wire_only && router.route_stats.preempt_success == 1 &&
+    require(!wire_only && router.route_stats.preempt_success == 1 &&
             f.sink->tile.peer == &f.tile({5, 0}) && binding.owner &&
             fpga::isRouteComplete(binding.owner->wires[binding.route_index]),
-        "Moving missed the source-exit transit cut and reachable placement: " + reason);
+        "requesting connection did not finish before victim repair: " + reason);
     const auto &victim = owner->routes.at(owner_binding);
     const auto &retained = victim.owner->wires.at(victim.route_index);
-    require(!fpga::isRouteComplete(retained) && retained.size() >= 2 &&
+    require(retained.size() >= 2 &&
             retained[0].type == fpga::Wire::WIRE_TILE_PIN &&
             retained[1].type == fpga::Wire::WIRE_CROSSBAR &&
             retained[1].from == fpga::Coord{3, 0} &&
             retained[1].to == fpga::Coord{7, 0} &&
             retained[1].jump == 310,
         "source-exit cut lost the foreign victim's protected first hop");
-    require(std::any_of(router.pending_route_todo.begin(),
-                        router.pending_route_todo.end(),
-                        [&](const auto &pending) {
-                          return pending.net == owner &&
-                                 pending.from == owner_source &&
-                                 pending.to == owner_sink &&
-                                 pending.net_name == "transit_owner";
-                        }),
-        "source-exit cut did not queue the displaced foreign binding");
+    require(router.pending_route_todo.empty(),
+        "Moving deferred the cut binding to a later pass");
+
+    if (repairable) {
+      require(done && failure.empty() && !router.route_stage_failed &&
+              fpga::isRouteComplete(retained) &&
+              std::any_of(retained.begin(), retained.end(), [](const auto &hop) {
+                return hop.from == fpga::Coord{7, 0} && hop.jump == 305;
+              }),
+          "displaced binding did not take its detour before Moving returned: " +
+          failure);
+    } else {
+      require(!done && router.route_stage_failed && !fpga::isRouteComplete(retained) &&
+              failure.find("could not repair a cut routing binding") != std::string::npos,
+          "an unrepairable cut did not end Moving after routing the requester: " +
+          failure);
+    }
   }
   f.auditAll();
 }
 } // namespace
 
 void moving_source_exit_preemption_regression(bool busy_src, bool protected_owner) {
-  runSourceExitCase(busy_src, protected_owner);
+  runSourceExitCase(busy_src, protected_owner, !protected_owner);
+  if (!protected_owner) {
+    const auto artifacts = std::filesystem::temp_directory_path() /
+        ("scalepnr-source-exit-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(artifacts);
+    setenv("SCALEPNR_FAILURE_ARTIFACT_DIR", artifacts.c_str(), 1);
+    runSourceExitCase(busy_src, false, false);
+    unsetenv("SCALEPNR_FAILURE_ARTIFACT_DIR");
+    std::filesystem::remove_all(artifacts);
+  }
 }

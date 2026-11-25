@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -48,18 +49,18 @@ struct Fixture {
     Route trunk{pin({0,0},100,true),hop({0,0},100,true,{1,0},0,0),hop({1,0},0,false,{0,1},99,99)};
     terminal(trunk,{0,1},99,101);install(*main,source,trunk_sink,std::move(trunk));
     Route ar{pin({10,0},300,true),hop({10,0},300,true,{11,0},90,90),
-             hop({11,0},90,false,{12,0},10,10),hop({12,0},10,false,{13,0},11,11)};
+             hop({11,0},90,false,{12,0},12,10),hop({12,0},10,false,{13,0},11,11)};
     terminal(ar,{13,0},11,301);install(*a,a_source,a_sink,std::move(ar));
     Route br{pin({4,4},300,true),hop({4,4},300,true,{5,4},90,90),
-             hop({5,4},90,false,{12,0},20,20),hop({12,0},20,false,{13,1},21,21)};
+             hop({5,4},90,false,{12,0},22,20),hop({12,0},20,false,{13,1},21,21)};
     terminal(br,{13,1},21,301);install(*b,b_source,b_sink,std::move(br));
     Route cr{pin({12,1},300,true),hop({12,1},300,true,{12,0},90,90),
              hop({12,0},90,false,{13,2},30,30,7)};
     terminal(cr,{13,2},30,301);install(*c,c_source,c_sink,std::move(cr));
     hop({1,0},0,false,{11,1},1,1);hop({1,0},0,false,{5,5},2,2);
     chain({11,1},1,1,8,3,{11,0},3);chain({5,5},2,10,2,4,{5,4},4);
-    arc({{11,0},4,3},{{11,0},3,10});arc({{12,0},4,10},{{12,0},0,200});
-    arc({{5,4},4,4},{{5,4},3,20});arc({{12,0},4,20},{{12,0},1,7});
+    hop({11,0},3,false,{12,0},10,10);arc({{12,0},4,10},{{12,0},0,200});
+    hop({5,4},4,false,{12,0},20,20);arc({{12,0},4,20},{{12,0},1,7});
     arc({{12,0},1,7},{{12,0},0,200});
     // Private repair outlet for the preferred victim's retained boundaries.
     hop({11,0},90,false,{13,0},40,11);
@@ -99,8 +100,14 @@ struct Fixture {
     arc(previous,{p,3,src});arc({p,3,src},{landing,4,end});
   }
   Wire pin(Coord p,int local,bool output) {
-    Wire w;w.type=Wire::WIRE_TILE_PIN;w.from=w.to=w.resource=p;w.local=local;w.pos=0;
-    w.cell_type="LUT6";w.port=output?"O":"I0";w.pin_dir=output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT;return w;
+    Wire w;w.type=Wire::WIRE_TILE_PIN;w.from=w.to=p;w.local=local;w.pos=0;
+    w.setEndpoint({
+        .resource = w.from,
+        .pin_dir = output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT,
+        .cell_type = "LUT6",
+        .port = output?"O":"I0",
+    });
+    return w;
   }
   Wire hop(Coord p,int input,bool local,Coord to,int src,int dst,int joint=-1) {
     Node start{p,local?0:4,input};
@@ -131,12 +138,12 @@ struct Fixture {
   void install(rtl::Net &n,rtl::Inst *from,rtl::Inst *to,Route route) {
     const auto name=n.name+"_"+to->cell_ref->name;
     for(auto &w:route) {
-      w.net_name=name;auto &at=tile(w.from);
+      auto &at=tile(w.from);
       if(w.type==Wire::WIRE_CROSSBAR) {
         if(w.pos!=0)at.cb.dst.jump.setBit(w.local);
         if(w.jump>=0){at.cb.src.jump.setBit(w.jump);tile(w.to).cb.dst.jump.setBit(w.dst);}
         if(w.joint>=0)at.cb.joint.jump.setBit(w.joint);
-      } else if(w.pin_dir==fpga::TILE_PIN_INPUT){at.cb.local.local.setBit(w.local);at.pin_state.leased_nodes.setBit(w.local);}
+      } else if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT){at.cb.local.local.setBit(w.local);at.pin_state.leased_nodes.setBit(w.local);}
     }
     to->wires.push_back(std::move(route));auto index=to->wires.size()-1;
     auto binding=fpga::attachNetRoute(n,*to,index,from,to,"O","I0",name);fpga::registerNetRouteTiles(n,to->wires[index],binding);
@@ -154,7 +161,11 @@ void source_fallback_precedence_regression() {
   debug_level=1;Fixture f;std::set<rtl::Net *> cut_owners;
   rtl::NetRouteBinding endpoints;endpoints.from=f.source;endpoints.to=f.sink;
   endpoints.from_port="O";endpoints.to_port="I0";endpoints.route_name="new_receiver";
-  auto preempt=[&](const std::vector<fpga::RouteCutNode> &cuts,bool commit,std::vector<fpga::RouteCutNode> &released) {
+  auto preempt=[&](fpga::Tile &grounding_tile, int,
+                       const pnr::GroundingTerminalPath &entry, bool commit,
+                       std::vector<fpga::RouteCutNode> &released)
+    {
+      const auto cuts = pnr::groundingTerminalCuts(grounding_tile, entry);
     auto owners=fpga::findNetRouteCutVictims(cuts);if(owners.empty())return false;
     for(const auto &owner:owners) {
       if(owner.net==f.main || !fpga::canPreemptNetRouteFromNodes(*owner.net,owner.binding_index,cuts))return false;

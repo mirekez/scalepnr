@@ -5,6 +5,48 @@
 
 using namespace rtl;
 
+namespace
+{
+void addUnboundRouteNames(const Inst &inst, Design::RouteNames &names)
+{
+    for (const auto &[index, name] : inst.unbound_route_names)
+    {
+        if (index < inst.wires.size() && !name.empty())
+            names.try_emplace(&inst.wires[index], name);
+    }
+
+    for (const Inst &child : inst.insts)
+        addUnboundRouteNames(child, names);
+}
+
+}
+
+Design::RouteNames Design::routeNames() const
+{
+    RouteNames names;
+    for (const Module &module : modules)
+    {
+        for (const Net &net : module.nets)
+        {
+            for (const NetRouteBinding &binding : net.routes)
+            {
+                if (binding.owner && binding.route_index < binding.owner->wires.size()
+                    && !binding.route_name.empty())
+                {
+                    names.try_emplace(&binding.owner->wires[binding.route_index],
+                                      binding.route_name);
+                }
+
+            }
+
+        }
+
+    }
+
+    addUnboundRouteNames(top, names);
+    return names;
+}
+
 bool Design::build(const std::string& top_module)
 {
     auto bus0_it = global_ports.emplace("GND", std::make_pair(Port{.name = "GND", .type = Port::PORT_OUT, .index = -1, .bitnum = -1, .designator = -1, .is_global = true},Conn{})).first;

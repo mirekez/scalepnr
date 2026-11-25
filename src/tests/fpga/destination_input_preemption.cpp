@@ -2,6 +2,8 @@
 #include "SourceInputFixture.h"
 #include "RouteSource.h"
 #include <iostream>
+#include <stdexcept>
+#include <string_view>
 
 using namespace routing_tests;
 
@@ -40,12 +42,8 @@ bool complete(const rtl::Net& net,const rtl::Inst* sink) {
 }
 }
 
-// A moved LUT has an independent input blocked by a genuine transit owner.
-// Packing selects the destination before recursive input routing; there is no
-// speculative input reachability proof. The open cases must finish all inputs
-// and outputs, while closed cases must keep unfinished work queued. Every busy
-// node has a registered route owner, including the transit's available bypass.
-// Mode 2 uses that bypass initially and must require no preemption.
+// Check blocking repair when an independent input needs a foreign transit cut.
+// Used by the destination input preemption cases and their controls.
 void destination_input_preemption_regression(int mode) {
   const bool repeated=mode>=6, broad=mode>=3 && !repeated, saturated=mode==5;
   SourceInputFixture f(false,0,16,repeated?16:8,repeated?20:broad?12:0);
@@ -175,9 +173,26 @@ void destination_input_preemption_regression(int mode) {
   r.indexSourceRoute(other,tight,"O");r.indexSourceRoute(trigger,reg,"Q");
   pnr::RouteDesign::RouteTask task{reg,sink,trigger,"Q","I1",ti.makeNetName()};
   task.fanout=task.endpoints_prepared=true;std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;
-  std::ostringstream decisions;bool moved;
-  {pnr::RouteCongestionTrace trace(task.net_name,"preemption_preview",{other,trigger,onward,victim},&decisions);
-    moved=r.moveUnfinishedCell(task,&affected,&task,&reason);}
+  std::ostringstream decisions;
+  bool moved = false;
+  bool failed_after_cut = false;
+  {
+    pnr::RouteCongestionTrace trace(task.net_name, "preemption_preview",
+                                   {other, trigger, onward, victim}, &decisions);
+    try
+    {
+        moved = r.moveUnfinishedCell(task, &affected, &task, &reason);
+    }
+
+    catch (const std::runtime_error &error)
+    {
+        if (!disconnected || std::string_view(error.what()) !=
+                                 "routing failed: requesting connection failed after a routing cut")
+            throw;
+        failed_after_cut = true;
+    }
+
+  }
   size_t expanded=0;std::istringstream lines(decisions.str());
   for(std::string line;std::getline(lines,line);) {
     if(line.starts_with("SOURCE_REACHABILITY_POP "))++expanded;
@@ -191,37 +206,17 @@ void destination_input_preemption_regression(int mode) {
   // even when a large unrelated reverse component exists beside the input.
   require(expanded==0,"Moving used speculative input reachability search");
   if(disconnected) {
-    require(!moved && !reason.empty(),"disconnected recursive input reported success");
+    require(!moved && failed_after_cut && r.route_stage_failed,
+            "disconnected recursive input did not end the stage");
     require(!complete(*other,sink),"disconnected input acquired a complete route");
-    const auto queued=[&](rtl::Net* net,rtl::Inst* target) {
-      const auto matches=[&](const auto& t){return t.net==net && t.to==target;};
-      return std::any_of(affected.begin(),affected.end(),matches) ||
-          std::any_of(r.pending_route_todo.begin(),r.pending_route_todo.end(),matches);
-    };
-    // A committed parent is not rolled back after a child fails: retain the
-    // failed input and any displaced transit as explicit unfinished tasks.
-    require(queued(other,sink),"recursive input failure lost its unfinished task");
-    require(complete(*victim,vs) || queued(victim,vs),"preemption lost its transit task");
+    require(r.route_stats.preempt_success == 0 && complete(*victim,vs),
+            "Takeoff cut the transit owner without a path from its landing to the input LOCAL");
     f.auditAll();return;
   }
   require(moved && sink->tile.peer==&f.tile(repeated?C{3,15}:good),"destination proof rejected a routable independent input: "+reason);
-  require(affected.size()==3,"Moving omitted an incident connection");
-  // Use the same source-role normalization as the real post-move focus.
-  // The independent input has no completed sibling: it must become Generic,
-  // rather than be helped by a test-only routing call after Fanouts fails.
-  r.moving_focus_inst=sink;
-  pnr::normalizeMovingSourceRoles(affected,[](const auto& t) {
-      const auto source=rtl::routeSourceEndpoint(t.from,t.from_port);
-      return std::to_string(reinterpret_cast<uintptr_t>(source.first))+source.second;
-    },[&](const auto& t) {return r.sourceTreeHasCompleteExit(*t.from,t.from_port);},
-      [](const auto& t) {return t.net && t.net->distributed_source;});
-  for(auto& t:affected)
-    require(r.routeNetTask(t),"cannot finish incident connection after destination relocation");
-  r.moving_focus_inst=nullptr;
   require(complete(*other,sink) && complete(*trigger,sink) && complete(*onward,out),"moved endpoint retained unfinished routes");
   require((r.route_stats.preempt_success==0)==free_control,"preemption did not preserve the free-path control");
-  pnr::RouteDesign::RouteTask repair{vd,vs,victim,"Q","I0",SourceInputFixture::port(*vs,"I0").makeNetName()};
-  require(r.routeNetTask(repair) && complete(*victim,vs),"displaced transit did not finish on its bypass");
+  require(complete(*victim,vs),"displaced transit did not finish on its bypass");
   require(tight->tile.peer==&f.tile(old) && reg->tile.peer==&f.tile(launch) &&
       sibling->tile.peer==&f.tile(branch) && out->tile.peer==&f.tile(load),"Moving changed a stationary endpoint");
   require(sink->outline.fixed && !sink->pnr_completed && tight->outline.fixed && tight->pnr_completed,"Moving did not invalidate only the relocated cell completion");

@@ -1,30 +1,30 @@
 # moving_branch_takeoff_preemption
 
-Purpose: Try free joint alternatives before cutting foreign transit.
+Verify that Destination Moving tries free alternatives before cutting transit.
+Require any cut transit binding to be repaired before Moving returns.
 
-Fixture: abstract numeric CB nodes and resource pins.
-The test invokes the production routing entry used by Moving.
+The test invokes production Destination Moving on abstract numeric CB nodes.
 
-Focused checks:
+Fixture topology
+
 The retained source trunk supplies an owned branch DST.
-A foreign route occupies one candidate transit resource.
-A parallel free JOINT can reach the same SRC.
-One mode has a direct JOINT to SRC path.
+A foreign route occupies a candidate SRC, JOINT, or landing DST.
+In the cut cases, only the victim's incoming DST reaches its bypass.
+The bypass joins the nearest surviving DST in a route with both pin markers.
+A parallel free JOINT can reach the same SRC in one mode.
 Another mode has a two-JOINT path requiring bounded Docking.
+
+Checks
+
+The new branch preserves its original trunk.
+Free paths leave the foreign route unchanged.
+Protected endpoint owners and disabled preemption prevent cuts.
 The completed route records the selected JOINT identities.
+After a cut, the victim is complete through its bypass at return.
+The victim keeps its original Takeoff and leaves no queued repair.
+The new branch owns the preempted node.
+The ownership audit and final cleanup find every live lease accounted for.
 
-Failure interpretation:
-A missing route means a legal numeric connection was skipped.
-A wrong route means ownership or path identity was lost.
-An extra lease means recursive unwinding changed live state.
+History
 
-Routing contract:
-SRC and DST deadend masks remain persistent and directional.
-LOCAL and JOINT checks use loaded numeric connectivity.
-Angle tracing resumes its local cursor after a failed child.
-Full internal chains belong to bounded Docking.
-
-The test does not depend on vendor node names.
-The test does not run the generated 50K design.
-
-History: documented the physical-hop and full-search boundary.
+Updated for blocking Repair and added a victim-only bypass.

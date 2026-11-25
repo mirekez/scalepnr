@@ -15,13 +15,13 @@ Deadline diagnostics preserve routing semantics.
 - Verbose output may consume the remaining short stage allowance.
 - Such an expiration must remain a failed attempt.
 - After ending that stage, resume the same task with its retained state.
-- Require eventual complete repair and correct victim scheduling.
+- Require eventual complete repair of both the requester and the cut victim.
 - Preserve the driver and destination placements.
 - Diagnostic scopes must be released after each attempt.
 
 History:
 
-- Revised the existing regression for recursive routing and immediate deadends.
+- Aligned the victim fixture with blocking repair and its diagnostic output.
 
 Coverage:
 

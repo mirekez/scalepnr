@@ -48,14 +48,14 @@ void owner_working_set_regression() {
     s.source.cell_ref.set(&s.source_cell);s.sink.cell_ref.set(&s.sink_cell);
     s.source.tile.set(&device.tile_grid[x]);s.sink.tile.set(&device.tile_grid[2*count+x]);
     std::vector<fpga::Wire> route;
-    fpga::Wire pin;pin.type=fpga::Wire::WIRE_TILE_PIN;pin.from=pin.to=pin.resource={x,0};
-    pin.local=100;pin.pin_dir=1;route.push_back(pin);
+    fpga::Wire pin;pin.type=fpga::Wire::WIRE_TILE_PIN;pin.from=pin.to={x,0};
+    pin.local=100;pin.setEndpoint({.resource = pin.from, .pin_dir = 1});route.push_back(pin);
     fpga::Wire first;first.from={x,0};first.to={x,1};first.pos=0;first.local=100;
     first.jump=first.route_jump=101;first.dst=201;route.push_back(first);
     fpga::Wire second;second.from={x,1};second.to={x,2};second.pos=1;second.local=201;
     second.jump=second.route_jump=301;second.dst=401;route.push_back(second);
     fpga::Wire end;end.from=end.to={x,2};end.pos=1;end.local=401;route.push_back(end);
-    pin.from=pin.to=pin.resource={x,2};pin.local=501;pin.pin_dir=0;route.push_back(pin);
+    pin.from=pin.to={x,2};pin.local=501;pin.setEndpoint({.resource = pin.from, .pin_dir = 0});route.push_back(pin);
     s.sink.wires.push_back(std::move(route));
     auto b=fpga::attachNetRoute(s.net,s.sink,0,&s.source,&s.sink,"OUT","IN",s.net.name);
     fpga::registerNetRouteTiles(s.net,s.sink.wires[0],b);nets.push_back(&s.net);

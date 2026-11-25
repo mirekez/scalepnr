@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -173,9 +174,18 @@ struct Fixture {
     cb.dst_by_src[4095].push_back(jump);
     cb.dst_joint[4091].joint.setBit(4092);
     cb.joint_local[4092].local.setBit(4093);
-    Wire from;from.type=Wire::WIRE_TILE_PIN;from.from=from.to=from.resource=c;
-    from.local=4094;from.pos=1;from.cell_type="FDRE";from.port="Q";from.pin_dir=fpga::TILE_PIN_OUTPUT;
-    Wire to=from;to.local=4093;to.pos=2;to.cell_type="LUT6";to.port="I3";to.pin_dir=fpga::TILE_PIN_INPUT;
+    Wire from;
+    from.type = Wire::WIRE_TILE_PIN;
+    from.from = from.to = c;
+    from.local = 4094;
+    from.pos = 1;
+    from.setEndpoint({.resource = c, .pin_dir = fpga::TILE_PIN_OUTPUT,
+                      .cell_type = "FDRE", .port = "Q"});
+    Wire to = from;
+    to.local = 4093;
+    to.pos = 2;
+    to.setEndpoint({.resource = c, .pin_dir = fpga::TILE_PIN_INPUT,
+                    .cell_type = "LUT6", .port = "I3"});
     rtl::NetRouteBinding endpoints;endpoints.from=driver;endpoints.to=consumer;
     endpoints.from_port="Q";endpoints.to_port="I3";endpoints.route_name=foreign.name;
     require(fpga::routeUnboundNetFromSource(foreign,endpoints,from,to),"failed to route live obstruction");
@@ -183,10 +193,15 @@ struct Fixture {
     require(at.cb.dst.jump.testBit(4091),"obstruction did not own its landing");
   }
   Wire pin(bool output) {
-    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=w.resource=output?Coord{66,21}:Coord{15,12};
+    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=output?Coord{66,21}:Coord{15,12};
     w.local=output?142:106; w.pos=0;
-    w.pin_dir=output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT;
-    w.cell_type=output?"FDRE":"LUT6"; w.port=output?"Q":"I3"; return w;
+    w.setEndpoint({
+        .resource = w.from,
+        .pin_dir = output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT,
+        .cell_type = output?"FDRE":"LUT6",
+        .port = output?"Q":"I3",
+    });
+    return w;
   }
   void audit() {
     std::vector<rtl::Net*> all_nets;
@@ -202,6 +217,9 @@ struct Fixture {
 
 void basic_detour_regression(int mode)
 {
+    constexpr size_t completion_states = 1024 * 1024;
+    constexpr size_t larger_completion_states = 2 * completion_states;
+    constexpr int witness_hops = 19;
     debug_level = 1;
     Fixture f;
     rtl::NetRouteBinding endpoints;
@@ -225,9 +243,8 @@ void basic_detour_regression(int mode)
     if (mode == 4)
     {
         // A time-limited placement can change the next failing net. Capture the
-        // ACTUAL failed task, without a preselected name, and keep it failed
-        // even if a read-only replay discovers this fixture's complete free
-        // detour.
+        // actual failed task and keep it failed. Compare its bounded replay
+        // with the independent reachability witness for the same endpoints.
         unsetenv("SCALEPNR_AUDIT_SOURCE_REACHABILITY");
         setenv("SCALEPNR_AUDIT_FAILED_SOURCE", "1", 1);
         setenv("SCALEPNR_SOURCE_REACHABILITY_STATES", "65536", 1);
@@ -276,16 +293,19 @@ void basic_detour_regression(int mode)
                     report.find("sink_cb=15,12") != std::string::npos &&
                     report.find("SOURCE_SEARCH_EDGE") != std::string::npos &&
                     report.find("SOURCE_SEARCH_NODE") != std::string::npos &&
-                    report.find("SOURCE_DIAGNOSTIC_COMPLETE nodes=") !=
-                        std::string::npos,
-                "failed-task capture requires a preselected net or omits its "
-                "witnessed frontier");
+                    report.find("SOURCE_GOAL goal=0 reached=1 tile=15,12 "
+                                "kind=0 node=106") != std::string::npos &&
+                    report.find("SOURCE_PATH goal=0 step=0 tile=66,21 "
+                                "kind=0 node=142") != std::string::npos,
+                "failed-task capture omitted its bounded frontier or "
+                "independent endpoint witness");
         return;
     }
 
-    setenv("SCALEPNR_AUDIT_SOURCE_REACHABILITY", "signal_165576", 1);
-    setenv("SCALEPNR_SOURCE_REACHABILITY_LOG", "source_budget.log", 1);
+    if (mode == 2)
     {
+        setenv("SCALEPNR_AUDIT_SOURCE_REACHABILITY", "signal_165576", 1);
+        setenv("SCALEPNR_SOURCE_REACHABILITY_LOG", "source_budget.log", 1);
         std::ofstream clear("source_budget.log", std::ios::trunc);
     }
 
@@ -296,20 +316,21 @@ void basic_detour_regression(int mode)
         // must neither install that path nor ask the router to commit a cut.
         bool committed = false;
         const fpga::RepairGroundingPreemption reject_cut =
-            [&](const auto &, bool commit, auto &)
+            [&](auto &, int, const auto &, bool commit, auto &)
         {
             committed |= commit;
             return false;
         };
 
         const bool done = fpga::routeUnboundNetFromSource(
-            *f.net, endpoints, f.pin(true), f.pin(false), {}, 1, 19, reject_cut);
+            *f.net, endpoints, f.pin(true), f.pin(false), {}, 1, witness_hops,
+            reject_cut);
         bool diagnosed = false;
         {
-            std::ofstream audit("source_budget.log", std::ios::app);
+            std::ofstream audit("source_budget.log", std::ios::trunc);
             diagnosed = fpga::auditRouteCompletion(
                 *f.net, endpoints, f.pin(true), f.pin(false), audit,
-                reject_cut, 1, 4194304, 19);
+                reject_cut, 1, completion_states, witness_hops);
         }
 
         require(!done && !committed && f.net->routes.empty() &&
@@ -328,7 +349,9 @@ void basic_detour_regression(int mode)
     const auto started = std::chrono::steady_clock::now();
     const bool done = fpga::routeUnboundNetFromSource(
         *f.net, endpoints, f.pin(true), f.pin(false), {},
-        mode == 2 ? 32768 : (mode == 1 ? 8388608 : 4194304), 19);
+        mode == 2 ? 32768 : (mode == 1 ? larger_completion_states
+                                      : completion_states),
+        witness_hops);
     std::printf("detour search: mode=%d complete=%d ms=%.3f\n", mode, done,
                 std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - started)
@@ -359,7 +382,7 @@ void basic_detour_regression(int mode)
                   w.to_node_type == fpga::CB_NODE_LOCAL && w.to_node == 184;
     }
 
-    require(hops > 0 && hops <= 19 && bridge,
+    require(hops > 0 && hops <= witness_hops && bridge,
             "completion exceeded the witnessed path or lost its LOCAL input");
     require(f.source->coord == Coord{66, 21} && f.sink->coord == Coord{15, 12},
             "fixed endpoints moved");

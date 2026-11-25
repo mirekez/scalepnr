@@ -11,7 +11,7 @@ Recursive source label ceiling.
 - A direct LOCAL sink should finish after two expanded nodes.
 - Do not require successful direct routing to consume its whole budget.
 - A retained-tail control reaches its join at the last permitted label.
-- Its count includes two LOCALs, repeated SRC attempts, and one initial DST.
+- Its count includes two LOCALs, dead JOINT/SRC pairs, and the final join.
 - The retained continuation must still be checked at that join.
 - A foreign-owned terminal approach must not be traversed.
 - Failure must preserve route fragments and registrations.
@@ -21,8 +21,8 @@ Recursive source label ceiling.
 - A zero-hop cross-Tile request must stop at its root without edges or deadends.
 History:
 
-- Updated the existing case for recursive routing.
-- Require five expanded nodes for the two JOINT approaches, without a new mark.
+- Calibrated the retained join for the nearby full-search order.
+- Require both JOINTs and one shared SRC expansion, with no new mark.
 
 Implementation:
 

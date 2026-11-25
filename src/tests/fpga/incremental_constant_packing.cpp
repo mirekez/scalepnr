@@ -111,7 +111,7 @@ struct ConstantFixture {
         sink.outline.fixed = sink.pnr_completed = true;
         fpga::Wire out;
         out.type = fpga::Wire::WIRE_TILE_PIN;
-        out.from = out.to = source().coord; out.local = output; out.pin_dir = 1;
+        out.from = out.to = source().coord; out.local = output; out.setPinDirection(1);
         fpga::Wire hop;
         hop.from = source().coord; hop.to = matrix().coord;
         hop.pos = 0; hop.local = output; hop.jump = src; hop.dst = dst;
@@ -120,7 +120,7 @@ struct ConstantFixture {
         if (via_gate) { ground.joint = relay; ground.joint2 = gate; }
         fpga::Wire pin;
         pin.type = fpga::Wire::WIRE_TILE_PIN;
-        pin.from = pin.to = matrix().coord; pin.local = local; pin.pin_dir = 0;
+        pin.from = pin.to = matrix().coord; pin.local = local; pin.setPinDirection(0);
         sink.wires.push_back({out, hop, ground, pin});
         source().cb.src.jump.setBit(src);
         matrix().cb.dst.jump.setBit(dst);
@@ -328,7 +328,7 @@ void incremental_constant_packing_regression(bool snapshot_only)
         last.to_node_type = fpga::CB_NODE_LOCAL; last.to_node = other_input;
         fpga::Wire pin;
         pin.type = fpga::Wire::WIRE_TILE_PIN; pin.from = pin.to = f.matrix().coord;
-        pin.local = other_input; pin.pin_dir = 0;
+        pin.local = other_input; pin.setPinDirection(0);
         sink->wires.push_back({first, last, pin});
         f.matrix().cb.joint.jump.setBit(ConstantFixture::gate);
         f.matrix().cb.local.local.setBit(other_input);

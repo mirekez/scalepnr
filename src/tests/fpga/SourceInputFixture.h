@@ -3,7 +3,7 @@
 #include "RoutePreemption.h"
 
 #include "Tech.h"
-#include "route/RouteDiagnostics.h"
+#include "route/RouteDiagnostic.h"
 
 #include <algorithm>
 #include <array>
@@ -78,7 +78,7 @@ struct SourceInputFixture {
   }
   static fpga::Wire pin(fpga::Coord c,int local,bool output) {
     fpga::Wire w; w.type=fpga::Wire::WIRE_TILE_PIN; w.from=w.to=c; w.local=local;
-    w.pin_dir=output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT; return w;
+    w.setPinDirection(output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT); return w;
   }
   rtl::Inst *cell(const std::string &label,const std::string &kind,
                  std::initializer_list<std::pair<const char*,bool>> ports,fpga::Coord c,

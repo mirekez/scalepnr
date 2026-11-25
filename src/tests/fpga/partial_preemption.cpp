@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "RegBunch.h"
 #include "TimingPath.h"
@@ -42,7 +43,7 @@ struct Fixture {
     driver.tile.set(&device.tile_grid[0]); net.name = "signal_593";
     fpga::Wire source;
     source.type = fpga::Wire::WIRE_TILE_PIN; source.from = source.to = {0,0};
-    source.local = 300; source.pin_dir = 1;
+    source.local = 300; source.setPinDirection(1);
     const auto takeoff = edge({0,0},{1,0},300,100,200,0);
     auto shared = edge({1,0},{2,0},200,120,20);
     shared.joint = 33;
@@ -63,7 +64,7 @@ struct Fixture {
       fpga::Wire terminal;
       terminal.from = terminal.to = {4,0}; terminal.local = 500+i; terminal.pos = 1;
       wires.push_back(terminal);
-      auto pin = source; pin.from = pin.to = {4,0}; pin.local = 600+i; pin.pin_dir = 0;
+      auto pin = source; pin.from = pin.to = {4,0}; pin.local = 600+i; pin.setPinDirection(0);
       cb->dst_local[500+i].local.setBit(600+i);
       wires.push_back(pin);
       for (size_t f = 0; f < (i < 8 ? 3 : 2); ++f) wires[f].shared = i != 0;
@@ -132,7 +133,10 @@ void shared_hole_preserves_and_repairs_fanouts(bool preserved = false,
   std::vector<std::vector<fpga::Wire>> unaffected;
   for (size_t i = 8; i < f.sinks.size(); ++i) unaffected.push_back(f.sinks[i].wires[0]);
   f.audit();
-  rtl::Inst requester; Referable<rtl::Net> request_net;
+  rtl::Inst requester, request_driver;
+  requester.tile.set(&f.device.tile_grid[1]);
+  request_driver.tile.set(&f.device.tile_grid[5]);
+  Referable<rtl::Net> request_net;
   pnr::RouteDesign router;
   // Unbound repair must not dereference a null device for an optional reverse
   // proof; the bound case must repair the same eight gaps with that proof.
@@ -141,19 +145,17 @@ void shared_hole_preserves_and_repairs_fanouts(bool preserved = false,
   router.preserve_routes = preserved;
   f.cb->dst_joint[201].joint.setBit(33);
   f.cb->joint_local[33].local.setBit(80);
+  const auto request_takeoff = f.edge({0,1}, {1,0}, 301, 101, 201, 0);
   f.cb->rebuildOutgoingSrcs();
-  pnr::RouteDesign::RouteTask request_task{.from=&requester,.to=&requester,.net=&request_net,
+  pnr::RouteDesign::RouteTask request_task{.from=&request_driver,.to=&requester,.net=&request_net,
       .from_port="OUT",.to_port="IN",.net_name="request_719"};
+  router.fanout_stage = true;
+  pnr::RouteDesign::BlockingRouteRepair repair(router, request_task, false);
   const auto grounding = router.preemptGroundingTerminal(*f.device.getTile(1,0),80,
-      NodeMask{0,1} << 201,{},request_task);
-  check(grounding.dst==201 && router.pending_route_todo.size()==8,
+      NodeMask{0,1} << 201,{},request_task,{201,33});
+  check(grounding.dst==201 && repair.cuts.size()==8 &&
+        router.pending_route_todo.empty(),
         "production grounding did not cut exactly the eight dependent fanouts");
-  // The original trunk has a private prefix, unlike its seven replicas.
-  // Both are gap repairs with retained Takeoff and must stay runnable during
-  // Fanouts, including when their fixed endpoints came from an earlier run.
-  for (const auto& repair : router.pending_route_todo)
-    check(repair.fanout,
-          "private-prefix gap repair was demoted to Generic/Moving");
   for (size_t i=0; i<32; ++i) {
     const auto &w=f.sinks[i].wires[0];
     check(fpga::routeState(w) == (i<8 ? fpga::RouteState::PartiallyRouted : fpga::RouteState::Routed),
@@ -167,23 +169,20 @@ void shared_hole_preserves_and_repairs_fanouts(bool preserved = false,
   fpga::Wire request; request.from=request.to={1,0}; request.local=201;
   request.pos=1; request.joint=33;
   fpga::Wire pin; pin.type=fpga::Wire::WIRE_TILE_PIN;
-  pin.from=pin.to={1,0}; pin.local=80; pin.pin_dir=0;
-  requester.wires.push_back({request,pin}); f.lease(requester.wires[0]);
-  fpga::attachNetRoute(request_net,requester,0,&requester,&requester,"OUT","IN","request_719");
+  pin.from=pin.to={1,0}; pin.local=80; pin.setPinDirection(0);
+  auto source_pin = pin;
+  source_pin.from = source_pin.to = {0,1};
+  source_pin.local = 301;
+  source_pin.setPinDirection(1);
+  requester.wires.push_back({source_pin,request_takeoff,request,pin});
+  f.lease(requester.wires[0]);
+  fpga::attachNetRoute(request_net,requester,0,&request_driver,&requester,
+      "OUT","IN","request_719");
   fpga::registerNetRouteTiles(request_net,requester.wires[0],0);
-  // Production entry point must repair before ordinary fanout continuation.
-  auto repairs = std::move(router.pending_route_todo);
-  router.pending_route_todo.clear();
-  router.fanout_stage = true;
-  const auto batch = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Fanout,
-      repairs, repairs.size(), 200);
-  check(batch.completed == 8 && router.pending_route_todo.empty(),
-        "Fanouts batch skipped a preempted trunk or sibling repair");
-  check(router.fanout_route_todo.empty() && router.moving_deferred_todo.empty() &&
-        router.moving_destination_todo.empty() &&
-        std::all_of(repairs.begin(), repairs.end(), [](const auto& task) {
-          return task.remove_after_pass;
-        }), "Fanouts reported completion while retaining deferred repair work");
+  check(repair.finish(true) && router.pending_route_todo.empty() &&
+        router.fanout_route_todo.empty() && router.moving_deferred_todo.empty() &&
+        router.moving_destination_todo.empty(),
+        "the requesting connection returned with a deferred cut binding");
   for (size_t i=0; i<32; ++i) check(fpga::isRouteComplete(f.sinks[i].wires[0]),"shared repair left a fanout disconnected");
   check(f.device.getTile(1,0)->cb.src.jump.testBit(180) &&
         f.device.getTile(1,1)->cb.src.jump.testBit(181),"repair did not take the bypass");
@@ -270,7 +269,9 @@ void repeated_cuts_and_failed_repair_are_safe() {
   f.audit();
 }
 
-void mandatory_grounding_keeps_transit_fanouts() {
+// Preserve a foreign transit JOINT during distributed LOCAL routing.
+// Used by the aggregate Grounding regression.
+void distributed_local_preserves_transit_fanouts() {
   Fixture f;
   f.cb->constant_one_nodes.setBit(4);
   f.cb->local_joint[4].joint.setBit(33);
@@ -288,14 +289,13 @@ void mandatory_grounding_keeps_transit_fanouts() {
   net.name="mandatory_907"; net.route_protected=true; net.distributed_source=true;
   pnr::RouteDesign router; router.fpga=&f.device; router.moving_stage=true;
   pnr::RouteDesign::RouteTask task{&source,&sink,&net,"out","input",net.name};
-  check(router.routeDistributedLocalTask(task),"mandatory grounding did not preempt genuine transit");
-  check(router.pending_route_todo.size()==8,"mandatory grounding tore down unrelated fanouts");
-  for (size_t i=0; i<32; ++i)
-    check(fpga::routeState(f.sinks[i].wires[0]) ==
-        (i<8 ? fpga::RouteState::PartiallyRouted : fpga::RouteState::Routed),
-        "mandatory grounding discarded downstream routing");
-  check(fpga::repairNetRouteGaps(f.net,0),"mandatory grounding victim could not repair around endpoint");
-  for (auto &s:f.sinks) check(fpga::isRouteComplete(s.wires[0]),"mandatory grounding repair left incomplete fanouts");
+  check(!router.routeDistributedLocalTask(task),"distributed LOCAL routing cut transit");
+  check(router.pending_route_todo.empty() &&
+        router.route_stats.preempt_success == 0 && net.routes.empty(),
+        "distributed LOCAL routing changed ownership or queued repairs");
+  for (auto &s:f.sinks)
+    check(fpga::isRouteComplete(s.wires[0]),
+          "distributed LOCAL routing disrupted an existing fanout");
   for (auto &t:f.device.tile_grid) {
     std::ostringstream report;
     auto a=fpga::auditTileCongestion(t,report,{&f.net,&net});
@@ -304,82 +304,201 @@ void mandatory_grounding_keeps_transit_fanouts() {
   }
 }
 
-// A last-hop transit cut must not require retaining the old incoming DST at
-// the sink. Keep its LOCAL pin reserved, and repair only this branch's tail
-// through another arrival. Direct requests for a Grounding node stay illegal.
-void terminal_tail_retargets_arrival() {
-  Fixture f;
-  const fpga::RouteCutNode cut{{3,0},fpga::CB_NODE_SRC,400};
-  const fpga::RouteCutNode grounding{{4,0},fpga::CB_NODE_DST,500};
-  auto ground_victims=fpga::findNetRouteCutVictims({grounding});
-  check(fpga::previewNetRouteCuts(ground_victims,{grounding},true).empty(),
-        "direct grounding preemption was allowed");
-  const auto victims=fpga::findNetRouteCutVictims({cut});
-  const auto preview=fpga::previewNetRouteCuts(victims,{cut},true);
-  check(!preview.empty(),"last transit before grounding is incorrectly uncuttable");
-  check(std::none_of(preview.begin(),preview.end(),[](const auto &n) {
-    return n.type==fpga::CB_NODE_LOCAL;
-  }),"terminal repair releases the sink pin");
-  check(fpga::unrouteNetRoutesFromNodes(victims,{cut},true),"terminal-tail cut failed");
-  auto &tail=f.sinks[0].wires[0];
-  check(tail[tail.size()-2].type==fpga::Wire::WIRE_GAP &&
-        tail[tail.size()-2].to_node_type==fpga::CB_NODE_LOCAL &&
-        tail[tail.size()-2].to_node==600,"terminal gap is tied to old DST");
-  check(!f.device.getTile(4,0)->cb.dst.jump.testBit(500) &&
-        f.device.getTile(4,0)->isPinNodeLeased(600),"old arrival retained or endpoint lost");
-  for(size_t i=1;i<32;++i) check(fpga::isRouteComplete(f.sinks[i].wires[0]),
-                               "terminal cut disturbed another fanout");
-  f.audit();
-  // Remove the old physical jump from the topology: success must really use
-  // a different incoming DST, not silently reacquire the preempted hop.
-  f.cb->dst_by_src[400].clear();
-  // Whole-source repair can also reach this sink through the earlier branch.
-  // Remove that real alternative too for this unreachable negative control.
-  f.cb->dst_by_src[182].clear();
-  f.cb->rebuildOutgoingSrcs();
-  check(!fpga::repairNetRouteGaps(f.net,0),"unreachable terminal repair succeeded");
-  f.audit();
-  f.edge({3,0},{3,1},220,800,900);
-  f.edge({3,1},{4,0},900,801,901);
-  f.cb->dst_joint[901].joint.setBit(70);
-  f.cb->joint_joint[70].joint.setBit(71);
-  f.cb->joint_local[71].local.setBit(600);
-  f.cb->rebuildOutgoingSrcs();
-  // A blocked terminal joint must not be treated as free just because the
-  // reserved LOCAL pin belongs to this victim. Failed repair stays read-only.
-  auto &terminal_tile=*f.device.getTile(4,0);
-  terminal_tile.cb.joint.jump.setBit(71);
-  const auto before=terminal_tile.cb;
-  check(!fpga::repairNetRouteGaps(f.net,0),"terminal repair crossed an occupied joint");
-  check(before.joint.jump==terminal_tile.cb.joint.jump &&
-        before.dst.jump==terminal_tile.cb.dst.jump &&
-        before.src.jump==terminal_tile.cb.src.jump,
-        "failed terminal repair changed leases");
-  // The failed attempt committed SRC deadends. A later occupancy change does
-  // not clear them, so the successful control needs a fresh routing fixture.
-  Fixture success;
-  const auto success_victims=fpga::findNetRouteCutVictims({cut});
-  check(fpga::unrouteNetRoutesFromNodes(success_victims,{cut},true),
-        "fresh terminal-tail cut failed");
-  success.cb->dst_by_src[400].clear();
-  success.cb->dst_by_src[182].clear();
-  success.edge({3,0},{3,1},220,800,900);
-  success.edge({3,1},{4,0},900,801,901);
-  success.cb->dst_joint[901].joint.setBit(70);
-  success.cb->joint_joint[70].joint.setBit(71);
-  success.cb->joint_local[71].local.setBit(600);
-  success.cb->rebuildOutgoingSrcs();
-  pnr::RouteDesign router;
-  pnr::RouteDesign::RouteTask task{.from=&success.driver,.to=&success.sinks[0],.net=&success.net,
-      .from_port="OUT",.to_port="IN",.net_name="route_0",.fanout=true,.endpoints_prepared=true};
-  check(router.routeNetTask(task),"production terminal repair failed");
-  const auto &repaired=success.sinks[0].wires[0];
-  const auto &terminal=repaired[repaired.size()-2];
-  check(terminal.local==901 && terminal.joint2==70 && terminal.joint==71,
-        "repair did not use the new two-joint arrival");
-  for(auto &sink:success.sinks) check(fpga::isRouteComplete(sink.wires[0]),"repair left a fanout incomplete");
-  success.audit();
+// Cutting the transit Tile keeps the upstream departure and the downstream
+// Grounding. The old incoming jump to the cut Tile can describe a free DST.
+void terminal_neighbor_stays_routed()
+{
+    Fixture f;
+    auto &route = f.sinks[0].wires[0];
+    auto &upstream = *f.device.getTile(2, 0);
+    auto &removed = *f.device.getTile(3, 0);
+    auto &sink = *f.device.getTile(4, 0);
+    removed.cb.src_deadend.jump.setBit(400);
+    route[3].owns_landing = true;
+    route[4].owns_dst = false;
+    const auto old_terminal = route[route.size() - 2];
+
+    const fpga::RouteCutNode grounding{sink.coord, fpga::CB_NODE_DST, 500};
+    const auto protected_victims = fpga::findNetRouteCutVictims({grounding});
+    check(fpga::previewNetRouteCuts(protected_victims, {grounding}, true).empty(),
+          "direct grounding preemption was allowed");
+    const fpga::RouteCutNode cut{removed.coord, fpga::CB_NODE_DST, 220};
+    const auto victims = fpga::findNetRouteCutVictims({cut});
+    const auto preview = fpga::previewNetRouteCuts(victims, {cut}, true);
+    const auto releases = [&](fpga::Coord tile, fpga::CBNodeNameType type, int id)
+    {
+        return std::any_of(preview.begin(), preview.end(), [&](const auto &node)
+        {
+            return node.tile == tile && node.type == type && node.node == id;
+        });
+    };
+
+    check(releases(removed.coord, fpga::CB_NODE_DST, 220) &&
+              releases(removed.coord, fpga::CB_NODE_SRC, 400),
+          "cut preview left part of the selected visit leased");
+    check(!releases(upstream.coord, fpga::CB_NODE_SRC, 140) &&
+              !releases(sink.coord, fpga::CB_NODE_DST, 500) &&
+              !releases(sink.coord, fpga::CB_NODE_LOCAL, 600),
+          "cut preview displaced resources in a neighboring Tile");
+    check(fpga::unrouteNetRoutesFromNodes(victims, {cut}, true),
+          "whole-Tile transit cut failed");
+    check(route[3].landing_unrouted && !route[3].owns_landing &&
+              route[4].type == fpga::Wire::WIRE_GAP &&
+              route[4].from == removed.coord && route[4].from_node == 220 &&
+              route[4].to == sink.coord && route[4].to_node == 500,
+          "the gap did not describe the first unrouted Tile");
+    check(upstream.cb.src.jump.testBit(140) &&
+              !removed.cb.dst.jump.testBit(220) &&
+              !removed.cb.src.jump.testBit(400) &&
+              removed.cb.src_deadend.jump.testBit(400) &&
+              sink.cb.dst.jump.testBit(500) && sink.isPinNodeLeased(600),
+          "unrouting released the wrong Tile resources");
+    f.audit();
+
+    f.cb->dst_by_src[400].clear();
+    f.cb->dst_by_src[182].clear();
+    f.cb->rebuildOutgoingSrcs();
+    check(!fpga::repairNetRouteGaps(f.net, 0, {}, 1, 20),
+          "repair crossed a missing connection");
+    f.audit();
+
+    f.edge({3, 0}, {3, 1}, 220, 800, 900);
+    f.edge({3, 1}, {4, 0}, 900, 801, 500);
+    f.cb->rebuildOutgoingSrcs();
+    check(fpga::repairNetRouteGaps(f.net, 0),
+          "repair did not rebuild the first unrouted Tile");
+    const auto &terminal = route[route.size() - 2];
+    check(fpga::isRouteComplete(route) && !route[3].landing_unrouted &&
+              removed.cb.dst.jump.testBit(220) && removed.cb.src.jump.testBit(800) &&
+              terminal.local == old_terminal.local &&
+              terminal.joint == old_terminal.joint &&
+              terminal.joint2 == old_terminal.joint2,
+          "repair changed the downstream Grounding");
+    f.audit();
 }
+
+// Exercise the engine boundary on a real cut route, preserving both the
+// source-connected anchor and the first downstream routed fragment.
+void repair_distance_boundary(int distance)
+{
+    auto &device = fpga::Device::current();
+    device.tile_grid.clear();
+    device.cb_types.clear();
+    auto &cb = device.cb_types.emplace_back();
+    cb.type_id = cb.base_type_id = 0;
+    const int landing = distance + 1;
+    const int sink_x = landing + 1;
+    device.size_width = sink_x + 1;
+    device.size_height = 1;
+    device.grid_spec.size = {device.size_width, 1};
+    device.tile_grid.resize(device.size_width);
+    for (int x = 0; x < device.size_width; ++x)
+    {
+        auto &tile = device.tile_grid[x];
+        tile.coord = tile.cb_coord = {x, 0};
+        tile.cb_type = &cb;
+        tile.cb.type = &cb;
+    }
+
+    auto jump = [&](int from, int to, int entry, int src, int dst, int pos)
+    {
+        if (pos == 0)
+            cb.local_src[entry].jump.setBit(src);
+        else
+            cb.dst_src[entry].jump.setBit(src);
+        fpga::CBType::ResolvedJump mapping{};
+        mapping.delta = {to - from, 0};
+        mapping.target_cb_type_id = 0;
+        mapping.dsts.jump.setBit(dst);
+        cb.dst_by_src[src].push_back(mapping);
+        device.tile_grid[to].incoming_dst_nodes.setBit(dst);
+        fpga::Wire wire;
+        wire.from = {from, 0};
+        wire.to = {to, 0};
+        wire.local = entry;
+        wire.jump = src;
+        wire.dst = dst;
+        wire.pos = pos;
+        return wire;
+    };
+
+    Referable<rtl::Net> net;
+    net.name = "repair_distance_" + std::to_string(distance);
+    rtl::Inst driver, sink;
+    driver.tile.set(&device.tile_grid[0]);
+    sink.tile.set(&device.tile_grid[sink_x]);
+    fpga::Wire source;
+    source.type = fpga::Wire::WIRE_TILE_PIN;
+    source.from = source.to = {0, 0};
+    source.local = 1;
+    source.setPinDirection(fpga::TILE_PIN_OUTPUT);
+    fpga::Wire terminal;
+    terminal.from = terminal.to = {sink_x, 0};
+    terminal.local = 7;
+    terminal.pos = 1;
+    fpga::Wire input = source;
+    input.from = input.to = {sink_x, 0};
+    input.local = 8;
+    input.setPinDirection(fpga::TILE_PIN_INPUT);
+    cb.dst_local[7].local.setBit(8);
+    sink.wires.push_back({source, jump(0, 1, 1, 2, 3, 0),
+                          jump(1, landing, 3, 4, 5, 1),
+                          jump(landing, sink_x, 5, 6, 7, 1), terminal, input});
+    sink.wires[0][2].joint = 41;
+    cb.dst_src[3].jump.clearBit(4);
+    cb.dst_joint[3].joint.setBit(41);
+    cb.joint_src[41].jump.setBit(4);
+    jump(1, landing, 3, 9, 5, 1);
+    cb.rebuildOutgoingSrcs();
+    check(pnr::commitPreparedRoute(sink.wires[0]),
+          "distance fixture could not lease its original route");
+    const size_t binding = fpga::attachNetRoute(
+        net, sink, 0, &driver, &sink, "OUT", "IN", net.name);
+    fpga::registerNetRouteTiles(net, sink.wires[0], binding);
+    const std::vector<fpga::RouteCutNode> cut{
+        {{1, 0}, fpga::CB_NODE_JOINT, 41}};
+    check(fpga::unrouteNetRoutesFromNodes(
+              fpga::findNetRouteCutVictims(cut), cut, true),
+          "distance fixture could not cut its transit");
+    cb.dst_joint[3].joint.clearBit(41);
+    cb.rebuildOutgoingSrcs();
+
+    struct Decisions : fpga::RouteSearchTrace
+    {
+        std::ostringstream output;
+        std::ostream &stream() override
+        {
+            return output;
+        }
+
+        void snapshot(fpga::Tile &) override
+        {
+        }
+    } decisions;
+
+    check(fpga::repairNetRouteGaps(net, binding),
+          "distance-selected repair failed");
+    const std::string expected =
+        "REPAIR_SEARCH distance=" + std::to_string(distance) + " mode=" +
+        (distance <= 5 ? "full" : "angle");
+    check(decisions.output.str().find(expected) != std::string::npos,
+          "repair selected the wrong search at the five-Tile boundary");
+    const auto &route = sink.wires[0];
+    check(fpga::isRouteComplete(route) && route.size() == 6 &&
+              route[1].jump == 2 && route[2].jump == 9 &&
+              route[3].from.x == landing && route[3].jump == 6 &&
+              route.back().local == 8,
+          "repair failed to preserve its anchor or nearest routed fragment");
+    for (auto &tile : device.tile_grid)
+    {
+        std::ostringstream report;
+        const auto audit = fpga::auditTileCongestion(tile, report, {&net});
+        check(!audit.orphan_leases && !audit.missing_leases &&
+                  !audit.missing_registrations && !audit.stale_registrations,
+              "distance-selected repair left inconsistent ownership");
+    }
+}
+
 } // namespace
 
 void route_owner_query_regressions() {
@@ -507,13 +626,15 @@ void partial_preemption_regressions() {
   shared_hole_preserves_and_repairs_fanouts(false, true);
   shared_hole_preserves_and_repairs_fanouts(true, true);
   repeated_cuts_and_failed_repair_are_safe();
-  mandatory_grounding_keeps_transit_fanouts();
-  terminal_tail_retargets_arrival();
+  distributed_local_preserves_transit_fanouts();
+  terminal_neighbor_stays_routed();
 }
 
 void preserved_route_repair_regression() {
   shared_hole_preserves_and_repairs_fanouts(true);
   shared_hole_preserves_and_repairs_fanouts(true, true);
+  for (int distance : {4, 5, 6})
+      repair_distance_boundary(distance);
 }
 
 // Ordinary gap repair started requesting a reverse index for blocked ingress.

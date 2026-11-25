@@ -118,6 +118,9 @@ repair it also verifies that all retained route fragments are unchanged.
 
 ## Coordinated replacement fix
 
+The fixture cuts both CB visits used by the blocker. Each cut releases its
+own Tile, while the preceding Tile retains its outgoing SRC.
+
 Source repair now recognizes final-tail nodes used exclusively by interrupted
 bindings sharing its driver and physical sink. It permits a provisional new
 incoming arc there, then replaces all those bindings together after validating

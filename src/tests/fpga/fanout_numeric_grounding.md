@@ -20,11 +20,11 @@ The accepted path must contain all required LOCAL bridges.
 Its physical hop count must remain eighteen.
 The same-Tile SRC-to-DST transition must remain present.
 The new sink must receive one complete route.
-The victim must retain a repairable GAP after the cut.
+The victim must return fully routed through its independent bypass.
 The final jump must belong to the requesting net.
-Repair must reconnect the victim through its separate bypass.
+The victim must leave no deferred repair task.
 Both complete routes must pass the ownership audit.
 Removing the new suffix must preserve the trunk and repaired victim.
 Protected and disconnected controls must refuse completion and cuts.
-History: reduced the occupied terminal failure to a numeric fixture.
+History: separated the departure SRCs so only the sink DST needs preemption.
 History: added the same-net SRC deadend assertion during walker repair.

@@ -12,6 +12,8 @@ source trunk and two feasible terminal approaches. The geometrically closer
 approach uses more free internal edges but needs only one transit victim.
 The cheaper, farther approach needs two independent transit victims. Every
 busy node has a real complete route, with independent ownership audits.
+Both approaches have independent free SRCs into the sink CB. Only the
+Grounding DSTs and the final JOINT can be contested.
 
 Original priority reaches the one-victim choice first. Blanket weaker
 geometry reaches the two-victim choice first: the test fails with

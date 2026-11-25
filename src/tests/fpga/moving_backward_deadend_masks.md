@@ -4,7 +4,8 @@ Purpose: Full reverse Takeoff preserves placement alternatives.
 Run: ctest --test-dir build -R "^fpga.moving_backward_deadend_masks$" --output-on-failure.
 
 Fixture:
-Converging landings probe one source once per attempt.
+Two distinct suffixes converge at the same SRC.
+A rejected first suffix leaves the second suffix eligible.
 The tests use abstract numeric routing-node identities.
 
 Focused checks:
@@ -27,4 +28,5 @@ Changed unrelated masks indicate an incorrect lease restoration.
 
 History: updated for symmetric persistent SRC and DST deadends.
 History: full Docking remains a reader of both directional masks.
+History: aligned the probe and budget checks with recursive Docking.
 Scope: focused regression; excludes the generated 50K routing run.

@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -117,10 +118,15 @@ struct Fixture {
     tile(c).assign(&i); return &i;
   }
   Wire pin(bool output) {
-    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=w.resource=output?Coord{53,10}:Coord{15,7};
+    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=output?Coord{53,10}:Coord{15,7};
     w.local=output?142:127; w.pos=0;
-    w.pin_dir=output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT;
-    w.cell_type=output?"FDRE":"LUT6"; w.port=output?"Q":"I4"; return w;
+    w.setEndpoint({
+        .resource = w.from,
+        .pin_dir = output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT,
+        .cell_type = output?"FDRE":"LUT6",
+        .port = output?"Q":"I4",
+    });
+    return w;
   }
   void audit() {
     for(auto &t:device.tile_grid) if(t.cb_type) {

@@ -1,30 +1,30 @@
 # route_region_replay
 
-Captured-region repair and victim accounting.
+Check that bounded repair leaves a captured region unchanged when its
+recorded replacement crosses a foreign transit hop.
 
-- Load the abstract captured routing region and all live bindings.
-- Keep the recorded endpoints, masks, and physical connectivity.
-- The captured witness proves a replacement is physically possible.
-- Check every witness arc before asking the router to repair.
-- Audit the initial resources against their registered owners.
-- An expired stage must neither expand nor modify routes.
-- Resume repair with an explicit 131072-label budget.
-- Require a complete source-to-sink route within that budget.
-- The selected route may differ from the independent witness.
-- Record every physical binding before and after repair.
-- Detect actual displaced bindings from changed physical fragments.
-- Each displaced binding must retain an explicit repairable GAP.
-- The pending task set must exactly equal the displaced binding set.
-- No physical binding may be queued twice.
-- Preemption counters must match the actual displaced owners.
-- Keep endpoints fixed and finish with a whole-region ownership audit.
+## Fixture
 
-History:
+- Load the abstract region with 4,020 CBs and 8,959 route bindings.
+- Keep the recorded endpoints, occupancies, and physical connectivity.
+- Verify every physical arc of the captured replacement.
+- The path crosses an occupied SRC at (37,12) and DST at (37,14).
+- The receiving cell is at (38,14), so those nodes are ordinary transit.
+- Find the actual binding that owns both transit nodes.
 
-- Revised the existing regression for recursive routing and immediate deadends.
+## Checks
 
-Coverage:
+- Audit live leases against the registered routes before attempting repair.
+- An expired stage must leave the gap with zero search expansion.
+- Retry with the original allowance of 131,072 search states.
+- Preserve the requesting gap and every existing binding.
+- Keep both cells in place and leave the pending queue empty.
+- Require zero cuts and verify the search respects its budget.
+- Audit the entire region after the attempt.
 
-- Uses production entry points and explicit ownership assertions.
+The retained sink LOCAL is the third busy node along the recorded path.
 
-Fixture connectivity and node names are vendor-agnostic.
+## History
+
+The captured path formerly depended on cutting a mid-route jump.
+It now checks that an occupied transit leaves route ownership intact.

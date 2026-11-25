@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 #include "Docking.h"
@@ -80,8 +81,8 @@ struct RestartFixture {
                 f.edge({4,2},sink,1700+n,2000+n,2300+n),
                 f.terminal(sink,2300+n,2700+n),
                 SourceInputFixture::pin(sink,2700+n,false)});
-            f.edge({3,2},sink,1000+n,3000+n,3300+n);
-            f.terminal(sink,3300+n,2700+n);
+            // The bypass joins the intact Grounding at its existing DST.
+            f.edge({3,2},sink,1000+n,3000+n,2300+n);
             // Every cut also exposes a dead exit at the old source.
             f.tile({7,1}).cb_type->dst_local[3901].local.setBit(3600+n);
             f.resolvedLocal({7,1},3600+n,{4,2},fpga::CB_NODE_SRC,2000+n);
@@ -167,6 +168,8 @@ struct ReuseCounter : std::streambuf {
 
 } // namespace
 
+// Route the source through an owned reverse boundary and verify its repairs.
+// Used by the boundary restart, growing input and pin lookup regressions.
 static void run_source_boundary_restarts(bool repeated_packable, bool repeated_input = false,
                                          bool growing_input = false, bool inspect_pin_lookups = false) {
     if (inspect_pin_lookups)
@@ -209,27 +212,35 @@ static void run_source_boundary_restarts(bool repeated_packable, bool repeated_i
     }
     require(enable_complete,"relocated register lost its real CE route");
     require(f.source->tile.peer == &f.tile({1,0}),"replay missed the CE-compatible relocation");
-    size_t partial = 0;
+    size_t repaired_victims = 0;
     for (int n = 0; n < boundaries; ++n) {
         auto* net = fixture.victims[n];
         const auto& owner = net->routes.front();
         const auto& route = owner.owner->wires[owner.route_index];
-        if (fpga::isRouteComplete(route)) continue;
-        ++partial;
+        require(fpga::isRouteComplete(route), "Source Moving left a cut transit unfinished");
+        const bool uses_bypass = std::any_of(route.begin(), route.end(), [&](const fpga::Wire &wire)
+        {
+            return wire.type == fpga::Wire::WIRE_CROSSBAR &&
+                   wire.from == fpga::Coord{3, 2} && wire.local == 1000 + n &&
+                   wire.jump == 3000 + n;
+        });
+        if (!uses_bypass)
+            continue;
+        ++repaired_victims;
         require(!f.tile({4,2}).cb.src.jump.testBit(2000+n),
                 "cut did not release its occupied transit");
         const auto owners = fpga::findNetOwnersByNode(f.tile({3,2}),fpga::CB_NODE_DST,1000+n);
         require(std::any_of(owners.begin(),owners.end(),[&](const auto& held){return held.net == net;}),
                 "cut discarded an owner's retained Takeoff landing");
-        require(fpga::repairNetRouteGaps(*net,0),"cut owner lost its real free bypass");
     }
-    require(partial > 0,"source route did not exercise an owned transit cut");
+    require(repaired_victims > 0 && router.route_stats.preempt_success > 0,
+            "source route did not cut and repair an owned transit");
     f.auditAll();
     if (inspect_pin_lookups)
         require(!fpga::PinLookupCache::active() && reuse.pin_misses > 0 &&
                 reuse.pin_hits >= 2 * reuse.pin_misses,
                 "source routing did not reuse physical pin lookups");
-    std::cout << "Boundary route: cut_owners=" << partial << " source=("
+    std::cout << "Boundary route: repaired_owners=" << repaired_victims << " source=("
               << f.source->coord.x << ',' << f.source->coord.y
               << ") packing_previews=" << reuse.packing_previews
               << " pin_hits=" << reuse.pin_hits << " pin_misses=" << reuse.pin_misses

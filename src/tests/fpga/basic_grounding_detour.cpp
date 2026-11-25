@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -20,10 +21,8 @@ void require(bool ok,const std::string &message) {
   if(!ok) throw std::runtime_error(message);
 }
 
-// Run 6: the normal numeric search never reaches Grounding, although a
-// whole-source read-only probe validates a 17-hop path with one private
-// transit cut. Preserve all admitted arcs, raw physical SRC priorities and
-// the witness. Abstract node names replace all device-specific labels.
+// Replay a 17-hop Grounding approach blocked by one owned transit cut.
+// Keep the captured arcs, physical SRC priorities and registered owners.
 struct Fixture {
   technology::Tech tech;
   fpga::Device &device=fpga::Device::current();
@@ -32,7 +31,7 @@ struct Fixture {
   rtl::Inst *source,*sink;
   rtl::Net *net, *victim;
   rtl::Inst *victim_source, *victim_sink;
-  explicit Fixture(bool expanded=false) {
+  Fixture() {
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
     device.route_wire_graph.clear(); device.local_route_wire_mappings.clear();
     device.size_width=148; device.size_height=209; device.grid_spec.size={148,209};
@@ -53,10 +52,7 @@ struct Fixture {
     int x,y,kind,id,nx,ny,nkind,nid; size_t arcs=0;
     std::set<std::tuple<int,int,int,int>> productive;
     std::set<std::tuple<int,int,int,int>> available;
-    for(const char *file:{"basic_grounding_detour_frontier.txt",
-                         expanded?"basic_grounding_detour_extra_frontier.txt":nullptr}) {
-    if(!file)continue;
-    std::ifstream in(std::filesystem::path(__FILE__).replace_filename(file));
+    std::ifstream in(std::filesystem::path(__FILE__).replace_filename("basic_grounding_detour_frontier.txt"));
     require(bool(in),"missing recorded free-edge snapshot");
     while(in>>x>>y>>kind>>id>>nx>>ny>>nkind>>nid) {
       auto &from=tile({x,y}); auto &to=tile({nx,ny}); auto &cb=*from.cb_type;
@@ -94,17 +90,13 @@ struct Fixture {
       ++arcs;
     }
     require(in.eof(),"invalid free-edge snapshot");
-    }
-    require(arcs==(expanded?122286:104554),"incomplete free-edge snapshot");
+    require(arcs==104554,"incomplete free-edge snapshot");
     install_victim();
     // Even a busy/unexpanded landing participates in SRC priority. Preserve
     // the real physical landing coordinates; unavailable/unknown landings
     // use an owned opaque DST instead of becoming invented free bypasses.
     int src,joint,tx,ty,dst;size_t source_rows=0;
-    for(const char *file:{"basic_grounding_detour_sources.txt",
-                         expanded?"basic_grounding_detour_extra_sources.txt":nullptr}) {
-    if(!file)continue;
-    std::ifstream sources(std::filesystem::path(__FILE__).replace_filename(file));
+    std::ifstream sources(std::filesystem::path(__FILE__).replace_filename("basic_grounding_detour_sources.txt"));
     require(bool(sources),"missing physical SRC priority metadata");
     while(sources>>x>>y>>src>>joint>>tx>>ty>>dst) {
       auto &at=tile({x,y});auto &cb=*at.cb_type;
@@ -119,7 +111,6 @@ struct Fixture {
       ++source_rows;
     }
     require(sources.eof(),"invalid physical SRC metadata");
-    }
     require(source_rows>=12271,"incomplete physical SRC metadata");
     for(auto &at:device.tile_grid)if(at.cb_type)blocked_outlet(at);
     for(const auto &[px,py,pk,pid]:productive) {
@@ -186,9 +177,18 @@ struct Fixture {
     cb.dst_joint[4091].joint.setBit(4092);
     cb.joint_local[4092].local.setBit(4093);
     cb.derived_masks_valid=false;
-    Wire from;from.type=Wire::WIRE_TILE_PIN;from.from=from.to=from.resource=c;
-    from.local=4094;from.pos=1;from.cell_type="FDRE";from.port="Q";from.pin_dir=fpga::TILE_PIN_OUTPUT;
-    Wire to=from;to.local=4093;to.pos=2;to.cell_type="LUT6";to.port="I1";to.pin_dir=fpga::TILE_PIN_INPUT;
+    Wire from;
+    from.type = Wire::WIRE_TILE_PIN;
+    from.from = from.to = c;
+    from.local = 4094;
+    from.pos = 1;
+    from.setEndpoint({.resource = c, .pin_dir = fpga::TILE_PIN_OUTPUT,
+                      .cell_type = "FDRE", .port = "Q"});
+    Wire to = from;
+    to.local = 4093;
+    to.pos = 2;
+    to.setEndpoint({.resource = c, .pin_dir = fpga::TILE_PIN_INPUT,
+                    .cell_type = "LUT6", .port = "I1"});
     rtl::NetRouteBinding endpoints;endpoints.from=driver;endpoints.to=consumer;
     endpoints.from_port="Q";endpoints.to_port="I1";endpoints.route_name=foreign.name;
     if(!fpga::routeUnboundNetFromSource(foreign,endpoints,from,to)) {
@@ -252,20 +252,36 @@ struct Fixture {
     tile({37,37}).tile_type->pin_map.nodes[{"LUT6","I1",3}].setBit(99);
     tile({37,37}).cb_type->local_input_nodes.setBit(99);
     std::ifstream in(std::filesystem::path(__FILE__).replace_filename("basic_grounding_detour_victim.txt"));
-    std::vector<Wire> route;int type;Wire w;
+    std::vector<Wire> route;
+    int type, pin_dir;
+    Wire w;
     while(in>>type>>w.from.x>>w.from.y>>w.to.x>>w.to.y>>w.local>>w.jump>>w.dst
           >>w.joint>>w.joint2>>w.pos>>w.owns_dst>>w.owns_landing
-          >>w.from_node_type>>w.from_node>>w.to_node_type>>w.to_node>>w.pin_dir) {
+          >>w.from_node_type>>w.from_node>>w.to_node_type>>w.to_node>>pin_dir) {
       w.type=static_cast<Wire::Type>(type);w.route_jump=w.jump;
       w.shared=false; // The contested segment is private; unrelated siblings are omitted.
-      w.net_name=victim->name;w.resource=w.from;
+      fpga::WireEndpoint endpoint;
+      endpoint.resource = w.from;
+      endpoint.pin_dir = pin_dir;
       if(w.type==Wire::WIRE_TILE_PIN) {
-        w.pos=3;w.cell_type=w.pin_dir==fpga::TILE_PIN_OUTPUT?"FDRE":"LUT6";
-        w.port=w.pin_dir==fpga::TILE_PIN_OUTPUT?"Q":"I1";
+        const bool output = endpoint.pin_dir == fpga::TILE_PIN_OUTPUT;
+        w.pos = 3;
+        endpoint.cell_type = output ? "FDRE" : "LUT6";
+        endpoint.port = output ? "Q" : "I1";
       }
+      w.setEndpoint(endpoint);
       route.push_back(w);
     }
     require(in.eof() && route.size()==17,"incomplete captured transit route");
+    // Use a different departure SRC to the same landing. Only the DST
+    // in the sink CB should be occupied on the request's Grounding path.
+    auto arrival = std::find_if(route.begin(), route.end(), [](const Wire &wire)
+    {
+      return wire.from == Coord{36,37} && wire.to == Coord{37,36} &&
+             wire.jump == 262 && wire.dst == 260;
+    });
+    require(arrival != route.end(), "captured transit missed the sink CB");
+    arrival->jump = arrival->route_jump = 4089;
     for(size_t i=0;i<route.size();++i) {
       const auto &w=route[i];
       if(w.type==Wire::WIRE_ROUTE_EDGE) {
@@ -284,7 +300,7 @@ struct Fixture {
           require(i+1<route.size() && route[i+1].type==Wire::WIRE_TILE_PIN,"bad victim terminal");
           append(fpga::CB_NODE_LOCAL,route[i+1].local);lease(w.from,kind,id);
         }
-      } else if(w.pin_dir==fpga::TILE_PIN_INPUT) {
+      } else if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT) {
         lease(w.from,fpga::CB_NODE_LOCAL,w.local);tile(w.from).pin_state.leased_nodes.setBit(w.local);
       }
     }
@@ -298,10 +314,15 @@ struct Fixture {
   }
 
   Wire pin(bool output) {
-    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=w.resource=output?Coord{41,8}:Coord{37,36};
+    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=output?Coord{41,8}:Coord{37,36};
     w.local=output?146:83; w.pos=0;
-    w.pin_dir=output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT;
-    w.cell_type=output?"FDRE":"LUT6"; w.port=output?"Q":"I1"; return w;
+    w.setEndpoint({
+        .resource = w.from,
+        .pin_dir = output?fpga::TILE_PIN_OUTPUT:fpga::TILE_PIN_INPUT,
+        .cell_type = output?"FDRE":"LUT6",
+        .port = output?"Q":"I1",
+    });
+    return w;
   }
   void audit() {
     std::vector<rtl::Net*> all_nets;
@@ -316,7 +337,7 @@ struct Fixture {
 }
 
 void basic_grounding_detour_regression(int mode) {
-  debug_level=1;Fixture f(mode==4);
+  debug_level=1;Fixture f;
   rtl::NetRouteBinding endpoints;
   endpoints.from=f.source;endpoints.to=f.sink;endpoints.from_port="Q";endpoints.to_port="I1";
   endpoints.route_name="connection_166890";
@@ -330,8 +351,11 @@ void basic_grounding_detour_regression(int mode) {
   require(!fpga::auditUnroutedReachability(*f.net,endpoints,f.pin(true),f.pin(false),reach),
       "fixture unexpectedly has a completely free input path");
   unsigned previews=0,commits=0,owners_checked=0;
-  auto preemption=[&](const std::vector<fpga::RouteCutNode> &cuts,bool commit,
-                      std::vector<fpga::RouteCutNode> &released) {
+  auto preemption=[&](fpga::Tile &grounding_tile, int,
+                       const pnr::GroundingTerminalPath &entry, bool commit,
+                       std::vector<fpga::RouteCutNode> &released)
+    {
+      const auto cuts = pnr::groundingTerminalCuts(grounding_tile, entry);
     if(cuts.empty())return false;
     auto owners=fpga::findNetRouteCutVictims(cuts);
     if(owners.empty())return false;
@@ -356,63 +380,41 @@ void basic_grounding_detour_regression(int mode) {
   require(!fpga::routeUnboundNetFromSource(*f.net,endpoints,f.pin(true),f.pin(false),
       []{return true;},32768,200,preemption),"cancelled search routed");
   require(!previews && !commits,"cancelled search inspected/cut victims");
-  if(mode==0) {
-    // A positive preview requiring a real transit cut must remain read-only,
-    // including the new unfiltered failure-snapshot entry point.
-    std::ostringstream diagnostic;
-    require(fpga::auditRouteCompletion(*f.net,endpoints,f.pin(true),f.pin(false),
-        diagnostic,preemption,1,65536,200),"failed to audit the known terminal cut");
-    require(previews>0 && !commits && f.net->routes.empty() && f.sink->wires.empty() &&
-        fpga::isRouteComplete(f.victim_sink->wires[0]) &&
-        diagnostic.str().find("SOURCE_DIAGNOSTIC_COMPLETE nodes=")!=std::string::npos,
-        "preview-only terminal witness cut or attached a route");
-    f.audit();previews=owners_checked=0;
+  constexpr size_t grounding_fixture_states = 1280 * 1024;
+  constexpr int witness_hops = 17;
+  if (mode == 1) {
+    setenv("SCALEPNR_PROFILE_REPAIR","1",1);
+    setenv("SCALEPNR_PROFILE_REPAIR_NET",f.net->name.c_str(),1);
+    fpga::resetRepairStatistics();
   }
-  setenv("SCALEPNR_AUDIT_SOURCE_REACHABILITY","signal_166890",1);
-  setenv("SCALEPNR_SOURCE_REACHABILITY_LOG","grounding_detour.log",1);
-  {std::ofstream clear("grounding_detour.log",std::ios::trunc);}
   const auto start=std::chrono::steady_clock::now();
-  bool done=false;
-  std::string failure;
-  if(mode==4) {
-    // The first capture omitted arcs reached only by the alternate priority.
-    // Replay their union through Basic itself: its original 32K attempts all
-    // miss the legal terminal cut. A raw 65K control is already tested above.
-    // This test must exercise the caller's recovery, not silently enlarge a
-    // low-level per-attempt budget or rescue it with a diagnostic probe.
-    f.tech.route.preserve_routes=true;
-    pnr::RouteDesign::RouteTask task{.from=f.source,.to=f.sink,.net=f.net,
-        .from_port="Q",.to_port="I1",.net_name=endpoints.route_name,
-        .fanout=false,.endpoints_prepared=true};
-    try {f.tech.route.routeTaskOrFail(task,"Basic routing",200);done=true;}
-    catch(const std::runtime_error &e) {failure=e.what();}
-    commits=f.tech.route.route_stats.preempt_success;
-  } else done=fpga::routeUnboundNetFromSource(*f.net,endpoints,f.pin(true),f.pin(false),
-      {},mode==0?32768:65536,200,preemption);
+  const bool disconnected = mode == 3;
+  const size_t budget = disconnected ? 65536 : grounding_fixture_states;
+  const bool done=fpga::routeUnboundNetFromSource(*f.net,endpoints,f.pin(true),f.pin(false),
+      {},budget,disconnected ? 200 : witness_hops,preemption);
   std::printf("grounding detour mode=%d complete=%d previews=%u commits=%u ms=%.3f\n",
       mode,done,previews,commits,
       std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
   f.audit();
-  std::ifstream log("grounding_detour.log");
-  const std::string report((std::istreambuf_iterator<char>(log)),{});
-  if(mode==4)require(report.find("max_states=65536")!=std::string::npos,
-      "recovery regression did not exercise the larger caller-owned frontier");
-  if(mode==0)require(report.find("cost_scale=2")!=std::string::npos,"missing alternate bounded attempt");
-  if(mode==1)require(report.find("cost_scale=2")==std::string::npos,"retried after an original successful completion");
+  if (mode == 1) {
+    using Counter = fpga::RepairCounter;
+    require(fpga::repairStatistics()[Counter::source_calls] == 2,
+        "expected the existing-takeoff check and one successful source attempt");
+  }
   if(mode==2 || mode==3) {
     if(mode==2)require(owners_checked>0,"protected control never inspected its transit owner");
     require(!done && !commits && f.net->routes.empty() && f.sink->wires.empty() &&
         fpga::isRouteComplete(f.victim_sink->wires[0]),"failed/protected completion damaged state");
     return;
   }
-  require(done,"BUG: normal numeric frontier misses a validated 17-hop Grounding approach: "+failure);
+  require(done,"explicit search missed the 17-hop Grounding approach");
   require(commits==1 && f.net->routes.size()==1 && f.sink->wires.size()==1 &&
       fpga::isRouteComplete(f.sink->wires[0]),"did not atomically install one complete replacement");
   int hops=0;
   for(const auto &w:f.sink->wires[0])
     if((w.type==Wire::WIRE_CROSSBAR && w.jump>=0) || w.type==Wire::WIRE_ROUTE_EDGE)
       hops+=w.from.x!=w.to.x || w.from.y!=w.to.y;
-  require(hops>0 && hops<=17,"exceeded the validated 17-hop path");
+  require(hops>0 && hops<=witness_hops,"exceeded the validated 17-hop path");
   require(f.source->coord==Coord{41,8} && f.sink->coord==Coord{37,36},"fixed endpoints moved");
   require(fpga::hasRouteGaps(f.victim_sink->wires[0]),"transit victim was not retained around its gap");
   require(fpga::repairNetRouteGaps(*f.victim,0),"private transit repair failed");

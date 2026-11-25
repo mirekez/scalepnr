@@ -120,7 +120,7 @@ struct Fixture {
         sink.outline.fixed = sink.pnr_completed = true;
         fpga::Wire out;
         out.type = fpga::Wire::WIRE_TILE_PIN;
-        out.from = out.to = source().coord; out.local = output; out.pin_dir = 1;
+        out.from = out.to = source().coord; out.local = output; out.setPinDirection(1);
         fpga::Wire hop;
         hop.from = source().coord; hop.to = matrix().coord;
         hop.pos = 0; hop.local = output; hop.jump = src; hop.dst = dst;
@@ -129,7 +129,7 @@ struct Fixture {
         if (two_joints) { ground.joint = relay; ground.joint2 = gate; }
         fpga::Wire pin;
         pin.type = fpga::Wire::WIRE_TILE_PIN;
-        pin.from = pin.to = matrix().coord; pin.local = local; pin.pin_dir = 0;
+        pin.from = pin.to = matrix().coord; pin.local = local; pin.setPinDirection(0);
         sink.wires.push_back({out, hop, ground, pin});
         source().cb.src.jump.setBit(src);
         matrix().cb.dst.jump.setBit(dst);

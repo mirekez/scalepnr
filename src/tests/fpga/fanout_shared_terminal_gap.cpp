@@ -1,3 +1,5 @@
+#include "route/RouteDump.h"
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -39,6 +41,8 @@ struct Fixture {
   rtl::Inst *source, *owner, *replica=nullptr;
   rtl::Net *signal, *blocker;
 
+  // Build a retained gap with a separate transit owner on the removed segment.
+  // Used by the shared-terminal and retained-SRC Fanout regressions.
   explicit Fixture(bool shared, bool recorded=false) {
     if(recorded) {
       output=156; source_at={17,12}; start={8,3}; cut_at={8,1};
@@ -106,10 +110,12 @@ struct Fixture {
       publish(*signal,*source,*replica,route,true);
     }
     audit();
-    // Cut both copies atomically at the intermediate landing. The source
-    // prefix and downstream shared input remain registered and leased.
+    // The blocker needs both the departure SRC and its next Tile's landing.
+    // Cut both CB visits while preserving the prefix and downstream input.
     const int cut_dst=recorded?193:801, cut_src=recorded?193:702;
-    std::vector<fpga::RouteCutNode> cuts{{cut_at,fpga::CB_NODE_DST,cut_dst}};
+    std::vector<fpga::RouteCutNode> cuts{
+        {start, fpga::CB_NODE_SRC, cut_src},
+        {cut_at, fpga::CB_NODE_DST, cut_dst}};
     auto victims=fpga::findNetRouteCutVictims(cuts);
     require(victims.size()==(shared?2U:1U),"cut did not discover every terminal replica");
     require(fpga::unrouteNetRoutesFromNodes(victims,cuts,true),"cannot form retained gap");
@@ -191,9 +197,15 @@ struct Fixture {
     Wire w; w.from=w.to=c; w.pos=1; w.local=dst; w.joint=joint; return w;
   }
   Wire pin(Coord c,bool out) {
-    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=w.resource=c;
-    w.local=out?output:input; w.pin_dir=out?1:0; w.pos=out?0:1;
-    w.cell_type="LUT6"; w.port=out?"O":"I0"; return w;
+    Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=c;
+    w.local=out?output:input;  w.pos=out?0:1;
+    w.setEndpoint({
+        .resource = w.from,
+        .pin_dir = out?1:0,
+        .cell_type = "LUT6",
+        .port = out?"O":"I0",
+    });
+    return w;
   }
   rtl::Inst *cell(const std::string &label,Coord c,int pos=0) {
     auto &type=cells.emplace_back(); type.name=label; type.type="LUT6";

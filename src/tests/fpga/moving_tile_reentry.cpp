@@ -1,3 +1,4 @@
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "RegBunch.h"
 #include "TimingPath.h"
@@ -195,7 +196,7 @@ void moving_source_physical_tile_reentry() {
     output.type = input.type = fpga::Wire::WIRE_TILE_PIN;
     output.from = {witness.front().x, witness.front().y}; output.local = witness.front().node;
     input.from = {witness.back().x, witness.back().y}; input.local = witness.back().node;
-    output.pin_dir = fpga::TILE_PIN_OUTPUT; input.pin_dir = fpga::TILE_PIN_INPUT;
+    output.setPinDirection(fpga::TILE_PIN_OUTPUT); input.setPinDirection(fpga::TILE_PIN_INPUT);
     fpga::RepairIncomingSources incoming = [&](fpga::Coord at, fpga::CBNodeNameType type,
                                                int node, const auto& visit) {
         for (size_t i = 1; i < witness.size(); ++i) {

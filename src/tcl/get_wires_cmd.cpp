@@ -222,11 +222,11 @@ std::string formatFragment(const Wire& wire)
     Device& device = Device::current();
     const Tile* from_tile = device.getTile(wire.from.x, wire.from.y);
     const Tile* to_tile = device.getTile(wire.to.x, wire.to.y);
-    const Tile* resource_tile = wire.resource.x >= 0 && wire.resource.y >= 0
-        ? device.getTile(wire.resource.x, wire.resource.y)
-        : from_tile;
-
     if (wire.type == Wire::WIRE_TILE_PIN) {
+        const WireEndpoint &endpoint = wire.endpoint();
+        const Tile *resource_tile = endpoint.resource.x >= 0 && endpoint.resource.y >= 0
+            ? device.getTile(endpoint.resource.x, endpoint.resource.y)
+            : from_tile;
         std::string local_name = tileNodeName(from_tile, CB_NODE_LOCAL, wire.local);
         if (local_name.empty()) {
             local_name = fallbackTileNodeName(from_tile, "LOCAL", wire.local);
@@ -234,11 +234,11 @@ std::string formatFragment(const Wire& wire)
         appendNode(ss, local_name, localDetail(wire.local));
 
         TilePinNameType resource_type = TILE_PIN_INPUT;
-        std::string resource_node = tilePinResourceNodeName(resource_tile, wire.local, wire.resource_node, resource_type);
+        std::string resource_node = tilePinResourceNodeName(resource_tile, wire.local, endpoint.resource_node, resource_type);
         const std::string* pin = nullptr;
         if (resource_tile && resource_tile->tile_type) {
-            pin = wire.resource_node >= 0
-                ? resource_tile->tile_type->pin_map.localPinName(resource_type, wire.resource_node, wire.local)
+            pin = endpoint.resource_node >= 0
+                ? resource_tile->tile_type->pin_map.localPinName(resource_type, endpoint.resource_node, wire.local)
                 : nullptr;
             if (!pin) {
                 pin = resource_tile->tile_type->pin_map.localPinName(resource_type, wire.local);
@@ -249,8 +249,8 @@ std::string formatFragment(const Wire& wire)
         if (pin) {
             detail << ",pin=" << *pin;
         }
-        else if (!wire.port.empty()) {
-            detail << ",port=" << wire.port;
+        else if (!endpoint.port.empty()) {
+            detail << ",port=" << endpoint.port;
         }
         if (wire.pos >= 0) {
             detail << ",pos=" << wire.pos;
@@ -325,10 +325,10 @@ std::string formatFragment(const Wire& wire)
     return ss.str();
 }
 
-std::string formatRoute(const std::vector<Wire>& route)
+std::string formatRoute(const std::vector<Wire>& route, std::string_view name)
 {
     std::stringstream ss;
-    ss << route.front().net_name;
+    ss << name;
     for (const Wire& fragment : route) {
         std::string formatted = formatFragment(fragment);
         if (!formatted.empty()) {
@@ -338,23 +338,26 @@ std::string formatRoute(const std::vector<Wire>& route)
     return ss.str();
 }
 
-void collectRoutes(rtl::Inst& inst, const std::set<std::string>& requested_nets, Tcl_Interp *interp, Tcl_Obj *list_obj)
+void collectRoutes(const rtl::Inst &inst, const rtl::Design::RouteNames &route_names,
+                   const std::set<std::string, std::less<>> &requested_nets,
+                   Tcl_Interp *interp, Tcl_Obj *list_obj)
 {
-    for (const auto& route : inst.wires) {
-        if (route.empty() || route.front().net_name.empty()) {
-            continue;
-        }
-        if (!requested_nets.contains(route.front().net_name)) {
+    for (const auto &route : inst.wires)
+    {
+        const auto name = route_names.find(&route);
+        if (route.empty() || name == route_names.end() ||
+            !requested_nets.contains(name->second))
+        {
             continue;
         }
 
-        std::string formatted = formatRoute(route);
+        std::string formatted = formatRoute(route, name->second);
         Tcl_Obj *wordObj = Tcl_NewStringObj(formatted.c_str(), -1);
         Tcl_ListObjAppendElement(interp, list_obj, wordObj);
     }
 
     for (auto& sub_inst : inst.insts) {
-        collectRoutes(sub_inst, requested_nets, interp, list_obj);
+        collectRoutes(sub_inst, route_names, requested_nets, interp, list_obj);
     }
 }
 
@@ -372,7 +375,7 @@ get_wires_cmd(
         return TCL_ERROR;
     }
 
-    std::set<std::string> requested_nets;
+    std::set<std::string, std::less<>> requested_nets;
     for (int arg = 1; arg < objc; ++arg) {
         int list_objc = 0;
         Tcl_Obj **list_objv = nullptr;
@@ -385,7 +388,8 @@ get_wires_cmd(
     }
 
     Tcl_Obj *list_obj = Tcl_NewListObj(0, NULL);
-    collectRoutes(Tech::current().design.top, requested_nets, interp, list_obj);
+    const auto &design = Tech::current().design;
+    collectRoutes(design.top, design.routeNames(), requested_nets, interp, list_obj);
 
     Tcl_SetObjResult(interp, list_obj);
     std::print("\n");

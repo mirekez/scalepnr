@@ -11,9 +11,10 @@
 
 namespace {
 
-// Two required inputs cannot simultaneously own this single bridge. Without
-// transaction protection, each successful repair cuts the other completed input.
-void peerInputBridge(bool peer_required, bool reverse_order = false) {
+// Check protection of a required input and repair of an unrelated owner.
+// Used by moving_input_peer_scope_regression in both input orders.
+void peerInputBridge(bool peer_required, bool reverse_order = false)
+{
   using routing_tests::SourceInputFixture;
   using routing_tests::require;
 
@@ -42,14 +43,17 @@ void peerInputBridge(bool peer_required, bool reverse_order = false) {
       f.edge({4, 0}, {3, 0}, 169, 100, 80, true),
       f.edge({3, 0}, {1, 0}, 80, 102, 90)};
   if (!peer_required)
+  {
     route_a.push_back(f.edge({1, 0}, {2, 0}, 90, 105, 92));
+    f.edge({3, 0}, {2, 0}, 80, 106, 92);
+  }
   route_a.push_back(f.terminal(peer_required ? fpga::Coord{1, 0}
                                            : fpga::Coord{2, 0},
                                peer_required ? 90 : 92, 63));
   route_a.push_back(SourceInputFixture::pin(
       peer_required ? fpga::Coord{1, 0} : fpga::Coord{2, 0}, 63, false));
   f.edge({5, 0}, {3, 0}, 169, 101, 81, true);
-  f.edge({3, 0}, {1, 0}, 81, 102, 90);
+  f.edge({3, 0}, {1, 0}, 81, 103, 90);
   arrival.cb_type->dst_local[90].local.setBit(64);
   for (fpga::Coord coord : {fpga::Coord{1, 0}, fpga::Coord{2, 0}, fpga::Coord{3, 0},
                             fpga::Coord{4, 0}, fpga::Coord{5, 0}})
@@ -127,20 +131,20 @@ void peerInputBridge(bool peer_required, bool reverse_order = false) {
     require(router.preemption_protected_source_keys.empty(),
             "input protection leaked after failed repair");
   } else {
-    // A route outside the required input set remains an eligible transit victim.
-    // Cutting it must leave an explicit repair task and preserve an outer scope.
+    // Foreign transit through the exact Grounding DST is eligible.
+    // Give it a private bypass so the same call can repair it after cutting.
     require(complete, "unrelated transit owner could not be preempted: " + reason);
     require(router.route_stats.preempt_success > 0,
             "unrelated transit owner was not cut");
-    require(!fpga::isRouteComplete(a_route) && fpga::isRouteComplete(b_route),
-            "foreign transit cut did not transfer the bridge to the requested input");
-    require(std::any_of(router.pending_route_todo.begin(),
-                        router.pending_route_todo.end(),
-                        [&](const auto &queued) {
-                          return queued.net == net_a && queued.from == a &&
-                                 queued.to == a_sink;
-                        }),
-            "foreign transit owner was cut without a repair task");
+    require(fpga::isRouteComplete(a_route) && fpga::isRouteComplete(b_route),
+            "foreign transit cut did not free the requested Grounding DST");
+    require(std::any_of(a_route.begin(), a_route.end(), [](const auto &wire)
+            {
+              return wire.from == fpga::Coord{3, 0} && wire.jump == 106;
+            }) &&
+            f.tile({3, 0}).cb.src.jump.testBit(106) &&
+            router.pending_route_todo.empty(),
+            "unrelated transit owner did not finish through its private bypass");
     require(router.preemption_protected_source_keys.size() == 1 &&
                 router.preemption_protected_source_keys.contains(retained_key),
             "input protection removed a pre-existing source key");

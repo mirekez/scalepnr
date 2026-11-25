@@ -2,17 +2,19 @@
 
 Purpose: finish a fixed sink after a Fanout task loses its source tree.
 The task is promoted to Generic routing without changing either cell.
-The fixture has one free source hop and one occupied transit exit.
-A separate route owns that transit exit and may be cut by preemption.
+The fixture has a free approach to an occupied DST in the sink CB.
+The other route transits that DST and can be cut by Grounding preemption.
 The sink is a fixed resource input LOCAL behind two CB jumps.
 
 The first free trace must inspect the reachable sink neighborhood.
 Failure in that trace does not prove the occupied exit is permanent.
-A persistent SRC deadend must not hide a later eligible cut.
+A persistent SRC deadend cannot hide a legal final Grounding entry.
 The retry must use the same numeric connectivity as the free trace.
 Docking may search within its bounded Grounding square.
 A valid bridge cut must keep the foreign takeoff protected.
-The displaced route remains repair work after the cut.
+The displaced route has a private bypass through a different Tile 2 DST.
+The routing call must repair the displaced route before it returns.
+The bypass and retained Takeoff must both have live leases after repair.
 
 An alternate free route is the positive no-cut control.
 A protected foreign route is the negative cut control.
@@ -27,4 +29,4 @@ It exercises complete-route validation after the bridge is selected.
 It checks that temporary placement focus is restored.
 It checks route ownership after the accepted completion.
 
-History: documented the deadend and preemption retry boundary.
+History: aligned the fixture with blocking victim repair.

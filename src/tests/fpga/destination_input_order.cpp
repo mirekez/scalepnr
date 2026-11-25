@@ -2,6 +2,8 @@
 #include "SourceInputFixture.h"
 #include "RouteSource.h"
 #include <iostream>
+#include <stdexcept>
+#include <string_view>
 using namespace routing_tests;
 namespace {
 using C=fpga::Coord;
@@ -18,7 +20,7 @@ void install(SourceInputFixture&f,rtl::Net&n,rtl::Inst&from,const char*out,rtl::
 // later branch reaches a usable position. Retain three inputs, one output,
 // the original input's return path, and real registered transit ownership.
 // Both input orders must complete actual recursive routing without proofs.
-// Closed controls must report unfinished work and preserve consistent leases.
+// Used by the destination input order, late rejection, and probe budget cases.
 void run(int mode) {
  // Vary lane density, input order and 48-layer retained-path connectivity.
  // These are physical graphs, not search-budget or input-preview tests.
@@ -111,54 +113,56 @@ void run(int mode) {
  pnr::RouteDesign::RouteTask task{reg,receiver,tr,"Q","I3",SourceInputFixture::port(*receiver,"I3").makeNetName()};task.fanout=task.endpoints_prepared=true;std::vector<pnr::RouteDesign::RouteTask>affected;std::string reason;std::ostringstream log;
  // Select and commit first, then route every input recursively. There is no
  // input-proof allowance and no budget-driven deferral to a later operation.
- bool done;{pnr::RouteCongestionTrace trace(task.net_name,"recursive_order",{wi,ti,tr,output_net},&log);done=r.moveUnfinishedCell(task,&affected,&task,&reason);}
+ bool done = false;
+ bool failed_after_cut = false;
+ {
+    pnr::RouteCongestionTrace trace(task.net_name, "recursive_order",
+                                   {wi, ti, tr, output_net}, &log);
+    try
+    {
+        done = r.moveUnfinishedCell(task, &affected, &task, &reason);
+    }
+
+    catch (const std::runtime_error &error)
+    {
+        if (open || std::string_view(error.what()) !=
+                        "routing failed: requesting connection failed after a routing cut")
+            throw;
+        failed_after_cut = true;
+    }
+
+ }
  std::string text=log.str();size_t work=0,at=0;while((at=text.find("SOURCE_REACHABILITY_POP ",at))!=std::string::npos){++work;++at;}
  at=0;while((at=text.find("INPUT_PROOF_END ",at))!=std::string::npos){auto n=text.find("expanded=",at);require(n!=std::string::npos,"missing input proof counter");work+=std::stoull(text.substr(n+9));++at;}
  require(work==0,"recursive destination moving performed a removed input proof");
  std::cout<<"RESULT done="<<done<<" target="<<receiver->coord.x<<','<<receiver->coord.y<<" input_work="<<work<<" affected="<<affected.size()<<" reason="<<reason<<'\n';
  if(!open) {
-  require(!done && !reason.empty(),"closed local input was reported complete");
-  // Child moves may remain committed. Every unfinished input must still be
-  // represented in the parent's returned work or the live pending queue.
-  for(const auto& input:r.movingInputTasks(*receiver)) if(!r.routeTaskIsComplete(input)) {
-   const auto queued=[&](const auto& tasks){return std::any_of(tasks.begin(),tasks.end(),
-       [&](const auto& t){return t.net==input.net && t.from==input.from &&
-           t.to==input.to && t.from_port==input.from_port && t.to_port==input.to_port;});};
-   require(queued(affected)||queued(r.pending_route_todo),"failed recursive input disappeared");
-  }
+  require(!done && failed_after_cut && r.route_stage_failed,
+          "closed local input failed without ending the stage");
+  const auto inputs = r.movingInputTasks(*receiver);
+  require(std::any_of(inputs.begin(), inputs.end(), [&](const auto &input)
+                     { return !r.routeTaskIsComplete(input); }),
+          "closed local input was reported complete");
   f.auditAll();
   return;
  }
  require(done && receiver->tile.peer==&f.tile(good),"missed viable candidate: "+reason);
- if(bounded) {
-  // Match the real destination focus: inputs without a completed sibling
-  // become Generic and can use its exact numeric retained-prefix fallback.
-  r.moving_focus_inst=receiver;
-  pnr::normalizeMovingSourceRoles(affected,[](const auto& t) {
-    const auto source=rtl::routeSourceEndpoint(t.from,t.from_port);
-    return std::to_string(reinterpret_cast<uintptr_t>(source.first))+source.second;
-  },[&](const auto& t) {return r.sourceTreeHasCompleteExit(*t.from,t.from_port);},
-    [](const auto& t) {return t.net && t.net->distributed_source;});
- }
- for(auto& t:affected) {
-  std::ostringstream repair_trace;
-  bool repaired;
-  {pnr::RouteCongestionTrace trc(t.net_name,"probe_repair",{wi,ti,tr,output_net},&repair_trace);repaired=r.routeNetTask(t);}
-  std::cout<<"REPAIR "<<t.net_name<<" port="<<t.to_port<<" done="<<repaired<<" fanout="<<t.fanout<<'\n';
-  if(!repaired)std::cerr<<repair_trace.str();
-  require(repaired,"cannot repair incident probe input");
- }
- if(bounded)r.moving_focus_inst=nullptr;
+ require(r.routeTaskIsComplete(task) &&
+             std::all_of(affected.begin(), affected.end(), [&](const auto &incident)
+                         { return r.routeTaskIsComplete(incident); }),
+         "Moving returned before finishing an incident connection");
  f.auditAll();
- require(affected.size()==4,"Moving omitted an incident input or output");
  require(wide->tile.peer==&f.tile(wide_at) && tight->tile.peer==&f.tile(tight_at)
          && reg->tile.peer==&f.tile(reg_at) && sibling->tile.peer==&f.tile(root)
          && output_sink->tile.peer==&f.tile(output_at),"Moving changed a stationary endpoint");
- for(auto*net:{wi,ti,tr,output_net})for(const auto&binding:net->routes) {
+ for(auto*net:{wi,ti,tr,output_net}) {
+  require(!net->routes.empty(), "Moving omitted an incident route binding");
+  for(const auto&binding:net->routes) {
    require(binding.owner && binding.route_index<binding.owner->wires.size(),"incident route lost storage");
    const auto&route=binding.owner->wires[binding.route_index];
    require(fpga::isRouteComplete(route) && route.front().from==binding.from->tile->cb_coord
            && route.back().from==binding.to->tile->cb_coord,"incident route retained stale placement endpoints");
+  }
  }
  require(r.route_stats.preempt_success==0,"proof-order regression preempted another owner");
  require(work==0,"incident completion used a removed input-proof search");

@@ -10,8 +10,8 @@ Independent reachability checks whether the sink is connected.
 
 The caller requests at most nineteen physical Tile transitions.
 The accepted route must satisfy that same nineteen-hop bound.
-The normal positive request allows 4194304 recursive labels.
-The larger-budget positive control allows 8388608 recursive labels.
+The normal positive request allows 1,048,576 recursive labels.
+The larger-budget positive control allows 2,097,152 recursive labels.
 The disconnected negative control retains its 32768-label cap.
 Angle priority determines the order; these bounds do not reorder choices.
 The blocked variant disconnects the final input continuation.

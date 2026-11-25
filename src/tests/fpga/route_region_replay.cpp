@@ -1,5 +1,5 @@
 #include "RoutePreemption.h"
-#include "RepairStatistics.h"
+#include "RouteRepair.h"
 #include "SourceInputFixture.h"
 #include <array>
 #include <filesystem>
@@ -320,7 +320,6 @@ struct Region
             W w;
             w.from = co(v);
             w.to = co(v, 2);
-            w.resource = co(v, 4);
             w.type = W::Type(n(v, 6));
             w.local = n(v, 7);
             w.pos = n(v, 8);
@@ -333,8 +332,9 @@ struct Region
             w.from_node = n(v, 15);
             w.to_node_type = n(v, 16);
             w.to_node = n(v, 17);
-            w.resource_node = n(v, 18);
-            w.pin_dir = n(v, 19);
+            w.setEndpoint({.resource = co(v, 4),
+                           .resource_node = n(v, 18),
+                           .pin_dir = n(v, 19)});
             w.shared = n(v, 20);
             w.owns_dst = n(v, 21);
             w.owns_landing = n(v, 22);
@@ -459,8 +459,8 @@ struct Region
                         {int(wire.type), wire.from.x, wire.from.y, wire.to.x,
                          wire.to.y, wire.local, wire.jump, wire.dst, wire.joint,
                          wire.joint2, wire.from_node_type, wire.from_node,
-                         wire.to_node_type, wire.to_node, wire.resource_node,
-                         wire.pin_dir});
+                         wire.to_node_type, wire.to_node, wire.endpoint().resource_node,
+                         wire.endpoint().pin_dir});
                 require(state
                             .emplace(binding.route_name,
                                      std::pair{std::move(shape),
@@ -553,7 +553,8 @@ void route_region_replay_regression()
         std::chrono::steady_clock::now() - std::chrono::seconds(1);
     const auto revision = fpga::routeMutationRevision();
     fpga::resetRepairStatistics();
-    require(!router.routeAtCurrentPlacement(f.task, 131072, true, true),
+    constexpr size_t request_budget = 131072;
+    require(!router.routeAtCurrentPlacement(f.task, request_budget, true, true),
             "expired stage reported successful repair");
     require(route.size() == 10 && fpga::hasRouteGaps(route) &&
                 router.pending_route_todo.empty(),
@@ -567,56 +568,22 @@ void route_region_replay_regression()
     fpga::resetRepairStatistics();
     const auto before_repair = f.routingState();
     const bool complete =
-        router.routeAtCurrentPlacement(f.task, 131072, true, true);
+        router.routeAtCurrentPlacement(f.task, request_budget, true, true);
     const auto work = fpga::repairStatistics();
     std::cout << "captured region repair complete=" << complete
               << " expanded=" << work[fpga::RepairCounter::source_expanded]
               << " cuts=" << router.route_stats.preempt_success
               << " pending=" << router.pending_route_todo.size() << std::endl;
-    require(complete && fpga::isRouteComplete(route),
-            "fresh bounded repair missed the captured replacement");
+    require(!complete && fpga::hasRouteGaps(route),
+            "repair crossed an occupied transit instead of preserving the gap");
+    require(f.routingState() == before_repair,
+            "failed repair changed a captured binding");
+    require(router.pending_route_todo.empty() &&
+                router.route_stats.preempt_success == 0,
+            "failed repair cut or deferred an existing route");
     require(work[fpga::RepairCounter::source_expanded] > 0 &&
-                work[fpga::RepairCounter::source_expanded] <= 131072 &&
-                work[fpga::RepairCounter::source_success] == 1,
-            "captured repair exceeded its work bound");
-    const auto after_repair = f.routingState();
-    require(after_repair.size() == before_repair.size(),
-            "region repair changed the physical binding population");
-    std::set<std::string> displaced;
-    size_t complete_victims = 0;
-    for (const auto &[name, before] : before_repair)
-    {
-        const auto &after = after_repair.at(name);
-        if (name == f.task.net_name || before.first == after.first)
-            continue;
-        require(!after.second,
-                "repair unexpectedly rewrote another complete route");
-        displaced.insert(name);
-        complete_victims += before.second;
-    }
-
-    std::set<std::string> queued;
-    for (const auto &pending : router.pending_route_todo)
-    {
-        const auto found = pending.net->findRouteBinding(
-            pending.from, pending.to, pending.from_port, pending.to_port,
-            pending.net_name);
-        require(found.index < pending.net->routes.size(),
-                "queued repair has no matching physical binding");
-        const auto &binding = pending.net->routes[found.index];
-        require(queued.insert(binding.route_name).second,
-                "displaced physical binding was queued twice");
-        require(fpga::hasRouteGaps(binding.owner->wires[binding.route_index]),
-                "queued victim has no retained repairable GAP");
-    }
-
-    require(queued == displaced && !displaced.empty() &&
-                router.route_stats.preempt_success == displaced.size() &&
-                router.route_stats.preempt_complete_victims == complete_victims,
-            "repair lost, duplicated, or miscounted displaced bindings");
-    // The captured witness proves that repair is possible; it does not force
-    // the selected replacement to use that particular transit jump. Every
-    // actual cut is checked against the changed binding set and full audit.
+                work[fpga::RepairCounter::source_expanded] <= request_budget,
+            "captured repair exceeded the requester work budget");
     require(f.task.from->coord == C{55, 6} && f.task.to->coord == C{38, 14},
             "wire repair moved a captured endpoint");
     f.audit();

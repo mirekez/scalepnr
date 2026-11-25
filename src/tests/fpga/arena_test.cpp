@@ -312,17 +312,14 @@ std::string routeTailSummary(const pnr::RouteDesign::RouteTask& task)
 {
     std::ostringstream out;
     const std::vector<fpga::Wire>* route = nullptr;
-    if (task.to) {
-        for (const std::vector<fpga::Wire>& candidate : task.to->wires) {
-            bool matches = std::any_of(candidate.begin(), candidate.end(), [&](const fpga::Wire& wire) {
-                return wire.net_name == task.net_name;
-            });
-            if (matches) {
-                route = &candidate;
-                break;
-            }
-        }
+    if (task.net)
+    {
+        const auto found = task.net->findRouteBinding(
+            task.from, task.to, task.from_port, task.to_port, task.net_name);
+        if (found.index < task.net->routes.size())
+            route = fpga::routeBindingStorage(task.net->routes[found.index]);
     }
+
     if (!route) {
         return "route=none";
     }
@@ -344,12 +341,27 @@ std::string routeTailSummary(const pnr::RouteDesign::RouteTask& task)
     return out.str();
 }
 
+// Verify immediate reverse Grounding for a source at the window boundary.
+// Used by immediate_docking and the aggregate arena regression.
 void nearby_source_routes_by_reverse_grounding()
 {
     resetArenaGrid(9, 5);
     auto& device = fpga::Device::current();
     auto& source_tile = *device.getTile(1, 2);
     auto& target_tile = *device.getTile(6, 2);
+    // Keep the five-hop distance while giving Docking a single corridor.
+    // The dense arena's unrelated branches exercise the search cap instead.
+    auto& cb = *source_tile.cb_type;
+    const int east = encodeJump(1, 0, 0);
+    cb.local_src[16].jump = bit(east);
+    cb.dst_src.clear();
+    cb.dst_src[east].jump = bit(east);
+    cb.dst_local.clear();
+    cb.dst_local[east].local = bit(17);
+    cb.dst_by_src.clear();
+    rememberJumpTarget(cb, east, east, {1, 0});
+    cb.rebuildOutgoingSrcs();
+    device.rebuildIncomingDstMasks();
     ArenaDesign design;
     auto* source = design.makeInst("short_source", source_tile);
     auto* target = design.makeInst("short_sink", target_tile);
@@ -499,12 +511,13 @@ std::string fanout_spreads_over_connected_tiles()
     const int east = encodeJump(1, 0, 0);
     fpga::Wire pin;
     pin.type = fpga::Wire::WIRE_TILE_PIN;
-    pin.from = pin.to = pin.resource = source->tile->coord;
-    pin.cell_type = "LUT6";
-    pin.port = "O";
+    pin.from = pin.to = source->tile->coord;
     pin.pos = source->pos;
     pin.local = 16;
-    pin.pin_dir = fpga::TILE_PIN_OUTPUT;
+    pin.setEndpoint({.resource = source->tile->coord,
+                     .pin_dir = fpga::TILE_PIN_OUTPUT,
+                     .cell_type = "LUT6",
+                     .port = "O"});
     auto& trunk = seed->wires.emplace_back();
     trunk.push_back(pin);
     for (int x = 2; x < 5; ++x) {
@@ -521,10 +534,11 @@ std::string fanout_spreads_over_connected_tiles()
     terminal.local = east;
     terminal.pos = 1;
     trunk.push_back(terminal);
-    pin.from = pin.to = pin.resource = seed->tile->coord;
-    pin.port = "I0";
+    pin.from = pin.to = seed->tile->coord;
     pin.local = 17;
-    pin.pin_dir = fpga::TILE_PIN_INPUT;
+    pin.setEndpoint({.resource = seed->tile->coord,
+                     .pin_dir = fpga::TILE_PIN_INPUT,
+                     .port = "I0"});
     trunk.push_back(pin);
     require(pnr::commitPreparedRoute(trunk), "spread fixture failed to lease trunk");
     const auto binding = fpga::attachNetRoute(*net, *seed, 0, source, seed,
@@ -735,12 +749,12 @@ void fanout_search_includes_endpoint_tiles(bool source_start)
         fpga::Wire pin;
         pin.type = fpga::Wire::WIRE_TILE_PIN;
         pin.from = pin.to = source_tile->coord;
-        pin.resource = source_tile->coord;
-        pin.cell_type = "LUT6";
-        pin.port = "O";
         pin.pos = source->pos;
         pin.local = 16;
-        pin.pin_dir = fpga::TILE_PIN_OUTPUT;
+        pin.setEndpoint({.resource = source_tile->coord,
+                         .pin_dir = fpga::TILE_PIN_OUTPUT,
+                         .cell_type = "LUT6",
+                         .port = "O"});
         fpga::Wire hop;
         hop.from = source_tile->coord; hop.to = seed_tile->coord;
         hop.local = 16; hop.jump = hop.dst = east; hop.pos = 0;
@@ -749,9 +763,10 @@ void fanout_search_includes_endpoint_tiles(bool source_start)
         terminal.local = east; terminal.pos = 1;
         auto& trunk = seed->wires.emplace_back(std::vector<fpga::Wire>{pin, hop, terminal});
         pin.from = pin.to = seed_tile->coord;
-        pin.resource = seed_tile->coord;
-        pin.port = "I0";
-        pin.local = 17; pin.pin_dir = fpga::TILE_PIN_INPUT;
+        pin.local = 17;
+        pin.setEndpoint({.resource = seed_tile->coord,
+                         .pin_dir = fpga::TILE_PIN_INPUT,
+                         .port = "I0"});
         trunk.push_back(pin);
         require(pnr::commitPreparedRoute(trunk), "endpoint fixture could not lease its trunk");
         const auto binding = fpga::attachNetRoute(*net, *seed, 0, source, seed,
@@ -918,6 +933,8 @@ void failed_uncommitted_hop_reports_downstream_congestion()
         "successful continuation retained an obsolete congestion coordinate");
 }
 
+// Verify that Takeoff cuts and repairs only the owner of its exact SRC.
+// Used by the aggregate arena regression.
 void takeoff_preemption_filters_exact_source_before_owner_policy()
 {
     constexpr int width = 10, height = 7;
@@ -927,9 +944,12 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
     const int east = encodeJump(1, 0, 0);
     const int protected_east = encodeJump(1, 0, 1);
     const int north = encodeJump(0, -1, 0);
+    const int victim_bypass = encodeJump(2, 0, 0);
     fpga::CBType source_cb = *start->cb_type;
     source_cb.local_src[16].jump = bit(east) | bit(protected_east);
     source_cb.local_src[18].jump = bit(protected_east);
+    source_cb.dst_src[east].jump = bit(east) | bit(victim_bypass);
+    rememberJumpTarget(source_cb, victim_bypass, east, {2, 0});
     source_cb.rebuildOutgoingSrcs();
     start->cb_type = start->cb.type = &source_cb;
     ArenaDesign design;
@@ -950,7 +970,7 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
         auto& route = sink->wires.emplace_back();
         fpga::Wire pin;
         pin.type = fpga::Wire::WIRE_TILE_PIN;
-        pin.pin_dir = 1;
+        pin.setPinDirection(1);
         pin.from = pin.to = hops.front().from;
         pin.local = hops.front().local;
         route.push_back(pin);
@@ -967,7 +987,7 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
         grounding.local = hops.back().dst;
         grounding.pos = 1;
         route.push_back(grounding);
-        pin.pin_dir = 0;
+        pin.setPinDirection(0);
         pin.from = pin.to = hops.back().to;
         pin.local = 17;
         route.push_back(pin);
@@ -1000,20 +1020,22 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
     pnr::RouteDesign::RouteTask task{
         .from = driver, .to = sink, .net = net, .from_port = "O", .to_port = "I0",
         .net_name = net->name, .endpoints_prepared = true};
-    // Production tasks validate a complete replacement before displacing an
-    // owner. The victim retains its source prefix and destination endpoint,
-    // with an explicit repair gap between them.
+    // The victim's retained DST can use the bypass after the requesting
+    // driver has grounded and taken the contested SRC.
     router.complete_routes_only = true;
     require(router.routeNetTask(task), "takeoff did not complete its replacement");
     const auto& retained = victim->routes[0].owner->wires[0];
-    require(router.route_stats.preempt_success == 1 && retained.size() == 4 &&
+    require(router.route_stats.preempt_success == 1 &&
+            fpga::isRouteComplete(retained) && retained.size() >= 5 &&
             retained[1].from == fpga::Coord{1, 3} &&
             retained[1].to == fpga::Coord{2, 3} &&
             retained[1].jump == east &&
-            retained[2].type == fpga::Wire::WIRE_GAP &&
+            retained[2].jump == victim_bypass &&
+            retained[2].to == fpga::Coord{4, 3} &&
             retained.back().type == fpga::Wire::WIRE_TILE_PIN &&
-            retained.back().pin_dir == 0 && retained.back().local == 17,
-        "takeoff did not trim the exact transit owner to its retained prefix");
+            retained.back().endpoint().pin_dir == 0 && retained.back().local == 17 &&
+            router.pending_route_todo.empty(),
+        "takeoff did not repair the exact transit owner through its bypass");
     require(protected_net->routes[0].owner->wires[0].size() == 4 &&
             decoy->routes[0].owner->wires[0].size() == 6,
         "numeric owner filtering preempted a local departure or another tile's SRC");
@@ -1164,13 +1186,11 @@ void target_deadend_blocks_final_hop()
     }
 }
 
-// The first reached DST cannot finish within Docking's depth limit. The next
-// one can join a complete path across one foreign transit. Deferred Docking
-// used to test free paths at both positions but preemption only at the first.
-void docking_finishes_at_each_reached_position()
+// Verify Docking uses a free bypass and leaves occupied intermediate CBs alone.
+// Used by immediate_docking after the five-hop source control.
+void docking_preserves_occupied_transit()
 {
-  // Private cut, shared cut, and a shared claimant with reciprocal historical
-  // route-name records. History must not suppress a physically legal cut.
+  // Cover private and shared occupancy, including historical blocker records.
   for (int shared_mode : {0, 1, 2}) {
     for (bool second_obstruction : {false, true}) {
     for (bool free_alternative : {false, true}) {
@@ -1248,7 +1268,7 @@ void docking_finishes_at_each_reached_position()
             for (auto& wire : sibling->wires.front()) wire.shared = true;
         }
         // This sibling leaves the same takeoff landing by another SRC, before
-        // the contested joint. It must survive even the multi-binding cut.
+        // the contested joint. It must survive every search variant.
         auto* earlier = design.makeInst("sink_683", *device.getTile(11,8));
         auto separate = edge(path[6], {11,8}, 1500, encodeJump(1,0,13), 1502, false);
         separate.owns_dst = false; separate.pos = 2;
@@ -1259,9 +1279,7 @@ void docking_finishes_at_each_reached_position()
         early_terminal.local = 1502;
         auto early_pin = pin; early_pin.from = early_pin.to = {11,8};
         earlier->wires.push_back({early_first,separate,early_terminal,early_pin});
-        // Two separated transit obstructions used to stop both search fronts:
-        // neither single blocked bridge joined them. Search must cross both
-        // provisionally, then cut them together only after terminal validation.
+        // A second occupied JOINT exercises independently blocked midpoints.
         auto* second_source = design.makeInst("source_617", *device.getTile(6,6));
         auto* second_sink = design.makeInst("sink_719", *device.getTile(6,9));
         auto* second_net = design.makeNet("signal_947");
@@ -1343,41 +1361,27 @@ void docking_finishes_at_each_reached_position()
             .from = source, .to = sink, .net = net, .from_port = "O", .to_port = "I0",
             .net_name = net->name, .endpoints_prepared = true};
         const bool routed = router.routeNetTask(task);
-        const bool should_route = !blocked_terminal;
+        const bool should_route = free_alternative && !blocked_terminal;
         require(routed == should_route, std::format(
-                "immediate Docking missed a later reachable completion: blocked={} routed={}",
-                blocked_terminal, routed));
-        if (should_route && free_alternative) {
-            require(fpga::isRouteComplete(sink->wires.front()) &&
-                    fpga::isRouteComplete(victim_sink->wires.front()) &&
-                    router.route_stats.preempt_success == 0 && router.pending_route_todo.empty(),
-                    "free-first search unnecessarily cut a transit victim");
-            if (second_obstruction) require(fpga::isRouteComplete(second_sink->wires.front()),
-                    "free-first search damaged the second transit victim");
-        } else if (should_route) {
-            require(fpga::isRouteComplete(sink->wires.front()), "Docking published an incomplete route");
-            require(router.route_stats.search_pops <= 3,
-                    "Docking was deferred until forward exploration finished");
-            const size_t count = (shared_mode ? 2 : 1) + second_obstruction;
-            require(router.route_stats.preempt_success == count &&
-                    router.pending_route_todo.size() == count &&
-                    !fpga::isRouteComplete(victim_sink->wires.front()),
-                    "Docking did not cut/requeue exactly the dependent bindings");
-            if (shared_mode) require(!fpga::isRouteComplete(sibling->wires.front()),
-                    "shared claimant kept a disconnected suffix");
-            if (second_obstruction) require(!fpga::isRouteComplete(second_sink->wires.front()),
-                    "second transit obstruction was not cut");
-            require(device.getTile(10,8)->cb.joint.jump.testBit(bridge_joint) && sink->tile->isPinNodeLeased(17),
-                    "replacement did not own its bridge and terminal");
-        } else {
-            require(fpga::isRouteComplete(victim_sink->wires.front()) && router.route_stats.preempt_success == 0,
-                    "failed Docking damaged the victim before validating the terminal");
+                "Docking used the wrong completion: free={} blocked_terminal={} routed={}",
+                free_alternative, blocked_terminal, routed));
+        if (should_route)
+            require(fpga::isRouteComplete(sink->wires.front()),
+                    "Docking did not publish its free bypass");
+        else
             require(sink->wires.empty(), "failed Docking retained an unfinished suffix");
-            if (second_obstruction) require(fpga::isRouteComplete(second_sink->wires.front()),
-                    "failed provisional search cut its second victim");
-            if (shared_mode) require(fpga::isRouteComplete(sibling->wires.front()) &&
-                    router.pending_route_todo.empty(),"failed shared preemption damaged a sibling");
-        }
+        require(victim_sink->wires.front()[1].jump == shared.jump &&
+                    fpga::isRouteComplete(victim_sink->wires.front()) &&
+                    router.route_stats.preempt_success == 0 &&
+                    router.pending_route_todo.empty(),
+                "Docking changed an occupied transit route");
+        if (second_obstruction)
+            require(fpga::isRouteComplete(second_sink->wires.front()),
+                    "Docking damaged the second transit owner");
+        if (shared_mode)
+            require(fpga::isRouteComplete(sibling->wires.front()) &&
+                        sibling->wires.front()[1].jump == shared.jump,
+                    "Docking changed a shared transit route");
         require(fpga::isRouteComplete(earlier->wires.front()) &&
                 device.getTile(10,8)->cb.src.jump.testBit(separate.jump) &&
                 earlier->tile->isPinNodeLeased(17),"preemption damaged an earlier sibling branch");
@@ -1607,7 +1611,7 @@ void routing_gap_failure_boundaries()
             wire.type = fpga::Wire::WIRE_TILE_PIN;
             wire.from = wire.to = coord;
             wire.local = output ? 16 : 17;
-            wire.pin_dir = output ? fpga::TILE_PIN_OUTPUT : fpga::TILE_PIN_INPUT;
+            wire.setPinDirection(output ? fpga::TILE_PIN_OUTPUT : fpga::TILE_PIN_INPUT);
             return wire;
         };
         auto hop = [&](int from, int to, bool source_hop, bool landing) {
@@ -1807,7 +1811,7 @@ int main(int argc, char** argv)
         if (argc == 2 && std::string(argv[1]) == "immediate_docking") {
             if (std::getenv("SCALEPNR_DEBUG_ROUTE_NET")) debug_level = 1;
             nearby_source_routes_by_reverse_grounding();
-            docking_finishes_at_each_reached_position();
+            docking_preserves_occupied_transit();
             return EXIT_SUCCESS;
         }
         if (argc == 2 && std::string(argv[1]) == "target_deadend") {

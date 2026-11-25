@@ -150,22 +150,24 @@ struct Fixture {
     require(fpga::routeMutationRevision() > before_revision,
         "unroute did not invalidate owner revision");
     const auto& route = sinks[branch].wires.front();
-    require(route.size() == size_t(preserve_downstream ? 3 + shared_hops : 2),
+    require(route.size() == size_t(preserve_downstream ? 4 + shared_hops : 2),
         "private transit did not retain the expected prefix and tail");
     if (preserve_downstream) {
       require(route[2].type == fpga::Wire::WIRE_GAP &&
           route[2].from_node == base + 2 &&
-          route[2].to_node == base + private_hops &&
-          route[3].local == base + private_hops &&
+          route[2].to_node == base + private_hops - 1 &&
+          route[3].local == base + private_hops - 1 &&
           route.back().dst == shared_base + shared_hops &&
           fpga::hasRouteGaps(route),
           "preserved long tail is not connected to the intended gap boundaries");
       require(!device.tile_grid[0].cb.src.jump.testBit(base + 50) &&
           !device.tile_grid[0].cb.src.jump.testBit(base + 110) &&
-          device.tile_grid[0].cb.dst.jump.testBit(base + private_hops),
+          device.tile_grid[1].cb.dst.jump.testBit(base + private_hops - 1),
           "preserved tail kept private removed nodes or lost its landing");
     }
-    require(device.tile_grid[0].cb.dst.jump.testBit(base + 2) &&
+    require(route[1].landing_unrouted && !route[1].owns_landing &&
+        device.tile_grid[1].cb.src.jump.testBit(base + 1) &&
+        !device.tile_grid[0].cb.dst.jump.testBit(base + 2) &&
         !device.tile_grid[0].cb.src.jump.testBit(base + 2) &&
         !device.tile_grid[1].cb.src.jump.testBit(base + 3),
         "private lease release lost the prefix or retained removed nodes");

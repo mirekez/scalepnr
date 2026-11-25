@@ -1,10 +1,11 @@
 #include "TraceRouteForward.h"
+#include "RouteHelpers.h"
 #include "RoutePreemption.h"
 #include "RouteClocks.h"
 
 #include "Clocks.h"
 #include "Device.h"
-#include "RouteSearch.h"
+#include "FullSearch.h"
 #include "Tech.h"
 #include "Tile.h"
 #include "Wire.h"
@@ -23,6 +24,12 @@
 
 namespace
 {
+
+using pnr::collectLeafInsts;
+using pnr::compatibleSiteType;
+using pnr::findNetByDesignatorLinear;
+using pnr::matchingPins;
+using pnr::siteOccupied;
 
 using fpga::CBNodeNameType;
 
@@ -101,152 +108,153 @@ struct ParentEdge
     int tile_visits_root = -1;
 };
 
+// Store exact path-local tile visit counts in a persistent numeric tree.
+// Alternative search branches share their unchanged history without copying.
+class CombinatorialTileVisits
+{
+    struct Entry
+    {
+        int left = -1;
+        int right = -1;
+        uint8_t count = 0;
+    };
+
+  public:
+    // Size the visit history for the current device.
+    // Used by ClockTree.
+    CombinatorialTileVisits()
+        : width(std::max(1, fpga::Device::current().size_width)),
+          tile_count(std::max(
+              1, width * std::max(1, fpga::Device::current().size_height)))
+    {
+    }
+
+    // Append one tile to a candidate path and reject its third occurrence.
+    // Record a Tile visit when the search has a valid Tile.
+    // Used by Clock routing.
+    bool append(int root, const fpga::Tile *tile, int &next_root)
+    {
+        return tile && append(root, tile->coord, next_root);
+    }
+
+    // Record a coordinate visit within the configured limit.
+    // Used by the Tile overload.
+    bool append(int root, fpga::Coord coord, int &next_root)
+    {
+        int key = tileKey(coord);
+        if (key < 0 || value(root, 0, tile_count - 1, key) >=
+                           pnr::COMBINATORIAL_TILE_VISIT_LIMIT)
+        {
+            return false;
+        }
+
+        next_root = increment(root, 0, tile_count - 1, key);
+        return true;
+    }
+
+    // Read the count for one coordinate.
+    // Used by the visit-history interface.
+    unsigned count(int root, fpga::Coord coord) const
+    {
+        int key = tileKey(coord);
+        return key < 0 ? pnr::COMBINATORIAL_TILE_VISIT_LIMIT
+                       : value(root, 0, tile_count - 1, key);
+    }
+
+    // Scratch joins can inspect a history without keeping their new nodes.
+    // Read the position from which to rewind the visit history.
+    // Used by the visit-history interface.
+    size_t checkpoint() const
+    {
+        return entries.size();
+    }
+
+    // Truncate the visit history to an earlier position.
+    // Used by the visit-history interface.
+    void rewind(size_t checkpoint)
+    {
+        entries.resize(checkpoint);
+    }
+
+  private:
+    // Convert a grid coordinate to the visit-tree index.
+    // Used by append and count.
+    int tileKey(fpga::Coord coord) const
+    {
+        if (coord.x < 0 || coord.x >= width || coord.y < 0)
+        {
+            return -1;
+        }
+
+        int key = coord.y * width + coord.x;
+        return key < tile_count ? key : -1;
+    }
+
+    // Read one visit-tree leaf recursively.
+    // Used by append and count.
+    uint8_t value(int root, int low, int high, int key) const
+    {
+        if (root < 0)
+        {
+            return 0;
+        }
+
+        if (low == high)
+        {
+            return entries[static_cast<size_t>(root)].count;
+        }
+
+        int middle = low + (high - low) / 2;
+        return key <= middle ? value(entries[static_cast<size_t>(root)].left,
+                                     low, middle, key)
+                             : value(entries[static_cast<size_t>(root)].right,
+                                     middle + 1, high, key);
+    }
+
+    // Increment one visit-tree leaf recursively.
+    // Used by append.
+    int increment(int root, int low, int high, int key)
+    {
+        int copy = static_cast<int>(entries.size());
+        entries.push_back(root >= 0 ? entries[static_cast<size_t>(root)]
+                                    : Entry{});
+        if (low == high)
+        {
+            ++entries[static_cast<size_t>(copy)].count;
+            return copy;
+        }
+
+        int middle = low + (high - low) / 2;
+        if (key <= middle)
+        {
+            int child = increment(entries[static_cast<size_t>(copy)].left, low,
+                                  middle, key);
+            entries[static_cast<size_t>(copy)].left = child;
+        }
+
+        else
+        {
+            int child = increment(entries[static_cast<size_t>(copy)].right,
+                                  middle + 1, high, key);
+            entries[static_cast<size_t>(copy)].right = child;
+        }
+
+        return copy;
+    }
+
+    int width = 1;
+    int tile_count = 1;
+    std::vector<Entry> entries;
+};
+
 struct ClockTree
 {
     RouteNode root;
     Endpoint root_endpoint;
-    pnr::CombinatorialTileVisits tile_visits;
+    CombinatorialTileVisits tile_visits;
     std::unordered_map<RouteNodeKey, ParentEdge, RouteNodeKeyHash> parents;
     std::unordered_set<RouteNodeKey, RouteNodeKeyHash> nodes;
 };
-
-std::string portStem(std::string name)
-{
-    while (!name.empty() &&
-           std::isdigit(static_cast<unsigned char>(name.back())))
-    {
-        name.pop_back();
-    }
-
-    return name;
-}
-
-bool compatiblePort(const std::string &logical, const std::string &physical)
-{
-    return logical == physical ||
-           (!logical.empty() && portStem(logical) == portStem(physical));
-}
-
-bool compatibleSiteType(const rtl::Inst &inst, const fpga::SiteModel &site)
-{
-    if (!inst.cell_ref.peer || inst.cell_ref.peer->type.empty() ||
-        site.type.empty())
-    {
-        return false;
-    }
-
-    const std::string &cell_type = inst.cell_ref.peer->type;
-    return cell_type == site.type || site.type.starts_with(cell_type) ||
-           cell_type.starts_with(site.type);
-}
-
-bool pinDirectionMatches(const fpga::Pin &pin, fpga::TilePinNameType direction)
-{
-    return pin.direction == fpga::Pin::PIN_INOUT ||
-           (direction == fpga::TILE_PIN_INPUT &&
-            pin.direction == fpga::Pin::PIN_INPUT) ||
-           (direction == fpga::TILE_PIN_OUTPUT &&
-            pin.direction == fpga::Pin::PIN_OUTPUT);
-}
-
-rtl::Net *findNetByDesignator(rtl::Inst &inst, int designator)
-{
-    if (!inst.cell_ref.peer || !inst.cell_ref->module_ref.peer)
-    {
-        return nullptr;
-    }
-
-    rtl::Module *parent = inst.cell_ref->module_ref->parent_ref.peer;
-    if (!parent)
-    {
-        return nullptr;
-    }
-
-    for (auto &net : parent->nets)
-    {
-        if (std::find(net.designators.begin(), net.designators.end(),
-                      designator) != net.designators.end())
-        {
-            return &net;
-        }
-
-    }
-
-    return nullptr;
-}
-
-void collectLeafInsts(rtl::Inst &inst, std::vector<rtl::Inst *> &out)
-{
-    if (inst.cell_ref.peer && inst.cell_ref->module_ref.peer &&
-        inst.cell_ref->module_ref->is_blackbox)
-    {
-        out.push_back(&inst);
-        return;
-    }
-
-    for (auto &child : inst.insts)
-    {
-        collectLeafInsts(child, out);
-    }
-
-}
-
-rtl::Inst *instFromTileRef(RefBase<Referable<fpga::Tile>> *tile_ref)
-{
-    if (!tile_ref)
-    {
-        return nullptr;
-    }
-
-    Ref<fpga::Tile> *ref = Ref<fpga::Tile>::fromBase(tile_ref);
-    return reinterpret_cast<rtl::Inst *>(reinterpret_cast<char *>(ref) -
-                                         offsetof(rtl::Inst, tile));
-}
-
-bool siteOccupied(fpga::Tile &tile, int site_index)
-{
-    for (RefBase<Referable<fpga::Tile>> *peer :
-         static_cast<Referable<fpga::Tile> *>(&tile)->getPeers())
-    {
-        rtl::Inst *inst = instFromTileRef(peer);
-        if (inst && inst->pos == site_index)
-        {
-            return true;
-        }
-
-    }
-
-    return false;
-}
-
-std::vector<const fpga::Pin *> matchingPins(const fpga::SiteModel &site,
-                                            const std::string &logical_port,
-                                            fpga::TilePinNameType direction)
-{
-    std::vector<const fpga::Pin *> exact;
-    std::vector<const fpga::Pin *> compatible;
-    for (const fpga::Pin &pin : site.pins)
-    {
-        if (!pinDirectionMatches(pin, direction))
-        {
-            continue;
-        }
-
-        if (pin.port == logical_port)
-        {
-            exact.push_back(&pin);
-        }
-
-        else if (compatiblePort(logical_port, pin.port))
-        {
-            compatible.push_back(&pin);
-        }
-
-    }
-
-    exact.insert(exact.end(), compatible.begin(), compatible.end());
-    return exact;
-}
 
 std::vector<Endpoint> endpointNodes(fpga::Device &device, rtl::Inst &inst,
                                     const std::string &logical_port,
@@ -964,29 +972,28 @@ std::vector<RouteNode> treePath(const ClockTree &tree, RouteNode sink)
 
 fpga::Wire endpointWire(const Endpoint &endpoint, rtl::Inst &inst,
                         const std::string &port,
-                        fpga::TilePinNameType direction,
-                        const std::string &net_name)
+                        fpga::TilePinNameType direction)
 {
     fpga::Wire wire;
     wire.type = fpga::Wire::WIRE_TILE_PIN;
     wire.from = endpoint.route_tile->coord;
     wire.to = endpoint.route_tile->coord;
-    wire.resource = endpoint.resource_tile->coord;
     wire.local = endpoint.local;
-    wire.resource_node = endpoint.resource_node;
-    wire.pin_dir = direction;
     wire.pos = inst.pos;
-    wire.cell_type = inst.cell_ref.peer ? inst.cell_ref->type : std::string{};
-    wire.port = endpoint.physical_pin.empty() ? port : endpoint.physical_pin;
-    wire.net_name = net_name;
+    wire.setEndpoint({
+        .resource = endpoint.resource_tile->coord,
+        .resource_node = endpoint.resource_node,
+        .pin_dir = direction,
+        .cell_type = inst.cell_ref.peer ? inst.cell_ref->type : std::string{},
+        .port = endpoint.physical_pin.empty() ? port : endpoint.physical_pin,
+    });
     return wire;
 }
 
 std::vector<fpga::Wire>
 materializePath(const ClockTree &tree, const Endpoint &sink_endpoint,
                 rtl::Inst &source, const std::string &source_port,
-                rtl::Inst &sink, const std::string &sink_port,
-                const std::string &net_name)
+                rtl::Inst &sink, const std::string &sink_port)
 {
     RouteNode sink_node{sink_endpoint.route_tile, fpga::CB_NODE_LOCAL,
                         sink_endpoint.local};
@@ -998,7 +1005,7 @@ materializePath(const ClockTree &tree, const Endpoint &sink_endpoint,
 
     std::vector<fpga::Wire> route;
     route.push_back(endpointWire(tree.root_endpoint, source, source_port,
-                                 fpga::TILE_PIN_OUTPUT, net_name));
+                                 fpga::TILE_PIN_OUTPUT));
     for (size_t index = 1; index < path.size(); ++index)
     {
         fpga::Wire edge;
@@ -1009,12 +1016,11 @@ materializePath(const ClockTree &tree, const Endpoint &sink_endpoint,
         edge.from_node = path[index - 1].value;
         edge.to_node_type = path[index].type;
         edge.to_node = path[index].value;
-        edge.net_name = net_name;
         route.push_back(std::move(edge));
     }
 
     route.push_back(endpointWire(sink_endpoint, sink, sink_port,
-                                 fpga::TILE_PIN_INPUT, net_name));
+                                 fpga::TILE_PIN_INPUT));
     return route;
 }
 
@@ -1532,7 +1538,7 @@ bool routeTaskTreeBatch(fpga::Device &device,
         endpoint.resource_tile->pin_state.lease(endpoint.local);
         std::vector<fpga::Wire> route =
             materializePath(tree, endpoint, *task.from, task.from_port,
-                            *task.to, task.to_port, task.net_name);
+                            *task.to, task.to_port);
         if (route.empty())
         {
             ++stats.failed;
@@ -1549,6 +1555,11 @@ bool routeTaskTreeBatch(fpga::Device &device,
                 task.from_port, task.to_port, task.net_name);
             fpga::registerNetRouteTiles(*task.net, task.to->wires.back(),
                                         binding_index);
+        }
+
+        else if (!task.net_name.empty())
+        {
+            task.to->unbound_route_names.emplace_back(route_index, task.net_name);
         }
 
         ++stats.routed;
@@ -1848,7 +1859,7 @@ bool routeTaskTree(fpga::Device &device, const std::vector<ClockTask> &tasks,
         endpoint->resource_tile->pin_state.lease(endpoint->local);
         std::vector<fpga::Wire> route =
             materializePath(tree, *endpoint, *task.from, task.from_port,
-                            *task.to, task.to_port, task.net_name);
+                            *task.to, task.to_port);
         if (route.empty())
         {
             record_failure(task, targets);
@@ -1866,6 +1877,11 @@ bool routeTaskTree(fpga::Device &device, const std::vector<ClockTask> &tasks,
                 task.from_port, task.to_port, task.net_name);
             fpga::registerNetRouteTiles(*task.net, task.to->wires.back(),
                                         binding_index);
+        }
+
+        else if (!task.net_name.empty())
+        {
+            task.to->unbound_route_names.emplace_back(route_index, task.net_name);
         }
 
         ++stats.routed;
@@ -1927,7 +1943,7 @@ bool pnr::RouteClocks::routeDesign(clk::Clocks &clocks)
                     continue;
                 nets[driver].push_back(ClockTask{
                     driver->inst_ref.peer, sink,
-                    findNetByDesignator(*sink, input.port_ref->designator),
+                    findNetByDesignatorLinear(*sink, input.port_ref->designator),
                     driver->port_ref->makeName(), input.port_ref->makeName(),
                     input.makeNetName()});
             }

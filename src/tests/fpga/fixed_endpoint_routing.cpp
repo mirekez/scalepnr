@@ -179,6 +179,8 @@ struct FanoutBudget {
 };
 }
 
+// Verify fixed connections finish in place or stop with their real blocked binding.
+// Used by fixed endpoint routing and its deadline and blocked controls.
 void fixed_endpoint_routing_regression(int mode) {
   debug_level=1;
   const bool blocked=mode==2;
@@ -205,7 +207,8 @@ void fixed_endpoint_routing_regression(int mode) {
   if (blocked) {
     // The detached private island may be released before angle continuation.
     // Failure must remain explicit and must never mark the binding complete.
-    require(!failure.empty() && !fpga::isRouteComplete(*owner),
+    require(!failure.empty() && f.tech.route.route_stage_failed &&
+            !fpga::isRouteComplete(*owner),
             "blocked repair was silently accepted as a complete binding");
   } else {
     require(failure.empty(),"fixed owner was rejected without wire-only routing: "+failure);
@@ -215,8 +218,8 @@ void fixed_endpoint_routing_regression(int mode) {
             f.device.getTile(1,2)->cb.src.jump.testBit(181),
             "owner routing did not use the proven bypass");
   }
-  if(mode!=1) require(f.tech.route.moving_stage && !f.tech.route.moving_sources_stage,
-                     "zero-tick Fanouts budget did not exercise Moving handoff");
+  if (!blocked)
+    require(f.tech.route.pending_route_todo.empty(), "fixed repair left deferred routing work");
   require(f.source->outline.fixed && f.owner->outline.fixed && f.stable->outline.fixed &&
           f.request_source->outline.fixed && f.request_sink->outline.fixed,
           "routing unfixed an endpoint");

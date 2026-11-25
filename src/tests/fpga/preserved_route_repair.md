@@ -1,46 +1,30 @@
-# Preserved trunk repair must finish in Fanouts
+# preserved_route_repair
 
-Run with:
+Repair partially routed nets while preserving their fixed endpoints.
 
-```sh
-ctest --test-dir build -R '^fpga.preserved_route_repair$' --output-on-failure
-```
+- Build a synthetic source tree with 32 sinks.
+- Eight branches share a contested transit hop.
+- The other 24 branches fork before that hop.
+- Preserve the source tree and mark its endpoints fixed.
+- Grounding preemption cuts the shared transit.
+- Queue the eight affected connections through production Fanouts.
+- Keep the requester's newly grounded route occupied.
+- Repair each GAP through a free bypass.
+- Require the private trunk prefix to remain a Fanouts repair task.
+- Require all 32 connections to finish.
+- Reject repairs left in a deferred Moving queue.
+- Preserve all unaffected branch geometry and ownership.
+- Keep every fixed endpoint in its original placement.
+- Audit every Tile's leases against the live route owners.
+- Repeat the repair with the router's explicit device pointer.
+- Add exact GAP distances of four, five, and six Tiles.
+- Require full search at distances four and five.
+- Require the fast angle selector at distance six.
+- Verify the chosen replacement uses the available physical exit.
+- Preserve the source anchor and nearest downstream routed fragment.
+- Audit the repaired boundary cases for missing or orphaned leases.
 
-The fixture uses only synthetic numeric topology and names. A completed,
-preserved source tree has 32 sinks and fixed, completed endpoints. Eight paths
-share a transit hop; the other 24 branch before it. The original trunk owns a
-private prefix, while its seven dependent siblings have shared prefixes.
+History:
 
-Production Grounding preempts the shared transit and queues eight repairs.
-The requester occupies the released path. The test passes the queued tasks,
-without overriding their classification, to the production Fanouts batch.
-The victim must use a free bypass while retaining its downstream routing.
-
-Checks:
-
-- All eight queued tasks are gap repairs runnable during Fanouts, including
-  the original private-prefix trunk.
-- All 32 connections finish; no repair is left in a deferred queue.
-- The 24 unaffected branches retain their geometry and ownership.
-- The requester keeps its newly grounded path and no fixed endpoint moves.
-- Every Tile passes the independent congestion ownership audit.
-
-Before the fix, the private-prefix task is marked Generic and deferred to
-Moving. The regression fails with `private-prefix gap repair was demoted to
-Generic/Moving`. In the real second-run failure, three such repairs remained
-deferred when the router incorrectly reported completion. Gap classification
-must depend on retained routing state, not whether the original prefix was a
-shared replica. The scheduler also checks deferred work before claiming success.
-
-## Verification
-
-The regression failed before the fix with the diagnostic above, then passed
-through the production Fanouts batch after the fix. The selected routing and
-incremental-PnR suite passed all 26 tests.
-
-Example 1 replay confirmed the same cause and repair: run 2 previously reported
-1,271 completed task attempts while leaving three Generic-classified repairs
-in its deferred Moving queue. After the fix it completed 1,274 attempts with
-the same 21 preemptions. Fanouts took 16.420 seconds over six passes and the
-run's final connection validation passed. The whole-design replay continued
-to a separate Basic-routing failure in run 3; it did not fully route.
+- Kept private-prefix GAPs in the Fanouts repair stage.
+- Added distance-boundary checks when repair moved to RouteRepair.

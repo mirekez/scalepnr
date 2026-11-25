@@ -1,3 +1,4 @@
+#include "route/RouteDump.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 #include <tuple>
@@ -95,11 +96,13 @@ std::string state(SourceInputFixture& f,rtl::Net& a,rtl::Net& b) {
 // partial siblings with an existing GAP. Keep those exact routes and geometry;
 // omit unrelated closed exits and owner siblings, normalizing the source PIN
 // ownership of the imported siblings. All textual names are generated here.
-// Mode 1 removes a required bridge: eligible foreign transit may be cut and
-// queued, while the requester's prefix and fixed placements must survive.
+// Mode 1 removes a required bridge: the disconnected last mile must protect
+// the requester and both foreign transit owners.
 // Mode 2 disables preemption; mode 3 unmaps the alternate output LOCAL. Both
 // require unchanged routing. The positive case uses Moving's angle-led trace.
-void destination_prefix_alternate_output_regression(int mode) {
+// Used by the mapped-output regression and its closed and protected controls.
+void destination_prefix_alternate_output_regression(int mode)
+{
   SourceInputFixture f(false,0,16,56,36);
   for(C c:std::vector<C>{{51,7},{55,28},{55,9},{43,2}})slots(f,c);
   for(auto [resource,cb]:std::vector<std::pair<C,C>>{{{51,7},{50,7}},{{55,28},{54,28}},{{55,9},{54,9}},{{43,2},{44,2}}}) {
@@ -181,18 +184,18 @@ void destination_prefix_alternate_output_regression(int mode) {
   if(mode==1)f.tile({40,30}).cb_type->local_local[128].local.clearBit(165);
   for(int copy=0;copy<2;++copy) {
     Route route;
-    { W w;w.type=W::Type(1);w.local=156;w.pos=15;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.pin_dir=1;w.shared=true;w.owns_dst=true;w.owns_landing=false;w.from={54,9};w.to={54,9};w.resource={55,9};route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=156;w.pos=0;w.jump=3811;w.dst=3811;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.pin_dir=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={54,9};w.to={53,8};w.resource={-1,-1};route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=3811;w.pos=1;w.jump=3811;w.dst=3811;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.pin_dir=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={53,8};w.to={50,7};w.resource={-1,-1};route.push_back(w); }
-    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=4;w.from_node=3811;w.to_node_type=0;w.to_node=140;w.pin_dir=-1;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={50,7};w.to={50,7};w.resource={-1,-1};route.push_back(w); }
-    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=0;w.from_node=140;w.to_node_type=3;w.to_node=3536;w.pin_dir=-1;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={50,7};w.to={50,7};w.resource={-1,-1};route.push_back(w); }
-    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=3;w.from_node=3536;w.to_node_type=4;w.to_node=3536;w.pin_dir=-1;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={50,7};w.to={45,3};w.resource={-1,-1};route.push_back(w); }
-    { W w;w.type=W::Type(3);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=4;w.from_node=3536;w.to_node_type=4;w.to_node=817;w.pin_dir=-1;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={45,3};w.to={45,3};w.resource={-1,-1};route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=817;w.pos=1;w.jump=737;w.dst=737;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.pin_dir=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={45,3};w.to={49,2};w.resource={-1,-1};route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=737;w.pos=1;w.jump=3809;w.dst=3809;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.pin_dir=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={49,2};w.to={45,1};w.resource={-1,-1};route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=3809;w.pos=1;w.jump=246;w.dst=3843;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.pin_dir=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={45,1};w.to={44,2};w.resource={-1,-1};route.push_back(w); }
-    { W w;w.type=W::Type(0);w.local=3843;w.pos=1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.pin_dir=-1;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={44,2};w.to={44,2};w.resource={-1,-1};route.push_back(w); }
-    { W w;w.type=W::Type(1);w.local=118;w.pos=15;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.pin_dir=0;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={44,2};w.to={44,2};w.resource={43,2};route.push_back(w); }
+    { W w;w.type=W::Type(1);w.local=156;w.pos=15;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=true;w.owns_dst=true;w.owns_landing=false;w.from={54,9};w.to={54,9};w.setEndpoint({.resource = {55,9}, .pin_dir = 1});route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=156;w.pos=0;w.jump=3811;w.dst=3811;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={54,9};w.to={53,8};route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=3811;w.pos=1;w.jump=3811;w.dst=3811;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={53,8};w.to={50,7};route.push_back(w); }
+    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=4;w.from_node=3811;w.to_node_type=0;w.to_node=140;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={50,7};w.to={50,7};route.push_back(w); }
+    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=0;w.from_node=140;w.to_node_type=3;w.to_node=3536;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={50,7};w.to={50,7};route.push_back(w); }
+    { W w;w.type=W::Type(2);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=3;w.from_node=3536;w.to_node_type=4;w.to_node=3536;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={50,7};w.to={45,3};route.push_back(w); }
+    { W w;w.type=W::Type(3);w.local=-1;w.pos=-1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=4;w.from_node=3536;w.to_node_type=4;w.to_node=817;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={45,3};w.to={45,3};route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=817;w.pos=1;w.jump=737;w.dst=737;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={45,3};w.to={49,2};route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=737;w.pos=1;w.jump=3809;w.dst=3809;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={49,2};w.to={45,1};route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=3809;w.pos=1;w.jump=246;w.dst=3843;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=true;w.from={45,1};w.to={44,2};route.push_back(w); }
+    { W w;w.type=W::Type(0);w.local=3843;w.pos=1;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={44,2};w.to={44,2};route.push_back(w); }
+    { W w;w.type=W::Type(1);w.local=118;w.pos=15;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=false;w.owns_dst=true;w.owns_landing=false;w.from={44,2};w.to={44,2};w.setEndpoint({.resource = {43,2}, .pin_dir = 0});route.push_back(w); }
     route.front().shared=false;
     if(copy){route.back().local=111;route.back().pos=11;}
     install(f,*victim,owner,copy?b:a,"I0",std::move(route));
@@ -214,7 +217,7 @@ void destination_prefix_alternate_output_regression(int mode) {
   const auto requester_signature=[](const W& w) {
     return std::tuple{w.type,w.from.x,w.from.y,w.to.x,w.to.y,w.local,w.pos,
       w.jump,w.dst,w.joint,w.joint2,w.from_node_type,w.from_node,
-      w.to_node_type,w.to_node,w.pin_dir,w.shared,w.owns_dst,w.owns_landing};
+      w.to_node_type,w.to_node,w.endpoint().pin_dir,w.shared,w.owns_dst,w.owns_landing};
   };
   // Moving must exercise its angle-led entry, not the disabled broad source
   // proof. The retained prefix and alternate mapped output remain unchanged.
@@ -229,46 +232,16 @@ void destination_prefix_alternate_output_regression(int mode) {
         driver->coord==C{51,7} && sink->coord==C{55,28} &&
         driver->outline.fixed && sink->outline.fixed,
         "closed bridge changed the requester prefix or fixed endpoints");
-    const auto queued=[&](rtl::Inst* receiver,size_t index) {
-      return std::count_if(r.pending_route_todo.begin(),r.pending_route_todo.end(),
-        [&](const auto& next){return next.net==victim && next.from==owner &&
-          next.to==receiver && next.net_name==victim->routes[index].route_name && next.fanout;});
-    };
-    require(r.pending_route_todo.size()==2 && queued(a,0)==1 && queued(b,1)==1 &&
-        victim->routes.size()==2 && a->wires[0].size()==9 && b->wires[0].size()==9 &&
-        r.route_stats.preempt_success==2 && r.route_stats.preempt_partial_victims==2 &&
-        r.route_stats.preempt_complete_victims==0 &&
-        !f.tile({50,7}).cb.src.jump.testBit(3536) &&
-        !f.tile({45,3}).cb.dst.jump.testBit(3536),
-        "closed bridge lost a transit victim or retained its cut leases");
+    require(r.pending_route_todo.empty() && r.route_stats.preempt_success==0 &&
+        state(f,*signal,*victim)==before,
+        "closed bridge changed a transit owner without a route to the sink");
     f.auditAll();return;
   }
-  if(mode) {
-    require(!done && state(f,*signal,*victim)==before && r.pending_route_todo.empty(),
-        "failed alternate-output repair changed retained routing");f.auditAll();return;
-  }
-  require(done,"retained prefix rejected the other valid source LOCAL despite an 18-jump replacement");
-  const auto binding=signal->findRouteBinding(driver,sink,"O","I3",task.net_name);
-  const auto& complete=signal->routes[binding.index].owner->wires[signal->routes[binding.index].route_index];
-  if(complete.front().local!=159 || complete.back().local!=101) {
-    std::ostringstream dump;fpga::dumpNetRouteHistory(*signal,dump);std::fprintf(stderr,"%s",dump.str().c_str());
-  }
-  require(fpga::isRouteComplete(complete) && complete.front().local==159 && complete.back().local==101,
-      "alternate-output routing did not replace both endpoints correctly");
-  require(r.route_stats.preempt_success>0 && r.pending_route_todo.size()==2,
-      "alternate-output routing did not preserve and schedule both transit victims");
-  require(driver->coord==C{51,7} && sink->coord==C{55,28} && driver->outline.fixed && sink->outline.fixed,
-      "wire repair moved a fixed endpoint");
-  require(!f.tile({50,7}).cb.src.jump.testBit(22) && !f.tile({50,8}).cb.src.jump.testBit(23),
-      "replaced dead prefix leaked its old transit leases");
-  require(!f.tile({50,7}).pin_state.leased_nodes.testBit(151) &&
-      !f.tile({50,7}).cb.local.local.testBit(151) &&
-      !f.tile({50,7}).pin_state.leased_nodes.testBit(159),
-      "replacement leaked the old reservation or charged an ordinary source reference");
-  require(complete[1].from==complete.front().from && complete[1].pos==0 &&
-      complete[1].local==complete.front().local,
-      "source PIN is disconnected from the replacement Takeoff");
-  require(r.moving_focus_inst==nullptr,"repair leaked its temporary focus");f.auditAll();
-  require(fpga::unrouteNet(*signal),"cannot remove the replacement route");
+  require(!done && state(f,*signal,*victim)==before &&
+      r.route_stats.preempt_success==0 && r.pending_route_todo.empty(),
+      "alternate output cut ordinary transit or changed the retained prefix");
+  require(driver->coord==C{51,7} && sink->coord==C{55,28} &&
+      driver->outline.fixed && sink->outline.fixed && !r.moving_focus_inst,
+      "failed alternate output changed endpoint placement or Moving focus");
   f.auditAll();
 }

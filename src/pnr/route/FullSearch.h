@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Crossbar.h"
+#include <absl/functional/function_ref.h>
+#include <functional>
 #include <span>
 
 namespace fpga
@@ -11,7 +13,14 @@ struct Tile;
 namespace pnr
 {
 
-struct BackwardResolveSource;
+constexpr uint8_t COMBINATORIAL_TILE_VISIT_LIMIT = 2;
+
+struct BackwardResolveSource
+{
+    fpga::Tile *tile = nullptr;
+    int src = -1;
+    int route_jump = -1;
+};
 
 // Immutable numeric direction groups built with Docking's reverse index.
 // A recursive hop borrows this storage and keeps only scalar cursors.
@@ -42,10 +51,17 @@ struct BackwardCrossbarMasks
     fpga::CBType::StateTable<fpga::CBJumpState> joint_dsts;
 };
 
-// Vector enumeration belongs to bounded full search, exposed only by Docking.
+// Vector enumeration belongs to bounded full search used by Docking and repair.
 // Crossbar loading retains ownership of the immutable connectivity tables.
 struct FullSearch
 {
+    // Visit physical typed arcs for source repair and retained-path checks.
+    static bool visitSuccessors(
+        const fpga::CBType &type, fpga::CBNodeNameType from_type, int from_node,
+        absl::FunctionRef<bool(fpga::CBNodeNameType, int)> visit);
+    static bool predecessors(
+        const fpga::CBType &type, fpga::CBNodeNameType to_type, int to_node,
+        const std::function<bool(fpga::CBNodeNameType, int)> &visit);
     static const fpga::CBConnName *
     connName(const fpga::CBType &type, fpga::CBNodeNameType from_type,
              int from_value, fpga::CBNodeNameType to_type, int to_value);
@@ -67,5 +83,11 @@ struct FullSearch
                        fpga::Coord target);
     static BackwardCrossbarMasks backwardMasks(const fpga::CBType &type);
 };
+
+// Enumerate each choice in numeric order until a visitor succeeds.
+bool fullSearch(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit);
+bool fullSearch(const NodeMask &mask, int begin, int end,
+                absl::FunctionRef<bool(int)> visit);
+bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius);
 
 } // namespace pnr

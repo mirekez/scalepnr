@@ -410,7 +410,14 @@ struct CBType
     static uint16_t anglePriorityRank(Coord target_delta, Coord hop_delta);
     static uint16_t directionIndex(Coord delta);
     static uint16_t hopDirectionIndex(Coord delta);
-    static uint16_t priorityDirection(Coord angle, uint16_t rank);
+    struct AngleBucket
+    {
+        int8_t dx;
+        int8_t dy;
+        uint16_t first_src;
+    };
+
+    static const std::array<AngleBucket, 224> &angleOrder(Coord angle);
 
     // Index resolved SRC displacements for angle ordering after loading.
     void rebuildPrioritySrcsByDelta();
@@ -437,23 +444,6 @@ struct CBType
     // No production caller for canInAvoidingJoint.
     // bool canInAvoidingJoint(int local, int blocked_joint);
 
-    // One mask cursor owns the untried exits of a Tile-hop invocation.
-    struct FastSearchCursor
-    {
-        NodeMask remaining;
-        uint16_t next_bucket = 0;
-        uint8_t phase = 0;
-        bool initialized = false;
-    };
-
-    // Pop an available SRC using numeric masks and the fixed angle table.
-    int fastSearchNextHop(const Coord& angle, FastSearchCursor& cursor,
-        const NodeMask& allowed);
-    int fastSearchNextHop(const Coord& angle, FastSearchCursor& cursor,
-        const NodeMask& connected, const NodeMask& occupied);
-    // Shared compatibility entry for typed endpoint and repair callers.
-    int fastSearchNextHop(const Coord& angle, FastSearchCursor& cursor,
-        CBNodeNameType from_type = CB_NODE_JUMP, int from_value = -1);
     // Read the existing DST/LOCAL/JOINT-to-SRC bitmap directly.
     NodeMask sourceMask(CBNodeNameType from_type, int from_value) const;
 

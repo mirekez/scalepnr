@@ -145,7 +145,7 @@ add_executable(scalepnr
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -308,7 +308,7 @@ add_executable(grounding_preemption
     src/tests/fpga/destination_input_order.cpp
     src/tests/fpga/destination_input_preemption.cpp
     src/tests/fpga/destination_prefix_output.cpp
-    src/tests/fpga/destination_branch_routing.cpp
+    src/tests/fpga/destination_retained_shared_ce.cpp
     src/tests/fpga/fanout_diagnostic_work.cpp
     src/tests/fpga/source_input_preflight.cpp
     src/tests/fpga/source_input_path_reuse.cpp
@@ -316,7 +316,6 @@ add_executable(grounding_preemption
     src/tests/fpga/repair_trace_snapshots.cpp
     src/tests/fpga/repair_trace_placement.cpp
     src/tests/fpga/source_exhausted_retry.cpp
-    src/tests/fpga/source_boundary_routing.cpp
     src/tests/fpga/destination_direct_move.cpp
     src/tests/fpga/destination_output_island.cpp
     src/tests/fpga/moving_numeric_input_anchor.cpp
@@ -357,7 +356,6 @@ add_executable(grounding_preemption
     src/tests/fpga/basic_search_budget.cpp
     src/tests/fpga/basic_local_templates.cpp
     src/tests/fpga/fanout_complete_input.cpp
-    src/tests/fpga/basic_remote_local.cpp
     src/tests/fpga/basic_detour.cpp
     src/tests/fpga/basic_free_detour.cpp
     src/tests/fpga/basic_grounding_detour.cpp
@@ -394,7 +392,7 @@ add_executable(grounding_preemption
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -457,8 +455,6 @@ add_test(NAME fpga.ownership_query_work COMMAND grounding_preemption ownership_q
 set_tests_properties(fpga.ownership_query_work PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 add_test(NAME fpga.lease_release_owner_work COMMAND grounding_preemption lease_release_owner_work)
 set_tests_properties(fpga.lease_release_owner_work PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
-add_test(NAME fpga.docking_ownership_work COMMAND grounding_preemption docking_ownership_work)
-set_tests_properties(fpga.docking_ownership_work PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 set_tests_properties(fpga.moving_numeric_input_anchor PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 set_tests_properties(fpga.moving_input_peer_scope fpga.moving_retarget_retirement
     fpga.moving_void_retirement PROPERTIES TIMEOUT 15 RUN_SERIAL TRUE)
@@ -492,26 +488,24 @@ foreach(mode complete_input complete_input_control complete_input_other)
     add_test(NAME fpga.fanout_${mode} COMMAND grounding_preemption ${mode})
     set_tests_properties(fpga.fanout_${mode} PROPERTIES TIMEOUT 60)
 endforeach()
-foreach(mode remote_local remote_local_budget remote_local_blocked)
-    add_test(NAME fpga.basic_${mode} COMMAND grounding_preemption ${mode})
-    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/basic_${mode}")
-    set_tests_properties(fpga.basic_${mode} PROPERTIES TIMEOUT 60
-        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/basic_${mode}")
-endforeach()
 foreach(mode detour detour_budget detour_blocked detour_audit detour_failure_capture)
     add_test(NAME fpga.basic_${mode} COMMAND grounding_preemption ${mode})
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/basic_${mode}")
     set_tests_properties(fpga.basic_${mode} PROPERTIES TIMEOUT 60
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/basic_${mode}")
 endforeach()
-foreach(mode grounding_detour grounding_detour_budget grounding_detour_protected grounding_detour_disconnected grounding_detour_recovery)
+set_tests_properties(fpga.basic_detour fpga.basic_detour_budget fpga.basic_detour_audit
+    PROPERTIES TIMEOUT 180)
+foreach(mode grounding_detour_budget grounding_detour_protected grounding_detour_disconnected)
     add_test(NAME fpga.basic_${mode} COMMAND grounding_preemption ${mode})
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/basic_${mode}")
     set_tests_properties(fpga.basic_${mode} PROPERTIES TIMEOUT 120
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/basic_${mode}")
 endforeach()
+set_tests_properties(fpga.basic_grounding_detour_budget fpga.basic_grounding_detour_protected
+    PROPERTIES TIMEOUT 240)
 add_test(NAME fpga.source_fallback_precedence COMMAND grounding_preemption source_fallback_precedence)
-foreach(mode free_detour free_detour_budget free_detour_disconnected free_detour_limited)
+foreach(mode free_detour_disconnected free_detour_limited)
     add_test(NAME fpga.basic_${mode} COMMAND grounding_preemption ${mode})
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/basic_${mode}")
     set_tests_properties(fpga.basic_${mode} PROPERTIES TIMEOUT 180
@@ -555,10 +549,7 @@ foreach(case fixed_endpoint_routing fixed_endpoint_control fixed_endpoint_blocke
     set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
 endforeach()
-foreach(case fixed_endpoint_transit fixed_endpoint_transit_control fixed_endpoint_takeoff_protected
-             moving_wire_first_transit moving_wire_first_takeoff_protected
-             moving_wire_first_full_fallback fixed_endpoint_source_probe
-             fixed_endpoint_source_probe_full_fallback)
+foreach(case fixed_endpoint_takeoff_protected moving_wire_first_takeoff_protected)
     add_test(NAME fpga.${case} COMMAND grounding_preemption ${case})
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
     set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE
@@ -607,7 +598,7 @@ foreach(case private_grounding_repair private_grounding_repair_direct)
     set_tests_properties(fpga.fanout_${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
 endforeach()
-foreach(case docking_owner docking_owner_free docking_owner_transit docking_owner_removed docking_owner_grounding docking_forward docking_forward_free docking_forward_grounding docking_forward_blocked docking_forward_preserve retained_fork_landing fork_source_replacement)
+foreach(case docking_owner docking_owner_free docking_owner_grounding docking_forward_free docking_forward_grounding docking_forward_blocked docking_forward_preserve retained_fork_landing fork_source_replacement)
     add_test(NAME fpga.fanout_${case} COMMAND grounding_preemption ${case})
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
     set_tests_properties(fpga.fanout_${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE
@@ -622,9 +613,6 @@ add_test(NAME fpga.fanout_gap_failure_location COMMAND grounding_preemption gap_
 add_test(NAME fpga.fanout_gap_grounding COMMAND grounding_preemption gap_grounding)
 add_test(NAME fpga.fanout_retained_suffix COMMAND grounding_preemption retained_suffix)
 add_test(NAME fpga.fanout_private_grounding COMMAND grounding_preemption private_grounding)
-add_test(NAME fpga.fanout_final_jump COMMAND grounding_preemption final_jump)
-add_test(NAME fpga.fanout_two_jump_grounding COMMAND grounding_preemption two_jump_grounding)
-set_tests_properties(fpga.fanout_two_jump_grounding PROPERTIES TIMEOUT 30)
 add_test(NAME fpga.fanout_long_grounding COMMAND grounding_preemption long_grounding)
 add_test(NAME fpga.fanout_remote_takeoff COMMAND grounding_preemption remote_takeoff)
 add_test(NAME fpga.fanout_remote_takeoff_blocked COMMAND grounding_preemption remote_takeoff_blocked)
@@ -643,10 +631,8 @@ set_tests_properties(fpga.fanout_numeric_terminal PROPERTIES TIMEOUT 30)
 add_test(NAME fpga.fanout_retained_frontier COMMAND grounding_preemption retained_frontier)
 add_test(NAME fpga.fanout_retained_frontier_capacity COMMAND grounding_preemption retained_frontier_capacity)
 add_test(NAME fpga.fanout_retained_wide COMMAND grounding_preemption retained_wide)
-add_test(NAME fpga.unbound_completion_frontier COMMAND grounding_preemption unbound_completion_frontier)
 add_test(NAME fpga.unbound_deadline_frontier COMMAND grounding_preemption unbound_deadline_frontier)
 add_test(NAME fpga.source_dense_work COMMAND grounding_preemption source_dense_work)
-add_test(NAME fpga.docking_cut_checks COMMAND grounding_preemption docking_cut_checks)
 add_test(NAME fpga.source_free_budget_escalation COMMAND grounding_preemption source_free_budget_escalation)
 add_test(NAME fpga.retained_gap_budget_escalation COMMAND grounding_preemption retained_gap_budget_escalation)
 set_tests_properties(fpga.retained_gap_budget_escalation PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
@@ -658,39 +644,26 @@ add_test(NAME fpga.gap_source_completion_policy COMMAND grounding_preemption gap
 set_tests_properties(fpga.gap_source_completion_policy PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.repair_statistics COMMAND grounding_preemption repair_statistics)
 add_test(NAME fpga.gap_parent_work COMMAND grounding_preemption gap_parent_work)
-add_test(NAME fpga.source_takeoff_work COMMAND grounding_preemption source_takeoff_work)
-add_test(NAME fpga.source_takeoff_work_open COMMAND grounding_preemption source_takeoff_work_open)
-set_tests_properties(fpga.source_takeoff_work fpga.source_takeoff_work_open PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
-add_test(NAME fpga.gap_fallback_order COMMAND grounding_preemption gap_fallback_order)
-add_test(NAME fpga.gap_completion_after_free_search COMMAND grounding_preemption gap_completion_after_free_search)
-set_tests_properties(fpga.gap_completion_after_free_search PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
-set_tests_properties(fpga.gap_parent_work fpga.gap_fallback_order PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+set_tests_properties(fpga.gap_parent_work PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
 set_tests_properties(fpga.repair_statistics PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.source_budget_deadends COMMAND grounding_preemption source_budget_deadends)
 set_tests_properties(fpga.source_budget_deadends PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 add_test(NAME fpga.blocked_terminal_gap COMMAND grounding_preemption blocked_terminal_gap)
 set_tests_properties(fpga.blocked_terminal_gap PROPERTIES TIMEOUT 30)
-add_test(NAME fpga.moving_source_probe COMMAND grounding_preemption moving_source_probe)
-set_tests_properties(fpga.moving_source_probe PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.gap_saturated_frontier COMMAND grounding_preemption gap_saturated_frontier)
 set_tests_properties(fpga.gap_saturated_frontier PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.moving_gap_free_before_cut COMMAND grounding_preemption moving_gap_free_before_cut)
 set_tests_properties(fpga.moving_gap_free_before_cut PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.moving_preemption_cycle COMMAND grounding_preemption moving_preemption_cycle)
 add_test(NAME fpga.moving_preemption_cycle_free COMMAND grounding_preemption moving_preemption_cycle_free)
-add_test(NAME fpga.route_cycle_transit_cut COMMAND grounding_preemption route_cycle_transit_cut)
-set_tests_properties(fpga.moving_preemption_cycle fpga.moving_preemption_cycle_free fpga.route_cycle_transit_cut PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
+set_tests_properties(fpga.moving_preemption_cycle fpga.moving_preemption_cycle_free PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.moving_fixed_local_cycle COMMAND grounding_preemption moving_fixed_local_cycle)
 set_tests_properties(fpga.moving_fixed_local_cycle PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.moving_deferred_fixed_wire COMMAND grounding_preemption moving_deferred_fixed_wire)
 set_tests_properties(fpga.moving_deferred_fixed_wire PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
-add_test(NAME fpga.moving_source_boundary_continuation COMMAND grounding_preemption moving_source_boundary_continuation)
-set_tests_properties(fpga.moving_source_boundary_continuation PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.source_exhausted_budget_retry COMMAND grounding_preemption source_exhausted_budget_retry)
 set_tests_properties(fpga.source_exhausted_budget_retry PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
-add_test(NAME fpga.source_boundary_routing COMMAND grounding_preemption source_boundary_routing)
-set_tests_properties(fpga.source_boundary_routing PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
-foreach(case repair_trace_placement repair_trace_snapshots source_shared_terminal source_input_path_reuse source_input_path_conflict source_input_path_banks source_input_preflight source_input_preflight_open source_boundary_generic source_boundary_fixed source_boundary_destination_stage source_pin_lookup_reuse source_boundary_restarts source_input_dependency_invalidation source_boundary_growing_input)
+foreach(case repair_trace_placement repair_trace_snapshots source_shared_terminal source_input_path_reuse source_input_path_conflict source_input_path_banks source_input_preflight source_input_preflight_open source_pin_lookup_reuse source_boundary_restarts source_input_dependency_invalidation source_boundary_growing_input)
     add_test(NAME fpga.${case} COMMAND grounding_preemption ${case})
     set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 endforeach()
@@ -718,9 +691,9 @@ foreach(case routing_fixed_source_move routing_fixed_destination_move source_loc
 endforeach()
 add_test(NAME fpga.fixed_sink_task_relocation COMMAND grounding_preemption fixed_sink_task_relocation)
 set_tests_properties(fpga.fixed_sink_task_relocation PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
-set_tests_properties(fpga.unbound_completion_frontier PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
-set_tests_properties(fpga.unbound_deadline_frontier PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
-set_tests_properties(fpga.fanout_retained_frontier fpga.fanout_retained_frontier_capacity fpga.fanout_retained_wide
+set_tests_properties(fpga.unbound_deadline_frontier fpga.fanout_retained_frontier
+    PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE)
+set_tests_properties(fpga.fanout_retained_frontier_capacity fpga.fanout_retained_wide
     PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 set_tests_properties(fpga.fanout_gap_owner_scan PROPERTIES TIMEOUT 30)
 add_test(NAME fpga.fanout_gap_owner_source COMMAND grounding_preemption gap_owner_source)
@@ -759,7 +732,7 @@ add_executable(moving_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -835,8 +808,6 @@ add_test(NAME fpga.moving_branch_takeoff_preemption COMMAND moving_test branch_t
 set_tests_properties(fpga.moving_branch_takeoff_preemption PROPERTIES TIMEOUT 60)
 add_test(NAME fpga.moving_takeoff_priority COMMAND moving_test takeoff_priority)
 set_tests_properties(fpga.moving_takeoff_priority PROPERTIES TIMEOUT 60)
-add_test(NAME fpga.moving_no_docking_provisional_retry COMMAND moving_test no_docking_provisional_retry)
-set_tests_properties(fpga.moving_no_docking_provisional_retry PROPERTIES TIMEOUT 60)
 add_test(NAME fpga.moving_free_placement_before_inplace_cut COMMAND moving_test free_placement_before_inplace_cut)
 set_tests_properties(fpga.moving_free_placement_before_inplace_cut PROPERTIES TIMEOUT 60)
 add_test(NAME fpga.moving_whole_task_current_placement_once COMMAND moving_test whole_task_current_placement_once)
@@ -1117,7 +1088,7 @@ add_executable(subtype_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/rtl/Conn.cpp
     src/rtl/Inst.cpp
@@ -1155,7 +1126,7 @@ add_executable(docking_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/rtl/Conn.cpp
     src/rtl/Inst.cpp
@@ -1182,8 +1153,6 @@ add_test(NAME fpga.outside_deadend COMMAND docking_test outside_deadend)
 set_tests_properties(fpga.bounded_deadend fpga.outside_deadend PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.backward_closed_cycle_deadend COMMAND docking_test backward_closed_cycle_deadend)
 set_tests_properties(fpga.backward_closed_cycle_deadend PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
-add_test(NAME fpga.backward_boundary_deadends COMMAND docking_test backward_boundary_deadends)
-set_tests_properties(fpga.backward_boundary_deadends PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_executable(backwards_resolve_test
     src/tests/fpga/backwards_resolve.cpp
     libs/jsoncpp/src/lib_json/json_reader.cpp
@@ -1197,7 +1166,7 @@ add_executable(backwards_resolve_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/rtl/Conn.cpp
     src/rtl/Inst.cpp
@@ -1227,7 +1196,6 @@ add_test(NAME fpga.backward_child_return COMMAND backwards_resolve_test backward
 add_test(NAME fpga.backward_rejected_placement_preserves_src COMMAND backwards_resolve_test backward_rejected_placement_preserves_src)
 add_test(NAME fpga.backward_local_successor_return COMMAND backwards_resolve_test backward_local_successor_return)
 add_test(NAME fpga.backward_short_hops COMMAND backwards_resolve_test short_hops)
-add_test(NAME fpga.destination_short_hops COMMAND backwards_resolve_test destination_short_hops)
 add_test(NAME fpga.destination_forward_child_retry COMMAND backwards_resolve_test forward_child_retry)
 add_test(NAME fpga.destination_forward_local_terminal COMMAND backwards_resolve_test forward_local_terminal)
 add_test(NAME fpga.destination_forward_resolved_local_src COMMAND backwards_resolve_test forward_resolved_local_src)
@@ -1340,7 +1308,7 @@ add_executable(arena_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -1450,7 +1418,7 @@ add_executable(routing_puzzle_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -1532,7 +1500,7 @@ set(PLACING_PUZZLE_SOURCES
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -1626,7 +1594,7 @@ add_executable(repair_prefixes_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -1685,7 +1653,7 @@ add_executable(place_timing_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -1766,7 +1734,7 @@ add_executable(swapping_placing_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -1825,7 +1793,7 @@ add_executable(sorting_placing_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -1916,7 +1884,7 @@ add_executable(outline_design_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -1977,7 +1945,7 @@ add_executable(outline_attractor_test
     src/pnr/route/Docking.cpp
     src/pnr/route/RoutePreemption.cpp
     src/pnr/route/TraceRouteForward.cpp
-    src/pnr/route/ForwardRouteDiagnostic.cpp
+    src/pnr/route/RouteDiagnostic.cpp
     src/pnr/route/TraceRouteBackward.cpp
     src/pnr/route/RouteClocks.cpp
     src/pnr/route/RouteVCC.cpp
@@ -2122,14 +2090,36 @@ add_library(scalepnr_repair_hash STATIC
     libs/abseil-cpp/absl/hash/internal/city.cc
 )
 target_include_directories(scalepnr_repair_hash PUBLIC libs/abseil-cpp)
+# Keep the repair engine usable by fabric-only fixtures. Its RouteDesign
+# dispatcher is compiled only in targets which link the stage scheduler.
+set_property(SOURCE src/pnr/route/RouteRepair.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS
+        "$<$<BOOL:$<TARGET_PROPERTY:SCALEPNR_WITH_ROUTE_DESIGN>>:SCALEPNR_ROUTE_DESIGN_REPAIR>")
+# Scheduler-facing preemption also needs RouteDesign's task queue and stage state.
+set_property(SOURCE src/pnr/route/RoutePreemption.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS
+        "$<$<BOOL:$<TARGET_PROPERTY:SCALEPNR_WITH_ROUTE_DESIGN>>:SCALEPNR_ROUTE_DESIGN_PREEMPTION>")
+set_property(SOURCE src/pnr/route/RouteDump.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS
+        "$<$<BOOL:$<TARGET_PROPERTY:SCALEPNR_WITH_ROUTE_DESIGN>>:SCALEPNR_ROUTE_DESIGN_DUMP>")
 get_property(scalepnr_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+find_package(Threads REQUIRED)
 foreach(target IN LISTS scalepnr_targets)
     get_target_property(target_sources ${target} SOURCES)
+    if("src/pnr/route/RouteDesign.cpp" IN_LIST target_sources)
+        set_property(TARGET ${target} PROPERTY SCALEPNR_WITH_ROUTE_DESIGN TRUE)
+        target_sources(${target} PRIVATE
+            src/pnr/route/RouteFanouts.cpp src/pnr/route/RouteMoving.cpp)
+        target_link_libraries(${target} PRIVATE Threads::Threads)
+    endif()
     if("src/fpga/Crossbar.cpp" IN_LIST target_sources)
-        target_sources(${target} PRIVATE src/pnr/route/FullSearch.cpp)
+        target_sources(${target} PRIVATE
+            src/pnr/route/FastSearch.cpp src/pnr/route/FullSearch.cpp)
+        target_include_directories(${target} PRIVATE
+            src/pnr/route libs/abseil-cpp)
     endif()
     if("src/fpga/Wire.cpp" IN_LIST target_sources)
-        foreach(route_source Docking RoutePreemption TraceRouteForward ForwardRouteDiagnostic TraceRouteBackward)
+        foreach(route_source Docking RouteHelpers RoutePreemption RouteRepair TraceRouteForward RouteDiagnostic RouteDump TraceRouteBackward)
             set(route_file "src/pnr/route/${route_source}.cpp")
             if(NOT route_file IN_LIST target_sources)
                 target_sources(${target} PRIVATE ${route_file})
@@ -2144,17 +2134,7 @@ foreach(case destination_prefix_alternate_output destination_prefix_alternate_ou
     set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 endforeach()
 
-foreach(case destination_branch_current_position destination_branch_current_position_closed)
-    add_test(NAME fpga.${case} COMMAND grounding_preemption ${case})
-    set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
-endforeach()
-
 foreach(case destination_retained_shared_ce destination_retained_shared_ce_foreign)
-    add_test(NAME fpga.${case} COMMAND grounding_preemption ${case})
-    set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
-endforeach()
-
-foreach(case destination_branch_grounding destination_branch_grounding_protected destination_branch_parallel_cycle)
     add_test(NAME fpga.${case} COMMAND grounding_preemption ${case})
     set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 endforeach()

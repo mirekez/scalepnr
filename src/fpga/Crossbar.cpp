@@ -192,11 +192,7 @@ void jumpTargetBucket(Coord diff, int& target_dx, int& target_dy)
     target_dy = scaledDirectionAxis(diff.y, max_abs);
 }
 
-struct JumpBucket
-{
-    int dx = 0;
-    int dy = 0;
-};
+using JumpBucket = CBType::AngleBucket;
 
 // Classify a dot product for exact angle comparison during priority setup.
 int angleHalf(int dot)
@@ -265,7 +261,9 @@ std::array<JumpBucket, 224> makeJumpBucketOrder()
                 if (std::max(std::abs(dx), std::abs(dy)) != length) {
                     continue;
                 }
-                order[index++] = JumpBucket{dx, dy};
+                order[index++] = JumpBucket{
+                    static_cast<int8_t>(dx), static_cast<int8_t>(dy),
+                    static_cast<uint16_t>(jumpIndexForDelta(dx, dy, 0))};
             }
         }
     }
@@ -1965,22 +1963,12 @@ uint16_t CBType::hopDirectionIndex(Coord delta)
     return static_cast<uint16_t>((delta.x + 7) * 15 + delta.y + 7);
 }
 
-// Read one indexed direction for backward physical-hop selection.
-uint16_t CBType::priorityDirection(Coord angle, uint16_t rank)
+// Share the crossbar's precomputed ordering with the routing selectors.
+const std::array<CBType::AngleBucket, 224> &CBType::angleOrder(Coord angle)
 {
     int dx = 0, dy = 0;
     jumpTargetBucket(angle, dx, dy);
-    if (dx == 0 && dy == 0)
-    {
-        if (rank == 0)
-            return 7 * 15 + 7;
-        --rank;
-    }
-
-    if (rank >= 224)
-        return 7 * 15 + 7;
-    const auto delta = priorityBucketOrder(dx, dy)[rank];
-    return static_cast<uint16_t>((delta.dx + 7) * 15 + delta.dy + 7);
+    return priorityBucketOrder(dx, dy);
 }
 
 // Read direct typed connectivity for the trace's single LOCAL/JOINT choice.
@@ -1999,92 +1987,4 @@ NodeMask CBType::sourceMask(CBNodeNameType from_type, int from_value) const
     default: return {};
     }
 
-}
-
-// Each call consumes one available SRC; the caller owns the Tile's cursor.
-// The fixed angle and lane tables preserve the existing priority order.
-int CBType::fastSearchNextHop(const Coord& angle, FastSearchCursor& cursor,
-                              const NodeMask& allowed)
-{
-    if (!cursor.initialized)
-    {
-        cursor.remaining = allowed;
-        cursor.initialized = true;
-    }
-
-    cursor.remaining &= allowed;
-    int dx = 0, dy = 0;
-    jumpTargetBucket(angle, dx, dy);
-    const auto& order = priorityBucketOrder(dx, dy);
-    static const std::array<NodeMask, 16> lane_masks = []
-    {
-        std::array<NodeMask, 16> masks;
-        for (int src = 0; src < CB_MAX_NODES; ++src)
-            masks[src & 15].setBit(src);
-        return masks;
-    }();
-    while (cursor.remaining != NodeMask{})
-    {
-        if (cursor.phase >= 2)
-        {
-            const int src = cursor.remaining.firstSetBit();
-            cursor.remaining.clearBit(src);
-            return src;
-        }
-
-        if (cursor.next_bucket == order.size())
-        {
-            ++cursor.phase;
-            cursor.next_bucket = 0;
-            continue;
-        }
-
-        const auto bucket = order[cursor.next_bucket];
-        if (cursor.phase == 0)
-        {
-            const NodeMask priority =
-                cursor.remaining & priority_srcs_by_delta.get(
-                    jumpIndexForDelta(bucket.dx, bucket.dy, 0)).jump;
-            for (const auto& lane : lane_masks)
-            {
-                const int src = (priority & lane).firstSetBit();
-                if (src < 0)
-                    continue;
-                cursor.remaining.clearBit(src);
-                return src;
-            }
-        }
-
-        else
-        {
-            for (int lane = 0; lane < 16; ++lane)
-            {
-                const int src = jumpIndexForDelta(bucket.dx, bucket.dy, lane);
-                if (!cursor.remaining.testBit(src))
-                    continue;
-                cursor.remaining.clearBit(src);
-                return src;
-            }
-        }
-
-        ++cursor.next_bucket;
-    }
-
-    return -1;
-}
-
-// Filter current occupancy inside the selector, keeping the Tile frame small.
-int CBType::fastSearchNextHop(const Coord& angle, FastSearchCursor& cursor,
-                              const NodeMask& connected, const NodeMask& occupied)
-{
-    const NodeMask allowed = connected & ~occupied;
-    return fastSearchNextHop(angle, cursor, allowed);
-}
-
-// Typed selection reads the original connectivity masks without enumeration.
-int CBType::fastSearchNextHop(const Coord& angle, FastSearchCursor& cursor,
-                              CBNodeNameType from_type, int from_value)
-{
-    ensureDerivedMasks();
-    return fastSearchNextHop(angle, cursor, sourceMask(from_type, from_value));
 }

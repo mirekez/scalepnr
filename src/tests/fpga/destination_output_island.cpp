@@ -1,3 +1,5 @@
+#include "route/RouteDump.h"
+#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 #include <filesystem>
@@ -86,8 +88,8 @@ bool traceAffected(pnr::RouteDesign& router,pnr::RouteDesign::RouteTask& task) {
 // affected output failed immediately. Preserve the captured free component,
 // resource/CB split, trigger arrival and output pin. Unrelated occupied exits
 // are omitted, rather than represented by ownerless busy bits. This isolates
-// a legal local Takeoff with a disconnected downstream route. Placement must
-// not perform a broad output proof; the later routing task reports the island.
+// a legal local Takeoff with a disconnected downstream route. The move
+// completes the trigger and then repairs the output or fails in that call.
 // The open control adds one bridge out of that same island. Textual names are
 // synthetic throughout. Both cases exercise production Destination Moving.
 void destination_output_island_regression(int mode) {
@@ -152,8 +154,9 @@ void destination_output_island_regression(int mode) {
   if(open) {f.edge({58,7},load_cb,818,3903,3903);f.terminal(load_cb,3903,87);}
   rtl::Net* victim=nullptr;
   if(mode==2) {
-    // The same output bridge requires Grounding preemption. A free-only
-    // negative must not reject this placement or cut this owner speculatively.
+    // The output bridge needs Grounding preemption. Its transit owner has
+    // another SRC from the same DST, so both repairs can finish while the
+    // requesting connections keep their leases.
     const C va{62,16},vb{65,18};slots(f,va,va,0);slots(f,vb,vb,0);
     output(va,"LUT5",3,201);input(vb,"LUT5","I0",3,202);
     auto* a=f.cell("FILL_TRANSIT_DRIVER","LUT5",{{"O",true}},va,3);
@@ -167,6 +170,8 @@ void destination_output_island_regression(int mode) {
     arc(f,{63,17,4,3903},{63,17,1,3904});
     arc(f,{63,17,1,3904},{63,17,0,87});
     fabric.joint_src[3904].jump.setBit(3911);
+    f.edge(load_cb, vb, 3910, 3912, 3912);
+    f.terminal(vb, 3912, 202);
     install(f,*victim,a,"O",b,"I0",{f.pin(va,201,true),
         f.edge(va,load_cb,201,3910,3910,true),transit,
         f.terminal(vb,3911,202),f.pin(vb,202,false)});
@@ -182,22 +187,37 @@ void destination_output_island_regression(int mode) {
   pnr::RouteDesign::RouteTask task{f.control,moving,trigger,"O","I4",SourceInputFixture::port(*moving,"I4").makeNetName()};
   task.fanout=task.endpoints_prepared=true;
   std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;
-  auto victim_state=[&] {
-    std::ostringstream out;if(victim)fpga::dumpNetRouteHistory(*victim,out);return out.str();
-  };
-  const auto victim_before=victim_state();
-  const bool moved=router.moveUnfinishedCell(task,&affected,&task,&reason);
-  require(victim_state()==victim_before,"output placement preview cut a transit owner");
-  require(moved,"local placement and recursive input routing failed: "+reason);
-  require(std::any_of(affected.begin(),affected.end(),[&](const auto& next) {
-    return next.net==signal && next.from==endpoint && next.to==sink;
-  }),"relocation lost the unfinished output task");
-  bool outputs=true;
-  for(auto& next:affected)outputs&=traceAffected(router,next);
-  std::cout<<"FILL_OUTPUT_ISLAND mode="<<mode<<" moved="<<moved<<" outputs="<<outputs
-      <<" at=("<<moving->coord.x<<','<<moving->coord.y<<") reason="<<reason<<'\n';
-  require(outputs==open,"output routing confused a disconnected island with its open bridge");
-  if(mode==2)require(victim_state()!=victim_before,"preemption control did not use its transit bridge");
+  std::string failure;
+  bool moved = false;
+  try {
+    moved = router.moveUnfinishedCell(task, &affected, &task, &reason);
+  } catch (const std::runtime_error &error) {
+    failure = error.what();
+  }
+  pnr::RouteDesign::RouteTask output_task{
+      endpoint, sink, signal, "O", "I0",
+      SourceInputFixture::port(*sink, "I0").makeNetName()};
+  require(router.routeTaskIsComplete(task),
+      "Moving did not finish the trigger before repairing its output");
+  require(router.routeTaskIsComplete(output_task) == open,
+      "blocking output repair confused a disconnected island with its open bridge");
+  require(router.pending_route_todo.empty() &&
+      std::none_of(affected.begin(), affected.end(), [&](const auto &next) {
+        return next.net == signal && next.from == endpoint && next.to == sink;
+      }), "Moving deferred an invalidated output");
+  if (open) {
+    require(moved && failure.empty(),
+        "Moving failed despite a repairable output: " + failure + reason);
+  } else {
+    require(!moved && router.route_stage_failed &&
+        failure.find("could not repair a cut routing binding") != std::string::npos,
+        "Moving did not stop on the disconnected output: " + failure);
+  }
+  if (victim) {
+    require(router.route_stats.preempt_success &&
+        fpga::isRouteComplete(victim->routes[0].owner->wires[victim->routes[0].route_index]),
+        "output Grounding did not finish the transit owner's bypass");
+  }
   require(moving->tile.peer==&f.tile(candidate),"unexpected selected placement");
   require(endpoint->tile.peer==moving->tile.peer && endpoint->pos==129,
       "generated endpoint was not rehomed/restored with its driver");

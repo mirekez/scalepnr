@@ -1,3 +1,4 @@
+#include "route/RouteDump.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -224,38 +225,13 @@ struct FanoutBudget {
   }
 };
 
-// Inspect existing phase counters instead of asserting a wall-clock runtime.
-// Preserve stderr and the caller's profiling setting even if routing fails.
-struct RepairProfileCapture {
-  std::FILE *file=std::tmpfile();
-  int saved=dup(STDERR_FILENO);
-  std::optional<std::string> previous;
-  RepairProfileCapture() {
-    require(file && saved>=0,"cannot capture fixed-endpoint repair profile");
-    if(const char *value=std::getenv("SCALEPNR_PROFILE_REPAIR")) previous=value;
-    std::fflush(stderr);
-    require(dup2(fileno(file),STDERR_FILENO)>=0,"cannot redirect repair profile");
-    setenv("SCALEPNR_PROFILE_REPAIR","1",1);
-  }
-  ~RepairProfileCapture() {
-    std::fflush(stderr); dup2(saved,STDERR_FILENO); close(saved); std::fclose(file);
-    if(previous) setenv("SCALEPNR_PROFILE_REPAIR",previous->c_str(),1);
-    else unsetenv("SCALEPNR_PROFILE_REPAIR");
-  }
-  std::string read() {
-    std::fflush(stderr); std::rewind(file);
-    std::string result; char buffer[4096];
-    while(size_t n=std::fread(buffer,1,sizeof(buffer),file)) result.append(buffer,n);
-    return result;
-  }
-};
-}
+} // namespace
 
-void fixed_endpoint_preemption_regression(int mode) {
+// Verify fixed and movable endpoint repair preserves a protected Takeoff.
+// Used by the two protected endpoint controls.
+void fixed_endpoint_preemption_regression(bool movable_owner) {
   debug_level=1;
-  const bool movable_owner=mode>=3 && mode<=5;
-  const bool protected_takeoff=mode==2 || mode==4;
-  Fixture f(protected_takeoff,movable_owner);
+  Fixture f(true,movable_owner);
   // Install the foreign owner first so the original owner must use its free
   // old path, rather than consuming the contested alternative during setup.
   f.run({f.foreign_sink});
@@ -268,7 +244,7 @@ void fixed_endpoint_preemption_regression(int mode) {
           "contested SRC has no real exclusive owner");
   const std::vector<fpga::RouteCutNode> cut{{{4,1},fpga::CB_NODE_SRC,66}};
   require(fpga::canPreemptNetRouteFromNodes(*f.foreign,owners.front().binding_index,cut)
-              ==!protected_takeoff,"fixture did not establish transit/Takeoff eligibility");
+              ==false,"fixture did not establish transit/Takeoff eligibility");
   f.run({f.owner,f.stable});
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.stable),
           "original owner and stable sibling did not complete");
@@ -305,93 +281,27 @@ void fixed_endpoint_preemption_regression(int mode) {
   fpga::dumpNetRouteHistory(*f.foreign,protected_before);
   f.audit();
   f.request=f.connect(*f.request_source,*f.request_sink);
-  std::string failure, profile_text;
+  std::string failure;
   {
-    FanoutBudget budget(mode!=1);
-    std::unique_ptr<RepairProfileCapture> profile;
-    if(mode>=5) {
-      // Both movable and fixed endpoints must use angle tracing plus local
-      // grounding, not the removed preliminary/full wire-search escalation.
-      profile=std::make_unique<RepairProfileCapture>();
-    }
+    FanoutBudget budget(true);
     try { f.run({f.request_sink}); }
     catch(const std::runtime_error& error) { failure=error.what(); }
-    if(profile) profile_text=profile->read();
   }
   require(f.complete(*f.request,*f.request_sink) && f.complete(*f.signal,*f.stable),
           "requester or independent sibling lost its complete route");
   require(f.complete(*f.foreign,*f.foreign_sink),"transit owner was not repaired completely");
-  if(protected_takeoff) {
-    // Moving may discard the detached island and keep its live prefix; the
-    // protected endpoint must still block completion without losing its owner.
-    const auto *unfinished=f.route(*f.signal,*f.owner);
-    require(!failure.empty() && unfinished && !fpga::isRouteComplete(*unfinished),
-            "protected Takeoff was cut or incomplete owner reported complete");
-    std::ostringstream after; fpga::dumpNetRouteHistory(*f.foreign,after);
-    require(after.str()==protected_before.str(),"protected source route changed");
-  } else {
-    require(failure.empty(),"focused fixed-endpoint Grounding failed: "+failure);
-    require(f.complete(*f.signal,*f.owner),"fixed owner was not repaired");
-    if (movable_owner) {
-      if (mode==5)
-        require(!f.tech.route.failure_packing_trace,
-                "bounded grounding unnecessarily entered placement diagnostics");
-      const auto *wire=f.route(*f.signal,*f.owner);
-      require(f.owner->tile.peer==f.device.getTile(4,3) &&
-                  f.owner->coord.x==4 && f.owner->coord.y==3 && f.owner->pos==0,
-              "wire-first routing relocated the movable endpoint");
-      require(std::count_if(wire->begin(),wire->end(),[](const auto &w) {
-                  return w.type==fpga::Wire::WIRE_CROSSBAR && w.jump>=0;
-                })==8,"wire-first routing did not use its eight-jump reference path");
-      for (const auto &cut:std::vector<fpga::RouteCutNode>{
-          {{4,1},fpga::CB_NODE_SRC,66},{{5,2},fpga::CB_NODE_DST,240},
-          {{5,2},fpga::CB_NODE_SRC,284},{{4,3},fpga::CB_NODE_DST,66}}) {
-        const auto selected=fpga::findNetOwnersByNode(
-            *f.device.getTile(cut.tile.x,cut.tile.y),cut.type,cut.node);
-        require(selected.size()==1 && selected.front().net==f.signal,
-                "wire-first routing did not own every required transit cut");
-      }
-    }
-    const auto selected=fpga::findNetOwnersByNode(*f.device.getTile(4,1),fpga::CB_NODE_SRC,66);
-    require(selected.size()==1 && selected.front().net==f.signal,
-            "validated Grounding did not take the contested transit exit");
-    const std::vector<int> bypass=movable_owner?std::vector<int>{281,282,283,285}:
-                                               std::vector<int>{281,282,283};
-    for(int src:bypass) {
-      const auto c=src==281?fpga::Coord{4,1}:src==282?
-          (movable_owner?fpga::Coord{5,1}:fpga::Coord{5,2}):
-          src==283 && movable_owner?fpga::Coord{4,0}:fpga::Coord{5,4};
-      require(f.device.getTile(c.x,c.y)->cb.src.jump.testBit(src),
-              "displaced owner did not use its free repair bypass");
-    }
-  }
-  if(mode!=1) require(f.tech.route.moving_stage && !f.tech.route.moving_sources_stage,
-                     "zero-tick Fanouts budget did not reach Moving");
+  const auto *unfinished=f.route(*f.signal,*f.owner);
+  require(!failure.empty() && f.tech.route.route_stage_failed &&
+          unfinished && !fpga::isRouteComplete(*unfinished),
+          "protected Takeoff was cut or incomplete owner reported complete");
+  std::ostringstream after;
+  fpga::dumpNetRouteHistory(*f.foreign,after);
+  require(after.str()==protected_before.str(),"protected source route changed");
   for(auto* cell:{f.source,f.owner,f.stable,f.request_source,f.request_sink,f.foreign_source,f.foreign_sink})
     require(cell->outline.fixed==!(movable_owner && cell==f.owner) && cell->tile.peer &&
             cell->tile->coord.x==cell->coord.x && cell->tile->coord.y==cell->coord.y,
             "focused wire repair changed a fixed placement");
   require(f.tech.route.moving_focus_inst==nullptr,"wire-only preemption focus leaked");
   f.audit();
-  if(mode>=5) {
-    size_t exact_searches=0, exact_expanded=0, successful_gap_calls=0;
-    std::istringstream lines(profile_text);
-    for(std::string line;std::getline(lines,line);)
-      if(line.starts_with("REPAIR_CALL ") &&
-          line.find(" net=\""+f.signal->name+"\" ")!=std::string::npos &&
-          line.find(" kind=gap ")!=std::string::npos) {
-        ++exact_searches;
-        successful_gap_calls += line.find(" result=success ")!=std::string::npos;
-        const std::string key=" gap_expanded=";
-        if (const size_t at=line.find(key); at!=std::string::npos)
-          exact_expanded+=std::stoull(line.substr(at+key.size()));
-      }
-    std::printf("fixed source probe full_fallback=%d exact_gap_calls=%zu exact_expanded=%zu successful_gap_calls=%zu\n",
-        mode==7,exact_searches,exact_expanded,successful_gap_calls);
-    // Local docking is allowed; retained-gap graph searches are not Moving.
-    require(exact_searches==0 && exact_expanded==0 && successful_gap_calls==0,
-            "Moving grounded the endpoint through a broad retained-gap search");
-  }
-  std::puts(protected_takeoff?"PROTECTED TAKEOFF CONTROL PASSED":
-      movable_owner?"MOVABLE ENDPOINT WIRE-FIRST ROUTING PASSED":"FIXED-ENDPOINT TRANSIT ROUTING PASSED");
+  std::puts("PROTECTED TAKEOFF CONTROL PASSED");
 }

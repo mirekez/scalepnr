@@ -48,8 +48,7 @@ void source_shared_terminal_regression() {
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","output_signal"};
   task.endpoints_prepared=true;
   std::string reason;
-  const bool done=router.moveUnfinishedSource(task,nullptr,&reason,nullptr,nullptr,
-      nullptr,nullptr,false);
+  const bool done=router.moveUnfinishedSource(task,nullptr,&reason);
   std::cout<<"shared input move="<<done<<" reason="<<reason<<'\n';
   // A same-signal occupied terminal must not make this unique useful bank fail.
   require(done && f.source->tile.peer==&target,"shared-terminal placement rejected: "+reason);

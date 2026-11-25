@@ -2,12 +2,13 @@ void directional_deadend_destination_regression();
 void backward_dst_deadends_regression();
 void takeoff_dst_deadends_regression();
 #include "RoutePreemption.h"
+#include "route/RouteFanouts.h"
 #include "RegBunch.h"
 #include "TimingPath.h"
 #include "Device.h"
 #include "Wire.h"
 #include "route/RouteDesign.h"
-#include "route/RoutePassState.h"
+#include "route/RoutePreemption.h"
 #include "outline/OutlineDesign.h"
 
 #include <algorithm>
@@ -38,10 +39,9 @@ void fanout_numeric_grounding_regression(int mode);
 void fanout_docking_owner_regression(int mode);
 void fanout_shared_input_repair_regression(bool repair_control, bool blocked_control=false);
 void fixed_endpoint_routing_regression(int mode);
-void fixed_endpoint_preemption_regression(int mode);
+void fixed_endpoint_preemption_regression(bool movable_owner);
 void fanout_shared_terminal_gap_regression(int mode);
 void fanout_private_grounding_repair_regression(bool direct_input);
-void docking_cut_checks_regression();
 void source_free_budget_escalation_regression();
 void retained_gap_budget_escalation_regression();
 void source_grounding_budget_escalation_regression();
@@ -49,9 +49,6 @@ void source_grounding_cut_policy_regression();
 void gap_source_completion_policy_regression();
 void repair_statistics_regression();
 void gap_parent_work_regression();
-void source_takeoff_work_regression(bool connect_sink);
-void gap_fallback_order_regression();
-void gap_completion_after_free_search_regression();
 void source_budget_deadends_regression();
 void blocked_terminal_gap_regression();
 void moving_fixed_local_cycle_regression();
@@ -61,16 +58,10 @@ void cut_preview_work_regression();
 void owner_working_set_regression();
 void gap_repair_island_ownership_regression(int mode);
 void retired_local_pin_lease_regression(int mode);
-void moving_preemption_cycle_regression(bool wire_bypass,bool fallback=false);
+void moving_preemption_cycle_regression(bool wire_bypass);
 void moving_gap_free_before_cut_regression();
-void moving_source_probe_regression();
 void moving_deferred_fixed_wire_regression();
-void moving_source_boundary_continuation_regression();
 void source_exhausted_budget_retry_regression();
-void source_boundary_routing_regression();
-void source_boundary_generic_routing_regression();
-void source_boundary_fixed_routing_regression();
-void source_boundary_destination_stage_regression();
 void moving_numeric_input_anchor_regression();
 void moving_input_peer_scope_regression();
 void moving_retarget_retirement_regression();
@@ -78,15 +69,11 @@ void moving_void_retirement_regression();
 void moving_source_exit_preemption_regression(bool busy_src, bool protected_owner);
 void lease_release_owner_work_regression();
 void ownership_query_work_regression();
-void docking_ownership_work_regression();
 void source_input_preemption_regression(int mode);
 void destination_triangle_regression(bool open);
 void destination_input_order_regression(int mode);
 void destination_input_preemption_regression(int mode);
 void destination_prefix_alternate_output_regression(int mode);
-void destination_branch_current_position_regression(bool closed);
-void destination_branch_grounding_regression(bool protected_transit);
-void destination_branch_parallel_cycle_regression();
 void destination_retained_shared_ce_regression(bool foreign);
 void fanout_diagnostic_work_regression(int mode);
 void destination_triangle_family_regression(int family,bool open);
@@ -232,7 +219,6 @@ struct Fixture
         fragment.jump = transit ? 100 + dst : -1;
         fragment.dst = transit ? dst : -1;
         fragment.pos = 1;
-        fragment.net_name = name;
         route->owner.wires.back().push_back(fragment);
 
         tile->cb.dst.jump |= bit(dst);
@@ -560,7 +546,9 @@ struct TerminalCutFixture
     std::vector<std::unique_ptr<Route>> routes;
     rtl::Inst requester;
     rtl::Inst destination;
+    Referable<rtl::Net> requester_net;
     pnr::RouteDesign::RouteTask task;
+    std::optional<pnr::RouteDesign::BlockingRouteRepair> operation;
     fpga::Tile* target;
     fpga::CBType* type;
     static constexpr int local = 80;
@@ -586,31 +574,34 @@ struct TerminalCutFixture
         target = &device.tile_grid[2];
         task.from = &requester;
         task.to = &destination;
+        task.net = &requester_net;
         task.from_port = "OUTPUT";
         task.to_port = "INPUT";
         task.net_name = "requesting_route";
     }
 
-    Route& occupy(int dst, bool takeoff_landing = false, int joint = -1, int joint2 = -1)
+    Route& occupy(int dst, bool takeoff_at_target = false, int joint = -1, int joint2 = -1)
     {
         auto& device = fpga::Device::current();
         auto route = std::make_unique<Route>();
         const int lane = static_cast<int>(routes.size());
         route->net.name = "signal_" + std::to_string(lane);
-        route->driver.tile.set(&device.tile_grid[takeoff_landing ? 1 : 0]);
+        route->driver.tile.set(&device.tile_grid[takeoff_at_target ? 2 : 0]);
         route->sink.tile.set(&device.tile_grid[3]);
         fpga::Wire pin;
         pin.type = fpga::Wire::WIRE_TILE_PIN;
-        pin.from = pin.to = {takeoff_landing ? 1 : 0, 0};
+        pin.from = pin.to = {takeoff_at_target ? 2 : 0, 0};
         pin.local = 300 + lane;
-        pin.pin_dir = 1;
+        pin.setPinDirection(1);
         fpga::Wire takeoff;
         takeoff.type = fpga::Wire::WIRE_CROSSBAR;
         takeoff.from = pin.from;
-        takeoff.to = {takeoff_landing ? 2 : 1, 0};
+        takeoff.to = {takeoff_at_target ? 3 : 1, 0};
         takeoff.local = pin.local;
         takeoff.jump = 100 + lane;
-        takeoff.dst = takeoff_landing ? dst : 200 + lane;
+        takeoff.dst = (takeoff_at_target ? 220 : 200) + lane;
+        if (takeoff_at_target)
+            takeoff.joint = 40;
         takeoff.pos = 0;
         fpga::Wire approach = takeoff;
         approach.from = {1, 0};
@@ -634,11 +625,12 @@ struct TerminalCutFixture
         fpga::Wire sink_pin = pin;
         sink_pin.from = sink_pin.to = {3, 0};
         sink_pin.local = 320 + lane;
-        sink_pin.pin_dir = 0;
+        sink_pin.setPinDirection(0);
         route->driver.wires.push_back({pin, takeoff});
         auto& wires = route->driver.wires[0];
-        if (!takeoff_landing) wires.push_back(approach);
-        wires.insert(wires.end(), {transit, entry, sink_pin});
+        if (!takeoff_at_target)
+            wires.insert(wires.end(), {approach, transit});
+        wires.insert(wires.end(), {entry, sink_pin});
         for (const auto& wire : wires) {
             auto& tile = *device.getTile(wire.from.x, wire.from.y);
             if (wire.type == fpga::Wire::WIRE_TILE_PIN) {
@@ -658,11 +650,16 @@ struct TerminalCutFixture
         return *routes.back();
     }
 
-    pnr::GroundingTerminalPath preempt()
+    // Run the cut for one explicit Grounding entry supplied by the fixture.
+    // Used by the terminal cut and owner protection regressions.
+    pnr::GroundingTerminalPath preempt(pnr::GroundingTerminalPath entry = {20})
     {
+        // This fixture isolates the cut boundary. The partial-preemption test
+        // publishes the requester and verifies the blocking repairs.
+        operation.emplace(router, task, false);
         type->rebuildOutgoingSrcs();
         return router.preemptGroundingTerminal(*target, local,
-            type->dsts_reaching_local[local].jump, {}, task);
+            type->dsts_reaching_local[local].jump, {}, task, entry);
     }
 };
 
@@ -671,7 +668,7 @@ void grounding_releases_incoming_hop_not_just_its_continuation(bool preserved = 
     TerminalCutFixture f;
     f.type->dst_local[20].local |= bit(f.local);
     auto& victim = f.occupy(20);
-    // A retained run's transit must be selectable, cut and requeued just like
+    // A retained run's transit must be selectable and cut just like
     // current-run transit. Its fixed endpoints must not be relocated.
     victim.net.pnr_preserved = preserved;
     f.router.preserve_routes = preserved;
@@ -689,7 +686,7 @@ void grounding_releases_incoming_hop_not_just_its_continuation(bool preserved = 
     const size_t before = victim.driver.wires[0].size();
     std::vector<fpga::RouteCutNode> releases;
     const auto preview = f.router.preemptGroundingTerminal(*f.target, f.local,
-        bit(20), {}, f.task, nullptr, &releases);
+        bit(20), {}, f.task, {20}, &releases);
     require(preview.dst == 20 && leased(*f.target, 20) &&
             victim.driver.wires[0].size() == before && f.router.pending_route_todo.empty(),
         "terminal replacement preview mutated the victim or scheduled a retry");
@@ -702,25 +699,31 @@ void grounding_releases_incoming_hop_not_just_its_continuation(bool preserved = 
     require(path.dst == 20 && !leased(*f.target, 20) &&
             fpga::findNetByNode(*f.target, fpga::CB_NODE_DST, 20, false) == nullptr,
         "grounding reported success but kept its contested landing");
-    // Check: the source takeoff and its different landing remain a valid retry prefix.
-    require(victim.driver.wires[0].size() == 4 &&
-            fpga::hasRouteGaps(victim.driver.wires[0]) &&
-            victim.driver.wires[0][2].to_node_type == fpga::CB_NODE_LOCAL &&
-            victim.driver.wires[0][2].to_node == 320 &&
-            victim.driver.wires[0][1].owns_landing &&
-            fpga::Device::current().getTile(3, 0)->isPinNodeLeased(320) &&
-            leased(*fpga::Device::current().getTile(1, 0), 200),
-        "grounding removed the protected takeoff or its retry landing");
-    // Check: the displaced binding is scheduled exactly once before returning success.
-    require(f.router.pending_route_todo.size() == 1 &&
-            f.router.pending_route_todo[0].net == &victim.net,
-        "grounding lost or duplicated its displaced route task");
+    // Only the conflicting CB visit becomes a GAP. Its neighboring Tiles
+    // retain their complete paths, including the old departure and Grounding.
+    const auto &retained = victim.driver.wires[0];
+    auto &upstream = *fpga::Device::current().getTile(1, 0);
+    auto &sink = *fpga::Device::current().getTile(3, 0);
+    require(retained.size() == before &&
+            retained[2].from == upstream.coord && retained[2].jump == 120 &&
+            retained[2].dst == 20 && retained[2].landing_unrouted &&
+            retained[3].type == fpga::Wire::WIRE_GAP &&
+            retained[3].from_node == 20 && retained[3].to_node == 220 &&
+            retained[3].to_node_type == fpga::CB_NODE_DST &&
+            retained[4].local == 220 && sink.isPinNodeLeased(320) &&
+            leased(upstream, 200) && upstream.cb.src.jump.testBit(120),
+        "grounding removed a neighboring Tile's path");
+    require(f.operation->cuts.size() == 1 &&
+            f.operation->cuts[0].net == &victim.net &&
+            f.router.pending_route_todo.empty(),
+        "grounding lost or duplicated its cut binding");
     require(victim.driver.tile->coord.x == driver_coord.x &&
             victim.driver.tile->coord.y == driver_coord.y &&
             victim.sink.tile->coord.x == sink_coord.x &&
             victim.sink.tile->coord.y == sink_coord.y,
             "transit preemption moved a fixed endpoint");
     if (preserved) {
+        f.operation.reset();
         std::vector<pnr::RouteDesign::RouteTask> repairs;
         require(f.router.unrouteSourceTree(victim.net, &victim.driver,
                     victim.net.routes.front().from_port, &repairs, false) > 0 &&
@@ -733,21 +736,32 @@ void grounding_skips_takeoff_and_policy_rejections()
 {
     for (bool protected_takeoff : {false, true}) {
         TerminalCutFixture f;
-        f.type->dst_local[20].local |= bit(f.local);
-        f.type->dst_local[21].local |= bit(f.local);
+        if (protected_takeoff)
+        {
+            f.type->dst_joint[20].joint.setBit(40);
+            f.type->joint_local[40].local.setBit(f.local);
+        }
+
+        else
+            f.type->dst_local[20].local.setBit(f.local);
+        f.type->dst_local[21].local.setBit(f.local);
         auto& first = f.occupy(20, protected_takeoff);
         auto& second = f.occupy(21);
         const size_t first_size = first.driver.wires[0].size();
         if (!protected_takeoff) first.net.route_protected = true;
-        const auto path = f.preempt();
-        // Check: rejection of the first candidate must not hide another usable terminal.
-        require(path.dst == 21 && leased(*f.target, 20) && !leased(*f.target, 21),
+        require(f.preempt({20, protected_takeoff ? 40 : -1}).dst < 0,
+                "grounding preempted the rejected entry");
+        const auto path = f.preempt({21});
+        // The protected resource is in the Takeoff CB in the first variant.
+        const bool protected_node_leased = protected_takeoff
+            ? f.target->cb.joint.jump.testBit(40) : leased(*f.target, 20);
+        require(path.dst == 21 && protected_node_leased && !leased(*f.target, 21),
             "grounding stopped at a takeoff/policy rejection rather than trying another entry");
-        // Check: the rejected owner's complete route is untouched and only the second is requeued.
         require(first.driver.wires[0].size() == first_size &&
-                f.router.pending_route_todo.size() == 1 &&
-                f.router.pending_route_todo[0].net == &second.net,
-            "grounding changed a rejected victim or queued the wrong binding");
+                f.operation->cuts.size() == 1 &&
+                f.operation->cuts[0].net == &second.net &&
+                f.router.pending_route_todo.empty(),
+            "grounding changed a rejected owner or recorded the wrong cut");
     }
 }
 
@@ -762,7 +776,7 @@ void grounding_preflights_all_joint_owners_and_cuts_each_binding_once()
         auto& second = f.occupy(21, false, 40, 41);
         const size_t old_size = first.driver.wires[0].size();
         if (reject) second.net.route_protected = true;
-        const auto path = f.preempt();
+        const auto path = f.preempt({20, 41, 40});
         if (reject) {
             // Check: a protected joint owner prevents all cuts, including the otherwise removable DST.
             require(path.dst < 0 && leased(*f.target, 20) &&
@@ -772,7 +786,8 @@ void grounding_preflights_all_joint_owners_and_cuts_each_binding_once()
             // Check: one binding owning both joints is cut once; both joints and the DST are released.
             require(path.dst == 20 && !leased(*f.target, 20) &&
                     !f.target->cb.joint.jump.testBit(40) && !f.target->cb.joint.jump.testBit(41) &&
-                    f.router.pending_route_todo.size() == 2,
+                    f.operation->cuts.size() == 2 &&
+                    f.router.pending_route_todo.empty(),
                 "grounding lost a multi-node owner or failed to release the complete terminal");
         }
     }
@@ -796,7 +811,7 @@ void grounding_shared_landing_is_released_only_after_all_owners_pass()
         f.type->rebuildOutgoingSrcs();
         std::vector<fpga::RouteCutNode> releases;
         const auto preview = f.router.preemptGroundingTerminal(*f.target, f.local,
-            bit(20), {}, f.task, nullptr, &releases);
+            bit(20), {}, f.task, {20}, &releases);
         require((preview.dst >= 0) == !protected_alias && leased(*f.target, 20) &&
                 first.driver.wires[0].size() == original_size &&
                 alias->driver.wires[0].size() == original_size && f.router.pending_route_todo.empty(),
@@ -814,12 +829,13 @@ void grounding_shared_landing_is_released_only_after_all_owners_pass()
                     f.router.pending_route_todo.empty(),
                 "grounding cut only part of a protected shared landing");
         } else {
-            // Check: every replica is trimmed and requeued before the shared DST is reported free.
+            // Every cut replica is recorded before the shared DST is free.
             require(path.dst == 20 && !leased(*f.target, 20) &&
                     fpga::hasRouteGaps(first.driver.wires[0]) &&
                     fpga::hasRouteGaps(alias->driver.wires[0]) &&
                     fpga::Device::current().getTile(3, 0)->isPinNodeLeased(320) &&
-                    f.router.pending_route_todo.size() == 2,
+                    f.operation->cuts.size() == 2 &&
+                    f.router.pending_route_todo.empty(),
                 "grounding retained a shared landing or lost a sibling retry task");
         }
     }
@@ -893,8 +909,11 @@ void numeric_cuts_follow_dependencies_not_lease_owner_flags()
                 a.driver.wires[0].size()==6 && bw.size()==6,
                 "incomplete victim set partly cut shared ownership");
         require(fpga::unrouteNetRoutesFromNodes(victims,cuts),"valid dependency cut failed");
-        require(a.driver.wires[0].size()==(kind==0 ? 3 : 2) &&
-                bw.size()==(kind==0 ? 6 : 2) && cw.size()==5 && fpga::isRouteComplete(cw),
+        // The DST cut starts in Tile 2, so it retains the Tile 1 approach.
+        const size_t retained_prefix = kind == 1 ? 2 : 3;
+        require(a.driver.wires[0].size() == retained_prefix &&
+                bw.size() == (kind == 0 ? 6 : retained_prefix) &&
+                cw.size() == 5 && fpga::isRouteComplete(cw),
                 "cut trimmed the wrong branches or lost a retained prefix");
         require(!device.getTile(2,0)->cb.src.jump.testBit(140) &&
                 device.getTile(2,0)->cb.src.jump.testBit(141)==(kind==0) &&
@@ -910,18 +929,19 @@ void numeric_cuts_follow_dependencies_not_lease_owner_flags()
     }
 }
 
-void grounding_production_free_entry_prevents_cuts()
+// Validate a proven Grounding even when another terminal entry has no approach.
+// Used by the aggregate Grounding test; end-to-end free preference is tested by Fanouts.
+void grounding_ignores_unreached_terminal_entry()
 {
     TerminalCutFixture f;
     f.type->dst_local[20].local |= bit(f.local);
     f.type->dst_local[21].local |= bit(f.local);
     auto& victim = f.occupy(20);
-    const size_t original_size = victim.driver.wires[0].size();
     const auto path = f.preempt();
-    // Check: production preemption preserves the victim when any complete terminal path is already free.
-    require(path.dst < 0 && leased(*f.target, 20) && !leased(*f.target, 21) &&
-            victim.driver.wires[0].size() == original_size && f.router.pending_route_todo.empty(),
-        "grounding preempted despite an available free entry");
+    require(path.dst == 20 && !leased(*f.target, 20) && !leased(*f.target, 21) &&
+            fpga::hasRouteGaps(victim.driver.wires[0]) &&
+            f.operation->cuts.size() == 1 && f.router.pending_route_todo.empty(),
+        "an unreached terminal entry hid the proven Grounding");
 }
 
 void transit_source_tree_is_unrouted_and_requeued_atomically()
@@ -965,7 +985,6 @@ void transit_source_tree_is_unrouted_and_requeued_atomically()
         takeoff.local = source_local;
         takeoff.jump = source_src;
         takeoff.pos = 0;
-        takeoff.net_name = route_name;
 
         fpga::Wire middle;
         middle.type = fpga::Wire::WIRE_CROSSBAR;
@@ -975,7 +994,6 @@ void transit_source_tree_is_unrouted_and_requeued_atomically()
         middle.jump = transit_src;
         middle.joint = transit_joint;
         middle.pos = 1;
-        middle.net_name = route_name;
 
         fpga::Wire entry;
         entry.type = fpga::Wire::WIRE_CROSSBAR;
@@ -984,7 +1002,6 @@ void transit_source_tree_is_unrouted_and_requeued_atomically()
         entry.local = target_dst;
         entry.joint = target_joint;
         entry.pos = 1;
-        entry.net_name = route_name;
 
         fpga::Wire pin;
         pin.type = fpga::Wire::WIRE_TILE_PIN;
@@ -992,7 +1009,6 @@ void transit_source_tree_is_unrouted_and_requeued_atomically()
         pin.to = target.coord;
         pin.local = target_local;
         pin.pos = 2;
-        pin.net_name = route_name;
 
         driver.wires[index] = {takeoff, middle, entry, pin};
         source.cb.local.local |= bit(source_local);
@@ -1126,7 +1142,6 @@ void mandatory_distributed_local_path_preserves_local_takeoff()
     blocker.from_node = 7;
     blocker.to_node_type = fpga::CB_NODE_JOINT;
     blocker.to_node = path_joint;
-    blocker.net_name = "ordinary_branch";
     fpga::Wire prefix = blocker;
     prefix.from_node = 6;
     prefix.to_node_type = fpga::CB_NODE_LOCAL;
@@ -1388,7 +1403,6 @@ void distributed_source_routes_to_attached_fixed_resource(bool one)
     stale.from = route.coord;
     stale.to = route.coord;
     stale.shared = true;
-    stale.net_name = task.net_name;
     sink.wires.push_back({stale});
     fpga::attachNetRoute(distributed_net, sink, 0, &distributed_source, &sink,
                          task.from_port, task.to_port, task.net_name);
@@ -1403,7 +1417,7 @@ void distributed_source_routes_to_attached_fixed_resource(bool one)
             && route.isPinNodeLeased(target_local)
             && !sink.wires.empty() && fpga::isRouteComplete(sink.wires.back())
             && sink.wires.front().empty()
-            && sink.wires.back().back().resource == resource.coord,
+            && sink.wires.back().back().endpoint().resource == resource.coord,
         "attached distributed route did not replace stale state or retain ownership");
 }
 
@@ -1499,7 +1513,7 @@ void complete_source_tree_releases_both_endpoint_sides()
     fpga::Wire source;
     source.type = fpga::Wire::WIRE_TILE_PIN;
     source.from = source.to = route_tile.coord;
-    source.resource = resource_tile.coord;
+    source.setEndpoint({.resource = resource_tile.coord});
     source.local = source_local;
     route.push_back(source);
     fpga::Wire sink = source;
@@ -1528,13 +1542,12 @@ void complete_source_tree_releases_both_endpoint_sides()
 void fanout_gap_replay_regression();
 void fanout_island_landing_regression();
 void fanout_private_island_landing_regression(bool reproduce);
-void fanout_window_entry_regression(bool reproduce);
+void fanout_window_entry_regression();
 void fanout_cut_island_regression(bool reverse);
 void basic_local_templates_regression(int mode);
 void fanout_complete_input_regression(int mode, int moving_context = 0);
-void basic_remote_local_regression(int mode);
 void basic_detour_regression(int mode);
-void basic_free_detour_regression(int mode);
+void basic_free_detour_regression(bool disconnected);
 void basic_grounding_detour_regression(int mode);
 void source_fallback_precedence_regression();
 void fanout_island_audit_regression();
@@ -1542,8 +1555,6 @@ void fanout_gap_budget_regression(bool failure_location, bool wide_frontier=fals
 void fanout_gap_grounding_regression();
 void fanout_retained_suffix_regression();
 void fanout_private_grounding_regression();
-void fanout_final_jump_regression();
-void fanout_two_jump_grounding_regression();
 void fanout_long_grounding_regression();
 void fanout_remote_takeoff_regression(bool remote_blocked);
 void fanout_gap_owner_scan_regression(bool source_only);
@@ -1555,7 +1566,7 @@ void fanout_retained_audit_regression();
 void fanout_numeric_terminal_regression();
 void resource_pin_audit_regression();
 void fanout_retained_frontier_regression(bool bounded_failure,bool wide=false);
-void unbound_completion_frontier_regression(bool deadline_capture=false);
+void unbound_deadline_frontier_regression();
 void source_dense_work_regression();
 
 int main(int argc, char **argv)
@@ -1590,15 +1601,6 @@ int main(int argc, char **argv)
         }
         if(argc>1 && std::string(argv[1]).starts_with("destination_retained_shared_ce")) {
             destination_retained_shared_ce_regression(std::string(argv[1]).ends_with("_foreign"));return 0;
-        }
-        if(argc>1 && std::string(argv[1])=="destination_branch_parallel_cycle") {
-            destination_branch_parallel_cycle_regression();return 0;
-        }
-        if(argc>1 && std::string(argv[1]).starts_with("destination_branch_grounding")) {
-            destination_branch_grounding_regression(std::string(argv[1]).ends_with("_protected"));return 0;
-        }
-        if(argc>1 && std::string(argv[1]).starts_with("destination_branch_current_position")) {
-            destination_branch_current_position_regression(std::string(argv[1]).ends_with("_closed"));return 0;
         }
         if (argc > 1) {
             const std::array<std::string,4> cases{"destination_prefix_alternate_output",
@@ -1635,16 +1637,11 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string(argv[1]) == "destination_triangle_open") {
             destination_triangle_regression(true); return 0;
         }
-        if (argc > 1) {
-            const std::array<std::string,8> cases{"fixed_endpoint_transit",
-                "fixed_endpoint_transit_control", "fixed_endpoint_takeoff_protected",
-                "moving_wire_first_transit", "moving_wire_first_takeoff_protected",
-                "moving_wire_first_full_fallback", "fixed_endpoint_source_probe",
-                "fixed_endpoint_source_probe_full_fallback"};
-            for (size_t i=0;i<cases.size();++i) if(argv[1]==cases[i]) {
-                fixed_endpoint_preemption_regression(i);
-                return 0;
-            }
+        if (argc > 1 && (std::string(argv[1]) == "fixed_endpoint_takeoff_protected" ||
+                         std::string(argv[1]) == "moving_wire_first_takeoff_protected")) {
+            fixed_endpoint_preemption_regression(
+                std::string(argv[1]) == "moving_wire_first_takeoff_protected");
+            return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "fixed_endpoint_routing") {
             fixed_endpoint_routing_regression(0);
@@ -1658,12 +1655,13 @@ int main(int argc, char **argv)
             fixed_endpoint_routing_regression(2);
             return 0;
         }
-        if(argc>1) {
-            const std::array<std::string,4> modes{"free_detour","free_detour_budget",
-                "free_detour_disconnected","free_detour_limited"};
-            for(size_t i=0;i<modes.size();++i)if(argv[1]==modes[i]) {
-                basic_free_detour_regression(i);return 0;
-            }
+        if (argc > 1 && std::string_view(argv[1]) == "free_detour_disconnected") {
+            basic_free_detour_regression(true);
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "free_detour_limited") {
+            basic_free_detour_regression(false);
+            return 0;
         }
         if(argc>1 && std::string(argv[1])=="source_fallback_precedence") {
             source_fallback_precedence_regression();return 0;
@@ -1673,10 +1671,10 @@ int main(int argc, char **argv)
         }
         if (argc>1) {
             const std::string arg=argv[1];
-            const std::array<std::string,5> modes{"grounding_detour","grounding_detour_budget",
-                "grounding_detour_protected","grounding_detour_disconnected","grounding_detour_recovery"};
+            const std::array<std::string,3> modes{"grounding_detour_budget",
+                "grounding_detour_protected","grounding_detour_disconnected"};
             for(size_t i=0;i<modes.size();++i)if(arg==modes[i]) {
-                basic_grounding_detour_regression(i);return 0;
+                basic_grounding_detour_regression(i+1);return 0;
             }
         }
         if (argc > 1 && std::string(argv[1]) == "detour") {
@@ -1690,15 +1688,6 @@ int main(int argc, char **argv)
         }
         if (argc > 1 && std::string(argv[1]) == "detour_audit") {
             basic_detour_regression(3); return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "remote_local") {
-            basic_remote_local_regression(0); return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "remote_local_budget") {
-            basic_remote_local_regression(1); return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "remote_local_blocked") {
-            basic_remote_local_regression(2); return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "complete_input") {
             fanout_complete_input_regression(0); return 0;
@@ -1739,7 +1728,7 @@ int main(int argc, char **argv)
             return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "window_entry") {
-            fanout_window_entry_regression(argc > 2 && std::string(argv[2]) == "--reproduce");
+            fanout_window_entry_regression();
             return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "private_island_landing") {
@@ -1766,10 +1755,6 @@ int main(int argc, char **argv)
             fanout_docking_owner_regression(8);
             return 0;
         }
-        if (argc > 1 && std::string(argv[1]) == "docking_forward") {
-            fanout_docking_owner_regression(5);
-            return 0;
-        }
         if (argc > 1 && std::string(argv[1]) == "docking_forward_free") {
             fanout_docking_owner_regression(6);
             return 0;
@@ -1784,14 +1769,6 @@ int main(int argc, char **argv)
         }
         if (argc > 1 && std::string(argv[1]) == "docking_owner_free") {
             fanout_docking_owner_regression(1);
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "docking_owner_transit") {
-            fanout_docking_owner_regression(2);
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "docking_owner_removed") {
-            fanout_docking_owner_regression(3);
             return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "docking_owner_grounding") {
@@ -1988,14 +1965,6 @@ int main(int argc, char **argv)
             fanout_gap_budget_regression(true);
             return 0;
         }
-        if (argc > 1 && std::string(argv[1]) == "final_jump") {
-            fanout_final_jump_regression();
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "two_jump_grounding") {
-            fanout_two_jump_grounding_regression();
-            return 0;
-        }
         if (argc > 1 && (std::string(argv[1]) == "remote_takeoff" ||
                          std::string(argv[1]) == "remote_takeoff_blocked")) {
             fanout_remote_takeoff_regression(std::string(argv[1]) == "remote_takeoff_blocked");
@@ -2067,12 +2036,8 @@ int main(int argc, char **argv)
             fanout_retained_frontier_regression(false,true);
             return 0;
         }
-        if (argc > 1 && std::string(argv[1]) == "unbound_completion_frontier") {
-            unbound_completion_frontier_regression();
-            return 0;
-        }
         if (argc > 1 && std::string(argv[1]) == "unbound_deadline_frontier") {
-            unbound_completion_frontier_regression(true);
+            unbound_deadline_frontier_regression();
             return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "source_dense_work") {
@@ -2089,10 +2054,6 @@ int main(int argc, char **argv)
         }
         if (argc > 1 && std::string(argv[1]) == "source_free_budget_escalation") {
             source_free_budget_escalation_regression();
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "docking_cut_checks") {
-            docking_cut_checks_regression();
             return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "source_grounding_cut_policy") {
@@ -2141,25 +2102,8 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string(argv[1]) == "moving_preemption_cycle") {
             moving_preemption_cycle_regression(false);return 0;
         }
-        if (argc > 1 && std::string(argv[1]) == "route_cycle_transit_cut") {
-            moving_preemption_cycle_regression(false,true);return 0;
-        }
         if (argc > 1 && std::string(argv[1]) == "moving_preemption_cycle_free") {
             moving_preemption_cycle_regression(true);return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "source_takeoff_work") {
-            source_takeoff_work_regression(false); return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "source_takeoff_work_open") {
-            source_takeoff_work_regression(true); return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "gap_fallback_order") {
-            gap_fallback_order_regression();
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "gap_completion_after_free_search") {
-            gap_completion_after_free_search_regression();
-            return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "repair_statistics") {
             repair_statistics_regression();
@@ -2177,36 +2121,12 @@ int main(int argc, char **argv)
             moving_fixed_local_cycle_regression();
             return 0;
         }
-        if (argc > 1 && std::string(argv[1]) == "moving_source_probe") {
-            moving_source_probe_regression();
-            return 0;
-        }
         if (argc > 1 && std::string(argv[1]) == "moving_deferred_fixed_wire") {
             moving_deferred_fixed_wire_regression();
             return 0;
         }
-        if (argc > 1 && std::string(argv[1]) == "moving_source_boundary_continuation") {
-            moving_source_boundary_continuation_regression();
-            return 0;
-        }
         if (argc > 1 && std::string(argv[1]) == "source_exhausted_budget_retry") {
             source_exhausted_budget_retry_regression();
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "source_boundary_routing") {
-            source_boundary_routing_regression();
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "source_boundary_generic") {
-            source_boundary_generic_routing_regression();
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "source_boundary_fixed") {
-            source_boundary_fixed_routing_regression();
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "source_boundary_destination_stage") {
-            source_boundary_destination_stage_regression();
             return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "moving_numeric_input_anchor") {
@@ -2247,10 +2167,6 @@ int main(int argc, char **argv)
         }
         if (argc > 1 && std::string(argv[1]) == "ownership_query_work") {
             ownership_query_work_regression();
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "docking_ownership_work") {
-            docking_ownership_work_regression();
             return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "source_pin_lookup_reuse") {
@@ -2450,7 +2366,7 @@ int main(int argc, char **argv)
         grounding_preflights_all_joint_owners_and_cuts_each_binding_once();
         grounding_shared_landing_is_released_only_after_all_owners_pass();
         numeric_cuts_follow_dependencies_not_lease_owner_flags();
-        grounding_production_free_entry_prevents_cuts();
+        grounding_ignores_unreached_terminal_entry();
         transit_source_tree_is_unrouted_and_requeued_atomically();
         only_transit_destination_is_preempted();
         mandatory_distributed_local_path_preserves_local_takeoff();

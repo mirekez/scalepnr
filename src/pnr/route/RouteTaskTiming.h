@@ -1,6 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
@@ -89,4 +92,291 @@ class RouteTaskTiming
     double child_seconds = 0;
 };
 
+
+struct RouteProgressSample
+{
+    bool sampled = false;
+    bool watchdog_expired = false;
+    size_t start_tasks = 0;
+    size_t remaining_tasks = 0;
+    size_t completed_tasks = 0;
+    size_t required_tasks = 0;
+    unsigned low_progress_windows = 0;
+};
+
+// After detection, finish a configurable number of whole outer attempts.
+// Neither the interrupted attempt nor its nested input/probe work counts twice.
+struct RouteWatchdogDiagnostics
+{
+    bool watchdog_detected = false;
+    unsigned watchdog_attempts = 0;
+    unsigned depth = 0;
+
+    // Arm diagnostic sampling once the watchdog detects stalled routing.
+    // Used by RouteDesign.cpp, moving_test.cpp, and routing_test.cpp.
+    void detect(unsigned attempts)
+    {
+        if (!watchdog_detected)
+        {
+            watchdog_detected = true;
+            watchdog_attempts = attempts;
+        }
+
+    }
+
+    // Mark entry to a routing attempt and count only the outer attempt.
+    // Used by TaskCongestionDiagnostic and routing_test.cpp.
+    bool beginAttempt()
+    {
+        return depth++ == 0 && watchdog_detected && watchdog_attempts != 0;
+    }
+
+    // Consume one diagnostic attempt after the outer routing call finishes.
+    // Used by TaskCongestionDiagnostic and routing_test.cpp.
+    bool endAttempt(bool counted)
+    {
+        if (depth != 0)
+            --depth;
+        if (!counted || depth != 0 || watchdog_attempts == 0)
+            return false;
+        --watchdog_attempts;
+        return true;
+    }
+
+    // Check whether watchdog diagnostics have used their attempt allowance.
+    // Used by RouteDesign.cpp and routing_test.cpp.
+    bool exhausted() const
+    {
+        return watchdog_detected && watchdog_attempts == 0;
+    }
+
+};
+
+// Measure committed queue reduction in fixed windows. Several deficient
+// windows are tolerated so one expensive route probe does not abort a stage.
+class RouteProgressWatchdog
+{
+  public:
+    using Clock = std::chrono::steady_clock;
+    static constexpr unsigned default_low_progress_windows = 10;
+
+    // Initialize the progress window for a routing stage.
+    // Used by RouteDesign::resetRouteProgressWatchdog and routing_test.cpp.
+    void
+    reset(size_t remaining_tasks, Clock::time_point now,
+          std::chrono::seconds window = std::chrono::seconds(60),
+          unsigned required_percent = 1,
+          unsigned allowed_low_progress_windows = default_low_progress_windows)
+    {
+        baseline_tasks = remaining_tasks;
+        current_tasks = remaining_tasks;
+        window_started = now;
+        window_duration = window;
+        progress_percent = std::max(1U, required_percent);
+        low_progress_window_limit = std::max(1U, allowed_low_progress_windows);
+        low_progress_windows = 0;
+        watchdog_latched = false;
+        active = remaining_tasks != 0;
+    }
+
+    // Sample queue reduction and latch a stalled routing stage.
+    // Used by RouteDesign.cpp and routing_test.cpp.
+    RouteProgressSample observe(size_t remaining_tasks, Clock::time_point now)
+    {
+        current_tasks = remaining_tasks;
+        RouteProgressSample sample;
+        if (watchdog_latched)
+        {
+            sample.watchdog_expired = true;
+            sample.remaining_tasks = current_tasks;
+            sample.low_progress_windows = low_progress_windows;
+            return sample;
+        }
+
+        if (!active || now - window_started < window_duration)
+        {
+            return sample;
+        }
+
+        sample.sampled = true;
+        sample.start_tasks = baseline_tasks;
+        sample.remaining_tasks = current_tasks;
+        sample.completed_tasks =
+            baseline_tasks > current_tasks ? baseline_tasks - current_tasks : 0;
+        sample.required_tasks =
+            std::max<size_t>(1, (baseline_tasks * progress_percent + 99) / 100);
+
+        const auto elapsed_windows = static_cast<unsigned>(std::max<int64_t>(
+            1, std::chrono::duration_cast<std::chrono::seconds>(now -
+                                                                window_started)
+                       .count() /
+                   std::max<int64_t>(1, window_duration.count())));
+        if (sample.completed_tasks >= sample.required_tasks)
+        {
+            low_progress_windows = 0;
+        }
+
+        else
+        {
+            low_progress_windows += elapsed_windows;
+        }
+
+        sample.low_progress_windows = low_progress_windows;
+        sample.watchdog_expired =
+            current_tasks != 0 &&
+            low_progress_windows >= low_progress_window_limit;
+        watchdog_latched = sample.watchdog_expired;
+
+        baseline_tasks = current_tasks;
+        window_started = now;
+        active = current_tasks != 0;
+        return sample;
+    }
+
+    // Indicate whether queue work keeps the watchdog active.
+    // Used by RouteDesign.cpp.
+    bool enabled() const
+    {
+        return active;
+    }
+
+  private:
+    size_t baseline_tasks = 0;
+    size_t current_tasks = 0;
+    Clock::time_point window_started{};
+    std::chrono::seconds window_duration{60};
+    unsigned progress_percent = 1;
+    unsigned low_progress_window_limit = default_low_progress_windows;
+    unsigned low_progress_windows = 0;
+    bool watchdog_latched = false;
+    bool active = false;
+};
+
+// Charge every scheduler iteration to its logical stage, including iterations
+// that leave through an early continue before pass statistics are emitted.
+class RouteStageTimeCharge
+{
+  public:
+    // Start charging scheduler time to the current stage.
+    // Used by RouteDesign.cpp and repair_prefixes.cpp.
+    explicit RouteStageTimeCharge(double &stage_seconds)
+        : stage_seconds(stage_seconds), start(std::chrono::steady_clock::now())
+    {
+    }
+
+    // Add elapsed time when a scheduler iteration leaves scope.
+    // Used by RouteDesign.cpp and repair_prefixes.cpp.
+    ~RouteStageTimeCharge()
+    {
+        finish();
+    }
+
+    // Add elapsed time once and return the charge.
+    // Used by the scheduler, the destructor, and repair_prefixes.cpp.
+    double finish()
+    {
+        if (!active)
+        {
+            return elapsed;
+        }
+
+        elapsed = std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - start)
+                      .count();
+        stage_seconds += elapsed;
+        active = false;
+        return elapsed;
+    }
+
+  private:
+    double &stage_seconds;
+    std::chrono::steady_clock::time_point start;
+    double elapsed = 0.0;
+    bool active = true;
+};
+
+// Used by repair_prefixes.cpp, RouteDesign.cpp.
+inline double routeStageSecondsRemaining(double elapsed, double budget)
+{
+    return elapsed < budget ? budget - elapsed : 0.0;
+}
+
+// A logical stage has one cumulative budget across all of its re-entries.
+// Used by repair_prefixes.cpp, RouteDesign.cpp.
+inline bool routeStageTimeoutIsFatal(double elapsed, double budget,
+                                     bool tasks_remain)
+{
+    return elapsed >= budget && tasks_remain;
+}
+
+// Moving stages have no routing successor; Basic/Fanouts finalize their pass.
+// Used by moving_test.cpp, RouteDesign.cpp.
+inline bool routeStageEntryTimeoutRequiresFailure(bool timeout_reached,
+                                                  bool terminal_stage)
+{
+    return timeout_reached && terminal_stage;
+}
+
+// A soft stage report must not prevent the already-selected routing handoff.
+// Used by routing_test.cpp, RouteDesign.cpp.
+inline bool routeStageTimeoutRequiresFailure(bool timeout_reached,
+                                             bool can_handoff)
+{
+    return timeout_reached && !can_handoff;
+}
+
+// Soft stages report at pass finalization; terminal stages stop immediately.
+// Used by routing_test.cpp, RouteDesign.cpp.
+inline bool routeStageWatchdogRequiresFailure(bool watchdog_expired,
+                                              bool terminal_stage)
+{
+    return watchdog_expired && terminal_stage;
+}
+
 } // namespace pnr
+
+namespace pnr::route_detail
+{
+
+struct RouteStageReport
+{
+    bool started = false;
+    bool timed_out = false;
+    bool watchdog_expired = false;
+    size_t passes = 0;
+    size_t start_tasks = 0;
+    size_t remaining_tasks = 0;
+    size_t attempted = 0;
+    size_t completed = 0;
+    size_t active = 0;
+    size_t advanced = 0;
+    size_t changed = 0;
+    size_t searches = 0;
+    size_t pops = 0;
+    size_t edge_trials = 0;
+    size_t edge_accepted = 0;
+    size_t reject_busy = 0;
+    size_t reject_target = 0;
+    size_t reject_deadend = 0;
+    size_t preempt_attempts = 0;
+    size_t preempt_success = 0;
+    size_t preempt_complete_victims = 0;
+    size_t preempt_partial_victims = 0;
+    size_t preempt_removed_fragments = 0;
+    size_t preempt_takeoff_complete_victims = 0;
+    size_t preempt_takeoff_partial_victims = 0;
+    size_t preempt_grounding_complete_victims = 0;
+    size_t preempt_grounding_partial_victims = 0;
+    size_t deadend_marks = 0;
+    double seconds = 0.0;
+};
+
+inline constexpr size_t CLOCK_STAGE_INDEX = 0;
+inline constexpr size_t CONSTANT_STAGE_INDEX = 1;
+inline constexpr size_t BASIC_STAGE_INDEX = 2;
+inline constexpr size_t MOVING_SOURCES_STAGE_INDEX = 3;
+inline constexpr size_t FANOUT_STAGE_INDEX = 4;
+inline constexpr size_t MOVING_DESTINATIONS_STAGE_INDEX = 5;
+inline constexpr size_t ROUTE_STAGE_COUNT = 6;
+
+} // namespace pnr::route_detail
