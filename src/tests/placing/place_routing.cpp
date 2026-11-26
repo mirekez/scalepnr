@@ -29,21 +29,21 @@ void routingPressureRegression() {
     auto& busy = device.tile_grid[0];
     // Establish the attachment before Device builds its topology lookup.
     device.tile_grid[1].cb_coord = {0,0};
-    busy.cb.src.jump.setBit(0);
+    busy.cb.src_busy.jump.setBit(0);
     pnr::PlaceRouting routing;
     require(routing.pressure({0,0}) == 0, "first-run policy must be inactive");
     routing.enabled = true;
     require(std::abs(routing.pressure({0,0}) - 0.125) < 1e-12,
             "SRC usage must count the actual bank, not the mask bit width");
-    busy.cb.dst.jump.setBit(0); busy.cb.dst.jump.setBit(1);
+    busy.cb.dst_busy.jump.setBit(0); busy.cb.dst_busy.jump.setBit(1);
     require(routing.pressure({0,0}) == 0.25, "DST congestion was ignored");
-    busy.cb.joint.jump.setBit(300);
+    busy.cb.joint_busy.jump.setBit(300);
     require(routing.pressure({0,0}) == 0.5, "high-ID JOINT bottleneck was hidden");
     // A resource-side view shares CB coordinates with the real route Tile.
     require(routing.pressure({1,0}) == 0.5, "attached CB ownership was ignored");
     require(routing.allowsMove({0,0},{2,0}), "movement to free fabric rejected");
     require(!routing.allowsMove({2,0},{0,0}), "refinement undid congestion avoidance");
-    busy.cb.src.jump = {}; busy.cb.dst.jump = {}; busy.cb.joint.jump = {};
+    busy.cb.src_busy.jump = {}; busy.cb.dst_busy.jump = {}; busy.cb.joint_busy.jump = {};
     require(routing.pressure({1,0}) == 0, "pressure retained stale routing leases");
     require(routing.allowsMove({2,0},{0,0}), "released fabric still excluded");
 }

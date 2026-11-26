@@ -326,7 +326,7 @@ void fanout_search_budget_regression(int mode)
         require(!f.complete(f.last),
                 "reported failure despite a complete fanout");
         require(
-            !f.device.getTile(0, 1)->cb.src.jump.testBit(Fixture::trap_exit),
+            !f.device.getTile(0, 1)->cb.src_busy.jump.testBit(Fixture::trap_exit),
             "failed wandering suffix was committed");
         if (mode >= 3)
         {
@@ -349,7 +349,7 @@ void fanout_search_budget_regression(int mode)
 
     require(mode < 3, "no-solution control unexpectedly routed the sink");
     require(f.complete(f.last), "fanout did not complete");
-    require(f.device.getTile(0, 1)->cb.src.jump.testBit(Fixture::good_exit),
+    require(f.device.getTile(0, 1)->cb.src_busy.jump.testBit(Fixture::good_exit),
             "fanout did not use the reference alternate exit");
     std::puts("PASSED: trunk and alternate fanout complete; fixed positions "
               "and node audit intact");

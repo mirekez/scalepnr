@@ -242,13 +242,13 @@ void fanout_numeric_terminal_regression() {
         tail.from_node==40 && tail.to_node_type==fpga::CB_NODE_LOCAL && tail.to_node==1 && !tail.shared,
         "branch did not add exactly the required joint-to-new-pin edge");
     require(f.first->wires.front().size()==original.size() &&
-        tile.cb.src.jump==leased.src.jump && tile.cb.dst.jump==leased.dst.jump &&
-        tile.cb.joint.jump==leased.joint.jump,"terminal reuse changed trunk resources");
+        tile.cb.src_busy.jump==leased.src_busy.jump && tile.cb.dst_busy.jump==leased.dst_busy.jump &&
+        tile.cb.joint_busy.jump==leased.joint_busy.jump,"terminal reuse changed trunk resources");
     f.audit();
     // Removing this suffix must clear its pin, not the shared joint chain.
     require(fpga::unrouteNetRoute(*f.net,1),"cannot unroute new terminal branch");
-    require(!tile.cb.local.local.testBit(1) && !tile.pin_state.leased_nodes.testBit(1) &&
-        tile.cb.joint.jump==leased.joint.jump && fpga::isRouteComplete(f.first->wires.front()),
+    require(!tile.cb.local_busy.local.testBit(1) && !tile.pin_state.leased_nodes.testBit(1) &&
+        tile.cb.joint_busy.jump==leased.joint_busy.jump && fpga::isRouteComplete(f.first->wires.front()),
         "suffix cleanup damaged the sibling or leaked the new local");
     f.audit();
   }

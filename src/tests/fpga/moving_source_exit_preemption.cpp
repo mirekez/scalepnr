@@ -63,8 +63,8 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
   const fpga::RouteCutNode cut{busy_src ? fpga::Coord{7, 0} : fpga::Coord{5, 0},
       busy_src ? fpga::CB_NODE_SRC : fpga::CB_NODE_DST,
       busy_src ? 200 : 500};
-  require(f.tile({7, 0}).cb.src.jump.testBit(200) == busy_src &&
-          f.tile({5, 0}).cb.dst.jump.testBit(500) == !busy_src,
+  require(f.tile({7, 0}).cb.src_busy.jump.testBit(200) == busy_src &&
+          f.tile({5, 0}).cb.dst_busy.jump.testBit(500) == !busy_src,
       "source SRC and landing DST are not independently blocked");
   require(fpga::findNetRouteCutVictims({cut}).size() == 1 &&
           fpga::canPreemptNetRouteFromNodes(*owner, owner_binding, {cut}) ==

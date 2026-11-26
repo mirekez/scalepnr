@@ -188,8 +188,8 @@ struct Fixture {
     rtl::NetRouteBinding endpoints;endpoints.from=driver;endpoints.to=consumer;
     endpoints.from_port="Q";endpoints.to_port="I5";endpoints.route_name=foreign.name;
     require(fpga::routeUnboundNetFromSource(foreign,endpoints,from,to),"failed to route live obstruction");
-    require(at.cb.src.jump.testBit(4095),"obstruction did not own its outlet");
-    require(at.cb.dst.jump.testBit(4091),"obstruction did not own its landing");
+    require(at.cb.src_busy.jump.testBit(4095),"obstruction did not own its outlet");
+    require(at.cb.dst_busy.jump.testBit(4091),"obstruction did not own its landing");
   }
   Wire pin(bool output) {
     Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=output?Coord{75,1}:Coord{12,13};

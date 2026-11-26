@@ -177,10 +177,10 @@ struct TraceRouteForward
     // Select the mutable lease mask for a typed node.
     static NodeMask &node_mask(fpga::Tile &tile, fpga::CBNodeNameType type)
     {
-        return type == fpga::CB_NODE_LOCAL   ? tile.cb.local.local
-               : type == fpga::CB_NODE_JOINT ? tile.cb.joint.jump
-               : type == fpga::CB_NODE_SRC   ? tile.cb.src.jump
-                                             : tile.cb.dst.jump;
+        return type == fpga::CB_NODE_LOCAL   ? tile.cb.local_busy.local
+               : type == fpga::CB_NODE_JOINT ? tile.cb.joint_busy.jump
+               : type == fpga::CB_NODE_SRC   ? tile.cb.src_busy.jump
+                                             : tile.cb.dst_busy.jump;
     }
 
     // Filter SRC choices; a jump directly into the destination may terminate.

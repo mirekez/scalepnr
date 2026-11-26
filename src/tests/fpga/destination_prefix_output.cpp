@@ -48,10 +48,10 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* source,rtl::Inst* si
   auto lease=[&](C c,int kind,int id) {
     if(id<0)return;
     init(f,c);auto& cb=f.tile(c).cb;
-    if(kind==0)cb.local.local.setBit(id);
-    if(kind==1)cb.joint.jump.setBit(id);
-    if(kind==3)cb.src.jump.setBit(id);
-    if(kind==4)cb.dst.jump.setBit(id);
+    if(kind==0)cb.local_busy.local.setBit(id);
+    if(kind==1)cb.joint_busy.jump.setBit(id);
+    if(kind==3)cb.src_busy.jump.setBit(id);
+    if(kind==4)cb.dst_busy.jump.setBit(id);
   };
   for(auto& w:route) {
     init(f,w.from);init(f,w.to);
@@ -82,8 +82,8 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* source,rtl::Inst* si
 }
 std::string state(SourceInputFixture& f,rtl::Net& a,rtl::Net& b) {
   std::ostringstream out;fpga::dumpNetRouteHistory(a,out);fpga::dumpNetRouteHistory(b,out);
-  for(auto& t:f.device.tile_grid)if(t.cb_type)out<<t.cb.local.local.str()<<t.cb.dst.jump.str()
-    <<t.cb.src.jump.str()<<t.cb.joint.jump.str()<<t.pin_state.leased_nodes.str();
+  for(auto& t:f.device.tile_grid)if(t.cb_type)out<<t.cb.local_busy.local.str()<<t.cb.dst_busy.jump.str()
+    <<t.cb.src_busy.jump.str()<<t.cb.joint_busy.jump.str()<<t.pin_state.leased_nodes.str();
   return out.str();
 }
 }

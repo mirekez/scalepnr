@@ -337,11 +337,11 @@ void reference_vertical_misplacement_is_recovered(bool deferred_route_capacity =
         for (auto& tile : fpga::Device::current().tile_grid) {
             tile.cb_type = tile.cb.type = cb_type.get();
             tile.cb_coord = tile.coord;
-            tile.cb.joint.jump.setBit(0);
+            tile.cb.joint_busy.jump.setBit(0);
         }
-        a->tile->cb.joint.jump = {};
-        b->tile->cb.joint.jump = {};
-        challenger_peer->tile->cb.joint.jump = {};
+        a->tile->cb.joint_busy.jump = {};
+        b->tile->cb.joint_busy.jump = {};
+        challenger_peer->tile->cb.joint_busy.jump = {};
         tech.place.routing.enabled = true;
     }
     pnr::PlaceSwappingResult result = swapping.run(timings, cells);

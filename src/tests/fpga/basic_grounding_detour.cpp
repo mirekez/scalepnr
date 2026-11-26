@@ -196,8 +196,8 @@ struct Fixture {
       fpga::auditUnroutedReachability(foreign,endpoints,from,to,out,1000);
       require(false,"failed to route live obstruction at "+suffix+"\n"+out.str());
     }
-    require(at.cb.src.jump.testBit(4095),"obstruction did not own its outlet");
-    require(at.cb.dst.jump.testBit(4091),"obstruction did not own its landing");
+    require(at.cb.src_busy.jump.testBit(4095),"obstruction did not own its outlet");
+    require(at.cb.dst_busy.jump.testBit(4091),"obstruction did not own its landing");
   }
 
   void add_arc(Coord a,int kind,int id,Coord b,int nkind,int nid) {
@@ -233,10 +233,10 @@ struct Fixture {
   void lease(Coord c,int kind,int id) {
     auto &cb=tile(c).cb;
     switch(kind) {
-      case fpga::CB_NODE_LOCAL:cb.local.local.setBit(id);break;
-      case fpga::CB_NODE_DST:cb.dst.jump.setBit(id);break;
-      case fpga::CB_NODE_SRC:cb.src.jump.setBit(id);break;
-      case fpga::CB_NODE_JOINT:cb.joint.jump.setBit(id);break;
+      case fpga::CB_NODE_LOCAL:cb.local_busy.local.setBit(id);break;
+      case fpga::CB_NODE_DST:cb.dst_busy.jump.setBit(id);break;
+      case fpga::CB_NODE_SRC:cb.src_busy.jump.setBit(id);break;
+      case fpga::CB_NODE_JOINT:cb.joint_busy.jump.setBit(id);break;
     }
   }
   void install_victim() {

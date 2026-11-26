@@ -115,7 +115,7 @@ void RouteDiagnostic::busy_exits(size_t cursor, fpga::Tile &tile,
 {
     if (!decisions && !RouteCongestionTrace::current)
         return;
-    (connected & tile.cb.src.jump).for_each_set_bit(
+    (connected & tile.cb.src_busy.jump).for_each_set_bit(
         [&](int src)
         {
             edge(cursor, tile, src, joint, -1, false);
@@ -173,7 +173,7 @@ void RouteDiagnostic::target(size_t cursor, int src,
     describe(decisions, *target.tile, fpga::CB_NODE_DST, target.dst_node);
     *decisions << " busy="
                << (target.dst_node >= 0 &&
-                   target.tile->cb.dst.jump.testBit(target.dst_node))
+                   target.tile->cb.dst_busy.jump.testBit(target.dst_node))
                << '\n';
 }
 
@@ -194,7 +194,7 @@ void RouteDiagnostic::edge(size_t cursor, fpga::Tile &tile, int src,
     *decisions << "FORWARD_EDGE state=" << cursor;
     describe(decisions, tile, fpga::CB_NODE_SRC, src);
     *decisions << " joint=" << joint << " joint2=" << joint2
-               << " src_busy=" << tile.cb.src.jump.testBit(src)
+               << " src_busy=" << tile.cb.src_busy.jump.testBit(src)
                << " free=" << free << '\n';
 }
 
@@ -225,7 +225,7 @@ void RouteDiagnostic::local(size_t cursor, fpga::Tile &tile, int local)
         return;
     *decisions << "FORWARD_LOCAL state=" << cursor;
     describe(decisions, tile, fpga::CB_NODE_LOCAL, local);
-    *decisions << " busy=" << tile.cb.local.local.testBit(local)
+    *decisions << " busy=" << tile.cb.local_busy.local.testBit(local)
                << " pin_busy=" << tile.isPinNodeLeased(local)
                << " reserved=" << inputLocalReserved(tile, local)
                << " enabled=1\n";
@@ -441,11 +441,11 @@ void RouteDiagnostic::source_choice(Step &step, fpga::Tile &tile,
     choice.joint = joint;
     choice.joint2 = joint2;
     choice.missing_topology = joint == -2;
-    choice.source_busy = tile.cb.src.jump.testBit(src);
+    choice.source_busy = tile.cb.src_busy.jump.testBit(src);
     choice.destination_busy =
-        !root && type == fpga::CB_NODE_DST && tile.cb.dst.jump.testBit(dst);
-    choice.joint_busy = (joint >= 0 && tile.cb.joint.jump.testBit(joint)) ||
-                        (joint2 >= 0 && tile.cb.joint.jump.testBit(joint2));
+        !root && type == fpga::CB_NODE_DST && tile.cb.dst_busy.jump.testBit(dst);
+    choice.joint_busy = (joint >= 0 && tile.cb.joint_busy.jump.testBit(joint)) ||
+                        (joint2 >= 0 && tile.cb.joint_busy.jump.testBit(joint2));
     choice.free = free;
 }
 

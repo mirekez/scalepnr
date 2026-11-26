@@ -21,13 +21,13 @@ NodeMask fpga::congestionNodeMask(const CBState &state, CBNodeNameType type)
     switch (type)
     {
     case CB_NODE_SRC:
-        return state.src.jump;
+        return state.src_busy.jump;
     case CB_NODE_DST:
-        return state.dst.jump;
+        return state.dst_busy.jump;
     case CB_NODE_JOINT:
-        return state.joint.jump;
+        return state.joint_busy.jump;
     case CB_NODE_LOCAL:
-        return state.local.local;
+        return state.local_busy.local;
     default:
         return {};
     }
@@ -859,9 +859,9 @@ bool inDockWindow(const fpga::Coord &coord, const fpga::Coord &target,
 bool canLeaseIn(const fpga::CBState &cb, int dst, int local, int joint,
                 int joint2)
 {
-    if (cb.dst.jump.testBit(dst) || cb.local.local.testBit(local) ||
-        (joint >= 0 && cb.joint.jump.testBit(joint)) ||
-        (joint2 >= 0 && cb.joint.jump.testBit(joint2)))
+    if (cb.dst_busy.jump.testBit(dst) || cb.local_busy.local.testBit(local) ||
+        (joint >= 0 && cb.joint_busy.jump.testBit(joint)) ||
+        (joint2 >= 0 && cb.joint_busy.jump.testBit(joint2)))
     {
         return false;
     }

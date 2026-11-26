@@ -323,14 +323,14 @@ struct Fixture {
     for (const auto &w : r) {
       auto &t = tile(w.from);
       if (w.type == Wire::WIRE_TILE_PIN) {
-        t.cb.local.local.setBit(w.local);
+        t.cb.local_busy.local.setBit(w.local);
         t.pin_state.leased_nodes.setBit(w.local);
       } else if (w.type == Wire::WIRE_CROSSBAR) {
-        if (w.pos != 0 && w.owns_dst) t.cb.dst.jump.setBit(w.local);
-        if (w.jump >= 0) t.cb.src.jump.setBit(w.jump);
-        if (w.joint >= 0) t.cb.joint.jump.setBit(w.joint);
-        if (w.joint2 >= 0) t.cb.joint.jump.setBit(w.joint2);
-        if (w.owns_landing) tile(w.to).cb.dst.jump.setBit(w.dst);
+        if (w.pos != 0 && w.owns_dst) t.cb.dst_busy.jump.setBit(w.local);
+        if (w.jump >= 0) t.cb.src_busy.jump.setBit(w.jump);
+        if (w.joint >= 0) t.cb.joint_busy.jump.setBit(w.joint);
+        if (w.joint2 >= 0) t.cb.joint_busy.jump.setBit(w.joint2);
+        if (w.owns_landing) tile(w.to).cb.dst_busy.jump.setBit(w.dst);
       }
     }
     sink.wires.push_back(std::move(r));
@@ -789,17 +789,17 @@ void angle_gap_priority_case(int mode) {
                 fpga::isRouteComplete(sink.wires.back()),
             "free sink LOCAL was deferred behind unrelated outgoing exits");
     check_complete_path(f, sink.wires.back(), 1);
-    require(f.tile(finish).cb.local.local.testBit(22) &&
+    require(f.tile(finish).cb.local_busy.local.testBit(22) &&
                 f.tile(finish).pin_state.leased_nodes.testBit(22) &&
-                f.tile(finish).cb.dst.jump.testBit(20),
+                f.tile(finish).cb.dst_busy.jump.testBit(20),
             "terminal-first completion did not own its reached input");
     f.state();
     require(fpga::unrouteNetRoute(signal.net, 0),
             "terminal-first route teardown failed");
     f.state();
-    require(!f.tile(source).cb.src.jump.testBit(11) &&
-                !f.tile(finish).cb.dst.jump.testBit(20) &&
-                !f.tile(finish).cb.local.local.testBit(22) &&
+    require(!f.tile(source).cb.src_busy.jump.testBit(11) &&
+                !f.tile(finish).cb.dst_busy.jump.testBit(20) &&
+                !f.tile(finish).cb.local_busy.local.testBit(22) &&
                 !f.tile(finish).pin_state.leased_nodes.testBit(22),
             "terminal-first teardown leaked an arrival or pin lease");
     return;
@@ -861,7 +861,7 @@ void angle_gap_priority_case(int mode) {
                 f.device.resolveJumpTargets(f.tile(best), 70).size() == 1,
             "same-JOINT fixture lost its ordered exits or dead-end path");
     require(fpga::findNetOwnersByNode(f.tile(start), fpga::CB_NODE_SRC, 30).empty() &&
-                !f.tile(start).cb.src.jump.testBit(30),
+                !f.tile(start).cb.src_busy.jump.testBit(30),
             "best-angle source must be genuinely free before the failed trial");
     const auto before = f.state();
     std::vector<NodeMask> deadends_before;
@@ -917,10 +917,10 @@ void angle_gap_priority_case(int mode) {
                       wire.to_node == 54);
             }),
             "same-JOINT retry chose the worse branch instead of its next exit");
-    require(f.tile(source).cb.src.jump.testBit(11) &&
-                f.tile(start).cb.dst.jump.testBit(12) &&
-                f.tile(finish).cb.dst.jump.testBit(20) &&
-                f.tile(finish).cb.joint.jump.testBit(21) &&
+    require(f.tile(source).cb.src_busy.jump.testBit(11) &&
+                f.tile(start).cb.dst_busy.jump.testBit(12) &&
+                f.tile(finish).cb.dst_busy.jump.testBit(20) &&
+                f.tile(finish).cb.joint_busy.jump.testBit(21) &&
                 f.tile(finish).pin_state.leased_nodes.testBit(22),
             "same-JOINT retry discarded a retained boundary lease");
     f.state();
@@ -1003,10 +1003,10 @@ void angle_gap_priority_case(int mode) {
                      wire.jump == 40 && wire.dst == 41;
             }),
             "revisit repair did not commit the legal shorter branch");
-    require(f.tile(source).cb.src.jump.testBit(11) &&
-                f.tile(start).cb.dst.jump.testBit(12) &&
-                f.tile(finish).cb.dst.jump.testBit(20) &&
-                f.tile(finish).cb.joint.jump.testBit(21) &&
+    require(f.tile(source).cb.src_busy.jump.testBit(11) &&
+                f.tile(start).cb.dst_busy.jump.testBit(12) &&
+                f.tile(finish).cb.dst_busy.jump.testBit(20) &&
+                f.tile(finish).cb.joint_busy.jump.testBit(21) &&
                 f.tile(finish).pin_state.leased_nodes.testBit(22),
             "revisit repair discarded a retained boundary lease");
     f.state();
@@ -1117,11 +1117,11 @@ void angle_gap_priority_case(int mode) {
     std::ostringstream owner_after;
     fpga::dumpNetRouteHistory(f.signal(8113).net, owner_after);
     require(owner_after.str() == owner_before.str() &&
-                f.tile(start).cb.src.jump.testBit(30),
+                f.tile(start).cb.src_busy.jump.testBit(30),
             "blocked-best completion changed the foreign owner");
     f.state();
     require(fpga::unrouteNetRoute(f.signal(8112).net, 0) &&
-                f.tile(start).cb.src.jump.testBit(30),
+                f.tile(start).cb.src_busy.jump.testBit(30),
             "requester teardown released the foreign best-angle SRC");
     require(fpga::unrouteNetRoute(f.signal(8113).net, 0),
             "foreign owner teardown failed");
@@ -1162,7 +1162,7 @@ void angle_gap_priority_case(int mode) {
     f.device.rebuildIncomingDstMasks();
     if (mode == 7) {
       f.tile(start).cb.src_deadend.jump.setBit(30);
-      require(!f.tile(start).cb.src.jump.testBit(30),
+      require(!f.tile(start).cb.src_busy.jump.testBit(30),
               "preset deadend control unexpectedly leases its SRC");
     }
     require(f.device.resolveJumpTargets(f.tile(start), 1).size() == 1 &&
@@ -1223,10 +1223,10 @@ void angle_gap_priority_case(int mode) {
     if (mode == 7)
       require(f.tile(start).cb.src_deadend.jump.testBit(30),
               "source completion cleared a preset deadend while routing its sibling");
-    require(f.tile(source).cb.src.jump.testBit(11) &&
-                f.tile(start).cb.dst.jump.testBit(12) &&
-                f.tile(finish).cb.dst.jump.testBit(20) &&
-                f.tile(finish).cb.joint.jump.testBit(21) &&
+    require(f.tile(source).cb.src_busy.jump.testBit(11) &&
+                f.tile(start).cb.dst_busy.jump.testBit(12) &&
+                f.tile(finish).cb.dst_busy.jump.testBit(20) &&
+                f.tile(finish).cb.joint_busy.jump.testBit(21) &&
                 f.tile(finish).pin_state.leased_nodes.testBit(22),
             "source completion discarded a retained boundary lease");
     f.state();
@@ -1326,11 +1326,11 @@ void angle_gap_priority_case(int mode) {
                     wire.to_node == 20);
           }),
           "repair did not select the short eastward exit");
-  require(f.tile(source).cb.src.jump.testBit(11) &&
-              f.tile(start).cb.dst.jump.testBit(12) &&
-              f.tile(finish).cb.dst.jump.testBit(20) &&
-              f.tile(finish).cb.joint.jump.testBit(21) &&
-              f.tile(finish).cb.local.local.testBit(22) &&
+  require(f.tile(source).cb.src_busy.jump.testBit(11) &&
+              f.tile(start).cb.dst_busy.jump.testBit(12) &&
+              f.tile(finish).cb.dst_busy.jump.testBit(20) &&
+              f.tile(finish).cb.joint_busy.jump.testBit(21) &&
+              f.tile(finish).cb.local_busy.local.testBit(22) &&
               f.tile(finish).pin_state.leased_nodes.testBit(22),
           "repair discarded a retained prefix or typed terminal lease");
   f.state();
@@ -1357,12 +1357,12 @@ void check_frontier(Fixture &f) {
         for(const auto &o:owners) require(o.net!=&f.signal(162539).net,
             "frontier accidentally blocked by the victim's own tree");
       };
-      if(t.cb.src.jump.testBit(src)) { ++busy_src; foreign(t,fpga::CB_NODE_SRC,src); continue; }
+      if(t.cb.src_busy.jump.testBit(src)) { ++busy_src; foreign(t,fpga::CB_NODE_SRC,src); continue; }
       ++free_src;
       const auto targets=f.device.resolveJumpTargets(t,src);
       require(targets.size()==1,"fixture changed the number of physical jump targets");
       const auto &target=targets.front();
-      if(target.tile->cb.dst.jump.testBit(target.dst_node)) {
+      if(target.tile->cb.dst_busy.jump.testBit(target.dst_node)) {
         ++busy_dst; foreign(*target.tile,fpga::CB_NODE_DST,target.dst_node);
         for(const auto &o:fpga::findNetOwnersByNode(*target.tile,fpga::CB_NODE_DST,target.dst_node)) {
           const auto &b=o.net->routes[o.binding_index];
@@ -1400,7 +1400,7 @@ Reachability source_reachability(Fixture &f) {
   std::set<Node> seen(queue.begin(), queue.end());
   auto available = [&](Tile &tile, fpga::CBNodeNameType type, int node) {
     const bool busy = type == fpga::CB_NODE_SRC
-        ? tile.cb.src.jump.testBit(node) : tile.cb.dst.jump.testBit(node);
+        ? tile.cb.src_busy.jump.testBit(node) : tile.cb.dst_busy.jump.testBit(node);
     if (!busy) return true;
     const auto owners = fpga::findNetOwnersByNode(tile, type, node);
     require(!owners.empty(), "source reachability found an unowned busy node");
@@ -1672,13 +1672,13 @@ void fanout_cut_island_regression(bool reverse) {
   require(p.size()==7 && s.size()==14,"recorded unequal cut extents changed");
   check_gap(p[4],{57,33},66,{54,35},261,fpga::CB_NODE_DST);
   check_gap(s[4],{57,33},66,{57,34},21,fpga::CB_NODE_DST);
-  require(f.tile({53,35}).cb.dst.jump.testBit(26),
+  require(f.tile({53,35}).cb.dst_busy.jump.testBit(26),
           "BUG: unequal partial cuts released retained fork's borrowed DST");
   require(!fpga::findNetOwnersByNode(f.tile({53,35}),fpga::CB_NODE_DST,26).empty(),
           "retained fork's borrowed DST has no owner after cut");
-  require(f.tile({53,34}).cb.src.jump.testBit(22),"retained island lost its SRC");
-  require(!f.tile({57,33}).cb.src.jump.testBit(18) &&
-          !f.tile({53,35}).cb.src.jump.testBit(257),"contested SRCs not freed");
+  require(f.tile({53,34}).cb.src_busy.jump.testBit(22),"retained island lost its SRC");
+  require(!f.tile({57,33}).cb.src_busy.jump.testBit(18) &&
+          !f.tile({53,35}).cb.src_busy.jump.testBit(257),"contested SRCs not freed");
   f.state();
   // Extend the hole exactly as in the later real failure. The new right
   // boundary must still have a real lease, not resurrect an already free DST.
@@ -1698,7 +1698,7 @@ void fanout_cut_island_regression(bool reverse) {
   require(fpga::isRouteComplete(s),"parent teardown damaged repaired sibling");
   f.state();
   require(fpga::unrouteNetRoute(net,si),"sibling teardown failed");
-  require(!f.tile({53,35}).cb.dst.jump.testBit(26),"last borrower leaked DST");
+  require(!f.tile({53,35}).cb.dst_busy.jump.testBit(26),"last borrower leaked DST");
   f.state();
   std::puts("cut island: unequal cuts preserve borrowed landing, repair and teardown");
 }
@@ -1807,7 +1807,7 @@ void fanout_island_landing_regression() {
   require(fpga::repairNetRouteGaps(net,1) && fpga::isRouteComplete(p),
           "recorded source replacement did not finish");
   check_complete_path(f,p,14);
-  require(f.tile({50,32}).cb.dst.jump.testBit(3619),
+  require(f.tile({50,32}).cb.dst_busy.jump.testBit(3619),
           "BUG: source replacement released a surviving fork's DST beyond a gap");
   require(!fpga::findNetOwnersByNode(f.tile({50,32}),fpga::CB_NODE_DST,3619).empty(),
           "surviving island landing has no owner");
@@ -1817,7 +1817,7 @@ void fanout_island_landing_regression() {
   // Reproduce the next preemption extending the gap. It must release the old
   // landing only when ALL its users are selected, never leave a foreign overlap.
   cut({{{53,31},fpga::CB_NODE_SRC,3619},{{50,32},fpga::CB_NODE_DST,3619}});
-  require(!f.tile({50,32}).cb.dst.jump.testBit(3619),
+  require(!f.tile({50,32}).cb.dst_busy.jump.testBit(3619),
           "cut did not release the contested island landing");
   f.state();
   require(fpga::unrouteNetRoute(net,2),"could not remove retained sibling");
@@ -1886,7 +1886,7 @@ void fanout_private_island_landing_regression(bool reproduce) {
     std::ostringstream proof;
     auto audit = fpga::auditTileCongestion(f.tile(fork),proof,
         {&f.signal(donor_id).net, alias ? borrower_net : nullptr});
-    const bool leased = f.tile(fork).cb.dst.jump.testBit(262);
+    const bool leased = f.tile(fork).cb.dst_busy.jump.testBit(262);
     const auto owners = fpga::findNetOwnersByNode(f.tile(fork),fpga::CB_NODE_DST,262);
     std::printf("ISLAND_OWNER mode=%d borrower=%d leased=%d owners=%zu missing=%zu\n",
                 mode,!no_borrower,leased,owners.size(),audit.missing_leases);
@@ -1907,12 +1907,12 @@ void fanout_private_island_landing_regression(bool reproduce) {
               fpga::isRouteComplete(*borrower),"retained island cannot repair its free gap");
       check_complete_path(f,*borrower,5); f.state();
       require(fpga::unrouteNetRoute(*borrower_net,borrower_binding),"cannot remove final island owner");
-      require(!f.tile(fork).cb.dst.jump.testBit(262),"final island teardown leaked its incoming DST");
+      require(!f.tile(fork).cb.dst_busy.jump.testBit(262),"final island teardown leaked its incoming DST");
     }
     // Ordinary routing teardown leaves the placed driver's output pin
     // reserved. This fixture has no packer: release that placement-owned pin
     // separately before checking that all routing resources are now empty.
-    require(!f.tile(source).cb.local.local.testBit(10),"final teardown leaked its source LOCAL");
+    require(!f.tile(source).cb.local_busy.local.testBit(10),"final teardown leaked its source LOCAL");
     f.tile(source).pin_state.leased_nodes &= ~(NodeMask{0,1} << 10);
     f.state();
   }
@@ -3930,14 +3930,14 @@ void fanout_fork_role_regression() {
   require(!fpga::repairNetRouteGaps(net,2,[]{return true;}) && f.state()==before,
           "cancelled fork-role repair changed live state");
   require(fpga::repairNetRouteGaps(net,2),"source replacement did not complete");
-  require(f.tile({62,34}).cb.src.jump.testBit(545),
+  require(f.tile({62,34}).cb.src_busy.jump.testBit(545),
           "BUG: FORK/TRANSIT metadata mismatch released a surviving shared SRC");
   require(!kept[5].shared && fpga::isRouteComplete(kept),
           "surviving transit did not inherit physical fork ownership");
   check_complete_path(f,replaced,12);
   f.state();
   require(fpga::unrouteNetRoute(net,2),"replacement teardown failed");
-  require(f.tile({62,34}).cb.src.jump.testBit(545),"teardown lost surviving fork SRC");
+  require(f.tile({62,34}).cb.src_busy.jump.testBit(545),"teardown lost surviving fork SRC");
   f.state();
   std::puts("fork/transit aliases retain their physical source lease across replacement");
 }
@@ -4017,7 +4017,7 @@ void fanout_island_audit_regression() {
   // of exactly the ownership flags that caused the real cleanup bug.
   f.signal(761).sinks[0].wires[0][2].owns_dst=false;
   f.signal(762).sinks[0].wires[0][2].owns_dst=false;
-  f.tile({3,3}).cb.dst.jump.clearBit(30);
+  f.tile({3,3}).cb.dst_busy.jump.clearBit(30);
   require(audit().find("status=MISSING_LEASE")!=std::string::npos,
           "BUG: audit hides a missing borrowed incoming DST behind owns_dst=false");
   std::puts("island audit: incompatible drivers and missing borrowed DST detected");
@@ -4109,10 +4109,10 @@ void fanout_long_grounding_regression() {
           fpga::isRouteComplete(victim) && victim.front().local==156 && victim.back().local==102 &&
           std::count_if(victim.begin(),victim.end(),[](const Wire &w) {return w.jump==4000;})==3,
           "long Grounding did not repair the exact transit owner in place");
-  require(f.tile({45,38}).cb.joint.jump.testBit(26) &&
-          f.tile({45,38}).cb.joint.jump.testBit(12) &&
-          f.tile({45,38}).cb.joint.jump.testBit(64) &&
-          f.tile({45,38}).cb.joint.jump.testBit(49),
+  require(f.tile({45,38}).cb.joint_busy.jump.testBit(26) &&
+          f.tile({45,38}).cb.joint_busy.jump.testBit(12) &&
+          f.tile({45,38}).cb.joint_busy.jump.testBit(64) &&
+          f.tile({45,38}).cb.joint_busy.jump.testBit(49),
           "long Grounding failed to register its four-JOINT terminal chain");
   f.state();
   std::printf("long Grounding: three hops, four terminal JOINTs, atomic transit cut, ownership clean\n");
@@ -5088,10 +5088,10 @@ void moving_gap_free_before_cut_regression() {
     auto lease=[&](Coord at,int kind,int node) {
       auto &cb=f.tile(at).cb;
       switch(kind) {
-        case fpga::CB_NODE_LOCAL:cb.local.local.setBit(node);break;
-        case fpga::CB_NODE_JOINT:cb.joint.jump.setBit(node);break;
-        case fpga::CB_NODE_SRC:cb.src.jump.setBit(node);break;
-        case fpga::CB_NODE_DST:cb.dst.jump.setBit(node);break;
+        case fpga::CB_NODE_LOCAL:cb.local_busy.local.setBit(node);break;
+        case fpga::CB_NODE_JOINT:cb.joint_busy.jump.setBit(node);break;
+        case fpga::CB_NODE_SRC:cb.src_busy.jump.setBit(node);break;
+        case fpga::CB_NODE_DST:cb.dst_busy.jump.setBit(node);break;
       }
     };
     for(auto &w:route) {
@@ -5270,10 +5270,10 @@ void moving_fixed_local_cycle_regression() {
   auto lease=[&](Coord at,int kind,int node) {
     auto &cb=f.tile(at).cb;
     switch(kind) {
-      case fpga::CB_NODE_LOCAL: cb.local.local.setBit(node); break;
-      case fpga::CB_NODE_JOINT: cb.joint.jump.setBit(node); break;
-      case fpga::CB_NODE_SRC: cb.src.jump.setBit(node); break;
-      case fpga::CB_NODE_DST: cb.dst.jump.setBit(node); break;
+      case fpga::CB_NODE_LOCAL: cb.local_busy.local.setBit(node); break;
+      case fpga::CB_NODE_JOINT: cb.joint_busy.jump.setBit(node); break;
+      case fpga::CB_NODE_SRC: cb.src_busy.jump.setBit(node); break;
+      case fpga::CB_NODE_DST: cb.dst_busy.jump.setBit(node); break;
     }
   };
   auto install=[&](int id,Route route, const char *from_port = "out",
@@ -6632,7 +6632,7 @@ void unbound_deadline_frontier_regression()
     require(fpga::unrouteNetRoute(s.net, 0),
             "cannot unroute completed request");
     f.state();
-    require(f.tile(to.from).cb.dst.jump.testBit(3811),
+    require(f.tile(to.from).cb.dst_busy.jump.testBit(3811),
             "unroute released a foreign destination");
     require(fpga::unrouteNetRoute(f.signal(714).net, 0),
             "cannot remove fixture owner");
@@ -7335,10 +7335,10 @@ void typed_shared_gap_reuse_regression() {
     donor_signal.net.routes[0].from = &request_signal.driver;
     donor_signal.net.invalidateRouteLookup();
     if (typed) {
-      f.tile(hub).cb.src.jump.setBit(61);
-      f.tile(landing).cb.dst.jump.setBit(62);
+      f.tile(hub).cb.src_busy.jump.setBit(61);
+      f.tile(landing).cb.dst_busy.jump.setBit(62);
       for (int joint = 0; joint < joints; ++joint)
-        f.tile(hub).cb.joint.jump.setBit(70 + joint);
+        f.tile(hub).cb.joint_busy.jump.setBit(70 + joint);
     }
     f.edge(landing, finish, 62, 63, 72);
     f.rebuild();
@@ -7355,8 +7355,8 @@ void typed_shared_gap_reuse_regression() {
     std::vector<TileMasks> masks;
     for (Coord coord : coords) {
       auto &tile = f.tile(coord);
-      masks.push_back({tile.cb.src.jump, tile.cb.dst.jump,
-                       tile.cb.joint.jump, tile.cb.local.local,
+      masks.push_back({tile.cb.src_busy.jump, tile.cb.dst_busy.jump,
+                       tile.cb.joint_busy.jump, tile.cb.local_busy.local,
                        tile.pin_state.leased_nodes});
     }
     if (typed) require(masks == crossbar_masks,
@@ -7390,8 +7390,8 @@ void typed_shared_gap_reuse_regression() {
     f.state();
     for (Coord coord : coords) {
       auto &tile = f.tile(coord);
-      require(tile.cb.src.jump == NodeMask{} && tile.cb.dst.jump == NodeMask{} &&
-                  tile.cb.joint.jump == NodeMask{} && tile.cb.local.local == NodeMask{} &&
+      require(tile.cb.src_busy.jump == NodeMask{} && tile.cb.dst_busy.jump == NodeMask{} &&
+                  tile.cb.joint_busy.jump == NodeMask{} && tile.cb.local_busy.local == NodeMask{} &&
                   tile.pin_state.leased_nodes == NodeMask{},
               "shared-gap teardown leaked a lease");
     }
@@ -7432,8 +7432,8 @@ void typed_shared_gap_reuse_regression() {
   auto &donor_signal = f.signal(9782);
   donor_signal.net.routes[0].from = &request_signal.driver;
   donor_signal.net.invalidateRouteLookup();
-  f.tile(hub).cb.src.jump.setBit(61);
-  f.tile(landing).cb.dst.jump.setBit(62);
+  f.tile(hub).cb.src_busy.jump.setBit(61);
+  f.tile(landing).cb.dst_busy.jump.setBit(62);
   f.edge(landing, finish, 62, 63, 72);
   f.rebuild();
   f.device.rebuildIncomingDstMasks();
@@ -7479,8 +7479,8 @@ void typed_shared_gap_reuse_regression() {
   f.state();
   for (Coord coord : coords) {
     auto &tile = f.tile(coord);
-    require(tile.cb.src.jump == NodeMask{} && tile.cb.dst.jump == NodeMask{} &&
-                tile.cb.joint.jump == NodeMask{} && tile.cb.local.local == NodeMask{} &&
+    require(tile.cb.src_busy.jump == NodeMask{} && tile.cb.dst_busy.jump == NodeMask{} &&
+                tile.cb.joint_busy.jump == NodeMask{} && tile.cb.local_busy.local == NodeMask{} &&
                 tile.pin_state.leased_nodes == NodeMask{},
             "wrong-arrival teardown leaked a lease");
   }
@@ -7700,8 +7700,8 @@ static bool run_private_grounding_replay(bool retain_grounding,
             std::any_of(
                 owners.begin(), owners.end(), [&](const auto &owner)
                 { return owner.net == &s.net && owner.binding_index == 0; }) &&
-            sink.isPinNodeLeased(111) && !sink.cb.dst.jump.testBit(263) &&
-            !f.tile({11, 37}).cb.src.jump.testBit(260),
+            sink.isPinNodeLeased(111) && !sink.cb.dst_busy.jump.testBit(263) &&
+            !f.tile({11, 37}).cb.src_busy.jump.testBit(260),
         "captured private sink ownership/free approach differs from fixture");
     const auto before = state();
     std::ostringstream strict, relaxed;
@@ -7802,9 +7802,9 @@ static bool run_private_grounding_replay(bool retain_grounding,
                 route.back().local == 111 && sink.isPinNodeLeased(111),
             "replacement did not use the captured direct arrival and preserve "
             "the sink pin");
-        require(!sink.cb.dst.jump.testBit(3848) &&
-                    sink.cb.joint.jump.testBit(25) == retain_joints &&
-                    sink.cb.joint.jump.testBit(11) == retain_joints,
+        require(!sink.cb.dst_busy.jump.testBit(3848) &&
+                    sink.cb.joint_busy.jump.testBit(25) == retain_joints &&
+                    sink.cb.joint_busy.jump.testBit(11) == retain_joints,
                 "replacement leaked or lost private Grounding resources");
         if (guard == SinkGuard::Shared)
             check_complete_path(f, s.sinks[2].wires.front(), 6);
@@ -8506,7 +8506,7 @@ static void run_gap_replay(GapReplayTopology topology)
                         }),
 
             "replacement omitted the real intermediate LOCAL connection");
-    require(f.tile({15, 25}).cb.local.local.testBit(178) &&
+    require(f.tile({15, 25}).cb.local_busy.local.testBit(178) &&
                 !f.tile({15, 25}).isPinNodeLeased(178),
             "intermediate LOCAL not leased as a routing wire");
     require(fpga::hasRouteGaps(s.sinks[4].wires.front()),
@@ -8533,11 +8533,11 @@ static void run_gap_replay(GapReplayTopology topology)
                 "repaired LOCAL bridge cannot be partially preempted");
         const bool bridge_cut = cut.tile == Coord{15, 25};
         require(fpga::hasRouteGaps(route) &&
-                    f.tile({15, 25}).cb.local.local.testBit(178) == !bridge_cut,
+                    f.tile({15, 25}).cb.local_busy.local.testBit(178) == !bridge_cut,
                 "bridge preemption did not respect the cut CB's LOCAL ownership");
         if (!bridge_cut)
-            require(f.tile({15, 25}).cb.src.jump.testBit(3376) &&
-                        !f.tile({11, 30}).cb.dst.jump.testBit(3376),
+            require(f.tile({15, 25}).cb.src_busy.jump.testBit(3376) &&
+                        !f.tile({11, 30}).cb.dst_busy.jump.testBit(3376),
                     "landing cut changed the preceding SRC or kept its own DST");
         require(f.unaffected_routes() == original_routes,
                 "bridge preemption changed sibling or foreign routes");
@@ -8557,7 +8557,7 @@ static void run_gap_replay(GapReplayTopology topology)
                 "source repair made Takeoff or Grounding preemptible");
     require(fpga::unrouteNetRoute(s.net, 2),
             "could not remove repaired binding");
-    require(!f.tile({15, 25}).cb.local.local.testBit(178),
+    require(!f.tile({15, 25}).cb.local_busy.local.testBit(178),
             "unrouting leaked intermediate LOCAL ownership");
     f.state();
 }
@@ -8701,11 +8701,11 @@ void gap_repair_island_ownership_regression(int mode)
         require(fpga::unrouteNetRoute(donor_net, donor_index),
                 "donor teardown failed");
     require(
-        f.tile(start).cb.src.jump.testBit(3079) &&
-            f.tile(mid).cb.src.jump.testBit(67) &&
-            f.tile(lower).cb.src.jump.testBit(244) &&
-            f.tile(mid).cb.dst.jump.testBit(3075) &&
-            f.tile(lower).cb.dst.jump.testBit(67),
+        f.tile(start).cb.src_busy.jump.testBit(3079) &&
+            f.tile(mid).cb.src_busy.jump.testBit(67) &&
+            f.tile(lower).cb.src_busy.jump.testBit(244) &&
+            f.tile(mid).cb.dst_busy.jump.testBit(3075) &&
+            f.tile(lower).cb.dst_busy.jump.testBit(67),
         "donor replacement released the completed gap's five live resources");
     check_complete_path(f, repaired, 5);
     f.state();
@@ -8718,26 +8718,26 @@ void gap_repair_island_ownership_regression(int mode)
         auto &other = f.signal(7001).sinks[1].wires[0];
         check_complete_path(f, other, 5);
         require(
-            f.tile(start).cb.src.jump.testBit(3079) &&
-                f.tile(mid).cb.src.jump.testBit(67) &&
-                f.tile(lower).cb.src.jump.testBit(244) &&
-                f.tile(mid).cb.dst.jump.testBit(3075) &&
-                f.tile(lower).cb.dst.jump.testBit(67),
+            f.tile(start).cb.src_busy.jump.testBit(3079) &&
+                f.tile(mid).cb.src_busy.jump.testBit(67) &&
+                f.tile(lower).cb.src_busy.jump.testBit(244) &&
+                f.tile(mid).cb.dst_busy.jump.testBit(3075) &&
+                f.tile(lower).cb.dst_busy.jump.testBit(67),
             "primary teardown released its differently represented replica");
         require(fpga::unrouteNetRoute(f.signal(7001).net, 1),
                 "replica teardown failed");
     }
 
-    require(!f.tile(start).cb.src.jump.testBit(3079) &&
-                !f.tile(mid).cb.src.jump.testBit(67) &&
-                !f.tile(lower).cb.src.jump.testBit(244) &&
-                !f.tile(mid).cb.dst.jump.testBit(3075) &&
-                !f.tile(lower).cb.dst.jump.testBit(67),
+    require(!f.tile(start).cb.src_busy.jump.testBit(3079) &&
+                !f.tile(mid).cb.src_busy.jump.testBit(67) &&
+                !f.tile(lower).cb.src_busy.jump.testBit(244) &&
+                !f.tile(mid).cb.dst_busy.jump.testBit(3075) &&
+                !f.tile(lower).cb.dst_busy.jump.testBit(67),
             "retired gap left orphan transit leases");
     if (replace_donor)
     {
-        require(f.tile(source).cb.src.jump.testBit(3600) &&
-                    f.tile(out).cb.dst.jump.testBit(3601),
+        require(f.tile(source).cb.src_busy.jump.testBit(3600) &&
+                    f.tile(out).cb.dst_busy.jump.testBit(3601),
                 "retiring the gap damaged its donor's replacement");
         check_complete_path(f, donor_route, 1);
     }
@@ -8788,16 +8788,16 @@ void retired_local_pin_lease_regression(int mode) {
   // leases reconstructed by Fixture::install(). No unowned busy bits are used.
   for (const auto &w : continuation) if (w.type == Wire::WIRE_ROUTE_EDGE) {
     auto &t = f.tile(w.to);
-    if (w.to_node_type == fpga::CB_NODE_LOCAL) t.cb.local.local.setBit(w.to_node);
-    if (w.to_node_type == fpga::CB_NODE_SRC) t.cb.src.jump.setBit(w.to_node);
-    if (w.to_node_type == fpga::CB_NODE_DST) t.cb.dst.jump.setBit(w.to_node);
+    if (w.to_node_type == fpga::CB_NODE_LOCAL) t.cb.local_busy.local.setBit(w.to_node);
+    if (w.to_node_type == fpga::CB_NODE_SRC) t.cb.src_busy.jump.setBit(w.to_node);
+    if (w.to_node_type == fpga::CB_NODE_DST) t.cb.dst_busy.jump.setBit(w.to_node);
   }
   f.rebuild(); f.device.rebuildIncomingDstMasks();
   check_complete_path(f,terminal,1);
   check_complete_path(f,continuation,2);
   f.state();
   require(fpga::unrouteNetRoute(f.signal(8001).net,0),"sink retirement failed");
-  require(f.tile(middle).cb.local.local.testBit(113),
+  require(f.tile(middle).cb.local_busy.local.testBit(113),
           "sink retirement broke the live continuation");
   check_complete_path(f,continuation,2);
   f.state();
@@ -8805,7 +8805,7 @@ void retired_local_pin_lease_regression(int mode) {
       ? fpga::unrouteSourceRouteTree({{&continuation_net,continuation_index}})
       : fpga::unrouteNetRoute(continuation_net,continuation_index),
       "continuation retirement failed");
-  require(!f.tile(middle).cb.local.local.testBit(113) &&
+  require(!f.tile(middle).cb.local_busy.local.testBit(113) &&
           !f.tile(middle).pin_state.leased_nodes.testBit(113),
           "last continuation left an orphan pin lease");
   require(fpga::findNetOwnersByNode(f.tile(middle),fpga::CB_NODE_LOCAL,113).empty(),
@@ -8879,7 +8879,7 @@ void directional_deadend_destination_regression()
         f.tile({1, 1}).cb.src_deadend.jump.setBit(20);
         require(!pnr::TraceRouteForward::markDeadend(source, 10),
                 "one marked SRC hid another free SRC in the reached Tile");
-        f.tile({1, 1}).cb.src.jump.setBit(22);
+        f.tile({1, 1}).cb.src_busy.jump.setBit(22);
         require(!pnr::TraceRouteForward::markDeadend(source, 10),
                 "changeable SRC occupancy established a persistent deadend");
         f.tile({1, 1}).cb.src_deadend.jump.setBit(22);
@@ -8954,7 +8954,7 @@ void backward_dst_deadends_regression()
             "lease restoration erased a DST deadend");
     require(!pnr::TraceRouteBackward::markDeadend(sink, 21, index),
             "one marked DST hid another free DST in the predecessor Tile");
-    middle.cb.dst.jump.setBit(12);
+    middle.cb.dst_busy.jump.setBit(12);
     require(!pnr::TraceRouteBackward::markDeadend(sink, 21, index),
             "changeable DST occupancy established a persistent deadend");
     middle.cb.dst_deadend.jump.setBit(12);

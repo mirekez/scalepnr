@@ -330,12 +330,12 @@ void cascadeRepairsDirection(pnr::PlaceSortingDirection direction, bool routing_
         for (auto& tile : fpga::Device::current().tile_grid) {
             tile.cb_type = tile.cb.type = &busy_fabric;
             tile.cb_coord = tile.coord;
-            tile.cb.joint.jump.setBit(0);
+            tile.cb.joint_busy.jump.setBit(0);
         }
         // Existing cell positions have free fabric. Every newly opened Tile
         // has busy transit fabric: timing alone must not attract a cascade there.
         for (auto* cell : {a,b,outer,middle,target_blocker})
-            cell->tile->cb.joint.jump = {};
+            cell->tile->cb.joint_busy.jump = {};
         tech.place.routing.enabled = true;
     }
 

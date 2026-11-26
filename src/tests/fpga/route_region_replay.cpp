@@ -189,10 +189,10 @@ struct Region
             else
                 t.cb_type = &device.cb_types[empty_id];
             t.cb.type = t.cb_type;
-            t.cb.local.local = mask(row[5][0]);
-            t.cb.joint.jump = mask(row[5][1]);
-            t.cb.src.jump = mask(row[5][2]);
-            t.cb.dst.jump = mask(row[5][3]);
+            t.cb.local_busy.local = mask(row[5][0]);
+            t.cb.joint_busy.jump = mask(row[5][1]);
+            t.cb.src_busy.jump = mask(row[5][2]);
+            t.cb.dst_busy.jump = mask(row[5][3]);
             t.pin_state.leased_nodes = mask(row[6]);
             t.cb.src_deadend.jump = mask(row[7]);
             t.incoming_dst_nodes = mask(row[8]);

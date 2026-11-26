@@ -96,11 +96,11 @@ struct Fixture {
     for (const auto &w : route) {
       auto &t = *device.getTile(w.from.x,w.from.y);
       if (w.type == fpga::Wire::WIRE_TILE_PIN) {
-        t.cb.local.local.setBit(w.local); t.pin_state.leased_nodes.setBit(w.local);
+        t.cb.local_busy.local.setBit(w.local); t.pin_state.leased_nodes.setBit(w.local);
       } else {
-        if (w.pos) t.cb.dst.jump.setBit(w.local);
-        if (w.jump >= 0) t.cb.src.jump.setBit(w.jump);
-        if (w.joint >= 0) t.cb.joint.jump.setBit(w.joint);
+        if (w.pos) t.cb.dst_busy.jump.setBit(w.local);
+        if (w.jump >= 0) t.cb.src_busy.jump.setBit(w.jump);
+        if (w.joint >= 0) t.cb.joint_busy.jump.setBit(w.joint);
       }
     }
   }
@@ -160,7 +160,7 @@ void shared_hole_preserves_and_repairs_fanouts(bool preserved = false,
     const auto &w=f.sinks[i].wires[0];
     check(fpga::routeState(w) == (i<8 ? fpga::RouteState::PartiallyRouted : fpga::RouteState::Routed),
           "shared cut changed the wrong fanouts or reported disconnected sinks complete");
-    check(f.device.getTile(3,0)->cb.src.jump.testBit(400+i) &&
+    check(f.device.getTile(3,0)->cb.src_busy.jump.testBit(400+i) &&
           f.device.getTile(4,0)->isPinNodeLeased(600+i),"cut released a downstream fanout");
   }
   f.audit();
@@ -184,9 +184,9 @@ void shared_hole_preserves_and_repairs_fanouts(bool preserved = false,
         router.moving_destination_todo.empty(),
         "the requesting connection returned with a deferred cut binding");
   for (size_t i=0; i<32; ++i) check(fpga::isRouteComplete(f.sinks[i].wires[0]),"shared repair left a fanout disconnected");
-  check(f.device.getTile(1,0)->cb.src.jump.testBit(180) &&
-        f.device.getTile(1,1)->cb.src.jump.testBit(181),"repair did not take the bypass");
-  check(f.device.getTile(1,0)->cb.joint.jump.testBit(33) &&
+  check(f.device.getTile(1,0)->cb.src_busy.jump.testBit(180) &&
+        f.device.getTile(1,1)->cb.src_busy.jump.testBit(181),"repair did not take the bypass");
+  check(f.device.getTile(1,0)->cb.joint_busy.jump.testBit(33) &&
         f.device.getTile(1,0)->isPinNodeLeased(80),
         "repair stole the requester's newly grounded path");
   check(f.driver.tile.peer == f.device.getTile(0,0), "repair moved the fixed source");
@@ -249,8 +249,8 @@ void repeated_cuts_and_failed_repair_are_safe() {
   }),"failed repair did not audit its retained destination boundary");
   for (size_t i=0; i<states.size(); ++i) {
     const auto &a=states[i], &b=f.device.tile_grid[i].cb;
-    check(a.src.jump==b.src.jump && a.dst.jump==b.dst.jump &&
-          a.joint.jump==b.joint.jump && a.local.local==b.local.local,
+    check(a.src_busy.jump==b.src_busy.jump && a.dst_busy.jump==b.dst_busy.jump &&
+          a.joint_busy.jump==b.joint_busy.jump && a.local_busy.local==b.local_busy.local,
           "unsuccessful repair mutated routing leases");
   }
   check(f.sinks[0].wires[0].size()==before,"exhausted repair changed route storage");
@@ -347,11 +347,11 @@ void terminal_neighbor_stays_routed()
               route[4].from == removed.coord && route[4].from_node == 220 &&
               route[4].to == sink.coord && route[4].to_node == 500,
           "the gap did not describe the first unrouted Tile");
-    check(upstream.cb.src.jump.testBit(140) &&
-              !removed.cb.dst.jump.testBit(220) &&
-              !removed.cb.src.jump.testBit(400) &&
+    check(upstream.cb.src_busy.jump.testBit(140) &&
+              !removed.cb.dst_busy.jump.testBit(220) &&
+              !removed.cb.src_busy.jump.testBit(400) &&
               removed.cb.src_deadend.jump.testBit(400) &&
-              sink.cb.dst.jump.testBit(500) && sink.isPinNodeLeased(600),
+              sink.cb.dst_busy.jump.testBit(500) && sink.isPinNodeLeased(600),
           "unrouting released the wrong Tile resources");
     f.audit();
 
@@ -369,7 +369,7 @@ void terminal_neighbor_stays_routed()
           "repair did not rebuild the first unrouted Tile");
     const auto &terminal = route[route.size() - 2];
     check(fpga::isRouteComplete(route) && !route[3].landing_unrouted &&
-              removed.cb.dst.jump.testBit(220) && removed.cb.src.jump.testBit(800) &&
+              removed.cb.dst_busy.jump.testBit(220) && removed.cb.src_busy.jump.testBit(800) &&
               terminal.local == old_terminal.local &&
               terminal.joint == old_terminal.joint &&
               terminal.joint2 == old_terminal.joint2,
@@ -586,11 +586,11 @@ void route_owner_query_regressions() {
     f.sinks[2].wires[0][2].shared = true;
 
     // A busy bit without a live owner is never permission to reuse/preempt.
-    tile.cb.src.jump.setBit(999);
+    tile.cb.src_busy.jump.setBit(999);
     check(!fpga::allNetOwnersMatch(tile,fpga::CB_NODE_SRC,999,[](const auto &) {
       return true;
     }), "orphan lease was accepted");
-    tile.cb.src.jump.clearBit(999);
+    tile.cb.src_busy.jump.clearBit(999);
   }
   for (auto &t : f.device.tile_grid) t.routed_bindings_authoritative = true;
   tile.routed_bindings.insert(tile.routed_bindings.begin(), {&f.net, UINT64_MAX});

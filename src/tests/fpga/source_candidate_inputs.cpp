@@ -544,7 +544,7 @@ void moving_source_resolved_local_regression()
     f.tech.route.backwardDockingIndex({0, 0}, 16);
     const auto owners =
         fpga::findNetOwnersByNode(f.tile({0, 0}), fpga::CB_NODE_DST, 717);
-    require(f.tile({0, 0}).cb.dst.jump.testBit(717) && owners.size() == 1 &&
+    require(f.tile({0, 0}).cb.dst_busy.jump.testBit(717) && owners.size() == 1 &&
                 owners.front().net == f.enable,
             "ordinary input obstruction has no real control-route owner");
     require(
@@ -810,7 +810,7 @@ void moving_source_generic_relocation_regression() {
       require(output && control,"whole-task relocation left an unfinished output or control input");
     }
     f.audit();
-    require(f.tile({7,2}).cb.dst.jump==NodeMask{},"failed Takeoff search leaked its dead landing");
+    require(f.tile({7,2}).cb.dst_busy.jump==NodeMask{},"failed Takeoff search leaked its dead landing");
   }
 }
 
@@ -894,7 +894,7 @@ void moving_destination_promoted_source_regression() {
     }
     require(!router.moving_sources_stage && router.moving_focus_inst==saved_focus,
         "promoted source routing leaked Source-stage or placement focus state");
-    require(f.tile({7,2}).cb.dst.jump==NodeMask{},"disconnected source exit leaked its landing");
+    require(f.tile({7,2}).cb.dst_busy.jump==NodeMask{},"disconnected source exit leaked its landing");
     f.audit();
   }
 }
@@ -1053,7 +1053,7 @@ void moving_fixed_sink_task_relocation_regression() {
     // may leak a lease on the disconnected output landing.
     require(f.sink->tile.peer == &f.tile({0,0}) && f.sink->outline.fixed &&
             f.sink->pnr_completed && !router.moving_sources_stage &&
-            f.tile({7,2}).cb.dst.jump == NodeMask{},
+            f.tile({7,2}).cb.dst_busy.jump == NodeMask{},
             "routing changed the frozen sink, stage, or disconnected landing");
     f.audit();
   }

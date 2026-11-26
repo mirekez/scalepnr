@@ -99,7 +99,7 @@ void moving_same_binding_fork_boundary_owner() {
       "same_binding_fork_boundary");
   fpga::registerNetRouteTiles(*f.signal, f.source->wires[old_storage], old_binding);
   auto &boundary = f.tile({1, 0});
-  require(boundary.cb.dst.jump.testBit(220) &&
+  require(boundary.cb.dst_busy.jump.testBit(220) &&
               f.source->wires[old_storage][2].owns_dst,
           "original TRANSIT does not own the boundary DST");
   f.auditAll();
@@ -126,7 +126,7 @@ void moving_same_binding_fork_boundary_owner() {
   require(replacement == old_binding && f.signal->routes.size() == 1 &&
               f.source->wires[old_storage].empty(),
           "replacement did not transfer the exact incomplete binding");
-  require(boundary.cb.dst.jump.testBit(220),
+  require(boundary.cb.dst_busy.jump.testBit(220),
           "same-binding replacement released the fork's incoming DST");
   auto owners = fpga::findNetOwnersByNode(boundary, fpga::CB_NODE_DST, 220);
   require(owners.size() == 1 && owners.front().net == f.signal &&

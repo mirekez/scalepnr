@@ -60,7 +60,7 @@ struct Fixture {
         for (int src : arrival_exits) addExit(src);
         cb.rebuildOutgoingSrcs();
         state.type = &cb;
-        state.src.jump = mask(occupied_sources);
+        state.src_busy.jump = mask(occupied_sources);
     }
 
     void addExit(int src)
@@ -87,7 +87,7 @@ struct Fixture {
     size_t active(const std::vector<uint16_t>& order, bool inspect_transit) const
     {
         NodeMask available = cb.local_src[endpoint].jump & ~state.src_deadend.jump;
-        if (!inspect_transit) available &= ~state.src.jump;
+        if (!inspect_transit) available &= ~state.src_busy.jump;
         size_t count = 0;
         for (int src : order) {
             if (available.testBit(src) && !cb.dst_by_src[src].empty()) ++count;
@@ -104,7 +104,7 @@ void snapshot()
             "cold LOCAL order lost or duplicated reachable exits");
     require(local.active(order, true) == 24 && local.active(order, false) == 23,
             "snapshot must have 24 eligible exits, 23 free and one occupied");
-    require((mask(local_exits) & local.state.src.jump) == mask(std::array{248}),
+    require((mask(local_exits) & local.state.src_busy.jump) == mask(std::array{248}),
             "only exit_248 may be occupied among the source alternatives");
     require(local.state.src_deadend.jump == NodeMask{}, "snapshot has a deadend");
     const auto* reachable = pnr::Docking::srcNodes(local.cb, fpga::CB_NODE_LOCAL, endpoint);

@@ -166,10 +166,10 @@ void moving_partial_routing_regression(int mode) {
   }
   for(auto[x,y,k,n]:nodes) {
     auto& t=f.tile({x,y});if(fpga::findNetOwnersByNode(t,fpga::CBNodeNameType(k),n).empty())continue;
-    if(k==0)t.cb.local.local.setBit(n);
-    else if(k==1)t.cb.joint.jump.setBit(n);
-    else if(k==3)t.cb.src.jump.setBit(n);
-    else if(k==4)t.cb.dst.jump.setBit(n);
+    if(k==0)t.cb.local_busy.local.setBit(n);
+    else if(k==1)t.cb.joint_busy.jump.setBit(n);
+    else if(k==3)t.cb.src_busy.jump.setBit(n);
+    else if(k==4)t.cb.dst_busy.jump.setBit(n);
   }
   f.auditAll();
   require(witness.size()==39 && routes[0].size()==105 && routes[1].size()==13 && routes[2].size()==11 && routes[3].size()==20,"captured geometry changed");

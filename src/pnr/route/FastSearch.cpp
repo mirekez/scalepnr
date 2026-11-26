@@ -360,7 +360,7 @@ ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
         keepAvailable(cursor.exits, [&](int word)
         {
             return cursor.reachable->words[word] &
-                   ~(state.src.jump.words[word] | excluded.words[word]);
+                   ~(state.src_busy.jump.words[word] | excluded.words[word]);
         });
         const int src = nextSource(type, angle, cursor.exits);
         if (src >= 0)
@@ -373,7 +373,7 @@ ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
         {
             return nextBridgeBit(next, [&](int word)
             {
-                auto available = masks.locals.words[word] & ~state.local.local.words[word];
+                auto available = masks.locals.words[word] & ~state.local_busy.local.words[word];
                 if (!probe_local_terminal)
                     available &= ~pin_leases.words[word];
                 if (arrival_type == fpga::CB_NODE_LOCAL && arrival >= 0 &&
@@ -386,7 +386,7 @@ ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
         {
             return nextBridgeBit(next, [&](int word)
             {
-                return masks.joints.words[word] & ~state.joint.jump.words[word];
+                return masks.joints.words[word] & ~state.joint_busy.jump.words[word];
             });
         });
     if (bridge.node < 0)

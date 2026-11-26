@@ -500,7 +500,7 @@ int groundingPreemptionDst(fpga::CBType &type, const fpga::CBState &state,
     NodeMask candidates =
         type.dsts_reaching_local.get(local).jump & incoming_dsts;
     if (candidates == NodeMask{} ||
-        (candidates & ~state.dst.jump) != NodeMask{})
+        (candidates & ~state.dst_busy.jump) != NodeMask{})
     {
         return -1;
     }

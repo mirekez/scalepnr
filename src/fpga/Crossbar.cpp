@@ -1813,7 +1813,7 @@ int CBState::iterateSrcMask(NodeMask candidates, const Coord& from, const Coord&
     if (!type) {
         return -1;
     }
-    candidates &= ~(src.jump | src_deadend.jump);
+    candidates &= ~(src_busy.jump | src_deadend.jump);
 
     bool past_curr = curr < 0;
     for (uint16_t candidate : type->orderedSrcNodes(to - from)) {
@@ -1851,7 +1851,7 @@ bool CBState::hasFreeOut(int pos)
     type->ensureDerivedMasks();
     const CBType& view = *type;
     auto has_free_resolved_src = [&](NodeMask candidates) {
-        candidates &= ~(src.jump | src_deadend.jump);
+        candidates &= ~(src_busy.jump | src_deadend.jump);
         return candidates.for_each_set_bit([&](int candidate) {
             return !view.dst_by_src.get(candidate).empty();
         });
@@ -1859,14 +1859,14 @@ bool CBState::hasFreeOut(int pos)
     if (has_free_resolved_src(view.local_src.get(pos).jump)) {
         return true;
     }
-    NodeMask first_joints = view.local_joint.get(pos).joint & ~joint.jump;
+    NodeMask first_joints = view.local_joint.get(pos).joint & ~joint_busy.jump;
     return first_joints.for_each_set_bit([&](int first_joint) {
         if (has_free_resolved_src(
                 view.joint_reachable_srcs.get(first_joint).jump)) {
             return true;
         }
         NodeMask second_joints =
-            view.joint_joint.get(first_joint).joint & ~joint.jump;
+            view.joint_joint.get(first_joint).joint & ~joint_busy.jump;
         return second_joints.for_each_set_bit([&](int second_joint) {
             return has_free_resolved_src(
                 view.joint_reachable_srcs.get(second_joint).jump);
@@ -1878,18 +1878,18 @@ bool CBState::hasFreeOut(int pos)
 #if 0
 bool CBState::leaseOut(int pos, int curr, int orig_curr, int joint)
 {
-    NodeMask prev_local = local.local;
-    NodeMask prev_src = src.jump;
+    NodeMask prev_local = local_busy.local;
+    NodeMask prev_src = src_busy.jump;
 
     if ((src_deadend.jump & (NodeMask{0,1}<<curr)) != NodeMask{}) {
         return false;
     }
-    local.local |= NodeMask{0,1}<<pos;
-    src.jump |= NodeMask{0,1}<<curr;
+    local_busy.local |= NodeMask{0,1}<<pos;
+    src_busy.jump |= NodeMask{0,1}<<curr;
 
-    if (local.local == prev_local || src.jump == prev_src) {  // already busy
-        local.local = prev_local;
-        src.jump = prev_src;
+    if (local_busy.local == prev_local || src_busy.jump == prev_src) {  // already busy
+        local_busy.local = prev_local;
+        src_busy.jump = prev_src;
         return false;
     }
     return true;
@@ -1897,18 +1897,18 @@ bool CBState::leaseOut(int pos, int curr, int orig_curr, int joint)
 // Former DST and SRC transit lease.
 bool CBState::leaseJump(int pos, int curr, int orig_curr, int joint)
 {
-    NodeMask prev_dst = dst.jump;
-    NodeMask prev_src = src.jump;
+    NodeMask prev_dst = dst_busy.jump;
+    NodeMask prev_src = src_busy.jump;
 
     if ((src_deadend.jump & (NodeMask{0,1}<<curr)) != NodeMask{}) {
         return false;
     }
-    dst.jump |= NodeMask{0,1}<<pos;
-    src.jump |= NodeMask{0,1}<<curr;
+    dst_busy.jump |= NodeMask{0,1}<<pos;
+    src_busy.jump |= NodeMask{0,1}<<curr;
 
-    if (dst.jump == prev_dst || src.jump == prev_src) {  // already busy
-        dst.jump = prev_dst;
-        src.jump = prev_src;
+    if (dst_busy.jump == prev_dst || src_busy.jump == prev_src) {  // already busy
+        dst_busy.jump = prev_dst;
+        src_busy.jump = prev_src;
         return false;
     }
     return true;
@@ -1919,21 +1919,21 @@ bool CBState::leaseJump(int pos, int curr, int orig_curr, int joint)
 // endpoint check and incremental-packing tests.
 bool CBState::leaseIn(int pos, int curr, int joint)
 {
-    NodeMask prev_dst = dst.jump;
-    NodeMask prev_local = local.local;
-    NodeMask prev_joint = this->joint.jump;
+    NodeMask prev_dst = dst_busy.jump;
+    NodeMask prev_local = local_busy.local;
+    NodeMask prev_joint = this->joint_busy.jump;
 
-    dst.jump |= NodeMask{0,1}<<pos;
-    local.local |= NodeMask{0,1}<<curr;
+    dst_busy.jump |= NodeMask{0,1}<<pos;
+    local_busy.local |= NodeMask{0,1}<<curr;
     if (joint >= 0) {
-        this->joint.jump |= NodeMask{0,1} << joint;
+        this->joint_busy.jump |= NodeMask{0,1} << joint;
     }
 
-    if (dst.jump == prev_dst || local.local == prev_local
-        || (joint >= 0 && this->joint.jump == prev_joint)) {  // already busy
-        dst.jump = prev_dst;
-        local.local = prev_local;
-        this->joint.jump = prev_joint;
+    if (dst_busy.jump == prev_dst || local_busy.local == prev_local
+        || (joint >= 0 && this->joint_busy.jump == prev_joint)) {  // already busy
+        dst_busy.jump = prev_dst;
+        local_busy.local = prev_local;
+        this->joint_busy.jump = prev_joint;
         return false;
     }
     return true;

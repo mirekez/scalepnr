@@ -227,7 +227,7 @@ static void run_source_boundary_restarts(bool repeated_packable, bool repeated_i
         if (!uses_bypass)
             continue;
         ++repaired_victims;
-        require(!f.tile({4,2}).cb.src.jump.testBit(2000+n),
+        require(!f.tile({4,2}).cb.src_busy.jump.testBit(2000+n),
                 "cut did not release its occupied transit");
         const auto owners = fpga::findNetOwnersByNode(f.tile({3,2}),fpga::CB_NODE_DST,1000+n);
         require(std::any_of(owners.begin(),owners.end(),[&](const auto& held){return held.net == net;}),

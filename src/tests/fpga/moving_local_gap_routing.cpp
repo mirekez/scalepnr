@@ -169,10 +169,10 @@ void moving_local_gap_regression(bool witness_only) {
   }
   for(auto[x,y,k,n]:nodes) {
     auto& t=f.tile({x,y});if(fpga::findNetOwnersByNode(t,fpga::CBNodeNameType(k),n).empty())continue;
-    if(k==0)t.cb.local.local.setBit(n);
-    else if(k==1)t.cb.joint.jump.setBit(n);
-    else if(k==3)t.cb.src.jump.setBit(n);
-    else if(k==4)t.cb.dst.jump.setBit(n);
+    if(k==0)t.cb.local_busy.local.setBit(n);
+    else if(k==1)t.cb.joint_busy.jump.setBit(n);
+    else if(k==3)t.cb.src_busy.jump.setBit(n);
+    else if(k==4)t.cb.dst_busy.jump.setBit(n);
   }
   f.auditAll();
   require(routes[5].size()==6 && fpga::hasRouteGaps(routes[5]) && witness.size()==8,"captured gap geometry changed");
@@ -232,7 +232,7 @@ void moving_local_gap_regression(bool witness_only) {
       if (repaired_landing)
       {
         const auto owners = fpga::findNetOwnersByNode(f.tile(a.to), fpga::CB_NODE_DST, a.dst);
-        require(!a.landing_unrouted && f.tile(a.to).cb.dst.jump.testBit(a.dst) &&
+        require(!a.landing_unrouted && f.tile(a.to).cb.dst_busy.jump.testBit(a.dst) &&
             std::any_of(owners.begin(), owners.end(), [&](const auto &owner)
             { return owner.net == net; }), "repair lost ownership of the joined landing");
       }

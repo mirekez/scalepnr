@@ -117,15 +117,15 @@ void leaseOwnedRoute(const std::vector<fpga::Wire> &route) {
     if (wire.type == fpga::Wire::WIRE_TILE_PIN) {
       if (index + 1 == route.size()) {
         tile->pin_state.leased_nodes |= bit(wire.local);
-        tile->cb.local.local |= bit(wire.local);
+        tile->cb.local_busy.local |= bit(wire.local);
       }
       continue;
     }
-    tile->cb.src.jump |= bit(wire.jump);
+    tile->cb.src_busy.jump |= bit(wire.jump);
     if (wire.pos == 0) {
-      tile->cb.local.local |= bit(wire.local);
+      tile->cb.local_busy.local |= bit(wire.local);
     } else if (wire.owns_dst) {
-      tile->cb.dst.jump |= bit(wire.local);
+      tile->cb.dst_busy.jump |= bit(wire.local);
     }
   }
 }
@@ -235,8 +235,8 @@ bool regionHasLeases(int first_x, int last_x, int first_y, int last_y) {
     for (int x = first_x; x <= last_x; ++x) {
       const fpga::Tile *tile = fpga::Device::current().getTile(x, y);
       if (tile &&
-          (tile->cb.src.jump != NodeMask{} || tile->cb.dst.jump != NodeMask{} ||
-           tile->cb.local.local != NodeMask{} ||
+          (tile->cb.src_busy.jump != NodeMask{} || tile->cb.dst_busy.jump != NodeMask{} ||
+           tile->cb.local_busy.local != NodeMask{} ||
            tile->pin_state.leased_nodes != NodeMask{})) {
         return true;
       }
@@ -280,20 +280,20 @@ void releasing_one_conflicting_owner_preserves_the_survivor() {
 
   fpga::Tile *shared_tile = fpga::Device::current().getTile(1, 1);
   require(shared_tile != nullptr &&
-              (shared_tile->cb.src.jump & bit(17)) != NodeMask{},
+              (shared_tile->cb.src_busy.jump & bit(17)) != NodeMask{},
           "test setup did not lease the conflicting source node");
 
   // Removing the prefix owner must transfer ownership to its shared survivor.
   require(fpga::unrouteNetRoute(first, 0),
           "failed to remove the first conflicting route");
   require(
-      (shared_tile->cb.src.jump & bit(17)) != NodeMask{},
+      (shared_tile->cb.src_busy.jump & bit(17)) != NodeMask{},
       "removing one owner cleared a source lease still owned by another route");
 
   // Once the final owner is removed, the same physical lease must become free.
   require(fpga::unrouteNetRoute(second, 0),
           "failed to remove the surviving conflicting route");
-  require((shared_tile->cb.src.jump & bit(17)) == NodeMask{},
+  require((shared_tile->cb.src_busy.jump & bit(17)) == NodeMask{},
           "removing the final owner left a stale source lease");
 }
 
@@ -326,13 +326,13 @@ void non_owning_shared_prefix_does_not_leak_removed_owner_lease() {
                    std::move(replica_route), "replica_route");
 
   fpga::Tile *prefix_tile = fpga::Device::current().getTile(1, 1);
-  require(prefix_tile && (prefix_tile->cb.src.jump & bit(17)) != NodeMask{},
+  require(prefix_tile && (prefix_tile->cb.src_busy.jump & bit(17)) != NodeMask{},
           "shared-prefix leak test did not lease its owning source");
 
   // A shared route fragment references the tree but does not own its lease.
   require(fpga::unrouteNetRoute(owner_net, 0),
           "shared-prefix leak test could not remove the physical owner");
-  require((prefix_tile->cb.src.jump & bit(17)) == NodeMask{},
+  require((prefix_tile->cb.src_busy.jump & bit(17)) == NodeMask{},
           "non-owning shared-prefix replica leaked a removed source lease");
 }
 
@@ -377,7 +377,7 @@ void cross_source_shared_prefix_requires_same_source_owner() {
   require(!boundRoute(stale_net.routes.front()).empty(),
           "ownership audit cut the route with a cross-source replica");
   fpga::Tile *tile = fpga::Device::current().getTile(1, 1);
-  require(tile && (tile->cb.src.jump & bit(17)) != NodeMask{},
+  require(tile && (tile->cb.src_busy.jump & bit(17)) != NodeMask{},
           "shared-prefix repair released the valid owner's lease");
 }
 
@@ -424,7 +424,7 @@ void packed_connection_transfers_prefix_ownership_across_rtl_nets() {
   require(!surviving_route[0].shared && !surviving_route[1].shared,
           "cross-net fanout did not inherit its source-prefix ownership");
   fpga::Tile *prefix_tile = fpga::Device::current().getTile(1, 1);
-  require(prefix_tile && (prefix_tile->cb.src.jump & bit(17)) != NodeMask{},
+  require(prefix_tile && (prefix_tile->cb.src_busy.jump & bit(17)) != NodeMask{},
           "cross-net ownership transfer released the surviving source prefix");
 }
 
@@ -503,7 +503,7 @@ void moving_parent_transfers_private_suffix_to_descendant() {
   }
   for (int source : {17, 18, 19}) {
     fpga::Tile *tile = fpga::Device::current().getTile(source - 16, 1);
-    require(tile && (tile->cb.src.jump & bit(source)) != NodeMask{},
+    require(tile && (tile->cb.src_busy.jump & bit(source)) != NodeMask{},
             "moving the parent released a physical prefix still used by its "
             "descendant");
   }
@@ -513,12 +513,12 @@ void moving_parent_transfers_private_suffix_to_descendant() {
   require(fpga::unrouteNetRoute(descendant_net, 0),
           "failed to remove the descendant route owner");
   fpga::Tile *trunk_tile = fpga::Device::current().getTile(1, 1);
-  require(trunk_tile && (trunk_tile->cb.src.jump & bit(17)) != NodeMask{},
+  require(trunk_tile && (trunk_tile->cb.src_busy.jump & bit(17)) != NodeMask{},
           "removing the descendant released its independent trunk owner");
   for (int source : {18, 19}) {
     fpga::Tile *tile = fpga::Device::current().getTile(source - 16, 1);
     require(
-        tile && (tile->cb.src.jump & bit(source)) != NodeMask{},
+        tile && (tile->cb.src_busy.jump & bit(source)) != NodeMask{},
         "removing the descendant released the moved parent's retained prefix");
   }
   require(fpga::unrouteNetRoute(parent_net, 0),
@@ -526,12 +526,12 @@ void moving_parent_transfers_private_suffix_to_descendant() {
   for (int source : {18, 19}) {
     fpga::Tile *tile = fpga::Device::current().getTile(source - 16, 1);
     require(
-        tile && (tile->cb.src.jump & bit(source)) == NodeMask{},
+        tile && (tile->cb.src_busy.jump & bit(source)) == NodeMask{},
         "removing the final retained-prefix user left its source lease set");
   }
   require(fpga::unrouteNetRoute(trunk_net, 0),
           "failed to remove the independent trunk route");
-  require((trunk_tile->cb.src.jump & bit(17)) == NodeMask{},
+  require((trunk_tile->cb.src_busy.jump & bit(17)) == NodeMask{},
           "removing the final trunk owner left its source lease set");
 }
 
@@ -588,7 +588,7 @@ void moving_parent_distributes_ownership_across_branch_depths() {
           "moving the parent did not invalidate its split-depth destination");
   for (int source : {17, 18, 19}) {
     fpga::Tile *tile = fpga::Device::current().getTile(source - 16, 1);
-    require(tile && (tile->cb.src.jump & bit(source)) != NodeMask{},
+    require(tile && (tile->cb.src_busy.jump & bit(source)) != NodeMask{},
             "split-depth transfer released a surviving physical prefix");
     require(
         fpga::findNetOwnersByNode(*tile, fpga::CB_NODE_SRC, source).size() == 1,
@@ -778,7 +778,7 @@ void cross_source_node_conflict_preserves_protected_owner() {
           "ownership audit cut the conflicting ordinary owner");
   fpga::Tile *tile = fpga::Device::current().getTile(
       reserved_fragment.from.x, reserved_fragment.from.y);
-  require(tile && (tile->cb.src.jump & bit(reserved_fragment.jump)) != NodeMask{},
+  require(tile && (tile->cb.src_busy.jump & bit(reserved_fragment.jump)) != NodeMask{},
           "repair released the protected owner's source lease");
 }
 

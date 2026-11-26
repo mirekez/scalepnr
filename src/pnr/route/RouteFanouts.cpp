@@ -274,7 +274,7 @@ bool reuseCompletedDestinationInput(RouteDesign::RouteTask &task)
             continue;
         const NodeMask occupied =
             routeTileInputNodes(*tile, *task.to, task.to_port) &
-            (tile->pin_state.leased_nodes | tile->cb.local.local);
+            (tile->pin_state.leased_nodes | tile->cb.local_busy.local);
         occupied.for_each_set_bit(
             [&](int pin)
             {
@@ -2021,7 +2021,7 @@ bool pnr::attachSharedDestinationLocalFanout(
                         {
                             NodeMask pin_bit = NodeMask{0, 1} << pin;
                             if (to_route_tile->isPinNodeLeased(pin) ||
-                                (to_route_tile->cb.local.local & pin_bit) !=
+                                (to_route_tile->cb.local_busy.local & pin_bit) !=
                                     NodeMask{})
                             {
                                 return false;
@@ -2079,7 +2079,7 @@ bool pnr::attachSharedDestinationLocalFanout(
                             continue;
                         NodeMask free_pins =
                             reachable & pin_nodes &
-                            ~to_route_tile->cb.local.local &
+                            ~to_route_tile->cb.local_busy.local &
                             ~to_route_tile->pin_state.leased_nodes;
                         if (free_pins == NodeMask{} ||
                             !fpga::congestionNodeMask(to_route_tile->cb, kind)
@@ -2155,7 +2155,7 @@ bool pnr::attachSharedDestinationLocalFanout(
                     continue;
                 }
 
-                to_route_tile->cb.local.local |= NodeMask{0, 1} << selected_pin;
+                to_route_tile->cb.local_busy.local |= NodeMask{0, 1} << selected_pin;
                 // This branch shares the terminal dst/joints and must not
                 // release them.
                 if (!append_numeric_terminal)

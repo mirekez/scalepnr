@@ -391,9 +391,9 @@ inline bool canLeaseExistingDestinationFork(const fpga::CBState &state, int dst,
 
     // Both the branch-counting probe and the actual lease inspect the same
     // few bits. Do not copy CBState or construct full-width one-bit masks.
-    return state.dst.jump.testBit(dst) &&
-           !state.src.jump.testBit(src) && !state.joint.jump.testBit(joint) &&
-           !state.joint.jump.testBit(joint2);
+    return state.dst_busy.jump.testBit(dst) &&
+           !state.src_busy.jump.testBit(src) && !state.joint_busy.jump.testBit(joint) &&
+           !state.joint_busy.jump.testBit(joint2);
 }
 
 // Used by routing_test.cpp, RouteDesign.cpp.
@@ -405,9 +405,9 @@ inline bool leaseExistingDestinationFork(fpga::CBState &state, int dst, int src,
         return false;
     }
 
-    state.src.jump.setBit(src);
-    state.joint.jump.setBit(joint);
-    state.joint.jump.setBit(joint2);
+    state.src_busy.jump.setBit(src);
+    state.joint_busy.jump.setBit(joint);
+    state.joint_busy.jump.setBit(joint2);
     return true;
 }
 

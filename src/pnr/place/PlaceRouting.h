@@ -42,9 +42,9 @@ struct PlaceRouting {
             return used ? std::min(1.0, double(used)/std::max<size_t>(1, capacity)) : 0.0;
         };
         // Do not hide a saturated small JOINT bank in a large SRC/DST bank.
-        return std::max({fraction(route->cb.src.jump, entry->second[0]),
-                         fraction(route->cb.dst.jump, entry->second[1]),
-                         fraction(route->cb.joint.jump, entry->second[2])});
+        return std::max({fraction(route->cb.src_busy.jump, entry->second[0]),
+                         fraction(route->cb.dst_busy.jump, entry->second[1]),
+                         fraction(route->cb.joint_busy.jump, entry->second[2])});
     }
 
     bool allowsMove(Coord from, Coord to) const {

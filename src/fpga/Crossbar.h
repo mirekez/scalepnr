@@ -451,10 +451,10 @@ struct CBType
 
 struct CBState
 {
-    CBJumpState src;
-    CBLocalState local;
-    CBJumpState joint;
-    CBJumpState dst;
+    CBJumpState src_busy;
+    CBLocalState local_busy;
+    CBJumpState joint_busy;
+    CBJumpState dst_busy;
     CBJumpState src_deadend;
     CBJumpState dst_deadend;
     CBType* type;

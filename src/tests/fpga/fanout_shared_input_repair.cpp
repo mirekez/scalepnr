@@ -180,8 +180,8 @@ struct Fixture {
     require(complete(*signal,*owner) && complete(*signal,*stable) &&
             complete(*signal,*sibling) && complete(*request,*request_trunk) &&
             complete(*request,*request_sink),"shared-input dependency left an incomplete route");
-    require(device.getTile(1,1)->cb.src.jump.testBit(180) &&
-            device.getTile(1,2)->cb.src.jump.testBit(181),"owner repair did not use the bypass");
+    require(device.getTile(1,1)->cb.src_busy.jump.testBit(180) &&
+            device.getTile(1,2)->cb.src_busy.jump.testBit(181),"owner repair did not use the bypass");
     const auto &repaired=*route(*signal,*owner);
     const auto &reused=*route(*signal,*sibling);
     // Full-flow ownership reconciliation can promote shared fragments because
@@ -217,7 +217,7 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
   f.run({f.owner,f.stable});
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.stable),
           "initial routes did not complete");
-  require(f.device.getTile(1,1)->cb.joint.jump.testBit(33),"initial owner did not use contested transit");
+  require(f.device.getTile(1,1)->cb.joint_busy.jump.testBit(33),"initial owner did not use contested transit");
   f.audit();
   f.request=f.connect(*f.request_source,*f.request_trunk);
   f.connect(*f.source,*f.sibling); f.connect(*f.request_source,*f.request_sink);
@@ -328,8 +328,8 @@ void fanout_private_grounding_repair_regression(bool direct_input) {
   f.run({f.owner,f.stable});
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.stable),
           "private-grounding fixture: initial routes did not complete");
-  require(f.device.getTile(1,1)->cb.joint.jump.testBit(33) &&
-          sink.cb.dst.jump.testBit(220) && !sink.cb.dst.jump.testBit(221),
+  require(f.device.getTile(1,1)->cb.joint_busy.jump.testBit(33) &&
+          sink.cb.dst_busy.jump.testBit(220) && !sink.cb.dst_busy.jump.testBit(221),
           "private-grounding fixture: initial owner did not take the old approach");
   f.audit();
 
@@ -346,7 +346,7 @@ void fanout_private_grounding_repair_regression(bool direct_input) {
     require(f.complete(*f.request,*f.request_sink) &&
             f.complete(*f.request,*f.request_trunk) && f.complete(*f.signal,*f.stable),
             "preempting or unaffected routes did not remain complete");
-    require(!sink.cb.dst.jump.testBit(221),"alternative approach is not free");
+    require(!sink.cb.dst_busy.jump.testBit(221),"alternative approach is not free");
     auto owners=fpga::findNetOwnersByNode(sink,fpga::CB_NODE_LOCAL,80);
     require(owners.size()==1 && owners.front().net==f.signal &&
             f.signal->routes[owners.front().binding_index].to==f.owner,
@@ -376,8 +376,8 @@ void fanout_private_grounding_repair_regression(bool direct_input) {
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.sibling) &&
           f.complete(*f.signal,*f.stable) && f.complete(*f.request,*f.request_trunk) &&
           f.complete(*f.request,*f.request_sink),"private grounding repair left an incomplete route");
-  require(sink.cb.dst.jump.testBit(221),"repair did not use the alternative approach");
-  require(!sink.cb.dst.jump.testBit(220),"repair retained the obsolete private input approach");
+  require(sink.cb.dst_busy.jump.testBit(221),"repair did not use the alternative approach");
+  require(!sink.cb.dst_busy.jump.testBit(220),"repair retained the obsolete private input approach");
   require(f.source->tile.peer==f.device.getTile(0,1) &&
           f.owner->tile.peer==&sink && f.sibling->tile.peer==&sink &&
           f.owner->pos==0 && f.sibling->pos==1 &&

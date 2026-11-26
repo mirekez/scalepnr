@@ -122,11 +122,11 @@ struct ConstantFixture {
         pin.type = fpga::Wire::WIRE_TILE_PIN;
         pin.from = pin.to = matrix().coord; pin.local = local; pin.setPinDirection(0);
         sink.wires.push_back({out, hop, ground, pin});
-        source().cb.src.jump.setBit(src);
-        matrix().cb.dst.jump.setBit(dst);
-        matrix().cb.local.local.setBit(local);
+        source().cb.src_busy.jump.setBit(src);
+        matrix().cb.dst_busy.jump.setBit(dst);
+        matrix().cb.local_busy.local.setBit(local);
         matrix().pin_state.leased_nodes.setBit(local);
-        if (via_gate) { matrix().cb.joint.jump.setBit(gate); matrix().cb.joint.jump.setBit(relay); }
+        if (via_gate) { matrix().cb.joint_busy.jump.setBit(gate); matrix().cb.joint_busy.jump.setBit(relay); }
         net.pnr_preserved = true;
         auto b = fpga::attachNetRoute(net, sink, 0, &driver, &sink, "O", input, net.name);
         fpga::registerNetRouteTiles(net, sink.wires[0], b);
@@ -226,7 +226,7 @@ struct ConstantFixture {
             require(cb->joint_local[n].local.testBit(enable) == (n == gate),
                     "unexpected enable JOINT predecessor");
         }
-        require(!matrix().isPinNodeLeased(enable) && !matrix().cb.local.local.testBit(enable),
+        require(!matrix().isPinNodeLeased(enable) && !matrix().cb.local_busy.local.testBit(enable),
                 "CE itself must be free");
         require(fpga::packedInputJointReservations(matrix()) == NodeMask{},
                 "old LUT must not require a mandatory JOINT reservation");
@@ -241,7 +241,7 @@ struct ConstantFixture {
             auto i = found - arrivals.begin();
             auto landing = device.resolveJump(source(), 1000 + i);
             require(landing.tile == &matrix() && landing.dst_node == e.dst, "invalid incoming mapping");
-            free_dsts += !matrix().cb.dst.jump.testBit(e.dst);
+            free_dsts += !matrix().cb.dst_busy.jump.testBit(e.dst);
             auto trial = matrix().cb;
             free_paths += trial.leaseIn(e.dst, enable, e.joint);
         }
@@ -293,7 +293,7 @@ void incremental_constant_packing_regression(bool snapshot_only)
         if (mode < 2 || result < 0) require(!f.new_reg->tile.peer, "preview/rejection changed placement");
         require(f.old_lut->pos == 3 && f.old_lut->outline.fixed && f.old_lut->pnr_completed
                 && fpga::isRouteComplete(f.old_lut->wires[0])
-                && f.matrix().cb.joint.jump.testBit(ConstantFixture::gate),
+                && f.matrix().cb.joint_busy.jump.testBit(ConstantFixture::gate),
                 "packing damaged the earlier fixed Grounding");
         f.audit();
     }
@@ -330,8 +330,8 @@ void incremental_constant_packing_regression(bool snapshot_only)
         pin.type = fpga::Wire::WIRE_TILE_PIN; pin.from = pin.to = f.matrix().coord;
         pin.local = other_input; pin.setPinDirection(0);
         sink->wires.push_back({first, last, pin});
-        f.matrix().cb.joint.jump.setBit(ConstantFixture::gate);
-        f.matrix().cb.local.local.setBit(other_input);
+        f.matrix().cb.joint_busy.jump.setBit(ConstantFixture::gate);
+        f.matrix().cb.local_busy.local.setBit(other_input);
         f.matrix().pin_state.leased_nodes.setBit(other_input);
         auto b = fpga::attachNetRoute(net, *sink, 0, physical, sink, "O", "I", net.name);
         fpga::registerNetRouteTiles(net, sink->wires[0], b);
@@ -370,9 +370,9 @@ void incremental_constant_packing_regression(bool snapshot_only)
         ConstantFixture f(false);
         // Deliberately corrupt one lease: unknown ownership must not be
         // treated as same-constant sharing. Restore it before the audit.
-        f.matrix().cb.joint.jump.setBit(ConstantFixture::gate);
+        f.matrix().cb.joint_busy.jump.setBit(ConstantFixture::gate);
         require(f.resource().peekAdd(f.new_reg, false) < 0, "unowned constant-path lease was ignored");
-        f.matrix().cb.joint.jump &= ~bit(ConstantFixture::gate);
+        f.matrix().cb.joint_busy.jump &= ~bit(ConstantFixture::gate);
         f.audit();
     }
 }

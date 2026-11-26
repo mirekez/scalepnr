@@ -188,7 +188,7 @@ void fixed_endpoint_routing_regression(int mode) {
   f.run({f.owner,f.stable});
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.stable),
           "initial owner and stable branch did not route");
-  require(f.device.getTile(1,1)->cb.joint.jump.testBit(33),
+  require(f.device.getTile(1,1)->cb.joint_busy.jump.testBit(33),
           "owner did not occupy the real contested transit");
   f.audit();
   f.request=f.connect(*f.request_source,*f.request_sink);
@@ -214,8 +214,8 @@ void fixed_endpoint_routing_regression(int mode) {
     require(failure.empty(),"fixed owner was rejected without wire-only routing: "+failure);
     require(f.complete(*f.signal,*f.owner),
             "free bypass did not repair the fixed owner's retained route");
-    require(f.device.getTile(1,1)->cb.src.jump.testBit(180) &&
-            f.device.getTile(1,2)->cb.src.jump.testBit(181),
+    require(f.device.getTile(1,1)->cb.src_busy.jump.testBit(180) &&
+            f.device.getTile(1,2)->cb.src_busy.jump.testBit(181),
             "owner routing did not use the proven bypass");
   }
   if (!blocked)

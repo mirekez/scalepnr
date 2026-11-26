@@ -87,7 +87,7 @@ struct Fixture {
     const auto route_name=local_sink->conns[0].makeNetName(nullptr,1000000);
     local_sink->wires.push_back({a,b,c});
     auto &tile=*device.getTile(8,9);
-    for(int local:{144,127}) {tile.cb.local.local.setBit(local);tile.pin_state.leased_nodes.setBit(local);}
+    for(int local:{144,127}) {tile.cb.local_busy.local.setBit(local);tile.pin_state.leased_nodes.setBit(local);}
     const auto binding=fpga::attachNetRoute(*signal,*local_sink,0,source,local_sink,"O","I0",route_name);
     fpga::registerNetRouteTiles(*signal,local_sink->wires.front(),binding);
     audit();
@@ -147,7 +147,7 @@ void fanout_local_trunk_regression(bool blocked) {
   f.audit();
   if(blocked) {
     require(!failure.empty() && (!remote || remote->empty()),"removed continuation unexpectedly routed");
-    require(!f.device.getTile(8,5)->cb.src.jump.testBit(120),"failed search leaked a route lease");
+    require(!f.device.getTile(8,5)->cb.src_busy.jump.testBit(120),"failed search leaked a route lease");
     return;
   }
   if(!failure.empty()) {
@@ -157,7 +157,7 @@ void fanout_local_trunk_regression(bool blocked) {
     throw std::runtime_error("BUG: complete local-only trunk provides no Fanouts source branch");
   }
   require(remote && fpga::isRouteComplete(*remote),"remote fanout incomplete");
-  require(f.device.getTile(8,9)->cb.src.jump.testBit(110) && f.device.getTile(8,5)->cb.src.jump.testBit(120),
+  require(f.device.getTile(8,9)->cb.src_busy.jump.testBit(110) && f.device.getTile(8,5)->cb.src_busy.jump.testBit(120),
       "fanout did not use the two-hop source exit");
   require(f.source->tile.peer==f.device.getTile(8,9) && f.local_sink->pos==1 &&
       f.remote_sink->tile.peer==f.device.getTile(3,1),"fixed endpoint moved");

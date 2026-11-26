@@ -228,10 +228,10 @@ DockingBridgeBlocker dockingBlocker(const fpga::Wire &edge,
     blocker.joint2 = edge.joint2;
     blocker.landing_tile = edge.to;
     blocker.landing_dst = edge.dst;
-    blocker.dst_busy = !allow_existing_dst && state.dst.jump.testBit(edge.local);
-    blocker.src_busy = state.src.jump.testBit(edge.jump);
-    blocker.joint_busy = state.joint.jump.testBit(edge.joint);
-    blocker.joint2_busy = state.joint.jump.testBit(edge.joint2);
+    blocker.dst_busy = !allow_existing_dst && state.dst_busy.jump.testBit(edge.local);
+    blocker.src_busy = state.src_busy.jump.testBit(edge.jump);
+    blocker.joint_busy = state.joint_busy.jump.testBit(edge.joint);
+    blocker.joint2_busy = state.joint_busy.jump.testBit(edge.joint2);
     return blocker;
 }
 
@@ -622,10 +622,10 @@ DockingResult dockGroundingImpl(fpga::Tile &forward_tile, int forward_dst,
                     return false;
                 const auto terminal = terminalWires(tile, pin, entry);
                 const bool first_landing = blocker && path && !path->parent;
-                const bool busy = tile.cb.local.local.testBit(pin) ||
-                    (!first_landing && tile.cb.dst.jump.testBit(dst)) ||
-                    tile.cb.joint.jump.testBit(entry.joint) ||
-                    tile.cb.joint.jump.testBit(entry.joint2);
+                const bool busy = tile.cb.local_busy.local.testBit(pin) ||
+                    (!first_landing && tile.cb.dst_busy.jump.testBit(dst)) ||
+                    tile.cb.joint_busy.jump.testBit(entry.joint) ||
+                    tile.cb.joint_busy.jump.testBit(entry.joint2);
                 if (phase == GroundingPhase::BlockedTerminal ? !busy : busy)
                     return false;
                 if (phase == GroundingPhase::BlockedTakeoff && !blocker)
@@ -734,7 +734,7 @@ DockingResult dockGroundingImpl(fpga::Tile &forward_tile, int forward_dst,
                 const bool terminal_entry = target.tile == &target_tile &&
                     phase == GroundingPhase::BlockedTerminal;
                 if (free_departure && (terminal_entry ||
-                    !target.tile->cb.dst.jump.testBit(target.dst_node)))
+                    !target.tile->cb.dst_busy.jump.testBit(target.dst_node)))
                 {
                     ++result.forward_push_count;
                     return self(self, *target.tile, target.dst_node, target.dst_wire,
@@ -890,7 +890,7 @@ void Docking::recordBackwardDstBlock(BackwardTakeoffRoute &result,
         return;
 
     std::vector<fpga::RouteCutNode> cuts{{tile.coord, fpga::CB_NODE_DST, dst}};
-    if (driverState(*source->tile).src.jump.testBit(source->src))
+    if (driverState(*source->tile).src_busy.jump.testBit(source->src))
         cuts.insert(cuts.begin(),
                     {source->tile->coord, fpga::CB_NODE_SRC, source->src});
     retainBackwardBlocked(result, cuts);
@@ -983,7 +983,7 @@ bool Docking::tryTerminal(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
     if (type == fpga::CB_NODE_DST)
         return canProbeSink(tile) && sink(tile, node, root_dst, terminal);
     if (type != fpga::CB_NODE_LOCAL || !local_terminal ||
-        tile.cb.local.local.testBit(node) || tile.isPinNodeLeased(node))
+        tile.cb.local_busy.local.testBit(node) || tile.isPinNodeLeased(node))
         return false;
     return local_terminal(tile, node, terminal);
 }
@@ -1877,7 +1877,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                 int joint = selectJointToSrc(*source.tile, fpga::CB_NODE_DST,
                                              anchor_dst, source.src, &joint2);
                 const auto &crossbar = state(*source.tile);
-                const bool shared_entry = crossbar.dst.jump.testBit(anchor_dst);
+                const bool shared_entry = crossbar.dst_busy.jump.testBit(anchor_dst);
                 if (joint == -2 ||
                     !canUsePhysicalJump(crossbar, anchor_dst, source.src,
                                         joint, joint2, shared_entry))
@@ -1930,7 +1930,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                                          const auto &visit)
     {
         const auto &live = state(tile);
-        if (live.src.jump.testBit(src))
+        if (live.src_busy.jump.testBit(src))
             return false;
         auto [cache, inserted] = bridge_inputs.try_emplace(tile.cb_type);
         auto key = [](fpga::CBNodeNameType kind, int node)
@@ -1995,17 +1995,17 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                     { return active == prior; }))
                     return false;
                 if (kind == fpga::CB_NODE_LOCAL &&
-                    (live.local.local.testBit(node) ||
+                    (live.local_busy.local.testBit(node) ||
                      tile.isPinNodeLeased(node) || inputLocalReserved(tile, node)))
                     return false;
                 if (kind == fpga::CB_NODE_JOINT &&
-                    (live.joint.jump.testBit(node) || reserved.testBit(node)))
+                    (live.joint_busy.jump.testBit(node) || reserved.testBit(node)))
                     return false;
-                if (kind == fpga::CB_NODE_SRC && live.src.jump.testBit(node))
+                if (kind == fpga::CB_NODE_SRC && live.src_busy.jump.testBit(node))
                     return false;
                 const InternalPath child{prior, &current};
                 if (kind == fpga::CB_NODE_DST)
-                    return has_local && !live.dst.jump.testBit(node) && visit(child);
+                    return has_local && !live.dst_busy.jump.testBit(node) && visit(child);
                 return self(self, child, has_local || kind == fpga::CB_NODE_LOCAL);
             });
         };
@@ -2440,12 +2440,12 @@ void Docking::TerminalSearch::consider(
     const auto &cb = docking->driverState(*tile);
     const bool busy =
         type == fpga::CB_NODE_LOCAL
-            ? cb.local.local.testBit(node) || tile->isPinNodeLeased(node) ||
+            ? cb.local_busy.local.testBit(node) || tile->isPinNodeLeased(node) ||
                   ((tile != &target || node != pin) &&
                    inputLocalReserved(*tile, node))
         : type == fpga::CB_NODE_JOINT
-            ? cb.joint.jump.testBit(node)
-            : type == fpga::CB_NODE_DST && cb.dst.jump.testBit(node);
+            ? cb.joint_busy.jump.testBit(node)
+            : type == fpga::CB_NODE_DST && cb.dst_busy.jump.testBit(node);
     if (busy)
     {
         if (angle < blocked_angle ||
@@ -2604,13 +2604,13 @@ NodeMask &Docking::terminalMask(fpga::Tile &tile, fpga::CBNodeNameType type)
     switch (type)
     {
     case fpga::CB_NODE_LOCAL:
-        return tile.cb.local.local;
+        return tile.cb.local_busy.local;
     case fpga::CB_NODE_JOINT:
-        return tile.cb.joint.jump;
+        return tile.cb.joint_busy.jump;
     case fpga::CB_NODE_DST:
-        return tile.cb.dst.jump;
+        return tile.cb.dst_busy.jump;
     default:
-        return tile.cb.src.jump;
+        return tile.cb.src_busy.jump;
     }
 
 }

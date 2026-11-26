@@ -584,22 +584,22 @@ void installPerfectRoute(PuzzleDesign& design, const PuzzleCell& from,
             "routing-puzzle hop does not match its synthetic jump node");
         int joint = step == 0 ? -1 : transitJoint(incoming_dst, src);
 
-        require(!tile->cb.src.jump.testBit(src),
+        require(!tile->cb.src_busy.jump.testBit(src),
             "routing-puzzle perfect route reused an occupied SRC node");
-        tile->cb.src.jump.setBit(src);
+        tile->cb.src_busy.jump.setBit(src);
         if (step == 0) {
             int local = outputLocal(from);
-            require(!tile->cb.local.local.testBit(local),
+            require(!tile->cb.local_busy.local.testBit(local),
                 "routing-puzzle perfect route reused a source local node");
-            tile->cb.local.local.setBit(local);
+            tile->cb.local_busy.local.setBit(local);
         } else {
-            require(!tile->cb.dst.jump.testBit(incoming_dst),
+            require(!tile->cb.dst_busy.jump.testBit(incoming_dst),
                 "routing-puzzle perfect route reused an occupied transit DST node");
-            tile->cb.dst.jump.setBit(incoming_dst);
+            tile->cb.dst_busy.jump.setBit(incoming_dst);
             if (joint >= 0) {
-                require(!tile->cb.joint.jump.testBit(joint),
+                require(!tile->cb.joint_busy.jump.testBit(joint),
                     "routing-puzzle perfect route reused an occupied JOINT node");
-                tile->cb.joint.jump.setBit(joint);
+                tile->cb.joint_busy.jump.setBit(joint);
             }
         }
 
@@ -626,13 +626,13 @@ void installPerfectRoute(PuzzleDesign& design, const PuzzleCell& from,
     require(sink_tile && sink_tile == to.inst->tile.peer,
         "routing-puzzle perfect route does not end at its sink cell");
     int pin_local = inputLocal(to);
-    require(!sink_tile->cb.dst.jump.testBit(incoming_dst),
+    require(!sink_tile->cb.dst_busy.jump.testBit(incoming_dst),
         "routing-puzzle perfect route reused a terminal DST node");
-    require(!sink_tile->cb.local.local.testBit(pin_local)
+    require(!sink_tile->cb.local_busy.local.testBit(pin_local)
             && !sink_tile->pin_state.leased_nodes.testBit(pin_local),
         "routing-puzzle perfect route reused a sink local node");
-    sink_tile->cb.dst.jump.setBit(incoming_dst);
-    sink_tile->cb.local.local.setBit(pin_local);
+    sink_tile->cb.dst_busy.jump.setBit(incoming_dst);
+    sink_tile->cb.local_busy.local.setBit(pin_local);
     sink_tile->pin_state.leased_nodes.setBit(pin_local);
 
     fpga::Wire enter;
@@ -800,14 +800,14 @@ GeneratedPuzzle::FanoutTree mergeGeneratedFanoutRange(
             first.from.x, first.from.y);
         require(branch_tile && branch_tile->cb_type,
             "routing-puzzle suffix branch tile is missing");
-        require(branch_tile->cb.local.local.testBit(first.local),
+        require(branch_tile->cb.local_busy.local.testBit(first.local),
             "routing-puzzle suffix takeoff local was not leased");
-        branch_tile->cb.local.local &= ~bit(first.local);
+        branch_tile->cb.local_busy.local &= ~bit(first.local);
         int joint = transitJoint(previous_hop->dst, first.jump);
         if (joint >= 0) {
-            require(!branch_tile->cb.joint.jump.testBit(joint),
+            require(!branch_tile->cb.joint_busy.jump.testBit(joint),
                 "routing-puzzle suffix merge reused a JOINT node");
-            branch_tile->cb.joint.jump.setBit(joint);
+            branch_tile->cb.joint_busy.jump.setBit(joint);
         }
         first.local = previous_hop->dst;
         first.joint = joint;
@@ -1307,7 +1307,7 @@ GeneratedPuzzle generatePerfectPuzzle(PuzzleParameters parameters)
     puzzle.minimum_tile_fullness = kSrcCount;
     for (int tile_index = 0; tile_index < tile_count; ++tile_index) {
         fpga::Tile* tile = puzzle.tiles[static_cast<size_t>(tile_index)];
-        size_t occupied = countBits(tile->cb.src.jump);
+        size_t occupied = countBits(tile->cb.src_busy.jump);
         require(occupied == tile_selected[static_cast<size_t>(tile_index)],
             "routing-puzzle usage accounting disagrees with installed routes");
         require(tile_capacity[static_cast<size_t>(tile_index)] > 0,
@@ -1618,20 +1618,20 @@ void clearPerfectRouting(GeneratedPuzzle& puzzle)
         "routing-puzzle did not clear every generated net");
 
     for (fpga::Tile* tile : puzzle.tiles) {
-        tile->cb.src.jump = {};
-        tile->cb.dst.jump = {};
-        tile->cb.joint.jump = {};
-        tile->cb.local.local = {};
+        tile->cb.src_busy.jump = {};
+        tile->cb.dst_busy.jump = {};
+        tile->cb.joint_busy.jump = {};
+        tile->cb.local_busy.local = {};
         tile->cb.src_deadend.jump = {};
         tile->pin_state.leased_nodes = {};
         for (Ref<rtl::Net>& net : tile->routedNets) {
             net.clear();
         }
         tile->routedNets.clear();
-        require(tile->cb.src.jump == NodeMask{}
-                && tile->cb.dst.jump == NodeMask{}
-                && tile->cb.joint.jump == NodeMask{}
-                && tile->cb.local.local == NodeMask{}
+        require(tile->cb.src_busy.jump == NodeMask{}
+                && tile->cb.dst_busy.jump == NodeMask{}
+                && tile->cb.joint_busy.jump == NodeMask{}
+                && tile->cb.local_busy.local == NodeMask{}
                 && tile->pin_state.leased_nodes == NodeMask{},
             "routing-puzzle clear left a dynamic routing lease behind");
         require(std::none_of(tile->routedNets.begin(), tile->routedNets.end(),

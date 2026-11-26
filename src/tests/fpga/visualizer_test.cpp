@@ -107,11 +107,11 @@ void runVisualizerRegression()
     constexpr int free_local = 5;
     constexpr int constant_zero_local = 6;
     constexpr int constant_one_local = 7;
-    addBit(source->cb.local.local, source_local);
-    addBit(source->cb.joint.jump, source_joint);
-    addBit(source->cb.src.jump, source_node);
-    addBit(target->cb.dst.jump, target_dst);
-    addBit(target->cb.local.local, target_local);
+    addBit(source->cb.local_busy.local, source_local);
+    addBit(source->cb.joint_busy.jump, source_joint);
+    addBit(source->cb.src_busy.jump, source_node);
+    addBit(target->cb.dst_busy.jump, target_dst);
+    addBit(target->cb.local_busy.local, target_local);
     addBit(target->pin_state.leased_nodes, target_local);
 
     rtl::Inst owner;

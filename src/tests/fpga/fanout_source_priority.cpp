@@ -145,12 +145,12 @@ struct Fixture {
       if(w.type==Wire::WIRE_TILE_PIN) {
         w=pin(route.empty());
         if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT) {
-          at.cb.local.local.setBit(w.local);
+          at.cb.local_busy.local.setBit(w.local);
           at.pin_state.leased_nodes.setBit(w.local);
         }
       } else if(w.type==Wire::WIRE_CROSSBAR) {
         name(at,w.pos==0?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST,local);
-        if(w.pos!=0) at.cb.dst.jump.setBit(local);
+        if(w.pos!=0) at.cb.dst_busy.jump.setBit(local);
         if(src>=0) {
           require(joint<0 && joint2<0,"unexpected joined transit in saved binding");
           name(at,fpga::CB_NODE_SRC,src); name(tile(w.to),fpga::CB_NODE_DST,dst);
@@ -164,14 +164,14 @@ struct Fixture {
             j.target_cb_type_id=tile(w.to).cb_type->type_id; j.dsts.jump.setBit(dst);
             cb.dst_by_src[src].push_back(j);
           }
-          at.cb.src.jump.setBit(src); tile(w.to).cb.dst.jump.setBit(dst);
+          at.cb.src_busy.jump.setBit(src); tile(w.to).cb.dst_busy.jump.setBit(dst);
           w.owns_landing=true;
         } else {
           require(joint==5 && joint2==19,"unexpected saved terminal chain");
           name(at,fpga::CB_NODE_JOINT,joint); name(at,fpga::CB_NODE_JOINT,joint2);
           cb.dst_joint[local].joint.setBit(joint2); cb.joint_joint[joint2].joint.setBit(joint);
           cb.joint_local[joint].local.setBit(119);
-          at.cb.joint.jump.setBit(joint); at.cb.joint.jump.setBit(joint2);
+          at.cb.joint_busy.jump.setBit(joint); at.cb.joint_busy.jump.setBit(joint2);
         }
       } else require(w.type==Wire::WIRE_GAP,"unexpected saved fragment type");
       route.push_back(w);

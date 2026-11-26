@@ -47,10 +47,10 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* source,rtl::Inst* si
   auto lease=[&](C c,int kind,int id) {
     if(id<0)return;
     init(f,c);auto& cb=f.tile(c).cb;
-    if(kind==0)cb.local.local.setBit(id);
-    if(kind==1)cb.joint.jump.setBit(id);
-    if(kind==3)cb.src.jump.setBit(id);
-    if(kind==4)cb.dst.jump.setBit(id);
+    if(kind==0)cb.local_busy.local.setBit(id);
+    if(kind==1)cb.joint_busy.jump.setBit(id);
+    if(kind==3)cb.src_busy.jump.setBit(id);
+    if(kind==4)cb.dst_busy.jump.setBit(id);
   };
   for(auto& w:route) {
     init(f,w.from);init(f,w.to);
@@ -166,7 +166,7 @@ void destination_retained_shared_ce_regression(bool foreign) {
       "shared CE replacement performed unnecessary prefix search or preemption");
   require(sink->coord.x==35 && sink->coord.y==11 && sink->pos==8,
       "shared CE replacement moved the register again");
-  require(!f.tile({37,22}).cb.src.jump.testBit(20) &&
-      !f.tile({37,20}).cb.dst.jump.testBit(193),"obsolete private prefix leases survived");
+  require(!f.tile({37,22}).cb.src_busy.jump.testBit(20) &&
+      !f.tile({37,20}).cb.dst_busy.jump.testBit(193),"obsolete private prefix leases survived");
   f.auditAll();
 }

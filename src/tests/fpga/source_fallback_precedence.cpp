@@ -140,10 +140,10 @@ struct Fixture {
     for(auto &w:route) {
       auto &at=tile(w.from);
       if(w.type==Wire::WIRE_CROSSBAR) {
-        if(w.pos!=0)at.cb.dst.jump.setBit(w.local);
-        if(w.jump>=0){at.cb.src.jump.setBit(w.jump);tile(w.to).cb.dst.jump.setBit(w.dst);}
-        if(w.joint>=0)at.cb.joint.jump.setBit(w.joint);
-      } else if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT){at.cb.local.local.setBit(w.local);at.pin_state.leased_nodes.setBit(w.local);}
+        if(w.pos!=0)at.cb.dst_busy.jump.setBit(w.local);
+        if(w.jump>=0){at.cb.src_busy.jump.setBit(w.jump);tile(w.to).cb.dst_busy.jump.setBit(w.dst);}
+        if(w.joint>=0)at.cb.joint_busy.jump.setBit(w.joint);
+      } else if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT){at.cb.local_busy.local.setBit(w.local);at.pin_state.leased_nodes.setBit(w.local);}
     }
     to->wires.push_back(std::move(route));auto index=to->wires.size()-1;
     auto binding=fpga::attachNetRoute(n,*to,index,from,to,"O","I0",name);fpga::registerNetRouteTiles(n,to->wires[index],binding);

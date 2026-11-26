@@ -154,7 +154,7 @@ NodeMask bit(int node)
 
 bool leased(const fpga::Tile& tile, int dst)
 {
-    return (tile.cb.dst.jump & bit(dst)) != NodeMask{};
+    return (tile.cb.dst_busy.jump & bit(dst)) != NodeMask{};
 }
 
 struct OwnedDst
@@ -221,9 +221,9 @@ struct Fixture
         fragment.pos = 1;
         route->owner.wires.back().push_back(fragment);
 
-        tile->cb.dst.jump |= bit(dst);
+        tile->cb.dst_busy.jump |= bit(dst);
         if (transit) {
-            tile->cb.src.jump |= bit(fragment.jump);
+            tile->cb.src_busy.jump |= bit(fragment.jump);
         }
         fpga::attachNetRoute(route->net, route->owner, 0, nullptr, nullptr, {}, {}, name);
         fpga::registerNetRouteTiles(route->net, route->owner.wires.back());
@@ -333,8 +333,8 @@ void endpoint_joint_owners_cannot_preempt_each_other()
     type.joint_local[15].local |= bit(80) | bit(81);
     type.rebuildOutgoingSrcs();
     fpga::CBState state;
-    state.dst.jump |= bit(20);
-    state.joint.jump |= bit(15);
+    state.dst_busy.jump |= bit(20);
+    state.joint_busy.jump |= bit(15);
     bool endpoint_owner_inspected = false;
 
     int selected = pnr::groundingPreemptionDst(type, state, 81, bit(20), [&](int dst) {
@@ -446,8 +446,8 @@ void free_dst_with_busy_joint_does_not_suppress_preemption()
     type.rebuildOutgoingSrcs();
 
     fpga::CBState state;
-    state.dst.jump |= bit(transit_dst);
-    state.joint.jump |= bit(busy_joint);
+    state.dst_busy.jump |= bit(transit_dst);
+    state.joint_busy.jump |= bit(busy_joint);
     std::vector<pnr::GroundingTerminalPath> inspected;
     pnr::GroundingTerminalPath selected = pnr::groundingPreemptionPath(
         type, state, local, bit(transit_dst) | bit(free_dst),
@@ -474,7 +474,7 @@ void completely_free_terminal_path_suppresses_preemption()
     type.rebuildOutgoingSrcs();
 
     fpga::CBState state;
-    state.dst.jump |= bit(30);
+    state.dst_busy.jump |= bit(30);
     bool inspected = false;
     pnr::GroundingTerminalPath selected = pnr::groundingPreemptionPath(
         type, state, local, bit(30) | bit(31),
@@ -504,7 +504,7 @@ void reserved_joint_path_does_not_suppress_preemption()
     type.rebuildOutgoingSrcs();
 
     fpga::CBState state;
-    state.dst.jump |= bit(transit_dst);
+    state.dst_busy.jump |= bit(transit_dst);
     pnr::GroundingTerminalPath selected = pnr::groundingPreemptionPath(
         type, state, local, bit(transit_dst) | bit(reserved_dst),
         bit(reserved_joint), [&](const pnr::GroundingTerminalPath& path) {
@@ -634,13 +634,13 @@ struct TerminalCutFixture
         for (const auto& wire : wires) {
             auto& tile = *device.getTile(wire.from.x, wire.from.y);
             if (wire.type == fpga::Wire::WIRE_TILE_PIN) {
-                tile.cb.local.local |= bit(wire.local);
+                tile.cb.local_busy.local |= bit(wire.local);
                 tile.pin_state.leased_nodes |= bit(wire.local);
             } else {
-                if (wire.pos) tile.cb.dst.jump |= bit(wire.local);
-                if (wire.jump >= 0) tile.cb.src.jump |= bit(wire.jump);
-                if (wire.joint >= 0) tile.cb.joint.jump |= bit(wire.joint);
-                if (wire.joint2 >= 0) tile.cb.joint.jump |= bit(wire.joint2);
+                if (wire.pos) tile.cb.dst_busy.jump |= bit(wire.local);
+                if (wire.jump >= 0) tile.cb.src_busy.jump |= bit(wire.jump);
+                if (wire.joint >= 0) tile.cb.joint_busy.jump |= bit(wire.joint);
+                if (wire.joint2 >= 0) tile.cb.joint_busy.jump |= bit(wire.joint2);
             }
         }
         fpga::attachNetRoute(route->net, route->driver, 0, &route->driver,
@@ -711,7 +711,7 @@ void grounding_releases_incoming_hop_not_just_its_continuation(bool preserved = 
             retained[3].from_node == 20 && retained[3].to_node == 220 &&
             retained[3].to_node_type == fpga::CB_NODE_DST &&
             retained[4].local == 220 && sink.isPinNodeLeased(320) &&
-            leased(upstream, 200) && upstream.cb.src.jump.testBit(120),
+            leased(upstream, 200) && upstream.cb.src_busy.jump.testBit(120),
         "grounding removed a neighboring Tile's path");
     require(f.operation->cuts.size() == 1 &&
             f.operation->cuts[0].net == &victim.net &&
@@ -754,7 +754,7 @@ void grounding_skips_takeoff_and_policy_rejections()
         const auto path = f.preempt({21});
         // The protected resource is in the Takeoff CB in the first variant.
         const bool protected_node_leased = protected_takeoff
-            ? f.target->cb.joint.jump.testBit(40) : leased(*f.target, 20);
+            ? f.target->cb.joint_busy.jump.testBit(40) : leased(*f.target, 20);
         require(path.dst == 21 && protected_node_leased && !leased(*f.target, 21),
             "grounding stopped at a takeoff/policy rejection rather than trying another entry");
         require(first.driver.wires[0].size() == first_size &&
@@ -785,7 +785,7 @@ void grounding_preflights_all_joint_owners_and_cuts_each_binding_once()
         } else {
             // Check: one binding owning both joints is cut once; both joints and the DST are released.
             require(path.dst == 20 && !leased(*f.target, 20) &&
-                    !f.target->cb.joint.jump.testBit(40) && !f.target->cb.joint.jump.testBit(41) &&
+                    !f.target->cb.joint_busy.jump.testBit(40) && !f.target->cb.joint_busy.jump.testBit(41) &&
                     f.operation->cuts.size() == 2 &&
                     f.router.pending_route_todo.empty(),
                 "grounding lost a multi-node owner or failed to release the complete terminal");
@@ -866,10 +866,10 @@ void numeric_cuts_follow_dependencies_not_lease_owner_flags()
             for (const auto& w : wires) {
                 auto& tile = *device.getTile(w.from.x,w.from.y);
                 if (w.type == fpga::Wire::WIRE_TILE_PIN) {
-                    tile.cb.local.local |= bit(w.local); tile.pin_state.leased_nodes |= bit(w.local);
+                    tile.cb.local_busy.local |= bit(w.local); tile.pin_state.leased_nodes |= bit(w.local);
                 } else {
-                    if (w.pos && w.owns_dst) tile.cb.dst.jump |= bit(w.local);
-                    if (w.jump >= 0) tile.cb.src.jump |= bit(w.jump);
+                    if (w.pos && w.owns_dst) tile.cb.dst_busy.jump |= bit(w.local);
+                    if (w.jump >= 0) tile.cb.src_busy.jump |= bit(w.jump);
                 }
             }
         };
@@ -915,9 +915,9 @@ void numeric_cuts_follow_dependencies_not_lease_owner_flags()
                 bw.size() == (kind == 0 ? 6 : retained_prefix) &&
                 cw.size() == 5 && fpga::isRouteComplete(cw),
                 "cut trimmed the wrong branches or lost a retained prefix");
-        require(!device.getTile(2,0)->cb.src.jump.testBit(140) &&
-                device.getTile(2,0)->cb.src.jump.testBit(141)==(kind==0) &&
-                device.getTile(1,0)->cb.src.jump.testBit(180),"cut produced incorrect leases");
+        require(!device.getTile(2,0)->cb.src_busy.jump.testBit(140) &&
+                device.getTile(2,0)->cb.src_busy.jump.testBit(141)==(kind==0) &&
+                device.getTile(1,0)->cb.src_busy.jump.testBit(180),"cut produced incorrect leases");
         for (auto& tile : device.tile_grid) {
             std::ostringstream proof;
             const auto audit = fpga::auditTileCongestion(tile,proof,{&a.net});
@@ -1011,14 +1011,14 @@ void transit_source_tree_is_unrouted_and_requeued_atomically()
         pin.pos = 2;
 
         driver.wires[index] = {takeoff, middle, entry, pin};
-        source.cb.local.local |= bit(source_local);
-        source.cb.src.jump |= bit(source_src);
-        transit.cb.dst.jump |= bit(transit_dst);
-        transit.cb.src.jump |= bit(transit_src);
-        transit.cb.joint.jump |= bit(transit_joint);
-        target.cb.dst.jump |= bit(target_dst);
-        target.cb.joint.jump |= bit(target_joint);
-        target.cb.local.local |= bit(target_local);
+        source.cb.local_busy.local |= bit(source_local);
+        source.cb.src_busy.jump |= bit(source_src);
+        transit.cb.dst_busy.jump |= bit(transit_dst);
+        transit.cb.src_busy.jump |= bit(transit_src);
+        transit.cb.joint_busy.jump |= bit(transit_joint);
+        target.cb.dst_busy.jump |= bit(target_dst);
+        target.cb.joint_busy.jump |= bit(target_joint);
+        target.cb.local_busy.local |= bit(target_local);
         target.pin_state.leased_nodes |= bit(target_local);
         fpga::attachNetRoute(net, driver, index, &driver, &sinks[index],
             "OUT", "IN", route_name);
@@ -1031,10 +1031,10 @@ void transit_source_tree_is_unrouted_and_requeued_atomically()
     // Check: atomic grounding preemption releases every branch before any reroute task is queued.
     require(std::all_of(driver.wires.begin(), driver.wires.end(),
                 [](const std::vector<fpga::Wire>& route) { return route.empty(); })
-            && source.cb.local.local == NodeMask{} && source.cb.src.jump == NodeMask{}
-            && transit.cb.dst.jump == NodeMask{} && transit.cb.src.jump == NodeMask{}
-            && transit.cb.joint.jump == NodeMask{} && target.cb.dst.jump == NodeMask{}
-            && target.cb.joint.jump == NodeMask{} && target.cb.local.local == NodeMask{}
+            && source.cb.local_busy.local == NodeMask{} && source.cb.src_busy.jump == NodeMask{}
+            && transit.cb.dst_busy.jump == NodeMask{} && transit.cb.src_busy.jump == NodeMask{}
+            && transit.cb.joint_busy.jump == NodeMask{} && target.cb.dst_busy.jump == NodeMask{}
+            && target.cb.joint_busy.jump == NodeMask{} && target.cb.local_busy.local == NodeMask{}
             && target.pin_state.leased_nodes == NodeMask{},
         "grounding left leases from the atomically removed transit source tree");
 
@@ -1147,8 +1147,8 @@ void mandatory_distributed_local_path_preserves_local_takeoff()
     prefix.to_node_type = fpga::CB_NODE_LOCAL;
     prefix.to_node = 7;
     ordinary_owner.wires.push_back({prefix, blocker});
-    tile.cb.local.local |= bit(7);
-    tile.cb.joint.jump |= bit(path_joint);
+    tile.cb.local_busy.local |= bit(7);
+    tile.cb.joint_busy.jump |= bit(path_joint);
     fpga::attachNetRoute(ordinary_net, ordinary_owner, 0, &ordinary_driver,
                          &ordinary_sink, "out", "input", "ordinary_branch");
     fpga::registerNetRouteTiles(ordinary_net, ordinary_owner.wires.front());
@@ -1172,7 +1172,7 @@ void mandatory_distributed_local_path_preserves_local_takeoff()
         "mandatory local routing stole an endpoint joint");
     require(ordinary_owner.wires.front().size() == 2 && router.pending_route_todo.empty(),
         "mandatory local routing destroyed the protected endpoint prefix");
-    require((tile.cb.joint.jump & bit(path_joint)) != NodeMask{}
+    require((tile.cb.joint_busy.jump & bit(path_joint)) != NodeMask{}
             && !tile.isPinNodeLeased(target_local) && sink.wires.empty(),
         "failed mandatory local routing published a partial endpoint");
 }
@@ -1231,7 +1231,7 @@ void mandatory_distributed_local_path_keeps_protected_blocker()
     blocker.to_node_type = fpga::CB_NODE_JOINT;
     blocker.to_node = path_joint;
     protected_owner.wires.push_back({blocker});
-    tile.cb.joint.jump |= bit(path_joint);
+    tile.cb.joint_busy.jump |= bit(path_joint);
     fpga::attachNetRoute(protected_net, protected_owner, 0, &protected_driver,
                          &protected_sink, "out", "input", "protected_branch");
     fpga::registerNetRouteTiles(protected_net, protected_owner.wires.front());
@@ -1250,7 +1250,7 @@ void mandatory_distributed_local_path_keeps_protected_blocker()
     // is fabricated when the mandatory path is unavailable.
     require(!protected_owner.wires.front().empty()
             && router.pending_route_todo.empty()
-            && (tile.cb.joint.jump & bit(path_joint)) != NodeMask{},
+            && (tile.cb.joint_busy.jump & bit(path_joint)) != NodeMask{},
         "failed mandatory local attempt changed protected route ownership");
 }
 
@@ -1309,7 +1309,7 @@ void mandatory_distributed_local_path_keeps_ordinary_endpoint()
     blocker.to_node_type = fpga::CB_NODE_JOINT;
     blocker.to_node = path_joint;
     ordinary_owner.wires.push_back({blocker});
-    tile.cb.joint.jump |= bit(path_joint);
+    tile.cb.joint_busy.jump |= bit(path_joint);
     fpga::attachNetRoute(ordinary_net, ordinary_owner, 0, &ordinary_driver,
                          &ordinary_sink, "out", "input", "endpoint_branch");
     fpga::registerNetRouteTiles(ordinary_net, ordinary_owner.wires.front());
@@ -1330,7 +1330,7 @@ void mandatory_distributed_local_path_keeps_ordinary_endpoint()
     // Check: rejecting endpoint preemption preserves both physical ownership
     // and the scheduler queue; no replacement task is fabricated.
     require(!ordinary_owner.wires.front().empty()
-            && (tile.cb.joint.jump & bit(path_joint)) != NodeMask{}
+            && (tile.cb.joint_busy.jump & bit(path_joint)) != NodeMask{}
             && router.pending_route_todo.empty(),
         "failed mandatory endpoint attempt changed ordinary route state");
 }
@@ -1413,7 +1413,7 @@ void distributed_source_routes_to_attached_fixed_resource(bool one)
         "distributed source did not use the fixed resource's attached route tile");
     // Check: all leases and the terminal resource identity belong to the
     // attached route tile while the endpoint remains on the fixed tile.
-    require((route.cb.joint.jump & bit(path_joint)) != NodeMask{}
+    require((route.cb.joint_busy.jump & bit(path_joint)) != NodeMask{}
             && route.isPinNodeLeased(target_local)
             && !sink.wires.empty() && fpga::isRouteComplete(sink.wires.back())
             && sink.wires.front().empty()
@@ -1520,7 +1520,7 @@ void complete_source_tree_releases_both_endpoint_sides()
     sink.local = sink_local;
     route.push_back(sink);
 
-    route_tile.cb.local.local |= bit(source_local) | bit(sink_local);
+    route_tile.cb.local_busy.local |= bit(source_local) | bit(sink_local);
     route_tile.pin_state.leased_nodes |= bit(source_local) | bit(sink_local);
     resource_tile.pin_state.leased_nodes |= bit(source_local) | bit(sink_local);
     Referable<rtl::Net> net;
@@ -1531,7 +1531,7 @@ void complete_source_tree_releases_both_endpoint_sides()
     // Check: atomic teardown releases source and sink locals on the routing
     // matrix as well as the endpoint leases on the attached resource tile.
     require(route.empty()
-            && route_tile.cb.local.local == NodeMask{}
+            && route_tile.cb.local_busy.local == NodeMask{}
             && route_tile.pin_state.leased_nodes == NodeMask{}
             && resource_tile.pin_state.leased_nodes == NodeMask{},
         "complete source-tree teardown retained a source or resource endpoint lease");

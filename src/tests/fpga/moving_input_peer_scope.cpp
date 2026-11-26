@@ -142,7 +142,7 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
             {
               return wire.from == fpga::Coord{3, 0} && wire.jump == 106;
             }) &&
-            f.tile({3, 0}).cb.src.jump.testBit(106) &&
+            f.tile({3, 0}).cb.src_busy.jump.testBit(106) &&
             router.pending_route_todo.empty(),
             "unrelated transit owner did not finish through its private bypass");
     require(router.preemption_protected_source_keys.size() == 1 &&

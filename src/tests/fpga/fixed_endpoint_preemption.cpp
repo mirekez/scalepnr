@@ -236,8 +236,8 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
   // old path, rather than consuming the contested alternative during setup.
   f.run({f.foreign_sink});
   require(f.complete(*f.foreign,*f.foreign_sink),"foreign reference route did not complete");
-  require(f.device.getTile(4,1)->cb.src.jump.testBit(66) &&
-          f.device.getTile(4,3)->cb.dst.jump.testBit(66),
+  require(f.device.getTile(4,1)->cb.src_busy.jump.testBit(66) &&
+          f.device.getTile(4,3)->cb.dst_busy.jump.testBit(66),
           "reference owner did not occupy both contested jump resources");
   const auto owners=fpga::findNetOwnersByNode(*f.device.getTile(4,1),fpga::CB_NODE_SRC,66);
   require(owners.size()==1 && owners.front().net==f.foreign,
@@ -248,7 +248,7 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
   f.run({f.owner,f.stable});
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.stable),
           "original owner and stable sibling did not complete");
-  require(f.device.getTile(0,1)->cb.joint.jump.testBit(33),
+  require(f.device.getTile(0,1)->cb.joint_busy.jump.testBit(33),
           "original owner did not use the primary contested JOINT");
   if (movable_owner) {
     // Example 1 tried relocating an unfixed LUT, rejected every reachable

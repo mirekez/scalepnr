@@ -1617,12 +1617,12 @@ inline void printMovingTerminalAlternatives(
                 const bool incoming =
                     tile.incoming_dst_nodes.testBit(entry.dst);
                 const bool occupied = trial_pins.testBit(local) ||
-                                      trial.local.local.testBit(local) ||
-                                      trial.dst.jump.testBit(entry.dst) ||
+                                      trial.local_busy.local.testBit(local) ||
+                                      trial.dst_busy.jump.testBit(entry.dst) ||
                                       (entry.joint >= 0 &&
-                                       trial.joint.jump.testBit(entry.joint)) ||
+                                       trial.joint_busy.jump.testBit(entry.joint)) ||
                                       (entry.joint2 >= 0 &&
-                                       trial.joint.jump.testBit(entry.joint2));
+                                       trial.joint_busy.jump.testBit(entry.joint2));
                 out << "TERMINAL_PATH local=" << local << " dst=" << entry.dst
                     << " joint=" << entry.joint << " joint2=" << entry.joint2
                     << " reason="

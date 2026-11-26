@@ -1112,7 +1112,7 @@ void restoreWireState(const fpga::Wire& wire)
     if (wire.type == fpga::Wire::WIRE_TILE_PIN) {
         if (from && (wire.endpoint().pin_dir < 0 || wire.endpoint().pin_dir == fpga::TILE_PIN_INPUT)) {
             markBit(from->pin_state.leased_nodes, wire.local);
-            markBit(from->cb.local.local, wire.local);
+            markBit(from->cb.local_busy.local, wire.local);
         }
         return;
     }
@@ -1122,26 +1122,26 @@ void restoreWireState(const fpga::Wire& wire)
             return;
         }
         switch (wire.to_node_type) {
-        case fpga::CB_NODE_LOCAL: markBit(to->cb.local.local, wire.to_node); break;
-        case fpga::CB_NODE_JOINT: markJump(to->cb.joint, wire.to_node); break;
-        case fpga::CB_NODE_SRC: markJump(to->cb.src, wire.to_node); break;
-        case fpga::CB_NODE_DST: markJump(to->cb.dst, wire.to_node); break;
+        case fpga::CB_NODE_LOCAL: markBit(to->cb.local_busy.local, wire.to_node); break;
+        case fpga::CB_NODE_JOINT: markJump(to->cb.joint_busy, wire.to_node); break;
+        case fpga::CB_NODE_SRC: markJump(to->cb.src_busy, wire.to_node); break;
+        case fpga::CB_NODE_DST: markJump(to->cb.dst_busy, wire.to_node); break;
         default: break;
         }
         return;
     }
 
     if (from) {
-        markBit(from->cb.local.local, wire.local);
+        markBit(from->cb.local_busy.local, wire.local);
         if (wire.owns_dst) {
-            markJump(from->cb.dst, wire.local);
+            markJump(from->cb.dst_busy, wire.local);
         }
-        markJump(from->cb.src, wire.jump);
-        markJump(from->cb.joint, wire.joint);
-        markJump(from->cb.joint, wire.joint2);
+        markJump(from->cb.src_busy, wire.jump);
+        markJump(from->cb.joint_busy, wire.joint);
+        markJump(from->cb.joint_busy, wire.joint2);
     }
     if (to && wire.owns_landing && (wire.dst >= 0 || wire.jump >= 0)) {
-        markJump(to->cb.dst, wire.dst >= 0 ? wire.dst : wire.jump);
+        markJump(to->cb.dst_busy, wire.dst >= 0 ? wire.dst : wire.jump);
     }
 }
 

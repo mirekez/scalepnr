@@ -809,23 +809,23 @@ selectConcreteConn(const fpga::CBType *type, fpga::CBNodeNameType from_type,
 bool leaseConcreteOut(CBState &cb, int local, int src, int joint,
                       int joint2)
 {
-    if (cb.src.jump.testBit(src) ||
-        (joint >= 0 && cb.joint.jump.testBit(joint)) ||
-        (joint2 >= 0 && cb.joint.jump.testBit(joint2)))
+    if (cb.src_busy.jump.testBit(src) ||
+        (joint >= 0 && cb.joint_busy.jump.testBit(joint)) ||
+        (joint2 >= 0 && cb.joint_busy.jump.testBit(joint2)))
     {
         return false;
     }
 
     (void)local;
-    cb.src.jump.setBit(src);
+    cb.src_busy.jump.setBit(src);
     if (joint >= 0)
     {
-        cb.joint.jump.setBit(joint);
+        cb.joint_busy.jump.setBit(joint);
     }
 
     if (joint2 >= 0)
     {
-        cb.joint.jump.setBit(joint2);
+        cb.joint_busy.jump.setBit(joint2);
     }
 
     return true;
@@ -834,23 +834,23 @@ bool leaseConcreteOut(CBState &cb, int local, int src, int joint,
 bool leaseConcreteJump(CBState &cb, int dst, int src, int joint = -1,
                        int joint2 = -1)
 {
-    if (cb.dst.jump.testBit(dst) || cb.src.jump.testBit(src) ||
-        (joint >= 0 && cb.joint.jump.testBit(joint)) ||
-        (joint2 >= 0 && cb.joint.jump.testBit(joint2)))
+    if (cb.dst_busy.jump.testBit(dst) || cb.src_busy.jump.testBit(src) ||
+        (joint >= 0 && cb.joint_busy.jump.testBit(joint)) ||
+        (joint2 >= 0 && cb.joint_busy.jump.testBit(joint2)))
     {
         return false;
     }
 
-    cb.dst.jump.setBit(dst);
-    cb.src.jump.setBit(src);
+    cb.dst_busy.jump.setBit(dst);
+    cb.src_busy.jump.setBit(src);
     if (joint >= 0)
     {
-        cb.joint.jump.setBit(joint);
+        cb.joint_busy.jump.setBit(joint);
     }
 
     if (joint2 >= 0)
     {
-        cb.joint.jump.setBit(joint2);
+        cb.joint_busy.jump.setBit(joint2);
     }
 
     return true;
@@ -881,17 +881,17 @@ ConcreteBusyReason concreteJumpBusyReason(const CBState &cb, int dst, int src,
         return ConcreteBusyReason::src_deadend;
     }
 
-    if (cb.dst.jump.testBit(dst))
+    if (cb.dst_busy.jump.testBit(dst))
     {
         return ConcreteBusyReason::dst;
     }
 
-    if (cb.src.jump.testBit(src))
+    if (cb.src_busy.jump.testBit(src))
     {
         return ConcreteBusyReason::src;
     }
 
-    if (joint >= 0 && cb.joint.jump.testBit(joint))
+    if (joint >= 0 && cb.joint_busy.jump.testBit(joint))
     {
         return ConcreteBusyReason::joint;
     }
@@ -907,12 +907,12 @@ ConcreteBusyReason concreteOutBusyReason(const CBState &cb, int src,
         return ConcreteBusyReason::src_deadend;
     }
 
-    if (cb.src.jump.testBit(src))
+    if (cb.src_busy.jump.testBit(src))
     {
         return ConcreteBusyReason::src;
     }
 
-    if (joint >= 0 && cb.joint.jump.testBit(joint))
+    if (joint >= 0 && cb.joint_busy.jump.testBit(joint))
     {
         return ConcreteBusyReason::joint;
     }
@@ -923,7 +923,7 @@ ConcreteBusyReason concreteOutBusyReason(const CBState &cb, int src,
 ConcreteBusyReason concreteForkBusyReason(const CBState &cb, int dst, int src,
                                           int joint = -1, int joint2 = -1)
 {
-    if (!cb.dst.jump.testBit(dst))
+    if (!cb.dst_busy.jump.testBit(dst))
     {
         return ConcreteBusyReason::dst_missing;
     }
@@ -933,13 +933,13 @@ ConcreteBusyReason concreteForkBusyReason(const CBState &cb, int dst, int src,
         return ConcreteBusyReason::src_deadend;
     }
 
-    if (cb.src.jump.testBit(src))
+    if (cb.src_busy.jump.testBit(src))
     {
         return ConcreteBusyReason::src;
     }
 
-    if ((joint >= 0 && cb.joint.jump.testBit(joint)) ||
-        (joint2 >= 0 && cb.joint.jump.testBit(joint2)))
+    if ((joint >= 0 && cb.joint_busy.jump.testBit(joint)) ||
+        (joint2 >= 0 && cb.joint_busy.jump.testBit(joint2)))
     {
         return ConcreteBusyReason::joint;
     }
@@ -949,12 +949,12 @@ ConcreteBusyReason concreteForkBusyReason(const CBState &cb, int dst, int src,
 
 ConcreteBusyReason concreteInBusyReason(const CBState &cb, int dst, int local)
 {
-    if (cb.dst.jump.testBit(dst))
+    if (cb.dst_busy.jump.testBit(dst))
     {
         return ConcreteBusyReason::dst;
     }
 
-    if (cb.local.local.testBit(local))
+    if (cb.local_busy.local.testBit(local))
     {
         return ConcreteBusyReason::local;
     }
@@ -1014,8 +1014,8 @@ void brutalLocalExitFailure(Tile &tile, const std::vector<uint16_t> *src_nodes,
              target_coord.y, src_nodes ? src_nodes->size() : 0);
     PNR_LOG1("ROUT",
              "BRUTAL tile masks: src={}, dst={}, local={}, src_deadend={}",
-             tile.cb.src.jump.str(), tile.cb.dst.jump.str(),
-             tile.cb.local.local.str(), tile.cb.src_deadend.jump.str());
+             tile.cb.src_busy.jump.str(), tile.cb.dst_busy.jump.str(),
+             tile.cb.local_busy.local.str(), tile.cb.src_deadend.jump.str());
     if (stats)
     {
         PNR_LOG1("ROUT",
@@ -1649,9 +1649,9 @@ void logTargetTileEntryTable(const RouteDesign::RouteTask &task,
             "routeDesign {} target tile state masks: leased_src={}, "
             "leased_dst={}, leased_joint={}, leased_local={}, pin_leased={}, "
             "src_deadend={}, routed_nets={}",
-            context, maskString(tile->cb.src.jump),
-            maskString(tile->cb.dst.jump), maskString(tile->cb.joint.jump),
-            maskString(tile->cb.local.local),
+            context, maskString(tile->cb.src_busy.jump),
+            maskString(tile->cb.dst_busy.jump), maskString(tile->cb.joint_busy.jump),
+            maskString(tile->cb.local_busy.local),
             maskString(tile->pin_state.leased_nodes),
             maskString(tile->cb.src_deadend.jump), tile->routedNets.size());
         size_t routed_index = 0;
@@ -1721,15 +1721,15 @@ void logTargetTileEntryTable(const RouteDesign::RouteTask &task,
                                             leaseConcreteIn(test_cb, dst, pin,
                                                             joint, joint2);
                             bool dst_leased =
-                                (tile->cb.dst.jump & (NodeMask{0, 1} << dst)) !=
+                                (tile->cb.dst_busy.jump & (NodeMask{0, 1} << dst)) !=
                                 NodeMask{};
                             bool joint_leased =
                                 joint >= 0 &&
-                                (tile->cb.joint.jump &
+                                (tile->cb.joint_busy.jump &
                                  (NodeMask{0, 1} << joint)) != NodeMask{};
                             bool local_leased =
                                 tile->isPinNodeLeased(pin) ||
-                                (tile->cb.local.local &
+                                (tile->cb.local_busy.local &
                                  (NodeMask{0, 1} << pin)) != NodeMask{};
                             rtl::Net *dst_owner = fpga::findNetByNode(
                                 *tile, fpga::CB_NODE_DST, dst, false);
@@ -1785,7 +1785,7 @@ void logTargetTileEntryTable(const RouteDesign::RouteTask &task,
                                           *tile, fpga::CB_NODE_JOINT, joint2)
                                     : std::string{},
                                 joint2 >= 0 &&
-                                    tile->cb.joint.jump.testBit(joint2),
+                                    tile->cb.joint_busy.jump.testBit(joint2),
                                 netOwnerName(joint2_owner),
                                 netNodeBindingSummary(joint2_owner, *tile,
                                                       fpga::CB_NODE_JOINT,
@@ -2000,19 +2000,19 @@ void logDockingBackwardState(const RouteDesign::RouteTask &task,
         "ROUT",
         "docking backward anchor state: src={}, dst={}, joint={}, local={}, "
         "src_deadend={}",
-        maskBitsForDump(forward_tile.cb.src.jump, CB_MAX_NODES),
-        maskBitsForDump(forward_tile.cb.dst.jump, CB_MAX_NODES),
-        maskBitsForDump(forward_tile.cb.joint.jump, CB_MAX_NODES),
-        maskBitsForDump(forward_tile.cb.local.local, CB_MAX_NODES),
+        maskBitsForDump(forward_tile.cb.src_busy.jump, CB_MAX_NODES),
+        maskBitsForDump(forward_tile.cb.dst_busy.jump, CB_MAX_NODES),
+        maskBitsForDump(forward_tile.cb.joint_busy.jump, CB_MAX_NODES),
+        maskBitsForDump(forward_tile.cb.local_busy.local, CB_MAX_NODES),
         maskBitsForDump(forward_tile.cb.src_deadend.jump, CB_MAX_NODES));
     PNR_LOG1(
         "ROUT",
         "docking backward target state: src={}, dst={}, joint={}, local={}, "
         "pin_leased={}, src_deadend={}",
-        maskBitsForDump(target_tile.cb.src.jump, CB_MAX_NODES),
-        maskBitsForDump(target_tile.cb.dst.jump, CB_MAX_NODES),
-        maskBitsForDump(target_tile.cb.joint.jump, CB_MAX_NODES),
-        maskBitsForDump(target_tile.cb.local.local, CB_MAX_NODES),
+        maskBitsForDump(target_tile.cb.src_busy.jump, CB_MAX_NODES),
+        maskBitsForDump(target_tile.cb.dst_busy.jump, CB_MAX_NODES),
+        maskBitsForDump(target_tile.cb.joint_busy.jump, CB_MAX_NODES),
+        maskBitsForDump(target_tile.cb.local_busy.local, CB_MAX_NODES),
         maskBitsForDump(target_tile.pin_state.leased_nodes, CB_MAX_NODES),
         maskBitsForDump(target_tile.cb.src_deadend.jump, CB_MAX_NODES));
 
@@ -2025,16 +2025,16 @@ void logDockingBackwardState(const RouteDesign::RouteTask &task,
         bool incoming_available = std::any_of(
             entry.incoming.begin(), entry.incoming.end(),
             [](const IncomingOption &option) { return option.lease_ok; });
-        bool dst_leased = (target_tile.cb.dst.jump &
+        bool dst_leased = (target_tile.cb.dst_busy.jump &
                            (NodeMask{0, 1} << entry.dst)) != NodeMask{};
         bool joint_leased =
-            entry.joint >= 0 && (target_tile.cb.joint.jump &
+            entry.joint >= 0 && (target_tile.cb.joint_busy.jump &
                                  (NodeMask{0, 1} << entry.joint)) != NodeMask{};
         bool joint2_leased = entry.joint2 >= 0 &&
-                             (target_tile.cb.joint.jump &
+                             (target_tile.cb.joint_busy.jump &
                               (NodeMask{0, 1} << entry.joint2)) != NodeMask{};
         bool local_leased = target_tile.isPinNodeLeased(entry.local) ||
-                            (target_tile.cb.local.local &
+                            (target_tile.cb.local_busy.local &
                              (NodeMask{0, 1} << entry.local)) != NodeMask{};
         const char *classification = "BLOCKED_UNREACHABLE";
         if (entry.lease_ok && incoming_available)
@@ -2099,18 +2099,18 @@ void logDockingBackwardState(const RouteDesign::RouteTask &task,
             const IncomingOption &incoming = entry.incoming[incoming_index];
             Tile &previous = *incoming.tile;
             bool previous_dst_leased =
-                (previous.cb.dst.jump & (NodeMask{0, 1} << incoming.dst)) !=
+                (previous.cb.dst_busy.jump & (NodeMask{0, 1} << incoming.dst)) !=
                 NodeMask{};
             bool previous_src_leased =
-                (previous.cb.src.jump & (NodeMask{0, 1} << incoming.src)) !=
+                (previous.cb.src_busy.jump & (NodeMask{0, 1} << incoming.src)) !=
                 NodeMask{};
             bool previous_joint_leased =
                 incoming.joint >= 0 &&
-                (previous.cb.joint.jump & (NodeMask{0, 1} << incoming.joint)) !=
+                (previous.cb.joint_busy.jump & (NodeMask{0, 1} << incoming.joint)) !=
                     NodeMask{};
             bool previous_joint2_leased =
                 incoming.joint2 >= 0 &&
-                (previous.cb.joint.jump &
+                (previous.cb.joint_busy.jump &
                  (NodeMask{0, 1} << incoming.joint2)) != NodeMask{};
             PNR_LOG1("ROUT",
                      "docking backward entry[{}] incoming[{}]: prev=({},{}) "
@@ -2289,7 +2289,7 @@ bool traceFixedConnection(
         from_pos >= CB_MAX_NODES)
         return false;
     if (start_from_dst && !branch_from_existing &&
-        from.cb.dst.jump.testBit(from_pos))
+        from.cb.dst_busy.jump.testBit(from_pos))
         return false;
 
     const auto reserved_joints =
@@ -2334,7 +2334,7 @@ bool traceFixedConnection(
     {
         if (prefix.empty() && suffix.front().from == from.coord &&
             start_from_dst && branch_from_existing &&
-            from.cb.dst.jump.testBit(from_pos))
+            from.cb.dst_busy.jump.testBit(from_pos))
         {
             suffix.front().pos = ROUTE_POS_FORK;
             suffix.front().owns_dst = false;
@@ -2388,17 +2388,17 @@ bool traceFixedConnection(
             return false;
         if (pins.for_each_set_bit([&](int pin)
             {
-                if (to.cb.local.local.testBit(pin) || to.isPinNodeLeased(pin))
+                if (to.cb.local_busy.local.testBit(pin) || to.isPinNodeLeased(pin))
                     return false;
                 for (const auto &entry : targetEntryCandidates(*to.cb_type, dst, pin))
                 {
                     const bool joint_blocked =
-                        (entry.joint >= 0 && to.cb.joint.jump.testBit(entry.joint)) ||
-                        (entry.joint2 >= 0 && to.cb.joint.jump.testBit(entry.joint2));
+                        (entry.joint >= 0 && to.cb.joint_busy.jump.testBit(entry.joint)) ||
+                        (entry.joint2 >= 0 && to.cb.joint_busy.jump.testBit(entry.joint2));
                     if ((entry.joint >= 0 && reserved_joints.testBit(entry.joint)) ||
                         (entry.joint2 >= 0 && reserved_joints.testBit(entry.joint2)))
                         continue;
-                    if (joint_blocked || (!owns_dst && to.cb.dst.jump.testBit(dst)))
+                    if (joint_blocked || (!owns_dst && to.cb.dst_busy.jump.testBit(dst)))
                         continue;
 
                     Wire path;
@@ -3358,7 +3358,7 @@ bool extendPartialRoute(
                                         : NodeMask{};
     bool reuse_arrival = !route.back().landing_unrouted;
     if (!reuse_arrival && route.back().shared && current_source &&
-        from_tile->cb.dst.jump.testBit(from_pos))
+        from_tile->cb.dst_busy.jump.testBit(from_pos))
     {
         // Popping a private Tile detaches this branch's arrival. The trunk
         // can still own the DST reached by the retained shared jump.
@@ -3502,7 +3502,7 @@ bool sourceLocalOwnedByDifferentEndpoint(Tile &route_tile, int local,
 
     // A clear numeric local lease proves that no routed endpoint owns this
     // node. Avoid walking every route binding for the common first-use case.
-    if ((route_tile.cb.local.local & (NodeMask{0, 1} << local)) == NodeMask{})
+    if ((route_tile.cb.local_busy.local & (NodeMask{0, 1} << local)) == NodeMask{})
     {
         return false;
     }
@@ -7419,9 +7419,9 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                 failure_node >= 0
                     ? nodeDebugName(*tile, failure_node_type, failure_node)
                     : std::string{},
-                task->failure_sequence, tile->cb.src.jump.str(),
-                tile->cb.dst.jump.str(), tile->cb.joint.jump.str(),
-                tile->cb.local.local.str(), tile->pin_state.leased_nodes.str(),
+                task->failure_sequence, tile->cb.src_busy.jump.str(),
+                tile->cb.dst_busy.jump.str(), tile->cb.joint_busy.jump.str(),
+                tile->cb.local_busy.local.str(), tile->pin_state.leased_nodes.str(),
                 tile->cb.src_deadend.jump.str());
             std::unordered_set<rtl::Net *> nets;
             if (tech)
@@ -7673,7 +7673,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                                                      *tile, fpga::CB_NODE_SRC,
                                                      src)
                                               << " busy="
-                                              << tile->cb.src.jump.testBit(src)
+                                              << tile->cb.src_busy.jump.testBit(src)
                                               << '\n';
                                         for (const auto &target :
                                              device.resolveJumpTargets(*tile,
@@ -7689,7 +7689,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                                                 << target.tile->coord.y
                                                 << " dst=" << target.dst_node
                                                 << " busy="
-                                                << target.tile->cb.dst.jump
+                                                << target.tile->cb.dst_busy.jump
                                                        .testBit(target.dst_node)
                                                 << '\n';
                                         }

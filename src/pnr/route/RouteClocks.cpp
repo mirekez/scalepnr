@@ -439,13 +439,13 @@ bool nodeBusy(const RouteNode &node)
     switch (node.type)
     {
     case fpga::CB_NODE_LOCAL:
-        return (node.tile->cb.local.local & bit) != NodeMask{};
+        return (node.tile->cb.local_busy.local & bit) != NodeMask{};
     case fpga::CB_NODE_JOINT:
-        return (node.tile->cb.joint.jump & bit) != NodeMask{};
+        return (node.tile->cb.joint_busy.jump & bit) != NodeMask{};
     case fpga::CB_NODE_SRC:
-        return (node.tile->cb.src.jump & bit) != NodeMask{};
+        return (node.tile->cb.src_busy.jump & bit) != NodeMask{};
     case fpga::CB_NODE_DST:
-        return (node.tile->cb.dst.jump & bit) != NodeMask{};
+        return (node.tile->cb.dst_busy.jump & bit) != NodeMask{};
     default:
         return true;
     }
@@ -458,16 +458,16 @@ void leaseNode(const RouteNode &node)
     switch (node.type)
     {
     case fpga::CB_NODE_LOCAL:
-        node.tile->cb.local.local |= bit;
+        node.tile->cb.local_busy.local |= bit;
         break;
     case fpga::CB_NODE_JOINT:
-        node.tile->cb.joint.jump |= bit;
+        node.tile->cb.joint_busy.jump |= bit;
         break;
     case fpga::CB_NODE_SRC:
-        node.tile->cb.src.jump |= bit;
+        node.tile->cb.src_busy.jump |= bit;
         break;
     case fpga::CB_NODE_DST:
-        node.tile->cb.dst.jump |= bit;
+        node.tile->cb.dst_busy.jump |= bit;
         break;
     default:
         break;
@@ -481,16 +481,16 @@ void releaseNode(const RouteNode &node)
     switch (node.type)
     {
     case fpga::CB_NODE_LOCAL:
-        node.tile->cb.local.local &= keep;
+        node.tile->cb.local_busy.local &= keep;
         break;
     case fpga::CB_NODE_JOINT:
-        node.tile->cb.joint.jump &= keep;
+        node.tile->cb.joint_busy.jump &= keep;
         break;
     case fpga::CB_NODE_SRC:
-        node.tile->cb.src.jump &= keep;
+        node.tile->cb.src_busy.jump &= keep;
         break;
     case fpga::CB_NODE_DST:
-        node.tile->cb.dst.jump &= keep;
+        node.tile->cb.dst_busy.jump &= keep;
         break;
     default:
         break;

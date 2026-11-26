@@ -233,15 +233,15 @@ void addReferenceStateLoad(const std::vector<fpga::Tile*>& tiles, unsigned seed)
         if (percent(rng) < 16) {
             fpga::Coord delta = deltas[static_cast<size_t>(percent(rng)) % deltas.size()];
             int src = encodeJump(delta.x, delta.y, lanes[static_cast<size_t>(percent(rng)) % lanes.size()]);
-            tile->cb.src.jump |= bit(src);
+            tile->cb.src_busy.jump |= bit(src);
         }
         if (percent(rng) < 10) {
             fpga::Coord delta = deltas[static_cast<size_t>(percent(rng)) % deltas.size()];
             int dst = encodeJump(delta.x, delta.y, lanes[static_cast<size_t>(percent(rng)) % lanes.size()]);
-            tile->cb.dst.jump |= bit(dst);
+            tile->cb.dst_busy.jump |= bit(dst);
         }
         if (percent(rng) < 4) {
-            tile->cb.local.local |= bit(17);
+            tile->cb.local_busy.local |= bit(17);
         }
     }
 }
@@ -367,8 +367,8 @@ void nearby_source_routes_by_reverse_grounding()
     auto* target = design.makeInst("short_sink", target_tile);
     auto* net = design.makeNet("short_reverse_route");
     // LOCAL16 and DST16 are distinct. Takeoff must not lease this DST.
-    source_tile.cb.dst.jump = bit(16);
-    const auto old_dsts = source_tile.cb.dst.jump;
+    source_tile.cb.dst_busy.jump = bit(16);
+    const auto old_dsts = source_tile.cb.dst_busy.jump;
     std::vector<pnr::RouteDesign::RouteTask> tasks{
         {.from = source, .to = target, .net = net,
          .from_port = "O", .to_port = "I0", .net_name = net->name}};
@@ -383,7 +383,7 @@ void nearby_source_routes_by_reverse_grounding()
             "nearby source used forward routing instead of immediate Grounding");
     require(!target->wires.empty() && fpga::isRouteComplete(target->wires.front()),
             "backwards-only short route did not commit a complete connection");
-    require(source_tile.cb.dst.jump == old_dsts && source_tile.cb.src.jump != NodeMask{},
+    require(source_tile.cb.dst_busy.jump == old_dsts && source_tile.cb.src_busy.jump != NodeMask{},
             "Grounding committed its source LOCAL as a transit DST");
 }
 
@@ -414,11 +414,11 @@ void routing_retries_parent_after_blocked_docking_endpoint()
                  {0, -1}, {1, -1}, {1, 0}, {1, 1},
                  {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}}) {
             for (int lane = 0; lane < 4; ++lane) {
-                blocked_tile->cb.src.jump |= bit(encodeJump(delta.x, delta.y, lane));
+                blocked_tile->cb.src_busy.jump |= bit(encodeJump(delta.x, delta.y, lane));
             }
         }
         const int busy_target_dst = encodeJump(1, 0, 0);
-        target_tile->cb.dst.jump |= bit(busy_target_dst);
+        target_tile->cb.dst_busy.jump |= bit(busy_target_dst);
 
         ArenaDesign design;
         Referable<rtl::Inst>* source = design.makeInst("blocked_docking_source", *source_tile);
@@ -589,7 +589,7 @@ std::string fanout_spreads_over_connected_tiles()
         std::printf("suffix %d: fork (%d,%d), position %d\n",
                     i, fork->from.x, fork->from.y, fork->pos);
     }
-    require(source->tile->cb.src.jump == bit(east),
+    require(source->tile->cb.src_busy.jump == bit(east),
             "high-fanout tree consumed additional source Takeoffs despite usable downstream forks");
     for (int i = 0; i < 3; ++i)
         require(fork_tiles[i] == device.getTile(3 + i, 2),
@@ -635,16 +635,16 @@ void fanout_tries_low_capacity_fork_after_preferred_forks_fail(int free_exits)
     // exits, all ending in saturated tiles; its earlier landing has one or two
     // free exits, which reach the requested sink directly.
     const NodeMask all_srcs = source_tile->cb_type->local_src[16].jump;
-    for (auto* tile : tiles) tile->cb.src.jump = all_srcs;
+    for (auto* tile : tiles) tile->cb.src_busy.jump = all_srcs;
     for (int lane = 0; lane < free_exits; ++lane)
-        fork_tile->cb.src.jump &= ~bit(encodeJump(0, 1, lane));
+        fork_tile->cb.src_busy.jump &= ~bit(encodeJump(0, 1, lane));
     for (int lane = 0; lane < 3; ++lane)
-        seed_tile->cb.src.jump &= ~bit(encodeJump(0, -1, lane));
-    source_tile->cb.local.local |= bit(16);
+        seed_tile->cb.src_busy.jump &= ~bit(encodeJump(0, -1, lane));
+    source_tile->cb.local_busy.local |= bit(16);
     source_tile->pin_state.leased_nodes |= bit(16);
-    fork_tile->cb.dst.jump |= bit(east);
-    seed_tile->cb.dst.jump |= bit(east);
-    seed_tile->cb.local.local |= bit(17);
+    fork_tile->cb.dst_busy.jump |= bit(east);
+    seed_tile->cb.dst_busy.jump |= bit(east);
+    seed_tile->cb.local_busy.local |= bit(17);
     seed_tile->pin_state.leased_nodes |= bit(17);
 
     ArenaDesign design;
@@ -705,7 +705,7 @@ void fanout_tries_low_capacity_fork_after_preferred_forks_fail(int free_exits)
             && fragment.from.x == 3 && fragment.from.y == 2
             && fragment.to.x == 3 && fragment.to.y == 3;
     }), "Fanout did not use the only free direct fork");
-    require(fpga::isRouteComplete(trunk) && fork_tile->cb.dst.jump.testBit(east),
+    require(fpga::isRouteComplete(trunk) && fork_tile->cb.dst_busy.jump.testBit(east),
         "Fanout damaged the shared trunk");
 }
 
@@ -772,11 +772,11 @@ void fanout_search_includes_endpoint_tiles(bool source_start)
         const auto binding = fpga::attachNetRoute(*net, *seed, 0, source, seed,
                                                  "O", "I0", "seed_947");
         fpga::registerNetRouteTiles(*net, trunk, binding);
-        source_tile->cb.local.local |= bit(16);
+        source_tile->cb.local_busy.local |= bit(16);
         const NodeMask all_srcs = cb.local_src[16].jump;
-        for (auto* tile : tiles) tile->cb.src.jump = all_srcs;
-        if (source_start && !blocked) source_tile->cb.src.jump &= ~bit(south);
-        if (!source_start && blocked) seed_tile->cb.joint.jump |= bit(terminal_joint);
+        for (auto* tile : tiles) tile->cb.src_busy.jump = all_srcs;
+        if (source_start && !blocked) source_tile->cb.src_busy.jump &= ~bit(south);
+        if (!source_start && blocked) seed_tile->cb.joint_busy.jump |= bit(terminal_joint);
         std::vector<fpga::CBState> before;
         std::vector<NodeMask> pins_before;
         for (auto* tile : tiles) {
@@ -798,8 +798,8 @@ void fanout_search_includes_endpoint_tiles(bool source_start)
             "Fanout omitted endpoint Tile: source_start={} blocked={} routed={}",
             source_start, blocked, routed));
         require(fpga::isRouteComplete(trunk) && trunk.size() == 4 &&
-                !trunk.front().shared && source_tile->cb.src.jump.testBit(east) &&
-                seed_tile->cb.dst.jump.testBit(east) && seed_tile->isPinNodeLeased(17),
+                !trunk.front().shared && source_tile->cb.src_busy.jump.testBit(east) &&
+                seed_tile->cb.dst_busy.jump.testBit(east) && seed_tile->isPinNodeLeased(17),
                 "endpoint fanout damaged the completed trunk");
         if (routed) {
             require(sink->wires.size() == 1 && fpga::isRouteComplete(sink->wires.front()),
@@ -814,36 +814,36 @@ void fanout_search_includes_endpoint_tiles(bool source_start)
             if (scenario == 2) {
                 require(fpga::unrouteNetRoute(*net, 0), "could not remove original trunk");
                 require(fpga::isRouteComplete(route) &&
-                        source_tile->cb.src.jump.testBit(source_start ? south : east) &&
+                        source_tile->cb.src_busy.jump.testBit(source_start ? south : east) &&
                         sink_tile->isPinNodeLeased(source_start ? 17 : 18),
                         "trunk removal damaged the surviving endpoint branch");
                 require(fpga::unrouteNetRoute(*net, 1), "could not remove surviving branch");
-                require(!source_tile->cb.src.jump.testBit(east) &&
-                        !source_tile->cb.local.local.testBit(16) &&
+                require(!source_tile->cb.src_busy.jump.testBit(east) &&
+                        !source_tile->cb.local_busy.local.testBit(16) &&
                         !source_tile->isPinNodeLeased(16) &&
-                        !seed_tile->cb.dst.jump.testBit(east) &&
+                        !seed_tile->cb.dst_busy.jump.testBit(east) &&
                         !sink_tile->isPinNodeLeased(source_start ? 17 : 18) &&
-                        (!source_start || !source_tile->cb.src.jump.testBit(south)),
+                        (!source_start || !source_tile->cb.src_busy.jump.testBit(south)),
                         "last branch removal leaked endpoint routing resources");
             } else {
                 require(fpga::discardNetBranch(*net, 1), "could not remove endpoint suffix");
-                require(fpga::isRouteComplete(trunk) && seed_tile->cb.dst.jump.testBit(east) &&
+                require(fpga::isRouteComplete(trunk) && seed_tile->cb.dst_busy.jump.testBit(east) &&
                         seed_tile->isPinNodeLeased(17), "suffix removal released trunk resources");
                 for (size_t i = 0; i < tiles.size(); ++i)
-                    require(tiles[i]->cb.src.jump == before[i].src.jump &&
-                            tiles[i]->cb.dst.jump == before[i].dst.jump &&
-                            tiles[i]->cb.joint.jump == before[i].joint.jump &&
-                            tiles[i]->cb.local.local == before[i].local.local &&
+                    require(tiles[i]->cb.src_busy.jump == before[i].src_busy.jump &&
+                            tiles[i]->cb.dst_busy.jump == before[i].dst_busy.jump &&
+                            tiles[i]->cb.joint_busy.jump == before[i].joint_busy.jump &&
+                            tiles[i]->cb.local_busy.local == before[i].local_busy.local &&
                             tiles[i]->pin_state.leased_nodes == pins_before[i],
                             "suffix removal did not restore the original Tile state");
             }
         } else {
             require(sink->wires.empty(), "failed endpoint attempt retained an incomplete suffix");
             for (size_t i = 0; i < tiles.size(); ++i)
-                require(tiles[i]->cb.src.jump == before[i].src.jump &&
-                        tiles[i]->cb.dst.jump == before[i].dst.jump &&
-                        tiles[i]->cb.joint.jump == before[i].joint.jump &&
-                        tiles[i]->cb.local.local == before[i].local.local &&
+                require(tiles[i]->cb.src_busy.jump == before[i].src_busy.jump &&
+                        tiles[i]->cb.dst_busy.jump == before[i].dst_busy.jump &&
+                        tiles[i]->cb.joint_busy.jump == before[i].joint_busy.jump &&
+                        tiles[i]->cb.local_busy.local == before[i].local_busy.local &&
                         tiles[i]->pin_state.leased_nodes == pins_before[i],
                         "failed endpoint attempt changed live leases");
         }
@@ -866,12 +866,12 @@ void failed_uncommitted_hop_reports_downstream_congestion()
     // every outgoing source is filtered as occupied before lease attempts.
     // Also close alternate driver exits: Moving can legitimately retry an
     // unused takeoff after the retained prefix fails, bypassing B entirely.
-    source_tile->cb.local.local = bit(16);
+    source_tile->cb.local_busy.local = bit(16);
     source_tile->pin_state.leased_nodes = bit(16);
-    source_tile->cb.src.jump = all_srcs;
-    tail_tile->cb.dst.jump = bit(east);
-    tail_tile->cb.src.jump = all_srcs & ~bit(east);
-    blocked_tile->cb.src.jump = all_srcs;
+    source_tile->cb.src_busy.jump = all_srcs;
+    tail_tile->cb.dst_busy.jump = bit(east);
+    tail_tile->cb.src_busy.jump = all_srcs & ~bit(east);
+    blocked_tile->cb.src_busy.jump = all_srcs;
     ArenaDesign design;
     auto* source = design.makeInst("diagnostic_driver", *source_tile);
     auto* sink = design.makeInst("diagnostic_sink", *sink_tile);
@@ -919,12 +919,12 @@ void failed_uncommitted_hop_reports_downstream_congestion()
         "failure visualization points to the committed tail instead of downstream congestion");
     // Recording an uncommitted node must neither append it nor lease its bits.
     require(route.size() == 2 && route.back().to == tail_tile->coord
-            && !tail_tile->cb.src.jump.testBit(east)
-            && !blocked_tile->cb.dst.jump.testBit(east)
-            && blocked_tile->cb.src.jump == all_srcs,
+            && !tail_tile->cb.src_busy.jump.testBit(east)
+            && !blocked_tile->cb.dst_busy.jump.testBit(east)
+            && blocked_tile->cb.src_busy.jump == all_srcs,
         "failure diagnostics modified route fragments or occupancy");
 
-    blocked_tile->cb.src.jump = {};
+    blocked_tile->cb.src_busy.jump = {};
     router.route_recursion_budget = 5;
     router.routeNetTask(task);
     // A later successful suffix must discard the preceding attempt's blocker.
@@ -977,9 +977,9 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
         tile_at(pin.from)->pin_state.leased_nodes.setBit(pin.local);
         for (auto& wire : hops) {
             auto* tile = tile_at(wire.from);
-            (wire.pos == 0 ? tile->cb.local.local : tile->cb.dst.jump).setBit(wire.local);
-            tile->cb.src.jump.setBit(wire.jump);
-            tile_at(wire.to)->cb.dst.jump.setBit(wire.dst);
+            (wire.pos == 0 ? tile->cb.local_busy.local : tile->cb.dst_busy.jump).setBit(wire.local);
+            tile->cb.src_busy.jump.setBit(wire.jump);
+            tile_at(wire.to)->cb.dst_busy.jump.setBit(wire.dst);
             route.push_back(wire);
         }
         fpga::Wire grounding;
@@ -991,7 +991,7 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
         pin.from = pin.to = hops.back().to;
         pin.local = 17;
         route.push_back(pin);
-        tile_at(pin.from)->cb.local.local.setBit(17);
+        tile_at(pin.from)->cb.local_busy.local.setBit(17);
         tile_at(pin.from)->pin_state.leased_nodes.setBit(17);
         size_t binding = fpga::attachNetRoute(*net, *sink, 0, driver, sink, "O", "I0", name);
         fpga::registerNetRouteTiles(*net, route, binding);
@@ -1041,8 +1041,8 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
         "numeric owner filtering preempted a local departure or another tile's SRC");
     // The released SRC now belongs to the new route; other owners stay leased.
     require(!sink->wires.empty() && sink->wires[0].size() >= 2 &&
-            sink->wires[0][1].jump == east && start->cb.src.jump.testBit(east) &&
-            start->cb.src.jump.testBit(protected_east) && start->cb.src.jump.testBit(north),
+            sink->wires[0][1].jump == east && start->cb.src_busy.jump.testBit(east) &&
+            start->cb.src_busy.jump.testBit(protected_east) && start->cb.src_busy.jump.testBit(north),
         "takeoff failed to use the freed SRC or damaged unrelated leases");
 }
 
@@ -1118,21 +1118,21 @@ void target_deadend_blocks_final_hop()
             cb.rebuildOutgoingSrcs();
             cb.ensureDerivedMasks();
             const NodeMask all_srcs = cb.local_src[16].jump;
-            for (auto* tile : tiles) tile->cb.src.jump = all_srcs;
+            for (auto* tile : tiles) tile->cb.src_busy.jump = all_srcs;
             auto* source_tile = device.getTile(2, 2);
             auto* last_tile = device.getTile(1 + hops, 2);
             auto* sink_tile = device.getTile(2 + hops, 2);
             for (int x = 2; x < 2 + hops; ++x)
-                device.getTile(x, 2)->cb.src.jump &= ~bit(east);
+                device.getTile(x, 2)->cb.src_busy.jump &= ~bit(east);
             if (blocker != 5) last_tile->cb.src_deadend.jump |= bit(east);
 
             // The mark alone is advisory in bounded endpoint completion.
             // Occupied SRC, DST, JOINT and pin resources remain unavailable.
-            if (blocker == 1) last_tile->cb.src.jump |= bit(east);
-            if (blocker == 2) sink_tile->cb.dst.jump |= bit(east);
-            if (blocker == 3) sink_tile->cb.joint.jump |= bit(joint);
+            if (blocker == 1) last_tile->cb.src_busy.jump |= bit(east);
+            if (blocker == 2) sink_tile->cb.dst_busy.jump |= bit(east);
+            if (blocker == 3) sink_tile->cb.joint_busy.jump |= bit(joint);
             if (blocker == 4) {
-                sink_tile->cb.local.local |= bit(17);
+                sink_tile->cb.local_busy.local |= bit(17);
                 sink_tile->pin_state.leased_nodes |= bit(17);
             }
             std::vector<fpga::CBState> before;
@@ -1166,18 +1166,18 @@ void target_deadend_blocks_final_hop()
                 "final-hop trace changed the preset deadend mark");
             if (routed) {
                 require(sink->wires.size() == 1 && fpga::isRouteComplete(sink->wires.front()) &&
-                        last_tile->cb.src.jump.testBit(east) &&
-                        sink_tile->cb.dst.jump.testBit(east) &&
-                        sink_tile->cb.joint.jump.testBit(joint) &&
+                        last_tile->cb.src_busy.jump.testBit(east) &&
+                        sink_tile->cb.dst_busy.jump.testBit(east) &&
+                        sink_tile->cb.joint_busy.jump.testBit(joint) &&
                         sink_tile->isPinNodeLeased(17) && router.route_stats.commit_rollbacks == 0,
                         "accepted final hop was not committed with its terminal leases");
             } else {
                 require(sink->wires.empty(), "blocked final hop left an unfinished route");
                 for (size_t i = 0; i < tiles.size(); ++i) {
-                    require(tiles[i]->cb.src.jump == before[i].src.jump &&
-                            tiles[i]->cb.dst.jump == before[i].dst.jump &&
-                            tiles[i]->cb.joint.jump == before[i].joint.jump &&
-                            tiles[i]->cb.local.local == before[i].local.local &&
+                    require(tiles[i]->cb.src_busy.jump == before[i].src_busy.jump &&
+                            tiles[i]->cb.dst_busy.jump == before[i].dst_busy.jump &&
+                            tiles[i]->cb.joint_busy.jump == before[i].joint_busy.jump &&
+                            tiles[i]->cb.local_busy.local == before[i].local_busy.local &&
                             tiles[i]->pin_state.leased_nodes == pins_before[i],
                             "blocked terminal hop changed existing leases");
                 }
@@ -1301,7 +1301,7 @@ void docking_preserves_occupied_transit()
             auto end2 = terminal; end2.from = end2.to = {6,9}; end2.local = 1601;
             auto pin2 = pin; pin2.from = pin2.to = {6,9};
             second_sink->wires.push_back({first2, middle2, end2, pin2});
-            source->tile->cb.src.jump |= bit(first2.jump);
+            source->tile->cb.src_busy.jump |= bit(first2.jump);
         }
         if (free_alternative) {
             // A direct rail bypasses the contested JOINTs. The free phase
@@ -1324,7 +1324,7 @@ void docking_preserves_occupied_transit()
         }
         // Only the intended source exit is free. The victim source's output
         // mapping is shared by this synthetic CB type, not by its placement.
-        source->tile->cb.src.jump |= bit(first.jump);
+        source->tile->cb.src_busy.jump |= bit(first.jump);
         require(pnr::commitPreparedRoute(victim_sink->wires.front()),
                 "could not lease the reference transit route");
         fpga::attachNetRoute(*victim, *victim_sink, 0, victim_source, victim_sink,
@@ -1346,7 +1346,7 @@ void docking_preserves_occupied_transit()
         const size_t early_binding = victim->routes.size();
         fpga::attachNetRoute(*victim,*earlier,0,victim_source,earlier,"O","I0","route_683");
         fpga::registerNetRouteTiles(*victim,earlier->wires.front(),early_binding);
-        if (blocked_terminal) sink->tile->cb.joint.jump |= bit(terminal_joint);
+        if (blocked_terminal) sink->tile->cb.joint_busy.jump |= bit(terminal_joint);
 
         pnr::RouteDesign router;
         router.fpga = &device; router.fpga_width = 20; router.fpga_height = 17;
@@ -1383,7 +1383,7 @@ void docking_preserves_occupied_transit()
                         sibling->wires.front()[1].jump == shared.jump,
                     "Docking changed a shared transit route");
         require(fpga::isRouteComplete(earlier->wires.front()) &&
-                device.getTile(10,8)->cb.src.jump.testBit(separate.jump) &&
+                device.getTile(10,8)->cb.src_busy.jump.testBit(separate.jump) &&
                 earlier->tile->isPinNodeLeased(17),"preemption damaged an earlier sibling branch");
     }
     }
@@ -1449,7 +1449,7 @@ void routing_tasks_fail_fast(bool soft_only = false)
         // No constant root exists in this abstract mesh. Ordinary routes have
         // a blocked input, but plenty of free transit exits for wandering.
         sink->tile->pin_state.lease(17);
-        sink->tile->cb.local.local |= bit(17);
+        sink->tile->cb.local_busy.local |= bit(17);
         std::vector<fpga::CBState> before;
         for (auto* tile : tiles) before.push_back(tile->cb);
         std::vector<Router::RouteTask> tasks{
@@ -1487,10 +1487,10 @@ void routing_tasks_fail_fast(bool soft_only = false)
                 "stage attempted a second task after failure");
         require(!router.complete_routes_only, "task scope leaked after failure");
         for (size_t i = 0; i < tiles.size(); ++i) {
-            require(tiles[i]->cb.src.jump == before[i].src.jump &&
-                    tiles[i]->cb.dst.jump == before[i].dst.jump &&
-                    tiles[i]->cb.joint.jump == before[i].joint.jump &&
-                    tiles[i]->cb.local.local == before[i].local.local,
+            require(tiles[i]->cb.src_busy.jump == before[i].src_busy.jump &&
+                    tiles[i]->cb.dst_busy.jump == before[i].dst_busy.jump &&
+                    tiles[i]->cb.joint_busy.jump == before[i].joint_busy.jump &&
+                    tiles[i]->cb.local_busy.local == before[i].local_busy.local,
                     "unsuccessful task left speculative CB leases");
         }
         std::ifstream report(std::filesystem::path(directory) / "routing_failure.txt");
@@ -1546,10 +1546,10 @@ void routing_tasks_fail_fast(bool soft_only = false)
                         next_net->routes.empty(),
                     "failed stage changed queued tasks, routing state, or search counters");
             for (size_t i = 0; i < tiles.size(); ++i) {
-                require(tiles[i]->cb.src.jump == before[i].src.jump &&
-                            tiles[i]->cb.dst.jump == before[i].dst.jump &&
-                            tiles[i]->cb.joint.jump == before[i].joint.jump &&
-                            tiles[i]->cb.local.local == before[i].local.local,
+                require(tiles[i]->cb.src_busy.jump == before[i].src_busy.jump &&
+                            tiles[i]->cb.dst_busy.jump == before[i].dst_busy.jump &&
+                            tiles[i]->cb.joint_busy.jump == before[i].joint_busy.jump &&
+                            tiles[i]->cb.local_busy.local == before[i].local_busy.local,
                         "failed stage changed a CB lease on retry");
             }
         };
@@ -1632,11 +1632,11 @@ void routing_gap_failure_boundaries()
                     from->pin_state.leased_nodes.setBit(wire.local);
                     continue;
                 }
-                if (wire.pos == 0) from->cb.local.local.setBit(wire.local);
-                else if (wire.owns_dst) from->cb.dst.jump.setBit(wire.local);
-                from->cb.src.jump.setBit(wire.jump);
+                if (wire.pos == 0) from->cb.local_busy.local.setBit(wire.local);
+                else if (wire.owns_dst) from->cb.dst_busy.jump.setBit(wire.local);
+                from->cb.src_busy.jump.setBit(wire.jump);
                 if (wire.owns_landing)
-                    device.getTile(wire.to.x, wire.to.y)->cb.dst.jump.setBit(wire.dst);
+                    device.getTile(wire.to.x, wire.to.y)->cb.dst_busy.jump.setBit(wire.dst);
             }
         };
         auto& retained = sink->wires.emplace_back();
@@ -1755,10 +1755,10 @@ void routing_gap_failure_boundaries()
         for (size_t i = 0; i < tiles.size(); ++i) {
             const auto& current = *tiles[i];
             const auto& saved = before[i];
-            require(current.cb.src.jump == saved.cb.src.jump &&
-                        current.cb.dst.jump == saved.cb.dst.jump &&
-                        current.cb.joint.jump == saved.cb.joint.jump &&
-                        current.cb.local.local == saved.cb.local.local &&
+            require(current.cb.src_busy.jump == saved.cb.src_busy.jump &&
+                        current.cb.dst_busy.jump == saved.cb.dst_busy.jump &&
+                        current.cb.joint_busy.jump == saved.cb.joint_busy.jump &&
+                        current.cb.local_busy.local == saved.cb.local_busy.local &&
                         current.pin_state.leased_nodes == saved.pins &&
                         current.routed_bindings.size() == saved.bindings.size() &&
                         std::equal(current.routed_bindings.begin(),

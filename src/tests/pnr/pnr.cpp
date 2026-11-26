@@ -523,7 +523,7 @@ void clockFailureStopsSinks() {
             f.insts[i]->coord=device.tile_grid[i].coord;
             device.tile_grid[i].assign(f.insts[i]);
         }
-        device.tile_grid[1].cb.local.local |= bit(3);
+        device.tile_grid[1].cb.local_busy.local |= bit(3);
         device.tile_grid[1].pin_state.lease(3);
         pnr::RouteClocks router(f.tech,device);
         require(!router.routeDesign(f.tech.clocks),"blocked clock sink did not fail");
@@ -559,7 +559,7 @@ void clockSourceDeadendPolicy() {
         device.rebuildIncomingDstMasks();
         if (mode == 0) source.cb.src_deadend.jump.setBit(source_exit);
         if (mode == 2) {
-            sink.cb.local.local.setBit(clock_input);
+            sink.cb.local_busy.local.setBit(clock_input);
             sink.pin_state.lease(clock_input);
         }
         pnr::RouteClocks router(f.tech,device);
@@ -571,12 +571,12 @@ void clockSourceDeadendPolicy() {
         if (mode != 2) {
             require(f.insts.front()->wires.size() == 1 &&
                         fpga::isRouteComplete(f.insts.front()->wires.front()) &&
-                        source.cb.src.jump.testBit(source_exit) &&
-                        sink.cb.dst.jump.testBit(source_exit),
+                        source.cb.src_busy.jump.testBit(source_exit) &&
+                        sink.cb.dst_busy.jump.testBit(source_exit),
                 "clean clock SRC control did not commit its physical route");
         } else {
             require(f.insts.front()->wires.empty() &&
-                        !source.cb.src.jump.testBit(source_exit) &&
+                        !source.cb.src_busy.jump.testBit(source_exit) &&
                         !source.cb.src_deadend.jump.testBit(source_exit),
                 "failed clock route leaked leases or wrote a deadend mark");
         }
@@ -596,9 +596,9 @@ void clockRepairCleanup() {
     auto& net=f.parent->nets.back();
     auto& root=device.tile_grid.back();
     require(fpga::unrouteNetRoute(net,0),"first clock branch not removed");
-    require((root.cb.local.local&bit(2))!=NodeMask{},"surviving clock root lost lease");
+    require((root.cb.local_busy.local&bit(2))!=NodeMask{},"surviving clock root lost lease");
     require(fpga::unrouteNetRoute(net,1),"last clock branch not removed");
-    require((root.cb.local.local&bit(2))==NodeMask{},
+    require((root.cb.local_busy.local&bit(2))==NodeMask{},
             "removed clock tree left its root leased, preventing repair");
     require((root.pin_state.leased_nodes&bit(2))==NodeMask{},"clock root pin lease leaked");
     require(router.routeDesign(f.tech.clocks),"clock tree cannot be rebuilt after cleanup");
@@ -618,8 +618,8 @@ void routingAwarePacking() {
         place.aspect_x = place.aspect_y = 0.6F;
         place.routing.enabled = aware;
         auto& busy = device.tile_grid[3*6+3];
-        for (int i=0; i<16; ++i) busy.cb.src.jump.setBit(i);
-        const NodeMask leases = busy.cb.src.jump;
+        for (int i=0; i<16; ++i) busy.cb.src_busy.jump.setBit(i);
+        const NodeMask leases = busy.cb.src_busy.jump;
         auto result = place.preSmearBunches(f.insts);
         require(result.reserved_cells == 1, "routing-aware reservation lost a cell");
         auto& reservation = place.bunch_reservations.at(f.insts[0]->bunch_ref.peer);
@@ -628,7 +628,7 @@ void routingAwarePacking() {
                 "packing ignored occupied routing, or changed first-run behavior");
         require(std::abs(selected.x-3)+std::abs(selected.y-3) <= 2,
                 "congestion preference made a distant placement jump");
-        require(busy.cb.src.jump == leases, "packing changed routing leases");
+        require(busy.cb.src_busy.jump == leases, "packing changed routing leases");
         // Exercise the ordinary per-cell fallback independently of reservations.
         require(place.tryAddTimingAware(*f.insts[0], fpga::ELEMENT_FD, {3,3}) >= 0,
                 "routing-aware fallback could not pack");
@@ -643,7 +643,7 @@ void routingAwarePacking() {
     place.fpga_width=place.fpga_height=6; place.aspect_x=place.aspect_y=0.6F;
     place.routing.enabled=true;
     f.insts[0]->outline.fixed=true;
-    device.tile_grid[21].cb.dst.jump.setBit(0);
+    device.tile_grid[21].cb.dst_busy.jump.setBit(0);
     require(place.preSmearBunches(f.insts).reserved_cells == 1,
             "fixed cell was rejected by a soft routing preference");
     require(place.bunch_reservations.at(f.insts[0]->bunch_ref.peer).placements.front().coord == Coord{3,3},

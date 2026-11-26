@@ -110,10 +110,10 @@ std::pair<rtl::Inst*,rtl::Inst*> routing_tests::SourceInputFixture::installCEFro
     int free=0,blocked=0;
     for(const auto &entry:pnr::Docking::terminalEntries(cb, 63)) {
       require(candidate.incoming_dst_nodes.testBit(entry.dst),"CE alternative has no physical incoming jump");
-      (candidate.cb.dst.jump.testBit(entry.dst)?blocked:free)++;
+      (candidate.cb.dst_busy.jump.testBit(entry.dst)?blocked:free)++;
     }
-    require(free==2 && blocked==14 && !candidate.cb.joint.jump.testBit(50) &&
-        !candidate.cb.local.local.testBit(63),"fixture lost its two-free/fourteen-blocked CE approaches");
+    require(free==2 && blocked==14 && !candidate.cb.joint_busy.jump.testBit(50) &&
+        !candidate.cb.local_busy.local.testBit(63),"fixture lost its two-free/fourteen-blocked CE approaches");
     auditAll();
     return {alias,sibling};
 }

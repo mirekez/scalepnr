@@ -2260,10 +2260,10 @@ void routing_pressure_tracks_identity_and_preview_rollback()
             "attached resource Tile hid the shared crossbar's occupants");
     grid[2].hasFreeElement(fpga::ELEMENT_FD);
     auto free_before = grid[2].elements_free;
-    grid[1].cb.src.jump.setBit(17);
-    grid[1].cb.dst.jump.setBit(23);
-    const auto src_before = grid[1].cb.src.jump;
-    const auto dst_before = grid[1].cb.dst.jump;
+    grid[1].cb.src_busy.jump.setBit(17);
+    grid[1].cb.dst_busy.jump.setBit(23);
+    const auto src_before = grid[1].cb.src_busy.jump;
+    const auto dst_before = grid[1].cb.dst_busy.jump;
     {
         fpga::ElementPackingPreview preview(grid[2]);
         require(preview.reserve(right, false) >= 0, "cannot reserve independent input");
@@ -2277,7 +2277,7 @@ void routing_pressure_tracks_identity_and_preview_rollback()
                 "failed preview left stale routing demand or element ownership");
     }
     // Check: placement scoring and rejected previews never edit routing leases.
-    require(grid[1].cb.src.jump == src_before && grid[1].cb.dst.jump == dst_before,
+    require(grid[1].cb.src_busy.jump == src_before && grid[1].cb.dst_busy.jump == dst_before,
             "placement pressure/preview changed occupied crossbar nodes");
 }
 

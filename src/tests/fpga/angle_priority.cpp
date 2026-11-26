@@ -270,7 +270,7 @@ void testBusyAndDeadendAreSkipped()
     fpga::CBType cb = makeCrossbar(sources, local);
     fpga::CBState state{};
     state.type = &cb;
-    state.src.jump |= bit(best);
+    state.src_busy.jump |= bit(best);
     state.src_deadend.jump |= bit(dead);
 
     int first = state.iterate(false, local, {0, 0}, {10, 0}, -1);

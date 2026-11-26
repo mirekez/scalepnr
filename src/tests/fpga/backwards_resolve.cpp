@@ -311,7 +311,7 @@ static void shortHopPriority()
                 // A shorter off-axis option must not override direction priority.
                 auto* off_axis = add(directions[(direction + 2) % 8]);
                 for (int i = 0; i < blocked; ++i)
-                    candidates[i]->cb.src.jump |= bit(src);
+                    candidates[i]->cb.src_busy.jump |= bit(src);
                 pnr::BackwardResolveCache cache;
                 pnr::BackwardResolveIndex index;
                 if (cache_mode == 2) {
@@ -356,9 +356,9 @@ static void shortHopPriority()
                 for (const auto& tile : device.tile_grid) {
                     bool occupied = false;
                     for (int i = 0; i < blocked; ++i) occupied |= &tile == candidates[i];
-                    require(tile.cb.src.jump == (occupied ? bit(src) : NodeMask{}) &&
-                                tile.cb.dst.jump == NodeMask{} && tile.cb.joint.jump == NodeMask{} &&
-                                tile.cb.local.local == NodeMask{}, "reverse priority probe changed leases");
+                    require(tile.cb.src_busy.jump == (occupied ? bit(src) : NodeMask{}) &&
+                                tile.cb.dst_busy.jump == NodeMask{} && tile.cb.joint_busy.jump == NodeMask{} &&
+                                tile.cb.local_busy.local == NodeMask{}, "reverse priority probe changed leases");
                 }
                 require(result.source_tile != off_axis, "hop length overrode direction priority");
                 ++cases;
@@ -391,7 +391,7 @@ static void destinationForwardChildRetry()
     addTargetPin(*target->cb_type, target_dst);
     for (auto &cb : device.cb_types)
         cb.rebuildOutgoingSrcs();
-    root->cb.dst.jump |= bit(root_dst);
+    root->cb.dst_busy.jump |= bit(root_dst);
 
     std::ostringstream decisions;
     auto result = pnr::routeForwardToPlacement(
@@ -431,10 +431,10 @@ static void destinationForwardChildRetry()
     {
         const NodeMask expected_dst =
             &tile == root ? bit(root_dst) : NodeMask{};
-        require(tile.cb.dst.jump == expected_dst &&
-                    tile.cb.src.jump == NodeMask{} &&
-                    tile.cb.joint.jump == NodeMask{} &&
-                    tile.cb.local.local == NodeMask{} &&
+        require(tile.cb.dst_busy.jump == expected_dst &&
+                    tile.cb.src_busy.jump == NodeMask{} &&
+                    tile.cb.joint_busy.jump == NodeMask{} &&
+                    tile.cb.local_busy.local == NodeMask{} &&
                     tile.pin_state.leased_nodes == NodeMask{},
                 "forward child retry changed live or temporary leases");
     }
@@ -508,17 +508,17 @@ static void destinationForwardLocalTerminal()
             }}, {}, nullptr, {}, target->coord);
         return direct.success || callbacks != 0;
     };
-    target->cb.local.local |= bit(input);
+    target->cb.local_busy.local |= bit(input);
     require(!trace(true).success && !direct_accepts(),
             "forward terminal probe accepted a leased LOCAL");
-    target->cb.local.local.clearBit(input);
+    target->cb.local_busy.local.clearBit(input);
     target->pin_state.leased_nodes |= bit(input);
     require(!trace(true).success && !direct_accepts(),
             "forward terminal probe accepted a leased pin");
     target->pin_state.leased_nodes.clearBit(input);
     for (const auto& tile : device.tile_grid)
-        require(tile.cb.src.jump == NodeMask{} && tile.cb.dst.jump == NodeMask{} &&
-                    tile.cb.local.local == NodeMask{} && tile.cb.joint.jump == NodeMask{} &&
+        require(tile.cb.src_busy.jump == NodeMask{} && tile.cb.dst_busy.jump == NodeMask{} &&
+                    tile.cb.local_busy.local == NodeMask{} && tile.cb.joint_busy.jump == NodeMask{} &&
                     tile.pin_state.leased_nodes == NodeMask{},
                 "forward typed LOCAL terminal leaked a speculative lease");
     std::cout << "destination forward LOCAL terminal passed\n";
@@ -546,9 +546,9 @@ static void destinationForwardJointLocalTerminal()
             addMapping(device, 3, source.coord, src, target.coord, {dst},
                        target.cb_type->type_id);
             for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
-            if (blocked == 0) target.cb.joint.jump.setBit(first_joint);
-            if (blocked == 1) target.cb.joint.jump.setBit(second_joint);
-            const NodeMask before_joint = target.cb.joint.jump;
+            if (blocked == 0) target.cb.joint_busy.jump.setBit(first_joint);
+            if (blocked == 1) target.cb.joint_busy.jump.setBit(second_joint);
+            const NodeMask before_joint = target.cb.joint_busy.jump;
             int accepted = 0;
             auto result = pnr::routeForwardToPlacement({{&source, output, fpga::CB_NODE_LOCAL}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
                     if (&tile != &target || local != input) return false;
@@ -592,9 +592,9 @@ static void destinationForwardJointLocalTerminal()
                         "busy JOINT reached the terminal probe");
             }
             for (const auto& tile : device.tile_grid)
-                require(tile.cb.src.jump == NodeMask{} && tile.cb.dst.jump == NodeMask{} &&
-                            tile.cb.local.local == NodeMask{} &&
-                            tile.cb.joint.jump == (&tile == &target ? before_joint : NodeMask{}) &&
+                require(tile.cb.src_busy.jump == NodeMask{} && tile.cb.dst_busy.jump == NodeMask{} &&
+                            tile.cb.local_busy.local == NodeMask{} &&
+                            tile.cb.joint_busy.jump == (&tile == &target ? before_joint : NodeMask{}) &&
                             tile.pin_state.leased_nodes == NodeMask{},
                         "forward joint terminal changed live or temporary leases");
         }
@@ -626,8 +626,8 @@ static void destinationForwardResolvedLocalSource()
         addMapping(device, 4, bridge.coord, bridge_src, target.coord, {final_dst},
                    target.cb_type->type_id);
         for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
-        if (control == 1) bridge.cb.src.jump.setBit(bridge_src);
-        const NodeMask before_src = bridge.cb.src.jump;
+        if (control == 1) bridge.cb.src_busy.jump.setBit(bridge_src);
+        const NodeMask before_src = bridge.cb.src_busy.jump;
         int accepted = 0;
         auto result = pnr::routeForwardToPlacement({{&source, output, fpga::CB_NODE_LOCAL}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
                 if (&tile != &target || local != input) return false;
@@ -672,10 +672,10 @@ static void destinationForwardResolvedLocalSource()
         } else require(accepted == 0 && result.fragments.empty(),
                        "blocked or cancelled LOCAL-to-SRC route reached its input");
         for (const auto& tile : device.tile_grid)
-            require(tile.cb.src.jump == (&tile == &bridge ? before_src : NodeMask{}) &&
-                        tile.cb.dst.jump == NodeMask{} &&
-                        tile.cb.joint.jump == NodeMask{} &&
-                        tile.cb.local.local == NodeMask{} &&
+            require(tile.cb.src_busy.jump == (&tile == &bridge ? before_src : NodeMask{}) &&
+                        tile.cb.dst_busy.jump == NodeMask{} &&
+                        tile.cb.joint_busy.jump == NodeMask{} &&
+                        tile.cb.local_busy.local == NodeMask{} &&
                         tile.pin_state.leased_nodes == NodeMask{},
                     "resolved LOCAL-to-SRC trace changed live or temporary leases");
     }
@@ -780,8 +780,8 @@ static void sourceMovingTrace()
         }
         // Both completion and cancellation leave the live fabric unchanged.
         for (const auto& tile : device.tile_grid)
-            require(tile.cb.src.jump == NodeMask{} && tile.cb.dst.jump == NodeMask{} &&
-                        tile.cb.joint.jump == NodeMask{} && tile.cb.local.local == NodeMask{},
+            require(tile.cb.src_busy.jump == NodeMask{} && tile.cb.dst_busy.jump == NodeMask{} &&
+                        tile.cb.joint_busy.jump == NodeMask{} && tile.cb.local_busy.local == NodeMask{},
                     "relocation trace leaked speculative leases");
     }
     // A relay is transit only while its local, pin and joints are available.
@@ -801,14 +801,14 @@ static void sourceMovingTrace()
         addMapping(device, 3, source.coord, src, relay.coord, {dst}, relay.cb_type->type_id);
         addMapping(device, 3, relay.coord, src, target.coord, {dst}, target.cb_type->type_id);
         for (auto &cb : device.cb_types) cb.rebuildOutgoingSrcs();
-        if (blocked == 1) relay.cb.local.local.setBit(local);
+        if (blocked == 1) relay.cb.local_busy.local.setBit(local);
         if (blocked == 2) relay.pin_state.leased_nodes.setBit(local);
         if (blocked == 3) {
             // Explicit mocked reservations represent a valid placement cache.
             relay.input_local_reservations[local] = nullptr;
             relay.input_joint_reservations_initialized = true;
         }
-        if (blocked == 4) relay.cb.joint.jump.setBit(joint);
+        if (blocked == 4) relay.cb.joint_busy.jump.setBit(joint);
         auto index = pnr::buildBackwardResolveIndex(device, target.coord, 3);
         const auto result = pnr::traceBackwardToTakeoff(target, bit(0), source.coord, index,
             [&](fpga::Tile &tile, int node, pnr::BackwardTakeoffChoice &choice) {
@@ -823,9 +823,9 @@ static void sourceMovingTrace()
                 "blocked relay started another search frontier");
         for (const auto &tile : device.tile_grid) {
             const bool middle = &tile == &relay;
-            require(tile.cb.src.jump == NodeMask{} && tile.cb.dst.jump == NodeMask{} &&
-                    tile.cb.local.local == (middle && blocked == 1 ? bit(local) : NodeMask{}) &&
-                    tile.cb.joint.jump == (middle && blocked == 4 ? bit(joint) : NodeMask{}) &&
+            require(tile.cb.src_busy.jump == NodeMask{} && tile.cb.dst_busy.jump == NodeMask{} &&
+                    tile.cb.local_busy.local == (middle && blocked == 1 ? bit(local) : NodeMask{}) &&
+                    tile.cb.joint_busy.jump == (middle && blocked == 4 ? bit(joint) : NodeMask{}) &&
                     tile.pin_state.leased_nodes == (middle && blocked == 2 ? bit(local) : NodeMask{}),
                     "relay trial changed real leases or leaked temporary state");
         }
@@ -842,8 +842,8 @@ static void typedSourceIngress()
     auto liveStates = [] {
         std::vector<LiveState> states;
         for (const auto& tile : fpga::Device::current().tile_grid)
-            states.emplace_back(tile.cb.src.jump, tile.cb.dst.jump,
-                tile.cb.joint.jump, tile.cb.local.local, tile.pin_state.leased_nodes);
+            states.emplace_back(tile.cb.src_busy.jump, tile.cb.dst_busy.jump,
+                tile.cb.joint_busy.jump, tile.cb.local_busy.local, tile.pin_state.leased_nodes);
         return states;
     };
     auto addJump = [](fpga::Tile& source, int src, fpga::Tile& target, int dst) {
@@ -881,7 +881,7 @@ static void typedSourceIngress()
             target.cb_type->dst_joint[20].joint = bit(12);
             if (compact == 2) {
                 addJump(*device.getTile(1, 0), 72, target, 20);
-                target.cb.dst.jump.setBit(20);
+                target.cb.dst_busy.jump.setBit(20);
             }
         }
         target.cb_type->local_input_nodes.setBit(0);
@@ -892,7 +892,7 @@ static void typedSourceIngress()
                 found |= entry.dst == 20 && entry.joint == 12 && entry.joint2 == -1;
             require(found, "shared-tail compact path was not represented as a terminal entry");
         }
-        if (control == 1) target.cb.joint.jump.setBit(11);
+        if (control == 1) target.cb.joint_busy.jump.setBit(11);
         if (control == 2) target.pin_state.leased_nodes.setBit(0);
         const auto before = liveStates();
         auto index = pnr::buildBackwardResolveIndex(device, target.coord, 3);
@@ -977,8 +977,8 @@ static void typedSourceIngress()
         target.cb_type->joint_local[56].local = bit(0);
         target.cb_type->local_input_nodes.setBit(0);
         for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
-        if (control == 1) target.cb.joint.jump.setBit(56);
-        if (control == 2) device.getTile(12, 0)->cb.local.local.setBit(48);
+        if (control == 1) target.cb.joint_busy.jump.setBit(56);
+        if (control == 2) device.getTile(12, 0)->cb.local_busy.local.setBit(48);
         if (control == 3) target.pin_state.leased_nodes.setBit(0);
         const auto before = liveStates();
         auto index = pnr::buildBackwardResolveIndex(device, target.coord, 27);
@@ -1074,7 +1074,7 @@ static void backwardMidtraceLocalChain()
         addMapping(device, 3, source.coord, 11, relay.coord, {21}, relay.cb_type->type_id);
         addMapping(device, 3, relay.coord, 12, target.coord, {22}, target.cb_type->type_id);
         for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
-        if (control == 1) relay.cb.local.local.setBit(32);
+        if (control == 1) relay.cb.local_busy.local.setBit(32);
         if (control == 2) relay.pin_state.leased_nodes.setBit(32);
         if (control == 3) {
             // Explicit mocked reservations represent a valid placement cache.
@@ -1083,8 +1083,8 @@ static void backwardMidtraceLocalChain()
         }
         std::vector<std::array<NodeMask, 5>> before;
         for (const auto& tile : device.tile_grid)
-            before.push_back({tile.cb.src.jump, tile.cb.dst.jump,
-                              tile.cb.joint.jump, tile.cb.local.local,
+            before.push_back({tile.cb.src_busy.jump, tile.cb.dst_busy.jump,
+                              tile.cb.joint_busy.jump, tile.cb.local_busy.local,
                               tile.pin_state.leased_nodes});
         auto index = pnr::buildBackwardResolveIndex(device, target.coord, 3);
         int polls = 0;
@@ -1113,8 +1113,8 @@ static void backwardMidtraceLocalChain()
             require(polls >= 2, "backward mid-trace did not reach cancellation");
         for (size_t i = 0; i < before.size(); ++i) {
             const auto& tile = device.tile_grid[i];
-            require((std::array<NodeMask, 5>{tile.cb.src.jump, tile.cb.dst.jump,
-                        tile.cb.joint.jump, tile.cb.local.local,
+            require((std::array<NodeMask, 5>{tile.cb.src_busy.jump, tile.cb.dst_busy.jump,
+                        tile.cb.joint_busy.jump, tile.cb.local_busy.local,
                         tile.pin_state.leased_nodes}) == before[i],
                     "backward mid-trace changed live or temporary leases");
         }
@@ -1194,8 +1194,8 @@ static void backwardRemoteLocalReservation()
         for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
         auto check_state = [&] {
             for (const auto& tile : device.tile_grid)
-                require(tile.cb.src.jump == NodeMask{} && tile.cb.dst.jump == NodeMask{} &&
-                            tile.cb.joint.jump == NodeMask{} && tile.cb.local.local == NodeMask{} &&
+                require(tile.cb.src_busy.jump == NodeMask{} && tile.cb.dst_busy.jump == NodeMask{} &&
+                            tile.cb.joint_busy.jump == NodeMask{} && tile.cb.local_busy.local == NodeMask{} &&
                             tile.pin_state.leased_nodes == NodeMask{},
                         "backward remote LOCAL trace leaked temporary leases");
         };
@@ -1257,13 +1257,13 @@ static void backwardChildReturn()
         for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
 
         // Unrelated live leases must survive both a failed child and cancellation.
-        dead.cb.src.jump.setBit(99);
-        good.cb.local.local.setBit(88);
+        dead.cb.src_busy.jump.setBit(99);
+        good.cb.local_busy.local.setBit(88);
         source.pin_state.leased_nodes.setBit(77);
         std::vector<std::array<NodeMask, 5>> before;
         for (const auto& tile : device.tile_grid)
-            before.push_back({tile.cb.src.jump, tile.cb.dst.jump,
-                              tile.cb.joint.jump, tile.cb.local.local,
+            before.push_back({tile.cb.src_busy.jump, tile.cb.dst_busy.jump,
+                              tile.cb.joint_busy.jump, tile.cb.local_busy.local,
                               tile.pin_state.leased_nodes});
 
         auto index = pnr::buildBackwardResolveIndex(device, target.coord, 4);
@@ -1306,8 +1306,8 @@ static void backwardChildReturn()
         }
         for (size_t i = 0; i < before.size(); ++i) {
             const auto& tile = device.tile_grid[i];
-            require((std::array<NodeMask, 5>{tile.cb.src.jump, tile.cb.dst.jump,
-                        tile.cb.joint.jump, tile.cb.local.local,
+            require((std::array<NodeMask, 5>{tile.cb.src_busy.jump, tile.cb.dst_busy.jump,
+                        tile.cb.joint_busy.jump, tile.cb.local_busy.local,
                         tile.pin_state.leased_nodes}) == before[i],
                     "backward child return changed live or temporary leases");
         }
@@ -1339,11 +1339,11 @@ static void backwardRejectedPlacementPreservesSource()
                lower.cb_type->type_id);
     for (auto &cb : device.cb_types)
         cb.rebuildOutgoingSrcs();
-    shared.cb.local.local.setBit(88);
+    shared.cb.local_busy.local.setBit(88);
     std::vector<std::array<NodeMask, 5>> before;
     for (const auto &tile : device.tile_grid)
-        before.push_back({tile.cb.src.jump, tile.cb.dst.jump,
-                          tile.cb.joint.jump, tile.cb.local.local,
+        before.push_back({tile.cb.src_busy.jump, tile.cb.dst_busy.jump,
+                          tile.cb.joint_busy.jump, tile.cb.local_busy.local,
                           tile.pin_state.leased_nodes});
     auto index = pnr::buildBackwardResolveIndex(device, target.coord, 4);
     auto check_leases = [&]
@@ -1352,8 +1352,8 @@ static void backwardRejectedPlacementPreservesSource()
         {
             const auto &tile = device.tile_grid[i];
             require((std::array<NodeMask, 5>{
-                        tile.cb.src.jump, tile.cb.dst.jump, tile.cb.joint.jump,
-                        tile.cb.local.local, tile.pin_state.leased_nodes}) ==
+                        tile.cb.src_busy.jump, tile.cb.dst_busy.jump, tile.cb.joint_busy.jump,
+                        tile.cb.local_busy.local, tile.pin_state.leased_nodes}) ==
                         before[i],
                     "exhausted backward SRC changed live or temporary leases");
         }
@@ -1421,11 +1421,11 @@ static void backwardLocalSuccessorReturn()
         addMapping(device, 4, relay.coord, 12, target.coord,
                    {30}, target.cb_type->type_id);
         for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
-        if (control == 1) relay.cb.local.local.setBit(33);
+        if (control == 1) relay.cb.local_busy.local.setBit(33);
         std::vector<std::array<NodeMask, 5>> before;
         for (const auto& tile : device.tile_grid)
-            before.push_back({tile.cb.src.jump, tile.cb.dst.jump,
-                              tile.cb.joint.jump, tile.cb.local.local,
+            before.push_back({tile.cb.src_busy.jump, tile.cb.dst_busy.jump,
+                              tile.cb.joint_busy.jump, tile.cb.local_busy.local,
                               tile.pin_state.leased_nodes});
         auto index = pnr::buildBackwardResolveIndex(device, target.coord, 4);
         int polls = 0;
@@ -1462,8 +1462,8 @@ static void backwardLocalSuccessorReturn()
                     "backward LOCAL chain did not honor cancellation after descent");
         for (size_t i = 0; i < before.size(); ++i) {
             const auto& tile = device.tile_grid[i];
-            require((std::array<NodeMask, 5>{tile.cb.src.jump, tile.cb.dst.jump,
-                        tile.cb.joint.jump, tile.cb.local.local,
+            require((std::array<NodeMask, 5>{tile.cb.src_busy.jump, tile.cb.dst_busy.jump,
+                        tile.cb.joint_busy.jump, tile.cb.local_busy.local,
                         tile.pin_state.leased_nodes}) == before[i],
                     "backward LOCAL successor trace changed live or temporary leases");
         }

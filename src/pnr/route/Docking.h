@@ -804,12 +804,12 @@ GroundingTerminalPath groundingPreemptionPath(fpga::CBType &type,
         pnr::Docking::terminalEntries(type, local);
     auto leased = [&](const fpga::CBType::TerminalEntry &entry)
     {
-        return state.dst.jump.testBit(entry.dst) ||
+        return state.dst_busy.jump.testBit(entry.dst) ||
                (entry.joint >= 0 &&
-                (state.joint.jump.testBit(entry.joint) ||
+                (state.joint_busy.jump.testBit(entry.joint) ||
                  unavailable_joints.testBit(entry.joint))) ||
                (entry.joint2 >= 0 &&
-                (state.joint.jump.testBit(entry.joint2) ||
+                (state.joint_busy.jump.testBit(entry.joint2) ||
                  unavailable_joints.testBit(entry.joint2)));
     };
 

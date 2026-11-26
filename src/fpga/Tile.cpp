@@ -2204,10 +2204,10 @@ bool inputMandatoryJointsAvailable(Tile& route_tile, NodeMask locals,
     // optionally, so mandatory-versus-mandatory reservations cannot detect
     // that it already blocks the new input. Inspect owners only when a
     // mandatory JOINT is actually occupied; no new occupancy cache is needed.
-    if (locals == NodeMask{} || route_tile.cb.joint.jump == NodeMask{}) return true;
+    if (locals == NodeMask{} || route_tile.cb.joint_busy.jump == NodeMask{}) return true;
     return locals.for_each_set_bit([&](int local) {
         NodeMask busy = mandatoryInputJointsForTile(route_tile, local)
-            & route_tile.cb.joint.jump;
+            & route_tile.cb.joint_busy.jump;
         bool blocked = busy.for_each_set_bit([&](int joint) {
             bool usable = fpga::allNetOwnersMatch(route_tile, CB_NODE_JOINT, joint,
                 [&](const fpga::NetRouteRef& owner) {
@@ -2249,8 +2249,8 @@ bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver)
     NodeMask seen_locals, seen_joints;
     std::vector<std::pair<bool, int>> pending;
     auto available = [&](bool joint, int node) {
-        const bool leased = joint ? tile.cb.joint.jump.testBit(node)
-            : (tile.cb.local.local.testBit(node) || tile.isPinNodeLeased(node));
+        const bool leased = joint ? tile.cb.joint_busy.jump.testBit(node)
+            : (tile.cb.local_busy.local.testBit(node) || tile.isPinNodeLeased(node));
         if (!leased) return true;
         // The placement-time logical constant and its routed physical source
         // are different objects. Match distributed polarity, not driver identity.

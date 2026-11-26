@@ -83,11 +83,11 @@ struct Fixture {
         route.push_back(wire);
         if (!wire.shared) {
           auto& from = device.tile_grid[wire.from.x];
-          from.cb.dst.jump.setBit(wire.local);
-          from.cb.src.jump.setBit(wire.jump);
+          from.cb.dst_busy.jump.setBit(wire.local);
+          from.cb.src_busy.jump.setBit(wire.jump);
         }
         if (wire.owns_landing)
-          device.tile_grid[wire.to.x].cb.dst.jump.setBit(wire.dst);
+          device.tile_grid[wire.to.x].cb.dst_busy.jump.setBit(wire.dst);
       }
       bindings[branch] = fpga::attachNetRoute(net, sinks[branch], 0,
           &driver, &sinks[branch], "OUT", "IN",
@@ -126,11 +126,11 @@ struct Fixture {
             a.owns_landing == b.owns_landing,
             "survivor geometry or ownership changed");
       }
-      require(device.tile_grid[0].cb.src.jump.testBit(privateBase(branch) + 50),
+      require(device.tile_grid[0].cb.src_busy.jump.testBit(privateBase(branch) + 50),
           "survivor private transit lease cleared");
     }
-    require(device.tile_grid[0].cb.src.jump.testBit(shared_base) &&
-        device.tile_grid[0].cb.dst.jump.testBit(shared_base + shared_hops),
+    require(device.tile_grid[0].cb.src_busy.jump.testBit(shared_base) &&
+        device.tile_grid[0].cb.dst_busy.jump.testBit(shared_base + shared_hops),
         "surviving shared tail lost a lease");
   }
 
@@ -160,16 +160,16 @@ struct Fixture {
           route.back().dst == shared_base + shared_hops &&
           fpga::hasRouteGaps(route),
           "preserved long tail is not connected to the intended gap boundaries");
-      require(!device.tile_grid[0].cb.src.jump.testBit(base + 50) &&
-          !device.tile_grid[0].cb.src.jump.testBit(base + 110) &&
-          device.tile_grid[1].cb.dst.jump.testBit(base + private_hops - 1),
+      require(!device.tile_grid[0].cb.src_busy.jump.testBit(base + 50) &&
+          !device.tile_grid[0].cb.src_busy.jump.testBit(base + 110) &&
+          device.tile_grid[1].cb.dst_busy.jump.testBit(base + private_hops - 1),
           "preserved tail kept private removed nodes or lost its landing");
     }
     require(route[1].landing_unrouted && !route[1].owns_landing &&
-        device.tile_grid[1].cb.src.jump.testBit(base + 1) &&
-        !device.tile_grid[0].cb.dst.jump.testBit(base + 2) &&
-        !device.tile_grid[0].cb.src.jump.testBit(base + 2) &&
-        !device.tile_grid[1].cb.src.jump.testBit(base + 3),
+        device.tile_grid[1].cb.src_busy.jump.testBit(base + 1) &&
+        !device.tile_grid[0].cb.dst_busy.jump.testBit(base + 2) &&
+        !device.tile_grid[0].cb.src_busy.jump.testBit(base + 2) &&
+        !device.tile_grid[1].cb.src_busy.jump.testBit(base + 3),
         "private lease release lost the prefix or retained removed nodes");
     require(fpga::findNetOwnersByNode(device.tile_grid[0], fpga::CB_NODE_SRC,
         base + 2).empty(), "removed private node still has an owner");

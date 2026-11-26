@@ -53,8 +53,8 @@ void source_exhausted_budget_retry_regression() {
             auto& tile = f.device.tile_grid[i];
             auto& cb = tile.cb;
             auto& old = before[i];
-            require(cb.src.jump == old.src.jump && cb.dst.jump == old.dst.jump &&
-                    cb.joint.jump == old.joint.jump && cb.local.local == old.local.local &&
+            require(cb.src_busy.jump == old.src_busy.jump && cb.dst_busy.jump == old.dst_busy.jump &&
+                    cb.joint_busy.jump == old.joint_busy.jump && cb.local_busy.local == old.local_busy.local &&
                     tile.pin_state.leased_nodes == pins_before[i],
                     "failed source move changed leases at (" +
                         std::to_string(tile.coord.x) + "," + std::to_string(tile.coord.y) + ")");

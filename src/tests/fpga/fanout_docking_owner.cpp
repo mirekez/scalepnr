@@ -199,7 +199,7 @@ struct Fixture {
   auto leases() const {
     std::vector<std::array<NodeMask,5>> result;
     for(const auto &t:device.tile_grid)
-      result.push_back({t.cb.src.jump,t.cb.dst.jump,t.cb.joint.jump,t.cb.local.local,t.pin_state.leased_nodes});
+      result.push_back({t.cb.src_busy.jump,t.cb.dst_busy.jump,t.cb.joint_busy.jump,t.cb.local_busy.local,t.pin_state.leased_nodes});
     return result;
   }
   bool run() {
@@ -261,11 +261,11 @@ void fanout_docking_owner_regression(int mode) {
     require(fpga::repairNetRouteGaps(*f.signal,replaced),"source replacement failed");
     require(fpga::isRouteComplete(a->wires.front()) && fpga::isRouteComplete(b->wires.front()),
         "source replacement disconnected a sibling");
-    require(f.device.getTile(6,7)->cb.dst.jump.testBit(451),
+    require(f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),
         "source replacement cleared the surviving fork's branching DST");
     f.audit();
     require(fpga::unrouteNetRoute(*f.signal,survivor),"cannot tear down surviving fork");
-    require(!f.device.getTile(6,7)->cb.dst.jump.testBit(451),"surviving fork teardown leaked DST");
+    require(!f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),"surviving fork teardown leaked DST");
     f.audit();
     std::puts("PASSED: source replacement transfers the next-fragment branching DST");
     return;
@@ -303,22 +303,22 @@ void fanout_docking_owner_regression(int mode) {
     require(retained[2].pos==2 && !retained[2].owns_dst &&
         !retained[2].owns_landing && retained[2].landing_unrouted &&
         retained[3].type==fpga::Wire::WIRE_GAP,"captured fork ownership shape not reproduced");
-    require(f.device.getTile(7,7)->cb.src.jump.testBit(450) &&
-        !f.device.getTile(6,7)->cb.dst.jump.testBit(451),
+    require(f.device.getTile(7,7)->cb.src_busy.jump.testBit(450) &&
+        !f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),
         "cut did not keep the fork's preceding CB and release its landing CB");
     f.audit();
     require(fpga::unrouteNetRoute(*f.signal,0),"cannot remove sibling trunk");
     f.audit();
-    require(f.device.getTile(7,7)->cb.src.jump.testBit(450) &&
-        !f.device.getTile(6,7)->cb.dst.jump.testBit(451),
+    require(f.device.getTile(7,7)->cb.src_busy.jump.testBit(450) &&
+        !f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),
         "sibling removal changed the retained departure or free landing");
     require(fpga::repairNetRouteGaps(*f.signal,1),"cannot repair retained fork through its free old path");
-    require(fpga::isRouteComplete(retained) && f.device.getTile(6,7)->cb.dst.jump.testBit(451),
+    require(fpga::isRouteComplete(retained) && f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),
         "repair did not reclaim the fork's released landing");
     f.audit();
     require(fpga::unrouteNetRoute(*f.signal,1),"cannot remove repaired fork");
     f.audit();
-    require(!f.device.getTile(6,7)->cb.dst.jump.testBit(451),"repaired route teardown leaked landing");
+    require(!f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),"repaired route teardown leaked landing");
     std::puts("PASSED: retained fork landing survives cut, sibling removal and repair");
     return;
   }
@@ -411,7 +411,7 @@ void fanout_docking_owner_regression(int mode) {
   if (mode==0)
   {
     require(f.tech.route.route_stats.preempt_takeoff_complete_victims==1 &&
-            f.device.getTile(7,7)->cb.src.jump.testBit(890),
+            f.device.getTile(7,7)->cb.src_busy.jump.testBit(890),
             "Fanout did not preempt and repair the owner of its first jump");
   }
   std::puts("PASSED: Fanout branch Takeoff and owner repair");

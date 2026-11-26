@@ -203,8 +203,8 @@ struct Fixture {
       auto *seed=route(*request,*request_seed);
       require(seed && fpga::isRouteComplete(*seed),"requester's seed was damaged");
     }
-    require(device.getTile(1,1)->cb.src.jump.testBit(180) &&
-            device.getTile(1,2)->cb.src.jump.testBit(181),"repair did not use the bypass");
+    require(device.getTile(1,1)->cb.src_busy.jump.testBit(180) &&
+            device.getTile(1,2)->cb.src_busy.jump.testBit(181),"repair did not use the bypass");
     require(source->tile.peer==device.getTile(0,1) && first->tile.peer==device.getTile(3,1) &&
             second->tile.peer==device.getTile(4,1) && request_source->tile.peer==device.getTile(takeoff?1:0,takeoff?1:0) &&
             request_sink->tile.peer==device.getTile(takeoff?10:1,1),"routing moved a fixed endpoint");

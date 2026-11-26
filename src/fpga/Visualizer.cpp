@@ -318,14 +318,14 @@ bool occupied(const fpga::Tile& tile, CBNodeNameType type, int node)
 {
     switch (type) {
     case fpga::CB_NODE_LOCAL:
-        return tile.cb.local.local.testBit(node)
+        return tile.cb.local_busy.local.testBit(node)
             || tile.pin_state.leased_nodes.testBit(node);
     case fpga::CB_NODE_JOINT:
-        return tile.cb.joint.jump.testBit(node);
+        return tile.cb.joint_busy.jump.testBit(node);
     case fpga::CB_NODE_SRC:
-        return tile.cb.src.jump.testBit(node);
+        return tile.cb.src_busy.jump.testBit(node);
     case fpga::CB_NODE_DST:
-        return tile.cb.dst.jump.testBit(node);
+        return tile.cb.dst_busy.jump.testBit(node);
     case fpga::CB_NODE_JUMP:
         return false;
     }
@@ -647,11 +647,11 @@ void fpga::Visualizer::drawTile(Tile& tile)
     addMask(cb.constant_one_nodes, locals);
     addMask(cb.valid_dst_nodes, dsts);
     addMask(tile.incoming_dst_nodes, dsts);
-    addMask(tile.cb.local.local, locals);
+    addMask(tile.cb.local_busy.local, locals);
     addMask(tile.pin_state.leased_nodes, locals);
-    addMask(tile.cb.joint.jump, joints);
-    addMask(tile.cb.src.jump, srcs);
-    addMask(tile.cb.dst.jump, dsts);
+    addMask(tile.cb.joint_busy.jump, joints);
+    addMask(tile.cb.src_busy.jump, srcs);
+    addMask(tile.cb.dst_busy.jump, dsts);
 
     render_stats.local_nodes += locals.size();
     render_stats.joint_nodes += joints.size();

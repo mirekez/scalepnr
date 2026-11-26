@@ -60,9 +60,9 @@ void owner_working_set_regression() {
     auto b=fpga::attachNetRoute(s.net,s.sink,0,&s.source,&s.sink,"OUT","IN",s.net.name);
     fpga::registerNetRouteTiles(s.net,s.sink.wires[0],b);nets.push_back(&s.net);
     auto &a=*device.getTile(x,0),&m=*device.getTile(x,1),&z=*device.getTile(x,2);
-    a.cb.local.local.setBit(100);a.pin_state.leased_nodes.setBit(100);a.cb.src.jump.setBit(101);
-    m.cb.dst.jump.setBit(201);m.cb.src.jump.setBit(301);
-    z.cb.dst.jump.setBit(401);z.cb.local.local.setBit(501);z.pin_state.leased_nodes.setBit(501);
+    a.cb.local_busy.local.setBit(100);a.pin_state.leased_nodes.setBit(100);a.cb.src_busy.jump.setBit(101);
+    m.cb.dst_busy.jump.setBit(201);m.cb.src_busy.jump.setBit(301);
+    z.cb.dst_busy.jump.setBit(401);z.cb.local_busy.local.setBit(501);z.pin_state.leased_nodes.setBit(501);
     auto jump=device.resolveJumpTargets(a,101);
     require(jump.size()==1 && jump[0].tile==&m && jump[0].dst_node==201,"invalid first physical hop");
     jump=device.resolveJumpTargets(m,301);

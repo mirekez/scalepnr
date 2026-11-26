@@ -746,13 +746,13 @@ static void logMovedSuffixLeaseAudit(const std::string &route_name,
 
         NodeMask bit = NodeMask{0, 1} << node;
         bool leased = type == fpga::CB_NODE_SRC
-                          ? (tile->cb.src.jump & bit) != NodeMask{}
+                          ? (tile->cb.src_busy.jump & bit) != NodeMask{}
                       : type == fpga::CB_NODE_DST
-                          ? (tile->cb.dst.jump & bit) != NodeMask{}
+                          ? (tile->cb.dst_busy.jump & bit) != NodeMask{}
                       : type == fpga::CB_NODE_JOINT
-                          ? (tile->cb.joint.jump & bit) != NodeMask{}
+                          ? (tile->cb.joint_busy.jump & bit) != NodeMask{}
                           : tile->isPinNodeLeased(node) ||
-                                (tile->cb.local.local & bit) != NodeMask{};
+                                (tile->cb.local_busy.local & bit) != NodeMask{};
         ++checked;
         if (!leased)
         {
@@ -1300,11 +1300,11 @@ size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding)
     {
         if (node < 0 || node >= CB_MAX_NODES)
             return false;
-        const NodeMask &mask = type == fpga::CB_NODE_SRC   ? tile.cb.src.jump
-                               : type == fpga::CB_NODE_DST ? tile.cb.dst.jump
+        const NodeMask &mask = type == fpga::CB_NODE_SRC   ? tile.cb.src_busy.jump
+                               : type == fpga::CB_NODE_DST ? tile.cb.dst_busy.jump
                                : type == fpga::CB_NODE_JOINT
-                                   ? tile.cb.joint.jump
-                                   : tile.cb.local.local;
+                                   ? tile.cb.joint_busy.jump
+                                   : tile.cb.local_busy.local;
         // A typed driver output is a source reference, not an exclusive route
         // lease. Its registered owners must still all be this physical source.
         // Every SRC, DST and JOINT in the borrowed fabric must remain leased.
@@ -1502,7 +1502,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 continue;
             auto *tile = fpga::Device::current().getTile(wire.to.x, wire.to.y);
             if (!tile || !tile->cb_type ||
-                (wire.landing_unrouted && tile->cb.dst.jump.testBit(dst)) ||
+                (wire.landing_unrouted && tile->cb.dst_busy.jump.testBit(dst)) ||
                 !seen.insert({wire.to.x, wire.to.y, dst}).second)
                 continue;
             // Copy only the selected prefix after tracing, not every prefix of
@@ -1539,7 +1539,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     auto terminal_available = [&](Tile &tile, int pin)
     {
-        if (tile.isPinNodeLeased(pin) || tile.cb.local.local.testBit(pin))
+        if (tile.isPinNodeLeased(pin) || tile.cb.local_busy.local.testBit(pin))
             return false;
         // A free bit can still be reserved by another packed input's driver.
         // Initialize the placement index before inspecting an absent
@@ -3421,7 +3421,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 return;
             Tile *tile = fpga->getTile(last.to.x, last.to.y);
             if (!tile || !tile->cb_type ||
-                (last.landing_unrouted && tile->cb.dst.jump.testBit(dst)))
+                (last.landing_unrouted && tile->cb.dst_busy.jump.testBit(dst)))
                 return;
             if (!branch_nodes.insert({tile->coord.x, tile->coord.y, dst})
                      .second)
@@ -4569,7 +4569,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
                                 return false;
                             std::vector<Wire> terminal;
                             if (!probe(landing, takeoff.dst,
-                                       landing.cb.dst.jump.testBit(takeoff.dst), terminal))
+                                       landing.cb.dst_busy.jump.testBit(takeoff.dst), terminal))
                                 return false;
                             if (terminal.empty())
                             {
@@ -6046,11 +6046,11 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                                             : initial_state(route_tile);
                         if (allow_busy_takeoff && output.name == required_port)
                         {
-                            trial.src.jump.clearBit(src);
+                            trial.src_busy.jump.clearBit(src);
                             if (joint >= 0)
-                                trial.joint.jump.clearBit(joint);
+                                trial.joint_busy.jump.clearBit(joint);
                             if (joint2 >= 0)
-                                trial.joint.jump.clearBit(joint2);
+                                trial.joint_busy.jump.clearBit(joint2);
                         }
 
                         if (!leaseConcreteOut(trial, local, src, joint, joint2))
@@ -6069,12 +6069,12 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                                                          fpga::CB_NODE_SRC,
                                                          src),
                                          joint, joint2,
-                                         trial.local.local.testBit(local),
-                                         trial.src.jump.testBit(src),
+                                         trial.local_busy.local.testBit(local),
+                                         trial.src_busy.jump.testBit(src),
                                          joint >= 0 &&
-                                             trial.joint.jump.testBit(joint),
+                                             trial.joint_busy.jump.testBit(joint),
                                          joint2 >= 0 &&
-                                             trial.joint.jump.testBit(joint2));
+                                             trial.joint_busy.jump.testBit(joint2));
                             }
 
                             continue;
@@ -6195,7 +6195,7 @@ RouteDesign::tryCompleteMovingSourcePrefix(RouteTask &task, rtl::Inst &source,
         Tile *landing = dst >= 0 ? fpga->getTile(fragment.to.x, fragment.to.y)
                                 : nullptr;
         if (!landing || !landing->cb_type ||
-            (fragment.landing_unrouted && landing->cb.dst.jump.testBit(dst)))
+            (fragment.landing_unrouted && landing->cb.dst_busy.jump.testBit(dst)))
             continue;
         prefix_anchors.try_emplace(std::pair{landing, dst}, index);
         if (!latest_landing)
@@ -6781,16 +6781,16 @@ bool RouteDesign::moveUnfinishedSourceImpl(
             switch (type)
             {
             case fpga::CB_NODE_LOCAL:
-                view.local.local &= keep;
+                view.local_busy.local &= keep;
                 break;
             case fpga::CB_NODE_JOINT:
-                view.joint.jump &= keep;
+                view.joint_busy.jump &= keep;
                 break;
             case fpga::CB_NODE_SRC:
-                view.src.jump &= keep;
+                view.src_busy.jump &= keep;
                 break;
             case fpga::CB_NODE_DST:
-                view.dst.jump &= keep;
+                view.dst_busy.jump &= keep;
                 break;
             case fpga::CB_NODE_JUMP:
                 // Generic name-only jump identities do not identify a lease
@@ -7424,9 +7424,9 @@ bool RouteDesign::moveUnfinishedSourceImpl(
                 }
 
                 terminal_pins = target_tile->pin_state.leased_nodes;
-                terminal_locals = target_tile->cb.local.local;
-                terminal_dsts = target_tile->cb.dst.jump;
-                terminal_joints = target_tile->cb.joint.jump;
+                terminal_locals = target_tile->cb.local_busy.local;
+                terminal_dsts = target_tile->cb.dst_busy.jump;
+                terminal_joints = target_tile->cb.joint_busy.jump;
                 break;
             }
 

@@ -261,7 +261,7 @@ void clearRouteLeases(const std::vector<const std::vector<Wire> *> &routes,
                     Device::current().getTile(fragment.to.x, fragment.to.y);
                 if (landing_tile)
                 {
-                    landing_tile->cb.dst.jump &=
+                    landing_tile->cb.dst_busy.jump &=
                         ~(NodeMask{0, 1} << fragment.dst);
                 }
 
@@ -283,7 +283,7 @@ void clearRouteLeases(const std::vector<const std::vector<Wire> *> &routes,
 
                 NodeMask keep = ~(NodeMask{0, 1} << fragment.local);
                 route_tile->pin_state.leased_nodes &= keep;
-                route_tile->cb.local.local &= keep;
+                route_tile->cb.local_busy.local &= keep;
                 // A resource endpoint may attach to a distinct route tile.
                 // Full-tree teardown releases both sides so its dedicated
                 // router can rebuild it.
@@ -315,17 +315,17 @@ void clearRouteLeases(const std::vector<const std::vector<Wire> *> &routes,
                     // A removed sink may have retained its pin bit while this
                     // LOCAL was still used as transit. Release both bits with
                     // its last owner.
-                    tile->cb.local.local &= clear;
+                    tile->cb.local_busy.local &= clear;
                     tile->pin_state.leased_nodes &= clear;
                     break;
                 case CB_NODE_JOINT:
-                    tile->cb.joint.jump &= clear;
+                    tile->cb.joint_busy.jump &= clear;
                     break;
                 case CB_NODE_SRC:
-                    tile->cb.src.jump &= clear;
+                    tile->cb.src_busy.jump &= clear;
                     break;
                 case CB_NODE_DST:
-                    tile->cb.dst.jump &= clear;
+                    tile->cb.dst_busy.jump &= clear;
                     break;
                 default:
                     break;
@@ -348,29 +348,29 @@ void clearRouteLeases(const std::vector<const std::vector<Wire> *> &routes,
 
             if (fragment.jump >= 0)
             {
-                tile->cb.src.jump &= ~(NodeMask{0, 1} << fragment.jump);
+                tile->cb.src_busy.jump &= ~(NodeMask{0, 1} << fragment.jump);
             }
 
             if (fragment.joint >= 0)
             {
-                tile->cb.joint.jump &= ~(NodeMask{0, 1} << fragment.joint);
+                tile->cb.joint_busy.jump &= ~(NodeMask{0, 1} << fragment.joint);
             }
 
             if (fragment.joint2 >= 0)
             {
-                tile->cb.joint.jump &= ~(NodeMask{0, 1} << fragment.joint2);
+                tile->cb.joint_busy.jump &= ~(NodeMask{0, 1} << fragment.joint2);
             }
 
             if (fragment.pos == 0 && fragment.local >= 0)
             {
-                tile->cb.local.local &= ~(NodeMask{0, 1} << fragment.local);
+                tile->cb.local_busy.local &= ~(NodeMask{0, 1} << fragment.local);
                 tile->pin_state.leased_nodes &=
                     ~(NodeMask{0, 1} << fragment.local);
             }
 
             if (fragment.pos != 0 && fragment.local >= 0 && fragment.owns_dst)
             {
-                tile->cb.dst.jump &= ~(NodeMask{0, 1} << fragment.local);
+                tile->cb.dst_busy.jump &= ~(NodeMask{0, 1} << fragment.local);
             }
 
         }
@@ -431,17 +431,17 @@ void releaseTypedNode(Coord at, int type, int node, RouteOwnerQueries &owners)
     switch (type)
     {
     case CB_NODE_LOCAL:
-        tile->cb.local.local.clearBit(node);
+        tile->cb.local_busy.local.clearBit(node);
         tile->pin_state.leased_nodes.clearBit(node);
         break;
     case CB_NODE_JOINT:
-        tile->cb.joint.jump.clearBit(node);
+        tile->cb.joint_busy.jump.clearBit(node);
         break;
     case CB_NODE_SRC:
-        tile->cb.src.jump.clearBit(node);
+        tile->cb.src_busy.jump.clearBit(node);
         break;
     case CB_NODE_DST:
-        tile->cb.dst.jump.clearBit(node);
+        tile->cb.dst_busy.jump.clearBit(node);
         break;
     }
 
@@ -469,7 +469,7 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
             Device::current().getTile(fragment.to.x, fragment.to.y);
         if (landing_tile && unowned(*landing_tile, CB_NODE_DST, fragment.dst))
         {
-            landing_tile->cb.dst.jump &= ~(NodeMask{0, 1} << fragment.dst);
+            landing_tile->cb.dst_busy.jump &= ~(NodeMask{0, 1} << fragment.dst);
         }
 
     }
@@ -497,7 +497,7 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
         if (unowned(*tile, CB_NODE_LOCAL, fragment.local))
         {
             tile->pin_state.leased_nodes &= ~(NodeMask{0, 1} << fragment.local);
-            tile->cb.local.local &= ~(NodeMask{0, 1} << fragment.local);
+            tile->cb.local_busy.local &= ~(NodeMask{0, 1} << fragment.local);
             if (Tile *resource = Device::current().getTile(fragment.endpoint().resource.x,
                                                            fragment.endpoint().resource.y))
             {
@@ -513,7 +513,7 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
             route[fragment_index - 1].owns_dst &&
             unowned(*tile, CB_NODE_DST, route[fragment_index - 1].local))
         {
-            tile->cb.dst.jump &=
+            tile->cb.dst_busy.jump &=
                 ~(NodeMask{0, 1} << route[fragment_index - 1].local);
         }
 
@@ -546,7 +546,7 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
     {
         if (unowned(*tile, CB_NODE_SRC, fragment.jump))
         {
-            tile->cb.src.jump &= ~(NodeMask{0, 1} << fragment.jump);
+            tile->cb.src_busy.jump &= ~(NodeMask{0, 1} << fragment.jump);
         }
 
     }
@@ -555,7 +555,7 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
     {
         if (unowned(*tile, CB_NODE_JOINT, fragment.joint))
         {
-            tile->cb.joint.jump &= ~(NodeMask{0, 1} << fragment.joint);
+            tile->cb.joint_busy.jump &= ~(NodeMask{0, 1} << fragment.joint);
         }
 
     }
@@ -564,7 +564,7 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
     {
         if (unowned(*tile, CB_NODE_JOINT, fragment.joint2))
         {
-            tile->cb.joint.jump &= ~(NodeMask{0, 1} << fragment.joint2);
+            tile->cb.joint_busy.jump &= ~(NodeMask{0, 1} << fragment.joint2);
         }
 
     }
@@ -573,7 +573,7 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
     {
         if (unowned(*tile, CB_NODE_LOCAL, fragment.local))
         {
-            tile->cb.local.local &= ~(NodeMask{0, 1} << fragment.local);
+            tile->cb.local_busy.local &= ~(NodeMask{0, 1} << fragment.local);
             tile->pin_state.leased_nodes &= ~(NodeMask{0, 1} << fragment.local);
         }
 
@@ -582,7 +582,7 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
     if (fragment.pos != 0 && fragment.local >= 0 && fragment.owns_dst &&
         unowned(*tile, CB_NODE_DST, fragment.local))
     {
-        tile->cb.dst.jump &= ~(NodeMask{0, 1} << fragment.local);
+        tile->cb.dst_busy.jump &= ~(NodeMask{0, 1} << fragment.local);
     }
 
 }
@@ -1343,10 +1343,10 @@ auditTileCongestionImpl(fpga::Tile &tile, std::ostream &out,
         out << "]\n";
     };
 
-    mask("SRC", tile.cb.src.jump);
-    mask("DST", tile.cb.dst.jump);
-    mask("JOINT", tile.cb.joint.jump);
-    mask("LOCAL", tile.cb.local.local);
+    mask("SRC", tile.cb.src_busy.jump);
+    mask("DST", tile.cb.dst_busy.jump);
+    mask("JOINT", tile.cb.joint_busy.jump);
+    mask("LOCAL", tile.cb.local_busy.local);
     mask("PIN", tile.pin_state.leased_nodes);
     mask("DEADEND", tile.cb.src_deadend.jump);
     mask("DST_DEADEND", tile.cb.dst_deadend.jump);
@@ -2175,7 +2175,7 @@ void fpga::leaseRebuiltArrival(Wire &departure, Wire &entry)
     if (!typed && !compact)
         return;
     departure.landing_unrouted = false;
-    if (tile->cb.dst.jump.testBit(dst))
+    if (tile->cb.dst_busy.jump.testBit(dst))
         return;
     if (typed)
         entry.owns_from = true;
@@ -2185,7 +2185,7 @@ void fpga::leaseRebuiltArrival(Wire &departure, Wire &entry)
         entry.owns_dst = true;
     }
 
-    tile->cb.dst.jump.setBit(dst);
+    tile->cb.dst_busy.jump.setBit(dst);
 }
 
 namespace
@@ -3430,42 +3430,42 @@ bool leasePreparedJump(CBState &cb, int dst, int src, int joint, int joint2,
 {
     if (src < 0 || src >= CB_MAX_NODES ||
         (!source && (dst < 0 || dst >= CB_MAX_NODES ||
-                     cb.dst.jump.testBit(dst) != fork)) ||
-        cb.src.jump.testBit(src) || cb.joint.jump.testBit(joint) ||
-        cb.joint.jump.testBit(joint2))
+                     cb.dst_busy.jump.testBit(dst) != fork)) ||
+        cb.src_busy.jump.testBit(src) || cb.joint_busy.jump.testBit(joint) ||
+        cb.joint_busy.jump.testBit(joint2))
     {
         return false;
     }
 
-    cb.src.jump.setBit(src);
+    cb.src_busy.jump.setBit(src);
     if (!source && !fork)
-        cb.dst.jump.setBit(dst);
+        cb.dst_busy.jump.setBit(dst);
     if (joint >= 0)
-        cb.joint.jump.setBit(joint);
+        cb.joint_busy.jump.setBit(joint);
     if (joint2 >= 0)
-        cb.joint.jump.setBit(joint2);
+        cb.joint_busy.jump.setBit(joint2);
     return true;
 }
 
 bool leaseConcreteIn(CBState &cb, int dst, int local, int joint, int joint2)
 {
-    if (cb.dst.jump.testBit(dst) || cb.local.local.testBit(local) ||
-        (joint >= 0 && cb.joint.jump.testBit(joint)) ||
-        (joint2 >= 0 && cb.joint.jump.testBit(joint2)))
+    if (cb.dst_busy.jump.testBit(dst) || cb.local_busy.local.testBit(local) ||
+        (joint >= 0 && cb.joint_busy.jump.testBit(joint)) ||
+        (joint2 >= 0 && cb.joint_busy.jump.testBit(joint2)))
     {
         return false;
     }
 
-    cb.dst.jump.setBit(dst);
-    cb.local.local.setBit(local);
+    cb.dst_busy.jump.setBit(dst);
+    cb.local_busy.local.setBit(local);
     if (joint >= 0)
     {
-        cb.joint.jump.setBit(joint);
+        cb.joint_busy.jump.setBit(joint);
     }
 
     if (joint2 >= 0)
     {
-        cb.joint.jump.setBit(joint2);
+        cb.joint_busy.jump.setBit(joint2);
     }
 
     return true;
@@ -3479,12 +3479,12 @@ bool leaseConcreteTerminal(CBState &cb, int node, int pin,
     {
         if (allow_existing_dst)
         {
-            if (cb.dst.jump.testBit(node))
+            if (cb.dst_busy.jump.testBit(node))
             {
-                cb.dst.jump.clearBit(node);
+                cb.dst_busy.jump.clearBit(node);
                 bool ok =
                     leaseConcreteIn(cb, node, pin, entry.joint, entry.joint2);
-                cb.dst.jump.setBit(node);
+                cb.dst_busy.jump.setBit(node);
                 return ok;
             }
 
@@ -3498,23 +3498,23 @@ bool leaseConcreteTerminal(CBState &cb, int node, int pin,
         return false;
     }
 
-    if (cb.local.local.testBit(node) || cb.local.local.testBit(pin) ||
-        (entry.joint >= 0 && cb.joint.jump.testBit(entry.joint)) ||
-        (entry.joint2 >= 0 && cb.joint.jump.testBit(entry.joint2)))
+    if (cb.local_busy.local.testBit(node) || cb.local_busy.local.testBit(pin) ||
+        (entry.joint >= 0 && cb.joint_busy.jump.testBit(entry.joint)) ||
+        (entry.joint2 >= 0 && cb.joint_busy.jump.testBit(entry.joint2)))
     {
         return false;
     }
 
-    cb.local.local.setBit(node);
-    cb.local.local.setBit(pin);
+    cb.local_busy.local.setBit(node);
+    cb.local_busy.local.setBit(pin);
     if (entry.joint >= 0)
     {
-        cb.joint.jump.setBit(entry.joint);
+        cb.joint_busy.jump.setBit(entry.joint);
     }
 
     if (entry.joint2 >= 0)
     {
-        cb.joint.jump.setBit(entry.joint2);
+        cb.joint_busy.jump.setBit(entry.joint2);
     }
 
     return true;
@@ -3582,14 +3582,14 @@ bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment)
                 route.front().local == fragment.local;
             if (same_local)
             {
-                if (tile->cb.local.local.testBit(fragment.local) ||
+                if (tile->cb.local_busy.local.testBit(fragment.local) ||
                     !tile->leasePinNode(fragment.local))
                 {
                     rollback();
                     return false;
                 }
 
-                tile->cb.local.local.setBit(fragment.local);
+                tile->cb.local_busy.local.setBit(fragment.local);
             }
 
             // A typed LOCAL arc already owns the local node, but not its
@@ -3623,13 +3623,13 @@ bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment)
                 switch (type)
                 {
                 case fpga::CB_NODE_LOCAL:
-                    return &at->cb.local.local;
+                    return &at->cb.local_busy.local;
                 case fpga::CB_NODE_JOINT:
-                    return &at->cb.joint.jump;
+                    return &at->cb.joint_busy.jump;
                 case fpga::CB_NODE_SRC:
-                    return &at->cb.src.jump;
+                    return &at->cb.src_busy.jump;
                 case fpga::CB_NODE_DST:
-                    return &at->cb.dst.jump;
+                    return &at->cb.dst_busy.jump;
                 default:
                     return nullptr;
                 }
@@ -3699,14 +3699,14 @@ bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment)
                 Tile *landing = fpga::Device::current().getTile(fragment.to.x,
                                                                 fragment.to.y);
                 if (!landing || fragment.dst < 0 ||
-                    landing->cb.dst.jump.testBit(fragment.dst))
+                    landing->cb.dst_busy.jump.testBit(fragment.dst))
                 {
                     rollback();
                     return false;
                 }
 
                 snapshot(landing);
-                landing->cb.dst.jump.setBit(fragment.dst);
+                landing->cb.dst_busy.jump.setBit(fragment.dst);
                 fragment.owns_landing = true;
             }
 
@@ -3784,16 +3784,16 @@ bool commitPreparedRouteWithPreemption(
         switch (cut.type)
         {
         case fpga::CB_NODE_SRC:
-            tile->cb.src.jump.clearBit(cut.node);
+            tile->cb.src_busy.jump.clearBit(cut.node);
             break;
         case fpga::CB_NODE_DST:
-            tile->cb.dst.jump.clearBit(cut.node);
+            tile->cb.dst_busy.jump.clearBit(cut.node);
             break;
         case fpga::CB_NODE_JOINT:
-            tile->cb.joint.jump.clearBit(cut.node);
+            tile->cb.joint_busy.jump.clearBit(cut.node);
             break;
         case fpga::CB_NODE_LOCAL:
-            tile->cb.local.local.clearBit(cut.node);
+            tile->cb.local_busy.local.clearBit(cut.node);
             tile->pin_state.leased_nodes.clearBit(cut.node);
             break;
         default:
@@ -3820,12 +3820,12 @@ bool commitPreparedRouteWithPreemption(
     for (State &state : states)
     {
         const CBState &after = state.tile->cb;
-        state.available.src.jump = after.src.jump & ~state.available.src.jump;
-        state.available.dst.jump = after.dst.jump & ~state.available.dst.jump;
-        state.available.joint.jump =
-            after.joint.jump & ~state.available.joint.jump;
-        state.available.local.local =
-            after.local.local & ~state.available.local.local;
+        state.available.src_busy.jump = after.src_busy.jump & ~state.available.src_busy.jump;
+        state.available.dst_busy.jump = after.dst_busy.jump & ~state.available.dst_busy.jump;
+        state.available.joint_busy.jump =
+            after.joint_busy.jump & ~state.available.joint_busy.jump;
+        state.available.local_busy.local =
+            after.local_busy.local & ~state.available.local_busy.local;
         state.added_pins =
             state.tile->pin_state.leased_nodes & ~state.added_pins;
     }
@@ -3838,10 +3838,10 @@ bool commitPreparedRouteWithPreemption(
     // No search, lease checks or other fallible work remains after the cut.
     for (const State &state : states)
     {
-        state.tile->cb.src.jump |= state.available.src.jump;
-        state.tile->cb.dst.jump |= state.available.dst.jump;
-        state.tile->cb.joint.jump |= state.available.joint.jump;
-        state.tile->cb.local.local |= state.available.local.local;
+        state.tile->cb.src_busy.jump |= state.available.src_busy.jump;
+        state.tile->cb.dst_busy.jump |= state.available.dst_busy.jump;
+        state.tile->cb.joint_busy.jump |= state.available.joint_busy.jump;
+        state.tile->cb.local_busy.local |= state.available.local_busy.local;
         state.tile->pin_state.leased_nodes |= state.added_pins;
     }
 
@@ -3858,20 +3858,20 @@ NodeMask &leasedLocalRouteNodes(Tile &tile, fpga::CBNodeNameType type)
     switch (type)
     {
     case fpga::CB_NODE_LOCAL:
-        return tile.cb.local.local;
+        return tile.cb.local_busy.local;
     case fpga::CB_NODE_JOINT:
-        return tile.cb.joint.jump;
+        return tile.cb.joint_busy.jump;
     case fpga::CB_NODE_SRC:
-        return tile.cb.src.jump;
+        return tile.cb.src_busy.jump;
     case fpga::CB_NODE_DST:
-        return tile.cb.dst.jump;
+        return tile.cb.dst_busy.jump;
     case fpga::CB_NODE_JUMP:
         break;
     }
 
     PNR_ASSERT(false, "unsupported local route node type {}",
                static_cast<int>(type));
-    return tile.cb.local.local;
+    return tile.cb.local_busy.local;
 }
 
 bool localRouteNodeOwnedByNet(Tile &tile, const DockingLocalNode &node,
@@ -4601,7 +4601,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
 
     // A repair can reconnect the requesting binding's retained sink pin.
     // Grounding never releases the LOCAL or borrows it from another binding.
-    if (tile.isPinNodeLeased(local) || tile.cb.local.local.testBit(local))
+    if (tile.isPinNodeLeased(local) || tile.cb.local_busy.local.testBit(local))
     {
         if (!fpga::allNetOwnersMatch(tile, fpga::CB_NODE_LOCAL, local,
             [&](const fpga::NetRouteRef &owner)

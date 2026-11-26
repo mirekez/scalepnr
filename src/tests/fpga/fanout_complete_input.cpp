@@ -176,9 +176,9 @@ struct Fixture {
     auto lease=[&](Coord c,int kind,int id) {
       // The recorded source LOCAL is an unleased source reference.
       if(c.x==50&&c.y==8&&kind==0&&id==154)return;
-      auto &t=tile(c);if(kind==0)t.cb.local.local.setBit(id);
-      else if(kind==1)t.cb.joint.jump.setBit(id);
-      else if(kind==3)t.cb.src.jump.setBit(id);else if(kind==4)t.cb.dst.jump.setBit(id);
+      auto &t=tile(c);if(kind==0)t.cb.local_busy.local.setBit(id);
+      else if(kind==1)t.cb.joint_busy.jump.setBit(id);
+      else if(kind==3)t.cb.src_busy.jump.setBit(id);else if(kind==4)t.cb.dst_busy.jump.setBit(id);
     };
     for(const auto &w:r) {
       if(w.type==Wire::WIRE_TILE_PIN&&w.endpoint().pin_dir==fpga::TILE_PIN_INPUT){lease(w.from,0,w.local);tile(w.from).pin_state.leased_nodes.setBit(w.local);}
@@ -268,7 +268,7 @@ void fanout_complete_input_regression(int mode, int moving_context) {
   require(fpga::isRouteComplete(route),"repair left a gap");
   require(f.net->routes.size()==3&&same_path(route,f.owner->wires.front()),"repair did not reuse the complete input path");
   require(fpga::isRouteComplete(f.owner->wires.front())&&fpga::isRouteComplete(f.replica->wires.front()),"repair damaged siblings");
-  require(!f.device.getTile(11,15)->cb.dst.jump.testBit(3619),"abandoned private prefix lease remains");
+  require(!f.device.getTile(11,15)->cb.dst_busy.jump.testBit(3619),"abandoned private prefix lease remains");
   require(f.source->coord==Coord{50,8}&&f.sink->coord==Coord{12,18}&&f.sink->pos==2,"fixed endpoint moved");
   std::ostringstream completed;fpga::dumpNetRouteHistory(*f.net,completed);
   const auto stored=f.sink->wires.size();

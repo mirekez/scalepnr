@@ -122,7 +122,7 @@ inline fpga::CBState sourceCandidateIterationState(const fpga::CBState &live,
     fpga::CBState result = live;
     if (include_leased_sources)
     {
-        result.src.jump &= ~candidate_sources;
+        result.src_busy.jump &= ~candidate_sources;
     }
 
     return result;
@@ -158,7 +158,7 @@ inline NodeMask availableSourceCandidates(NodeMask candidates,
     NodeMask available = candidates & ~live.src_deadend.jump;
     if (!include_leased_sources)
     {
-        available &= ~live.src.jump;
+        available &= ~live.src_busy.jump;
     }
 
     return available;
@@ -181,7 +181,7 @@ inline bool routeStartReusesDestination(const fpga::CBState &state,
 {
     return branch_from_existing && start_from_dst && dst >= 0 &&
            dst < CB_MAX_NODES &&
-           (state.dst.jump & (NodeMask{0, 1} << dst)) != NodeMask{};
+           (state.dst_busy.jump & (NodeMask{0, 1} << dst)) != NodeMask{};
 }
 
 } // namespace pnr

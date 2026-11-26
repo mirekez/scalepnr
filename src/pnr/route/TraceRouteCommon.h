@@ -22,18 +22,18 @@ inline bool canUsePhysicalJump(const fpga::CBState &cb, int dst, int src,
                                int joint, int joint2,
                                bool allow_existing_dst = false)
 {
-    if (cb.src.jump.testBit(src))
+    if (cb.src_busy.jump.testBit(src))
     {
         return false;
     }
 
-    if (!allow_existing_dst && cb.dst.jump.testBit(dst))
+    if (!allow_existing_dst && cb.dst_busy.jump.testBit(dst))
     {
         return false;
     }
 
-    if ((joint >= 0 && cb.joint.jump.testBit(joint)) ||
-        (joint2 >= 0 && cb.joint.jump.testBit(joint2)))
+    if ((joint >= 0 && cb.joint_busy.jump.testBit(joint)) ||
+        (joint2 >= 0 && cb.joint_busy.jump.testBit(joint2)))
     {
         return false;
     }
@@ -78,10 +78,10 @@ inline int selectJointToSrc(const fpga::Tile &tile,
             (from_type == fpga::CB_NODE_DST
                  ? tile.cb_type->dst_joint.get(from_node).joint
                  : tile.cb_type->local_joint.get(from_node).joint) &
-            ~tile.cb.joint.jump;
+            ~tile.cb.joint_busy.jump;
         const NodeMask ends =
             tile.cb_type->src_reachable_joints.get(src).joint &
-            ~tile.cb.joint.jump;
+            ~tile.cb.joint_busy.jump;
         joint = (starts & ends).firstSetBit();
         if (joint >= 0)
             return joint;

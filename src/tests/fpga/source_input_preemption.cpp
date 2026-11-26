@@ -70,7 +70,7 @@ void source_input_preemption_regression(int mode) {
           "hard routing failure lost the cut binding");
       const auto &retained = binding.owner->wires[binding.route_index];
       require(retained.size() >= 2 && retained.front().from == fpga::Coord{4,2} &&
-          f.tile({4,2}).cb.src.jump.testBit(1500),
+          f.tile({4,2}).cb.src_busy.jump.testBit(1500),
           "hard routing failure released the cut binding's Takeoff");
       return;
     }

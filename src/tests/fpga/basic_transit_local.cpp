@@ -183,13 +183,13 @@ void basic_transit_local_regression(int mode) {
           (w.from_node==196 || w.from_node==177);
     }
     require(hops==10 && local_entries==2 && local_exits==2,"completion did not use both witness bridges");
-    require(f.tile({31,7}).cb.local.local.testBit(196) && f.tile({25,3}).cb.local.local.testBit(177),
+    require(f.tile({31,7}).cb.local_busy.local.testBit(196) && f.tile({25,3}).cb.local_busy.local.testBit(177),
         "internal bridge LOCAL was not leased");
   }
   require(f.tech.route.route_stats.preempt_success==0,"free witness caused preemption");
   require(f.source->coord==Coord{50,4} && f.sink->coord==Coord{16,6},"fixed endpoints moved");
   require(fpga::unrouteNetRoute(*f.net,0),"Basic witness teardown failed"); f.audit();
-  require(!f.tile({31,7}).cb.local.local.testBit(196) && !f.tile({25,3}).cb.local.local.testBit(177),
+  require(!f.tile({31,7}).cb.local_busy.local.testBit(196) && !f.tile({25,3}).cb.local_busy.local.testBit(177),
       "teardown leaked internal bridge leases");
   std::puts("Basic ten-hop witness complete; no preemption; both internal bridges audited");
 }
