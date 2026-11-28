@@ -52,7 +52,6 @@ struct MovingStageState
     int no_completion_passes = 0;
     rtl::Inst *cached_focus = nullptr;
     std::unordered_set<rtl::Inst *> cached_endpoints;
-    size_t focus_slice_start = 0;
     int last_cooldown_clear_epoch = -1;
     int cooldown_clears_without_move = 0;
 };
@@ -758,168 +757,6 @@ inline bool movingPassMadeProgress(size_t completed, size_t advanced)
     return completed != 0 || advanced != 0;
 }
 
-struct MovingTerminalPath
-{
-    int local = -1;
-    int dst = -1;
-    int joint = -1;
-    int joint2 = -1;
-};
-
-// Count distinct bottleneck resources for a candidate terminal. Requirements
-// with fewer alternatives must reserve first so flexible inputs cannot take
-// them.
-inline size_t
-movingTerminalPathFlexibility(const std::vector<MovingTerminalPath> &paths)
-{
-    std::unordered_set<uint64_t> resources;
-    for (const MovingTerminalPath &path : paths)
-    {
-        if (path.local < 0 || path.dst < 0)
-        {
-            continue;
-        }
-
-        if (path.joint >= 0)
-        {
-            uint64_t joint = static_cast<uint32_t>(path.joint);
-            uint64_t joint2 = path.joint2 >= 0
-                                  ? static_cast<uint32_t>(path.joint2)
-                                  : std::numeric_limits<uint32_t>::max();
-            resources.insert((joint << 32) | joint2);
-        }
-
-        else
-        {
-            resources.insert((uint64_t{1} << 63) |
-                             static_cast<uint32_t>(path.dst));
-        }
-
-    }
-
-    return resources.empty() ? std::numeric_limits<size_t>::max()
-                             : resources.size();
-}
-
-// Return a stable most-constrained-first order without changing caller data.
-inline std::vector<size_t> movingTerminalReservationOrder(
-    const std::vector<std::vector<MovingTerminalPath>> &requirements)
-{
-    std::vector<size_t> order;
-    std::vector<bool> selected(requirements.size(), false);
-    order.reserve(requirements.size());
-    while (order.size() < requirements.size())
-    {
-        size_t best = requirements.size();
-        size_t best_flexibility = std::numeric_limits<size_t>::max();
-        size_t best_paths = std::numeric_limits<size_t>::max();
-        for (size_t index = 0; index < requirements.size(); ++index)
-        {
-            if (selected[index])
-            {
-                continue;
-            }
-
-            size_t flexibility =
-                movingTerminalPathFlexibility(requirements[index]);
-            size_t path_count = requirements[index].size();
-            if (best == requirements.size() ||
-                std::pair{flexibility, path_count} <
-                    std::pair{best_flexibility, best_paths})
-            {
-                best = index;
-                best_flexibility = flexibility;
-                best_paths = path_count;
-            }
-
-        }
-
-        if (best == requirements.size())
-        {
-            break;
-        }
-
-        selected[best] = true;
-        order.push_back(best);
-    }
-
-    return order;
-}
-
-// Reserve one complete input path in temporary masks while validating a
-// candidate placement. Failed alternatives leave every mask unchanged.
-inline bool
-reserveMovingTerminalPath(const std::vector<MovingTerminalPath> &paths,
-                          NodeMask &leased_pins, NodeMask &leased_locals,
-                          NodeMask &leased_dsts, NodeMask &leased_joints,
-                          MovingTerminalPath *selected = nullptr)
-{
-    for (const MovingTerminalPath &path : paths)
-    {
-        if (path.local < 0 || path.dst < 0)
-        {
-            continue;
-        }
-
-        NodeMask local_bit = NodeMask{0, 1} << path.local;
-        NodeMask dst_bit = NodeMask{0, 1} << path.dst;
-        NodeMask joint_bit =
-            path.joint >= 0 ? NodeMask{0, 1} << path.joint : NodeMask{};
-        NodeMask joint2_bit =
-            path.joint2 >= 0 ? NodeMask{0, 1} << path.joint2 : NodeMask{};
-        if ((leased_pins & local_bit) != NodeMask{} ||
-            (leased_locals & local_bit) != NodeMask{} ||
-            (leased_dsts & dst_bit) != NodeMask{} ||
-            (leased_joints & (joint_bit | joint2_bit)) != NodeMask{})
-        {
-            continue;
-        }
-
-        leased_pins |= local_bit;
-        leased_locals |= local_bit;
-        leased_dsts |= dst_bit;
-        leased_joints |= joint_bit | joint2_bit;
-        if (selected)
-        {
-            *selected = path;
-        }
-
-        return true;
-    }
-
-    return false;
-}
-
-// A known endpoint whose every numeric terminal path is occupied cannot seed
-// reverse trunk routing; relocating that sink is the only useful next action.
-inline bool movingSourceNeedsTerminalLegalization(
-    const std::vector<MovingTerminalPath> &paths, const NodeMask &leased_pins,
-    const NodeMask &leased_locals, const NodeMask &leased_dsts,
-    const NodeMask &leased_joints)
-{
-    if (paths.empty())
-    {
-        return false;
-    }
-
-    NodeMask pins = leased_pins;
-    NodeMask locals = leased_locals;
-    NodeMask dsts = leased_dsts;
-    NodeMask joints = leased_joints;
-    return !reserveMovingTerminalPath(paths, pins, locals, dsts, joints);
-}
-
-// A free terminal DST is still unusable when reverse routing cannot cross its
-// immediate ingress boundary. Deeper congestion must not relocate the sink.
-inline bool movingSourceNeedsIngressLegalization(bool has_terminal_paths,
-                                                 int diagnostic_depth,
-                                                 size_t predecessor_paths,
-                                                 size_t free_predecessor_paths)
-{
-    return has_terminal_paths && diagnostic_depth == 0 &&
-           predecessor_paths != 0 && free_predecessor_paths == 0;
-}
-
 // Count passes since the last completed incident route.  Prefix growth alone
 // cannot prove that the current placement will ever route all of its pins.
 inline int updateMovingNoCompletionPasses(int no_completion_passes,
@@ -1179,21 +1016,6 @@ inline bool failedMovingGenericKeepsPrefix(bool moving_mode,
     return moving_mode && !task_is_fanout;
 }
 
-// Exhausting placements defers a Moving focus; it is not proof that its routes
-// are impossible.
-inline bool movingFocusPlacementsExhausted(size_t tried, size_t retry_limit)
-{
-    return retry_limit != 0 && tried >= retry_limit;
-}
-
-// The scheduler receives roughly cells/10 as its attempt quantum. Retain ten
-// quanta so a focus explores roughly one candidate per design cell before
-// cycling.
-inline size_t movingCandidateRetryLimit(int move_attempt_limit)
-{
-    return static_cast<size_t>(std::max(1, move_attempt_limit)) * 10;
-}
-
 // Moving placement history uses independent 16-bit coordinates and a 32-bit
 // resource position; coordinate fields must never alias one another.
 inline uint64_t movingPlacementKey(int x, int y, int pos)
@@ -1201,31 +1023,6 @@ inline uint64_t movingPlacementKey(int x, int y, int pos)
     return (static_cast<uint64_t>(static_cast<uint16_t>(x)) << 48) |
            (static_cast<uint64_t>(static_cast<uint16_t>(y)) << 32) |
            static_cast<uint32_t>(pos);
-}
-
-// Moving owns one sink atomically for a bounded placement slice. Yielding keeps
-// its complete incident task set and placement history intact for the next
-// visit.
-inline constexpr size_t MOVING_FOCUS_SLICE_LIMIT = 8;
-
-// Focus slicing retains candidate history across scheduler visits. A zero
-// limit remains available to explicitly request an unbounded atomic focus.
-inline bool movingFocusSliceExhausted(size_t tried, size_t slice_start,
-                                      size_t slice_limit)
-{
-    return slice_limit != 0 && tried >= slice_start &&
-           tried - slice_start >= slice_limit;
-}
-
-// A sliced focus resumes its deterministic candidate sequence after yielding.
-// A complete design-sized cycle may restart only after full exhaustion.
-inline bool retainMovingPlacementHistory(size_t unfinished_tasks,
-                                         size_t tail_threshold,
-                                         bool full_cycle_exhausted)
-{
-    (void)unfinished_tasks;
-    (void)tail_threshold;
-    return !full_cycle_exhausted;
 }
 
 // A cooldown cannot expire when every unfinished candidate is blocked because
@@ -1459,21 +1256,6 @@ normalizeMovingSourceRoles(std::vector<Task> &tasks, SourceKey source_key,
     return result;
 }
 
-// A placement cycle is bounded, but exhaustion is not permanent: congestion
-// may change while other focused cells are moved before the next cycle.
-template <typename Placement>
-bool restartMovingPlacementCycle(std::vector<Placement> &tried,
-                                 size_t retry_limit)
-{
-    if (!movingFocusPlacementsExhausted(tried.size(), retry_limit))
-    {
-        return false;
-    }
-
-    tried.clear();
-    return true;
-}
-
 // Source routing is Generic trunk routing and may preempt transit globally;
 // destination routing requires an isolated focus before it may do so.
 inline bool movingRouteMayPreempt(bool moving_stage, bool has_moving_focus,
@@ -1608,7 +1390,7 @@ inline void printMovingTerminalAlternatives(
     locals.for_each_set_bit(
         [&](int local)
         {
-            const auto &entries = pnr::Docking::terminalEntries(*(tile.cb_type), local);
+            const auto &entries = pnr::localSearchEntries(*(tile.cb_type), local);
             if (entries.empty())
                 out << "TERMINAL_PATH local=" << local
                     << " reason=no-topology\n";
@@ -1719,9 +1501,6 @@ int moveAttemptLimitFromCells(int cells);
 namespace pnr::route_detail
 {
 
-// A positive release-only connectivity probe justifies a larger free wire
-// attempt before Source Moving tries to displace another owner.
-inline constexpr size_t SOURCE_FREE_ROUTING_STATES = 2097152;
 bool sourceTimeoutTraceEnabled(const RouteDesign &router,
                                std::chrono::steady_clock::time_point now =
                                    std::chrono::steady_clock::now());

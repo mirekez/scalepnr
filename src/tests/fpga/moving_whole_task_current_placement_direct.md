@@ -1,6 +1,6 @@
 # moving_whole_task_current_placement_direct
 
-Reject an unavailable current sink before searching free placements.
+Search free placements directly when the destination mover is called.
 
 - Install an ordinary source tree and an unfinished sink binding.
 - Use registered foreign routing to obstruct the current connection.
@@ -10,12 +10,9 @@ Reject an unavailable current sink before searching free placements.
 - Preserve the selected fixed or movable placement policy.
 - Record the failure-decision history.
 - Locate the beginning of free placement scanning.
-- Check that the current placement is considered before that scan.
-- Its unavailable mapped terminal must produce an explicit rejection.
-- Do not recursively search toward a terminal that cannot be leased.
-- For whole-task entry, check that routeNetTask runs once.
-- Do not repeat the rejected current-placement attempt.
-- For direct entry, require the same terminal eligibility check.
+- Require the scan to start without a trace to the current placement.
+- Check that no old-sink terminal rejection appears before the scan.
+- Use the current placement only to orient the angle-guided search.
 - Require the expected relocation or takeoff result.
 - Keep completed sibling routing intact.
 - Check preemption counts against the fixture policy.
@@ -25,6 +22,6 @@ Reject an unavailable current sink before searching free placements.
 
 History:
 
-- Check the early terminal rejection instead of requiring an unnecessary trace.
+- Check direct relocation after removing the old-sink retry.
 
 Fixture connectivity and node names are vendor-agnostic.

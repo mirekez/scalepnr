@@ -241,10 +241,12 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
               f.complete(*f.signal,*f.stable) &&
               !f.complete(*f.signal,*f.sibling),
               "blocked owner changed the requester, stable branch or later sibling");
-      require(!f.device.getTile(3,1)->isPinNodeLeased(80) &&
-              fpga::findNetOwnersByNode(
-                *f.device.getTile(3,1), fpga::CB_NODE_LOCAL, 80).empty(),
-              "discarded Grounding CB kept the shared input leased");
+      const auto owners=fpga::findNetOwnersByNode(
+          *f.device.getTile(3,1), fpga::CB_NODE_LOCAL, 80);
+      require(fpga::hasRouteGaps(*owner) && f.device.getTile(3,1)->isPinNodeLeased(80) &&
+              owners.size()==1 && owners.front().net==f.signal &&
+              f.signal->routes[owners.front().binding_index].to==f.owner,
+              "failed repair lost the retained sink suffix's input lease or changed its owner");
       f.audit();
       return;
     }

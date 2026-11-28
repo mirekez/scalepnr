@@ -1,5 +1,6 @@
 #include "Docking.h"
 #include "Crossbar.h"
+#include "JumpEncoding.h"
 
 #include <array>
 #include <cstdio>
@@ -22,7 +23,8 @@ constexpr std::array occupied_sources{
     256, 257, 258, 262, 547, 3808, 3809, 3846};
 // Controlled prior query: distinct DST exits deliberately disjoint from LOCAL.
 // The real trace did not capture the earlier cache writer or its exit list.
-constexpr std::array arrival_exits{16, 64};
+constexpr std::array arrival_exits{fpga::jumpIndexForDelta(1, 0, 0),
+                                   fpga::jumpIndexForDelta(-1, 0, 0)};
 
 void require(bool condition, const char* message)
 {
@@ -63,20 +65,16 @@ struct Fixture {
         state.src_busy.jump = mask(occupied_sources);
     }
 
+    // Give one fixture SRC a landing at its encoded displacement.
+    // Used by the LOCAL and DST setup in Fixture.
     void addExit(int src)
     {
         cb.rememberNodeName(fpga::CB_NODE_SRC, src, std::format("exit_{}", src));
         cb.rememberNodeName(fpga::CB_NODE_DST, src, std::format("landing_{}", src));
         fpga::CBJumpState landing{};
         landing.jump.setBit(src);
-        // Abstract resolved jumps suffice: this test isolates source ordering,
-        // not device loading, path completion or owner registration. Vary the
-        // deltas so different target directions genuinely change the order.
-        auto signedAxis = [](int value) { return value < 8 ? value : value - 16; };
-        fpga::Coord delta{signedAxis((src >> 8) & 15), signedAxis((src >> 4) & 15)};
-        if (src == arrival_exits[0]) delta = {1, 0};
-        if (src == arrival_exits[1]) delta = {-1, 0};
-        cb.dst_by_src[src].push_back({delta, cb.type_id, landing, {}, false});
+        cb.dst_by_src[src].push_back({fpga::jumpDeltaFromIndex(src),
+                                      cb.type_id, landing, {}, false});
     }
 
     std::vector<uint16_t> ordered(fpga::CBNodeNameType role)

@@ -5,13 +5,13 @@ its input and repairs only the transit displaced by that choice.
 
 Fixture topology
 
-The existing trunk supplies the branch DST at Tile `(1,0)`.
-The numeric-first `SRC33` belongs to a separate complete transit route.
-That exit goes west or takes a longer eastward jump, depending on the mode.
-The short eastward `SRC37` lands at `(3,0)/DST59`.
+The existing trunk supplies the branch DST at Tile `(7,0)`.
+The numeric-first SRC belongs to a separate complete transit route.
+That exit goes east or takes a longer westward jump, depending on the mode.
+The short westward SRC lands at `(5,0)/DST59`.
 That landing can reach the moved input LOCAL.
 `owner_908` occupies the short hop before Moving.
-Its arrival `DST71` has a bypass to the retained sink at `(7,0)/DST89`.
+Its arrival `DST71` has a bypass to the retained sink at `(1,0)/DST89`.
 The requesting branch cannot enter the bypass through its own branch DST.
 
 Checks
@@ -28,3 +28,4 @@ Audit ownership after the move and after releasing all test routes.
 History
 
 Updated the shared fixture for blocking Repair and documented both controls.
+2026-11-26 — used westbound encoded offsets to keep numeric and angle orders distinct.

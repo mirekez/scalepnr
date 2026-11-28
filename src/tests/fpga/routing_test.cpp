@@ -819,6 +819,8 @@ void preemption_history_records_distinct_blockers()
         "repeated blocker inserted duplicate graph edges");
 }
 
+// Check busy preemption candidates and routing scheduler helpers.
+// Used by the main fpga.routing test.
 void preemption_candidate_iteration_includes_busy_transit_exits()
 {
     fpga::CBType type{"candidate_iteration"};
@@ -1273,10 +1275,6 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
             && rollback_tasks[0].source == 1 && rollback_tasks[1].source == 3,
         "Moving rollback forgot a foreign transit-preemption victim");
 
-    require(pnr::movingFocusPlacementsExhausted(71, 71),
-        "Moving did not defer a focus after exhausting its placement set");
-    require(!pnr::movingFocusPlacementsExhausted(70, 71),
-        "Moving deferred a focus before trying its final placement");
     // Check: a completed Moving focus remains fixed while later source repairs
     // reroute any temporarily invalidated branch to the same sink placement.
     require(pnr::movingFinishedMarkIsValid(true, true),
@@ -1433,45 +1431,9 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
                         }),
         "deferred fanouts retained a pre-passthrough source during handoff");
 
-    std::vector<uint64_t> moving_cycle{11, 12, 13, 14};
-    // Check: an atomic focus can restart its deterministic placement cycle only
-    // after exhausting every candidate in that cycle.
-    require(pnr::restartMovingPlacementCycle(moving_cycle, 4) && moving_cycle.empty(),
-        "Moving did not restart its exhausted placement cycle");
-    moving_cycle = {21, 22, 23};
-    require(!pnr::restartMovingPlacementCycle(moving_cycle, 4)
-            && moving_cycle.size() == 3,
-        "Moving restarted a placement cycle before exhausting it");
-
-    // Check: the cells/10 scheduler quantum does not truncate the deterministic
-    // candidate universe to the same short prefix on every cycle.
-    require(pnr::movingCandidateRetryLimit(50) == 500
-            && pnr::movingCandidateRetryLimit(0) == 10,
-        "Moving candidate history did not retain ten scheduler quanta");
-    require(!pnr::movingFocusPlacementsExhausted(
-                71, pnr::movingCandidateRetryLimit(71)),
-        "Moving restarted after the first repeated candidate prefix");
     require(pnr::movingPlacementKey(0, 64, 7) != pnr::movingPlacementKey(1, 0, 7)
             && pnr::movingPlacementKey(1, 0, 7) != pnr::movingPlacementKey(1, 0, 8),
         "Moving placement history aliases coordinates or resource positions");
-
-    // Check: bounded focus slices advance over retained placement history, but
-    // a zero limit keeps an atomic Moving focus active until it is complete.
-    require(!pnr::movingFocusSliceExhausted(15, 0, 16)
-            && pnr::movingFocusSliceExhausted(16, 0, 16)
-            && pnr::movingFocusSliceExhausted(32, 16, 16)
-            && !pnr::movingFocusSliceExhausted(3, 0, 4)
-            && pnr::movingFocusSliceExhausted(4, 0, 4)
-            && pnr::movingFocusSliceExhausted(11, 7, 4)
-            && !pnr::movingFocusSliceExhausted(1000, 0, 0),
-        "Moving focus slices do not advance over retained placement history");
-
-    // Check: every yielded focus resumes its deterministic candidate sequence,
-    // while a fully exhausted design-sized cycle restarts from its beginning.
-    require(pnr::retainMovingPlacementHistory(33, 32, false)
-            && pnr::retainMovingPlacementHistory(32, 32, false)
-            && !pnr::retainMovingPlacementHistory(5, 32, true),
-        "Moving placement history restarted before exhausting its full cycle");
 
     // Check: relocation of a packed cluster uses every external route endpoint
     // as an anchor and ignores routes wholly inside or outside that cluster.

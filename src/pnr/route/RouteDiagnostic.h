@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <print>
 #include <stdexcept>
 #include <string_view>
 
@@ -711,6 +712,27 @@ inline RouteSearchCounts routeSearchCounts()
     for (std::size_t i = 0; i < snapshot.size(); ++i)
         snapshot[i] = route_search_expansions[i].load(std::memory_order_relaxed);
     return snapshot;
+}
+
+// Warn when a stored path is published above 500 fragments or crosses that size.
+// Used by route registration and by the paths that store unbound routes.
+inline void warnLongRoute(std::string_view name,
+                          const std::vector<fpga::Wire> &route,
+                          size_t first_fragment = 0)
+{
+    constexpr size_t fragment_limit = 500;
+    if (route.size() <= fragment_limit || first_fragment > fragment_limit)
+        return;
+
+    const auto from = route.front().from;
+    const auto to = route.back().to;
+    std::println(stdout,
+                 "\nWARNING: LONG_ROUTE net='{}' fragments={} complete={} "
+                 "from=({},{}) to=({},{}) exceeds {}; most likely a routing bug",
+                 name.empty() ? "(unnamed)" : name, route.size(),
+                 fpga::isRouteComplete(route), from.x, from.y, to.x, to.y,
+                 fragment_limit);
+    std::fflush(stdout);
 }
 
 } // namespace pnr

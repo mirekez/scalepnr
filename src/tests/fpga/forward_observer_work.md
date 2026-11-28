@@ -1,30 +1,30 @@
-# forward_observer_work
+# fpga.moving_forward_observer_work
 
-Check placement diagnostics during a long internal LOCAL path.
+## Purpose
 
-- Begin at one source-connected LOCAL anchor.
-- Connect 1,024 LOCAL nodes inside one crossbar.
-- Put one physical SRC exit at the end of the chain.
-- Land on one DST in the next Tile.
-- Give that DST one possible placement terminal.
-- Run once with the terminal accepted.
-- Run again with the terminal declined.
-- Invoke the observer immediately before each placement probe.
-- Require one observer call for the one actual probe.
-- Require the observer to precede its probe.
-- Keep diagnostic copies limited to occupied path Tiles.
-- The LOCAL chain must not multiply snapshot copies.
-- Count expanded physical hops rather than internal LOCAL nodes.
-- Accept only the route whose terminal probe approves placement.
-- Preserve the root and internal connectivity during failure.
-- Release every temporary lease after either attempt.
-- The long chain requires Docking's internal full search.
-- The forward angle trace remains one frame per physical hop.
+Check the placement observer's snapshot work in an angle-guided trace.
+Each actual DST placement probe gets one preceding observer call.
 
-History:
+## Fixture
 
-- Added a focused observer workload for long LOCAL connectivity.
-- Restored the observer call before terminal probes.
-- Counted two physical frames after the Docking internal search was added.
+The trace starts from a source-connected LOCAL in the first Tile.
+A single local bridge reaches a physical SRC.
+A long alternate LOCAL chain also leads to that SRC.
+The SRC jumps to a DST in the second Tile.
+That DST is the only placement candidate in the fixture.
 
-The test uses no vendor-specific fabric names.
+## Checks
+
+One run accepts the terminal and records the short typed route.
+The other run declines it and returns with the fast cursor exhausted.
+There is exactly one actual placement probe in either case.
+Observer calls precede their probe and copy only the path's occupied Tiles.
+Expansion counts describe the two physical frames.
+The long alternate chain causes no additional placement probe.
+The proof restores its temporary leases on return.
+
+## History
+
+Added to measure snapshot work during forward placement.
+Updated to exercise a legal single-node bridge after transit full search
+was removed from the forward trace.

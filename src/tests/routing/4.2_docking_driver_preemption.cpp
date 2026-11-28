@@ -1,0 +1,156 @@
+#include "Mesh.h"
+
+#include <stdexcept>
+
+namespace routing_engines
+{
+namespace
+{
+
+enum class TakeoffBlocker
+{
+    src,
+    joint,
+    protected_src,
+    disconnected,
+    no_repair,
+};
+
+// Give a real transit route the first JOINT, with a separate physical jump and bypass.
+// Used by checkDriverPreemption() to isolate JOINT occupancy from SRC and DST occupancy.
+Transit occupyTakeoffJoint(Mesh &mesh, Coord takeoff, int joint)
+{
+    const Coord source{0, 0}, departure{1, 0}, landing{3, 3}, sink{8, 0};
+    auto &driver = mesh.cell(source, "transit_driver", {{"O", true}});
+    auto &load = mesh.cell(sink, "transit_sink", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", load, "I0", "transit_owner");
+    auto task = mesh.task(net, driver, load);
+    Route original{mesh.pin(source, output_local, true),
+                   mesh.jump(source, departure, output_local, 70, 7, true),
+                   mesh.jump(departure, takeoff, 70, 71, 7),
+                   mesh.jump(takeoff, landing, 71, 72, 7, false, joint),
+                   mesh.jump(landing, sink, 72, 73, 7)};
+    mesh.ground(original, sink, 73);
+    Route bypass{original[0], original[1], mesh.jump(departure, landing, 70, 72, 8)};
+    bypass.insert(bypass.end(), original.end() - 3, original.end());
+    const auto binding = mesh.store(task, original);
+    return {std::move(task), std::move(original), std::move(bypass), binding};
+}
+
+// Run Source Moving through fixed-driver Docking with one blocked first Takeoff.
+// Used by case42() for cut, repair and failure checks.
+void checkDriverPreemption(TakeoffBlocker blocker)
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{1, 4}, relay{3, 4}, anchor{6, 4}, sink{9, 4};
+    auto task = connection(mesh, source, sink);
+    task.from->outline.fixed = true;
+    const bool joint_only = blocker == TakeoffBlocker::joint;
+    auto proposed = joint_only ? mesh.line({source, anchor, sink})
+                               : mesh.line({source, relay, anchor, sink});
+    constexpr int joint = 303;
+    if (joint_only)
+    {
+        auto &type = *mesh.tile(source).cb_type;
+        type.local_src[output_local].jump.clearBit(proposed[1].jump);
+        mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, joint);
+        mesh.arc(source, CB_NODE_JOINT, joint, CB_NODE_SRC, proposed[1].jump);
+        proposed[1].joint = joint;
+    }
+
+    else
+    {
+        mesh.tile(relay).cb_type->dst_src[landing_node].jump.clearBit(proposed[2].jump);
+        mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
+        mesh.arc(relay, CB_NODE_LOCAL, 306, CB_NODE_LOCAL, 307);
+        if (blocker != TakeoffBlocker::disconnected)
+            mesh.arc(relay, CB_NODE_LOCAL, 307, CB_NODE_SRC, proposed[2].jump);
+    }
+
+    const auto owner = joint_only
+        ? occupyTakeoffJoint(mesh, source, joint)
+        : occupyJump(mesh, proposed[1]);
+    owner.task.net->route_protected = blocker == TakeoffBlocker::protected_src;
+    if (blocker == TakeoffBlocker::no_repair)
+    {
+        const auto &bypass = owner.bypass[2];
+        mesh.tile(bypass.from).cb_type->dst_src[bypass.local].jump.clearBit(bypass.jump);
+    }
+
+    mesh.finalize();
+    if (joint_only)
+        require(mesh.tile(source).cb.joint_busy.jump.testBit(joint) &&
+                    !mesh.tile(source).cb.src_busy.jump.testBit(proposed[1].jump) &&
+                    !mesh.tile(anchor).cb.dst_busy.jump.testBit(landing_node),
+                "the JOINT fixture also blocked the requested physical jump");
+    mesh.router.route_preemption_enabled = true;
+    // Keep the hard-failure witness in process for the ownership assertions.
+    mesh.router.preserve_routes = blocker == TakeoffBlocker::no_repair;
+    std::string reason;
+    const auto before = work(Engine::docking_forward);
+    bool routed = false;
+    bool repair_failed = false;
+    try
+    {
+        routed = mesh.router.moveUnfinishedSource(task, nullptr, &reason);
+    }
+
+    catch (const std::runtime_error &error)
+    {
+        if (blocker != TakeoffBlocker::no_repair ||
+            !std::string_view(error.what()).starts_with("routing failed:"))
+            throw;
+        repair_failed = true;
+    }
+
+    require(work(Engine::docking_forward) > before, "Source Moving skipped driver Docking");
+    if (blocker == TakeoffBlocker::no_repair)
+    {
+        require(repair_failed && mesh.router.route_stage_failed &&
+                    mesh.router.routeTaskIsComplete(task) &&
+                    !mesh.router.routeTaskIsComplete(owner.task) &&
+                    mesh.router.route_stats.preempt_success == 1 &&
+                    mesh.router.pending_route_todo.empty(),
+                "failed transit repair did not stop the requesting call");
+        expectPath(mesh.route(task), proposed);
+    }
+
+    else if (blocker == TakeoffBlocker::protected_src || blocker == TakeoffBlocker::disconnected)
+    {
+        require(!routed && !mesh.router.routeTaskIsComplete(task) &&
+                    mesh.router.route_stats.preempt_success == 0,
+                "driver Docking cut a protected route or cut without reaching the anchor");
+        expectPath(mesh.route(owner.task), owner.original);
+    }
+
+    else
+    {
+        require(routed, reason);
+        expectPath(mesh.route(task), proposed);
+        expectPath(mesh.route(owner.task), owner.bypass);
+        if (joint_only)
+            require(mesh.route(task)[1].joint == joint,
+                    "the completed Takeoff did not use the contested JOINT");
+        require(mesh.router.route_stats.preempt_success == 1 &&
+                    task.from->coord == source && mesh.router.pending_route_todo.empty(),
+                "driver Docking did not finish the requester and its transit repair in place");
+    }
+
+    mesh.audit();
+}
+
+} // namespace
+
+// Require a complete driver Docking path before cutting an occupied first Takeoff.
+// Used by runRoutingEngineRegression() for 4.2_docking_driver_preemption.
+void case42()
+{
+    checkDriverPreemption(TakeoffBlocker::src);
+    checkDriverPreemption(TakeoffBlocker::joint);
+    checkDriverPreemption(TakeoffBlocker::protected_src);
+    checkDriverPreemption(TakeoffBlocker::disconnected);
+    checkDriverPreemption(TakeoffBlocker::no_repair);
+}
+
+} // namespace routing_engines

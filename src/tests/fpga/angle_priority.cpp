@@ -280,6 +280,8 @@ void testBusyAndDeadendAreSkipped()
 
 #endif
 
+// Check angle order against reachable SRCs and deliberately remapped landings.
+// Used by the angle_priority executable.
 void testNodeSpecificPriorityExcludesUnreachableSources()
 {
     constexpr int selected_local = 14;
@@ -315,46 +317,34 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
                                  selected_local) < 0,
             "next-hop selector repeated a source after exhaustion");
 
-    // Resolved long jumps retain their physical direction when bucketed.
-    // Their encoded source index must not turn a westward jump into a
-    // northward first choice.
-    constexpr int long_local = 16;
-    fpga::CBType long_jumps = makeCrossbar({700, 976}, long_local);
-    long_jumps.dst_by_src[700].front().delta = {-48, 6};
-    long_jumps.dst_by_src[976].front().delta = {5, -4};
-    long_jumps.rebuildOutgoingSrcs();
-    pnr::FastSearchCursor long_cursor;
-    require(pnr::fastSearch(long_jumps, {0, -8}, long_cursor, fpga::CB_NODE_LOCAL, long_local) == 976,
-            "long resolved jump overrode the nearer directed exit");
+    // A remapped physical jump leaves the encoded SRC order intact. The
+    // selected numeric ID still indexes its original loaded landing entry.
+    const int encoded_west = encodeJump(-1, 0, 3);
+    const int encoded_north = encodeJump(0, -1, 2);
+    const int unranked = encodeJump(-8, 0, 1);
+    fpga::CBType remapped = makeCrossbar(
+        {unranked, encoded_west, encoded_north}, selected_local);
+    const fpga::Coord north_landing{5, -4};
+    remapped.dst_by_src[encoded_north].front().delta = north_landing;
+    remapped.dst_by_src[encoded_west].front().delta = {0, -8};
+    remapped.rebuildOutgoingSrcs();
 
-    // Every resolved displacement outside [-7, 7] must enter an angle bucket.
-    // In particular, -8 must not fall behind a loaded opposite-direction SRC.
-    for (const fpga::Coord delta : {fpga::Coord{-8, 0},
-                                    {0, -8},
-                                    {-8, -8},
-                                    {-8, 7},
-                                    {7, -8},
-                                    {8, 0},
-                                    {0, 8}})
-    {
-        fpga::CBType boundary = makeCrossbar({700, 976}, long_local);
-        boundary.dst_by_src[700].front().delta = delta;
-        boundary.dst_by_src[976].front().delta = {-delta.x, -delta.y};
-        boundary.rebuildOutgoingSrcs();
-        pnr::FastSearchCursor boundary_cursor;
-        require(pnr::fastSearch(boundary, delta, boundary_cursor,
-                                           fpga::CB_NODE_LOCAL,
-                                           long_local) == 700,
-                std::format("resolved boundary ({},{}) lost its target angle",
-                            delta.x, delta.y));
-        require(pnr::fastSearch(boundary, delta, boundary_cursor,
-                                           fpga::CB_NODE_LOCAL,
-                                           long_local) == 976,
-                "opposite-angle fallback disappeared after the directed SRC");
-        require(pnr::fastSearch(boundary, delta, boundary_cursor,
-                                           fpga::CB_NODE_LOCAL, long_local) < 0,
-                "boundary cursor repeated an exhausted SRC");
-    }
+    pnr::FastSearchCursor remapped_cursor;
+    const int first = pnr::fastSearch(
+        remapped, {0, -8}, remapped_cursor, fpga::CB_NODE_LOCAL, selected_local);
+    require(first == encoded_north,
+            "resolved displacement overrode the SRC's encoded offset");
+    require(remapped.dst_by_src.get(first).front().delta == north_landing,
+            "angle selection changed the SRC used to resolve its landing");
+    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor,
+                           fpga::CB_NODE_LOCAL, selected_local) == encoded_west,
+            "encoded fallback lost a reachable remapped SRC");
+    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor,
+                           fpga::CB_NODE_LOCAL, selected_local) == unranked,
+            "unranked encoded offset was lost after angle buckets exhausted");
+    require(pnr::fastSearch(remapped, {0, -8}, remapped_cursor,
+                           fpga::CB_NODE_LOCAL, selected_local) < 0,
+            "remapped cursor repeated an exhausted SRC");
 
 }
 
@@ -422,6 +412,7 @@ void testRandomMasks()
 #endif
 
 // Exercise direct DST/LOCAL/JOINT masks with the caller's live availability.
+// Used by the angle_priority executable.
 void testTypedAvailabilityMasks()
 {
     constexpr int entry = 19;
@@ -475,11 +466,74 @@ void testTypedAvailabilityMasks()
 
 }
 
+// Verify that a free single-bridge SRC competes by angle with a direct SRC.
+// Used by the angle_priority executable for forward Tile-hop selection.
+void testForwardBridgePriority()
+{
+    constexpr int arrival = 19;
+    constexpr int west_joint = 23;
+    constexpr int second_west_joint = 24;
+    constexpr int reverse_only_joint = 25;
+    constexpr int south_local = 26;
+    const int east = encodeJump(4, -4, 0);
+    const int west = encodeJump(-4, 0, 4);
+    const int south_west = encodeJump(-4, 4, 0);
+    const int reverse_only = encodeJump(-2, 0, 0);
+    auto cb = makeCrossbar({east, west, south_west, reverse_only}, arrival);
+    cb.dst_src[arrival].jump = bit(east);
+    cb.dst_joint[arrival].joint = bit(west_joint) | bit(second_west_joint) | bit(reverse_only_joint);
+    cb.joint_src[west_joint].jump = bit(west);
+    cb.joint_src[second_west_joint].jump = bit(west);
+    cb.src_joint[reverse_only].joint = bit(reverse_only_joint);
+    cb.dst_local[arrival].local = bit(south_local);
+    cb.local_src[south_local].jump = bit(south_west);
+    cb.rebuildOutgoingSrcs();
+
+    const auto masks = pnr::forwardSearchMasks(cb, fpga::CB_NODE_DST, arrival);
+    pnr::ForwardHopCursor cursor;
+    fpga::CBState state;
+    NodeMask pin_leases;
+    auto next = [&]()
+    {
+        return pnr::fastSearch(cb, {-22, 6}, fpga::CB_NODE_DST, arrival, masks,
+                               cursor, state, pin_leases, false, {});
+    };
+
+    auto choice = next();
+    require(choice.node == west && choice.bridge.type == fpga::CB_NODE_JOINT &&
+                choice.bridge.node == west_joint,
+            "direct northeast exit outranked the free westward JOINT exit");
+    choice = next();
+    require(choice.node == west && choice.bridge.node == second_west_joint,
+            "the cursor lost an alternate JOINT to the same westward SRC");
+    choice = next();
+    require(choice.node == south_west && choice.bridge.type == fpga::CB_NODE_LOCAL &&
+                choice.bridge.node == south_local,
+            "the cursor did not rank the available LOCAL transit exit");
+    choice = next();
+    require(choice.node == east && choice.bridge.node < 0 && next().node < 0,
+            "the cursor repeated a choice or followed a reverse-only arc");
+
+    cursor = {};
+    state.joint_busy.jump = bit(west_joint);
+    require(next().bridge.node == second_west_joint,
+            "an occupied JOINT hid a free path to the same westward SRC");
+
+    cursor = {};
+    state.src_busy.jump = bit(west);
+    pin_leases = bit(south_local);
+    require(next().node == east && next().node < 0,
+            "occupied SRC or leased LOCAL prevented the free direct fallback");
+}
+
+// Check that dense SRC masks keep length and lane priority.
+// Used by the angle_priority executable.
+// Each target direction and lane supplies an independent ordering case.
 void testDenseColdPriority()
 {
     std::vector<int> sources;
     std::vector<uint16_t> expected;
-    for (int length : {1, 2, 7, 4})
+    for (int length : {1, 2, 4, 7})
         for (int lane = 0; lane < 16; ++lane)
         {
             const int src = encodeJump(length, 0, lane);
@@ -488,8 +542,8 @@ void testDenseColdPriority()
         }
 
     auto cb = makeCrossbar(sources, 0);
-    // Length-four nodes use the encoded fallback; the zero-displacement
-    // source has no directional bucket and must still appear, exactly once.
+    // Length-four nodes keep their encoded rank without a resolved jump.
+    // The zero-displacement source appears once after the directional buckets.
     for (int lane = 0; lane < 16; ++lane)
         cb.dst_by_src.values.erase(encodeJump(4, 0, lane));
     cb.local_src[0].jump.setBit(0);
@@ -517,6 +571,8 @@ void testDenseColdPriority()
                     .count());
 }
 
+// Compare the full SRC order across loaded, empty and partial offset tables.
+// Used by the angle_priority executable.
 void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
 {
     std::mt19937 random(0x31415);
@@ -559,14 +615,13 @@ void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
             std::erase(remaining, next);
         }
 
-        // Fully loaded priorities must keep the complete angle/length/lane
-        // order.
+        // Loading physical priorities leaves the encoded angle order intact.
         require(
             pnr::Docking::orderedSrcNodes(cb, target) == expected,
             "loaded priority order changed when skipping the empty fallback");
         cb.priority_srcs_by_delta.clear();
         cb.ordered_srcs_by_target.clear();
-        // The numeric fallback must still visit every sparse bit in that order.
+        // An empty physical priority table preserves exactly the same order.
         require(pnr::Docking::orderedSrcNodes(cb, target) == expected,
                 "numeric fallback omitted or reordered source bits");
         cb.ordered_srcs_by_target.clear();
@@ -576,15 +631,9 @@ void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
             cb.priority_srcs_by_delta[src & ~0xf].jump.setBit(src);
         }
 
-        std::vector<uint16_t> mixed;
-        for (size_t i = 0; i < expected.size(); i += 2)
-            mixed.push_back(expected[i]);
-        for (size_t i = 1; i < expected.size(); i += 2)
-            mixed.push_back(expected[i]);
-        // Loaded buckets precede unmapped fallback nodes, each appearing once.
         require(
-            pnr::Docking::orderedSrcNodes(cb, target) == mixed,
-            "partially loaded priority masks duplicated or dropped a source");
+            pnr::Docking::orderedSrcNodes(cb, target) == expected,
+            "partially loaded priority masks affected the encoded order");
     }
 
 }
@@ -605,6 +654,7 @@ int main()
         testNodeSpecificPriorityExcludesUnreachableSources();
         // testRandomMasks();
         testTypedAvailabilityMasks();
+        testForwardBridgePriority();
         testDenseColdPriority();
         testCompletePriorityOrderWithAndWithoutLoadedBuckets();
     }

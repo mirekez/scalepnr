@@ -2,6 +2,7 @@
 #include "RoutePreemption.h"
 #include "Device.h"
 #include "Docking.h"
+#include "LocalSearch.h"
 #include "RouteMoving.h"
 #include "RouteDiagnostic.h"
 
@@ -78,7 +79,7 @@ void terminal_entry_cache_refreshes_after_topology_growth() {
   cb.derived_masks_valid = true;
 
   // Cache the initially absent endpoint before the remaining topology arrives.
-  require(pnr::Docking::terminalEntries(cb, local).empty(),
+  require(pnr::localSearchEntries(cb, local).empty(),
           "empty terminal-entry cache setup failed");
 
   // Grow the numeric topology without rebuilding unrelated derived tables.
@@ -86,7 +87,7 @@ void terminal_entry_cache_refreshes_after_topology_growth() {
   cb.dsts_reaching_local[local].jump.setBit(dst);
 
   // Check: a formerly empty cache must expose the newly loaded direct path.
-  const auto &entries = pnr::Docking::terminalEntries(cb, local);
+  const auto &entries = pnr::localSearchEntries(cb, local);
   require(entries.size() == 1 && entries.front().dst == dst &&
               entries.front().joint < 0,
           "terminal-entry cache hid topology loaded after its first lookup");
@@ -1268,6 +1269,8 @@ void docking_reports_busy_bridge_at_committed_forward_anchor() {
           "anchor bridge could not reuse its proven target suffix");
 }
 
+// Check that one reverse traversal finds an occupied Takeoff behind many decoys.
+// Used by the Docking aggregate regression.
 void docking_finds_blocked_bridge_after_full_backward_beam() {
   fpga::CBType cb = makeLinearDockingCrossbar();
   resetGrid(13, 13, cb);
@@ -1302,6 +1305,8 @@ void docking_finds_blocked_bridge_after_full_backward_beam() {
   // Put the useful incoming source after the complete 32-entry search beam.
   backward_index.sources[{target_coord.x, target_coord.y, 0}].push_back(
       {middle, east, east});
+  backward_index.sources[{middle_coord.x, middle_coord.y, 0}].push_back(
+      {source, east, east});
 
   // The forward anchor's only edge is occupied. Backward search must inspect
   // all numeric incoming sources and retain the bridge landing even when no
@@ -1309,7 +1314,7 @@ void docking_finds_blocked_bridge_after_full_backward_beam() {
   source->cb.dst_busy.jump |= bit(0);
   source->cb.src_busy.jump |= bit(east);
   pnr::DockingResult result = pnr::dockGrounding(
-      *source, 0, "ANCHOR", *target, bit(20), 5, 5, false, {},
+      *source, 0, "ANCHOR", *target, bit(20), 5, 5, true, {},
       &backward_index, false, true);
   require(!result.success,
           "docking crossed the occupied late bridge source");
@@ -1327,6 +1332,10 @@ void docking_finds_blocked_bridge_after_full_backward_beam() {
           "backward beam truncation hid the occupied frontier bridge");
   require(blocker->src_busy,
           "late blocked bridge did not retain its occupied source bit");
+  require(std::ranges::count_if(result.backward_attempts, [](const auto &attempt)
+              { return attempt.result == "seed"; }) == 1 &&
+              result.forward_pop_count == 0,
+          "Grounding retried the same sink after the single reverse search");
 }
 
 void docking_preserves_and_checks_both_terminal_joints() {

@@ -12,7 +12,7 @@ A foreign route occupies a candidate SRC, JOINT, or landing DST.
 In the cut cases, only the victim's incoming DST reaches its bypass.
 The bypass joins the nearest surviving DST in a route with both pin markers.
 A parallel free JOINT can reach the same SRC in one mode.
-Another mode has a two-JOINT path requiring bounded Docking.
+The alternate JOINT is part of the angle-guided Takeoff choices.
 
 Checks
 

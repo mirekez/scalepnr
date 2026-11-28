@@ -420,6 +420,7 @@ target_include_directories(grounding_preemption
 )
 
 add_test(NAME fpga.grounding_preemption COMMAND grounding_preemption)
+add_subdirectory(src/tests/routing)
 add_test(NAME fpga.failure_placement_map COMMAND grounding_preemption failure_placement_map)
 add_test(NAME fpga.route_region_replay COMMAND grounding_preemption route_region_replay)
 set_tests_properties(fpga.route_region_replay PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
@@ -705,6 +706,7 @@ add_executable(moving_test
     src/tests/fpga/moving_test.cpp
     src/tests/fpga/recursive_moving.cpp
     src/tests/fpga/moving_tile_reentry.cpp
+    src/tests/fpga/moving_input_crossbar_replay.cpp
     libs/jsoncpp/src/lib_json/json_reader.cpp
     libs/jsoncpp/src/lib_json/json_value.cpp
     libs/jsoncpp/src/lib_json/json_writer.cpp
@@ -857,6 +859,8 @@ add_test(NAME fpga.moving_forward_trace_work COMMAND moving_test forward_trace_w
 add_test(NAME fpga.moving_placement_observer_work COMMAND moving_test moving_placement_observer_work)
 add_test(NAME fpga.moving_source_tile_reentry COMMAND moving_test source_tile_reentry)
 set_tests_properties(fpga.moving_source_tile_reentry PROPERTIES TIMEOUT 60)
+add_test(NAME fpga.moving_input_crossbar_replay COMMAND moving_test input_crossbar_replay)
+set_tests_properties(fpga.moving_input_crossbar_replay PROPERTIES TIMEOUT 60)
 add_test(NAME fpga.moving_backward_deadend_masks COMMAND moving_test backward_deadend_masks)
 add_test(NAME fpga.moving_current_position_shared COMMAND moving_test current_position_shared)
 set_tests_properties(fpga.moving_current_position_shared PROPERTIES TIMEOUT 60)
@@ -2114,7 +2118,8 @@ foreach(target IN LISTS scalepnr_targets)
     endif()
     if("src/fpga/Crossbar.cpp" IN_LIST target_sources)
         target_sources(${target} PRIVATE
-            src/pnr/route/FastSearch.cpp src/pnr/route/FullSearch.cpp)
+            src/pnr/route/FastSearch.cpp src/pnr/route/FullSearch.cpp
+            src/pnr/route/LocalSearch.cpp)
         target_include_directories(${target} PRIVATE
             src/pnr/route libs/abseil-cpp)
     endif()

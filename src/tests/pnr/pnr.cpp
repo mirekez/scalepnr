@@ -2,6 +2,7 @@
 #include "pnr.h"
 #include "Tech.h"
 #include "Device.h"
+#include "JumpEncoding.h"
 #include "Wire.h"
 #include "RouteVCC.h"
 #include "RouteClocks.h"
@@ -22,9 +23,11 @@ void require(bool condition, const std::string& message) {
 }
 NodeMask bit(int node) { return NodeMask{0, 1} << node; }
 
-// One register per Tile makes capacity pressure unavoidable, even in a tiny
-// design. Numerical, four-direction crossbars exercise the real router.
-void mesh(int width=6, int height=6) {
+enum class MeshJumpIds { recorded, encoded };
+
+// Build a four-direction mesh with one register per Tile.
+// Used by the PnR fixtures and the single-Tile failure case.
+void mesh(int width=6, int height=6, MeshJumpIds ids=MeshJumpIds::recorded) {
     auto& device = fpga::Device::current();
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
     device.size_width=width; device.size_height=height;
@@ -50,27 +53,36 @@ void mesh(int width=6, int height=6) {
     cb.rememberNodeName(fpga::CB_NODE_LOCAL,0,"LOCAL_0");
     cb.rememberNodeName(fpga::CB_NODE_LOCAL,1,"LOCAL_1");
     std::array<fpga::Coord,4> dirs{{{0,-1},{1,0},{0,1},{-1,0}}};
+    std::array<int,32> jump_nodes{};
     NodeMask sources{};
-    for (int i=0;i<32;++i) sources|=bit(i);
+    for (size_t index = 0; index < jump_nodes.size(); ++index) {
+        const auto delta = dirs[index / 8];
+        const int node = ids == MeshJumpIds::encoded
+            ? fpga::jumpIndexForDelta(delta.x, delta.y, index % 8)
+            : static_cast<int>(index);
+        jump_nodes[index] = node;
+        sources |= bit(node);
+    }
     cb.local_src[0].jump=sources;
     cb.local_output_nodes=bit(0); cb.local_input_nodes=bit(1);
-    for (int i=0;i<32;++i) {
+    for (size_t index = 0; index < jump_nodes.size(); ++index) {
+        const int i = jump_nodes[index];
         cb.rememberNodeName(fpga::CB_NODE_SRC,i,"SRC_"+std::to_string(i));
         cb.rememberNodeName(fpga::CB_NODE_DST,i,"DST_"+std::to_string(i));
         cb.dst_src[i].jump=sources;
         cb.dst_local[i].local=bit(1);
         fpga::CBType::ResolvedJump jump{};
-        jump.delta=dirs[i/8]; jump.target_cb_type_id=0; jump.dsts.jump=bit(i);
+        jump.delta=dirs[index/8]; jump.target_cb_type_id=0; jump.dsts.jump=bit(i);
         cb.dst_by_src[i].push_back(jump);
     }
     auto arc = [&](fpga::CBNodeNameType from_type,int from,fpga::CBNodeNameType to_type,int to) {
         cb.rememberConnName(from_type,from,to_type,to,*cb.nodeName(from_type,from),*cb.nodeName(to_type,to));
     };
-    for(int i=0;i<32;++i) {
+    for (int i : jump_nodes) {
         arc(fpga::CB_NODE_LOCAL,0,fpga::CB_NODE_SRC,i);
         arc(fpga::CB_NODE_SRC,i,fpga::CB_NODE_DST,i);
         arc(fpga::CB_NODE_DST,i,fpga::CB_NODE_LOCAL,1);
-        for(int j=0;j<32;++j) arc(fpga::CB_NODE_DST,i,fpga::CB_NODE_SRC,j);
+        for (int j : jump_nodes) arc(fpga::CB_NODE_DST,i,fpga::CB_NODE_SRC,j);
     }
     cb.rebuildOutgoingSrcs(); cb.ensureDerivedMasks();
     device.tile_grid.resize(width*height);
@@ -90,8 +102,10 @@ struct Fixture {
     Referable<rtl::Module>* primitive;
     std::list<Referable<rtl::Cell>> cells;
     std::vector<rtl::Inst*> insts;
-    Fixture(size_t count, int side=6) {
-        mesh(side,side); tech.init();
+    // Initialize a placed-design fixture on the requested mesh topology.
+    // Used by the PnR, clock, constant and Moving regression cases.
+    Fixture(size_t count, int side=6, MeshJumpIds ids=MeshJumpIds::recorded) {
+        mesh(side,side,ids); tech.init();
         tech.design.GND=nullptr; tech.design.VCC=nullptr;
         tech.place.write_debug_images=false;
         tech.sorting.config.maximum_runtime_seconds=0.1;
@@ -937,8 +951,11 @@ void movingConstantAliases() {
     }
 }
 
+// Verify that all connections survive eight incremental PnR runs.
+// Used by pnr.mesh and pnr.mesh_fanout.
+// Each logical connection has its own endpoints and binding.
 void largerMesh(bool branching=false) {
-    Fixture f(240,20);
+    Fixture f(240,20,MeshJumpIds::encoded);
     for(size_t i=1;i<f.insts.size();++i) f.connect(branching?(i-1)/3:i-1,i);
     pnr::Pnr flow(f.tech); flow.run_cells=30;
     rtl::Net* storage=nullptr;
@@ -1012,9 +1029,12 @@ void movingWithDeferredInput() {
                 "relocation queued deferred connection");
 }
 
+// Check that Outline and routing use the appropriate per-run cell counts.
+// Used by pnr.run_budget.
+// Every instance needs its own predecessor and bunch assignment.
 void perRunBudgets() {
     // Outline sees all 240 registers once; only routing/packing are chunked.
-    Fixture f(240,20);
+    Fixture f(240,20,MeshJumpIds::encoded);
     for(size_t i=1;i<f.insts.size();++i) {
         f.connect(i,i-1);
         f.insts[i]->bunch_ref.set(f.insts[1]->bunch_ref.peer);

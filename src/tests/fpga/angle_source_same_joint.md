@@ -28,3 +28,4 @@ Teardown verifies that no private resources remain occupied.
 History: added to catch losing the parent JOINT cursor after child failure.
 History: repair traversal moved from Docking to RoutePreemption.
 History: only TraceRouteForward and TraceRouteBackward now learn marks.
+2026-11-26: encoded the three fixture exits to match their physical offsets.

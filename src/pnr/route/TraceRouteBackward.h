@@ -8,10 +8,17 @@
 
 #include <array>
 #include <ostream>
+#include <span>
 #include <vector>
 
 namespace pnr
 {
+
+struct FixedDriverTakeoff
+{
+    fpga::Tile *tile;
+    NodeMask output_locals;
+};
 
 // Reverse angle-guided routing: one recursive invocation per Tile/CB hop.
 struct TraceRouteBackward
@@ -19,6 +26,7 @@ struct TraceRouteBackward
     using TerminalIngress = BackwardTerminalIngress;
     static constexpr int ROUTE_POS_TRANSIT = 1;
     const Docking *docking = nullptr;
+    std::span<const FixedDriverTakeoff> fixed_driver_tiles;
     RouteSearchEngine engine = RouteSearchEngine::trace_backward;
     size_t max_expansions = 32768;
     size_t remaining_expansions = 0;
@@ -26,7 +34,7 @@ struct TraceRouteBackward
     static bool isDeadend(fpga::Tile &tile, int dst, fpga::Coord destination,
                           BackwardResolveIndex &index);
     static bool markDeadend(fpga::Tile &tile, int dst,
-                            BackwardResolveIndex &index);
+                            const BackwardResolveIndex &index);
     static void debug_trace(std::ostream *out, fpga::Tile &tile, int dst,
                             fpga::Coord source_hint);
     static void debug_probe(std::ostream *out, fpga::Tile &tile, int src,
@@ -143,6 +151,12 @@ struct TraceRouteBackward
     static const BackwardCrossbarMasks *
     reverseMasks(const BackwardResolveIndex &index, const fpga::CBType &type);
 
+    // A nearby fixed driver can complete at the anchor without reverse transit.
+    bool nearFixedDriver(const fpga::Tile &anchor) const;
+    bool tryFixedDriverDocking(fpga::Tile &anchor, int dst,
+                               BackwardTakeoffRoute &result,
+                               const TerminalIngress &ingress);
+
     // Recurse for one physical reverse hop, using direct inverse masks.
     bool next(fpga::Tile &arrival_tile, int arrival_dst,
               fpga::Coord source_hint, BackwardResolveIndex &index,
@@ -155,23 +169,6 @@ struct TraceRouteBackward
                            BackwardTakeoffRoute &result,
                            const TerminalIngress &ingress,
                            const BackwardResolveSource *known_source = nullptr);
-
-    // Attach Docking's typed prefix to this hop before tracing its DST.
-    struct InternalBridgeVisitor
-    {
-        TraceRouteBackward &trace;
-        fpga::Tile &arrival_tile;
-        int arrival_dst;
-        const BackwardResolveSource &source;
-        fpga::Coord source_hint;
-        BackwardResolveIndex &index;
-        std::ostream *decisions;
-        BackwardTakeoffRoute &result;
-        bool &stopped;
-        const TerminalIngress &ingress;
-
-        bool operator()(int dst, std::span<const fpga::Wire> reversed) const;
-    };
 
     // Bind the attempt context once at Docking's ingress boundary.
     struct IngressVisitor
@@ -201,6 +198,8 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     std::ostream *decisions = nullptr, size_t max_expansions = 32768,
     const Docking::PlacementAllowed &placement_allowed = {},
     RouteSearchEngine engine = RouteSearchEngine::trace_backward,
-    BackwardBlockedTakeoffProbe blocked_driver_probe = {});
+    BackwardBlockedTakeoffProbe blocked_driver_probe = {},
+    std::span<const FixedDriverTakeoff> fixed_driver_tiles = {},
+    FixedTakeoffPreemptionProbe fixed_takeoff_preemption = {});
 
 } // namespace pnr

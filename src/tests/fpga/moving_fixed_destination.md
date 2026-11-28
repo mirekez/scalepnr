@@ -19,7 +19,7 @@ Checks
 - Keep protected and preemption-disabled controls blocked.
 - Verify a cut victim finishes on its bypass in the same call.
 - Preserve the victim's Takeoff across the cut.
-- Exercise direct, destination-mover, and Moving batch entry points.
+- Exercise direct wire routing and Moving batch dispatch.
 - On failure retain the source-connected prefix.
 - Reject any attempt to cut an occupied upstream SRC.
 - Audit live leases and binding registration on every Tile.
@@ -28,3 +28,4 @@ Checks
 History
 
 - Added a victim bypass and replaced deferred repair expectations.
+- Fixed-sink repair uses wire routing. Destination relocation searches for a new sink.

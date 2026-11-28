@@ -30,7 +30,7 @@ void moving_foreign_terminal_reservation() {
   pnr::RouteDesign::RouteTask task{f.source, f.sink, f.signal, "Q", "I0",
                                     "terminal_foreign_reservation"};
   task.endpoints_prepared = true;
-  require(!router.routeBeforeMoving(task),
+  require(!pnr::route_detail::traceMovingConnection(router, task),
           "Moving accepted a terminal LOCAL reserved for another driver");
   require(!router.routeTaskIsComplete(task) &&
               target.input_local_reservations.at(87) == foreign_driver,
@@ -68,7 +68,7 @@ void moving_root_local_input_pin_lease() {
                                     "root_local_input_pin"};
   task.endpoints_prepared = true;
   require(!tile.isPinNodeLeased(141), "fixture input pin is already leased");
-  require(router.routeBeforeMoving(task), "same-resource LOCAL route did not complete");
+  require(pnr::route_detail::traceMovingConnection(router, task), "same-resource LOCAL route did not complete");
   require(router.routeTaskIsComplete(task), "same-resource LOCAL binding is incomplete");
   require(tile.isPinNodeLeased(141),
           "complete same-resource LOCAL route did not lease its input pin");

@@ -40,6 +40,8 @@ bits for node role and twelve for node ID. Compile-time checks guard the field
 sizes. It changes no candidate ordering or routing policy and adds no runtime
 search work.
 
+2026-11-26 — encoded the controlled DST exits as east and west so the direction sweep has distinct priorities.
+
 ```sh
 cmake --build build --target source_order_collision_test -j2
 ctest --test-dir build -R '^fpga.source_order_' --output-on-failure

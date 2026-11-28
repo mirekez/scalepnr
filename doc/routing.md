@@ -21,37 +21,215 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
 ### Routing engines
 
 1. TraceRouteBackward.cpp fast trace
+   1.1. start_from_local_also_preemption: **Local search from the sink's input LOCAL.** Source Moving calls
+     `traceBackwardToTakeoff()` to enter `TraceRouteBackward::run()`.
+     `Docking::visitBackwardTerminals()` uses `localSearchEntries()` to find
+     a path from the mapped input LOCAL to a connected ingress DST.
+     `TraceRouteBackward::next()` traces from that DST toward the driver. If
+     the compact entries yield no route and budget remains,
+     `Docking::TerminalSearch::trace()` supplies longer ingress paths.
+     An occupied Takeoff follows item 1.4, including blocking repair.
+     See item 3.1 for Basic's Grounding search from the sink.
+   1.2. trace_backward: **Fast transit through a Crossbar.** `TraceRouteBackward::next()` uses
+     `fastSearch()` to find a predecessor DST through a direct arc, one JOINT,
+     or one LOCAL. On exhaustion it advances to the next physical predecessor
+     or returns to the parent hop. At an anchor within five Tiles of a fixed
+     driver's output Tile, it can try driver-originated Docking as in item 4.1.
+   1.3. trace_backward_moving_source: **Only for moving: Takeoff at the driver.** When the trace reaches an SRC
+     at a Tile that can host the driver, `TraceRouteBackward::next()` calls
+     `Docking::tryDriver()`.
+     The Moving placement probe calls `routeOutTry()`, which uses `localSearch()`
+     to connect the mapped output LOCAL to that exact SRC. Success completes the
+     trunk by joining this Takeoff to the suffix already traced from the sink.
+     If the Takeoff fails, the trace can continue through the Crossbar.
+   1.4. trace_backwards_docking_5x5: **(NOT Only for moving!) Occupied Takeoff retry.** If the free trace fails with
+     budget remaining and preemption is enabled, `moveUnfinishedSource()` retries
+     the backward trace with the blocked-driver probe.
+     `TraceRouteBackward::tryBlockedTakeoff()` uses that probe to verify the
+     output LOCAL connection and the exact first jump into the traced suffix.
+     `preemptTakeoff()` cuts only eligible transit on that jump, and
+     `BlockingRouteRepair::finish()` handles the cut routes after the requester
+     takes ownership.
 2. TraceRouteForward.cpp fast trace
-3. Docking.cpp forward full 5x5
-4. Docking.cpp backward full 5x5
+   2.1. finish_to_local_also_preemption: **Trunk Takeoff at current placements.** Basic and ordinary trunk tasks
+     dispatched during Moving can reach `routePlacedConnection()`. It first
+     checks the direct resource path with `tryDirectResourceRoute()`. For a
+     fabric route, `traceFixedConnection()` starts `TraceRouteForward::run()`
+     at the mapped output LOCAL. If the sink is within five Tiles of that
+     LOCAL's Tile, `finishApproach()` can try bounded Grounding from there,
+     including its Takeoff. An endpoint cut proved under item 3.3 uses the
+     blocking repair in item 5.1.
+   2.2. trace_forward: **Continuation and Fanout Takeoff.** For a retained prefix,
+     `extendPartialRoute()` calls `traceFixedConnection()` from its landing
+     DST. For a new Fanout branch, `routeFanoutTask()` calls
+     `routeFanoutConnection()`, which passes a source-connected branch point to
+     `traceFixedConnection()`. The first jump of the new branch is a Takeoff.
+   2.3. trace_forward_moving_destination: **Angle-guided trace for Destination Moving.**
+     `moveUnfinishedCell()` passes a selected branch DST or mapped driver LOCAL
+     to `routeForwardToPlacement()`, using the sink's old position to rank
+     exits. `TraceRouteForward::next()` follows a free SRC to its resolved DST
+     and calls the Moving placement probe there. If the probe rejects the
+     arrival, the trace can continue through that Crossbar. An exhausted
+     child returns to its parent's next exit. A placement that can Ground
+     the triggering input completes the suffix as in item 7.1.
+   2.4. trace_forward_docking_5x5: **Fixed-sink Grounding after a landing.** `TraceRouteForward::next()` calls
+     `Docking::appendTerminal()` to run the fixed-sink probe. The probe uses
+     `localSearch()` to try the mapped input from the reached DST.
+     For an ordinary sink, `finishApproach()` can call `dockGrounding()` before
+     the trace tries its fast exits once the reached DST's Tile is within
+     five Tiles of the sink's Tile. This is a square window with
+     `max(abs(dx), abs(dy)) <= 5`. `traceMovingConnection()` uses the same
+     window for ordinary fixed sinks. The I/O window is described in item 3.4.
+3. Docking.cpp Grounding from a placed sink back to the forward trace
+   3.1. docking_sink: **Ground to the exact trace anchor.** Given a driver LOCAL or reached
+     DST within the window in item 2.4, `dockGroundingFromSink()` starts at the
+     terminal DSTs of the placed sink's mapped input LOCAL. It checks direct
+     and one-relay joins, then recursively follows resolved incoming wires
+     to the exact anchor. It reports failure when the bounded search is
+     exhausted.
+   3.3. docking_sink_preemption: **Endpoint preemption proof.** If free routing fails,
+     `traceFixedConnection()` can preempt only after bounded Grounding proves
+     a complete path. The proof identifies the occupied first jump for
+     `preemptTakeoff()` or the occupied sink entry for
+     `preemptGroundingTerminal()`. If the fast trace exhausts its choices
+     before reaching the Grounding window in item 2.4, that start fails.
+   3.4. docking_sink_io: **I/O Grounding.** `dockIOB()` calls the same sink-originated search
+     with a radius of 12 Tiles.
+4. Driver-originated Docking for a backward trace
+   4.1. docking_driver: **Only for a fixed driver: Takeoff within five Tiles.** On arrival at a
+     DST with `max(abs(dx), abs(dy)) <= 5` from the fixed driver’s routing Tile,
+     `TraceRouteBackward::next()` calls `dockTakeoffFromDriver()`. It starts at
+     the mapped output LOCAL and searches forward through free Crossbar arcs
+     and physical connections inside the driver's five-Tile square. The search
+     joins the exact DST of the existing sink suffix and shares the trace's
+     expansion allowance. If it fails, the trace can try its next reverse hop.
+   4.2. docking_driver_preemption: **Occupied driver Takeoff.** After the free
+     trace fails, `dockTakeoffFromDriver()` can prove a complete approach from
+     the output LOCAL through a first jump with an occupied JOINT, SRC or
+     landing DST. `preemptTakeoff()` cuts only eligible transit at that
+     Takeoff. Source Moving installs the proven route and
+     `BlockingRouteRepair::finish()` repairs the cut binding in the same call.
+     Failure to install or repair the route fails routing.
+   4.3. docking_driver_io: **Join a suffix from a fixed I/O sink.** The backward
+     trace starts at the mapped I/O input LOCAL. Once it reaches a DST within
+     five Tiles of the driver, `dockTakeoffFromDriver()` joins that exact DST
+     and completes the connection to the I/O input.
 5. RouteRepair.cpp forward fast trace
+   5.1. **Entry from endpoint preemption.** `preemptTakeoff()` or
+     `preemptGroundingTerminal()` cuts proven transit and calls
+     `rememberCutRoute()`. After the requester owns its route,
+     `BlockingRouteRepair::finish()` calls `repairCutRoute()` for each cut
+     binding. For a retained GAP, that calls `repairTaskGapsImpl()` and
+     `fpga::repairNetRouteGaps()`. A binding without a retained GAP goes
+     through `routeNetTask()`. A failed repair ends the stage through
+     `failRouting()`. List each new preemption path under its routing engine
+     with the calls that prove the endpoint, cut the transit, and start Repair.
+   5.2. **Trace toward the retained boundary.** `RouteRepair::run()` starts
+     `RouteRepair::next()` at the GAP's starting DST. More than five Tiles
+     away on either axis, `fastSearch()` ranks exits toward the retained
+     boundary. The same recursion uses item 6.1 within five Tiles on both axes.
 6. RouteRepair.cpp forward full 5x5
-7. RouteMoving.cpp moving Destination forward fast trace
-8. RouteMoving.cpp moving Source backward fast trace
 
-Only these 8 places have their own routing search/trace engines.
-They use 2 shared algo primitives:
-A. fastSearch() FastSearch.cpp
-B. fullSearch() FullSearch.cpp
+   **Entry after Docking.** `dockGrounding()` returns the occupied Takeoff or
+   Grounding proof to `traceFixedConnection()`. `dockTakeoffFromDriver()`
+   returns the occupied first jump through the backward trace to
+   `moveUnfinishedSource()`. The caller cuts the proven transit and installs the
+   requester. Its blocking repair follows item 5.1. Both entry paths use the
+   same Repair search, with full successor enumeration within five Tiles of
+   the repair target.
+
+   6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
+     `RouteRepair::next()` enumerates departures with `FullSearch::srcNodes()`
+     and `fullSearch()`. At an internal boundary it rejoins the retained DST.
+     At a terminal it calls `localSearch()` for a free DST-to-LOCAL path
+     before `RouteRepair::run()` inserts the replacement into the route.
+   6.2. **Finish a source restart.** If the GAP cannot be closed from its
+     starting DST, `RouteRepair::repairFromSource()` can restart at the
+     cut binding's driver LOCAL. It ranks SRC exits by angle outside the
+     repair window and enumerates all eligible successors inside it to join
+     a valid retained suffix or reach the mapped sink LOCAL.
+   6.3. **Repair needing endpoint preemption.** `repairFromSource()` can call
+     the `preemptGroundingTerminal()` callback for a reached, exact sink entry.
+     If gap and source completion fail, `repairTaskGapsImpl()` can try a first
+     jump from `visitTakeoffJumps()` with `preemptTakeoff()` and a proven suffix
+     from `repairFromSource()`. Any resulting cuts follow item 5.1.
+7. RouteMoving.cpp moving Destination forward fast trace
+   7.0. moving_destination_find_branch: **Select a Fanout branch point.**
+     `moveUnfinishedCell()` tries the indexed source-connected branches first.
+     If they are exhausted, it looks for another branch point in the live
+     route bindings. If the free branches fail, `visitTakeoffJumps()` can
+     select an occupied transit jump for a new branch whose exact landing
+     can host and Ground the sink. The cut and repair follow items 7.2 and 5.1.
+   7.1. moving_destination_find_place: **Trace a Fanout to a new sink placement.**
+     `routeForwardToPlacement()` traces from the selected branch point and
+     probes packing at reached Crossbars. At each candidate,
+     `localSearch()` must connect the reached DST to its input LOCAL, or
+     `borrow_complete_terminal` must supply an existing connection.
+     `anyRoutableOutputCandidate()` checks
+     local Takeoff for the candidate's connected outputs. A rejected candidate
+     leaves the trace free to try another hop.
+   7.2. moving_destination_preempt_place: **Occupied Takeoff for a move.** If free branches fail,
+     `visitTakeoffJumps()` can supply a first jump whose exact landing can host
+     the sink. The same sink probe must prove Grounding from that DST before
+     `preemptTakeoff()` cuts the occupied jump.
+   7.3. moving_destination_fix_other_inputs: **Other inputs and outputs.** Once the triggering input is routed,
+     `fpga::invalidateMovedSinkRoutes()` removes obsolete private input
+     suffixes and `unrouteSourceTree()` invalidates outputs whose drivers moved.
+     `moveInputSources()` routes the other inputs as in item 8.2. Endpoint
+     preemption cuts go through `BlockingRouteRepair::finish()` as in item 5.1.
+      Also should fix output recursively.
+   7.4. moving_destination_to_io: **Fixed or I/O sink.** `moveUnfinishedDestination()` can call
+     `moveUnfinishedSource()` for an eligible upstream driver.
+      Use fast tracing here and throw failed routing
+8. RouteMoving.cpp moving Source backward fast trace
+   8.1. moving_source_find_place: **Find the trunk from the sink.** `moveUnfinishedSource()`
+     calls `traceBackwardToTakeoff()` to start with local search and trace
+     toward the old driver position. At a reached SRC, `Docking::tryDriver()`
+     invokes the Moving placement probe. `routeOutTry()` checks the exact
+     Takeoff for the triggering output and local access for the other outputs.
+     The occupied Takeoff retry and repair follow items 1.4 and 5.1.
+     Exhausting the backward trace returns a routing failure for the trunk.
+   8.2. moving_source_fix_inputs: **Route other inputs after either move.** After the triggering route
+     is established, `moveInputSources()` calls `routeConstantTasksImmediately()`
+     for constants and tries `routeNetTask()` at the current position for each
+     unfinished ordinary input. It calls `moveUnfinishedSource()` recursively
+     if that input still needs a route, repeating the Grounding and Takeoff
+     checks for its upstream driver.
+
+The routing searches use 3 shared algo primitives:
+A. fastSearch() FastSearch.cpp forward and backwards
+B. fullSearch() FullSearch.cpp forward and backwards
+C. localSearch() LocalSearch.cpp forward and backwards
 
 ### Tracing (angle-guided) and routing (full search)
 
 **Angle-guided tracing (direction-driven routing):** try the target direction first, then nearby angles to go around obstacles; prefer short hops at the same angle.
-Select each next hop with precomputed array ordering, numeric masks and first-set-bit operations, not runtime sorting or candidate scans. Selection is O(1) for fixed-size masks, not for the whole route.
+Select each next hop with precomputed array ordering, numeric masks and first-set-bit operations. Forward tracing ranks direct exits and exits through one free LOCAL or JOINT together by their encoded SRC offsets. For a given SRC, try the direct path before eligible bridges to that SRC. Its original node ID resolves the physical jump through `dst_by_src`.
+
+**Local search:** `localSearch()` connects a mapped LOCAL to an SRC for output
+Takeoff or a DST to a mapped input LOCAL. It can use direct arcs or up to two
+JOINTs in the same Crossbar. Reverse tracing uses `localSearchEntries()` to
+enumerate the ingress DSTs. The caller selects and leases the resulting path.
 
 **Recursive hop iteration:** each angle-guided frame represents one Tile/CB hop and keeps its next untried choice in local variables. After a child fails, resume that cursor rather than restarting explored paths.
 Use direct `dst_src`, `local_src` and `joint_src` masks with `connected & ~(occupied | deadends)` for transit; retain the destination/eligible Moving endpoint exceptions described below.
-Each LOCAL or JOINT cursor step pops one available bit and takes that node's direct exit mask. It does not walk an internal chain or create another recursive frame. Recurse after a physical jump or a resolved dedicated LOCAL connection that crosses into another Tile. Backward tracing uses inverse masks and the direction from destination toward source.
+Each LOCAL or JOINT cursor step pops one available bit and takes that node's direct exit mask. A fast transit path uses at most one bridge. Forward transit recurses after a resolved SRC-to-DST jump. When either trace exhausts its fast choices, the parent resumes its cursor. Backward tracing uses inverse masks and the direction from destination toward source.
 Angle-guided tracing may revisit a Tile; it has no Tile-visit guard or extra distance-improvement acceptance rule.
-Runtime vector enumeration belongs to `FullSearch`, used by Docking and RouteRepair. Longer internal transit and terminal chains belong to Docking's bounded full search. Database loading and its stored vectors are separate and unchanged.
+Runtime vector enumeration belongs to `FullSearch`, used by Docking and RouteRepair. Docking can enumerate longer internal chains within the bounded Takeoff or Grounding search window. Database loading and its stored vectors are separate and unchanged.
 
 **Full search (combinatorial routing):** explore usable alternatives within explicit limits instead of primarily following the target angle.
 For ordinary routes and Moving, use it in bounded Grounding/Takeoff helpers and nearby partial-net repair, not chip-wide input proofs. Clock and local Const routing have their own combinatorial engines; their search paths and Docking's own candidate paths allow at most two visits to a CB. An angle-guided prefix is outside Docking's visit count.
-Fixed-endpoint Fanout branches try Grounding when they reach the target window. Grounding probes share one expansion allowance across the candidate branch points in a Fanout attempt.
+Fixed-endpoint Fanout branches try Grounding when they reach the target window.
+Grounding probes share one expansion allowance across the candidate branch
+points in a Fanout attempt. A Moving connection with fixed endpoints shares the
+same allowance across its Grounding probes and can still finish by a direct
+terminal connection after that allowance runs out. Its angle-guided trace
+bounds each candidate path using the same hop limit as fixed-endpoint Basic
+routing.
 
 `fastSearch()` in `FastSearch.cpp` selects angle-ordered SRCs and DSTs from loaded masks, including exits available through a single LOCAL or JOINT. `fullSearch()` in `FullSearch.cpp` visits numeric alternatives in order within the engine's bounded window. Each engine owns its recursive path and leases. Basic starts, retained continuations and Fanout branches all enter `TraceRouteForward`. Moving destinations and Moving sources use the corresponding trace direction with distinct counters. Repair advances forward in both its fast and full modes. A reverse Docking probe called by repair counts as Docking work.
 
-`ROUT_SEARCH_STATS` reports expanded search states for fast backward and forward traces, full forward and backward Docking, fast and full forward repair, and Moving destination and source traces. Repair counts each expansion in the mode selected at that point, so one repair can contribute to both counters. Stage-end reports give stage and process totals. With `SCALEPNR_DEBUG_LEVEL=1` or higher, reports also appear every five seconds during routing, including during a blocking search. `interval` counts expansions since the previous report or stage start, and `interval_s` gives the elapsed time.
+`ROUT_SEARCH_STATS` reports expanded search states for fast backward and forward traces, sink-originated and driver-originated Docking, fast and full forward repair, and Moving destination and source traces. Repair counts each expansion in the mode selected at that point, so one repair can contribute to both counters. Stage-end reports give stage and process totals. With `SCALEPNR_DEBUG_LEVEL=1` or higher, reports also appear every five seconds during routing, including during a blocking search. `interval` counts expansions since the previous report or stage start, and `interval_s` gives the elapsed time.
 
 **Moving.** Source moving is trying to achieve a new, routable source cell place from destination. Destination movng is trying to achieve a new, routable destination cell place from source.
 Select a legal cell packing position along the trace before trying its other inputs; do not run broad input/output routability searches to approve a position.
@@ -59,7 +237,7 @@ Then recursively route or move the input drivers. If an input fails, try another
 
 **Deadends:** each Tile has persistent, symmetric `CBState::src_deadend` and `CBState::dst_deadend` masks, separate from occupancy.
 Only `TraceRouteForward` writes SRC marks; only `TraceRouteBackward` writes DST marks. A mark requires every eligible SRC in each next Tile, or every eligible DST in each predecessor Tile for reverse tracing, to be persistently marked already. An empty eligible mask also qualifies. Occupancy blocks a hop during the current search, but leases can be released when a recursive branch returns or by later preemption; occupancy alone cannot prove a deadend that must never be rolled back.
-All forward searches, including full Docking and repair, filter SRC deadends. All reverse searches, including full reverse Takeoff and Grounding, filter DST deadends, never SRC marks.
+Forward tracing, driver-originated Docking and repair filter SRC deadends. Searches from the sink, including Docking Grounding, filter DST deadends.
 A marked jump may be used when its next Tile is the destination routing CB and the connection finishes there without another jump. A resource Tile and its mapped CB refer to that same destination.
 Source and Destination moving keep a free next hop for transit even when its Tile cannot host the cell; extend the prefix/suffix without a placement attempt there. Skip an occupied or deadend exit when its next-hop Tile cannot host the cell. An eligible next-hop Tile permits an endpoint attempt, subject to normal ownership and preemption checks. Reverse Moving applies the same rule to DST exits.
 Completed-path validation checks ownership and reservations without rechecking deadends. Lease restoration, unrouting, and preemption dont remove deadend masks.
@@ -77,6 +255,7 @@ SRC/DST describe fabric roles, not the logical driver and sink. A terminal input
 
 **Masks and jumps:** bitmask tables describe legal typed connections inside a CB, directly or through joints/locals.
 After selecting a SRC, `dst_by_src` resolves its numeric destination and grid displacement; the reverse incoming index lets backward tracing find its predecessors.
+Numeric jump IDs encode a nominal Tile offset and a lane. The name parser uses the technology map's representative offsets. Resolved jumps can span extra grid columns or rows and can exceed the encoded range. The synthetic routing puzzle packs its physical mesh offsets directly into the IDs.
 
 **Crossbar loading and type classification:** read database connectivity, compare configurations and group equal ones into shared `CBType` objects rather than copying a configuration into every Tile.
 Different numeric connectivity needs a different type/subtype; equal immutable tables and annotations can still share storage. Each Tile keeps its own mutable `CBState` occupancy and deadends.
@@ -212,14 +391,11 @@ bidirectional flood or cost-ranked whole-fabric engine. Only the bounded
 Grounding/Takeoff part of a repair may use combinatorial search. Preserve the
 typed connections and retained owners while changing traversal order.
 
-Direction-led tracing must also follow the loaded typed connectivity inside a
-crossbar. A DST may reach a SRC through one or more LOCAL nodes, and a resolved
-LOCAL link may reach another crossbar. These are numeric graph edges, not
-permission to treat a terminal pin as a jump. Moving's current-placement
-completion uses the same typed trace after the hop-only attempt fails, accepts
-only the task's mapped input pin, and retains source-connected prefix ownership
-until a complete suffix can be committed. It does not enable the general
-numeric route-search fallback used outside Moving.
+Direction-led tracing follows the loaded typed connectivity inside a crossbar.
+Forward transit can use a free `DST -> LOCAL -> SRC` relay. Bounded Docking
+can use longer LOCAL chains and resolved cross-Tile LOCAL links. Moving's
+current-placement completion accepts only the task's mapped input pin and
+retains source-connected prefix ownership until the suffix is complete.
 
 **If one routing task fails to route, it is a soft or hard routing-failure
 event and unconditionally ends the current routing stage.** Call
@@ -251,6 +427,13 @@ and Const use hard failure: diagnostics are written, then routing exits or
 throws for the incremental-run caller. Invalid task data remains a hard error.
 Partial growth, a leased takeoff, a changed placement, and a `retryable` flag
 are not successful task completion.
+
+Moving gives each unfinished input one complete-only attempt at the current placement
+before trying a source move. Report the active connection and its enclosing
+tasks and engine counters when the watchdog first detects low progress.
+Each diagnostic attempt includes the synchronous repairs of its cut bindings.
+Charge that attempt after the requester and those repairs leave the stack.
+Warn when a stored path exceeds 500 fragments.
 
 Search alternatives, backtracking, Docking, and candidate placement previews
 are internal to that task. A rejected candidate need not abort the search, but
@@ -409,25 +592,21 @@ placement probe there. An occupied or marked hop is considered only when its
 next Tile permits the endpoint placement; occupancy still requires valid
 ownership reuse or preemption. Reverse Moving applies this rule to DST marks.
 
-Grounding is the final search step for a Basic route. It uses the special
-Docking algorithm and performs a full
-combinational search using both directions within a square of radius five Tiles.
-Forward exploration follows SRC exits from the routed prefix and reverse
-exploration follows incoming wires from the destination. Reverse passes filter
-DST marks and forward passes filter SRC marks. Both allow the last connection
-to finish at the endpoint without another jump.
+Grounding is the final search step for a Basic route. A forward trace can call
+Docking when its anchor is within five Tiles of the sink. Docking searches
+backward from the sink along incoming wires toward that exact anchor. It
+filters DST deadend marks and can finish at the anchor without another jump.
 
 If the destination is already within five Tiles of the source (the existing
 Docking metric, `max(abs(dx), abs(dy)) <= 5`), try Grounding before ordinary
 forward routing. Its backward search starts at the destination input LOCAL
 and may finish at the exact source output LOCAL, including its Takeoff and
 any intervening JOINTs. LOCAL and DST identifiers are separate namespaces.
-The source output also seeds the forward walk through its legal `LOCAL -> SRC`
-Takeoff transitions. Match direct attachments and attachments through one relay
-against the exact anchor before descending into longer paths. This keeps a dense
-Crossbar from hiding a short completion behind deeper alternatives. Backward
-exploration can still follow an incoming wire whose source Tile lies outside
-the forward window, within the reverse hop limit.
+Match direct attachments and attachments through one relay against the exact
+anchor before descending into longer paths. This keeps a dense Crossbar from
+hiding a short completion behind deeper alternatives. The same reverse search
+can follow a resolved incoming wire from outside the square, within its
+reverse hop limit.
 A successful short-route Grounding skips ordinary forward routing; a failed attempt
 leaves leases unchanged and allows the normal forward search to continue.
 
@@ -470,8 +649,8 @@ starts.
    tracing from it. Direction-driven tracing does not prohibit revisiting a
    Tile through another routing node. A `Docking` object supplies the driver
    placement probe, stop check, and optional state view to this backward trace.
-   Intra-crossbar transit may use a free `DST -> LOCAL -> SRC` relay,
-   optionally through joints after the LOCAL. Preserve those typed arcs;
+   Intra-crossbar transit may use a free `DST -> LOCAL -> SRC` relay or one
+   JOINT bridge. Preserve the LOCAL's typed arcs;
    a relay is not a cell input. Pin leases and packing reservations still
    forbid using that LOCAL as transit.
    Start at the mapped input LOCAL, not only its compact DST terminal table.
@@ -537,9 +716,9 @@ This includes a complete local-only trunk: its source-position fragment can
 have no SRC jump (`jump == -1`) while its driver LOCAL is still a valid start
 for a remote suffix. Do not require an existing inter-Tile hop to discover
 that source. Keep the local trunk and its input lease intact.
-Repair can start again at the mapped driver when the retained prefix cannot
-reach a surviving fragment. A retained continuation or an intermediate LOCAL
-relay does not create a Takeoff. A proven final Grounding can preempt its exact
+After a cut, Repair can start again at the mapped driver when the retained
+prefix cannot reach a surviving fragment. A retained continuation or an
+intermediate LOCAL relay does not create a Takeoff. A proven final Grounding can preempt its exact
 DST and JOINTs after the free approach is found.
 If a replacement starts at the driver, its first jump can use the same
 Takeoff check as a newly routed connection.
@@ -569,8 +748,7 @@ same persistent SRC deadend mask as other forward searches.
    the triggering input's connection from the actual reached DST.
    Before cutting an occupied Takeoff, check Grounding from the exact landing
    DST to the candidate input LOCAL. A packable Tile alone cannot justify a cut.
-   For a placed input, retain the branch points that reached Docking while
-   checking free driver exits. Bounded preemption can still use those branches.
+   Exhausting the new sink placements fails the connection.
 3. Once the candidate is selected, move the destination's strict packing
    cluster and commit the triggering grounded suffix. Invalidate all private
    input suffixes whose sink position changed, not the unrelated shared trunks
@@ -585,8 +763,7 @@ same persistent SRC deadend mask as other forward searches.
    snapshot over a child's committed work. Exhausting parent positions reports
    the failing input as well as the final placement failure.
    Once recursive inputs reject a parent position, completing only the trigger
-   at that position cannot turn the rejected move into success. The in-place
-   completion shortcut must not bypass the remaining input requirements.
+   at that position cannot turn the rejected move into success.
 5. Recheck incident completion after nested changes and keep all displaced
    tasks accounted for. Outer task lists consult the current binding and skip
    inputs already completed recursively. A successful placement alone is not
@@ -727,9 +904,10 @@ requesting connection or a repair fails, end the stage through `failRouting`.
 
 Grounding Docking runs immediately when forward search reaches a Tile/DST
 inside the destination window, before that position's ordinary exits are
-expanded. It tries free completion first, then exact endpoint preemption
-with full replacement validation. Success ends the current connection search;
-failure resumes ordinary tracing. Revisiting a search-stack frame does not
+expanded. It searches once from the sink and can report exact endpoint
+preemption proofs for full replacement validation. A free completion takes
+precedence over those proofs. Success ends the current connection search.
+On failure, the fast trace can try its next exit. Revisiting a search-stack frame does not
 repeat an already attempted Docking operation for that same candidate prefix.
 There is no post-search sweep of saved positions and no single-position
 preemption fallback. The search stack itself retains the current prefix and
@@ -738,7 +916,7 @@ untried exits, as required for backtracking.
 Docking keeps active paths in recursive calls. Each call tries a numeric hop
 and returns to its caller on failure. It reports free attachments and complete
 paths that need only the first Takeoff jump or final Grounding entry released.
-An occupied transit hop stops that branch of either search.
+An occupied transit hop stops that branch of the search.
 
 When source repair replaces a route that supplied another fanout's shared
 prefix, prefix ownership transfer includes its ending DST. That lease may

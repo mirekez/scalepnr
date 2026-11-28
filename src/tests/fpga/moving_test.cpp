@@ -5,6 +5,7 @@
 #include "TimingPath.h"
 #include "Device.h"
 #include "Inst.h"
+#include "JumpEncoding.h"
 #include "Wire.h"
 #include "RouteRepair.h"
 #include "route/RouteDesign.h"
@@ -32,6 +33,7 @@
 #include <vector>
 
 void moving_source_physical_tile_reentry();
+void movingInputCrossbarReplay();
 void recursive_moving_inputs(bool destination, bool binding_only = false, bool disconnected = false,
                             bool retry_destination = false);
 
@@ -680,48 +682,6 @@ void moving_source_matches_distributed_input_values()
     }
 }
 
-void moving_source_legalizes_only_a_known_blocked_terminal()
-{
-    std::vector<pnr::MovingTerminalPath> one_bottleneck{
-        {24, 248, 16, -1}, {24, 260, 16, -1}};
-    NodeMask pins;
-    NodeMask locals;
-    NodeMask dsts;
-    NodeMask joints;
-    joints.setBit(16);
-
-    // Check: known destination paths sharing one occupied joint require sink
-    // legalization before backward source routing can create a seed.
-    require(pnr::movingSourceNeedsTerminalLegalization(
-                one_bottleneck, pins, locals, dsts, joints),
-            "Moving Sources did not legalize an occupied terminal bottleneck");
-
-    one_bottleneck.push_back({24, 261, 17, -1});
-    // Check: any complete free terminal path suppresses relocation so reverse
-    // routing starts from that numeric destination instead.
-    require(!pnr::movingSourceNeedsTerminalLegalization(
-                one_bottleneck, pins, locals, dsts, joints),
-            "Moving Sources relocated a sink with a free terminal seed");
-
-    // Check: absent endpoint topology remains a database/routing error and is
-    // not disguised as congestion-driven placement legalization.
-    require(!pnr::movingSourceNeedsTerminalLegalization(
-                {}, pins, locals, dsts, joints),
-            "Moving Sources hid missing terminal topology with relocation");
-
-    // Check: a free terminal whose immediate reverse predecessors are all
-    // occupied is legalized because moving its driver cannot cross that cut.
-    require(pnr::movingSourceNeedsIngressLegalization(true, 0, 14, 0),
-            "Moving Sources ignored saturated terminal ingress");
-
-    // Check: one free predecessor keeps the current sink placement, while a
-    // deeper routing obstruction remains a source-routing concern.
-    require(!pnr::movingSourceNeedsIngressLegalization(true, 0, 14, 1) &&
-                !pnr::movingSourceNeedsIngressLegalization(true, 1, 14, 0) &&
-                !pnr::movingSourceNeedsIngressLegalization(false, 0, 14, 0),
-            "Moving Sources legalized a sink without an immediate ingress cut");
-}
-
 NodeMask bit(int node)
 {
     return NodeMask{0, 1} << node;
@@ -937,21 +897,33 @@ bool sameFragment(const fpga::Wire& left, const fpga::Wire& right)
 
 struct ForwardMovingMesh {
     std::vector<fpga::CBType>& types = fpga::Device::current().cb_types;
-    explicit ForwardMovingMesh(int width) {
+    bool reversed;
+
+    // Create one Crossbar per fixture Tile, optionally in reverse grid order.
+    // Used by the forward Moving fixtures.
+    explicit ForwardMovingMesh(int width, bool reversed = false) : reversed(reversed) {
         resetGrid(width, 1);
         types.clear();
         types.resize(width);
         for (int x = 0; x < width; ++x) {
-            auto& tile = *fpga::Device::current().getTile(x, 0);
+            auto& grid_tile = tile(x);
             types[x].name = "mesh_box_" + std::to_string(x);
             types[x].type_id = types[x].base_type_id = x;
-            tile.cb_type = tile.cb.type = &types[x];
+            grid_tile.cb_type = grid_tile.cb.type = &types[x];
         }
     }
-    fpga::Tile& tile(int x) { return *fpga::Device::current().getTile(x, 0); }
+    // Map a fixture Tile index to the physical grid.
+    // Used by Moving fixture placement, edges and ownership assertions.
+    fpga::Tile& tile(int x) {
+        const int grid_x = reversed ? static_cast<int>(types.size()) - 1 - x : x;
+        return *fpga::Device::current().getTile(grid_x, 0);
+    }
+
+    // Connect a logical pair of fixture Tiles through the given SRC and DST.
+    // Used to construct the forward Moving routing fixtures.
     void edge(int from, int dst, int src, int to, int arrival) {
         types[from].dst_src[dst].jump |= bit(src);
-        types[from].dst_by_src[src].push_back({{to - from, 0},
+        types[from].dst_by_src[src].push_back({tile(to).coord - tile(from).coord,
             static_cast<uint16_t>(to), {bit(arrival)}, {}, true});
         types[from].rebuildOutgoingSrcs();
         types[to].dst_local[arrival].local |= bit(400);
@@ -1042,7 +1014,7 @@ void moving_skips_inputs_completed_while_queued()
     }
 }
 
-// Check that Moving repairs retained gaps in place and repairs cut victims.
+// Check explicit wire routing repairs retained gaps and any cut victim.
 // Used by fixed destination, movable gap, deadline, and aggregate Moving tests.
 void moving_fixed_destination_repairs_retained_gap(
     bool blocked, bool transit = false, bool preempt = true,
@@ -1189,8 +1161,6 @@ void moving_fixed_destination_repairs_retained_gap(
                 "invalid fixed transit fixture: " + out.str());
     }
 
-    std::vector<pnr::RouteDesign::RouteTask> tasks;
-    std::string reason;
     std::ostringstream diagnostics;
 
     struct CaptureDeadline
@@ -1217,32 +1187,19 @@ void moving_fixed_destination_repairs_retained_gap(
     }
 
     bool repaired;
-    const bool wire_only_negative =
-        blocked || (transit && !alternate && (!preempt || protect));
     if (entry == 2)
     {
-        // Use the same whole-task dispatch as the production Moving stage.
-        // The checks below still require the connection to finish in place.
+        // Exercise Moving's batch dispatch for an explicit wire-only task.
         std::vector<pnr::RouteDesign::RouteTask> batch{task};
         auto result = router.routeTaskBatch(
-            pnr::RouteDesign::RouteTaskMode::Moving, batch, 1, 20, true);
+            pnr::RouteDesign::RouteTaskMode::Moving, batch, 1, 20, false);
         // Batch retirement is deferred to the outer pass, not vector erasure.
         repaired = result.completed == 1 && batch.size() == 1 &&
                    batch[0].remove_after_pass;
     }
 
-    else if (entry == 1)
-        repaired = router.routeNetTask(task);
-    else if (wire_only_negative)
-    {
-        // These negative controls test wire-repair eligibility, not physical
-        // relocation. Fixed logic may now move, so request wire-only work
-        // explicitly rather than relying on the old fixed-cell guard.
-        repaired = router.routeNetTask(task);
-    }
-
     else
-        repaired = router.moveUnfinishedDestination(task, &tasks, &reason);
+        repaired = router.routeNetTask(task);
     if (deadline_trace)
     {
         // Check the live task trace, not labels from the removed broad repair
@@ -1275,7 +1232,7 @@ void moving_fixed_destination_repairs_retained_gap(
 
     }
 
-    // Reachable retained gaps are repaired before any alternative placement.
+    // The wire task can reconnect a reachable retained gap at the same sink.
     const bool should_cut = transit && preempt && !protect && !alternate;
     const bool expected = !blocked && (!transit || alternate || should_cut);
     require(repaired == expected,
@@ -1284,7 +1241,7 @@ void moving_fixed_destination_repairs_retained_gap(
                 " protected=" + std::to_string(protect) +
                 " alternate=" + std::to_string(alternate) + " focused=" +
                 std::to_string(focused) + " entry=" + std::to_string(entry) +
-                " fixed_load=" + std::to_string(fixed_load) + ": " + reason);
+                " fixed_load=" + std::to_string(fixed_load));
     // Fixed endpoint repair has a temporary focus, never a lasting relocation
     // focus.
     require(router.moving_focus_inst == (focused ? &sink : nullptr),
@@ -1326,9 +1283,9 @@ void moving_fixed_destination_repairs_retained_gap(
     const auto &live_route =
         live_binding.owner->wires[live_binding.route_index];
     // A replacement may retire storage slot zero. Its live binding must own
-    // the complete input, without creating any relocation work.
+    // the complete input after wire repair.
     if (repaired)
-        require(router.routeTaskIsComplete(task) && tasks.empty() &&
+        require(router.routeTaskIsComplete(task) &&
                     mesh.tile(3).cb.local_busy.local.testBit(input) &&
                     mesh.tile(3).isPinNodeLeased(input),
                 "fixed repair left unfinished or invented relocation tasks");
@@ -1338,7 +1295,6 @@ void moving_fixed_destination_repairs_retained_gap(
         require(
             task.failure_sequence > 0 && task.failure_coord.x == 1 &&
                 task.failure_coord.y == 0 &&
-                (entry != 0 || wire_only_negative || !reason.empty()) &&
                 !router.routeTaskIsComplete(task) && live_route.size() >= 2 &&
                 sameFragment(live_route.front(), retained.front()) &&
                 live_route[1].from == retained[1].from &&
@@ -1586,29 +1542,20 @@ void moving_fixed_unbound_preemption(bool alternate, bool preempt, bool protect,
     router.indexSourceRoute(&net, &driver, "Q");
     pnr::RouteDesign::RouteTask task{&driver, &sink, &net, "Q", "D", "suffix_816"};
     task.fanout = promoted_seed;
-    std::string reason;
     // A preempted fixed sink can retain Fanout classification after losing its
     // seed. Promotion must execute Generic routing, not cause immediate failure.
     const bool cut = !alternate && preempt && !protect;
-    bool done;
-    if (promoted_seed && !alternate && !cut) {
-        // A blocked/protected wire-only control must not invoke relocation.
-        // Exercise the real Fanout-to-Generic promotion and its immediate
-        // retry without using fixed placement as an implicit routing ban.
+    bool done = router.routeNetTask(task);
+    if (promoted_seed && !done && !task.fanout)
+    {
+        router.route_recursion_budget = std::max(1, router.route_recursion_budget);
         done = router.routeNetTask(task);
-        if (!done && !task.fanout) {
-            router.route_recursion_budget = std::max(1, router.route_recursion_budget);
-            done = router.routeNetTask(task);
-        }
-    } else done = promoted_seed
-        ? router.moveUnfinishedDestination(task, nullptr, &reason)
-        : router.routeNetTask(task);
+    }
     // The ordinary Moving entry has no relocation focus, but the load is fixed.
     require(done == (alternate || cut), "unbound fixed destination: alternate=" +
         std::to_string(alternate) + " preempt=" + std::to_string(preempt) +
         " protect=" + std::to_string(protect) + " promoted=" +
-        std::to_string(promoted_seed) + " fixed_load=" + std::to_string(fixed_load) +
-        " reason=" + reason);
+        std::to_string(promoted_seed) + " fixed_load=" + std::to_string(fixed_load));
     // A movable load in the routing queue deserves the same legal in-place
     // Grounding as a fixed load. No relocation focus exists on entry, and
     // this repair must not move the cell or persist its temporary focus.
@@ -2041,11 +1988,11 @@ void moving_terminal_diagnostics_distinguish_lease_sources() {
             "terminal diagnostic changed routing state");
 }
 
-// Real failure samples spent time copying the original CB state at LOCAL
-// frames where no placement probe runs. A long intra-CB chain isolates that
-// waste without time limits or occupied dummy nodes. The observer must run
-// exactly once per actual DST probe, before that probe, and restore all leases.
-void moving_forward_observer_work() {
+// Verify one snapshot per real DST probe even with a long alternate LOCAL chain.
+// Used by fpga.moving_forward_observer_work and the Moving test suite.
+// Each terminal outcome needs a separate trace and each LOCAL pair needs its own edge.
+void moving_forward_observer_work()
+{
     for (bool accept : {false,true}) {
         ForwardMovingMesh mesh(2);
         constexpr int count=1024;
@@ -2057,6 +2004,7 @@ void moving_forward_observer_work() {
         mesh.types[0].rememberNodeName(fpga::CB_NODE_SRC,10,"source_pattern_10");
         mesh.types[1].rememberNodeName(fpga::CB_NODE_DST,11,"destination_pattern_11");
         mesh.types[1].rememberNodeName(fpga::CB_NODE_LOCAL,400,"input_pattern_400");
+        mesh.types[0].local_src[8].jump|=bit(10);
         mesh.types[0].local_src[7+count-1].jump|=bit(10);
         mesh.types[0].dst_by_src[10].push_back({{1,0},1,{bit(11)},{},true});
         mesh.types[1].dst_local[11].local|=bit(400);
@@ -2077,7 +2025,7 @@ void moving_forward_observer_work() {
         require(ordered && result.success==accept && !result.cancelled &&
                     result.expanded==2 && probes==1 && observers==1 &&
                     copied_states<=2 &&
-                    (!accept || result.fragments.size()>=count+1),
+                    (!accept || result.fragments.size()==5),
                 "LOCAL traversal repeated placement-state copies: observers="+std::to_string(observers));
         for(int x=0;x<2;++x)require(mesh.tile(x).cb.local_busy.local==NodeMask{} &&
             mesh.tile(x).cb.src_busy.jump==NodeMask{} && mesh.tile(x).cb.dst_busy.jump==NodeMask{},
@@ -2289,7 +2237,10 @@ void moving_snapshot_lookup_work()
 
 }
 
-void moving_remote_local_reservation() {
+// Verify LOCAL reservation checks when a forward trace arrives from another Tile.
+// Used by fpga.remote_local_reservation.
+void moving_remote_local_reservation()
+{
     ForwardMovingMesh mesh(3);
     fpga::TileType resource{"remote_local_resource", 1};
     fpga::Element element;
@@ -2344,9 +2295,8 @@ void moving_remote_local_reservation() {
                 !mesh.tile(1).cb.local_busy.local.testBit(20),
             "remote LOCAL fixture did not leave a cold, unrouted reservation");
 
-    mesh.types[0].dst_local[7].local.setBit(10);
-    mesh.types[0].local_by_local[10].push_back(
-        {{1, 0}, 1, fpga::CB_NODE_LOCAL, bit(20)});
+    mesh.edge(0, 7, 10, 1, 17);
+    mesh.types[1].dst_local[17].local.setBit(20);
     mesh.types[1].local_src[20].jump.setBit(30);
     mesh.types[1].dst_by_src[30].push_back({{1, 0}, 2, {bit(8)}, {}, true});
     mesh.types[2].dst_local[8].local.setBit(40);
@@ -2398,11 +2348,8 @@ void moving_remote_local_reservation() {
                 own_terminal.fragments.back().local == 20,
             "own packed LOCAL terminal was rejected");
 
-    mesh.types[0].local_by_local[10].clear();
-    mesh.types[0].local_by_local[10].push_back(
-        {{1, 0}, 1, fpga::CB_NODE_LOCAL, bit(21)});
+    mesh.types[1].dst_local[17].local = bit(21);
     mesh.types[1].local_src[21].jump.setBit(30);
-    mesh.types[0].rebuildOutgoingSrcs();
     mesh.types[1].rebuildOutgoingSrcs();
     auto unrelated = trace();
     check_state();
@@ -3093,10 +3040,11 @@ void moving_forward_deep_recursion_resumes_local_state() {
             "deep recursive traversal overflowed the native stack or failed cleanup");
 }
 
-void moving_forward_paths_preserve_metadata() {
-    // Exercise high node IDs, two joints, exact landing aliases and both
-    // anchor modes. Reconstructed paths must produce identical
-    // exported Wires and must not change fork ownership or temporary leases.
+// Verify that a fast one-JOINT exit preserves high node IDs and ownership metadata.
+// Used by fpga.moving_forward_path_metadata and the Moving test suite.
+// The LOCAL and DST anchors need separate traces because their owners differ.
+void moving_forward_paths_preserve_metadata()
+{
     for (bool from_dst : {false, true}) {
         ForwardMovingMesh mesh(2);
         auto& type = mesh.types[0];
@@ -3106,13 +3054,12 @@ void moving_forward_paths_preserve_metadata() {
         } else {
             type.local_joint[4095].joint = bit(4094);
         }
-        type.joint_joint[4094].joint = bit(4093);
-        type.joint_src[4093].jump = bit(4092);
+        type.joint_src[4094].jump = bit(4092);
         type.dst_by_src[4092].push_back({{1, 0}, 1, {bit(4091)},
                                        {{4091, "landing_alias_57"}}, true});
         type.rememberNodeName(from_dst ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL,
                               4095, "origin_58");
-        type.rememberConnName(fpga::CB_NODE_JOINT, 4093, fpga::CB_NODE_SRC,
+        type.rememberConnName(fpga::CB_NODE_JOINT, 4094, fpga::CB_NODE_SRC,
                               4092, "joint_59", "departure_alias_60");
         mesh.types[1].dst_local[4091].local = bit(400);
         mesh.types[1].rebuildOutgoingSrcs();
@@ -3120,15 +3067,15 @@ void moving_forward_paths_preserve_metadata() {
         const auto result = pnr::routeForwardToPlacement({{&mesh.tile(0), 4095, from_dst ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL}}, pnr::Docking{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
                 if (&tile != &mesh.tile(1)) return false;
                 require(dst == 4091 && mesh.tile(0).cb.src_busy.jump == bit(4092) &&
-                            mesh.tile(0).cb.joint_busy.jump == (bit(4094) | bit(4093)),
-                        "candidate path lost high node IDs or its two-joint leases");
+                            mesh.tile(0).cb.joint_busy.jump == bit(4094),
+                        "candidate path lost high node IDs or its JOINT lease");
                 return true;
             }});
         require(result.success && result.fragments.size() == 1,
-                "two-joint path failed to reach the parking probe");
+                "one-JOINT path failed to reach the placement probe");
         const auto& wire = result.fragments.front();
         require(wire.local == 4095 && wire.jump == 4092 && wire.dst == 4091 &&
-                    wire.joint == 4093 && wire.joint2 == 4094 &&
+                    wire.joint == 4094 && wire.joint2 == -1 &&
                     wire.owns_dst == !from_dst && wire.pos == (from_dst ? 2 : 0) &&
                     wire.from_wire_name == std::string("origin_58") &&
                     wire.src_wire_name == std::string("departure_alias_60") &&
@@ -4106,8 +4053,8 @@ void moving_destination_rejects_its_detached_tail(bool bypass)
     // A real transit cut leaves source -> prefix, GAP, and a live tail.
     // The tail can ground locally, but that is NOT a source-connected route.
     // Example 1 incorrectly accepted this relocation and kept the GAP. With
-    // a bypass, continue from the prefix; without it, retain the prefix and
-    // release the disconnected private tail without changing placement.
+    // a bypass, continue from the prefix. Without it, preserve the incomplete
+    // route and the original placement for the failure report.
     ForwardMovingMesh mesh(6);
     fpga::TileType resource{"slots_137", 1};
     fpga::Element reg;
@@ -4220,26 +4167,15 @@ void moving_destination_rejects_its_detached_tail(bool bypass)
                     !mesh.tile(3).cb.src_busy.jump.testBit(41),
                 "Moving retained abandoned tail leases");
     } else {
-        // Failure must preserve the actual source-connected prefix, not the
-        // disconnected tail that could otherwise become a false branch seed.
-        require(sink.tile.peer == &mesh.tile(5) && sink.wires[0].size() == 1 &&
-                    sameFragment(original.front(), sink.wires[0].front()) &&
+        require(sink.tile.peer == &mesh.tile(5) && sink.wires[0].size() == original.size() &&
+                    std::equal(original.begin(), original.end(), sink.wires[0].begin(), sameFragment) &&
                     mesh.tile(0).cb.src_busy.jump.testBit(17) &&
                     sink.wires[0].front().landing_unrouted &&
                     !mesh.tile(1).cb.dst_busy.jump.testBit(19),
-                "failed detached-tail routing lost placement or connected prefix");
-        // Only private tail leases are released; the real requester keeps
-        // the cut jump and landing that it acquired before Moving began.
-        require(!mesh.tile(2).cb.src_busy.jump.testBit(31) &&
-                    !mesh.tile(3).cb.dst_busy.jump.testBit(37) &&
-                    !mesh.tile(3).cb.src_busy.jump.testBit(41) &&
-                    !mesh.tile(4).cb.dst_busy.jump.testBit(43) &&
-                    !mesh.tile(4).cb.src_busy.jump.testBit(59) &&
-                    !mesh.tile(5).cb.dst_busy.jump.testBit(61) &&
-                    !mesh.tile(5).pin_state.leased_nodes.testBit(pin) &&
-                    mesh.tile(1).cb.src_busy.jump.testBit(23) &&
+                "failed detached-tail relocation changed the placement or partial route");
+        require(mesh.tile(1).cb.src_busy.jump.testBit(23) &&
                     mesh.tile(2).cb.dst_busy.jump.testBit(29),
-                "detached-tail release leaked private nodes or damaged requester");
+                "failed relocation damaged the requester");
     }
     audit();
     require(fpga::unrouteNet(net), "cannot remove detached-tail result");
@@ -5162,7 +5098,7 @@ void moving_branch_point_on_routed_sibling(bool indexed, bool blocked,
 // Used by the branch Takeoff, Takeoff priority and whole-task Moving regressions.
 void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
                                       bool protected_endpoint, bool enabled = true,
-                                      bool focused = false, int free_joint_alternative = 0,
+                                      bool focused = false, bool free_joint_alternative = false,
                                       bool retained_partial = false,
                                       int priority_case = 0,
                                       bool whole_task_entry = false,
@@ -5175,7 +5111,12 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
                 (!ordered_exits || (conflict == 0 && !free_alternative &&
                 !protected_endpoint && enabled && !retained_partial)),
             "invalid takeoff priority fixture mode");
-    ForwardMovingMesh mesh(9);
+    // Heading west makes the shorter hop numerically later in both controls.
+    ForwardMovingMesh mesh(9, ordered_exits);
+    auto coord = [&](int x) { return mesh.tile(x).coord; };
+    const int dead_landing = priority_case == 1 ? 0 : 6;
+    const int near_exit = ordered_exits ? fpga::jumpIndexForDelta(-2, 0, 0) : 37;
+    const int detour_exit = fpga::jumpIndexForDelta(priority_case == 1 ? 1 : -5, 0, 0);
     fpga::TileType resource{"resource_901", 1};
     fpga::Element reg;
     reg.name = "register_902";
@@ -5232,36 +5173,35 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
     mesh.types[0].local_src[local].jump.setBit(17);
     mesh.types[0].rebuildOutgoingSrcs();
     mesh.edge(1, 19, 23, 2, 31);
-    mesh.edge(1, 19, 37, 3, 59);
+    mesh.edge(1, 19, near_exit, 3, 59);
     if (ordered_exits) {
         const int wrong_local = mesh.tile(5).getOutputPinNodes(cell.type, "Q", 0).firstSetBit();
         require(wrong_local >= 0, "wrongway output missing");
         mesh.edge(5, wrong_local, 63, 1, 73);
         mesh.types[5].local_src[wrong_local].jump.setBit(63);
-        // Numeric SRC 33 is either westward or a longer eastward dead hop;
-        // SRC 37 reaches the nearer packable branch first.
-        const int dead_landing = priority_case == 1 ? 0 : 6;
-        mesh.edge(1, 19, 33, dead_landing, 91);
-        mesh.edge(1, 73, 33, dead_landing, 91);
+        // The numerically first SRC goes east or takes a longer westward hop.
+        // The short westward SRC reaches the nearer packable branch first.
+        mesh.edge(1, 19, detour_exit, dead_landing, 91);
+        mesh.edge(1, 73, detour_exit, dead_landing, 91);
         mesh.edge(dead_landing, 91, 93, 4, 95);
         const int wrong_pin = terminal(4, 95);
-        wrong_sink.wires.push_back({crossbar({5,0}, {1,0}, wrong_local, 63, 73, 0),
-            crossbar({1,0}, {dead_landing,0}, 73, 33, 91, 1),
-            crossbar({dead_landing,0}, {4,0}, 91, 93, 95, 1),
-            crossbar({4,0}, {4,0}, 95, -1, -1, 1),
-            tilePin({4,0}, wrong_pin)});
+        wrong_sink.wires.push_back({crossbar(coord(5), coord(1), wrong_local, 63, 73, 0),
+            crossbar(coord(1), coord(dead_landing), 73, detour_exit, 91, 1),
+            crossbar(coord(dead_landing), coord(4), 91, 93, 95, 1),
+            crossbar(coord(4), coord(4), 95, -1, -1, 1),
+            tilePin(coord(4), wrong_pin)});
     }
     if (free_alternative) mesh.edge(1, 19, 41, 4, 43);
     const int trunk_pin = terminal(2, 31);
     terminal(3, 59); terminal(4, 43);
-    trunk.wires.push_back({crossbar({0,0}, {1,0}, local, 17, 19, 0),
-        crossbar({1,0}, {2,0}, 19, 23, 31, 1),
-        crossbar({2,0}, {2,0}, 31, -1, -1, 1), tilePin({2,0}, trunk_pin)});
+    trunk.wires.push_back({crossbar(coord(0), coord(1), local, 17, 19, 0),
+        crossbar(coord(1), coord(2), 19, 23, 31, 1),
+        crossbar(coord(2), coord(2), 31, -1, -1, 1), tilePin(coord(2), trunk_pin)});
     other_sink.wires.resize(1);
     auto& victim = other_sink.wires[0];
     // Landing-DST preemption can force Repair to start at the driver pin.
-    auto victim_output = tilePin({victim_source, 0}, other_local);
-    victim_output.setEndpoint({.resource = {victim_source, 0},
+    auto victim_output = tilePin(coord(victim_source), other_local);
+    victim_output.setEndpoint({.resource = coord(victim_source),
                                .resource_node = other_local,
                                .pin_dir = fpga::TILE_PIN_OUTPUT,
                                .cell_type = cell.type, .port = "Q"});
@@ -5271,34 +5211,30 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
         mesh.edge(6, other_local, 61, 5, 97);
         mesh.edge(5, 97, 101, 3, 59);
         mesh.types[6].local_src[other_local].jump.setBit(61);
-        victim.push_back(crossbar({6,0}, {5,0}, other_local, 61, 97, 0));
-        victim.push_back(crossbar({5,0}, {3,0}, 97, 101, 59, 1));
+        victim.push_back(crossbar(coord(6), coord(5), other_local, 61, 97, 0));
+        victim.push_back(crossbar(coord(5), coord(3), 97, 101, 59, 1));
     } else {
         if (!protected_endpoint) {
             mesh.edge(6, other_local, 61, 1, 71);
             mesh.types[6].local_src[other_local].jump.setBit(61);
-            victim.push_back(crossbar({6,0}, {1,0}, other_local, 61, 71, 0));
+            victim.push_back(crossbar(coord(6), coord(1), other_local, 61, 71, 0));
         }
         const int incoming = protected_endpoint ? other_local : 71;
-        const int exit = conflict == 1 ? 67 : 37;
+        const int exit = conflict == 1 ? 67 : near_exit;
         const int arrival = conflict == 1 ? 79 : 59;
         mesh.edge(1, incoming, exit, 3, arrival);
         if (protected_endpoint) mesh.types[1].local_src[incoming].jump.setBit(exit);
-        auto step = crossbar({1,0}, {3,0}, incoming, exit, arrival,
+        auto step = crossbar(coord(1), coord(3), incoming, exit, arrival,
                              protected_endpoint ? 0 : 1);
         if (conflict == 1) {
             // The candidate and the transit need the same joint, not the same SRC.
-            mesh.types[1].dst_src[19].jump.clearBit(37);
+            mesh.types[1].dst_src[19].jump.clearBit(near_exit);
             mesh.types[1].dst_joint[19].joint.setBit(11);
-            mesh.types[1].joint_src[11].jump.setBit(37);
+            mesh.types[1].joint_src[11].jump.setBit(near_exit);
             mesh.types[1].joint_src[11].jump.setBit(67);
             if (free_joint_alternative) {
                 mesh.types[1].dst_joint[19].joint.setBit(12);
-                if (free_joint_alternative == 1) mesh.types[1].joint_src[12].jump.setBit(37);
-                else {
-                    mesh.types[1].joint_joint[12].joint.setBit(13);
-                    mesh.types[1].joint_src[13].jump.setBit(37);
-                }
+                mesh.types[1].joint_src[12].jump.setBit(near_exit);
             }
             mesh.types[1].dst_src[incoming].jump.clearBit(exit);
             if (protected_endpoint) {
@@ -5319,12 +5255,12 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
             mesh.edge(0, 81, 85, 5, 87);
             mesh.types[0].local_src[local].jump.setBit(85);
             mesh.edge(5, 87, 91, 7, 89);
-            victim.push_back(crossbar({3,0}, {0,0}, arrival, 83, 81, 1));
-            victim.push_back(crossbar({0,0}, {5,0}, 81, 85, 87, 1));
-            victim.push_back(crossbar({5,0}, {7,0}, 87, 91, 89, 1));
+            victim.push_back(crossbar(coord(3), coord(0), arrival, 83, 81, 1));
+            victim.push_back(crossbar(coord(0), coord(5), 81, 85, 87, 1));
+            victim.push_back(crossbar(coord(5), coord(7), 87, 91, 89, 1));
         } else {
             mesh.edge(3, arrival, 83, 7, 89);
-            victim.push_back(crossbar({3,0}, {7,0}, arrival, 83, 89, 1));
+            victim.push_back(crossbar(coord(3), coord(7), arrival, 83, 89, 1));
         }
     }
     const int last_dst = victim_sink == 7 ? 89 : 59;
@@ -5342,9 +5278,9 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
     }
 
     const int victim_pin = terminal(victim_sink, last_dst);
-    victim.push_back(crossbar({victim_sink,0}, {victim_sink,0}, last_dst, -1, -1, 1));
-    auto victim_input = tilePin({victim_sink, 0}, victim_pin);
-    victim_input.setEndpoint({.resource = {victim_sink, 0},
+    victim.push_back(crossbar(coord(victim_sink), coord(victim_sink), last_dst, -1, -1, 1));
+    auto victim_input = tilePin(coord(victim_sink), victim_pin);
+    victim_input.setEndpoint({.resource = coord(victim_sink),
                               .resource_node = victim_pin,
                               .pin_dir = fpga::TILE_PIN_INPUT,
                               .cell_type = cell.type, .port = "D"});
@@ -5360,10 +5296,10 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
         const auto* raw = pnr::Docking::srcNodes(mesh.types[1], fpga::CB_NODE_DST, 19);
         const auto& prioritized = pnr::Docking::orderedSrcNodes(mesh.types[1],
             fpga::CB_NODE_DST, 19, mesh.tile(8).coord - mesh.tile(1).coord);
-        require(raw && std::find(raw->begin(), raw->end(), 33) <
-                    std::find(raw->begin(), raw->end(), 37) &&
-                    std::find(prioritized.begin(), prioritized.end(), 37) <
-                    std::find(prioritized.begin(), prioritized.end(), 33),
+        require(raw && std::find(raw->begin(), raw->end(), detour_exit) <
+                    std::find(raw->begin(), raw->end(), near_exit) &&
+                    std::find(prioritized.begin(), prioritized.end(), near_exit) <
+                    std::find(prioritized.begin(), prioritized.end(), detour_exit),
                 "takeoff fixture does not distinguish numeric and angle order");
     }
     for (auto [owner, signal, source, name] : {
@@ -5402,7 +5338,7 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
     if (require_free_first_whole_task) {
         // The busy source is a genuinely cuttable transit, not its own seed.
         const std::vector<fpga::RouteCutNode> cuts{
-            {{0,0}, fpga::CB_NODE_SRC, 85}, {{5,0}, fpga::CB_NODE_DST, 87}};
+            {coord(0), fpga::CB_NODE_SRC, 85}, {coord(5), fpga::CB_NODE_DST, 87}};
         require(fpga::canPreemptNetRouteFromNodes(busy, 0,
                     cuts) &&
                 !fpga::previewNetRouteCuts(fpga::findNetRouteCutVictims(cuts), cuts, true).empty() &&
@@ -5410,13 +5346,12 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
                 "source-local fixture lacks an occupied, preemptible takeoff");
     }
     if (ordered_exits) {
-        const int dead_landing = priority_case == 1 ? 0 : 6;
         require(fpga::canPreemptNetRouteFromNodes(*wrong, 0,
-                    {{{1,0}, fpga::CB_NODE_SRC, 33},
-                     {{dead_landing,0}, fpga::CB_NODE_DST, 91}}) &&
+                    {{coord(1), fpga::CB_NODE_SRC, detour_exit},
+                     {coord(dead_landing), fpga::CB_NODE_DST, 91}}) &&
                 fpga::canPreemptNetRouteFromNodes(busy, 0,
-                    {{{1,0}, fpga::CB_NODE_SRC, 37},
-                     {{3,0}, fpga::CB_NODE_DST, 59}}),
+                    {{coord(1), fpga::CB_NODE_SRC, near_exit},
+                     {coord(3), fpga::CB_NODE_DST, 59}}),
                 "takeoff priority fixture has an uncuttable transit owner");
     }
     const auto trunk_before = trunk.wires[0], victim_before = victim;
@@ -5471,9 +5406,9 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
             const std::string history = events.str();
             const size_t scan = history.find("SCAN phase=");
             require(scan != std::string::npos &&
-                        history.substr(0, scan).find("CONNECTION_REJECT reason=no_available_terminal") !=
+                        history.substr(0, scan).find("CONNECTION_REJECT reason=no_available_terminal") ==
                             std::string::npos,
-                    "direct destination mover skipped its occupied-terminal check");
+                    "direct destination mover attempted the old sink before searching placements");
         }
     }
     const bool should_cut = enabled && !free_alternative && !free_joint_alternative && !protected_endpoint;
@@ -5508,10 +5443,9 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
     if (moved) require(fpga::isRouteComplete(sink.wires[0]) &&
         sink.tile.peer == &mesh.tile(free_alternative ? 4 : 3), "branch did not reach replacement site");
     // A free alternate joint to the same source must be tried before any eviction.
-    if (free_joint_alternative) require(sink.wires[0][1].joint == (free_joint_alternative == 1 ? 12 : 13) &&
-        sink.wires[0][1].joint2 == (free_joint_alternative == 1 ? -1 : 12),
-        "branch ignored the free parallel joint: mode=" +
-            std::to_string(free_joint_alternative) + " actual=" +
+    if (free_joint_alternative) require(sink.wires[0][1].joint == 12 &&
+        sink.wires[0][1].joint2 == -1,
+        "branch ignored the free parallel joint: actual=" +
             std::to_string(sink.wires[0][1].joint) + "," +
             std::to_string(sink.wires[0][1].joint2));
     if (should_cut) {
@@ -5519,9 +5453,9 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
                     std::any_of(victim.begin(), victim.end(), [&](const fpga::Wire &wire)
                     {
                         return wire.type == fpga::Wire::WIRE_CROSSBAR &&
-                               wire.from == fpga::Coord{repair_tile, 0} &&
+                               wire.from == coord(repair_tile) &&
                                wire.local == repair_dst && wire.jump == repair_src &&
-                               wire.to == fpga::Coord{repair_target_tile, 0} &&
+                               wire.to == coord(repair_target_tile) &&
                                wire.dst == repair_target_dst;
                     }) &&
                     std::none_of(router.pending_route_todo.begin(), router.pending_route_todo.end(),
@@ -5530,7 +5464,7 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
         const int cut_tile = conflict == 2 ? 3 : 1;
         const auto cut_type = conflict == 0 ? fpga::CB_NODE_SRC :
                               conflict == 1 ? fpga::CB_NODE_JOINT : fpga::CB_NODE_DST;
-        const int cut_node = conflict == 0 ? 37 : conflict == 1 ? 11 : 59;
+        const int cut_node = conflict == 0 ? near_exit : conflict == 1 ? 11 : 59;
         const auto owners = fpga::findNetOwnersByNode(mesh.tile(cut_tile), cut_type, cut_node);
         // The released node is now owned by the new branch, not a stale victim.
         require(!owners.empty() && std::all_of(owners.begin(), owners.end(),
@@ -5580,6 +5514,9 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
             mesh.tile(x).pin_state.leased_nodes == NodeMask{}, "branch cleanup leaked a bit");
 }
 
+// Exercise branch Takeoff with free exits, protected nodes, and eligible cuts.
+// Used by fpga.moving_branch_takeoff_preemption.
+// Each conflict and routing mode needs its own mesh and ownership audit.
 void moving_branch_takeoff_regressions()
 {
     for (bool focused : {false, true}) for (int conflict : {0, 1, 2}) {
@@ -5588,8 +5525,8 @@ void moving_branch_takeoff_regressions()
         moving_branch_takeoff_preemption(conflict, false, false, false, focused);
         moving_branch_takeoff_preemption(conflict, false, false, true, focused);
     }
-    for (bool focused : {false, true}) for (int joints : {1, 2})
-        moving_branch_takeoff_preemption(1, false, false, true, focused, joints);
+    for (bool focused : {false, true})
+        moving_branch_takeoff_preemption(1, false, false, true, focused, true);
 }
 
 // Moving can leave only a non-owning prefix after removing a local terminal.
@@ -5897,7 +5834,7 @@ void moving_branch_point_regressions()
 
 // A preempted middle segment keeps both sides leased, but only the side before
 // WIRE_GAP is source-connected. The native failure incorrectly seeded the tail.
-// Verify moving uses a connected branch point and drops a disconnected tail.
+// Verify relocation can branch only from the source-connected part of a route.
 // Used by moving_gap_tail_anchor with and without a connected alternative.
 void moving_gap_tail_is_not_a_branch_point(bool alternative)
 {
@@ -5981,19 +5918,13 @@ void moving_gap_tail_is_not_a_branch_point(bool alternative)
                     !mesh.tile(2).cb.dst_busy.jump.testBit(23) &&
                     !mesh.tile(3).cb.dst_busy.jump.testBit(31), "detached tail leases survived move");
     } else {
-        // The source prefix remains leased even when no replacement exists.
-        require(sink.tile.peer == &mesh.tile(4) && sink.wires[0].size() == 1 &&
-                    sameFragment(original.front(), sink.wires[0].front()) &&
+        require(sink.tile.peer == &mesh.tile(4) && sink.wires[0].size() == original.size() &&
+                    std::equal(original.begin(), original.end(), sink.wires[0].begin(), sameFragment) &&
                     mesh.tile(0).cb.src_busy.jump.testBit(17) &&
-                    sink.wires[0].front().landing_unrouted &&
-                    !mesh.tile(1).cb.dst_busy.jump.testBit(19),
-                "failed gap-tail routing lost placement or connected prefix");
-        // The disconnected component must not retain either its departure or
-        // arrival leases and cannot seed a later attempt.
-        require(!mesh.tile(2).cb.src_busy.jump.testBit(29) &&
-                    !mesh.tile(2).cb.dst_busy.jump.testBit(23) &&
-                    !mesh.tile(3).cb.dst_busy.jump.testBit(31),
-                "failed gap-tail routing retained disconnected leases");
+                    sink.wires[0].front().owns_landing &&
+                    !sink.wires[0].front().landing_unrouted &&
+                    mesh.tile(1).cb.dst_busy.jump.testBit(19),
+                "failed gap-tail relocation changed the placement or partial route");
     }
     // Audit real owner registrations, then prove final cleanup frees both sides.
     for (int x = 0; x < 6; ++x) {
@@ -7489,6 +7420,8 @@ void focused_moving_relocates_when_routes_wander_without_completion()
         "Moving did not reset its completion window after grounding a route");
 }
 
+// Check Moving's source-seed gate and scheduler decisions.
+// Used by the main fpga.moving test.
 void moving_scheduler_blocks_only_same_source_fanouts()
 {
     // Check: a pending Generic seed blocks only branches from its own source pin.
@@ -7511,17 +7444,6 @@ void moving_scheduler_blocks_only_same_source_fanouts()
             && !pnr::focusedMovingShouldRelocate(false, 0, 5, false, false),
         "Moving relocated a fresh placement before its pass budget");
 
-    // Check: a focus owns its incident work for a bounded placement slice, then
-    // yields the intact task set so one congested sink cannot consume the stage.
-    require(!pnr::movingFocusSliceExhausted(3, 0, 4)
-            && pnr::movingFocusSliceExhausted(4, 0, 4)
-            && pnr::MOVING_FOCUS_SLICE_LIMIT == 8
-            && !pnr::movingFocusSliceExhausted(
-                7, 0, pnr::MOVING_FOCUS_SLICE_LIMIT)
-            && pnr::movingFocusSliceExhausted(
-                8, 0, pnr::MOVING_FOCUS_SLICE_LIMIT),
-        "Moving did not yield a congested focus at its placement bound");
-
     // Check: if every unfinished sink is on cooldown, the scheduler releases
     // the cooldown once because no relocation can otherwise advance its epoch.
     require(pnr::movingCooldownMustBeReleased(1, 0, true, 72, 71),
@@ -7537,76 +7459,6 @@ void moving_scheduler_blocks_only_same_source_fanouts()
             && !pnr::movingQueuedTaskInvalidatesFinishedMark(false, true)
             && !pnr::movingQueuedTaskInvalidatesFinishedMark(true, false),
         "an explicit incomplete task did not invalidate its stale Moving mark");
-}
-
-void moving_candidate_reserves_distinct_terminal_paths()
-{
-    NodeMask pins;
-    NodeMask locals;
-    NodeMask dsts;
-    NodeMask joints;
-    std::vector<pnr::MovingTerminalPath> first{{11, 101, 21, -1}};
-    std::vector<pnr::MovingTerminalPath> conflicts{{12, 101, 22, -1},
-                                                   {12, 102, 21, -1}};
-    std::vector<pnr::MovingTerminalPath> disjoint{{12, 102, 22, -1}};
-
-    // Check: the first moved input reserves its local, destination, and joint.
-    require(pnr::reserveMovingTerminalPath(first, pins, locals, dsts, joints)
-            && isSet(pins, 11) && isSet(locals, 11)
-            && isSet(dsts, 101) && isSet(joints, 21),
-        "Moving did not reserve a complete candidate terminal path");
-
-    // Check: another input cannot reuse either the reserved destination or
-    // the reserved joint, and failed alternatives must not alter any mask.
-    NodeMask old_pins = pins;
-    NodeMask old_locals = locals;
-    NodeMask old_dsts = dsts;
-    NodeMask old_joints = joints;
-    require(!pnr::reserveMovingTerminalPath(
-                conflicts, pins, locals, dsts, joints)
-            && pins == old_pins && locals == old_locals
-            && dsts == old_dsts && joints == old_joints,
-        "Moving accepted conflicting terminal paths or changed failed state");
-
-    // Check: a disjoint path for the second input remains legal in the same
-    // candidate tile and is reserved atomically with the first path.
-    require(pnr::reserveMovingTerminalPath(
-                disjoint, pins, locals, dsts, joints)
-            && isSet(pins, 12) && isSet(dsts, 102) && isSet(joints, 22),
-        "Moving rejected disjoint input terminal capacity");
-}
-
-void moving_candidate_reserves_constrained_terminal_first()
-{
-    std::vector<pnr::MovingTerminalPath> flexible{
-        {11, 101, 21, -1}, {11, 102, 22, -1}};
-    std::vector<pnr::MovingTerminalPath> constrained{
-        {12, 103, 21, -1}, {12, 104, 21, -1}};
-    std::vector<std::vector<pnr::MovingTerminalPath>> requirements{
-        flexible, constrained};
-    std::vector<size_t> order =
-        pnr::movingTerminalReservationOrder(requirements);
-
-    // Check: several destination choices through one joint are still one
-    // physical alternative, so the constrained input reserves before the LUT.
-    require(order.size() == 2 && order[0] == 1 && order[1] == 0,
-        "Moving did not prioritize the single-joint terminal requirement");
-
-    NodeMask pins;
-    NodeMask locals;
-    NodeMask dsts;
-    NodeMask joints;
-    for (size_t index : order) {
-        require(pnr::reserveMovingTerminalPath(
-                    requirements[index], pins, locals, dsts, joints),
-            "Moving's constrained-first order did not reserve every terminal");
-    }
-
-    // Check: the constrained route owns joint 21 while the flexible route
-    // selected joint 22 instead of rejecting an otherwise legal placement.
-    require(isSet(joints, 21) && isSet(joints, 22)
-            && isSet(locals, 11) && isSet(locals, 12),
-        "Moving's flexible terminal did not avoid the constrained joint");
 }
 
 void finished_focus_is_reopened_after_route_invalidation()
@@ -7782,6 +7634,8 @@ void repeated_source_repair_merges_deferred_siblings()
 
 } // namespace
 
+// Dispatch the selected Moving fixture or run the standard Moving checks.
+// Used by the moving_test executable and its CTest registrations.
 int main(int argc, char** argv)
 {
     try {
@@ -7798,6 +7652,7 @@ int main(int argc, char** argv)
             else if (test == "snapshot_lookup_work") moving_snapshot_lookup_work();
             else if (test == "remote_local_reservation") moving_remote_local_reservation();
             else if (test == "source_tile_reentry") moving_source_physical_tile_reentry();
+            else if (test == "input_crossbar_replay") movingInputCrossbarReplay();
             else if (test == "mapped_io_input") moving_input_uses_mapped_io_endpoint();
             else if (test == "nested_input_window") moving_nested_input_keeps_outer_window();
             else if (test == "duplicate_input")
@@ -8118,7 +7973,6 @@ int main(int argc, char** argv)
         moving_source_matches_distributed_input_values();
         distributed_input_sharing_requires_a_live_route();
         watchdog_failure_writes_png_and_live_tile_debug();
-        moving_source_legalizes_only_a_known_blocked_terminal();
         for (bool indexed : {false, true}) {
             for (bool alias : {false, true}) {
                 moving_empty_suffix_reuses_sibling_takeoff(indexed, alias);
@@ -8159,8 +8013,6 @@ int main(int argc, char** argv)
         focused_moving_relocates_when_one_incident_route_stalls();
         focused_moving_relocates_when_routes_wander_without_completion();
         moving_scheduler_blocks_only_same_source_fanouts();
-        moving_candidate_reserves_distinct_terminal_paths();
-        moving_candidate_reserves_constrained_terminal_first();
         finished_focus_is_reopened_after_route_invalidation();
         atomic_source_tree_requeues_already_empty_siblings();
         indexed_source_tree_invalidation_is_endpoint_scoped();

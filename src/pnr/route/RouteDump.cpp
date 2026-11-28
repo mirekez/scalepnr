@@ -2,6 +2,7 @@
 
 #include "Device.h"
 #include "Docking.h"
+#include "LocalSearch.h"
 #include "Element.h"
 #include "RouteHelpers.h"
 #include "RouteMoving.h"
@@ -264,7 +265,7 @@ void dumpBackwardTerminalReport(fpga::Tile &target, NodeMask pins,
             node(target, "local", fpga::CB_NODE_LOCAL, pin);
             out << " pin_leased=" << target.isPinNodeLeased(pin) << '\n';
             for (const auto &entry :
-                 pnr::Docking::terminalEntries(*(target.cb_type), pin))
+                 pnr::localSearchEntries(*(target.cb_type), pin))
             {
                 ++entries;
                 const bool reserved =
@@ -274,8 +275,8 @@ void dumpBackwardTerminalReport(fpga::Tile &target, NodeMask pins,
                      reserved_terminal_joints.testBit(entry.joint2));
                 const bool terminal_free =
                     !reserved && !target.isPinNodeLeased(pin) &&
-                    canLeaseIn(target.cb, entry.dst, pin, entry.joint,
-                               entry.joint2);
+                    canUseLocalInput(target.cb, entry.dst, pin,
+                                     {entry.joint, entry.joint2});
                 free_entries += terminal_free;
                 out << "TERMINAL";
                 node(target, "dst", fpga::CB_NODE_DST, entry.dst);
@@ -662,14 +663,10 @@ void dumpTargetCandidateSummaryLog(const RouteDesign::RouteTask &task,
                 dst_candidates.for_each_set_bit(
                     [&](int dst)
                     {
-                        std::vector<TerminalEntryCandidate> entries =
-                            targetEntryCandidates(*candidate->cb_type, dst,
-                                                  pin);
-                        for (const TerminalEntryCandidate &entry : entries)
+                        for (const auto entry : localInputPaths(*candidate->cb_type, pin, dst))
                         {
-                            CBState test_cb = candidate->cb;
-                            bool lease_ok =
-                                leaseConcreteTerminal(test_cb, dst, pin, entry);
+                            const bool lease_ok =
+                                canUseLocalInput(candidate->cb, dst, pin, entry);
                             bool dst_leased =
                                 (candidate->cb.dst_busy.jump &
                                  (NodeMask{0, 1} << dst)) != NodeMask{};
@@ -685,7 +682,7 @@ void dumpTargetCandidateSummaryLog(const RouteDesign::RouteTask &task,
                                 "ROUT",
                                 "routeDesign unfinished[{}] target entry: "
                                 "cand={}, pin={} "
-                                "'{}', dst={} '{}', kind={}, joint={} '{}', "
+                                "'{}', dst={} '{}', joint={} '{}', "
                                 "lease_ok={}, "
                                 "leased(dst={},joint={},local={}), "
                                 "owners(dst='{}',joint='{}',local='{}'), "
@@ -696,7 +693,7 @@ void dumpTargetCandidateSummaryLog(const RouteDesign::RouteTask &task,
                                 dst,
                                 nodeDebugName(*candidate, fpga::CB_NODE_DST,
                                                 dst),
-                                static_cast<int>(entry.kind), entry.joint,
+                                entry.joint,
                                 entry.joint >= 0
                                     ? nodeDebugName(*candidate,
                                                       fpga::CB_NODE_JOINT,
@@ -789,15 +786,13 @@ void dumpTaskLastHopOptions(std::ostream &out, const char *queue_name,
         pin_nodes.for_each_set_bit(
             [&](int pin)
             {
-                int joint = -1;
-                bool can_in = tile->cb_type->canIn(endpoint_dst, pin, joint);
-                CBState test_cb = tile->cb;
-                bool lease_ok =
-                    can_in && test_cb.leaseIn(endpoint_dst, pin, joint);
+                const auto path = localSearch(*tile->cb_type, LocalSearchDirection::input,
+                                              pin, endpoint_dst);
+                const bool lease_ok = path && canUseLocalInput(tile->cb, endpoint_dst, pin, *path);
                 out << "  target_pin bit=" << pin << " name='"
                     << nodeDebugName(*tile, fpga::CB_NODE_LOCAL, pin) << "'"
                     << " leased=" << tile->isPinNodeLeased(pin)
-                    << " can_in=" << can_in << " joint=" << joint
+                    << " can_in=" << path.has_value() << " joint=" << (path ? path->joint : -1)
                     << " lease_ok=" << lease_ok << '\n';
                 return false;
             });

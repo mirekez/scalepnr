@@ -336,6 +336,8 @@ struct Fixture {
 };
 }
 
+// Verify the captured 17-hop Grounding path and protected/disconnected controls.
+// Used by the three fpga.basic_grounding_detour cases.
 void basic_grounding_detour_regression(int mode) {
   debug_level=1;Fixture f;
   rtl::NetRouteBinding endpoints;
@@ -380,7 +382,8 @@ void basic_grounding_detour_regression(int mode) {
   require(!fpga::routeUnboundNetFromSource(*f.net,endpoints,f.pin(true),f.pin(false),
       []{return true;},32768,200,preemption),"cancelled search routed");
   require(!previews && !commits,"cancelled search inspected/cut victims");
-  constexpr size_t grounding_fixture_states = 1280 * 1024;
+  // The recorded encoded-angle search reaches the owner at 1,584,236 states.
+  constexpr size_t grounding_fixture_states = 2 * 1024 * 1024;
   constexpr int witness_hops = 17;
   if (mode == 1) {
     setenv("SCALEPNR_PROFILE_REPAIR","1",1);

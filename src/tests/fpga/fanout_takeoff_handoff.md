@@ -15,10 +15,10 @@ for deferred Fanout gap repairs and therefore found none. Source history shows
 no repair attempt between the cut and the final failure.
 
 `fpga.fanout_takeoff_handoff` extends the real production full-flow fixture in
-`fanout_trunk_handoff.cpp`. Two completed trunks precede the requester's remote
-suffix and the victim's untouched sibling. The remote suffix forces ordinary
-Takeoff preemption of a transit SRC outside immediate Grounding. All node and
-cell names are abstract; all occupied resources have registered owners.
+`fanout_trunk_handoff.cpp`. Two completed trunks precede the requester's new
+suffix and the victim's untouched sibling. The requester's sink is five Tiles
+from its output LOCAL. Bounded Grounding proves the suffix through the
+occupied Takeoff SRC and drives the cut. All occupied resources have owners.
 The original Grounding regression does not exercise this callback.
 
 Before the fix, this case fails with the same handoff error. The companion

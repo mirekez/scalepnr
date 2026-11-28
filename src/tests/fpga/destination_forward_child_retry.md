@@ -8,6 +8,8 @@ Resume the parent cursor after one physically dead child.
 - It has no usable terminal LOCAL hidden by placement policy.
 - The second child reaches the requested target through another jump.
 - Accept only the requested target in the docking callback.
+- Record bounded Grounding probes at arrival.
+- Require one probe at each unfinished arrival, including the dead child.
 - Record the forward trace decisions.
 - Check that the first SRC is tried before the second.
 - Check successful completion after returning from the dead child.
@@ -26,5 +28,6 @@ Resume the parent cursor after one physically dead child.
 History:
 
 - Made the rejected child physically dead instead of a declined free terminal.
+- Added arrival-order coverage when the fast transit fallback was removed.
 
 Fixture connectivity and node names are vendor-agnostic.

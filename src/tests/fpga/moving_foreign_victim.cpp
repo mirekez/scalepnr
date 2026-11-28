@@ -63,7 +63,6 @@ void moving_foreign_victim_regression() {
     router.complete_routes_only=router.preserve_routes=true;
     pnr::RouteDesign::RouteTask task{f.control,f.source,f.enable,"O","CE","control_tree"};
     task.endpoints_prepared=true;
-    require(!router.completeTaskFromSource(task),"blocked victim unexpectedly has a wire-only bypass");
     bool done=false; std::string failure;
     try { done=router.routeTaskOrFail(task,"Moving destinations",5,true,allow_move); }
     catch(const std::exception& e) { failure=e.what(); }

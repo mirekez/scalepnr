@@ -1,5 +1,6 @@
 #include "Device.h"
 #include "Docking.h"
+#include "JumpEncoding.h"
 
 #include <json/json.h>
 
@@ -123,15 +124,17 @@ void readTechMap(const std::string& text, fpga::TechMap& map)
     }
 }
 
+// Load the technology offset rules for the real-device fixture.
+// Used by the subtype database loader and deferred-type checks.
 fpga::TechMap makeCbMap()
 {
     fpga::TechMap map;
     readTechMap(
-        "BEG=SRC;END=DST;_S0=_SA;_S3=_SD;_N3=_ND;BOUNCE=JOINTA;ALT=JOINTB\n"
-        "WL=6:1,1,1,1;WR=6:1,1,1,1;EL=2:1,1,1,1;ER=2:1,1,1,1;"
+        "BEG=SRC;END=DST;_S0=_SA;_S3=_SD;_N3=_ND;_S1_=_SD_;_N1_=_ND_;BOUNCE=JOINTA;ALT=JOINTB\n"
+        "WL=6:1,1,1,1:3,1;WR=6:1,1,1,1:0,-1;EL=2:1,1,1,1:3,1;ER=2:1,1,1,1:0,-1;"
         "NL=0:1,1,1,1;NR=0:1,1,1,1;SL=4:1,1,1,1;SR=4:1,1,1,1;"
-        "W=6:1,2,4,6;E=2:1,2,4,6;NW=7:1,1,2,3;NE=1:1,1,2,3;"
-        "N=0:1,2,4,6;SW=5:1,2,2,3;SE=3:1,2,2,3;S=4:1,2,4,6\n"
+        "W=6:1,2,4,6,7;E=2:1,2,4,6,7;NW=7:1,1,1,4;NE=1:1,1,1,4;"
+        "N=0:1,2,2,6;SW=5:1,2,1,4;SE=3:1,2,1,4;S=4:1,2,2,6\n"
         "LOGIC_OUTS=0;IMUX=1;BYP=2;GFAN=2",
         map);
     return map;
@@ -521,6 +524,8 @@ void checkFocusedAdjacentEastBackwardIndex(fpga::Device& device,
     // dst_by_src legitimately collapses an upstream source through this wire.
 }
 
+// Check both nominal offsets for a boundary jump with a row shift.
+// Used by the subtype regression for the real-device boundary source.
 void checkOneNumberBoundarySource(fpga::Device& device,
                                   const RawTileConn& raw)
 {
@@ -546,10 +551,14 @@ void checkOneNumberBoundarySource(fpga::Device& device,
         target_base, "EL1END3");
     require(source_src >= 0,
         "EL1BEG_N3 was not classified as a source node");
+    require(fpga::jumpDeltaFromIndex(source_src) == target->coord - source->coord,
+        "boundary source lost its horizontal or vertical offset when parsed");
     require(source_base.nodeNum(fpga::CB_NODE_LOCAL, "EL1BEG_N3") < 0,
         "EL1BEG_N3 was incorrectly classified as a local node");
     require(target_dst >= 0,
         "EL1END3 was not classified as a destination node");
+    require(fpga::jumpDeltaFromIndex(target_dst) == target->coord - source->coord,
+        "boundary landing lost its implicit row offset when parsed");
 
     source_base.ensureDerivedMasks();
     require(source_base.dsts_reaching_src[source_src].jump != NodeMask{},

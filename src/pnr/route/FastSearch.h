@@ -13,19 +13,7 @@ struct FastSearchCursor
 {
     NodeMask remaining;
     uint32_t remaining_words = 0;
-    uint16_t next_bucket = 0;
-    uint8_t phase = 0;
     bool initialized = false;
-
-    // Start a new bridge without clearing a mask that initialization overwrites.
-    // Used by the forward crossbar selector.
-    void reset()
-    {
-        remaining_words = 0;
-        next_bucket = 0;
-        phase = 0;
-        initialized = false;
-    }
 };
 
 struct BackwardDstCursor
@@ -74,16 +62,20 @@ struct ForwardSearchMasks
 
 struct ForwardHopCursor
 {
-    const NodeMask *reachable = nullptr;
     FastSearchCursor exits;
-    CrossbarBridgeCursor bridges;
-    CrossbarBridge bridge;
+    NodeMask transit_locals;
+    CrossbarBridgeCursor bridges_to_source;
+    int first_local = CB_MAX_NODES;
+    int first_joint = CB_MAX_NODES;
+    int source = -1;
+    int next_terminal = 0;
 };
 
 struct ForwardHopChoice
 {
     fpga::CBNodeNameType type = fpga::CB_NODE_SRC;
     int node = -1;
+    CrossbarBridge bridge;
 };
 
 using DirectionMasks = fpga::CBType::StateTable<fpga::CBJumpState>;

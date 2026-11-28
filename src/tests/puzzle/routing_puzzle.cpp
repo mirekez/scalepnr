@@ -6,6 +6,7 @@
 #include "Conn.h"
 #include "Device.h"
 #include "Element.h"
+#include "JumpEncoding.h"
 #include "Module.h"
 #include "Wire.h"
 
@@ -79,7 +80,6 @@ constexpr int kDirectionCount = 8;
 constexpr int kJumpLengthCount = 3;
 constexpr int kSrcCount =
     kTracksPerDirection * kDirectionCount * kJumpLengthCount;
-constexpr int kDstCount = kSrcCount;
 constexpr int kLutOutputBase = 0;
 constexpr int kLutInputBase = 8;
 constexpr int kRegisterOutputBase = 16;
@@ -100,10 +100,13 @@ const std::array<fpga::Coord, kDirectionCount> kUnitDirectionDeltas{{
 
 const std::array<int, kJumpLengthCount> kJumpLengths{{1, 2, 4}};
 
+// Assign the Crossbar's numeric offset and lane to a generated jump.
+// Used by crossbar construction and mesh link generation.
 int sourceNode(int direction, int length_index, int track)
 {
-    return ((length_index * kDirectionCount + direction)
-        * kTracksPerDirection) + track;
+    const auto unit = kUnitDirectionDeltas[direction];
+    const int length = kJumpLengths[length_index];
+    return fpga::jumpIndexForDelta(unit.x * length, unit.y * length, track);
 }
 
 int jumpLengthIndex(int length)
@@ -167,11 +170,16 @@ void rememberJump(fpga::CBType& cb, int src, int dst, fpga::Coord delta)
     cb.dst_by_src[src].push_back(jump);
 }
 
+// Build the shared mesh Crossbar and its typed port, track, and JOINT masks.
+// Used by resetPuzzleDevice before generating the routed mesh.
 fpga::CBType makePuzzleCrossbar()
 {
     fpga::CBType cb{};
     cb.name = "PUZZLE_MESH";
     cb.type_id = 0;
+    std::array<int, kSrcCount> jump_nodes{};
+    size_t next_node = 0;
+    NodeMask all_jumps;
 
     for (int local = 0; local < 32; ++local) {
         cb.rememberNodeName(fpga::CB_NODE_LOCAL, local,
@@ -186,7 +194,11 @@ fpga::CBType makePuzzleCrossbar()
             fpga::Coord delta{unit.x * length, unit.y * length};
             for (int track = 0; track < kTracksPerDirection; ++track) {
                 int src = sourceNode(direction, length_index, track);
-                int dst = src;
+                const int dst = src;
+                require(fpga::jumpDeltaFromIndex(src) == delta,
+                    "routing-puzzle jump offset does not match its SRC ID");
+                jump_nodes[next_node++] = src;
+                all_jumps.setBit(src);
                 cb.rememberNodeName(fpga::CB_NODE_SRC, src,
                     std::format("SRC_D{}_L{}_T{}", direction, length, track));
                 cb.rememberNodeName(fpga::CB_NODE_DST, dst,
@@ -198,32 +210,28 @@ fpga::CBType makePuzzleCrossbar()
         }
     }
 
-    NodeMask all_sources{};
-    NodeMask all_destinations{};
-    for (int node = 0; node < kSrcCount; ++node) {
-        all_sources |= bit(node);
-        all_destinations |= bit(node);
-    }
+    require(countBits(all_jumps) == jump_nodes.size(),
+        "routing-puzzle jump IDs collided");
 
     for (int local = kLutOutputBase;
          local < kLutOutputBase + kLutsPerTile; ++local) {
-        cb.local_src[local].jump = all_sources;
-        for (int src = 0; src < kSrcCount; ++src) {
+        cb.local_src[local].jump = all_jumps;
+        for (int src : jump_nodes) {
             rememberConnection(cb, fpga::CB_NODE_LOCAL, local,
                 fpga::CB_NODE_SRC, src);
         }
     }
     for (int local = kRegisterOutputBase;
          local < kRegisterOutputBase + kRegistersPerTile; ++local) {
-        cb.local_src[local].jump = all_sources;
-        for (int src = 0; src < kSrcCount; ++src) {
+        cb.local_src[local].jump = all_jumps;
+        for (int src : jump_nodes) {
             rememberConnection(cb, fpga::CB_NODE_LOCAL, local,
                 fpga::CB_NODE_SRC, src);
         }
     }
 
-    for (int dst = 0; dst < kDstCount; ++dst) {
-        for (int src = 0; src < kSrcCount; ++src) {
+    for (int dst : jump_nodes) {
+        for (int src : jump_nodes) {
             int joint = transitJoint(dst, src);
             if (joint < 0) {
                 cb.dst_src[dst].jump |= bit(src);
@@ -267,7 +275,7 @@ fpga::CBType makePuzzleCrossbar()
         cb.local_output_nodes |= bit(kRegisterOutputBase + lane);
         cb.local_input_nodes |= bit(kRegisterInputBase + lane);
     }
-    cb.valid_dst_nodes = all_destinations;
+    cb.valid_dst_nodes = all_jumps;
     cb.rebuildOutgoingSrcs();
     cb.ensureDerivedMasks();
     return cb;
@@ -549,6 +557,8 @@ struct GeneratedHop
     int dst = -1;
 };
 
+// Install the generated path and audit each encoded jump against its Tiles.
+// Used by the puzzle generator to build its reference routes.
 void installPerfectRoute(PuzzleDesign& design, const PuzzleCell& from,
                          const PuzzleCell& to,
                          const std::vector<GeneratedHop>& hops,
@@ -572,15 +582,11 @@ void installPerfectRoute(PuzzleDesign& design, const PuzzleCell& from,
             hop.to.y - hop.from.y,
         };
         int direction = directionForDelta(delta);
-        int length_index = jumpLengthIndex(
-            std::max(std::abs(delta.x), std::abs(delta.y)));
         require(direction >= 0,
             "routing-puzzle route contains a non-mesh transition");
         int src = hop.src;
         int dst = hop.dst;
-        require(length_index >= 0 && src == dst
-                && src == sourceNode(direction, length_index,
-                    src % kTracksPerDirection),
+        require(src == dst && fpga::jumpDeltaFromIndex(src) == delta,
             "routing-puzzle hop does not match its synthetic jump node");
         int joint = step == 0 ? -1 : transitJoint(incoming_dst, src);
 
@@ -1337,6 +1343,9 @@ struct RouteDiversity
     size_t length_changes = 0;
 };
 
+// Measure the reference path's geometry and check its encoded jumps.
+// Used by the generated-route diversity audit.
+// Direction and length transitions depend on the order of the fragments.
 RouteDiversity inspectGeneratedRoute(const std::vector<fpga::Wire>& route)
 {
     RouteDiversity result;
@@ -1356,8 +1365,8 @@ RouteDiversity inspectGeneratedRoute(const std::vector<fpga::Wire>& route)
         int length_index = jumpLengthIndex(length);
         require(direction >= 0 && length_index >= 0,
             "generated route diversity audit found an invalid jump");
-        require(wire.jump == sourceNode(direction, length_index,
-                    wire.jump % kTracksPerDirection),
+        require(wire.jump == wire.dst
+                && fpga::jumpDeltaFromIndex(wire.jump) == delta,
             "generated route diversity audit found the wrong jump node");
         if (previous_direction >= 0 && previous_direction != direction) {
             ++result.direction_changes;

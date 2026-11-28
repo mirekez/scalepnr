@@ -19,11 +19,12 @@ Require the positive control to ground at the connected alternative.
 Require no GAP in the newly completed binding.
 Keep the original sink position when the bypass is absent.
 Preserve the complete preceding CB and its departure SRC.
-Release the unneeded landing when it has no surviving path in its CB.
-Release every privately owned node in the detached island.
+Leave the incomplete route unchanged when no new placement is found.
+Release every privately owned node in the detached island after a move.
 Audit ownership and binding registration after the attempt.
 Unroute the remaining live binding and verify all leases clear.
 
 ## History
 
 Align the failure control with whole-CB unrouting.
+Relocation failure preserves the partial route after the in-place retry was removed.

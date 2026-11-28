@@ -7,6 +7,7 @@ The fixture uses numeric LOCAL, SRC and DST roles and lane groups.
 
 Install a protected output Takeoff and a decoy owner of the same SRC number.
 Let a foreign transit occupy the requesting driver's exact SRC.
+Give the requester a free exit from that landing to its own sink.
 Add a bypass reachable exclusively from the victim's retained DST.
 Keep a separate arena under a reproducible reference occupancy.
 Use several source and fanout tasks to exercise normal route dispatch.

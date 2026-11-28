@@ -1,7 +1,7 @@
 # moving_partial_routing
 
-Verify Moving can complete a blocked binding using another partial transit.
-Require completion of the cut owner's old and new gaps within the same call.
+Verify Destination Moving fails when the only solution uses the old sink.
+The separate `moving_partial_routing_witness` case proves that solution.
 
 ## Fixture
 
@@ -11,20 +11,22 @@ Give the requester its own free SRC into the occupied DST in the sink CB.
 Give the partial victim an independent arc through its existing gap.
 Provide another arc from its released landing to the retained suffix.
 Map resource pins to their actual CB Tiles.
-Keep the old placement available for wire repair.
+Keep the old placement available to the explicit wire-routing witness.
+The destination relocation has no alternative packable solution.
 
 ## Checks
 
 Prove the request has no free completion before preemption.
-Finish the requester through the current-position route.
-Finish the partial victim through both of its bypasses.
-Cut precisely one incomplete binding.
-Preserve the geometry and leases of both complete siblings.
+Call the production Destination Moving entry point with the incomplete binding.
+Require it to report failure and leave the requested binding incomplete.
+Require zero cuts even though Grounding at the old sink could use preemption.
+Keep the original gap in the partial owner.
+Preserve the route lengths of the owner and both complete siblings.
 Keep every cell in its original placement.
 Require no deferred repair work.
-Check the logical binding rather than assuming its old storage slot.
 Audit all live routes and resource owners.
 
 ## History
 
-Add paths for both the pre-existing gap and the real cut.
+The original case exercised Grounding and synchronous repair of both victim gaps.
+The witness still checks repair while this case checks relocation-only policy.

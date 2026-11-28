@@ -2,6 +2,7 @@
 
 #include "Device.h"
 #include "Docking.h"
+#include "LocalSearch.h"
 #include "NetDesignatorIndex.h"
 #include "RouteMoving.h"
 #include "RouteSource.h"
@@ -665,12 +666,6 @@ bool supportsLocalNodes(const Tile &tile, NodeMask nodes)
         });
 }
 
-bool isRoutableOutputLocal(const Tile &tile, int local)
-{
-    return tile.cb_type &&
-           pnr::Docking::srcNodes(*(tile.cb_type), fpga::CB_NODE_LOCAL, local) != nullptr;
-}
-
 bool supportsOutputLocalNodes(const Tile &tile, NodeMask nodes)
 {
     if (!isConcreteRouteTile(tile))
@@ -723,41 +718,6 @@ bool routeTileHasIncomingForLocalNodes(Tile &tile, NodeMask local_nodes)
             return false;
         });
     return reachable;
-}
-
-// Reject a packed endpoint only when every physical terminal path consumes a
-// joint already required by another input in the same route tile.
-bool targetPinsHaveUnreservedEntryPath(Tile &tile, NodeMask pin_nodes,
-                                       NodeMask reserved_joints)
-{
-    if (!tile.cb_type || pin_nodes == NodeMask{})
-    {
-        return false;
-    }
-
-    bool restrict_to_physical_dsts = tile.incoming_dst_nodes != NodeMask{};
-    return pin_nodes.for_each_set_bit(
-        [&](int pin)
-        {
-            for (const CBType::TerminalEntry &entry :
-                 pnr::Docking::terminalEntries(*(tile.cb_type), pin))
-            {
-                if (restrict_to_physical_dsts &&
-                    !tile.incoming_dst_nodes.testBit(entry.dst))
-                {
-                    continue;
-                }
-
-                if (pnr::terminalEntryAvoidsReservedJoints(
-                        entry.joint, entry.joint2, reserved_joints))
-                {
-                    return true;
-                }
-
-            }
-
-            return false;
-        });
 }
 
 bool bindingFromTile(const rtl::NetRouteBinding &binding, const Tile &tile)
@@ -854,19 +814,6 @@ bool inDockWindow(const fpga::Coord &coord, const fpga::Coord &target,
 {
     return std::abs(coord.x - target.x) <= radius &&
            std::abs(coord.y - target.y) <= radius;
-}
-
-bool canLeaseIn(const fpga::CBState &cb, int dst, int local, int joint,
-                int joint2)
-{
-    if (cb.dst_busy.jump.testBit(dst) || cb.local_busy.local.testBit(local) ||
-        (joint >= 0 && cb.joint_busy.jump.testBit(joint)) ||
-        (joint2 >= 0 && cb.joint_busy.jump.testBit(joint2)))
-    {
-        return false;
-    }
-
-    return true;
 }
 
 bool numericRouteEdgeExists(const Wire &wire)

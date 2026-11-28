@@ -1,7 +1,7 @@
 # moving_local_gap_routing
 
-Verify an exact short gap can finish without disturbing shared routes.
-Exercise Moving from the retained part of a real numeric output tree.
+Verify Destination Moving leaves a short free gap leading to the original sink.
+The separate `moving_local_gap_witness` case proves that the gap is routable.
 
 ## Fixture
 
@@ -14,16 +14,14 @@ Use the ordinary destination-mover entry point.
 
 ## Checks
 
-Require wire-only success with no placement change.
-Verify continuity from the stored output to the actual input LOCAL.
-Keep the physical fragments of all five complete bindings.
-Preserve the repaired route's source-connected prefix.
-Check ownership of the repaired landing across the boundary.
-Require the task to finish without a cut or later routing work.
-Bound the observed repair expansions for the supplied short witness.
-Keep stationary endpoint positions and resource identities.
-Audit all live owners after the repair.
+Require Destination Moving to report failure when no new sink can be placed.
+Keep the binding incomplete with its original gap.
+Preserve the stored route length and resource position of all six sinks.
+Require zero cuts and an empty set of affected tasks.
+Require an empty pending routing queue after failure.
+Audit the live route owners and all leases.
 
 ## History
 
-Check the live owner of the rejoined DST across fragment representations.
+The original case checked the owner of the DST at the repaired boundary.
+The separate witness retains that check for explicit wire repair.

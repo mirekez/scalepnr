@@ -1,0 +1,117 @@
+#include "Mesh.h"
+
+#include <algorithm>
+#include <optional>
+
+namespace routing_engines
+{
+namespace
+{
+
+enum class BranchSelection
+{
+    indexed,
+    additional,
+    occupied_takeoff,
+};
+
+// Exercise one production branch-selection phase with a single usable new sink.
+// Used by case70() for the indexed, additional, and occupied branch scenarios.
+void checkBranchSelection(BranchSelection selection)
+{
+    Mesh m;
+    const Coord source{0, 3}, indexed{2, 3}, additional{2, 5};
+    const Coord trunk_sink{3, 1}, sibling_sink{3, 5}, selected{4, 3}, old{9, 3};
+    auto trunk = connection(m, source, trunk_sink);
+    auto &sibling = m.cell(sibling_sink, "existing_fanout", {{"I0", false}});
+    auto &sink = m.cell(old, "moving_fanout", {{"I0", false}}, true);
+    m.net(*trunk.from, "O", sibling, "I0", "request");
+    m.net(*trunk.from, "O", sink, "I0", "request");
+    auto old_fanout = m.task(*trunk.net, *trunk.from, sibling);
+    old_fanout.fanout = true;
+    auto request = m.task(*trunk.net, *trunk.from, sink);
+    request.fanout = true;
+    m.packable(selected);
+
+    const auto trunk_path = m.line({source, indexed, trunk_sink});
+    m.store(trunk, trunk_path);
+    Route old_branch{trunk_path[0], trunk_path[1],
+                     m.jump(indexed, sibling_sink, landing_node)};
+    m.ground(old_branch, sibling_sink, landing_node);
+    m.finalize();
+    m.router.fanout_stage = true;
+    require(m.router.routeFanoutTask(old_fanout), "could not establish the existing Fanout fork");
+    m.router.fanout_stage = false;
+    expectPath(m.route(old_fanout), old_branch);
+
+    Coord branch = indexed;
+    Route proposed{trunk_path[0], trunk_path[1]};
+    std::optional<Task> extra_seed;
+    Route extra_path;
+    if (selection == BranchSelection::additional)
+    {
+        const Coord extra_sink{3, 7};
+        auto &extra = m.cell(extra_sink, "additional_seed_sink", {{"I0", false}});
+        m.net(*trunk.from, "O", extra, "I0", "request");
+        auto &alias = m.module->nets.emplace_back();
+        alias.name = "additional_source_binding";
+        extra_seed = m.task(alias, *trunk.from, extra);
+        extra_path = m.line({source, additional, extra_sink}, output_local, input_local, 1);
+        m.store(*extra_seed, extra_path);
+        // Leave the route bound and leased. Only the source index lacks this
+        // binding, so Moving must find its distinct DST in the live routes.
+        auto &indexed_nets = m.router.source_route_nets.at(pnr::sourceRouteKey(trunk.from, "O"));
+        require(std::erase(indexed_nets, &alias) == 1, "additional branch was not in the fixture index");
+        proposed = {extra_path[0], extra_path[1]};
+        branch = additional;
+    }
+
+    proposed.push_back(m.jump(branch, selected, landing_node));
+    m.ground(proposed, selected, landing_node);
+    const bool blocked = selection == BranchSelection::occupied_takeoff;
+    std::optional<Transit> owner;
+    if (blocked)
+        owner = occupyJump(m, proposed[2]);
+
+    m.finalize();
+    m.router.moving_stage = true;
+    m.router.route_preemption_enabled = blocked;
+    std::string reason;
+    const bool completed = m.router.moveUnfinishedCell(request, nullptr, &request, &reason);
+    require(completed, reason);
+    require(sink.coord == selected, "Moving did not choose the proposed Fanout sink");
+    const auto &result = m.route(request);
+    expectPath(result, proposed);
+    require(result[1].shared, "Moving did not reuse the selected source-connected prefix");
+    expectPath(m.route(trunk), trunk_path);
+    expectPath(m.route(old_fanout), old_branch);
+    if (extra_seed)
+        expectPath(m.route(*extra_seed), extra_path);
+    if (owner)
+        expectPath(m.route(owner->task), owner->bypass);
+
+    const auto *phase = selection == BranchSelection::additional ? "additional_branches"
+                        : blocked ? "takeoff" : "indexed_branches";
+    const std::string scan = std::string("SCAN phase=") + phase + " net=\"" + request.net_name + "\"";
+    require(std::ranges::any_of(m.router.failure_decisions, [&](const std::string &event)
+    {
+        return event.contains(scan) && event.contains(" success=true ");
+    }), "the expected branch selection phase did not complete");
+    require(m.router.route_stats.preempt_success == static_cast<size_t>(blocked) &&
+                m.router.pending_route_todo.empty(),
+            "Moving changed an unrelated route or deferred the Takeoff repair");
+    m.audit();
+}
+
+} // namespace
+
+// Check reuse, discovery, and preemption of a Destination Moving Fanout branch.
+// Used by 7.0_moving_destination_find_branch.
+void case70()
+{
+    checkBranchSelection(BranchSelection::indexed);
+    checkBranchSelection(BranchSelection::additional);
+    checkBranchSelection(BranchSelection::occupied_takeoff);
+}
+
+} // namespace routing_engines

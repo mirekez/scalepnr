@@ -42,8 +42,8 @@ void moving_incident_retry_regression() {
     require(pnr::Docking::srcNodes(*(f.tile({7,0}).cb_type), fpga::CB_NODE_LOCAL,141)==nullptr &&
         pnr::Docking::srcNodes(*(f.tile({1,0}).cb_type), fpga::CB_NODE_LOCAL,141)!=nullptr,
         "fixture lost the input-reachable but output-disconnected placement");
-    // A larger numeric route budget cannot connect disconnected graph components.
-    require(!router.completeTaskFromSource(input), "current input unexpectedly routes without moving");
+    require(!routing_tests::tracePlacedMovingConnection(router, input),
+            "current input unexpectedly routes without moving");
     require(f.source->tile.peer == &f.tile({2,0}), "wire-only control moved the register");
     f.auditAll();
     if (mode == 3) f.source->outline.fixed = f.source->pnr_completed = true;

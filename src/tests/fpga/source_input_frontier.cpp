@@ -1,4 +1,5 @@
 #include "Docking.h"
+#include "LocalSearch.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 
@@ -108,7 +109,7 @@ std::pair<rtl::Inst*,rtl::Inst*> routing_tests::SourceInputFixture::installCEFro
     fpga::registerNetRouteTiles(*f.enable,sibling->wires[0],binding);
     router.indexSourceRoute(f.enable,alias,"O");
     int free=0,blocked=0;
-    for(const auto &entry:pnr::Docking::terminalEntries(cb, 63)) {
+    for(const auto &entry:pnr::localSearchEntries(cb, 63)) {
       require(candidate.incoming_dst_nodes.testBit(entry.dst),"CE alternative has no physical incoming jump");
       (candidate.cb.dst_busy.jump.testBit(entry.dst)?blocked:free)++;
     }

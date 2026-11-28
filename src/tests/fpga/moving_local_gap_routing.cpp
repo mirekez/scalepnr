@@ -66,7 +66,7 @@ void arc(SourceInputFixture& f,N a,N b) {
 // cost of restarting from the source instead of repairing the existing GAP.
 // The witness runs the existing production gap repair independently; the
 // main test exercises Destination Moving's production entry point.
-// Verify Moving completes a short connected gap and preserves its shared routes.
+// Compare relocation failure with explicit repair of a short connected gap.
 // Used by moving_local_gap_routing and moving_local_gap_witness.
 void moving_local_gap_regression(bool witness_only) {
   const char* previous=std::getenv("SCALEPNR_PROFILE_REPAIR");
@@ -183,13 +183,26 @@ void moving_local_gap_regression(bool witness_only) {
   router.indexSourceRoute(net,source,"O");
   pnr::RouteDesign::RouteTask task{source,sinks[5],net,"O",ports[5],SourceInputFixture::port(*sinks[5],ports[5]).makeNetName()};
   task.fanout=true;task.endpoints_prepared=true;
-  bool wire_only=false;std::string reason;std::vector<pnr::RouteDesign::RouteTask> affected;
+  bool already_complete=false;std::string reason;std::vector<pnr::RouteDesign::RouteTask> affected;
   fpga::resetRepairStatistics();
-  const bool done=witness_only ? router.routeAtCurrentPlacement(task,32768,false,true,false)
-      : router.moveUnfinishedCell(task,&affected,&task,&reason,false,&wire_only);
+  const bool done=witness_only ? tracePlacedMovingConnection(router, task, true, false)
+      : router.moveUnfinishedCell(task,&affected,&task,&reason,false,&already_complete);
   const auto work=fpga::repairStatistics();
-  std::cout<<"local-gap done="<<done<<" wire_only="<<wire_only<<" gap_expanded="<<work[fpga::RepairCounter::gap_expanded]
+  std::cout<<"local-gap done="<<done<<" already_complete="<<already_complete<<" gap_expanded="<<work[fpga::RepairCounter::gap_expanded]
       <<" source_expanded="<<work[fpga::RepairCounter::source_expanded]<<" cuts="<<router.route_stats.preempt_success<<" reason="<<reason<<'\n';
+  if (!witness_only)
+  {
+    require(!done && !already_complete && !router.routeTaskIsComplete(task) &&
+        fpga::hasRouteGaps(sinks[5]->wires[0]) && router.route_stats.preempt_success == 0 &&
+        affected.empty() && router.pending_route_todo.empty(),
+        "relocation repaired a gap leading only to the original sink: " + reason);
+    for (int i = 0; i < 6; ++i)
+      require(sinks[i]->coord == routes[i].back().endpoint().resource &&
+          sinks[i]->pos == routes[i].back().pos && sinks[i]->wires[0].size() == routes[i].size(),
+          "failed relocation changed a placed sink or its route");
+    f.auditAll();
+    return;
+  }
   auto live_binding=[&](int i) -> const rtl::NetRouteBinding& {
     const auto name=SourceInputFixture::port(*sinks[i],ports[i]).makeNetName();
     const auto lookup=net->findRouteBinding(source,sinks[i],"O",ports[i],name);
@@ -200,7 +213,7 @@ void moving_local_gap_regression(bool witness_only) {
   require(repaired.owner && repaired.route_index<repaired.owner->wires.size(),
       "completed local-gap binding has no route storage");
   const auto& repaired_route=repaired.owner->wires[repaired.route_index];
-  require(done && (witness_only || wire_only) && fpga::isRouteComplete(repaired_route),
+  require(done && fpga::isRouteComplete(repaired_route),
       "local gap did not complete");
   std::ostringstream reachability;
   const auto repaired_index=net->findRouteBinding(task.from,task.to,task.from_port,

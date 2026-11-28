@@ -1568,12 +1568,17 @@ void resource_pin_audit_regression();
 void fanout_retained_frontier_regression(bool bounded_failure,bool wide=false);
 void unbound_deadline_frontier_regression();
 void source_dense_work_regression();
+void runRoutingEngineRegression(std::string_view name);
 
 int main(int argc, char **argv)
 {
     // Enable production decision traces only for an explicitly requested test run.
     if (std::getenv("SCALEPNR_TEST_ROUTE_DEBUG")) debug_level = 1;
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "routing_engine") {
+            runRoutingEngineRegression(argv[2]);
+            return 0;
+        }
         if (argc > 1 && std::string(argv[1]) == "numeric_transit_annotations") {
             numeric_transit_annotations_regression(); return 0;
         }

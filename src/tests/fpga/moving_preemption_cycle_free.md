@@ -1,7 +1,7 @@
 # moving_preemption_cycle_free
 
 Reproduce the route dependency shared by four connections on three drivers.
-Require a free route at the original sink position.
+Provide a free route at the original sink and a reachable replacement site.
 
 ## Fixture
 
@@ -17,7 +17,8 @@ Require a free route at the original sink position.
 - Release the whole contested transit CB during setup.
 - Preserve the requester's retained prefix and destination binding.
 - Keep shared ownership valid when registering the competing routes.
-- Select the free option while keeping competing routes complete.
+- Route at the original sink in the explicit wire-routing control.
+- Require Destination Moving to select the new site when asked to relocate.
 - Avoid a cycle of cutting completed competitors.
 - Require no deferred repairs.
 - Check the selected endpoints remain correct.
@@ -27,4 +28,4 @@ Require a free route at the original sink position.
 ## History
 
 Separated the contested transit CB from the protected Grounding endpoint.
-Run `ctest --test-dir build-release -R '^fpga.moving_preemption_cycle_free$'`.
+The two entry points now verify their distinct placement policies.

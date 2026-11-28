@@ -1,6 +1,7 @@
 #include "FullSearch.h"
 #include "FastSearch.h"
 #include "Docking.h"
+#include "LocalSearch.h"
 #include <bit>
 #include <numeric>
 
@@ -10,7 +11,6 @@
 namespace pnr
 {
 using namespace fpga;
-using TerminalEntry = CBType::TerminalEntry;
 
 bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius)
 {
@@ -78,12 +78,15 @@ FullSearch::connNames(const CBType &type, CBNodeNameType from_type,
     return it == type.conn_names.end() ? nullptr : &it->second;
 }
 
-// Return reachability from rebuildOutgoingSrcs to RouteDesign and Docking;
-// FullSearch::orderedSrcNodes also uses it to filter choices.
+// Read the loaded SRC candidates reachable from a typed Crossbar node.
+// Used by Docking, RouteDesign, repair and FullSearch::orderedSrcNodes().
 const std::vector<uint16_t> *FullSearch::srcNodes(const CBType &type,
                                                   CBNodeNameType from_type,
                                                   int from_value)
 {
+    if (from_type == CB_NODE_LOCAL)
+        return localSearchOutputs(type, from_value);
+
     if (from_value < 0 || from_value >= CB_MAX_NODES)
     {
         return nullptr;
@@ -143,81 +146,6 @@ FullSearch::orderedSrcNodes(CBType &type, CBNodeNameType from_type,
         if (allowed.testBit(src))
             filtered.push_back(src);
     return filtered;
-}
-
-// Enumerate direct and short JOINT ingress paths for RouteDesign's
-// endpoint grounding and Docking's forward trace.
-const std::vector<CBType::TerminalEntry> &
-FullSearch::terminalEntries(CBType &type, int local)
-{
-    static const std::vector<TerminalEntry> empty;
-    if (local < 0 || local >= CB_MAX_NODES)
-    {
-        return empty;
-    }
-
-    type.ensureDerivedMasks();
-    auto known =
-        type.terminal_entries_by_local.find(static_cast<uint16_t>(local));
-    if (known != type.terminal_entries_by_local.end() &&
-        (!known->second.empty() ||
-         type.dsts_reaching_local.get(local).jump == NodeMask{}))
-    {
-        return known->second;
-    }
-
-    std::vector<TerminalEntry> &paths =
-        type.terminal_entries_by_local[static_cast<uint16_t>(local)];
-    paths.clear();
-    auto add = [&](int dst, int joint, int joint2)
-    {
-        auto same = [&](const TerminalEntry &path)
-        {
-            return path.dst == dst && path.joint == joint &&
-                   path.joint2 == joint2;
-        };
-
-        if (std::find_if(paths.begin(), paths.end(), same) == paths.end())
-        {
-            paths.push_back(TerminalEntry{static_cast<uint16_t>(dst),
-                                          static_cast<int16_t>(joint),
-                                          static_cast<int16_t>(joint2)});
-        }
-
-    };
-
-    NodeMask local_bit = NodeMask{0, 1} << local;
-    NodeMask joints_to_local = type.local_reachable_joints.get(local).joint;
-    type.dsts_reaching_local.get(local).jump.for_each_set_bit(
-        [&](int dst)
-        {
-            if ((type.dst_local.get(dst).local & local_bit) != NodeMask{})
-            {
-                add(dst, -1, -1);
-            }
-
-            (type.dst_joint.get(dst).joint & joints_to_local)
-                .for_each_set_bit(
-                    [&](int joint)
-                    {
-                        add(dst, joint, -1);
-                        return false;
-                    });
-            type.dst_joint.get(dst).joint.for_each_set_bit(
-                [&](int first_joint)
-                {
-                    (type.joint_joint.get(first_joint).joint & joints_to_local)
-                        .for_each_set_bit(
-                            [&](int second_joint)
-                            {
-                                add(dst, second_joint, first_joint);
-                                return false;
-                            });
-                    return false;
-                });
-            return false;
-        });
-    return paths;
 }
 
 // Sparse rank lookup keeps direction groups compact and access constant-time.

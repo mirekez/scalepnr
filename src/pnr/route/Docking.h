@@ -6,6 +6,7 @@
 
 #include "RouteRepair.h"
 #include "FullSearch.h"
+#include "LocalSearch.h"
 #include "RoutePreemption.h"
 
 #include "NodeMask.h"
@@ -311,6 +312,7 @@ struct BackwardTakeoffRoute
     // frontier when no occupied hop was seen) to the target.
     std::vector<fpga::Wire> diagnostic_fragments;
     size_t expanded = 0;
+    size_t expansions_used = 0;
     size_t incoming_edges = 0;
     size_t failed_states = 0;
     size_t failure_cache_hits = 0;
@@ -351,18 +353,6 @@ struct DockingLocalNode
     int value = -1;
 };
 
-// One typed node in a bounded forward full search through a crossbar or a
-// dedicated LOCAL connection. The first entry is the trace's arrival node.
-struct DockingForwardNode
-{
-    fpga::Tile *tile = nullptr;
-    fpga::CBNodeNameType type = fpga::CB_NODE_LOCAL;
-    int node = -1;
-};
-
-using DockingForwardVisitor =
-    std::function<bool(const std::vector<DockingForwardNode> &)>;
-
 // Search one crossbar's numeric LOCAL/JOINT graph from its declared roots.
 // The path-local node index rejects repeats; the search never changes Tile.
 std::vector<DockingLocalNode> searchDockingLocalPath(
@@ -375,6 +365,9 @@ using BackwardTakeoffProbe =
 using BackwardBlockedTakeoffProbe =
     std::function<bool(fpga::Tile &, int, fpga::Tile &, int,
                        BackwardTakeoffChoice &)>;
+// Check transit ownership on the exact driver Takeoff during the reverse trace.
+// The traced landing already has a lease from the active backward suffix.
+using FixedTakeoffPreemptionProbe = std::function<bool(const fpga::Wire &, bool traced_landing)>;
 // Materialize the proposed trunk only after cheap placement/takeoff checks.
 // The returned path is local to this probe; changing the choice updates
 // takeoff.
@@ -418,12 +411,6 @@ struct Docking
                                    fpga::Tile &tile, int src) const;
     void recordBackwardDstBlock(BackwardTakeoffRoute &result, fpga::Tile &tile,
                                 int dst, BackwardResolveIndex &index) const;
-
-    // Follow longer LOCAL/JOINT chains after the reverse hop's direct masks.
-    bool searchBackwardInternal(
-        fpga::Tile &tile, int src, bool &stopped,
-        const std::function<bool(int, std::span<const fpga::Wire>)> &visit)
-        const;
 
     // Follow a longer typed chain until it reaches a source-connected DST.
     struct TerminalSearch
@@ -583,12 +570,6 @@ struct Docking
         return FullSearch::orderedSrcNodes(type, from_type, from_value, angle);
     }
 
-    static const std::vector<fpga::CBType::TerminalEntry> &
-    terminalEntries(fpga::CBType &type, int local)
-    {
-        return FullSearch::terminalEntries(type, local);
-    }
-
     // Export and diagnostics read loaded aliases through Docking's full view.
     static const fpga::CBConnName *
     connName(const fpga::CBType &type, fpga::CBNodeNameType from_type,
@@ -625,6 +606,7 @@ struct Docking
     // Backward relocation borrows these for the duration of one trace.
     const BackwardTakeoffProbe *driver_probe = nullptr;
     BackwardBlockedTakeoffProbe blocked_driver_probe;
+    FixedTakeoffPreemptionProbe fixed_takeoff_preemption;
     const BackwardTakeoffCancel *driver_cancel = nullptr;
     const BackwardTakeoffStateView *driver_state = nullptr;
     // Fixed-endpoint callers borrow their mapped sink Tiles during tracing.
@@ -652,13 +634,6 @@ struct Docking
     bool appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
                         bool root_dst, bool terminal_only,
                         std::vector<fpga::Wire> &path) const;
-
-    // Exhaust longer LOCAL/JOINT chains and dedicated LOCAL links after the
-    // angle trace's direct exits fail. Repeated typed nodes are excluded here.
-    bool searchForwardInternal(fpga::Tile &tile, fpga::CBNodeNameType type,
-                               int node,
-                               const DockingForwardVisitor &visit,
-                               bool &limited) const;
 
     void recordBlockedArrival(fpga::Tile &tile, int dst) const;
     bool hasDriver() const;
@@ -740,6 +715,14 @@ DockingResult dockGrounding(
     bool allow_takeoff_preemption = false,
     size_t *expansions_left = nullptr);
 
+// Search forward from a mapped driver LOCAL to the exact DST in a traced suffix.
+// Used by TraceRouteBackward for a fixed driver within the Takeoff window.
+bool dockTakeoffFromDriver(fpga::Tile &driver_tile, const NodeMask &output_locals,
+                           fpga::Tile &anchor_tile, int anchor_dst,
+                           std::vector<fpga::Wire> &prefix, size_t &expansions_left,
+                           const BackwardTakeoffCancel *cancel = nullptr,
+                           const FixedTakeoffPreemptionProbe &occupied_takeoff = {});
+
 // I/O endpoint docking uses the same bounded full search with a wider window.
 DockingResult dockIOB(fpga::Tile &forward_tile, int forward_dst,
                       const std::string &forward_dst_wire,
@@ -801,7 +784,7 @@ GroundingTerminalPath groundingPreemptionPath(fpga::CBType &type,
     }
 
     const std::vector<fpga::CBType::TerminalEntry> &entries =
-        pnr::Docking::terminalEntries(type, local);
+        pnr::localSearchEntries(type, local);
     auto leased = [&](const fpga::CBType::TerminalEntry &entry)
     {
         return state.dst_busy.jump.testBit(entry.dst) ||

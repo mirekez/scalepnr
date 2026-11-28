@@ -15,7 +15,7 @@ Reject an unavailable current sink before searching free placements.
 - Do not recursively search toward a terminal that cannot be leased.
 - For whole-task entry, check that routeNetTask runs once.
 - Do not repeat the rejected current-placement attempt.
-- For direct entry, require the same terminal eligibility check.
+- For direct entry, start the placement scan without an old-sink terminal check.
 - Require the expected relocation or takeoff result.
 - Keep completed sibling routing intact.
 - Check preemption counts against the fixture policy.

@@ -353,31 +353,10 @@ tryGroundingReplacement(const GroundingReplacement &request);
 namespace pnr
 {
 
-enum class TerminalEntryKind
-{
-    none,
-    dst,
-    local,
-};
-
-struct TerminalEntryCandidate
-{
-    TerminalEntryKind kind = TerminalEntryKind::none;
-    int joint = -1;
-    int joint2 = -1;
-};
-
-bool leaseConcreteTerminal(fpga::CBState &cb, int node, int pin,
-                           const TerminalEntryCandidate &entry,
-                           bool allow_existing_dst = false);
-
 // Validate and lease physical resources without applying directional search
 // marks.
 bool leasePreparedJump(fpga::CBState &cb, int dst, int src, int joint,
                        int joint2, bool source, bool fork);
-bool leaseConcreteIn(fpga::CBState &cb, int dst, int local, int joint = -1,
-                     int joint2 = -1);
-
 // Commit an already-proven numeric route atomically, restoring leases on
 // failure.
 bool commitPreparedRoute(std::vector<fpga::Wire> &route,
@@ -620,11 +599,3 @@ inline bool transitPreemptionEnabled(bool requested, bool fanout_stage,
 }
 
 } // namespace pnr
-
-namespace pnr::route_detail
-{
-
-bool leaseConcreteOut(fpga::CBState &cb, int local, int src, int joint = -1,
-                      int joint2 = -1);
-
-} // namespace pnr::route_detail

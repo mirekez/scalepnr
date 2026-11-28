@@ -39,6 +39,8 @@ struct Fixture {
   rtl::Net *signal, *request;
   bool takeoff;
 
+  // Install the fixed trunks, the competing endpoint and the victim's repair bypass.
+  // Used by run_handoff_regression() for both Grounding and Takeoff handoff.
   explicit Fixture(bool takeoff_case = false) : takeoff(takeoff_case) {
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
     device.route_wire_graph.clear(); device.local_route_wire_mappings.clear();
@@ -75,7 +77,7 @@ struct Fixture {
     source=cell("source_101",{0,1}); first=cell("first_sink_102",{3,1});
     second=cell("second_sink_103",{4,1});
     request_source=cell("request_source_201",takeoff?fpga::Coord{1,1}:fpga::Coord{0,0});
-    request_sink=cell("request_sink_202",takeoff?fpga::Coord{10,1}:fpga::Coord{1,1});
+    request_sink=cell("request_sink_202",takeoff?fpga::Coord{6,1}:fpga::Coord{1,1});
     signal=connect(*source,*first); connect(*source,*second);
     if(takeoff) {request_seed=cell("request_seed_203",{0,0});connect(*request_source,*request_seed);}
     request=connect(*request_source,*request_sink);
@@ -111,12 +113,11 @@ struct Fixture {
     } else edge({1,2},{2,1},260,181,20);
     if(takeoff) {
       // The requester has a completed seed with no useful downstream fork.
-      // Its distant suffix must take off through the victim's transit SRC.
-      // Keep the sink outside immediate Grounding so this exercises the
-      // Takeoff and proves its suffix with the angle-guided trace.
+      // The suffix needs the victim's transit SRC. The requester's LOCAL
+      // is five Tiles from the sink, so Docking can prove the occupied Takeoff.
       edge({1,1},{0,0},300,110,201,true); terminal({0,0},201);
       edge({1,1},{2,1},300,246,20,true);
-      edge({2,1},{10,1},20,142,222); terminal({10,1},222);
+      edge({2,1},{6,1},20,142,222); terminal({6,1},222);
     } else {
       edge({0,0},{1,1},300,110,201,true);
       cross.dst_joint[201].joint.setBit(33);
@@ -193,6 +194,8 @@ struct Fixture {
     require(it!=blockers.end() && !it->second.empty(),
             "fixture did not exercise trunk preemption");
   }
+  // Verify that the fixed paths and the repaired trunk all kept their endpoints.
+  // Used by run_handoff_regression() after orchestration or manual repair.
   void checkComplete() {
     for(auto pair:{std::pair{signal,first},std::pair{signal,second},
                    std::pair{request,request_sink}}) {
@@ -207,7 +210,7 @@ struct Fixture {
             device.getTile(1,2)->cb.src_busy.jump.testBit(181),"repair did not use the bypass");
     require(source->tile.peer==device.getTile(0,1) && first->tile.peer==device.getTile(3,1) &&
             second->tile.peer==device.getTile(4,1) && request_source->tile.peer==device.getTile(takeoff?1:0,takeoff?1:0) &&
-            request_sink->tile.peer==device.getTile(takeoff?10:1,1),"routing moved a fixed endpoint");
+            request_sink->tile.peer==device.getTile(takeoff?6:1,1),"routing moved a fixed endpoint");
     checkPreemption();
     audit();
   }

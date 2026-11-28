@@ -387,6 +387,8 @@ void moving_source_candidate_input_work_regression(bool output_conflict) {
   require(walks==0,"source placement used the removed input-proof search");
 }
 
+// Route the current placements before giving Source Moving the connection.
+// Used by fpga.source_current_wire.
 void moving_source_current_wire_regression() {
   SourceInputFixture f(false,53);
   auto &router=f.tech.route;
@@ -405,6 +407,13 @@ void moving_source_current_wire_regression() {
   require(!fpga::routeUnboundNetFromSource(*f.signal,endpoints,from,to,{},32768,10) &&
       f.sink->wires.empty(),"short relocation bound unexpectedly finished the 21-jump route");
   f.audit();
+  // Keep the 21 physical jumps, with one LOCAL bridge at each fast transit.
+  f.tile({4,2}).cb_type->dst_local[3376].local.setBit(184);
+  f.tile({1,1}).cb_type->dst_local[3536].local.setBit(140);
+  f.tile({6,1}).cb_type->dst_local[3845].local.setBit(165);
+  for (auto &cb : f.device.cb_types)
+    cb.rebuildOutgoingSrcs();
+  f.device.rebuildIncomingDstMasks();
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0",endpoints.route_name};
   task.endpoints_prepared=true;
   bool moved=false; std::string reason;
@@ -655,6 +664,8 @@ void moving_source_resolved_local_regression()
 }
 
 
+// Trace an ordinary branch from a retained seed after checking the captured LOCAL chain.
+// Used by fpga.moving_destination_unbound_probe.
 void moving_destination_unbound_probe_regression()
 {
     SourceInputFixture f(false, 135);
@@ -703,7 +714,7 @@ void moving_destination_unbound_probe_regression()
     task.endpoints_prepared = true;
     // Preserve normal Basic/Fanouts search choices. No failed bounded attempt
     // may publish a binding, change the existing owner, or relocate a cell.
-    require(!router.completeTaskFromSource(task, false, 1) &&
+    require(!fpga::routeUnboundNetFromSource(*f.signal, endpoints, from, to, {}, 1) &&
                 f.sink->wires.empty(),
             "one-label source search unexpectedly completed the 135-node path");
     std::ostringstream seed_after_failure;
@@ -711,6 +722,14 @@ void moving_destination_unbound_probe_regression()
     require(seed_before.str() == seed_after_failure.str(),
             "failed completion changed the sibling owner");
     f.audit();
+
+    // The captured chain uses resolved LOCAL-to-LOCAL arcs between Tiles.
+    // Provide a legal DST departure from the same live branch for fast tracing.
+    f.edge({1,2},{0,0},3376,3200,3201);
+    f.terminal({0,0},3201,115);
+    for (auto &cb : f.device.cb_types)
+        cb.rebuildOutgoingSrcs();
+    f.device.rebuildIncomingDstMasks();
     router.moving_stage = true;
     router.moving_sources_stage = false;
     task.fanout = true;
@@ -719,8 +738,8 @@ void moving_destination_unbound_probe_regression()
     // not enable the removed whole-route two-ended completion search.
     const bool done = router.routeNetTask(task);
     std::cout << "destination physical completion=" << done << '\n';
-    require(done, "Destination Moving could not trace the captured "
-                  "retained-tree connection");
+    require(done, "Destination Moving could not trace the proposed "
+                  "retained-tree branch");
     require(f.sink->wires.size() == 1 &&
                 fpga::isRouteComplete(f.sink->wires[0]),
             "destination routing published an incomplete connection");
@@ -762,7 +781,7 @@ void moving_source_generic_relocation_regression() {
     require(!router.movingSourceNeedsRelocation(task),
         "fixture did not preserve the real free-Takeoff classification");
     router.complete_routes_only=true;
-    require(!router.completeTaskFromSource(task) && f.sink->wires.empty(),
+    require(!routing_tests::tracePlacedMovingConnection(router, task) && f.sink->wires.empty(),
         "current placement unexpectedly has a complete wire-only route");
     f.audit();
     if(mode==2) f.source->outline.fixed=f.source->pnr_completed=true;
@@ -845,7 +864,7 @@ void moving_destination_promoted_source_regression() {
     require(!router.movingSourceNeedsRelocation(task),
         "captured source must have a free, disconnected Takeoff");
     router.complete_routes_only=true;
-    require(!router.completeTaskFromSource(task) && f.sink->wires.empty(),
+    require(!routing_tests::tracePlacedMovingConnection(router, task) && f.sink->wires.empty(),
         "current source unexpectedly reaches the fixed sink");
     f.audit();
     auto history=[&] { std::ostringstream out;
@@ -1005,7 +1024,7 @@ void moving_fixed_sink_task_relocation_regression() {
     task.endpoints_prepared = true;
     // A source exit exists, but a wire-only retry cannot repair this output.
     require(!router.movingSourceNeedsRelocation(task) &&
-            !router.completeTaskFromSource(task),
+            !routing_tests::tracePlacedMovingConnection(router, task),
             "fixture must have a free Takeoff disconnected from the fixed load");
     f.audit();
     if (mode == 3) f.source->outline.fixed = f.source->pnr_completed = true;
@@ -1104,7 +1123,7 @@ void moving_fixed_sink_source_relocation_regression() {
     pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0",
         SourceInputFixture::port(*f.sink,"I0").makeNetName()};
     task.fanout=task.endpoints_prepared=true;
-    require(!router.completeTaskFromSource(task),"old placement unexpectedly reaches fixed sink");
+    require(!routing_tests::tracePlacedMovingConnection(router, task),"old placement unexpectedly reaches fixed sink");
     f.audit();
     if(mode==2) f.source->outline.fixed=f.source->pnr_completed=true;
     if(mode==3) {

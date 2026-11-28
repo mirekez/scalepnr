@@ -10,7 +10,7 @@ The sole eligible terminal approach crosses the registered transit route.
 Mark the transit owner protected before attempting completion.
 An independent reachability check must find the sink blocked.
 Cancellation must leave all route storage and ownership intact.
-Give the request the positive fixture's 1,310,720 labels and 17-hop bound.
+Give the request the positive fixture's 2,097,152 states and 17-hop bound.
 Require the preemption callback to inspect the actual transit owner.
 Refuse the cut because that owner is protected.
 The requester must finish without a binding or any route fragments.
@@ -28,3 +28,4 @@ All routing identities are abstract and numeric.
 ## History
 
 Matched the positive fixture's explicit search limits for the owner check.
+2026-11-26 — kept the protected and positive controls on the same search allowance.

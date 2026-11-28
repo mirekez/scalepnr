@@ -7,8 +7,8 @@ Basic routes the same input without moving its destination.
 
 ## Fixture
 
-The occupied SRC belongs to a complete route through the input’s Takeoff Tile.
-The transit route has a separate numeric exit that bypasses the contested SRC.
+An independent transit owns the destination terminal DST.
+The fixed control uses a free SRC landing at that same DST to isolate Grounding.
 The requester and transit owner have independent registered bindings.
 The test uses the production routing and Moving entry points.
 

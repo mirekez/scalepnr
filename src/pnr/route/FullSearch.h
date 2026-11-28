@@ -76,8 +76,6 @@ struct FullSearch
     static const std::vector<uint16_t> &
     orderedSrcNodes(fpga::CBType &type, fpga::CBNodeNameType from_type,
                     int from_value, fpga::Coord angle);
-    static const std::vector<fpga::CBType::TerminalEntry> &
-    terminalEntries(fpga::CBType &type, int local);
     static BackwardHopChoices
     backwardHopChoices(std::span<const BackwardResolveSource> sources,
                        fpga::Coord target);

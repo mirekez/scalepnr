@@ -3,10 +3,8 @@
 
 using namespace routing_tests;
 
-// Source routing can find a free output from a new register bank while its
-// CE needs ordinary endpoint preemption. The CE obstruction below is a real
-// transit, with a retained Takeoff and a free bypass. A free-only CE proof is
-// not proof that this bank cannot be used. All node names are synthetic.
+// Prove and repair a cut at the CE input of a fixed or newly placed sink.
+// Used by the Source Moving preemption, reference Grounding, and closed controls.
 void source_input_preemption_regression(int mode) {
   const bool control_only=mode==1;
   SourceInputFixture f(false,0,8);
@@ -26,6 +24,7 @@ void source_input_preemption_regression(int mode) {
       f.edge({1,0},{5,2},700,1501,1502),
       f.terminal({5,2},1502,87),SourceInputFixture::pin({5,2},87,false)};
   f.edge({6,0},{5,2},1503,1504,1505);f.terminal({5,2},1505,87);
+  if(control_only)f.edge({6,0},{1,0},169,901,700,true);
   if(mode==2)f.tile({6,0}).cb_type->local_src[169].jump.clearBit(900);
   for(auto&cb:f.device.cb_types)cb.rebuildOutgoingSrcs();
   f.device.rebuildIncomingDstMasks();

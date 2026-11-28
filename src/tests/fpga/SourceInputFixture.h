@@ -20,6 +20,30 @@ inline void require(bool value, const std::string &message) {
   if (!value) throw std::runtime_error(message);
 }
 
+// Exercise Moving's placed-endpoint trace with the fixture's Takeoff and Grounding policy.
+// Used by the Moving input, gap, and preemption-cycle fixtures.
+inline bool tracePlacedMovingConnection(
+    pnr::RouteDesign &router, pnr::RouteDesign::RouteTask &task,
+    bool allow_preemption = false, bool allow_complete_victim = true)
+{
+    struct PreemptionSetting
+    {
+        pnr::RouteDesign &router;
+        bool enabled;
+
+        // Restore the fixture's preemption setting after the trace.
+        // Used by tracePlacedMovingConnection().
+        ~PreemptionSetting()
+        {
+            router.route_preemption_enabled = enabled;
+        }
+
+    } setting{router, router.route_preemption_enabled};
+    router.route_preemption_enabled &= allow_preemption;
+    pnr::RouteDesign::BlockingRouteRepair repair(router, task, true);
+    return repair.finish(pnr::route_detail::traceMovingConnection(router, task, allow_complete_victim));
+}
+
 // A real source-routing trace retried the same register CE placement for
 // different output exits. Thousands of complete reverse input walks dominated
 // the stage. Keep its essential geometry: an existing control tree, many

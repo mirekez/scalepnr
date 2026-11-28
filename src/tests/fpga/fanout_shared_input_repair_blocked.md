@@ -19,12 +19,12 @@ The requesting Fanout and a stable branch must stay complete.
 - Stop Moving destinations explicitly when the victim lacks a legal route.
 - Keep the independent stable branch complete.
 - Do not claim that the later sibling has a route.
-- Release the discarded Grounding CB's input pin lease.
-- Check that no live binding claims the old input LOCAL.
+- Retain the leased input LOCAL in the original sink suffix.
+- Check the original owner is still the only binding that claims it.
 - Maintain the fixed placements.
 - Audit live routes, registered owners and physical leases.
 
 ## History
 
-The blocked control now checks the old Grounding CB is fully released.
+The blocked control checks the retained Grounding Tile after an internal cut.
 Run `ctest --test-dir build-release -R '^fpga.fanout_shared_input_repair_blocked$'`.

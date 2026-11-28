@@ -30,3 +30,4 @@ It checks that temporary placement focus is restored.
 It checks route ownership after the accepted completion.
 
 History: aligned the fixture with blocking victim repair.
+The fixture dispatches the existing-position connection as a wire task.

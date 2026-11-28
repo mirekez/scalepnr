@@ -941,9 +941,12 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
     resetArenaGrid(width, height);
     auto& device = fpga::Device::current();
     auto* start = device.getTile(2, 3);
+    auto* turn = device.getTile(3, 3);
+    auto* target = device.getTile(4, 4);
     const int east = encodeJump(1, 0, 0);
     const int protected_east = encodeJump(1, 0, 1);
     const int north = encodeJump(0, -1, 0);
+    const int to_target = encodeJump(1, 1, 0);
     const int victim_bypass = encodeJump(2, 0, 0);
     fpga::CBType source_cb = *start->cb_type;
     source_cb.local_src[16].jump = bit(east) | bit(protected_east);
@@ -952,6 +955,18 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
     rememberJumpTarget(source_cb, victim_bypass, east, {2, 0});
     source_cb.rebuildOutgoingSrcs();
     start->cb_type = start->cb.type = &source_cb;
+    // Only the contested landing can take the free exit to the new sink.
+    fpga::CBType turn_cb = *turn->cb_type;
+    turn_cb.dst_src.clear();
+    turn_cb.dst_src[east].jump = bit(east) | bit(to_target);
+    turn_cb.rebuildOutgoingSrcs();
+    turn->cb_type = turn->cb.type = &turn_cb;
+    fpga::CBType target_cb = *target->cb_type;
+    target_cb.dst_local.clear();
+    target_cb.dst_local[to_target].local = bit(17);
+    target_cb.rebuildOutgoingSrcs();
+    target->cb_type = target->cb.type = &target_cb;
+    device.rebuildIncomingDstMasks();
     ArenaDesign design;
     auto tile_at = [&](fpga::Coord coord) { return device.getTile(coord.x, coord.y); };
     auto hop = [](fpga::Coord from, fpga::Coord to, int local, int src, int pos) {
@@ -1009,7 +1024,7 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
         hop({2, 3}, {3, 3}, east, east, 1),
         hop({3, 3}, {4, 3}, east, east, 1)});
     auto* driver = design.makeInst("new_driver", *start);
-    auto* sink = design.makeInst("new_sink", *device.getTile(7, 3));
+    auto* sink = design.makeInst("new_sink", *target);
     auto* net = design.makeNet("new_takeoff");
     pnr::RouteDesign router;
     router.fpga = &device;

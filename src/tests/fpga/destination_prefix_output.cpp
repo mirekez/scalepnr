@@ -221,7 +221,7 @@ void destination_prefix_alternate_output_regression(int mode)
   };
   // Moving must exercise its angle-led entry, not the disabled broad source
   // proof. The retained prefix and alternate mapped output remain unchanged.
-  const bool done=r.routeBeforeMoving(task);
+  const bool done=pnr::route_detail::traceMovingConnection(r, task);
   if(mode==1) {
     const auto& binding=signal->routes[0];
     const auto& requester=binding.owner->wires[binding.route_index];

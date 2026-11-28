@@ -1,4 +1,5 @@
 #include "Docking.h"
+#include "LocalSearch.h"
 #include "Crossbar.h"
 
 #include <iostream>
@@ -186,7 +187,7 @@ void checkRoutingReadsStayShared()
         copy.canJump(node, 0, 0, joint);
         copy.canIn(node, 0, joint);
         // copy.canInAvoidingJoint(node, 0);
-        pnr::Docking::terminalEntries(copy, node);
+        pnr::localSearchEntries(copy, node);
     }
     fpga::CBState state{};
     state.type = &copy;

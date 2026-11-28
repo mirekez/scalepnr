@@ -64,7 +64,7 @@ void arc(SourceInputFixture& f,N a,N b) {
 // coordinates and the replacement path. Names are abstract numeric patterns.
 // Unrelated chip congestion/inputs are omitted: this isolates current-position
 // completion after free relocation fails, not the full chip frontier's cost.
-// Verify Grounding can cut and finish a partial transit without touching its siblings.
+// Compare relocation failure with explicit Grounding repair of a partial transit.
 // Used by moving_partial_routing and moving_partial_routing_witness.
 void moving_partial_routing_regression(int mode) {
   SourceInputFixture f(false,0,32,90,40);
@@ -184,20 +184,27 @@ void moving_partial_routing_regression(int mode) {
   router.indexSourceRoute(victim_net,victim_source,"O");router.indexSourceRoute(request_net,source,"O");
   pnr::RouteDesign::RouteTask task{source,sinks[3],request_net,"O","I0",SourceInputFixture::port(*sinks[3],"I0").makeNetName()};
   task.fanout=true;task.endpoints_prepared=true;
-  require(!router.routeAtCurrentPlacement(task,32768,true),"snapshot unexpectedly has a free completion");
-  bool wire_only=false;std::string reason;std::vector<pnr::RouteDesign::RouteTask> affected;
-  bool done=mode==1 ? router.routeAtCurrentPlacement(task,32768,true,true)
-      : router.moveUnfinishedCell(task,&affected,&task,&reason,false,&wire_only);
-  std::cout<<"partial-current done="<<done<<" wire_only="<<wire_only<<" placement_groups="<<router.move_tried_placements.size()
+  require(!tracePlacedMovingConnection(router, task),"snapshot unexpectedly has a free completion");
+  bool already_complete=false;std::string reason;std::vector<pnr::RouteDesign::RouteTask> affected;
+  bool done=mode==1 ? tracePlacedMovingConnection(router, task, true)
+      : router.moveUnfinishedCell(task,&affected,&task,&reason,false,&already_complete);
+  std::cout<<"partial-current done="<<done<<" already_complete="<<already_complete<<" placement_groups="<<router.move_tried_placements.size()
       <<" cuts="<<router.route_stats.preempt_success<<" pending="<<router.pending_route_todo.size()<<" reason="<<reason<<'\n';
-  require(done && (mode==1 || wire_only),"current-position completion failed after free relocation");
-  // Explicit current-position routing never prepares relocation. The mover
-  // now tries free placements before cutting even an incomplete transit; its
-  // only remembered position here must remain the original occupied slot.
-  require(mode==1 ? router.move_tried_placements.empty()
-                 : router.move_tried_placements.size()==1 &&
-                   router.move_tried_placements.begin()->second.size()==1,
-          "wire-only completion recorded unexpected committed relocations");
+  if (mode != 1)
+  {
+    require(!done && !already_complete && !router.routeTaskIsComplete(task) &&
+        router.route_stats.preempt_success == 0 && router.pending_route_todo.empty() &&
+        affected.empty() && source->coord == C{33,2} && sinks[3]->coord == C{51,18},
+        "relocation attempted to finish the request at the old sink: " + reason);
+    for (int i : {0, 1, 2})
+      require(sinks[i]->wires[0].size() == routes[i].size() &&
+          fpga::hasRouteGaps(sinks[i]->wires[0]) == (i == 1),
+          "relocation failure changed the transit owner or its siblings");
+    f.auditAll();
+    return;
+  }
+  require(done && router.move_tried_placements.empty(),
+      "explicit current-position routing failed or attempted relocation");
   const auto &repaired = sinks[1]->wires[0];
   require(router.routeTaskIsComplete(task) && fpga::isRouteComplete(repaired) &&
       std::count_if(repaired.begin(), repaired.end(), [](const W &wire)

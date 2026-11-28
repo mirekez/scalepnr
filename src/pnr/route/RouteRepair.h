@@ -414,26 +414,6 @@ bool routeUnboundNetFromSource(
     const RepairIncomingSources &incoming_sources = {},
     bool *budget_limited = nullptr);
 
-// Maintains one binding identity across candidate source/sink placements.
-class UnboundRouteSearch
-{
-  public:
-    UnboundRouteSearch(rtl::Net &net, const rtl::NetRouteBinding &endpoints);
-    ~UnboundRouteSearch();
-    UnboundRouteSearch(const UnboundRouteSearch &) = delete;
-    UnboundRouteSearch &operator=(const UnboundRouteSearch &) = delete;
-    bool route(const Wire &source, const Wire &sink,
-               const std::function<bool()> &cancelled = {},
-               size_t max_states = 32768, int max_hops = 200,
-               const RepairGroundingPreemption &preemption = {},
-               const RepairIncomingSources &incoming_sources = {},
-               bool *budget_limited = nullptr);
-
-  private:
-    struct Impl;
-    std::unique_ptr<Impl> impl;
-};
-
 // Read-only complete-path probe for a proposed SOURCE relocation, whose old
 // source tree will be invalidated on commit. Its same-source owned nodes may
 // be reused/repointed. No leases, bindings or victims are changed. A limited
@@ -446,15 +426,6 @@ bool previewUnboundNetRoute(rtl::Net &net,
                             size_t max_states, int max_hops,
                             const RepairGroundingPreemption &preemption,
                             bool *budget_limited);
-// Complete a source-only prefix after endpoint relocation. Search the whole
-// connected source tree; atomically replace only this binding after a complete
-// path is validated. Failed searches leave all prefixes and leases unchanged.
-bool completeNetRoutePrefixFromSource(
-    rtl::Net &net, size_t binding_index, const Wire &source, const Wire &sink,
-    const std::function<bool()> &cancelled = {}, size_t max_states = 32768,
-    int max_hops = 200,
-    const RepairGroundingPreemption &grounding_preemption = {});
-
 } // namespace fpga
 
 namespace pnr

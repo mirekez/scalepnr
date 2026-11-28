@@ -1,4 +1,5 @@
 #include "TraceRouteForward.h"
+#include "RouteDiagnostic.h"
 #include "RouteHelpers.h"
 #include "RoutePreemption.h"
 #include "RouteClocks.h"
@@ -1232,6 +1233,8 @@ bool placeClockBuffer(fpga::Device &device, rtl::Inst &buffer,
 bool seedExistingClockTree(fpga::Device &device, const ClockTask &task,
                            const std::vector<Endpoint> &roots, ClockTree &tree);
 
+// Build a shared clock tree and publish the paths to its sinks.
+// Used by routeTaskTree for batched sink routing.
 bool routeTaskTreeBatch(fpga::Device &device,
                         const std::vector<ClockTask> &tasks,
                         pnr::RouteClocks::Stats &stats,
@@ -1557,9 +1560,11 @@ bool routeTaskTreeBatch(fpga::Device &device,
                                         binding_index);
         }
 
-        else if (!task.net_name.empty())
+        else
         {
-            task.to->unbound_route_names.emplace_back(route_index, task.net_name);
+            pnr::warnLongRoute(task.net_name, task.to->wires.back());
+            if (!task.net_name.empty())
+                task.to->unbound_route_names.emplace_back(route_index, task.net_name);
         }
 
         ++stats.routed;
@@ -1639,6 +1644,8 @@ bool seedExistingClockTree(fpga::Device &device, const ClockTask &task,
     return seeded;
 }
 
+// Connect clock sinks to a single driver's tree and publish their paths.
+// Used by RouteClocks::routeDesign for individual sink routing.
 bool routeTaskTree(fpga::Device &device, const std::vector<ClockTask> &tasks,
                    pnr::RouteClocks::Stats &stats,
                    pnr::RouteClocks::Failure &failure)
@@ -1879,9 +1886,11 @@ bool routeTaskTree(fpga::Device &device, const std::vector<ClockTask> &tasks,
                                         binding_index);
         }
 
-        else if (!task.net_name.empty())
+        else
         {
-            task.to->unbound_route_names.emplace_back(route_index, task.net_name);
+            pnr::warnLongRoute(task.net_name, task.to->wires.back());
+            if (!task.net_name.empty())
+                task.to->unbound_route_names.emplace_back(route_index, task.net_name);
         }
 
         ++stats.routed;

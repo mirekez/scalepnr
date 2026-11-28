@@ -171,8 +171,8 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
 }
 
 
-// Search one CB hop recursively and resume its cursor after a failed child.
-// Used by the forward trace's root and each resolved next hop.
+// Check endpoint Grounding on arrival, then trace one angle-ranked CB hop.
+// Used by run() and recursively by the previous hop.
 bool TraceRouteForward::next(fpga::Coord aim,
                              size_t &queued, fpga::Tile &tile, int arrival,
                              fpga::CBNodeNameType type, long long parent,
@@ -225,12 +225,8 @@ bool TraceRouteForward::next(fpga::Coord aim,
         return true;
     }
 
-    // Use immediate bounded Grounding at the driver LOCAL and when Fanout
-    // reaches the sink's window. Basic transit first tries its fast exits.
-    const bool tried_early_grounding = (root && type == fpga::CB_NODE_LOCAL) ||
-                                      try_grounding_before_exit;
-    if (tried_early_grounding &&
-        finishApproach(tile, type, arrival, terminal_only, cursor))
+    // The caller checks its endpoint window before any fast exit is tried.
+    if (finishApproach(tile, type, arrival, terminal_only, cursor))
         return true;
 
     if (!docking->canContinueIn(tile))
@@ -243,9 +239,6 @@ bool TraceRouteForward::next(fpga::Coord aim,
         return false;
     if (depth > max_hops)
     {
-        if (!tried_early_grounding &&
-            finishApproach(tile, type, arrival, terminal_only, cursor))
-            return true;
         if (partial_prefix && type == fpga::CB_NODE_DST &&
             !fragments.empty() && fragments.back().from != tile.coord)
         {
@@ -265,12 +258,18 @@ bool TraceRouteForward::next(fpga::Coord aim,
     }
 
     const auto masks = forwardSearchMasks(*tile.cb_type, type, arrival);
-    ForwardHopCursor hop{.reachable = &masks.sources};
+    ForwardHopCursor hop;
+    CrossbarBridge bridge;
     fpga::Device::JumpTargetCursor landings;
     int src = -1;
     static const NodeMask empty_mask;
     const fpga::Coord angle =
         aim.x >= 0 && aim.y >= 0 ? aim - tile.coord : fpga::Coord{0, 0};
+    const bool probe_local_terminal = docking->hasLocalTerminal() &&
+        (docking->terminal_tiles.empty() ||
+         std::ranges::find(docking->terminal_tiles, &tile) != docking->terminal_tiles.end());
+    if (diagnostic)
+        diagnostic->busy_exits(cursor, tile, masks.sources, -1, *this);
 
     // This single cursor tries physical exits; recursion starts only after a
     // resolved SRC-to-DST jump into the next Tile/CB.
@@ -278,22 +277,12 @@ bool TraceRouteForward::next(fpga::Coord aim,
     {
         if (src < 0)
         {
-            if (diagnostic && !hop.exits.initialized)
-                diagnostic->busy_exits(
-                    cursor, tile, hop.reachable ? *hop.reachable : empty_mask,
-                    hop.bridge.type == fpga::CB_NODE_JOINT ? hop.bridge.node : -1,
-                    *this);
             const auto choice = pnr::fastSearch(
                 *tile.cb_type, angle, type, arrival, masks, hop, tile.cb,
-                tile.pin_state.leased_nodes, docking->hasLocalTerminal(),
+                tile.pin_state.leased_nodes, probe_local_terminal,
                 root ? root_exclusions : empty_mask);
             if (choice.node < 0)
             {
-                if (tryFullInternal(aim, queued, tile, type, arrival, cursor,
-                                    depth, same_tile_depth, terminal_only) ||
-                    (!tried_early_grounding &&
-                     finishApproach(tile, type, arrival, terminal_only, cursor)))
-                    return true;
                 rememberExhaustion(tile.coord, type, arrival, depth);
                 return false;
             }
@@ -303,13 +292,12 @@ bool TraceRouteForward::next(fpga::Coord aim,
                 if (tryLocalTerminal(tile, type, arrival, choice.node,
                                      terminal_only, cursor))
                     return true;
-                if (tile.pin_state.leased_nodes.testBit(choice.node) ||
-                    inputLocalReserved(tile, choice.node))
-                    hop.reachable = nullptr;
                 continue;
             }
 
-            if (choice.type == fpga::CB_NODE_JOINT)
+            bridge = choice.bridge;
+            if (bridge.node >= 0 && bridge.type == fpga::CB_NODE_LOCAL &&
+                inputLocalReserved(tile, bridge.node))
                 continue;
             src = choice.node;
             if (markedForTransit(tile, src) &&
@@ -327,7 +315,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
             if (diagnostic)
                 diagnostic->edge(
                     cursor, tile, src,
-                    hop.bridge.type == fpga::CB_NODE_JOINT ? hop.bridge.node : -1,
+                    bridge.type == fpga::CB_NODE_JOINT ? bridge.node : -1,
                     -1, true);
         }
 
@@ -359,10 +347,8 @@ bool TraceRouteForward::next(fpga::Coord aim,
         if (type == fpga::CB_NODE_DST && target.tile == &tile &&
             target.dst_node == arrival)
             continue;
-        const int local = hop.bridge.type == fpga::CB_NODE_LOCAL
-                              ? hop.bridge.node : -1;
-        const int joint = hop.bridge.type == fpga::CB_NODE_JOINT
-                              ? hop.bridge.node : -1;
+        const int local = bridge.type == fpga::CB_NODE_LOCAL ? bridge.node : -1;
+        const int joint = bridge.type == fpga::CB_NODE_JOINT ? bridge.node : -1;
         const bool use_local = local >= 0;
         const bool use_joint = joint >= 0;
         const size_t path_begin = fragments.size();
@@ -440,7 +426,8 @@ bool TraceRouteForward::next(fpga::Coord aim,
     return false;
 }
 
-// Use the caller's bounded Grounding only after the fast choices at this hop.
+// Ask the caller for bounded Grounding from a reached endpoint-window candidate.
+// Used by next() on arrival before enumerating any fast exits.
 bool TraceRouteForward::finishApproach(fpga::Tile &tile,
                                        fpga::CBNodeNameType type, int node,
                                        bool terminal_only, size_t cursor)
@@ -452,217 +439,6 @@ bool TraceRouteForward::finishApproach(fpga::Tile &tile,
     if (diagnostic)
         diagnostic->grounded(cursor, type == fpga::CB_NODE_LOCAL);
     return true;
-}
-
-// Preserve only the bits and diagnostic Tile snapshots touched by one
-// Docking-supplied internal path.
-void TraceRouteForward::InternalLeaseScope::lease(
-    fpga::Tile &tile, fpga::CBNodeNameType type, int node)
-{
-    if (trace.diagnostic)
-        if (trace.diagnostic->remember(tile, trace))
-            remembered.push_back(&tile);
-    NodeMask &mask = trace.node_mask(tile, type);
-    bits.push_back({&mask, node, mask.testBit(node)});
-    mask.setBit(node);
-}
-
-TraceRouteForward::InternalLeaseScope::~InternalLeaseScope()
-{
-    for (auto bit = bits.rbegin(); bit != bits.rend(); ++bit)
-    {
-        if (bit->was_set)
-            bit->mask->setBit(bit->node);
-        else
-            bit->mask->clearBit(bit->node);
-    }
-    if (trace.diagnostic)
-        for (auto tile = remembered.rbegin(); tile != remembered.rend(); ++tile)
-            trace.diagnostic->forget(**tile, true);
-}
-
-bool TraceRouteForward::InternalPathAttempt::operator()(
-    const std::vector<DockingForwardNode> &path)
-{
-    return trace.tryInternalPath(*this, path);
-}
-
-// Hand long internal chains to Docking without adding a LOCAL/JOINT frame to
-// the angle-guided recursion.
-bool TraceRouteForward::tryFullInternal(
-    fpga::Coord aim, size_t &queued,
-    fpga::Tile &tile, fpga::CBNodeNameType type, int arrival, size_t cursor,
-    size_t depth, size_t same_tile_depth, bool terminal_only)
-{
-    InternalPathAttempt attempt{*this, aim, queued, cursor, depth,
-                                same_tile_depth, terminal_only};
-    bool limited = false;
-    const bool found = docking->searchForwardInternal(
-        tile, type, arrival, std::ref(attempt), limited);
-    // This limit belongs to one Docking search. Earlier Tile frames still
-    // own untried angle exits and can continue within the trace's budget.
-    if (limited && diagnostic && diagnostic->decisions)
-        *diagnostic->decisions << "FORWARD_DOCKING_LIMIT state=" << cursor
-                               << " tile=(" << tile.coord.x << ','
-                               << tile.coord.y << ")\n";
-    return found;
-}
-
-// Materialize one full-search path and recurse only after its physical jump.
-bool TraceRouteForward::tryInternalPath(
-    const InternalPathAttempt &attempt,
-    const std::vector<DockingForwardNode> &path)
-{
-    if (path.size() < 2)
-        return false;
-    const DockingForwardNode &end = path.back();
-    if (!end.tile || budget_exhausted)
-        return false;
-
-    const size_t path_begin = fragments.size();
-    const DockingForwardNode &start = path.front();
-    if (attempt.depth == 1 && end.type == fpga::CB_NODE_SRC &&
-        root_exclusions.testBit(end.node))
-        return false;
-    const bool root_dst = attempt.depth == 1 && start.type == fpga::CB_NODE_DST;
-    const bool fork = root_dst && start.tile->cb.dst_busy.jump.testBit(start.node);
-    const bool remote_landing = start.tile != end.tile;
-    if (remote_landing && attempt.terminal_only)
-        return false;
-    const bool short_joint_path =
-        end.type == fpga::CB_NODE_SRC && path.size() == 4 &&
-        (start.type == fpga::CB_NODE_DST || start.type == fpga::CB_NODE_LOCAL) &&
-        start.tile == end.tile && path[1].tile == end.tile &&
-        path[2].tile == end.tile && path[1].type == fpga::CB_NODE_JOINT &&
-        path[2].type == fpga::CB_NODE_JOINT;
-    InternalLeaseScope leases{*this, path.size()};
-    const size_t lease_count =
-        remote_landing || end.type == fpga::CB_NODE_LOCAL ? path.size() - 1
-                                                         : path.size();
-    for (size_t index = 0; index < lease_count; ++index)
-        leases.lease(*path[index].tile, path[index].type, path[index].node);
-    if (!short_joint_path)
-        for (size_t index = 1; index < path.size(); ++index)
-            append_arc(fragments, path[index - 1].tile->coord,
-                       path[index - 1].type, path[index - 1].node,
-                       path[index].tile->coord, path[index].type,
-                       path[index].node);
-    if (!short_joint_path && root_dst && !fork)
-        fragments[path_begin].owns_from = true;
-    const size_t jump_begin = fragments.size();
-
-    if (remote_landing)
-    {
-        if (diagnostic)
-            diagnostic->descend(attempt.cursor, attempt.queued);
-        if (next(attempt.aim, attempt.queued, *end.tile,
-                 end.node, end.type, attempt.cursor, attempt.depth + 1, 1))
-            return true;
-        fragments.resize(path_begin);
-        return false;
-    }
-
-    if (end.type == fpga::CB_NODE_LOCAL)
-    {
-        if (diagnostic && !end.tile->cb.local_busy.local.testBit(end.node))
-            diagnostic->before_probe(fpga::CB_NODE_LOCAL, true);
-        if (docking->appendTerminal(*end.tile, end.type, end.node, false,
-                                    attempt.terminal_only, fragments))
-        {
-            success = true;
-            if (diagnostic)
-                diagnostic->grounded(attempt.cursor, true);
-            return true;
-        }
-        fragments.resize(path_begin);
-        return false;
-    }
-
-    if (markedForTransit(*end.tile, end.node) &&
-        !canFinishJump(*end.tile, end.node, attempt.aim))
-    {
-        fragments.resize(path_begin);
-        return false;
-    }
-
-    ++edge_checks;
-    fpga::Device::JumpTargetCursor landings;
-    fpga::TileJumpTarget target;
-    while (!budget_exhausted && fpga::Device::current().nextJumpTarget(
-        *end.tile, end.node, landings, target))
-    {
-        if (!target.tile)
-            continue;
-        const bool marked = markedForTransit(*end.tile, end.node);
-        if ((attempt.terminal_only && target.tile != end.tile) ||
-            (marked && (docking->sink && docking->terminal_tiles.empty()
-                            ? !docking->canPlaceIn(*target.tile)
-                            : !isDestinationRouteTile(*target.tile, attempt.aim))))
-            continue;
-        if (diagnostic)
-            diagnostic->target(attempt.cursor, end.node, target);
-        if (target.tile->cb.dst_busy.jump.testBit(target.dst_node))
-        {
-            blocked(*target.tile, "forward_target_lease",
-                    {{fpga::CB_NODE_DST, target.dst_node}});
-            docking->recordBlockedArrival(*target.tile, target.dst_node);
-            continue;
-        }
-        if (target.tile == path.front().tile &&
-            path.front().type == fpga::CB_NODE_DST &&
-            target.dst_node == path.front().node)
-            continue;
-
-        if (short_joint_path)
-        {
-            const bool root = attempt.depth == 1;
-            fpga::Wire wire;
-            wire.from = start.tile->coord;
-            wire.to = target.tile->coord;
-            wire.local = start.node;
-            wire.jump = end.node;
-            wire.dst = target.dst_node;
-            wire.route_jump = target.jump_node;
-            wire.joint = path[2].node;
-            wire.joint2 = path[1].node;
-            wire.pos = fork ? ROUTE_POS_FORK
-                       : root && start.type == fpga::CB_NODE_LOCAL ? ROUTE_POS_SOURCE
-                                                                 : ROUTE_POS_TRANSIT;
-            wire.owns_dst = !fork;
-            if (const auto *name = start.tile->cb_type->nodeName(start.type,
-                                                                start.node))
-                wire.from_wire_name = *name;
-            wire.src_wire_name = srcWireName(
-                *start.tile, start.type, start.node, end.node, wire.joint,
-                std::string(wire.from_wire_name));
-            wire.dst_wire_name = target.dst_wire;
-            fragments.push_back(wire);
-        }
-
-        else
-            append_arc(fragments, end.tile->coord, fpga::CB_NODE_SRC,
-                       end.node, target.tile->coord, fpga::CB_NODE_DST,
-                       target.dst_node);
-        if (diagnostic)
-        {
-            diagnostic->descend(attempt.cursor, attempt.queued);
-            diagnostic->jump(attempt.aim, *end.tile, *target.tile,
-                             attempt.cursor, end.node, 0, attempt.depth);
-        }
-        if (next(attempt.aim, attempt.queued, *target.tile,
-                 target.dst_node, fpga::CB_NODE_DST, attempt.cursor,
-                 attempt.depth + 1,
-                 target.tile == path.front().tile
-                     ? attempt.same_tile_depth + 1
-                     : 1,
-                 attempt.terminal_only || marked))
-            return true;
-        fragments.resize(jump_begin);
-    }
-
-    recordDeadend(*end.tile, end.node, attempt.depth, attempt.cursor);
-    fragments.resize(path_begin);
-    return false;
 }
 
 // Try this one LOCAL as an endpoint, leaving combinatorial completion to
@@ -707,6 +483,8 @@ void TraceRouteForward::blocked(
 }
 
 // Try source-connected anchors until one forward trace completes.
+// Trace candidate starts within one expansion allowance and a per-path hop limit.
+// Used by fixed-endpoint Moving, destination placement, and forward trace tests.
 TraceRouteForward
 routeForwardToPlacement(const RouteStartNodes &starts,
                         const Docking &docking, size_t max_expansions,
@@ -715,13 +493,14 @@ routeForwardToPlacement(const RouteStartNodes &starts,
                         fpga::Coord aim, std::ostream *audit,
                         RouteDiagnostic::DeadendReplay *deadend_replay,
                         const std::function<size_t(size_t)> &prefix_size,
-                        RouteSearchEngine engine)
+                        RouteSearchEngine engine, size_t max_hops)
 {
     TraceRouteForward trace;
     trace.docking = &docking;
     trace.engine = engine;
     trace.max_expansions =
         max_expansions ? max_expansions : trace.max_expansions;
+    trace.max_hops = max_hops;
     RouteDiagnostic diagnostic;
     diagnostic.decisions = decisions;
     diagnostic.audit = audit;

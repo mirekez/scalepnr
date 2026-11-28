@@ -1,30 +1,29 @@
 # destination_forward_local_terminal
 
-Finish a forward trace at a sink reached through two LOCAL nodes.
-The source LOCAL jumps into the target Tile at DST21.
-Inside that crossbar, DST21 connects to LOCAL31 and then to LOCAL0.
-Only LOCAL0 may serve as the requested terminal.
+Finish a forward trace at the exact LOCAL of the mapped sink.
+The output LOCAL jumps directly to the sink Tile at DST21.
+DST21 has a direct arc to the requested input LOCAL0.
 
 ## Required checks
 
-The successful trace enters exactly two Tiles.
-Docking finds the internal LOCAL chain within the target Tile.
-The result starts with the physical jump from the source Tile.
-The next two fragments preserve the exact typed arcs inside the target.
-The last fragment identifies the sink pin at LOCAL0.
-The probe may accept a reservation that belongs to its own input.
-A declined reservation must never be used as transit.
-A reservation on LOCAL31 blocks the path before the terminal.
-An occupied LOCAL0 blocks both a routed arrival and a LOCAL0 root.
-An existing input pin lease also blocks both arrivals.
+The trace enters exactly two Tiles.
+The first route fragment records the physical jump.
+The next fragment keeps the numeric DST-to-LOCAL arc.
+The last fragment identifies the input pin at LOCAL0.
+The terminal callback can accept a reservation for its own input.
+A declined reservation cannot be used to continue the route.
+An occupied LOCAL blocks both a routed arrival and a LOCAL root.
+A pin lease also blocks both probes.
 Failed probes return an empty path.
-No attempt may change the fixture's SRC, DST, JOINT, LOCAL or pin leases.
+Every probe preserves the fixture's existing occupancy.
 
-## Scope
+## Two-LOCAL control
 
-The test exercises the forward trace and its Docking callback directly.
+Replace the direct arc with DST21 to LOCAL31 to LOCAL0.
+The forward fast trace reaches DST21 and exhausts its short choices.
+It returns failure with two Tile frames and no route fragments.
 
 ## History
 
-The original test counted visits to individual nodes as trace frames.
-It now counts Tile frames and checks the pin lease before terminal probing.
+The fixture now uses the direct terminal as its success case.
+The original multi-LOCAL terminal path is an exhaustion control.

@@ -12,11 +12,71 @@ void finalize(SourceInputFixture& f) {
     for (auto& cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
     f.device.rebuildIncomingDstMasks();
 }
+
+// Verify that Source Moving reports a blocked sink even if Destination Moving could move it.
+// Used by source_exhausted_budget_retry_regression().
+void source_failure_keeps_blocked_sink_placed()
+{
+    SourceInputFixture f(false);
+    auto &router = f.tech.route;
+    router.moving_stage = router.moving_sources_stage = true;
+    router.complete_routes_only = true;
+    router.route_preemption_enabled = false;
+    router.route_recursion_budget = 100;
+    router.iteration_limit = router.route_suffix_depth_limit = 200;
+    f.sink->outline.fixed = false;
+    auto &old_sink = f.tile({0, 0});
+    auto &new_sink = f.tile({5, 0});
+    new_sink.tile_type->elements = old_sink.tile_type->elements;
+    f.tile({3, 2}).tile_type->elements = old_sink.tile_type->elements;
+    auto *owner = f.cell("ingress_owner", "LUT6", {{"I0", false}}, {3, 2});
+    auto &owner_input = SourceInputFixture::port(*owner, "I0");
+    auto &owner_output = SourceInputFixture::port(*f.control, "O");
+    owner_input.port_ref->designator = owner_output.port_ref->designator;
+    owner_input.set(&rtl::Conn::fromBase(owner_output));
+
+    old_sink.cb_type->dst_local.clear();
+    f.edge({7, 0}, old_sink.coord, 141, 3504, 3500, true);
+    f.terminal(old_sink.coord, 3500, 87);
+    f.edge({7, 0}, new_sink.coord, 141, 3600, 3601, true);
+    f.terminal(new_sink.coord, 3601, 87);
+    std::vector<fpga::Wire> owner_route{
+        f.pin({6, 0}, 169, true), f.edge({6, 0}, old_sink.coord, 169, 3503, 3500, true),
+        f.edge(old_sink.coord, {3, 2}, 3500, 3501, 3502),
+        f.terminal({3, 2}, 3502, 87), f.pin({3, 2}, 87, false)};
+    finalize(f);
+    require(pnr::commitPreparedRoute(owner_route), "cannot install occupied sink ingress");
+    owner->wires.push_back(std::move(owner_route));
+    const size_t binding = fpga::attachNetRoute(
+        *f.enable, *owner, 0, f.control, owner, "O", "I0", owner_input.makeNetName());
+    fpga::registerNetRouteTiles(*f.enable, owner->wires.front(), binding);
+    f.auditAll();
+
+    pnr::RouteDesign::RouteTask task{f.source, f.sink, f.signal, "Q", "I0",
+        SourceInputFixture::port(*f.sink, "I0").makeNetName()};
+    task.endpoints_prepared = true;
+    std::string reason;
+    require(!router.moveUnfinishedSource(task, nullptr, &reason) &&
+                reason.find("free_sink_ingress=0") != std::string::npos &&
+                f.sink->tile.peer == &old_sink && f.source->tile.peer == &f.tile({7, 0}) &&
+                f.sink->wires.empty() && router.pending_route_todo.empty() &&
+                fpga::isRouteComplete(owner->wires.front()),
+            "Source Moving did not fail at the blocked ingress: " + reason);
+    f.auditAll();
+
+    router.moving_sources_stage = false;
+    require(router.moveUnfinishedDestination(task, nullptr, &reason, false) &&
+                f.sink->tile.peer == &new_sink && router.routeTaskIsComplete(task),
+            "Destination Moving could not use the fixture's free sink placement: " + reason);
+    f.auditAll();
+}
+
 } // namespace
 
-// A failed source move must preserve the routed CE tree and all leases. Adding
-// one real continuation to the same placed source must then complete the task.
+// Verify failure at a blocked sink and retry after opening a disconnected trunk.
+// Used by fpga.source_exhausted_budget_retry.
 void source_exhausted_budget_retry_regression() {
+    source_failure_keeps_blocked_sink_placed();
     SourceInputFixture f(false);
     // This checks a failed trace, not an input failure after a committed move.
     // Retain all transit resources but provide no alternate packing location.

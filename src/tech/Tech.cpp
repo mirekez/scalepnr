@@ -1,4 +1,5 @@
 #include "Docking.h"
+#include "RouteDiagnostic.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "RouteClocks.h"
@@ -1516,6 +1517,8 @@ void Tech::writeDesignState(const std::string& filename)
     writer->write(root, &out);
 }
 
+// Restore placed instances, routing paths, and ownership from a design state.
+// Used by the Tcl design-state read command.
 void Tech::readDesignState(const std::string& filename)
 {
     std::ifstream in(filename);
@@ -1645,6 +1648,7 @@ void Tech::readDesignState(const std::string& filename)
                 if (!route.empty())
                 {
                     auto route_name = route_json[0].get("net", "").asString();
+                    pnr::warnLongRoute(route_name, route);
                     if (!route_name.empty())
                         inst->unbound_route_names.emplace_back(
                             inst->wires.size(), std::move(route_name));
@@ -1968,13 +1972,16 @@ void technology::readTechMap(std::string maptext, TechMap& map)
     }
 }
 
+// Describe nominal jump offsets and wire aliases for the device spec.
+// Used by the load_cb_spec and load_local_cb_spec commands.
 const char* technology::a7CBTechMapText()
 {
-    return "BEG=SRC;END=DST;_S0=_SA;_S3=_SD;_N3=_ND;BOUNCE=JOINTA;ALT=JOINTB\n"
-           "WL=6:1,1,1,1;WR=6:1,1,1,1;EL=2:1,1,1,1;ER=2:1,1,1,1;"
+    // Direction rules can end with a landing lane and its implicit row shift.
+    return "BEG=SRC;END=DST;_S0=_SA;_S3=_SD;_N3=_ND;_S1_=_SD_;_N1_=_ND_;BOUNCE=JOINTA;ALT=JOINTB\n"
+           "WL=6:1,1,1,1:3,1;WR=6:1,1,1,1:0,-1;EL=2:1,1,1,1:3,1;ER=2:1,1,1,1:0,-1;"
            "NL=0:1,1,1,1;NR=0:1,1,1,1;SL=4:1,1,1,1;SR=4:1,1,1,1;"
-           "W=6:1,2,4,6;E=2:1,2,4,6;NW=7:1,1,2,3;NE=1:1,1,2,3;"
-           "N=0:1,2,4,6;SW=5:1,2,2,3;SE=3:1,2,2,3;S=4:1,2,4,6\n"
+           "W=6:1,2,4,6,7;E=2:1,2,4,6,7;NW=7:1,1,1,4;NE=1:1,1,1,4;"
+           "N=0:1,2,2,6;SW=5:1,2,1,4;SE=3:1,2,1,4;S=4:1,2,2,6\n"
            "LOGIC_OUTS=0;IMUX=1;BYP=2;GFAN=2";
 }
 

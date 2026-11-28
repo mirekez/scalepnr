@@ -3,6 +3,7 @@
 #include "RouteHelpers.h"
 #include "Device.h"
 #include "Docking.h"
+#include "LocalSearch.h"
 #include "FullSearch.h"
 #include "RouteRepair.h"
 #include "RouteDiagnostic.h"
@@ -570,6 +571,8 @@ bool RouteDesign::routeFanoutTask(RouteTask &task, int depth)
     return repair.finish(routeFanoutConnection(task, depth));
 }
 
+// Trace a Fanout from a source-connected branch to its placed sink.
+// Used by routeFanoutTask().
 bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
 {
     TaskCongestionDiagnostic diagnostic(*this, task, "routeFanoutTask");
@@ -937,82 +940,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
     std::unordered_map<Tile *, NodeMask> source_starts;
     std::vector<Tile *> to_route_tiles =
         routeTileCandidates(*task.to, task.to_port, false);
-    // A preempted sibling can still own this exact input while its repair waits
-    // in pending_route_todo. Other complete branches do not make that input
-    // reachable: Docking correctly refuses its lease and the endpoint index
-    // correctly excludes disconnected routes. Repair the actual owner first,
-    // before taking references into the completed-branch index. Never clear the
-    // lease or treat an incomplete downstream island as a connected branch.
-    bool repaired_input_owner = false;
-    bool input_owner_repair_failed = false;
-    for (Tile *tile : to_route_tiles)
-    {
-        if (!tile)
-            continue;
-        NodeMask occupied_inputs =
-            routeTileInputNodes(*tile, *task.to, task.to_port) &
-            tile->pin_state.leased_nodes;
-        occupied_inputs.for_each_set_bit(
-            [&](int local)
-            {
-                const auto owners = fpga::findNetOwnersByNode(
-                    *tile, fpga::CB_NODE_LOCAL, local);
-                for (const auto &owner : owners)
-                {
-                    if (!owner.net ||
-                        owner.binding_index >= owner.net->routes.size())
-                        return false;
-                    const auto &binding =
-                        owner.net->routes[owner.binding_index];
-                    if (!samePhysicalSource(binding.from, binding.from_port,
-                                            task.from, task.from_port))
-                        return false; // A foreign input owner is not a repair
-                                      // dependency.
-                }
-
-                for (const auto &owner : owners)
-                {
-                    auto &binding = owner.net->routes[owner.binding_index];
-                    const auto *route = fpga::routeBindingStorage(binding);
-                    if (!route || !fpga::hasRouteGaps(*route))
-                        continue;
-                    RouteTask repair{.from = binding.from,
-                                     .to = binding.to,
-                                     .net = owner.net,
-                                     .from_port = binding.from_port,
-                                     .to_port = binding.to_port,
-                                     .net_name = binding.route_name,
-                                     .fanout = true,
-                                     .endpoints_prepared = true};
-                    PNR_LOG1(
-                        "ROUT",
-                        "Fanout shared-input dependency: net='{}' owner='{}' "
-                        "tile=({},{}) local={} binding={}; repairing retained "
-                        "route first",
-                        task.net_name, repair.net_name, tile->coord.x,
-                        tile->coord.y, local, owner.binding_index);
-                    if (!repairTaskGaps(repair, owner.binding_index))
-                    {
-                        // Let the task boundary apply its stage's soft/hard
-                        // failure policy. Do not continue through an input
-                        // whose retained owner is incomplete.
-                        input_owner_repair_failed = true;
-                        return true;
-                    }
-
-                    repaired_input_owner = true;
-                    return true; // One complete owner is sufficient for shared
-                                 // attachment.
-                }
-
-                return false;
-            });
-        if (input_owner_repair_failed)
-            return false;
-        if (repaired_input_owner)
-            break;
-    }
-
     rtl::Inst *seed_inst = nullptr;
     std::string seed_port;
     // Index every completed branch of this source tree. Limiting this lookup to
@@ -1841,7 +1768,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
     }
 
 
-    if (traceMovingConnection(*this, task) || completeTaskFromSource(task))
+    if (traceMovingConnection(*this, task))
         return true;
 
     if (branches.empty())
@@ -1912,6 +1839,8 @@ void RouteDesign::resetPassPreemptionState()
     fanout_branch_indexes.clear();
 }
 
+// Reuse a source-connected branch that can enter another mapped sink input.
+// Used by the Fanout stage, reuseCompletedDestinationInput() and repairTaskGapsImpl().
 bool pnr::attachSharedDestinationLocalFanout(
     RouteDesign::RouteTask &task,
     const RouteDesign::FanoutBranchIndex &branch_index,
@@ -2027,16 +1956,11 @@ bool pnr::attachSharedDestinationLocalFanout(
                                 return false;
                             }
 
-                            std::vector<TerminalEntryCandidate> entries =
-                                targetEntryCandidates(*to_route_tile->cb_type,
-                                                      terminal.local, pin);
-                            bool shares_terminal = std::any_of(
-                                entries.begin(), entries.end(),
-                                [&](const TerminalEntryCandidate &entry)
+                            const bool shares_terminal = localSearch(
+                                *to_route_tile->cb_type, LocalSearchDirection::input,
+                                pin, terminal.local, {}, [&](LocalPath entry)
                                 {
-                                    return entry.kind ==
-                                               TerminalEntryKind::dst &&
-                                           entry.joint == terminal.joint &&
+                                    return entry.joint == terminal.joint &&
                                            entry.joint2 == terminal.joint2;
                                 });
                             if (shares_terminal)

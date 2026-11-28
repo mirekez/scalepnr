@@ -9,7 +9,7 @@ A registered foreign transit occupies the required terminal approach.
 
 An independent reachability check must find the sink blocked before the cut.
 Immediate cancellation must leave the requester and the victim alone.
-The explicit positive request has 1,310,720 labels and a 17-hop bound.
+The explicit positive request has 2,097,152 states and a 17-hop bound.
 Require completion on the first source attempt after checking existing Takeoff.
 Allow only the exact Grounding cut whose resources belong to the victim.
 Count one accepted cut and one complete physical requester binding.
@@ -28,3 +28,4 @@ The fixture uses abstract numeric connectivity and registered owners.
 ## History
 
 Gave the victim a separate departure so the cut tests only the sink DST.
+2026-11-26 — sized the allowed states to reach the captured approach in encoded angle order.

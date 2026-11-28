@@ -1,0 +1,79 @@
+#include "Mesh.h"
+
+#include <algorithm>
+#include <array>
+
+namespace routing_engines
+{
+void case11();
+void case12();
+void case13();
+void case14();
+void case21();
+void case22();
+void case23();
+void case24();
+void case31();
+void case33();
+void case34();
+void case41();
+void case42();
+void case43();
+void case51();
+void case52();
+void case61();
+void case62();
+void case63();
+void case70();
+void case71();
+void case72();
+void case73();
+void case74();
+void case81();
+void case82();
+
+} // namespace routing_engines
+
+// Dispatch exactly one numbered routing regression.
+// Used by the grounding_preemption test executable.
+void runRoutingEngineRegression(std::string_view name)
+{
+    using namespace routing_engines;
+    struct Test
+    {
+        std::string_view name;
+        void (*run)();
+    };
+
+    static constexpr std::array cases{
+        Test{"1.1_start_from_local_also_preemption", case11},
+        Test{"1.2_trace_backward", case12},
+        Test{"1.3_trace_backward_moving_source", case13},
+        Test{"1.4_trace_docking_5x5", case14},
+        Test{"2.1_finish_to_local_also_preemption", case21},
+        Test{"2.2_trace_forward", case22},
+        Test{"2.3_trace_forward_moving_destination", case23},
+        Test{"2.4_trace_forward_docking_5x5", case24},
+        Test{"3.1_start_grounding_within_five", case31},
+        Test{"3.3_endpoint_preemption_proof", case33},
+        Test{"3.4_io_grounding", case34},
+        Test{"4.1_fixed_driver_takeoff", case41},
+        Test{"4.2_docking_driver_preemption", case42},
+        Test{"4.3_docking_driver_io", case43},
+        Test{"5.1_repair_after_cut", case51},
+        Test{"5.2_join_retained_fragment", case52},
+        Test{"6.1_close_nearby_gap", case61},
+        Test{"6.2_finish_source_restart", case62},
+        Test{"6.3_repair_endpoint_preemption", case63},
+        Test{"7.0_moving_destination_find_branch", case70},
+        Test{"7.1_moving_destination_find_place", case71},
+        Test{"7.2_moving_destination_preempt_place", case72},
+        Test{"7.3_moving_destination_fix_other_inputs", case73},
+        Test{"7.4_moving_destination_to_io", case74},
+        Test{"8.1_moving_source_find_place", case81},
+        Test{"8.2_moving_source_fix_inputs", case82},
+    };
+    const auto entry = std::ranges::find(cases, name, &Test::name);
+    require(entry != cases.end(), "unknown routing engine regression");
+    entry->run();
+}

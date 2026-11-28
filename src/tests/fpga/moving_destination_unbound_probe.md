@@ -14,9 +14,10 @@ That bounded attempt must fail without publishing a route.
 The existing sibling route must remain byte-for-byte unchanged.
 Do not require failure from a budget large enough to route the fixture.
 Then run the production Moving destination task.
+Provide a direct DST departure from the retained seed for this check.
 Use its normal angle-guided forward trace.
 Start from the retained source-connected routing tree.
-Do not invoke a removed whole-route two-ended proof.
+The diagnosed path uses inter-Tile LOCAL links after leaving the seed.
 The task must complete the requesting sink connection.
 Its result must contain one complete route.
 Wire-only completion must preserve the source placement.

@@ -82,50 +82,10 @@ struct TraceRouteForward
 
     };
 
-    // Lease the exact typed nodes in one Docking path during its recursive
-    // attempt, then release them when that attempt returns.
-    struct InternalLeaseScope
-    {
-        TraceRouteForward &trace;
-        struct Bit
-        {
-            NodeMask *mask;
-            int node;
-            bool was_set;
-        };
-        std::vector<Bit> bits;
-        std::vector<fpga::Tile *> remembered;
-
-        InternalLeaseScope(TraceRouteForward &trace, size_t count)
-            : trace(trace)
-        {
-            bits.reserve(count);
-            remembered.reserve(count);
-        }
-
-        void lease(fpga::Tile &tile, fpga::CBNodeNameType type, int node);
-        ~InternalLeaseScope();
-    };
-
-    // Hold the physical-hop cursor while Docking visits internal alternatives.
-    struct InternalPathAttempt
-    {
-        TraceRouteForward &trace;
-        fpga::Coord aim;
-        size_t &queued;
-        size_t cursor;
-        size_t depth;
-        size_t same_tile_depth;
-        bool terminal_only;
-
-        bool operator()(const std::vector<DockingForwardNode> &path);
-    };
-
     static constexpr int offsets[] = {0, -1, 1, -2, 2, -3, 3, 4};
 
     // The caller owns sink decisions for the lifetime of one forward trace.
     const Docking *docking = nullptr;
-    bool try_grounding_before_exit = false;
     RouteSearchEngine engine = RouteSearchEngine::trace_forward;
     RouteDiagnostic *diagnostic = nullptr;
     size_t max_expansions = 1000000;
@@ -223,14 +183,6 @@ struct TraceRouteForward
                           int arrival, int local, bool terminal_only,
                           size_t cursor);
 
-    // Ask bounded Docking full search for longer LOCAL/JOINT paths.
-    bool tryFullInternal(fpga::Coord aim,
-                         size_t &queued, fpga::Tile &tile,
-                         fpga::CBNodeNameType type, int arrival, size_t cursor,
-                         size_t depth, size_t same_tile_depth,
-                         bool terminal_only);
-    bool tryInternalPath(const InternalPathAttempt &attempt,
-                         const std::vector<DockingForwardNode> &path);
     bool finishApproach(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
                         bool terminal_only, size_t cursor);
 
@@ -241,8 +193,8 @@ struct TraceRouteForward
               bool terminal_only = false);
 };
 
-// Count recursive node visits across all anchors. Zero selects the default
-// budget; reaching the budget leaves the attempt incomplete.
+// Trace candidate starts within one expansion allowance and a per-path hop limit.
+// Used by fixed-endpoint Moving, destination placement, and forward trace tests.
 TraceRouteForward routeForwardToPlacement(
     const RouteStartNodes &starts, const Docking &docking,
     size_t max_expansions = 0, std::ostream *decisions = nullptr,
@@ -250,6 +202,7 @@ TraceRouteForward routeForwardToPlacement(
     fpga::Coord aim = {-1, -1}, std::ostream *audit = nullptr,
     RouteDiagnostic::DeadendReplay *deadend_replay = nullptr,
     const std::function<size_t(size_t)> &prefix_size = {},
-    RouteSearchEngine engine = RouteSearchEngine::trace_forward);
+    RouteSearchEngine engine = RouteSearchEngine::trace_forward,
+    size_t max_hops = std::numeric_limits<size_t>::max());
 
 } // namespace pnr

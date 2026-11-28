@@ -28,3 +28,4 @@ The sibling trunk remains complete and correctly owned.
 
 History: added to expose skipped free-search budget escalation.
 History: reduced sibling count after repair stopped creating deadends.
+2026-11-26 — used encoded offsets to keep the eastbound dead corridor ahead of the southward detour.

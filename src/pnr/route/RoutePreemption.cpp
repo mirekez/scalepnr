@@ -4,6 +4,7 @@
 #include "RouteHelpers.h"
 #include "Device.h"
 #include "Docking.h"
+#include "LocalSearch.h"
 #include "InputRepairBudget.h"
 #include "RouteDiagnostic.h"
 #include "RouteSource.h"
@@ -1205,6 +1206,9 @@ void fpga::registerNetRouteTiles(rtl::Net &net, const std::vector<Wire> &route,
     registerNetRouteTilesFrom(net, route, 0, binding_index);
 }
 
+// Register published fragments and warn when their path grows unusually long.
+// Used by registerNetRouteTiles and Generic continuation in routeNetTaskImpl.
+// Each fragment names its own endpoint Tiles, so registration walks the path.
 void fpga::registerNetRouteTilesFrom(rtl::Net &net,
                                      const std::vector<Wire> &route,
                                      size_t first_fragment,
@@ -1227,6 +1231,10 @@ void fpga::registerNetRouteTilesFrom(rtl::Net &net,
 
     }
 
+    pnr::warnLongRoute(binding_index < net.routes.size() &&
+                               !net.routes[binding_index].route_name.empty()
+                           ? net.routes[binding_index].route_name : net.name,
+                       route, first_fragment);
     uint64_t route_id = net.routeId(binding_index);
     for (size_t index = first_fragment; index < route.size(); ++index)
     {
@@ -3447,79 +3455,8 @@ bool leasePreparedJump(CBState &cb, int dst, int src, int joint, int joint2,
     return true;
 }
 
-bool leaseConcreteIn(CBState &cb, int dst, int local, int joint, int joint2)
-{
-    if (cb.dst_busy.jump.testBit(dst) || cb.local_busy.local.testBit(local) ||
-        (joint >= 0 && cb.joint_busy.jump.testBit(joint)) ||
-        (joint2 >= 0 && cb.joint_busy.jump.testBit(joint2)))
-    {
-        return false;
-    }
-
-    cb.dst_busy.jump.setBit(dst);
-    cb.local_busy.local.setBit(local);
-    if (joint >= 0)
-    {
-        cb.joint_busy.jump.setBit(joint);
-    }
-
-    if (joint2 >= 0)
-    {
-        cb.joint_busy.jump.setBit(joint2);
-    }
-
-    return true;
-}
-
-bool leaseConcreteTerminal(CBState &cb, int node, int pin,
-                           const TerminalEntryCandidate &entry,
-                           bool allow_existing_dst)
-{
-    if (entry.kind == TerminalEntryKind::dst)
-    {
-        if (allow_existing_dst)
-        {
-            if (cb.dst_busy.jump.testBit(node))
-            {
-                cb.dst_busy.jump.clearBit(node);
-                bool ok =
-                    leaseConcreteIn(cb, node, pin, entry.joint, entry.joint2);
-                cb.dst_busy.jump.setBit(node);
-                return ok;
-            }
-
-        }
-
-        return leaseConcreteIn(cb, node, pin, entry.joint, entry.joint2);
-    }
-
-    if (entry.kind != TerminalEntryKind::local)
-    {
-        return false;
-    }
-
-    if (cb.local_busy.local.testBit(node) || cb.local_busy.local.testBit(pin) ||
-        (entry.joint >= 0 && cb.joint_busy.jump.testBit(entry.joint)) ||
-        (entry.joint2 >= 0 && cb.joint_busy.jump.testBit(entry.joint2)))
-    {
-        return false;
-    }
-
-    cb.local_busy.local.setBit(node);
-    cb.local_busy.local.setBit(pin);
-    if (entry.joint >= 0)
-    {
-        cb.joint_busy.jump.setBit(entry.joint);
-    }
-
-    if (entry.joint2 >= 0)
-    {
-        cb.joint_busy.jump.setBit(entry.joint2);
-    }
-
-    return true;
-}
-
+// Lease every selected route fragment and release the additions if a lease fails.
+// Used by fixed routing, Docking, Moving and commitPreparedRouteWithPreemption().
 bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment)
 {
     struct Snapshot
@@ -3721,10 +3658,8 @@ bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment)
         }
 
         int pin = route[index + 1].local;
-        if (!leaseConcreteTerminal(
-                tile->cb, fragment.local, pin,
-                TerminalEntryCandidate{TerminalEntryKind::dst, fragment.joint,
-                                       fragment.joint2},
+        if (!leaseLocalInput(
+                tile->cb, fragment.local, pin, {fragment.joint, fragment.joint2},
                 (fragment.pos == 2 && !fragment.owns_dst) || numeric_arrival) ||
             !tile->leasePinNode(pin))
         {
@@ -3918,10 +3853,29 @@ RouteDesign::BlockingRouteRepair::BlockingRouteRepair(
     router.active_route_repair = this;
 }
 
+// Close the watchdog attempt after the requester and its cut repairs have finished.
+// Used when BlockingRouteRepair leaves scope in routing, Moving, and repair.
 RouteDesign::BlockingRouteRepair::~BlockingRouteRepair()
 {
+    if (watchdog_attempt.has_value())
+        router.finishWatchdogAttempt(request, *watchdog_attempt);
     if (router.active_route_repair == this)
         router.active_route_repair = previous;
+}
+
+// Charge a finished routing attempt to the watchdog and log the remaining allowance.
+// Used by BlockingRouteRepair and TaskCongestionDiagnostic.
+void RouteDesign::finishWatchdogAttempt(const RouteTask &task, bool counted)
+{
+    if (watchdog_diagnostics.endAttempt(counted))
+    {
+        PNR_LOG1("ROUT",
+                 "routeDesign watchdog cycle finished: stage={}, net='{}', "
+                 "watchdog_detected=1 watchdog_attempts={}",
+                 route_progress_stage_name, task.net_name,
+                 watchdog_diagnostics.watchdog_attempts);
+    }
+
 }
 
 bool RouteDesign::canCutRoutes() const
@@ -4094,11 +4048,11 @@ bool sameTakeoffVictim(const TakeoffVictim &left,
 } // namespace
 
 // Validate and release the resources of one proven first jump.
-// Used by fixed Fanouts and Moving after proving the path to a mapped input.
+// Used by fixed routing, Moving, Repair and fixed-driver Docking's owner probe.
 bool RouteDesign::preemptTakeoff(
     RouteDesign *router, const Wire &takeoff, const RouteTask &task,
     bool allow_complete_victim, std::vector<fpga::RouteCutNode> *released_nodes,
-    bool preview_moving_placement)
+    bool preview_moving_placement, bool preview_traced_landing)
 {
     if (!router || !task.net || !task.from ||
         !router->route_preemption_enabled ||
@@ -4188,7 +4142,8 @@ bool RouteDesign::preemptTakeoff(
     add(*departure, fpga::CB_NODE_JOINT, takeoff.joint2);
     // The physical first jump includes its landing, unless it returns to
     // the same branch DST, which belongs to the requesting tree.
-    if (departure != landing || !branch_takeoff || takeoff.local != takeoff.dst)
+    if (!(released_nodes && preview_traced_landing) &&
+        (departure != landing || !branch_takeoff || takeoff.local != takeoff.dst))
         add(*landing, fpga::CB_NODE_DST, takeoff.dst);
     const auto &current_route_name = task.net_name;
     const auto &current_source_port = task.from_port;
@@ -4515,7 +4470,9 @@ bool RouteDesign::visitTakeoffJumps(
     if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
         return false;
     tile.cb_type->ensureDerivedMasks();
-    const auto *connected = pnr::Docking::srcNodes(*tile.cb_type, type, node);
+    const auto *connected = type == fpga::CB_NODE_LOCAL
+        ? localSearchOutputs(*tile.cb_type, node)
+        : Docking::srcNodes(*tile.cb_type, type, node);
     if (!connected)
         return false;
     NodeMask candidates;
@@ -4527,10 +4484,9 @@ bool RouteDesign::visitTakeoffJumps(
     {
         if (router.routeStageSearchCancelled())
             return false;
-        int joint = -1, joint2 = -1;
-        if (!(type == fpga::CB_NODE_DST
-                  ? tile.cb_type->canJump(node, src, src, joint, &joint2)
-                  : tile.cb_type->canOut(node, src, src, joint, &joint2)))
+        int joint2 = -1;
+        const int joint = selectJointToSrc(tile, type, node, src, &joint2);
+        if (joint == -2)
             continue;
         fpga::Device::JumpTargetCursor landings;
         fpga::TileJumpTarget target;

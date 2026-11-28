@@ -32,8 +32,6 @@ struct Design;
 namespace pnr
 {
 
-struct TerminalEntryCandidate;
-
 // Visit route or binding indices in order with logarithmic stack depth.
 template <class Match>
 size_t firstRouteMatch(size_t first, size_t end, const Match &match)
@@ -103,12 +101,9 @@ bool sameSourceEndpoint(const fpga::Wire &existing, rtl::Inst &from,
                         const std::string &from_port, int local);
 bool isConcreteRouteTile(const fpga::Tile &tile);
 bool supportsLocalNodes(const fpga::Tile &tile, NodeMask nodes);
-bool isRoutableOutputLocal(const fpga::Tile &tile, int local);
 bool supportsOutputLocalNodes(const fpga::Tile &tile, NodeMask nodes);
 NodeMask incomingDstMaskForRouteTile(fpga::Tile &tile);
 bool routeTileHasIncomingForLocalNodes(fpga::Tile &tile, NodeMask local_nodes);
-bool targetPinsHaveUnreservedEntryPath(fpga::Tile &tile, NodeMask pin_nodes,
-                                       NodeMask reserved_joints);
 bool bindingFromTile(const rtl::NetRouteBinding &binding, const fpga::Tile &tile);
 bool bindingToTile(const rtl::NetRouteBinding &binding, const fpga::Tile &tile);
 bool bindingGroundsInTile(rtl::NetRouteBinding &binding, const fpga::Tile &tile);
@@ -117,8 +112,6 @@ int directionIndexForDelta(int dx, int dy);
 bool offsetMatchesDirection(int dx, int dy, int direction);
 bool inDockWindow(const fpga::Coord &coord, const fpga::Coord &target,
                   int radius);
-bool canLeaseIn(const fpga::CBState &cb, int dst, int local, int joint,
-                int joint2);
 bool numericRouteEdgeExists(const fpga::Wire &wire);
 
 // Route fragments and retained boundaries.
@@ -150,25 +143,6 @@ size_t countSetBits(NodeMask value);
 size_t countDeadendBits();
 size_t countDeadendTiles();
 
-
-// A terminal path must not consume joints required by another packed input.
-// Used by packing_test.cpp, RouteHelpers.cpp.
-inline bool terminalEntryAvoidsReservedJoints(int joint, int joint2,
-                                              NodeMask reserved)
-{
-    NodeMask used{};
-    if (joint >= 0)
-    {
-        used |= NodeMask{0, 1} << joint;
-    }
-
-    if (joint2 >= 0)
-    {
-        used |= NodeMask{0, 1} << joint2;
-    }
-
-    return (used & reserved) == NodeMask{};
-}
 
 // An ownerless duplicate is stale only when an identical complete physical
 // binding exists.
@@ -383,10 +357,6 @@ NodeMask routeTileEndpointNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
 NodeMask routeTileInputNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
                              const std::string &port);
 
-bool targetDstCanEnterPin(const fpga::Tile &tile, int dst_node,
-                          NodeMask pin_nodes, bool allow_existing_dst = false);
-std::vector<TerminalEntryCandidate> targetEntryCandidates(const fpga::CBType &cb_type,
-                                                          int node, int local);
 std::vector<fpga::Tile *>
 routeTileCandidates(rtl::Inst &inst, const std::string &port, bool output,
                     const fpga::Coord *preferred_target = nullptr);

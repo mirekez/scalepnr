@@ -6,6 +6,7 @@
 #include "Conn.h"
 #include "Module.h"
 #include "route/RouteHelpers.h"
+#include "route/LocalSearch.h"
 
 #include <cstdio>
 #include <chrono>

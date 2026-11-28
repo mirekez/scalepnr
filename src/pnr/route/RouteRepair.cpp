@@ -6,6 +6,7 @@
 #include "RouteHelpers.h"
 #include "Device.h"
 #include "Docking.h"
+#include "LocalSearch.h"
 #include "InputRepairBudget.h"
 #include "RouteSource.h"
 #include "Tile.h"
@@ -2027,43 +2028,29 @@ bool RouteRepair::repairFromSource(
             return true;
         };
 
-        const auto &cb = *sink_tile->cb_type;
+        auto &cb = *sink_tile->cb_type;
         const int local = std::get<3>(sink);
         auto terminal = [&](int current, int dst, bool append_dst)
         {
             std::vector<RepairNode> tail;
             if (append_dst)
                 tail.push_back(repairNode(sink_tile->coord, CB_NODE_DST, dst));
-            auto finish = [&](int first = -1, int second = -1)
-            {
-                auto complete = tail;
-                if (first >= 0)
-                    complete.push_back(
-                        repairNode(sink_tile->coord, CB_NODE_JOINT, first));
-                if (second >= 0)
-                    complete.push_back(
-                        repairNode(sink_tile->coord, CB_NODE_JOINT, second));
-                complete.push_back(sink);
-                const pnr::GroundingTerminalPath entry{
-                    dst, second >= 0 ? second : first, second >= 0 ? first : -1};
-                return try_terminal(current, std::move(complete), entry);
-            };
-
-            if (cb.dst_local[dst].local.testBit(local) && finish())
-                return true;
-            return cb.dst_joint[dst].joint.for_each_set_bit(
-                [&](int j)
+            return pnr::localSearch(cb, pnr::LocalSearchDirection::input,
+                local, dst, {}, [&](pnr::LocalPath path)
                 {
-                    if (cb.joint_local[j].local.testBit(local) && finish(j))
-                        return true;
-                    return cb.joint_joint[j].joint.for_each_set_bit(
-                        [&](int k)
-                        {
-                            return k != j &&
-                                   cb.joint_local[k].local.testBit(local) &&
-                                   finish(j, k);
-                        });
-                });
+                    if (path.joint2 >= 0 && path.joint2 == path.joint)
+                        return false;
+                    auto complete = tail;
+                    if (path.joint2 >= 0)
+                        complete.push_back(repairNode(sink_tile->coord, CB_NODE_JOINT,
+                                                      path.joint2));
+                    if (path.joint >= 0)
+                        complete.push_back(repairNode(sink_tile->coord, CB_NODE_JOINT,
+                                                      path.joint));
+                    complete.push_back(sink);
+                    return try_terminal(current, std::move(complete),
+                                        {dst, path.joint, path.joint2});
+                }, pnr::LocalPathOrder::by_first_joint);
         };
 
         for (size_t i = 0; i < steps.size() && path.empty(); ++i)
@@ -2530,67 +2517,6 @@ bool fpga::routeUnboundNetFromSource(
     return routeUnboundWithPolicies(net, binding, source, sink, cancelled,
                                     max_states, max_hops, preemption,
                                     incoming_sources, budget_limited);
-}
-
-// This wrapper retains one binding identity across candidate placements.
-struct fpga::UnboundRouteSearch::Impl
-{
-    rtl::Net &net;
-    rtl::NetRouteBinding endpoints;
-
-    Impl(rtl::Net &n, const rtl::NetRouteBinding &b) : net(n), endpoints(b)
-    {
-    }
-
-};
-
-fpga::UnboundRouteSearch::UnboundRouteSearch(
-    rtl::Net &net, const rtl::NetRouteBinding &binding)
-    : impl(std::make_unique<Impl>(net, binding))
-{
-}
-
-fpga::UnboundRouteSearch::~UnboundRouteSearch() = default;
-
-bool fpga::UnboundRouteSearch::route(
-    const Wire &source, const Wire &sink,
-    const std::function<bool()> &cancelled, size_t max_states, int max_hops,
-    const RepairGroundingPreemption &preemption,
-    const RepairIncomingSources &incoming_sources, bool *budget_limited)
-{
-    return routeUnboundWithPolicies(impl->net, impl->endpoints, source, sink,
-                                    cancelled, max_states, max_hops, preemption,
-                                    incoming_sources, budget_limited);
-}
-
-bool fpga::completeNetRoutePrefixFromSource(
-    rtl::Net &net, size_t binding_index, const Wire &source, const Wire &sink,
-    const std::function<bool()> &cancelled, size_t max_states, int max_hops,
-    const RepairGroundingPreemption &preemption)
-{
-    if (binding_index >= net.routes.size())
-        return false;
-    auto &binding = net.routes[binding_index];
-    const auto *prefix = routeBindingStorage(binding);
-    if (!binding.from || !binding.to || !prefix || prefix->empty() ||
-        hasRouteGaps(*prefix) || prefix->front().type != Wire::WIRE_TILE_PIN ||
-        (prefix->size() > 1 && prefix->back().type == Wire::WIRE_TILE_PIN) ||
-        !sameCoord(prefix->front().from, source.from))
-        return false;
-    // The caller enumerates the packed output port's physical LOCALs. A
-    // retained prefix fixes its old departure, not every legal departure of
-    // that port. Let the atomic source-tree replacement prove another LOCAL in
-    // this CB; failure still preserves the prefix and every sibling/victim
-    // lease.
-    const std::vector<Wire> endpoints{source, sink};
-    auto search = [&](bool takeoff_only)
-    {
-        return RouteRepair::repairFromSource(
-            net, binding_index, cancelled, max_states, max_hops, preemption,
-            nullptr, &endpoints, takeoff_only, false, 1, nullptr, false, false);
-    };
-
-    return search(true) || (!(cancelled && cancelled()) && search(false));
 }
 
 bool fpga::completeNetRouteFromSource(
@@ -3129,7 +3055,8 @@ bool RouteRepair::run()
     return true;
 }
 
-// Resume the parent's cursor after each child hop returns.
+// Search forward from the current repair DST to the retained boundary.
+// Used by RouteRepair::run() and recursively by the next repair hop.
 bool RouteRepair::next(GapSearch &search, size_t label_index)
 {
     auto &timer = search.timer;
@@ -3200,40 +3127,15 @@ bool RouteRepair::next(GapSearch &search, size_t label_index)
 
     if (terminal_tail && step.tile == finish)
     {
-        const NodeMask terminal_occupied =
-            occupied | reserved_terminal_joints;
-        int joint = -1, joint2 = -1;
-        bool connected =
-            type.dst_local[step.dst].local.testBit(gap.to_node);
-        if (!connected)
-        {
-            const auto first =
-                type.dst_joint[step.dst].joint & ~terminal_occupied;
-            const auto last =
-                type.local_reachable_joints[gap.to_node].joint &
-                ~terminal_occupied;
-            joint = (first & last).firstSetBit();
-            if (joint < 0)
-                first.for_each_set_bit(
-                    [&](int node)
-                    {
-                        joint = (type.joint_joint[node].joint & last)
-                                    .firstSetBit();
-                        if (joint < 0)
-                            return false;
-                        joint2 = node;
-                        return true;
-                    });
-            connected = joint >= 0;
-        }
-
-        if (connected)
+        const auto path = pnr::localSearch(type, pnr::LocalSearchDirection::input,
+            gap.to_node, step.dst, occupied | reserved_terminal_joints);
+        if (path)
         {
             search.grounding.from = search.grounding.to = finish->coord;
             search.grounding.pos = 1;
             search.grounding.local = step.dst;
-            search.grounding.joint = joint;
-            search.grounding.joint2 = joint2;
+            search.grounding.joint = path->joint;
+            search.grounding.joint2 = path->joint2;
             search.grounding.owns_dst = new_start || label_index != 0;
             search.reached = label_index;
             return true;
@@ -3923,7 +3825,7 @@ void RouteDesign::checkSharedRoutePrefixOwners(rtl::Design &design)
 }
 
 // Repair a binding and synchronously finish any eligible endpoint cuts.
-// Used by Basic continuations, Fanouts, and current-position repair.
+// Used by the focused gap-repair regressions.
 bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
                                  size_t max_states, bool source_probe,
                                  bool allow_complete_victim)

@@ -1,4 +1,5 @@
 #include "Crossbar.h"
+#include "JumpEncoding.h"
 
 #include <array>
 #include <cctype>
@@ -91,13 +92,6 @@ constexpr int encodeSigned4(int value)
     return value & 0xf;
 }
 
-// Decode an indexed jump axis for route geometry and priority.
-constexpr int decodeSigned4(int value)
-{
-    value &= 0xf;
-    return (value & 0x8) ? value - 16 : value;
-}
-
 // Convert a loaded direction and length into the displacement used by parseNode.
 Coord directionDelta(int dir, int length)
 {
@@ -112,12 +106,6 @@ Coord directionDelta(int dir, int length)
         case 7: return Coord{-length, -length};
     }
     return {};
-}
-
-// Pack a displacement and lane into the SRC/DST bit selected by routing.
-int jumpIndexForDelta(int dx, int dy, int num)
-{
-    return (encodeSigned4(dx) << 8) | (encodeSigned4(dy) << 4) | (num & 0xf);
 }
 
 // Key one displacement for the loader priority-mask table.
@@ -155,18 +143,6 @@ bool hasNodeTypeMarker(const std::string& name, const char* marker)
         }
     }
     return false;
-}
-
-// Read the horizontal jump component for routing and subtype checks.
-constexpr int jumpDeltaX(int jump)
-{
-    return decodeSigned4((jump >> 8) & 0xf);
-}
-
-// Read the vertical jump component for routing and subtype checks.
-constexpr int jumpDeltaY(int jump)
-{
-    return decodeSigned4((jump >> 4) & 0xf);
 }
 
 // Scale one target component into the angle-priority bucket range.
@@ -315,6 +291,7 @@ const std::array<JumpBucket, 224>& priorityBucketOrder(int target_dx, int target
 }
 
 // Translate a parsed length code while parseNode builds jump IDs.
+// Used by parseNode for the indexed technology-map length list.
 int mappedJumpLength(int first_id, const std::vector<std::string>& lengths)
 {
     if (first_id >= 0 && first_id < static_cast<int>(lengths.size())) {
@@ -1246,7 +1223,8 @@ void CBType::preParseNode(std::string name, TechMap& map, bool finish)
     }
 }
 
-// Classify and number PIP endpoints in CBType::loadFromSpec's second pass.
+// Classify and number PIP endpoints, including the nominal jump offset.
+// Used by CBType::loadFromSpec to classify and connect PIP endpoints.
 int /*0-3*/ CBType::parseNode(std::string name, TechMap& map,
                      CBLocalNode& local_node, CBJumpNode& src_node, CBJumpNode& dst_node, CBJointNode& joint_node,
                      CBLocalState& local_state, CBJumpState& src_state, CBJumpState& dst_state, CBJointState& joint_state,
@@ -1311,8 +1289,8 @@ int /*0-3*/ CBType::parseNode(std::string name, TechMap& map,
         base = name.substr(0, last_digit_pos);
     }
 
-    const bool jump_name = hasNodeTypeMarker(name, "SRC")
-        || hasNodeTypeMarker(name, "DST");
+    const bool source_name = hasNodeTypeMarker(name, "SRC");
+    const bool jump_name = source_name || hasNodeTypeMarker(name, "DST");
     if (nums == 1 && !jump_name) {
         auto it = nodes_enum.find(base);
         if (it == nodes_enum.end()) {
@@ -1335,25 +1313,32 @@ int /*0-3*/ CBType::parseNode(std::string name, TechMap& map,
         if (map.size() > 1) { // 2 lines
             for (auto& expr : map[1]) { // line 1 has exprs
                 if (expr.size() > 1) {  // expr has 2 equals
-                    if (expr[1].size() > 1 && expr[1][1].size() == 4) { //right equal has 2 tokens, right token has 4 parts
+                    if (expr[1].size() > 1 && expr[1][1].size() >= 4) {
                         if (name.compare(0, expr[0][0][0].length(), expr[0][0][0]) == 0) {
                             CBJumpNode node = {};
                             PNR_ASSERT(expr[0].size() && expr[0][0].size(), "empty left equal in expr");
                             int length = mappedJumpLength(first_id, expr[1][1]);
                             int dir = atoi(expr[1][0][0].c_str());
                             Coord delta = directionDelta(dir, length);
-                            if (name.find("_SD") != std::string::npos) {
-                                delta = Coord{0, 1};
+                            // A wire alias shifts one endpoint by a row. Shift
+                            // the departure and landing in opposite senses.
+                            if (name.find("_SD") != std::string::npos ||
+                                name.find("_SA") != std::string::npos) {
+                                delta.y += source_name ? -1 : 1;
                             }
                             else if (name.find("_ND") != std::string::npos) {
-                                delta = Coord{0, -1};
+                                delta.y += source_name ? 1 : -1;
+                            }
+                            else if (!source_name && expr[1].size() > 2
+                                     && expr[1][2].size() == 2
+                                     && second_id == atoi(expr[1][2][0].c_str())) {
+                                delta.y += atoi(expr[1][2][1].c_str());
                             }
                             CBNodeNameType lane_role = (nums == 1 || force_jump_role)
                                 && (one_number_jump_role == CB_NODE_SRC
                                     || one_number_jump_role == CB_NODE_DST)
                                 ? one_number_jump_role
-                                : (hasNodeTypeMarker(name, "SRC")
-                                    ? CB_NODE_SRC : CB_NODE_DST);
+                                : (source_name ? CB_NODE_SRC : CB_NODE_DST);
                             // Inspect PIP roles without consuming lanes that may need the opposite role.
                             if (classify_only) {
                                 return lane_role == CB_NODE_SRC ? 1 : 2;
@@ -1428,8 +1413,8 @@ int /*0-3*/ CBType::parseNode(std::string name, TechMap& map,
     return -1;
 }
 
-// Build typed connectivity when Device::loadCBFromSpec loads CB specs;
-// it calls preParseNode and parseNode for each PIP endpoint.
+// Build typed connectivity from the Crossbar's PIP endpoints.
+// Used by Device::loadCBFromSpec and the Crossbar fixture tests.
 void CBType::loadFromSpec(const CBTypeSpec& spec, TechMap& map)
 {
     PNR_LOG1("CBAR", "loadFromSpec, size: {}", spec.nodes.size());
@@ -1554,7 +1539,7 @@ void CBType::loadFromSpec(const CBTypeSpec& spec, TechMap& map)
             }
             if (type_b == 2) {  // dst
                 addResolvedJump(dst_by_src[a_src_node.jump],
-                                Coord{jumpDeltaX(a_src_node.jump), jumpDeltaY(a_src_node.jump)},
+                                jumpDeltaFromIndex(a_src_node.jump),
                                 type_id, b_dst_state);
             }
             if (type_b == 3) {  // joint
@@ -1601,7 +1586,7 @@ void CBType::loadFromSpec(const CBTypeSpec& spec, TechMap& map)
         if (src < CB_MAX_NODES && !internal_sources.testBit(src)) {
             CBJumpState self_dst{};
             self_dst.jump = NodeMask{0,1} << src;
-            addResolvedJump(dst_by_src[src], Coord{jumpDeltaX(src), jumpDeltaY(src)}, type_id, self_dst);
+            addResolvedJump(dst_by_src[src], jumpDeltaFromIndex(src), type_id, self_dst);
         }
     }
     rebuildOutgoingSrcs();
@@ -1674,41 +1659,6 @@ int CBType::localNodeNum(const std::string& name) const
     return it->second.start_num + first_id - it->second.base_id;
 }
 
-// Find a LOCAL-to-SRC takeoff path for RouteDesign and Docking's
-// forward trace; supports up to two JOINTs.
-bool CBType::canOut(int local, int src, int orig_curr, int& joint, int* first_joint)
-{
-    ensureDerivedMasks();
-    PNR_LOG3("CBAR", "canOut, local: {}, src: {}, local_src[local]: {}, local_joint[local]: {}, src_joint[src]: {},  intersect: {}",
-        local, src, local_src.get(local).jump.str(), local_joint.get(local).joint.str(), src_joint.get(src).joint.str(), (local_joint.get(local).joint&src_joint.get(src).joint).str());
-    joint = -1;
-    if (first_joint) {
-        *first_joint = -1;
-    }
-    if (local_src.get(local).jump.testBit(src)) {  // direct path
-        return true;
-    }
-    // trying joint
-    const NodeMask& local_to_joints = local_joint.get(local).joint;
-    const NodeMask& joints_to_src = src_reachable_joints.get(src).joint;
-    if ((joint = firstCommonJoint(local_to_joints, joints_to_src)) != -1) {
-        return true;
-    }
-    // joint to joint
-    return local_to_joints.for_each_set_bit( [&](int index) {
-            if ((joint = firstCommonJoint(joints_to_src, joint_joint.get(index).joint)) != -1) {
-                if (first_joint) {
-                    *first_joint = index;
-                }
-                PNR_LOG3("CBAR", "canOut, found double joint {} for local_to_joints {} and joint_joint[index] {} and joints_to_src {}",
-                    joint, local_to_joints.str(), joint_joint.get(index).joint.str(), joints_to_src.str());
-                return true;
-            }
-            return false;
-        }
-    );
-}
-
 // Find a DST-to-SRC transit path for RouteDesign and Docking's
 // forward trace; supports up to two JOINTs.
 bool CBType::canJump(int dst, int src, int orig_curr, int& joint, int* first_joint)
@@ -1736,40 +1686,6 @@ bool CBType::canJump(int dst, int src, int orig_curr, int& joint, int* first_joi
                 }
                 PNR_LOG3("CBAR", "canOut, found double joint {} for dst_to_joints {} and joint_joint[index] {} and joints_to_src {}",
                     joint, dst_to_joints.str(), joint_joint.get(index).joint.str(), joints_to_src.str());
-                return true;
-            }
-            return false;
-        }
-    );
-}
-
-// Find a DST-to-LOCAL grounding path for RouteDesign's endpoint checks
-// and routing tests; supports up to two JOINTs.
-bool CBType::canIn(int dst, int local, int& joint, int* first_joint)
-{
-    ensureDerivedMasks();
-    const NodeMask& joints_to_local = local_reachable_joints.get(local).joint;
-    PNR_LOG3("CBAR", "canIn, dst: {}, local: {}, dst_local[dst]: {}, dst_joint[dst]: {}, joint_local->local: {},  intersect: {}",
-        dst, local, dst_local.get(dst).local.str(), dst_joint.get(dst).joint.str(), joints_to_local.str(), (dst_joint.get(dst).joint&joints_to_local).str());
-    joint = -1;
-    if (first_joint) {
-        *first_joint = -1;
-    }
-    if (dst_local.get(dst).local.testBit(local)) {  // direct path
-        return true;
-    }
-    // Destination entry through a joint uses dst->joint and joint->local relations.
-    const NodeMask& dst_to_joints = dst_joint.get(dst).joint;
-    if ((joint = firstCommonJoint(dst_to_joints, joints_to_local)) != -1) {
-        return true;
-    }
-    return dst_to_joints.for_each_set_bit( [&](int index) {
-            if ((joint = firstCommonJoint(joints_to_local, joint_joint.get(index).joint)) != -1) {
-                if (first_joint) {
-                    *first_joint = index;
-                }
-                PNR_LOG3("CBAR", "canIn, found double joint {} for dst_to_joints {} and joint_joint[index] {} and joints_to_local {}",
-                    joint, dst_to_joints.str(), joint_joint.get(index).joint.str(), joints_to_local.str());
                 return true;
             }
             return false;
@@ -1841,39 +1757,6 @@ int CBState::iterate(bool jump, int pos, const Coord& from, const Coord& to, int
 }
 #endif
 
-// Check direct or JOINT-assisted exits for RouteDesign's placement
-// takeoff check and routing tests.
-bool CBState::hasFreeOut(int pos)
-{
-    if (!type || pos < 0 || pos >= CB_MAX_NODES) {
-        return false;
-    }
-    type->ensureDerivedMasks();
-    const CBType& view = *type;
-    auto has_free_resolved_src = [&](NodeMask candidates) {
-        candidates &= ~(src_busy.jump | src_deadend.jump);
-        return candidates.for_each_set_bit([&](int candidate) {
-            return !view.dst_by_src.get(candidate).empty();
-        });
-    };
-    if (has_free_resolved_src(view.local_src.get(pos).jump)) {
-        return true;
-    }
-    NodeMask first_joints = view.local_joint.get(pos).joint & ~joint_busy.jump;
-    return first_joints.for_each_set_bit([&](int first_joint) {
-        if (has_free_resolved_src(
-                view.joint_reachable_srcs.get(first_joint).jump)) {
-            return true;
-        }
-        NodeMask second_joints =
-            view.joint_joint.get(first_joint).joint & ~joint_busy.jump;
-        return second_joints.for_each_set_bit([&](int second_joint) {
-            return has_free_resolved_src(
-                view.joint_reachable_srcs.get(second_joint).jump);
-        });
-    });
-}
-
 // No production caller: leaseOut and leaseJump were unused.
 #if 0
 bool CBState::leaseOut(int pos, int curr, int orig_curr, int joint)
@@ -1915,35 +1798,12 @@ bool CBState::leaseJump(int pos, int curr, int orig_curr, int joint)
 }
 #endif
 
-// Lease DST, LOCAL, and optional JOINT occupancy for RouteDesign's
-// endpoint check and incremental-packing tests.
-bool CBState::leaseIn(int pos, int curr, int joint)
-{
-    NodeMask prev_dst = dst_busy.jump;
-    NodeMask prev_local = local_busy.local;
-    NodeMask prev_joint = this->joint_busy.jump;
-
-    dst_busy.jump |= NodeMask{0,1}<<pos;
-    local_busy.local |= NodeMask{0,1}<<curr;
-    if (joint >= 0) {
-        this->joint_busy.jump |= NodeMask{0,1} << joint;
-    }
-
-    if (dst_busy.jump == prev_dst || local_busy.local == prev_local
-        || (joint >= 0 && this->joint_busy.jump == prev_joint)) {  // already busy
-        dst_busy.jump = prev_dst;
-        local_busy.local = prev_local;
-        this->joint_busy.jump = prev_joint;
-        return false;
-    }
-    return true;
-}
-
-// No production caller: makeJump was unused.
 #if 0
+// Return the next Tile implied by a numeric jump node.
+// Has no working caller.
 Coord CBState::makeJump(const Coord& src, int curr, int orig_curr)
 {
-    return src + Coord{jumpDeltaX(curr), jumpDeltaY(curr)};
+    return src + jumpDeltaFromIndex(curr);
 }
 #endif
 

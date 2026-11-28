@@ -1,4 +1,5 @@
 #include "Docking.h"
+#include "LocalSearch.h"
 #pragma once
 
 #include "Device.h"
@@ -47,6 +48,8 @@ inline bool canLeaseJump(const fpga::CBState &cb, int dst, int src, int joint,
     return canUsePhysicalJump(cb, dst, src, joint, joint2, allow_existing_dst);
 }
 
+// Select exact JOINTs before a Takeoff or transit jump to an SRC.
+// Used by Docking, fixed routing, Moving, preemption and route diagnostics.
 inline int selectJointToSrc(const fpga::Tile &tile,
                             fpga::CBNodeNameType from_type, int from_node,
                             int src, int *joint2, bool free_joints_only = false)
@@ -56,29 +59,31 @@ inline int selectJointToSrc(const fpga::Tile &tile,
         return -2;
     }
 
-    tile.cb_type->ensureDerivedMasks();
     int joint = -1;
     if (joint2)
     {
         *joint2 = -1;
     }
 
+    if (from_type == fpga::CB_NODE_LOCAL)
+    {
+        const auto path = localSearch(*tile.cb_type, LocalSearchDirection::output,
+            from_node, src, free_joints_only ? tile.cb.joint_busy.jump : NodeMask{});
+        if (path && joint2)
+            *joint2 = path->joint2;
+        return path ? path->joint : -2;
+    }
+
+    tile.cb_type->ensureDerivedMasks();
     // Free placement growth must exhaust alternate joints before asking for a
     // transit cut; the topology-only selector can return an occupied first
     // joint.
-    if (free_joints_only &&
-        (from_type == fpga::CB_NODE_DST || from_type == fpga::CB_NODE_LOCAL))
+    if (free_joints_only && from_type == fpga::CB_NODE_DST)
     {
-        const auto &direct = from_type == fpga::CB_NODE_DST
-                                 ? tile.cb_type->dst_src.get(from_node).jump
-                                 : tile.cb_type->local_src.get(from_node).jump;
-        if (direct.testBit(src))
+        if (tile.cb_type->dst_src.get(from_node).jump.testBit(src))
             return -1;
-        const NodeMask starts =
-            (from_type == fpga::CB_NODE_DST
-                 ? tile.cb_type->dst_joint.get(from_node).joint
-                 : tile.cb_type->local_joint.get(from_node).joint) &
-            ~tile.cb.joint_busy.jump;
+        const NodeMask starts = tile.cb_type->dst_joint.get(from_node).joint &
+                                ~tile.cb.joint_busy.jump;
         const NodeMask ends =
             tile.cb_type->src_reachable_joints.get(src).joint &
             ~tile.cb.joint_busy.jump;
@@ -103,12 +108,6 @@ inline int selectJointToSrc(const fpga::Tile &tile,
     {
         return tile.cb_type->canJump(from_node, src, src, joint, joint2) ? joint
                                                                          : -2;
-    }
-
-    if (from_type == fpga::CB_NODE_LOCAL)
-    {
-        return tile.cb_type->canOut(from_node, src, src, joint, joint2) ? joint
-                                                                        : -2;
     }
 
     if (tile.cb_type->joint_src.get(from_node).jump.testBit(src))

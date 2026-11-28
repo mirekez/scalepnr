@@ -55,7 +55,7 @@ int consume(Cursor &cursor, int node)
 }
 
 // Find the first remaining node, optionally intersecting a direction mask.
-// Used by backward DST selection and the direction-independent SRC fallback.
+// Used by backward DST selection.
 // Searching active words in order preserves the lowest numeric node.
 template <typename Cursor>
 int firstRemaining(const Cursor &cursor, const NodeMask *direction = nullptr)
@@ -73,94 +73,78 @@ int firstRemaining(const Cursor &cursor, const NodeMask *direction = nullptr)
     return -1;
 }
 
-// Pick the smallest lane first, then the smallest SRC in that lane.
-// Used by the forward SRC selector for a loaded physical direction.
-// A physical direction can span multiple words when it has remapped SRCs.
-int prioritySource(const FastSearchCursor &cursor, const NodeMask &direction)
+// Read SRC priority ranks indexed by the encoded offset bits of a node ID.
+// Used by nextSource. Fill each rank table once from the existing angle order.
+// Building the inverse requires one write per offset at its distinct rank.
+const std::array<uint8_t, 256> &encodedOffsetRanks(fpga::Coord angle)
 {
-    __uint128_t combined = 0;
-    for (uint32_t words = cursor.remaining_words; words; words &= words - 1)
+    static const auto tables = []
     {
-        const int word = std::countr_zero(words);
-        combined |= cursor.remaining.words[word] & direction.words[word];
-    }
+        std::array<std::array<uint8_t, 256>, 225> result{};
+        for (int x = -7; x <= 7; ++x)
+            for (int y = -7; y <= 7; ++y)
+            {
+                const fpga::Coord target{x, y};
+                const auto &order = fpga::CBType::angleOrder(target);
+                auto &ranks = result[fpga::CBType::directionIndex(target)];
+                ranks.fill(static_cast<uint8_t>(order.size()));
+                for (size_t rank = 0; rank < order.size(); ++rank)
+                    ranks[order[rank].first_src >> 4] = static_cast<uint8_t>(rank);
+            }
 
-    if (!combined)
-        return -1;
+        return result;
+    }();
 
-    combined |= combined >> 64;
-    combined |= combined >> 32;
-    combined |= combined >> 16;
-    const int lane = std::countr_zero(static_cast<uint16_t>(combined));
-    constexpr __uint128_t lane_zero =
-        (__uint128_t{0x0001000100010001} << 64) | 0x0001000100010001;
-    const auto lane_bits = lane_zero << lane;
-    for (uint32_t words = cursor.remaining_words; words; words &= words - 1)
-    {
-        const int word = std::countr_zero(words);
-        const auto candidates =
-            cursor.remaining.words[word] & direction.words[word] & lane_bits;
-        if (candidates)
-            return word * 128 + NodeMask::ctz128(candidates);
-    }
-
-    return -1;
+    return tables[fpga::CBType::directionIndex(angle)];
 }
 
-// Resume the existing physical, encoded, then numeric fallback order.
+// Pick the SRC with the best encoded offset, breaking ties by lane and ID.
 // Used by the direct SRC selector and the forward trace's intra-CB selector.
-int nextSource(const fpga::CBType &type, fpga::Coord angle,
-               FastSearchCursor &cursor)
+// Each live offset has an independent rank, so compare its lowest live lane once.
+int nextSource(fpga::Coord angle, FastSearchCursor &cursor)
 {
     if (!cursor.remaining_words)
         return -1;
-    if (cursor.phase >= 2)
-        return consume(cursor, firstRemaining(cursor));
 
-    const auto &order = fpga::CBType::angleOrder(angle);
-    const auto &directions = type.priority_srcs_by_delta.values.read();
-    if (directions.empty() && cursor.phase == 0)
-        cursor.phase = 1;
-
-    for (; cursor.phase < 2; ++cursor.phase, cursor.next_bucket = 0)
+    constexpr int lane_bits = 4;
+    constexpr int lane_mask = (1 << lane_bits) - 1;
+    const auto &ranks = encodedOffsetRanks(angle);
+    int best_src = -1;
+    int best_rank = 256;
+    for (uint32_t words = cursor.remaining_words; words; words &= words - 1)
     {
-        for (; cursor.next_bucket < order.size(); ++cursor.next_bucket)
+        const int word = std::countr_zero(words);
+        auto candidates = cursor.remaining.words[word];
+        while (candidates)
         {
-            const int first_src = order[cursor.next_bucket].first_src;
-            int src = -1;
-            if (cursor.phase == 0)
+            const int bit = NodeMask::ctz128(candidates);
+            const int src = word * 128 + bit;
+            const int rank = ranks[src >> lane_bits];
+            if (rank < best_rank)
             {
-                const auto direction = directions.find(first_src);
-                if (direction != directions.end())
-                    src = prioritySource(cursor, direction->second.jump);
+                if (rank == 0)
+                    return consume(cursor, src);
+                best_src = src;
+                best_rank = rank;
             }
 
-            else
-            {
-                const auto lanes = static_cast<uint16_t>(
-                    cursor.remaining.words[first_src / 128] >> (first_src % 128));
-                if (lanes)
-                    src = first_src + std::countr_zero(lanes);
-            }
-
-            if (src >= 0)
-                return consume(cursor, src);
+            candidates &= ~(__uint128_t{0xffff} << (bit & ~lane_mask));
         }
 
     }
 
-    return consume(cursor, firstRemaining(cursor));
+    return consume(cursor, best_src);
 }
 
 } // namespace
 
 // Select one available SRC in angle order from the caller's live mask.
 // Used by Docking, Takeoff, RouteRepair, and the angle-priority tests.
-int fastSearch(const fpga::CBType &type, fpga::Coord angle,
+int fastSearch(const fpga::CBType &, fpga::Coord angle,
                FastSearchCursor &cursor, const NodeMask &allowed)
 {
     keepAvailable(cursor, [&](int word) { return allowed.words[word]; });
-    return nextSource(type, angle, cursor);
+    return nextSource(angle, cursor);
 }
 
 // Read one backward rank from the same physical angle ordering.
@@ -340,8 +324,90 @@ ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
 
 }
 
-// Select one step within this crossbar. The caller owns placement, leases and
-// physical jumps, including whether a chosen LOCAL can continue in transit.
+// Prepare the SRC cursor and the first eligible bridge positions for one CB.
+// Used by the forward selector before ranking its first transit SRC.
+// Each eligible LOCAL has a distinct outgoing mask to add to the SRC mask.
+static void startForwardExits(const fpga::CBType &type,
+                              const ForwardSearchMasks &masks,
+                              ForwardHopCursor &cursor,
+                              const fpga::CBState &state,
+                              const NodeMask &pin_leases,
+                              const NodeMask &excluded,
+                              fpga::CBNodeNameType arrival_type, int arrival)
+{
+    const auto locals = masks.locals & ~(state.local_busy.local | pin_leases);
+    NodeMask local_sources;
+    locals.for_each_set_bit([&](int local)
+    {
+        if (arrival_type == fpga::CB_NODE_LOCAL && local == arrival)
+            return false;
+        const auto &sources = type.local_src.get(local).jump;
+        if (sources != NodeMask{})
+        {
+            cursor.transit_locals.setBit(local);
+            local_sources |= sources;
+        }
+
+        return false;
+    });
+    if (const int local = cursor.transit_locals.firstSetBit(); local >= 0)
+        cursor.first_local = local;
+    const int joint = nextBridgeBit(0, [&](int word)
+    {
+        return masks.joints.words[word] & ~state.joint_busy.jump.words[word];
+    });
+    if (joint >= 0)
+        cursor.first_joint = joint;
+
+    // When a JOINT is available, rank possible SRCs first and verify their
+    // connectivity through the inverse mask. Each JOINT can have many exits.
+    keepAvailable(cursor.exits, [&](int word)
+    {
+        const auto joint_sources = joint >= 0 ? type.valid_src_nodes.words[word] : 0;
+        return (masks.sources.words[word] | local_sources.words[word] | joint_sources) &
+               ~(state.src_busy.jump.words[word] | excluded.words[word]);
+    });
+}
+
+// Find the next unoccupied bridge to the SRC currently ranked first.
+// Used by the forward selector to resume alternatives to that SRC.
+// The inverse JOINT mask also describes reverse arcs, so verify the forward edge.
+static CrossbarBridge forwardBridgeToSource(const fpga::CBType &type,
+                                             const ForwardSearchMasks &masks,
+                                             ForwardHopCursor &cursor,
+                                             const fpga::CBState &state,
+                                             const NodeMask &pin_leases)
+{
+    return nextBridge(cursor.bridges_to_source, [&](int start)
+    {
+        for (int local = cursor.transit_locals.nextSetBit(start); local >= 0;
+             local = cursor.transit_locals.nextSetBit(local + 1))
+        {
+            if (!state.local_busy.local.testBit(local) && !pin_leases.testBit(local) &&
+                type.local_src.get(local).jump.testBit(cursor.source))
+                return local;
+        }
+
+        return -1;
+    }, [&](int start)
+    {
+        if (start >= CB_MAX_NODES)
+            return -1;
+        const auto &incoming = type.src_reachable_joints.get(cursor.source).joint;
+        for (int joint = incoming.nextSetBit(start); joint >= 0;
+             joint = incoming.nextSetBit(joint + 1))
+        {
+            if (masks.joints.testBit(joint) && !state.joint_busy.jump.testBit(joint) &&
+                type.joint_src.get(joint).jump.testBit(cursor.source))
+                return joint;
+        }
+
+        return -1;
+    });
+}
+
+// Rank all one-bridge and direct SRC exits on the same angle table.
+// Used by TraceRouteForward, which checks reservations, leases and landings.
 ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
                             fpga::CBNodeNameType arrival_type, int arrival,
                             const ForwardSearchMasks &masks,
@@ -349,54 +415,52 @@ ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
                             const NodeMask &pin_leases, bool probe_local_terminal,
                             const NodeMask &excluded)
 {
-    if (arrival_type == fpga::CB_NODE_SRC && !cursor.exits.initialized)
+    if (arrival_type == fpga::CB_NODE_SRC)
     {
+        if (cursor.exits.initialized)
+            return {};
         cursor.exits.initialized = true;
-        return {fpga::CB_NODE_SRC, arrival};
+        return {fpga::CB_NODE_SRC, arrival, {}};
     }
 
-    if (cursor.reachable)
+    if (probe_local_terminal && cursor.next_terminal < CB_MAX_NODES)
     {
-        keepAvailable(cursor.exits, [&](int word)
+        const int local = nextBridgeBit(cursor.next_terminal, [&](int word)
         {
-            return cursor.reachable->words[word] &
-                   ~(state.src_busy.jump.words[word] | excluded.words[word]);
+            auto available = masks.locals.words[word] &
+                             ~(state.local_busy.local.words[word] | pin_leases.words[word]);
+            if (arrival_type == fpga::CB_NODE_LOCAL && arrival >= 0 &&
+                arrival / 128 == word)
+                available &= ~(__uint128_t{1} << (arrival % 128));
+            return available;
         });
-        const int src = nextSource(type, angle, cursor.exits);
-        if (src >= 0)
-            return {fpga::CB_NODE_SRC, src};
+        cursor.next_terminal = local >= 0 ? local + 1 : CB_MAX_NODES;
+        if (local >= 0)
+            return {fpga::CB_NODE_LOCAL, local, {}};
     }
 
-    const auto bridge = nextBridge(
-        cursor.bridges,
-        [&](int next)
-        {
-            return nextBridgeBit(next, [&](int word)
-            {
-                auto available = masks.locals.words[word] & ~state.local_busy.local.words[word];
-                if (!probe_local_terminal)
-                    available &= ~pin_leases.words[word];
-                if (arrival_type == fpga::CB_NODE_LOCAL && arrival >= 0 &&
-                    word == arrival / 128)
-                    available &= ~(__uint128_t{1} << (arrival % 128));
-                return available;
-            });
-        },
-        [&](int next)
-        {
-            return nextBridgeBit(next, [&](int word)
-            {
-                return masks.joints.words[word] & ~state.joint_busy.jump.words[word];
-            });
-        });
-    if (bridge.node < 0)
-        return {};
+    if (!cursor.exits.initialized)
+        startForwardExits(type, masks, cursor, state, pin_leases, excluded,
+                          arrival_type, arrival);
 
-    cursor.exits.reset();
-    cursor.bridge = bridge;
-    cursor.reachable = bridge.type == fpga::CB_NODE_LOCAL
-        ? &type.local_src.get(bridge.node).jump : &type.joint_src.get(bridge.node).jump;
-    return {bridge.type, bridge.node};
+    for (;;)
+    {
+        if (cursor.source >= 0 && !state.src_busy.jump.testBit(cursor.source) &&
+            !excluded.testBit(cursor.source))
+        {
+            const auto bridge = forwardBridgeToSource(type, masks, cursor, state, pin_leases);
+            if (bridge.node >= 0)
+                return {fpga::CB_NODE_SRC, cursor.source, bridge};
+        }
+
+        cursor.source = nextSource(angle, cursor.exits);
+        if (cursor.source < 0)
+            return {};
+        cursor.bridges_to_source = {cursor.first_local, cursor.first_joint};
+        if (masks.sources.testBit(cursor.source) &&
+            !state.src_busy.jump.testBit(cursor.source) && !excluded.testBit(cursor.source))
+            return {fpga::CB_NODE_SRC, cursor.source, {}};
+    }
 }
 
 } // namespace pnr

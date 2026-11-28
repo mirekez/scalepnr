@@ -554,7 +554,7 @@ void route_region_replay_regression()
     const auto revision = fpga::routeMutationRevision();
     fpga::resetRepairStatistics();
     constexpr size_t request_budget = 131072;
-    require(!router.routeAtCurrentPlacement(f.task, request_budget, true, true),
+    require(!router.repairTaskGaps(f.task, f.trigger_index, request_budget, true),
             "expired stage reported successful repair");
     require(route.size() == 10 && fpga::hasRouteGaps(route) &&
                 router.pending_route_todo.empty(),
@@ -568,7 +568,7 @@ void route_region_replay_regression()
     fpga::resetRepairStatistics();
     const auto before_repair = f.routingState();
     const bool complete =
-        router.routeAtCurrentPlacement(f.task, request_budget, true, true);
+        router.repairTaskGaps(f.task, f.trigger_index, request_budget, true);
     const auto work = fpga::repairStatistics();
     std::cout << "captured region repair complete=" << complete
               << " expanded=" << work[fpga::RepairCounter::source_expanded]

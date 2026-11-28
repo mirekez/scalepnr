@@ -38,7 +38,6 @@ struct Tech;
 
 namespace pnr
 {
-struct InputRepairBudget;
 
 namespace route_detail
 {
@@ -97,7 +96,6 @@ struct RouteDesign
     int route_suffix_depth_limit = 5;
     // A preliminary current-position check; failed relocation still gets the
     // normal full repair budget before this connection is declared failed.
-    size_t moving_wire_probe_states = 32768;
     std::chrono::steady_clock::time_point route_stage_deadline{};
     bool route_stage_deadline_enabled = false;
     bool route_stage_deadline_expired = false;
@@ -289,6 +287,7 @@ struct RouteDesign
         const RouteTask &request;
         BlockingRouteRepair *previous;
         bool hard_failure;
+        std::optional<bool> watchdog_attempt;
         std::vector<fpga::Tile::RoutedBinding> cuts;
 
         BlockingRouteRepair(RouteDesign &router, const RouteTask &request,
@@ -298,6 +297,7 @@ struct RouteDesign
     };
 
     BlockingRouteRepair *active_route_repair = nullptr;
+    void finishWatchdogAttempt(const RouteTask &task, bool counted);
     std::optional<RouteTask> failed_repair_task;
     bool canCutRoutes() const;
     bool hasCutRoutes() const;
@@ -458,13 +458,8 @@ struct RouteDesign
     void restoreMovingDeferredTasks(MovingStageState<RouteTask> &moving);
     bool movingFocusIsComplete(rtl::Inst &inst);
     size_t collectMovingFocusTasks(rtl::Inst &inst, std::vector<RouteTask> &tasks);
-    bool yieldExhaustedMovingFocus(MovingStageState<RouteTask> &moving,
-                                   size_t moving_focus_retry_limit,
-                                   int &low_progress_passes,
-                                   const char *context);
     bool performMovingRelocation(
-        MovingStageState<RouteTask> &moving, size_t moving_focus_retry_limit,
-        int &low_progress_passes,
+        MovingStageState<RouteTask> &moving, int &low_progress_passes,
         std::span<route_detail::RouteStageReport> stage_reports,
         const std::function<void(const char *)> &print_stage_report);
     std::unordered_set<std::string>
@@ -475,28 +470,10 @@ struct RouteDesign
     size_t retireCompletedMovingTasks(std::vector<RouteTask> &tasks);
     std::vector<RouteTask> movingInputTasks(rtl::Inst &inst);
     bool moveInputSources(std::vector<RouteTask> &inputs, std::string *reason);
-    // Atomic physical completion after the hop-based search is exhausted.
-    bool completeTaskFromSource(
-        RouteTask &task, bool retained_prefix = false,
-        size_t max_states = fpga::UNBOUND_ROUTE_STATE_BUDGETS.back(),
-        bool two_ended_probe = false, bool free_only = false,
-        bool allow_complete_victim = true);
-    // Full initial/final wire routing, or a free-only check after a transit
-    // cut.
-    bool routeSourceAtCurrentPlacement(RouteTask &task, bool free_only = false);
     bool repairTaskGaps(RouteTask &task, size_t binding_index,
                         size_t max_states = fpga::DEFAULT_ROUTE_REPAIR_STATES,
                         bool source_probe = false,
                         bool allow_complete_victim = true);
-    // Probe in-place completion before relocating. Early preemption may cut
-    // incomplete victims only; the final fallback may also cut completed
-    // routes.
-    bool
-    routeAtCurrentPlacement(RouteTask &task, size_t states, bool source_probe,
-                            bool allow_preemption = false,
-                            bool allow_complete_victim = true);
-    bool routeBeforeMoving(RouteTask &task,
-                           InputRepairBudget *probe_budget = nullptr);
     // Report unsuccessful whole-connection attempts without treating them as
     // complete. Soft failure ends the stage and immediately hands THIS task to
     // routing. Moving keeps hard failure; an exhausted routing cannot defer the
@@ -547,9 +524,7 @@ struct RouteDesign
                             const RouteTask *trigger_task = nullptr,
                             std::string *fail_reason = nullptr,
                             bool replay_failed_candidates = false,
-                            bool *wire_only_completed = nullptr,
-                            InputRepairBudget *input_repair_budget = nullptr,
-                            bool try_current_placement = true);
+                            bool *already_complete = nullptr);
     enum class MovingSourceAnchorResult
     {
         NoPrefix,
@@ -591,8 +566,7 @@ struct RouteDesign
                         const BackwardTakeoffStateView *state_view = nullptr);
     bool moveUnfinishedDestination(
         RouteTask &task, std::vector<RouteTask> *moved_tasks = nullptr,
-        std::string *fail_reason = nullptr, bool allow_source_relocation = true,
-        bool try_current_placement = true);
+        std::string *fail_reason = nullptr, bool allow_source_relocation = true);
     // Free one exact grounding path atomically, trying later paths after
     // rejection. A non-null preview_releases performs only validation and
     // returns the cut footprint; it does not mutate routes, leases, counters,
@@ -616,7 +590,8 @@ struct RouteDesign
         RouteDesign *router, const fpga::Wire &takeoff, const RouteTask &task,
         bool allow_complete_victim,
         std::vector<fpga::RouteCutNode> *preview_releases = nullptr,
-        bool preview_moving_placement = false);
+        bool preview_moving_placement = false,
+        bool preview_traced_landing = false);
     static bool visitTakeoffJumps(
         RouteDesign &router, fpga::Tile &tile, int node,
         fpga::CBNodeNameType type, fpga::Coord aim,
@@ -624,14 +599,6 @@ struct RouteDesign
     bool routeNetTaskImpl(RouteTask &task, int depth);
     bool routeFanoutConnection(RouteTask &task, int depth);
     bool prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &result);
-    bool completeTaskFromSourceImpl(
-        RouteTask &task, bool retained_prefix, size_t max_states,
-        bool two_ended_probe, bool free_only,
-        bool allow_complete_victim);
-    bool routeAtCurrentPlacementImpl(
-        RouteTask &task, size_t states, bool source_probe, bool allow_preemption,
-        bool allow_complete_victim);
-
     // Apply the caller's victim protection to Grounding during a repair.
     bool repairTaskGapsImpl(
         RouteTask &task, size_t binding_index, size_t max_states, bool source_probe,
@@ -641,8 +608,7 @@ struct RouteDesign
     bool moveUnfinishedCellImpl(
         const RouteTask &task, std::vector<RouteTask> *moved_tasks,
         const RouteTask *trigger_task, std::string *fail_reason,
-        bool replay_failed_candidates, bool *wire_only_completed,
-        InputRepairBudget *input_repair_budget, bool try_current_placement);
+        bool replay_failed_candidates, bool *already_complete);
 
     bool moveUnfinishedSourceImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
@@ -651,7 +617,7 @@ struct RouteDesign
 
     bool moveUnfinishedDestinationImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
-        std::string *fail_reason, bool allow_source_relocation, bool try_current_placement);
+        std::string *fail_reason, bool allow_source_relocation);
 
     png_draw image;
 };
@@ -751,6 +717,7 @@ class TaskCongestionDiagnostic
     // rather than waiting for the next task to construct its diagnostic scope.
     void refresh();
 
+    static void reportWatchdog();
     bool tracingSourceInput() const;
 
     ~TaskCongestionDiagnostic();

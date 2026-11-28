@@ -92,7 +92,7 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst& from,rtl::Inst& to,R
 // transit; those repairs displace the first connection again. Preserve the
 // actual prefixes, LOCAL bridges, shared branches and contested jumps. Names
 // are synthetic patterns and every occupied node has a real route owner.
-// A separate free-only placement witness establishes joint feasibility.
+// Compare the free wire and placement options without restarting an old-sink trace.
 // Used by moving_preemption_cycle and moving_preemption_cycle_free.
 void moving_preemption_cycle_regression(bool wire_bypass)
 {
@@ -206,29 +206,26 @@ void moving_preemption_cycle_regression(bool wire_bypass)
   // Replacing a suffix may retire its old storage slot. Completion belongs
   // to the live endpoint binding, not whichever vector was allocated first.
   auto complete=[&] {for(const auto& task:tasks)if(!router.routeTaskIsComplete(task))return false;return true;};
-  size_t repairs=0,moves=0;bool first_probe=false;
+  size_t repairs=0,moves=0;
+  const bool use_wire_witness = reference && wire_bypass;
   for(size_t round=0;round<3 && !complete();++round)for(auto& task:tasks) {
     if(router.routeTaskIsComplete(task))continue;
     if (!reference && !wire_bypass && !repairs) {
-      require(!router.routeAtCurrentPlacement(task,32768,true,true,false),
+      require(!tracePlacedMovingConnection(router, task, true, false),
           "early incomplete-only repair broke a completed cycle participant");
       require(!router.route_stats.preempt_success && router.pending_route_todo.empty() &&
           fpga::isRouteComplete(y->wires.front()) && fpga::isRouteComplete(z->wires.front()) &&
           fpga::isRouteComplete(u->wires.front()), "rejected early repair mutated completed competitors");
       f.auditAll();
     }
-    bool done=!reference && router.routeAtCurrentPlacement(task,32768,true);
-    if(!reference && !done && task.to->outline.fixed)
-      done=router.routeAtCurrentPlacement(task,fpga::UNBOUND_ROUTE_STATE_BUDGETS.back(),true);
-    if(!repairs)first_probe=done;
+    bool done=(use_wire_witness || (!reference && !wire_bypass)) &&
+        tracePlacedMovingConnection(router, task);
     ++repairs;
     if(!done) {
-      std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;bool wire_only=false;
-      // Both arms use the production move entry, which can finish a free
-      // connection in place. Count relocations separately from wire-only work.
-      require(router.moveUnfinishedCell(task,&affected,&task,&reason,false,&wire_only),"verified legal cycle move failed: "+reason);
-      require(!wire_only || wire_bypass,"early Moving policy cut completed competitors instead of using the free relocation");
-      moves+=!wire_only;
+      std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;
+      require(!use_wire_witness, "free wire witness failed to finish at the original sink");
+      require(router.moveUnfinishedCell(task,&affected,&task,&reason),"verified legal cycle move failed: "+reason);
+      ++moves;
       for(auto& t:affected)require(router.routeNetTask(t),"cycle move left an incident input unfinished");
     }
     for(const auto& pending:router.pending_route_todo)require(std::any_of(tasks.begin(),tasks.end(),[&](const auto& t) {
@@ -240,8 +237,8 @@ void moving_preemption_cycle_regression(bool wire_bypass)
   std::cout<<"Moving four-way cycle reference="<<reference<<" bypass="<<wire_bypass<<" repairs="<<repairs
       <<" moves="<<moves<<" cuts="<<router.route_stats.preempt_success<<" complete="<<complete()<<'\n';
   require(complete(),"Moving repeats preempting in-place repairs instead of using its feasible destination move");
-  if(wire_bypass)require((reference || first_probe) && moves==0 && !router.route_stats.preempt_success && x->tile.peer==&f.tile({46,11}),
-      "free current-position routing did not win over relocation/preemption");
+  if(use_wire_witness)require(repairs==1 && moves==0 && !router.route_stats.preempt_success && x->tile.peer==&f.tile({46,11}),
+      "explicit wire routing missed the free path to the original sink");
   else require(repairs==1 && moves==1 && !router.route_stats.preempt_success &&
       x->tile.peer==&f.tile({53,18}),"cycle did not use one free relocation without displacing competitors");
   require(a->tile.peer==&f.tile({54,17}) && b->tile.peer==&f.tile({40,11}) && c->tile.peer==&f.tile({40,11}) &&
