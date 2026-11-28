@@ -227,7 +227,7 @@ struct FanoutBudget {
 
 } // namespace
 
-// Verify fixed and movable endpoint repair preserves a protected Takeoff.
+// Verify exhausted fixed and movable endpoint repair releases its net and preserves a foreign Takeoff.
 // Used by the two protected endpoint controls.
 void fixed_endpoint_preemption_regression(bool movable_owner) {
   debug_level=1;
@@ -287,13 +287,23 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
     try { f.run({f.request_sink}); }
     catch(const std::runtime_error& error) { failure=error.what(); }
   }
-  require(f.complete(*f.request,*f.request_sink) && f.complete(*f.signal,*f.stable),
-          "requester or independent sibling lost its complete route");
-  require(f.complete(*f.foreign,*f.foreign_sink),"transit owner was not repaired completely");
-  const auto *unfinished=f.route(*f.signal,*f.owner);
-  require(!failure.empty() && f.tech.route.route_stage_failed &&
-          unfinished && !fpga::isRouteComplete(*unfinished),
-          "protected Takeoff was cut or incomplete owner reported complete");
+  require(f.complete(*f.request,*f.request_sink),
+          "requester lost its complete route");
+  require(f.complete(*f.foreign,*f.foreign_sink),"protected foreign route lost its completion");
+  const auto *owner=f.route(*f.signal,*f.owner);
+  const auto *sibling=f.route(*f.signal,*f.stable);
+  require(failure.starts_with("routing failed: Moving Trunks failed:") &&
+          f.tech.route.route_stage_failed && f.tech.route.moving_trunks_stage,
+          "the requeued trunk did not reach its terminal Moving failure: "+failure);
+  require(owner && owner->empty() && sibling && sibling->empty() &&
+          !f.device.getTile(4,3)->isPinNodeLeased(94) &&
+          !f.device.getTile(5,4)->isPinNodeLeased(94),
+          "exhausted Repair retained wires or Grounding on the released net");
+  const auto &suffixes=f.tech.route.fanout_route_todo;
+  require(std::any_of(suffixes.begin(), suffixes.end(), [&](const auto &task) {
+    return task.net==f.signal && task.from==f.source && task.to==f.stable &&
+           task.from_port=="O" && task.to_port=="I0" && task.fanout;
+  }), "released sibling did not wait for the replacement trunk");
   std::ostringstream after;
   fpga::dumpNetRouteHistory(*f.foreign,after);
   require(after.str()==protected_before.str(),"protected source route changed");
