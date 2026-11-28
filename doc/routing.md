@@ -138,6 +138,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      and `fullSearch()`. At an internal boundary it rejoins the retained DST.
      At a terminal it calls `localSearch()` for a free DST-to-LOCAL path
      before `RouteRepair::run()` inserts the replacement into the route.
+     For two nearby retained DSTs, `traceNearbyGapBackward()` can follow
+     physical predecessors from the end when the reverse index is available.
+     It passes the selected jumps to `next()` to verify the forward path.
+     Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_source_restart_preemption: **Restart at the driver and prove
      occupied endpoints.** If Repair cannot close the GAP from its starting
      DST, `RouteRepair::repairFromSource()` restarts at the cut binding's

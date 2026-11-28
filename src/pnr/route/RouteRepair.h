@@ -306,6 +306,7 @@ struct RouteRepair
         bool terminal_tail;
         bool new_start;
         bool debug_repair;
+        size_t label_limit;
         std::vector<GapStep> steps;
         std::set<std::tuple<int, int, int>> path_dsts;
         int reached = -1;
@@ -318,7 +319,17 @@ struct RouteRepair
         int shared_dst = -1;
     };
 
-    bool next(GapSearch &search, size_t i);
+    // One physical jump in the chain traced back from the retained DST.
+    struct GapHop
+    {
+        int src;
+        Tile &landing;
+        int dst;
+        const GapHop *suffix;
+    };
+
+    void traceNearbyGapBackward(GapSearch &search, Tile &start);
+    bool next(GapSearch &search, size_t i, const GapHop *hop = nullptr);
 
     static RepairNode repairNode(Coord at, int type, int node);
     static Coord repairCoord(const RepairNode &node);

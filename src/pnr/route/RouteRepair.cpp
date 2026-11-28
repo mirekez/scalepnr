@@ -2564,6 +2564,8 @@ RouteRepair::RouteRepair(
 {
 }
 
+// Close retained gaps and publish the replacement to each affected binding.
+// Used by repairNetRouteGaps().
 bool RouteRepair::run()
 {
     RouteHistoryScope history(&net, "repairNetRouteGaps");
@@ -2780,11 +2782,18 @@ bool RouteRepair::run()
                          .terminal_tail = terminal_tail,
                          .new_start = new_start,
                          .debug_repair = debug_repair,
+                         .label_limit = max_states,
                          .steps = {{start, gap.from_node, -1, 0, {}}},
                          .path_dsts = {{gap.from.x, gap.from.y, gap.from_node}}};
         timer.add(RepairCounter::gap_labels);
         if (!foreign_terminal_cut)
-            next(search, 0);
+        {
+            if (incoming_sources && !terminal_tail && distance <= GROUNDING_RADIUS &&
+                (start != finish || gap.from_node != gap.to_node))
+                traceNearbyGapBackward(search, *start);
+            if (search.reached < 0)
+                next(search, 0);
+        }
 
         if (search.reached < 0)
         {
@@ -3055,9 +3064,75 @@ bool RouteRepair::run()
     return true;
 }
 
+// Trace short free paths from a retained DST back to the other end of its GAP.
+// Used by run() when the physical predecessor index is available for a nearby internal GAP.
+void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
+{
+    // Each reverse expansion spends one label from the existing GAP allowance.
+    // Reserve the rest for forward search, including same-source shared wires.
+    const size_t forward_reserve = max_states - max_states / 4;
+    const auto stopped = [&]
+    {
+        return search.reached >= 0 || search.label_limit <= forward_reserve ||
+               search.steps.size() >= search.label_limit || pnr::InputRepairBudget::stopped() ||
+               (search.cancelled && search.cancelled());
+    };
+    absl::flat_hash_map<std::pair<Tile *, int>, int> explored_depth;
+    const auto visit = [&](auto &&self, Tile &landing, int dst, int hops_left,
+                           const GapHop *suffix) -> void
+    {
+        if (stopped())
+            return;
+        if (&landing == &start && dst == search.gap.from_node)
+        {
+            // Recheck every physical jump, including repeated-Tile resource usage,
+            // through the forward repair's lease and ancestry checks.
+            next(search, 0, suffix);
+            return;
+        }
+        if (!hops_left)
+            return;
+        auto [entry, inserted] = explored_depth.try_emplace({&landing, dst}, hops_left);
+        if (!inserted && entry->second >= hops_left)
+            return;
+        entry->second = hops_left;
+        if (!pnr::InputRepairBudget::expand())
+            return;
+        --search.label_limit;
+        pnr::countRouteSearchExpansion(pnr::RouteSearchEngine::repair_full);
+        search.timer.expand(repairNode(landing.coord, CB_NODE_DST, dst));
+        incoming_sources(landing.coord, CB_NODE_DST, dst,
+            [&](Coord at, CBNodeNameType kind, int src)
+            {
+                if (stopped() || kind != CB_NODE_SRC)
+                    return;
+                auto *tile = Device::current().getTile(at.x, at.y);
+                if (!tile || !tile->cb_type || tile->cb.src_busy.jump.testBit(src) ||
+                    (tile->cb.src_deadend.jump.testBit(src) && &landing != &search.finish))
+                    return;
+                tile->cb_type->ensureDerivedMasks();
+                NodeMask entries = tile->cb_type->dsts_reaching_src.get(src).jump;
+                NodeMask free = entries & ~tile->cb.dst_busy.jump;
+                if (tile == &start && entries.testBit(search.gap.from_node))
+                    free.setBit(search.gap.from_node);
+                const GapHop hop{src, landing, dst, suffix};
+                free.for_each_set_bit([&](int previous)
+                {
+                    int joint2 = -1;
+                    if (pnr::selectJointToSrc(*tile, CB_NODE_DST, previous, src, &joint2, true) != -2)
+                        self(self, *tile, previous, hops_left - 1, &hop);
+                    return stopped();
+                });
+            });
+    };
+    const int hop_limit = std::min(max_hops, pnr::dockingHopLimit(GROUNDING_RADIUS));
+    for (int hops = 1; hops <= hop_limit && !stopped(); ++hops)
+        visit(visit, search.finish, search.gap.to_node, hops, nullptr);
+}
+
 // Search forward from the current repair DST to the retained boundary.
-// Used by RouteRepair::run() and recursively by the next repair hop.
-bool RouteRepair::next(GapSearch &search, size_t label_index)
+// Used by run(), traceNearbyGapBackward(), and recursively for each accepted hop.
+bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
 {
     auto &timer = search.timer;
     const auto &cancelled = search.cancelled;
@@ -3099,7 +3174,7 @@ bool RouteRepair::next(GapSearch &search, size_t label_index)
         return false;
     // Check a reached boundary before the label ceiling. Grounding at
     // the current terminal Tile needs no additional inter-tile label.
-    if (search.steps.size() >= max_states &&
+    if (search.steps.size() >= search.label_limit &&
         (!terminal_tail || step.tile != finish))
         return false;
 
@@ -3153,7 +3228,7 @@ bool RouteRepair::next(GapSearch &search, size_t label_index)
             return false;
     }
 
-    if (step.depth >= max_hops || search.steps.size() >= max_states)
+    if (step.depth >= max_hops || search.steps.size() >= search.label_limit)
         return false;
 
     const auto *full_sources =
@@ -3186,7 +3261,7 @@ bool RouteRepair::next(GapSearch &search, size_t label_index)
     bool route_found = false;
     const auto try_exit = [&](int src)
     {
-        if (search.steps.size() >= max_states || (cancelled && cancelled()))
+        if (search.steps.size() >= search.label_limit || (cancelled && cancelled()))
             return true;
 
         timer.add(RepairCounter::gap_edges);
@@ -3317,6 +3392,8 @@ bool RouteRepair::next(GapSearch &search, size_t label_index)
                 (step.tile->cb.src_deadend.jump.testBit(src) &&
                  target.tile != finish))
                 continue;
+            if (hop && (target.tile != &hop->landing || target.dst_node != hop->dst))
+                continue;
             if (shared_edge &&
                 (!sameCoord(shared_edge->to, target.tile->coord) ||
                  shared_edge->dst != target.dst_node))
@@ -3335,7 +3412,7 @@ bool RouteRepair::next(GapSearch &search, size_t label_index)
                 continue;
             }
 
-            if (search.steps.size() >= max_states)
+            if (search.steps.size() >= search.label_limit)
             {
                 timer.add(RepairCounter::gap_limit);
                 traceRepairDecision("gap_jump", trace_src, trace_dst,
@@ -3376,7 +3453,7 @@ bool RouteRepair::next(GapSearch &search, size_t label_index)
             timer.add(RepairCounter::gap_labels);
             traceRepairDecision("gap_jump", trace_src, trace_dst,
                                 "descend");
-            route_found = next(search, search.steps.size() - 1);
+            route_found = next(search, search.steps.size() - 1, hop ? hop->suffix : nullptr);
             search.path_dsts.erase(key);
             if (route_found)
                 return true;
@@ -3384,6 +3461,12 @@ bool RouteRepair::next(GapSearch &search, size_t label_index)
 
         return false;
     };
+
+    if (hop)
+    {
+        try_exit(hop->src);
+        return route_found;
+    }
 
     if (local_search)
     {

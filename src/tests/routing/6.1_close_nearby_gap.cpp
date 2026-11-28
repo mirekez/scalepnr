@@ -3,7 +3,51 @@
 namespace routing_engines
 {
 
-// Close a nearby GAP using local full search and preserve its retained suffix.
+namespace
+{
+
+// Reconnect an eight-jump detour through repeated Tiles while preserving the cut endpoints.
+// Used by case61() for the captured Moving Trunks gap geometry.
+// Each decoy DST has distinct physical successors which must be loaded into the fixture.
+void checkRetainedDstDetour()
+{
+    Mesh m;
+    auto task = connection(m, {2, 1}, {9, 1});
+    const auto original = m.line({{2, 1}, {3, 1}, {4, 1}, {8, 1}, {9, 1}});
+    const size_t binding = m.store(task, original);
+    m.cut(task, binding, {4, 1}, original[3].jump);
+    m.tile({4, 1}).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    m.jump({4, 1}, {4, 2}, landing_node, 100);
+    for (int lane = 0; lane < 9; ++lane)
+        for (int input = 100; input <= 108; ++input)
+            m.jump({4, 2}, {4, 2}, input, 100 + lane, lane);
+
+    Route expected{original[0], original[1], original[2],
+        m.jump({4, 1}, {8, 5}, landing_node, 41),
+        m.jump({8, 5}, {9, 6}, 41, 42),
+        m.jump({9, 6}, {9, 7}, 42, 43),
+        m.jump({9, 7}, {8, 7}, 43, 44),
+        m.jump({8, 7}, {8, 5}, 44, 45),
+        m.jump({8, 5}, {0, 5}, 45, 46),
+        m.jump({0, 5}, {4, 1}, 46, 47),
+        m.jump({4, 1}, {8, 1}, 47, landing_node)};
+    expected.insert(expected.end(), original.end() - 3, original.end());
+    m.finalize();
+    auto index = m.router.backwardDockingIndex({5, 5}, 10);
+    const fpga::RepairIncomingSources incoming = [&](Coord at, fpga::CBNodeNameType type,
+        int id, const fpga::RepairIncomingSourceVisitor &visitor)
+    { pnr::visitBackwardPhysicalSources(index, at, type, id, visitor); };
+    const auto before = work(Engine::repair_full);
+    require(fpga::repairNetRouteGaps(*task.net, binding, {}, 512, 20, {}, {}, incoming),
+            "could not reconnect the retained DST through the detour");
+    require(work(Engine::repair_full) - before < 512, "the decoy consumed the GAP allowance");
+    expectPath(m.route(task), expected);
+    m.audit();
+}
+
+} // namespace
+
+// Close nearby GAPs using the retained endpoint and audit the surviving suffix.
 // Used by 6.1_close_nearby_gap.
 void case61()
 {
@@ -23,6 +67,7 @@ void case61()
     require(work(Engine::repair_full) > before, "local GAP did not enumerate full successors");
     expectPath(m.route(task), proposed);
     m.audit();
+    checkRetainedDstDetour();
 }
 
 } // namespace routing_engines
