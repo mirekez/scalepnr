@@ -427,7 +427,7 @@ Try free alternatives first. Protect Takeoff, Grounding and the current source t
 
 **Repair:** `RouteRepair.h/.cpp` routes partially routed nets from a source-connected anchor to the nearest retained routed fragment, preserving unaffected prefixes and islands. If those boundaries cannot connect, repair may start earlier in the connected source tree and finish later along the retained suffix or at the sink.
 `RouteRepair::next` follows one GAP hop per recursive call. The parent keeps its next exit in a local cursor while the child searches from the next Tile's DST.
-Use angle-driven `fastSearch()` when the remaining square distance is greater than five Tiles. Use `fullSearch()` or Docking at distance five or less. Square distance is `max(abs(dx), abs(dy))`. Docking and RoutePreemption may call the repair API. The shared-prefix ownership check reports conflicting source trees without cutting them. If an authorized cut cannot be repaired, `failRouting` stops the stage.
+Use angle-driven `fastSearch()` when the remaining square distance is greater than five Tiles. Use `fullSearch()` or Docking at distance five or less. Square distance is `max(abs(dx), abs(dy))`. Docking and RoutePreemption may call the repair API. The shared-prefix ownership check reports conflicting source trees without cutting them. Exhausted Repair returns the displaced net's live bindings to the ordinary scheduler as in item 5.1.
 
 `Wire.cpp` contains route-vector operations. Ownership, lease release, cut
 validation and blocking repair of cut bindings belong in `RoutePreemption.cpp`.
