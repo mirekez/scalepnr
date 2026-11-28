@@ -155,9 +155,11 @@ A test passes only when:
    within its 10×10 continuous mesh. Outline must not assign core resources.
 3. The production planner admits approximately `SCALEPNR_PNR_RUN_CELLS` cells
    (default 1000) per run, retaining indivisible bunches and connected shared
-   COMB networks. The temporary run view coalesces their owners for coherent
-   packing and restores Estimate's original tree afterward. Additional capture
-   registers stay with shared outputs when that fits the run target; launching
+   COMB networks. Pre-smearing can reserve a common footprint for a shared
+   calculation on fabric with independent Element positions. Swapping can
+   move the reserved footprint together. The cells keep their individual
+   bunch ownership throughout. Additional capture
+   registers stay with shared outputs when that fits the run target. Launching
    registers still separate calculations. Every run executes
    pre-smearing, exact packing/refinement, Sorting and Swapping in order.
    If accepted swaps leave an actionable deficit, one final Sorting pass uses

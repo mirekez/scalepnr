@@ -6,21 +6,24 @@
 #include "json/json.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <map>
-#include <set>
 #include <stdexcept>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 
 namespace {
-void require(bool ok, const std::string& message) {
-    if (!ok) throw std::runtime_error(message);
+void require(bool ok, std::string_view message) {
+    if (!ok) throw std::runtime_error(std::string(message));
 }
+// Reports a failed placement acceptance check.
+// Called by the fixture and main().
 using Clock = std::chrono::steady_clock;
 struct Fixture {
     technology::Tech tech;
@@ -222,7 +225,7 @@ struct Fixture {
         tech.placement_stage_completed=[&](const std::string& name) { stage(name); };
     }
 
-    Json::Value clockResults(const pnr::PlaceTimingAnalysis& timing, bool final) {
+    Json::Value clockResults(const pnr::PlaceTimingAnalysis& timing) {
         Json::Value result(Json::objectValue);
         for (const auto& endpoint:timing.endpoint_details) {
             require(endpoint.clock,"endpoint has no capture clock");
@@ -237,12 +240,13 @@ struct Fixture {
                     "wrong capture-clock requirement");
         }
         require(result.size()==expected_by_clock.size(),"lost a capture domain");
-        for (const auto& [name,count]:expected_by_clock) {
+        for (const auto& [name,count]:expected_by_clock)
             require(result[name]["endpoints"].asUInt64()==count,"endpoint count changed in "+name);
-            if (final) require(result[name]["wns_ns"].asDouble()>=-0.10,"setup failed in "+name);
-        }
         return result;
     }
+    // Summarizes setup timing and verifies endpoint coverage for every clock.
+    // Called by stage() and run().
+    // Every endpoint contributes independently to its clock's count and slack totals.
 
     // Independently recompute physical data delays for EVERY launch domain in
     // each endpoint cone. A non-critical crossing must not escape its own limit.
@@ -310,12 +314,13 @@ struct Fixture {
     }
 
     void legality() {
-        std::set<std::tuple<int,int,int,int>> occupied;
+        std::vector<std::array<uint16_t, fpga::ELEMENT_TYPE_COUNT>> occupied(side * side);
         for (auto& inst:tech.design.top.insts) {
             if (inst.pnr_pending) { require(!inst.tile.peer || inst.outline.fixed,"pending core cell was placed"); continue; }
             auto type=fpga::elementTypeForInst(inst);
             if (!type) continue;
-            require(inst.tile.peer,"unplaced admitted cell: "+inst.makeName());
+            if (!inst.tile.peer)
+                throw std::runtime_error("unplaced admitted cell: "+inst.makeName());
             require(inst.coord==inst.tile->coord,"coordinate/Tile mismatch");
             require(inst.coord.x>=0 && inst.coord.x<side && inst.coord.y>=0 && inst.coord.y<side,
                     "out-of-bounds placed cell");
@@ -324,15 +329,21 @@ struct Fixture {
             const int lane=reg ? inst.pos/128*8 + (inst.pos%128>=64 ? 4:0) + inst.pos%16/4
                                : inst.pos/128*4 + inst.pos%16/4;
             require(inst.pos>=0 && lane>=0 && lane<16 && inst.pos%4==(reg ? 0:3),"invalid element position");
-            require(occupied.emplace(inst.coord.x,inst.coord.y,*type,lane).second,"element collision");
+            auto& lanes = occupied[inst.coord.y * side + inst.coord.x][*type];
+            const uint16_t lane_mask = 1u << lane;
+            require((lanes & lane_mask) == 0,"element collision");
+            lanes |= lane_mask;
             inst.tile->freeElementCount(*type); // Refresh lazily invalidated occupancy.
-            require((inst.tile->elements_pos[*type] & (1u<<lane))!=0,"element does not exist");
-            require((inst.tile->elements_free[*type] & (1u<<lane))==0,"placed element marked free");
+            require((inst.tile->elements_pos[*type] & lane_mask)!=0,"element does not exist");
+            require((inst.tile->elements_free[*type] & lane_mask)==0,"placed element marked free");
         }
         for (const auto& [inst,where]:fixed)
-            require(inst->tile.peer && inst->coord==where.first && inst->pos==where.second,
-                    "fixed/completed cell moved: "+inst->makeName());
+            if (!inst->tile.peer || inst->coord!=where.first || inst->pos!=where.second)
+                throw std::runtime_error("fixed/completed cell moved: "+inst->makeName());
     }
+    // Checks exact resource occupancy and the positions of frozen cells.
+    // Called by stage() and run().
+    // Each cell must be checked against its individual Tile and slot.
 
     void stage(const std::string& name) {
         Json::Value row; row["stage"]=name;
@@ -385,12 +396,14 @@ struct Fixture {
             row["violations"]=Json::UInt64(timing.violated_endpoints);
             row["unplaced_edges"]=Json::UInt64(timing.unplaced_edges);
             row["endpoints"]=Json::UInt64(timing.endpoints);
-            row["clocks"]=clockResults(timing,false);
+            row["clocks"]=clockResults(timing);
             row["run"]=Json::UInt64(packed);
         }
         metrics["stages"].append(row);
         std::cout << "\nSYNTH_STAGE " << Json::writeString(Json::StreamWriterBuilder{},row) << std::endl;
     }
+    // Checks placement and timing at each stage and records its measurements.
+    // Called by the placement_stage_completed callback installed by Fixture().
 
     void run() {
         pnr::Pnr pnr(tech);
@@ -404,8 +417,7 @@ struct Fixture {
                 "missing placement stages");
         auto final=tech.place.place_timing.analyze(tech.timings);
         require(final.endpoints==expected_endpoints && final.unplaced_edges==0,"incomplete final timing graph");
-        metrics["clocks"]=clockResults(final,true);
-        metrics["crossings"]=crossingResults(final);
+        metrics["clocks"]=clockResults(final);
         metrics["runs"]=Json::UInt64(pnr.runs.size());
         metrics["final_wns_ns"]=final.worst_slack_ns;
         metrics["final_tns_ns"]=final.total_negative_slack_ns;
@@ -422,9 +434,17 @@ struct Fixture {
                              <<") wire_ns="<<edge.wire_delay_ns<<'\n';
             }
         }
+        for (const auto& [name,count]:expected_by_clock) {
+            const auto slack=metrics["clocks"][name]["wns_ns"].asDouble();
+            require(slack>=-0.10,"setup failed in "+name+": "+std::to_string(slack)+" ns");
+        }
+        metrics["crossings"]=crossingResults(final);
         require(final.worst_slack_ns>=-0.10,"setup slack below -0.10 ns: "+std::to_string(final.worst_slack_ns));
         metrics["passed"]=true;
     }
+    // Runs incremental placement, records final metrics, and checks timing closure.
+    // Called by main() for each synthesized netlist.
+    // Each failing endpoint and edge has individual diagnostic data to print.
 };
 }
 
@@ -440,6 +460,7 @@ int main(int argc, char** argv) {
         if (!constraints.isMember("max_delays")) constraints["max_delays"]=Json::Value(Json::arrayValue);
         require(constraints["clocks"].isObject() && !constraints["clocks"].empty(),"missing clock constraints");
         Fixture fixture(json["modules"]["top"],constraints);
+        json.clear();
         try { fixture.run(); }
         catch (...) { std::ofstream(argv[3])<<fixture.metrics; throw; }
         std::ofstream(argv[3])<<fixture.metrics;
@@ -448,3 +469,5 @@ int main(int argc, char** argv) {
         std::cerr<<"\nplacing_synth_test: "<<error.what()<<'\n'; return 1;
     }
 }
+// Imports a synthesized netlist and writes its acceptance measurements.
+// Called by CTest through run.py.

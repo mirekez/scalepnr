@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <limits>
+#include <unordered_map>
 #include <vector>
 
 namespace technology {
@@ -15,6 +16,8 @@ struct Inst;
 }
 
 namespace pnr {
+
+struct RegBunch;
 
 struct PlaceSwappingConfig {
   // Keep the high-temperature exploration phase long enough for multi-pass
@@ -107,9 +110,12 @@ struct PlaceSwapping {
   technology::Tech *tech = nullptr;
   PlaceSwappingConfig config;
 
-  PlaceSwappingResult run(clk::Timings &timings);
+  PlaceSwappingResult run(
+      clk::Timings &timings,
+      const std::unordered_map<RegBunch *, RegBunch *> &shared_reservations = {});
   PlaceSwappingResult run(clk::Timings &timings,
-                          const std::vector<rtl::Inst *> &cells);
+                          const std::vector<rtl::Inst *> &cells,
+                          const std::unordered_map<RegBunch *, RegBunch *> &shared_reservations = {});
   double temperatureForPass(double initial_temperature,
                             size_t pass_index) const;
   double criticalSlackLimitForPass(double before_slack_ns,

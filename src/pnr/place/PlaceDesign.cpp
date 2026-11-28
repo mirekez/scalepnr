@@ -13,6 +13,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <tuple>
 #include <unordered_set>
 #include <vector>
 
@@ -664,11 +665,87 @@ double PlaceDesign::inputRoutingCost(
     return after*after - before*before;
 }
 
+namespace {
+bool hasIndependentElements(const fpga::TileType& tile_type)
+{
+    auto has_blockers = [](uint16_t mask) { return mask != 0; };
+    return std::ranges::all_of(tile_type.elements, [&](const fpga::Element& element) {
+        return element.clock_group < 0
+            && std::ranges::none_of(element.left_blockers, has_blockers)
+            && std::ranges::none_of(element.right_blockers, has_blockers);
+    });
+}
+// Checks that Element positions impose no shared clock or mandatory chain constraint.
+// Called by preSmearBunches() when deciding whether to reserve shared calculations.
+
+std::unordered_map<RegBunch*, RegBunch*> sharedPackingBunches(
+    const std::vector<rtl::Inst*>& cells, technology::Tech& tech)
+{
+    std::unordered_map<RegBunch*, RegBunch*> components;
+    std::unordered_set<RegBunch*> separate;
+    for (rtl::Inst* inst : cells) {
+        if (!inst || inst->tile.peer || !inst->bunch_ref.peer || !isPackableLogic(*inst)) continue;
+        auto* bunch = inst->bunch_ref.peer;
+        const auto type = fpga::elementTypeForInst(*inst);
+        const auto& cell = *inst->cell_ref;
+        const bool independent = type == fpga::ELEMENT_FD || type == fpga::ELEMENT_LUT1
+            || (type == fpga::ELEMENT_LUT5 && cell.type != "LUT6" && inst->cnt_inputs < 6);
+        if (!independent || cell.attributes.contains("scalepnr_passthrough")
+            || inst->outline.fixed || bunch->fixed || !bunch->reg || bunch->reg->outline.fixed) {
+            separate.insert(bunch);
+        } else {
+            components.emplace(bunch, bunch);
+        }
+    }
+    for (auto* bunch : separate) components.erase(bunch);
+
+    auto root = [&](RegBunch* bunch) {
+        while (components.at(bunch) != bunch) {
+            components.at(bunch) = components.at(components.at(bunch));
+            bunch = components.at(bunch);
+        }
+        return bunch;
+    };
+    auto isCombinational = [](const rtl::Inst& inst) {
+        return inst.cell_ref.peer && fpga::isPlaceableElement(inst)
+            && !isPlacementAttractor(inst)
+            && !technology::Tech::buffers_ports.contains(inst.cell_ref.peer->type);
+    };
+    auto rank = [](const RegBunch& bunch) {
+        return std::tuple{bunch.reg->stats.max_deficit, bunch.reg->stats.top_max_delay,
+                          bunch.reg->makeName(FULL_NAME_LIMIT)};
+    };
+    for (rtl::Inst* inst : cells) {
+        if (!inst || inst->tile.peer || !components.contains(inst->bunch_ref.peer)) continue;
+        if (!isCombinational(*inst) && !isPlacementAttractor(*inst)) continue;
+        for (auto& input : inst->conns) {
+            if (!input.port_ref.peer || input.port_ref->type != rtl::Port::PORT_IN
+                || tech.check_clocked(inst->cell_ref->type, input.port_ref->name)) continue;
+            auto* driver = input.follow();
+            if (!driver || !driver->inst_ref.peer || driver->inst_ref->tile.peer
+                || !components.contains(driver->inst_ref->bunch_ref.peer)
+                || !isCombinational(*driver->inst_ref)) continue;
+            auto* sink = root(inst->bunch_ref.peer);
+            auto* source = root(driver->inst_ref->bunch_ref.peer);
+            if (sink == source) continue;
+            if (rank(*sink) < rank(*source)) std::swap(sink, source);
+            components.at(source) = sink;
+        }
+    }
+    for (auto& [bunch, representative] : components) representative = root(bunch);
+    return components;
+}
+// Finds connected calculation owners that can reserve one pre-smear footprint.
+// Called by preSmearBunches() for a run with independent Element resources.
+}
+
 PlacePreSmearResult PlaceDesign::preSmearBunches(
-    const std::vector<rtl::Inst*>& cells)
+    const std::vector<rtl::Inst*>& cells,
+    std::unordered_map<RegBunch*, RegBunch*>* shared_reservations)
 {
     PlacePreSmearResult result;
     double routing_pressure_before = 0, routing_pressure_after = 0;
+    if (shared_reservations) shared_reservations->clear();
     bunch_reservations.clear();
     bunch_reservation_order.clear();
     rebuildSharedInputTileIndex(cells);
@@ -694,6 +771,8 @@ PlacePreSmearResult PlaceDesign::preSmearBunches(
     bool input_headroom_enabled = false;
     TypeCounts maximum_tile_capacity{};
     bool routing_pressure_model = false;
+    bool independent_packing = shared_reservations && tech && !routing.enabled;
+    std::unordered_set<const fpga::TileType*> checked_tile_types;
     for (fpga::Tile& tile : *tile_grid) {
         if (!tile.tile_type || tile.coord.x < 0 || tile.coord.y < 0
             || tile.coord.x >= fpga_width
@@ -710,6 +789,11 @@ PlacePreSmearResult PlaceDesign::preSmearBunches(
         size_t index = static_cast<size_t>(
             tile.coord.y*fpga_width + tile.coord.x);
         auto* route = fpga->routeTile(tile);
+        if (independent_packing) {
+            independent_packing = !tile.cb_type && (!route || !route->cb_type)
+                && (!checked_tile_types.insert(tile.tile_type).second
+                    || hasIndependentElements(*tile.tile_type));
+        }
         input_headroom_enabled |= route && route->packing_input_limit;
         uint32_t inputs = route && route->packing_input_limit
             ? route->packing_input_limit : std::numeric_limits<uint32_t>::max();
@@ -724,6 +808,13 @@ PlacePreSmearResult PlaceDesign::preSmearBunches(
             }
         }
     }
+
+    const auto packing_bunches = independent_packing && !input_headroom_enabled
+        ? sharedPackingBunches(cells, *tech) : std::unordered_map<RegBunch*, RegBunch*>{};
+    auto packingBunch = [&](RegBunch* bunch) {
+        auto found = packing_bunches.find(bunch);
+        return found == packing_bunches.end() ? bunch : found->second;
+    };
 
     struct AtomicBunch
     {
@@ -763,7 +854,7 @@ PlacePreSmearResult PlaceDesign::preSmearBunches(
         std::optional<fpga::ElementType> type =
             fpga::elementTypeForInst(*inst);
         if (!type) continue;
-        RegBunch* bunch = inst->bunch_ref.peer;
+        RegBunch* bunch = packingBunch(inst->bunch_ref.peer);
         auto [where, inserted] = group_by_bunch.emplace(
             bunch, groups.size());
         if (inserted) {
@@ -1175,7 +1266,7 @@ PlacePreSmearResult PlaceDesign::preSmearBunches(
                     std::clamp(static_cast<int>(peer->outline.x*aspect_x), 0, fpga_width-1),
                     std::clamp(static_cast<int>(peer->outline.y*aspect_y), 0, fpga_height-1)};
                 if (!peer->tile.peer && !peer->outline.fixed) {
-                    auto other = group_by_bunch.find(peer->bunch_ref.peer);
+                    auto other = group_by_bunch.find(packingBunch(peer->bunch_ref.peer));
                     auto [sx, sy] = displacementHint(other != group_by_bunch.end()
                         ? groups[other->second].preferred : coord);
                     coord.x = std::clamp(coord.x + int(std::lround(sx)), 0, fpga_width-1);
@@ -1397,6 +1488,13 @@ PlacePreSmearResult PlaceDesign::preSmearBunches(
             ++result.failed_bunches;
             continue;
         }
+        if (shared_reservations) {
+            for (rtl::Inst* member : group.members) {
+                auto* original = member->bunch_ref.peer;
+                if (original != group.bunch)
+                    shared_reservations->emplace(original, group.bunch);
+            }
+        }
         // Refresh all columns from the accepted masks, not just each cell's primary type.
         // Failed trials never publish counts; their preview rollback restores the masks.
         for (const auto& placement : precise_placements) {
@@ -1501,6 +1599,8 @@ PlacePreSmearResult PlaceDesign::preSmearBunches(
             result.reserved_cells, routing_pressure_before, routing_pressure_after);
     return result;
 }
+// Reserves legal Element positions close to Outline, including shared calculation footprints.
+// Called by placeDesign() and focused packing fixtures.
 
 size_t PlaceDesign::commitPreSmearReservations()
 {
@@ -3167,7 +3267,8 @@ void PlaceDesign::recursivePackBunch(rtl::Inst& inst, RegBunch* bunch, int depth
     }
 }
 
-void PlaceDesign::placeDesign(std::list<Referable<RegBunch>>& bunch_list)
+void PlaceDesign::placeDesign(std::list<Referable<RegBunch>>& bunch_list,
+                              std::unordered_map<RegBunch*, RegBunch*>* shared_reservations)
 {
     PNR_LOG1("PLCE", "placeDesign");
     fpga = &fpga::Device::current();
@@ -3218,7 +3319,7 @@ void PlaceDesign::placeDesign(std::list<Referable<RegBunch>>& bunch_list)
         drawPlacementSnapshot(all_insts, filename);
         captureMovementSnapshot(all_insts, filename);
     }
-    last_pre_smear = preSmearBunches(all_insts);
+    last_pre_smear = preSmearBunches(all_insts, shared_reservations);
     if (write_debug_images && !movement_png_prefix.empty()) {
         std::string filename = movementPngFilename(
             "110_pre_smear_reserved");
@@ -3350,6 +3451,8 @@ void PlaceDesign::placeDesign(std::list<Referable<RegBunch>>& bunch_list)
         image.write("place_output.png");
     }
 }
+// Packs the admitted design and applies placement-aware timing refinement.
+// Called by Tech::placeDesign() and focused placement fixtures.
 
 PlaceTimingRefinement PlaceDesign::refineTiming(
     clk::Timings& timings, size_t max_passes,
