@@ -1217,40 +1217,17 @@ bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
             const auto arrival = repairNode(tile.coord, CB_NODE_DST, dst);
             if (!allowed(arrival, via) || (via != exit && !allowed(via, exit)))
                 continue;
-            auto incoming = Backward::incomingCursor(index, {tile.coord.x, tile.coord.y, dst});
-            const bool marked = tile.cb.dst_deadend.jump.testBit(dst);
-            while (remaining && !pnr::InputRepairBudget::stopped() && !(cancel && cancel()))
+            Backward::HopLeases leases;
+            leases.lease(tile.cb.src_busy.jump, src);
+            if (bridge.node >= 0)
+                leases.lease(bridge.type == CB_NODE_LOCAL ? tile.cb.local_busy.local
+                                                          : tile.cb.joint_busy.jump, bridge.node);
+            if (fromLanding(tile, dst, hops_left, path))
             {
-                const auto *pred = pnr::fastSearch(incoming, angle);
-                if (!pred)
-                    break;
-                if (!pred->tile || !pred->tile->cb_type ||
-                    pred->tile->cb.src_busy.jump.testBit(pred->src) ||
-                    (pred->tile == &tile && pred->src == src) ||
-                    (marked && pred->tile->coord != driver))
-                    continue;
-
-                // The retained DST has no physical predecessor in the cut binding.
-                // Validate the new incoming arc against its current owners.
-                if (dst == retained_dst && !allowed(
-                        repairNode(pred->tile->coord, CB_NODE_SRC, pred->src), arrival))
-                    continue;
-
-                Backward::HopLeases leases;
-                leases.lease(tile.cb.src_busy.jump, src);
-                leases.lease(tile.cb.dst_busy.jump, dst);
-                if (bridge.node >= 0)
-                    leases.lease(bridge.type == CB_NODE_LOCAL ? tile.cb.local_busy.local
-                                                              : tile.cb.joint_busy.jump, bridge.node);
-                if (next(*pred->tile, pred->src, hops_left - 1, marked, path))
-                {
-                    path.push_back(arrival);
-                    if (via != exit)
-                        path.push_back(via);
-                    path.push_back(exit);
-                    return true;
-                }
-
+                if (via != exit)
+                    path.push_back(via);
+                path.push_back(exit);
+                return true;
             }
 
         }
@@ -1267,24 +1244,67 @@ bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
 // Connect a private retained SRC to the mapped driver through angle-ranked physical predecessors.
 // Called by repairFromSource() at the retained fragment and recursively at each incoming SRC.
 
+bool RouteRepair::RetainedSourceTrace::fromLanding(Tile &tile, int dst, int hops_left,
+                                                  std::vector<RepairNode> &path)
+{
+    if (hops_left <= 0)
+        return false;
+    using Backward = pnr::TraceRouteBackward;
+    const auto arrival = repairNode(tile.coord, CB_NODE_DST, dst);
+    const Coord driver = repairCoord(source);
+    const auto angle = driver - tile.coord;
+    const bool marked = tile.cb.dst_deadend.jump.testBit(dst);
+    const bool occupied = tile.cb.dst_busy.jump.testBit(dst);
+    auto incoming = Backward::incomingCursor(index, {tile.coord.x, tile.coord.y, dst});
+    while (remaining && !pnr::InputRepairBudget::stopped() && !(cancel && cancel()))
+    {
+        const auto *pred = pnr::fastSearch(incoming, angle);
+        if (!pred)
+            break;
+        if (!pred->tile || !pred->tile->cb_type ||
+            pred->tile->cb.src_busy.jump.testBit(pred->src) ||
+            (marked && pred->tile->coord != driver))
+            continue;
+        if (occupied && !allowed(repairNode(pred->tile->coord, CB_NODE_SRC, pred->src), arrival))
+            continue;
+
+        Backward::HopLeases leases;
+        leases.lease(tile.cb.dst_busy.jump, dst);
+        if (next(*pred->tile, pred->src, hops_left - 1, marked, path))
+        {
+            path.push_back(arrival);
+            return true;
+        }
+
+    }
+
+    return false;
+}
+// Follow an angle-ranked physical predecessor from a DST toward the fixed driver.
+// Called by next() between SRCs and by connect() for a detached Grounding.
+// Each predecessor has its own physical source Tile and SRC lease.
+
 bool RouteRepair::RetainedSourceTrace::connect(std::span<const RepairNode> suffix,
                                               const std::set<RepairNode> &detached,
                                               int max_hops, std::vector<RepairNode> &path)
 {
     const auto first_src = std::find_if(suffix.begin(), suffix.end(), [](const RepairNode &node)
         { return std::get<2>(node) == CB_NODE_SRC; });
-    if (first_src == suffix.end() || repairCoord(*first_src) != repairCoord(suffix.front()) ||
-        !detached.contains(*first_src))
+    const bool retained_grounding = first_src == suffix.end();
+    const auto seed = retained_grounding ? suffix.begin() : first_src;
+    if (repairCoord(*seed) != repairCoord(suffix.front()) || !detached.contains(*seed) ||
+        (retained_grounding && (std::get<2>(*seed) != CB_NODE_DST ||
+                                repairCoord(*seed) != repairCoord(suffix.back()))))
         return false;
 
-    for (auto node = first_src + 1; node != suffix.end(); ++node)
+    for (auto node = seed + 1; node != suffix.end(); ++node)
     {
         if ((cancel && cancel()) || *node == source || !allowed(node[-1], *node))
             return false;
         max_hops -= repairCoord(node[-1]) != repairCoord(*node);
     }
 
-    const Coord at = repairCoord(*first_src);
+    const Coord at = repairCoord(*seed);
     auto *tile = Device::current().getTile(at.x, at.y);
     if (max_hops < 0 || !tile || !tile->cb_type)
         return false;
@@ -1295,12 +1315,15 @@ bool RouteRepair::RetainedSourceTrace::connect(std::span<const RepairNode> suffi
     const int retained_dst = first_src == suffix.begin() + 1 &&
                              std::get<2>(entry) == CB_NODE_DST && detached.contains(entry)
                                  ? std::get<3>(entry) : -1;
-    if (!next(*tile, std::get<3>(*first_src), max_hops, false, path, retained_dst))
+    const bool connected = retained_grounding
+        ? fromLanding(*tile, std::get<3>(*seed), max_hops, path)
+        : next(*tile, std::get<3>(*seed), max_hops, false, path, retained_dst);
+    if (!connected)
         return false;
-    path.insert(path.end(), first_src + 1, suffix.end());
+    path.insert(path.end(), seed + 1, suffix.end());
     return true;
 }
-// Preserve the leased suffix downstream of its private SRC and connect the driver to that SRC.
+// Preserve the leased suffix and connect the driver to its private SRC or Grounding DST.
 // Called by repairFromSource() when an exact GAP cannot be closed and the predecessor index is available.
 // Each suffix arc has its own live ownership and crossing cost, which a node mask cannot express.
 

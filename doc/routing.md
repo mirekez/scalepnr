@@ -148,6 +148,11 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      that prefix with the verified suffix. It may reconnect the private entry
      DST when the cut removed its incoming jump. The backward search shares
      the source restart's allowance and counts toward `repair_fast`.
+   5.4. **Trace backward from a retained Grounding.** If the sink-connected
+     fragment contains only its Grounding, `RetainedSourceTrace::fromLanding()`
+     starts at its private DST and selects a physical predecessor by angle.
+     Before accepting the new incoming jump, Repair verifies ownership of the
+     retained DST and keeps the original path to the mapped input LOCAL.
 6. RouteRepair.cpp forward full 5x5
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
      `RouteRepair::next()` enumerates departures with `FullSearch::srcNodes()`

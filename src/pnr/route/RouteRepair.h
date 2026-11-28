@@ -307,6 +307,7 @@ struct RouteRepair
                      int max_hops, std::vector<RepairNode> &path);
         bool next(Tile &tile, int src, int hops_left, bool takeoff_only,
                   std::vector<RepairNode> &path, int retained_dst = -1);
+        bool fromLanding(Tile &tile, int dst, int hops_left, std::vector<RepairNode> &path);
     };
 
     struct GapStep
