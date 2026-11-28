@@ -85,6 +85,7 @@ struct DockingOptions
     bool source_local = false;
     bool allow_takeoff_preemption = false;
     size_t *expansions_left = nullptr;
+    int retained_pin = -1;
 
     bool stopped() const
     {
@@ -357,7 +358,7 @@ bool visitGroundingJoints(fpga::Tile &tile, int pin, const BackwardTerminalNode 
 }
 
 // Join a compact or multi-JOINT sink entry to the exact anchor of the forward trace.
-// Used by dockGrounding() for ordinary Grounding and dockIOB() for I/O sinks.
+// Used by dockGrounding(), dockIOB(), and dockRetainedInput().
 DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                                 const std::string &anchor_wire,
                                 fpga::Tile &target_tile, NodeMask pin_nodes,
@@ -680,7 +681,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
     {
         return fullSearch(pin_nodes, 0, CB_MAX_NODES, [&](int pin)
         {
-            if (target_tile.isPinNodeLeased(pin))
+            if (pin != options.retained_pin && target_tile.isPinNodeLeased(pin))
                 return false;
             const auto &entries = localSearchEntries(*target_tile.cb_type, pin);
             return fullSearch(0, entries.size(), [&](size_t index)
@@ -692,9 +693,10 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 const bool reserved =
                     options.reserved_terminal_joints.testBit(entry.joint) ||
                     options.reserved_terminal_joints.testBit(entry.joint2);
-                const bool busy = reserved ||
-                    !canUseLocalInput(target_tile.cb, entry.dst, pin,
-                                      {entry.joint, entry.joint2});
+                const bool busy = reserved || target_tile.cb.dst_busy.jump.testBit(entry.dst) ||
+                    (pin != options.retained_pin && target_tile.cb.local_busy.local.testBit(pin)) ||
+                    !terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
+                                                       target_tile.cb.joint_busy.jump);
                 const DockingHop root{&target_tile, entry.dst,
                                       terminal.front().dst_wire_name, nullptr, {}, terminal};
                 if (nearby)
@@ -748,7 +750,8 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
     {
         return fullSearch(pin_nodes, 0, CB_MAX_NODES, [&](int pin)
         {
-            if (target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.local.testBit(pin) ||
+            if ((pin != options.retained_pin &&
+                 (target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.local.testBit(pin))) ||
                 target_tile.cb_type->local_reachable_joints.get(pin).joint == NodeMask{})
                 return false;
             return visitGroundingJoints(target_tile, pin, {&target_tile, fpga::CB_NODE_LOCAL, pin},
@@ -1679,6 +1682,19 @@ DockingResult dockGrounding(fpga::Tile &anchor_tile, int anchor_node,
         DockingOptions{max_depth, radius, trace_backward_attempts,
                        reserved_terminal_joints, backward_index, source_local,
                        allow_takeoff_preemption, expansions_left});
+}
+
+// Search backward from a private retained input for a suffix to the specified fork.
+// Used by repairFromRetainedFork() after the existing GAP and source searches fail.
+DockingResult dockRetainedInput(fpga::Tile &anchor, int dst, fpga::Tile &sink, int pin,
+                                NodeMask reserved_joints, BackwardResolveIndex &index,
+                                bool allow_takeoff, size_t &budget)
+{
+    NodeMask pins;
+    pins.setBit(pin);
+    return dockGroundingFromSink(anchor, dst, {}, sink, pins,
+        DockingOptions{dockingHopLimit(fpga::GROUNDING_RADIUS), fpga::GROUNDING_RADIUS,
+                       false, reserved_joints, &index, false, allow_takeoff, &budget, pin});
 }
 
 // Dock a fixed output to the exact traced DST through free arcs or one eligible occupied Takeoff.

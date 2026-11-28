@@ -719,6 +719,12 @@ DockingResult dockGrounding(
     bool allow_takeoff_preemption = false,
     size_t *expansions_left = nullptr);
 
+// Dock a retained, source-connected DST to a private input still owned by the cut binding.
+// Used by Repair to validate a new suffix, including an occupied branch Takeoff.
+DockingResult dockRetainedInput(fpga::Tile &anchor, int dst, fpga::Tile &sink, int pin,
+                                NodeMask reserved_joints, BackwardResolveIndex &index,
+                                bool allow_takeoff, size_t &budget);
+
 // Search forward from a mapped driver LOCAL to the exact DST in a traced suffix.
 // Used by TraceRouteBackward for a fixed driver within the Takeoff window.
 bool dockTakeoffFromDriver(fpga::Tile &driver_tile, const NodeMask &output_locals,

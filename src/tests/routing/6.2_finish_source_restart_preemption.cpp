@@ -118,6 +118,36 @@ void checkEndpointPreemption()
     m.audit();
 }
 
+// Retake a transit jump from an earlier connected fork to the private input's only open entry.
+// Used by case62() to exercise the same blocking Repair call as an actual Takeoff victim.
+void checkRetainedForkTakeoff()
+{
+    Mesh mesh;
+    const Coord source{1, 4}, fork{4, 4}, cut_tile{6, 3}, relay{6, 5}, sink{8, 4};
+    auto task = connection(mesh, source, sink);
+    const auto old = mesh.line({source, fork, {4, 2}, cut_tile, sink});
+    const size_t binding = mesh.store(task, old);
+    mesh.cut(task, binding, cut_tile, old[4].jump);
+    mesh.tile(cut_tile).cb_type->dst_src[landing_node].jump.clearBit(old[4].jump);
+    Route expected{old[0], old[1], mesh.jump(fork, relay, landing_node, 42, 3),
+                   mesh.jump(relay, sink, 42, 41, 4)};
+    mesh.ground(expected, sink, 41);
+    const auto transit = occupyJump(mesh, expected[2]);
+    mesh.finalize();
+    mesh.router.route_preemption_enabled = true;
+
+    require(!mesh.router.repairTaskGaps(task, binding, 256, false, false),
+            "Repair cut completed transit with preemption of complete owners disabled");
+    expectPath(mesh.route(transit.task), transit.original);
+    require(mesh.router.repairCutRoute(task, binding, true),
+            "blocking Repair did not use its earlier connected fork");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(transit.task), transit.bypass);
+    require(mesh.router.route_stats.preempt_success == 1 && mesh.router.pending_route_todo.empty(),
+            "the branch Takeoff must finish its own cut repair");
+    mesh.audit();
+}
+
 } // namespace
 
 // Exercise source restart, sibling Grounding, and blocking repair of an occupied endpoint.
@@ -128,6 +158,7 @@ void case62()
     checkFullSearchRestart();
     checkSiblingLanding();
     checkEndpointPreemption();
+    checkRetainedForkTakeoff();
 }
 
 } // namespace routing_engines

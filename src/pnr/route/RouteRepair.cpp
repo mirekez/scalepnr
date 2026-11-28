@@ -4075,6 +4075,121 @@ bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
         allow_complete_victim));
 }
 
+// Replace the disconnected suffix only after the selected path and its first jump pass the lease checks.
+// Used by repairFromRetainedFork() for a free route or a proved branch Takeoff.
+static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &branch,
+                                size_t binding_index, std::vector<Wire> &route, size_t end,
+                                std::vector<Wire> &suffix, bool occupied, bool allow_complete_victim)
+{
+    const Wire pin = route.back();
+    if (suffix.empty() || suffix.back().type != Wire::WIRE_TILE_PIN ||
+        suffix.back().local != pin.local || suffix.back().from != pin.from ||
+        router.routeStageSearchCancelled())
+        return false;
+    auto &first = suffix.front();
+    const auto &arrival = route[end - 1];
+    const int dst = routeLandingDst(arrival);
+    if (first.from != arrival.to)
+        return false;
+    if (first.type == Wire::WIRE_CROSSBAR && first.local == dst)
+    {
+        first.pos = route_detail::ROUTE_POS_FORK;
+        first.owns_dst = false;
+    }
+    else if (!occupied && first.type == Wire::WIRE_ROUTE_EDGE &&
+             first.from_node_type == CB_NODE_DST && first.from_node == dst)
+        first.owns_from = false;
+    else
+        return false;
+    suffix.back() = pin;
+    std::vector<RouteCutNode> available;
+    if (occupied && !RouteDesign::preemptTakeoff(&router, first, branch, allow_complete_victim, &available))
+        return false;
+    // Only this binding uses the retained pin. The commit reuses both its LOCAL and its pin lease.
+    available.push_back({pin.from, CB_NODE_LOCAL, pin.local});
+    if (!commitPreparedRouteWithPreemption(suffix, available, [&]
+        { return !occupied || RouteDesign::preemptTakeoff(&router, first, branch, allow_complete_victim); }))
+        return false;
+    preserveSurvivingSourcePrefix(*branch.net, binding_index, nullptr, end);
+    // The first discarded transit fragment may have owned the fork DST.
+    if (first.type == Wire::WIRE_CROSSBAR)
+        first.owns_dst = true;
+    else
+        first.owns_from = true;
+    std::vector<std::vector<Wire>> removed(1);
+    removed.front().assign(std::make_move_iterator(route.begin() + end),
+                           std::make_move_iterator(route.end()));
+    const Coord fork = arrival.to;
+    route.resize(end);
+    route.insert(route.end(), std::make_move_iterator(suffix.begin()), std::make_move_iterator(suffix.end()));
+    registerNetRouteTiles(*branch.net, route, binding_index);
+    releaseRouteLeases(removed.front());
+    refreshNetRouteTiles(*branch.net, removed);
+    PNR_LOG1("ROUT", "Repair grounded from retained fork: net='{}' tile=({},{}) dst={} takeoff_cut={}",
+             branch.net_name, fork.x, fork.y, dst, occupied);
+    return true;
+}
+
+// Dock from a live prefix landing to the binding's private input before replacing its disconnected suffix.
+// Used by repairTaskGapsImpl() after fixed GAP and driver searches cannot finish the route.
+// Each landing has its own physical jump mappings and transit owners.
+static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &task,
+                                   size_t binding_index, std::vector<Wire> &route,
+                                   BackwardResolveIndex &index, bool allow_cut, bool allow_complete_victim,
+                                   size_t &budget)
+{
+    if (route.size() < 3 || route.front().type != Wire::WIRE_TILE_PIN ||
+        route.back().type != Wire::WIRE_TILE_PIN || route.back().shared)
+        return false;
+    const auto gap = std::ranges::find(route, Wire::WIRE_GAP, &Wire::type);
+    if (gap == route.end())
+        return false;
+    const Wire pin = route.back();
+    auto &device = Device::current();
+    auto *sink = device.getTile(pin.from.x, pin.from.y);
+    if (!sink || !sink->cb_type || !sink->isPinNodeLeased(pin.local) ||
+        !terminalInputIsUnshared(*task.net, binding_index, *sink, CB_NODE_LOCAL, pin.local))
+        return false;
+    const auto reserved = packedInputJointReservations(*sink, task.to, task.to_port);
+    RouteDesign::RouteTask branch{.from = task.from, .to = task.to, .net = task.net,
+        .from_port = task.from_port, .to_port = task.to_port, .net_name = task.net_name, .fanout = true};
+    for (size_t end = gap - route.begin(); end > 1 && budget; --end)
+    {
+        if (router.routeStageSearchCancelled())
+            return false;
+        const auto &arrival = route[end - 1];
+        const int dst = routeLandingDst(arrival);
+        if (dst < 0 || arrival.landing_unrouted ||
+            !withinRepairFullSearch(arrival.to, sink->coord))
+            continue;
+        auto *fork = device.getTile(arrival.to.x, arrival.to.y);
+        if (!fork || !fork->cb.dst_busy.jump.testBit(dst) ||
+            !allNetOwnersMatch(*fork, CB_NODE_DST, dst, [&](const NetRouteRef &owner)
+            {
+                const auto &other = owner.net->routes[owner.binding_index];
+                return rtl::sameRouteSource(task.from, task.from_port, other.from, other.from_port);
+            }))
+            continue;
+
+        // Leave search work for earlier live landings on long retained trunks.
+        const size_t allowance = std::max<size_t>(1, budget / end);
+        size_t remaining = allowance;
+        auto result = dockRetainedInput(*fork, dst, *sink, pin.local, reserved, index,
+                                        allow_cut, remaining);
+        budget -= allowance - remaining;
+        if (result.success && installRetainedFork(router, branch, binding_index, route, end,
+                                                  result.fragments, false, allow_complete_victim))
+            return true;
+        for (auto &proof : result.blocked_bridges)
+            if (allow_cut && proof.valid && proof.joins_frontiers && !proof.blocked_terminal &&
+                proof.forward_prefix.empty() && proof.tile == fork->coord && proof.dst == dst &&
+                installRetainedFork(router, branch, binding_index, route, end,
+                                    proof.backward_suffix, true, allow_complete_victim))
+                return true;
+    }
+    return false;
+}
+
 // Repair existing gaps and consider authorized endpoint preemption when needed.
 // Used by the task-level gap entry point and blocking victim repair.
 bool RouteDesign::repairTaskGapsImpl(
@@ -4229,17 +4344,27 @@ bool RouteDesign::repairTaskGapsImpl(
                 preemption);
         if (complete)
             return true;
-        if (!route_preemption_enabled || cancelled() ||
-            retained->front().type != Wire::WIRE_TILE_PIN ||
+        if (cancelled() || retained->front().type != Wire::WIRE_TILE_PIN ||
             retained->back().type != Wire::WIRE_TILE_PIN)
             return false;
+
+        size_t free_docking = max_states / 4;
+        size_t occupied_docking = max_states / 4;
+        if (incoming && repairFromRetainedFork(*this, task, binding_index, *retained, index,
+                                               false, allow_complete_victim, free_docking))
+            return true;
+        if (!route_preemption_enabled)
+            return false;
+        if (incoming && repairFromRetainedFork(*this, task, binding_index, *retained, index,
+                                               true, allow_complete_victim, occupied_docking))
+            return true;
 
         const Wire &output = retained->front();
         auto *departure = Device::current().getTile(output.from.x, output.from.y);
         if (!departure)
             return false;
         const Coord sink = retained->back().from;
-        size_t takeoff_states = max_states;
+        size_t takeoff_states = max_states - 2 * (max_states / 4) + free_docking + occupied_docking;
         return visitTakeoffJumps(*this, *departure, output.local, CB_NODE_LOCAL, sink,
             [&](const Wire &first, Tile &)
             {
@@ -4343,7 +4468,7 @@ bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
     {
         completed = repairTaskGapsImpl(task, binding_index,
                                       fpga::DEFAULT_ROUTE_REPAIR_STATES,
-                                      false, false, true);
+                                      false, true, true);
     }
 
     else

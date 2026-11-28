@@ -152,7 +152,11 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      driver LOCAL. It ranks SRC exits by angle outside the repair window and
      enumerates eligible successors inside it to join a retained suffix or
      reach the sink LOCAL. It can call `preemptGroundingTerminal()` for the
-     exact reached sink entry. If gap and source completion fail,
+     exact reached sink entry. If both searches fail, Repair can Dock from
+     a source-connected landing before the first GAP to the binding's private
+     input. Try free paths first, then a branch Takeoff whose entire suffix
+     reaches that input. Keep the connected prefix and repair the transit
+     displaced by the first jump before returning. If these attempts fail,
      `repairTaskGapsImpl()` can try a first jump from `visitTakeoffJumps()`
      and call `preemptTakeoff()` after `repairFromSource()` proves its suffix.
      Any cuts follow the blocking repair in item 5.1.
