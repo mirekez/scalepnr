@@ -145,8 +145,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      SRC of the sink-connected fragment. `RetainedSourceTrace::next()` follows
      physical predecessors by angle at any distance. At the driver, local search
      must connect its mapped output LOCAL to the reached SRC. Repair installs
-     that prefix with the verified suffix. The backward search shares the
-     source restart's allowance and counts toward `repair_fast`.
+     that prefix with the verified suffix. It may reconnect the private entry
+     DST when the cut removed its incoming jump. The backward search shares
+     the source restart's allowance and counts toward `repair_fast`.
 6. RouteRepair.cpp forward full 5x5
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
      `RouteRepair::next()` enumerates departures with `FullSearch::srcNodes()`

@@ -1154,7 +1154,8 @@ static size_t sourceFreeStateLimit(size_t max_states)
 }
 
 bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
-                                           bool takeoff_only, std::vector<RepairNode> &path)
+                                           bool takeoff_only, std::vector<RepairNode> &path,
+                                           int retained_dst)
 {
     if (!remaining || (cancel && cancel()) || !pnr::InputRepairBudget::expand())
         return false;
@@ -1201,6 +1202,9 @@ bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
                             ~(tile.cb.local_busy.local | tile.pin_state.leased_nodes);
     const NodeMask joints = masks->source_joints.get(src).joint & ~tile.cb.joint_busy.jump;
     const NodeMask *entries = &masks->source_dsts.get(src).jump;
+    NodeMask occupied = tile.cb.dst_busy.jump;
+    if (retained_dst >= 0)
+        occupied.clearBit(retained_dst);
     pnr::CrossbarBridgeCursor bridges;
     pnr::CrossbarBridge bridge;
     while (remaining && !pnr::InputRepairBudget::stopped() && !(cancel && cancel()))
@@ -1208,7 +1212,7 @@ bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
         const auto via = bridge.node < 0 ? exit : repairNode(tile.coord, bridge.type, bridge.node);
         pnr::BackwardDstCursor cursor;
         for (int dst; remaining && (dst = pnr::fastSearch(directions, angle, cursor,
-                                                          *entries, tile.cb.dst_busy.jump)) >= 0;)
+                                                          *entries, occupied)) >= 0;)
         {
             const auto arrival = repairNode(tile.coord, CB_NODE_DST, dst);
             if (!allowed(arrival, via) || (via != exit && !allowed(via, exit)))
@@ -1224,6 +1228,12 @@ bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
                     pred->tile->cb.src_busy.jump.testBit(pred->src) ||
                     (pred->tile == &tile && pred->src == src) ||
                     (marked && pred->tile->coord != driver))
+                    continue;
+
+                // The retained DST has no physical predecessor in the cut binding.
+                // Validate the new incoming arc against its current owners.
+                if (dst == retained_dst && !allowed(
+                        repairNode(pred->tile->coord, CB_NODE_SRC, pred->src), arrival))
                     continue;
 
                 Backward::HopLeases leases;
@@ -1279,7 +1289,13 @@ bool RouteRepair::RetainedSourceTrace::connect(std::span<const RepairNode> suffi
     if (max_hops < 0 || !tile || !tile->cb_type)
         return false;
     pnr::Docking::prepareBackwardTrace(index);
-    if (!next(*tile, std::get<3>(*first_src), max_hops, false, path))
+    // The original DST still belongs to the detached suffix. The old
+    // departure was cut, so Repair may connect a new predecessor to that DST.
+    const auto &entry = suffix.front();
+    const int retained_dst = first_src == suffix.begin() + 1 &&
+                             std::get<2>(entry) == CB_NODE_DST && detached.contains(entry)
+                                 ? std::get<3>(entry) : -1;
+    if (!next(*tile, std::get<3>(*first_src), max_hops, false, path, retained_dst))
         return false;
     path.insert(path.end(), first_src + 1, suffix.end());
     return true;
