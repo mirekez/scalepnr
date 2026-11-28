@@ -132,7 +132,7 @@ def run_case(args):
     if not registers or not any(kind.startswith("LUT") for kind in mix):
         raise ValueError(f"expected mapped LUTs and registers, got {mix}")
     with (XRAY / "db/package_pins.csv").open() as stream:
-        constraints = clock_constraints(design, "top", timing["clocks"], list(csv.DictReader(stream)))
+        constraints = clock_constraints(design, "top", timing["clocks"], list(csv.DictReader(stream)), args.layout)
     for line in constraint_tcl(timing).splitlines():
         if line.startswith("set_max_delay "):
             constraints += line + "\n"
@@ -154,10 +154,14 @@ def run_case(args):
     input_cells = sum(n for kind, n in mix.items() if kind not in ("VCC", "GND"))
     runs, sinks = routing_results(log, loads, expected_sinks, input_cells)
     metrics = dict(source=source.name, sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
-                   generic_cells=spec["cells"], device_cells=dict(sorted(mix.items())),
+                   generic_target=spec["target"], device_cells=dict(sorted(mix.items())),
                    constraints=timing, registers_by_clock=loads, routed_clock_sinks=sinks,
                    runs=runs, pnr_seconds=time.monotonic()-routed,
                    synthesis_seconds=routed-started)
+    if "cells" in spec:
+        metrics["generic_cells"] = spec["cells"]
+    if args.layout:
+        metrics["io_layout"] = args.layout
     # The full matrix produces large netlists and routing traces.
     for artifact in [work / "netlist.json", work / "synthesis.log", log,
                      *work.glob("routing_*.txt")]:
@@ -185,6 +189,7 @@ def run_logged(command, log, env=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--layout", choices=("tight", "bangle", "random"))
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--yosys", required=True)
     parser.add_argument("--scalepnr", required=True)

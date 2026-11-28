@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 import math
+import random
 import re
 from pathlib import Path
 
@@ -14,7 +15,7 @@ def constraints(design, top, clock, period, pins):
 # Called by main and ConstraintsTest.generate.
 
 
-def clock_constraints(design, top, clocks, pins):
+def clock_constraints(design, top, clocks, pins, layout=None):
     module = design["modules"][top]
     ports = module["ports"]
     for clock, period in clocks.items():
@@ -31,7 +32,14 @@ def clock_constraints(design, top, clocks, pins):
     usable = sorted((p for p in pins if p["site"].startswith("IOB_")
                      and "IOB33" in p["tile"] and p["pin_function"].startswith("IO_")),
                     key=lambda p: p["pin"])
-    clock_pins = [p for p in usable if "MRCC" in p["pin_function"]][:len(clocks)]
+    if layout == "random":
+        random.Random(314159).shuffle(usable)
+    elif layout in ("tight", "bangle"):
+        usable.sort(key=lambda p: int(p["site"].split("Y")[1]))
+    elif layout is not None:
+        raise ValueError(f"unknown I/O layout {layout}")
+    clock_pins = [p for p in usable if "MRCC" in p["pin_function"] and
+                  (layout not in ("tight", "bangle") or p["tile"].startswith("LIOB33"))][:len(clocks)]
     if len(clock_pins) < len(clocks):
         raise ValueError("package has too few MRCC clock input pins")
     names = []
@@ -48,10 +56,22 @@ def clock_constraints(design, top, clocks, pins):
     remaining = [p for p in usable if p not in clock_pins]
     if len(names) > len(remaining):
         raise ValueError(f"{len(names) + len(clocks)} ports exceed {len(usable)} available I/O pins")
+    if layout in ("tight", "bangle"):
+        west = iter(p for p in remaining if p["tile"].startswith("LIOB33"))
+        east = iter(p for p in remaining if p["tile"].startswith("RIOB33"))
+        assignments = []
+        for name in names:
+            output = ports[name.split("[")[0]]["direction"] == "output"
+            pin = next(east if output and layout == "tight" else west, None)
+            if pin is None:
+                raise ValueError(f"too few bonded pins for {name} in the {layout} layout")
+            assignments.append((name, pin))
+    else:
+        assignments = zip(names, remaining)
     lines = ["# Boardless test pinout: NOT a board programming constraint file."]
     lines.extend(f"create_clock -name {clock} -period {period:g} [get_ports {{{clock}}}]"
                  for clock, period in clocks.items())
-    for name, pin in [*zip(clocks, clock_pins), *zip(names, remaining)]:
+    for name, pin in [*zip(clocks, clock_pins), *assignments]:
         if not re.fullmatch(r"[A-Z]+[0-9]+", pin["pin"]):
             raise ValueError("invalid package pin name")
         lines += [f"set_property IOSTANDARD LVCMOS33 [get_ports {{{name}}}]",
