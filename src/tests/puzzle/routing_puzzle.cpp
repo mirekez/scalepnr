@@ -1835,6 +1835,24 @@ void printUnroutedDecisionHistory(
     std::fflush(stdout);
 }
 
+// End the fixture at the stage that exhausted its deadline or failed a connection.
+// Used by reroutePuzzle() after reporting the results of each routing batch.
+void checkRoutingPass(const char *stage, const pnr::RouteDesign::RouteBatchResult &result,
+                      const std::vector<pnr::RouteDesign::RouteTask> &tasks,
+                      const pnr::RouteDesign &router)
+{
+    if (!router.route_stage_deadline_expired && !result.failed)
+        return;
+    printUnroutedDecisionHistory(stage, tasks, router);
+    if (router.route_stage_deadline_expired)
+        throw TestFailure{std::format("routing-puzzle {} exceeded its routing deadline", stage)};
+    throw TestFailure{std::format("routing-puzzle {} stopped at '{}' with {} unfinished routes",
+                                  stage, tasks.empty() ? "<unknown>" : tasks.front().net_name,
+                                  tasks.size())};
+}
+
+// Route the generated connections through the fixture's Basic, Fanout and Moving stages.
+// Used by routes_puzzle_case() before the final binding and occupancy audit.
 StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
 {
     pnr::RouteDesign router;
@@ -1860,6 +1878,7 @@ StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
 
     StageCounts counts;
     constexpr size_t max_basic_passes = 32;
+    router.route_progress_stage_name = "Basic";
     for (; counts.basic_passes < max_basic_passes && !basic.empty();
          ++counts.basic_passes) {
         size_t pass = counts.basic_passes + 1;
@@ -1873,11 +1892,7 @@ StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
         collectRouterWork(router, basic, fanouts);
         printPassResult("Basic", pass, result, stats_before,
             router.route_stats, basic.size(), fanouts.size(), pass_started);
-        if (router.route_stage_deadline_expired) {
-            printUnroutedDecisionHistory("Basic", basic, router);
-            throw TestFailure{
-                "routing-puzzle Basic exceeded its routing deadline"};
-        }
+        checkRoutingPass("Basic", result, basic, router);
         bool queued_work = basic.size() + fanouts.size() > queued_before;
         if (result.completed == 0 && result.advanced == 0
             && result.changed == 0 && !queued_work) {
@@ -1889,6 +1904,7 @@ StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
     // Fanout is an explicit stage even when this single-sink puzzle supplies no
     // deferred branches. The same harness will route non-empty fanout queues in
     // subsequent parameterized cases.
+    router.route_progress_stage_name = "Fanout";
     do {
         ++counts.fanout_passes;
         printPassStart(
@@ -1901,11 +1917,7 @@ StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
         collectRouterWork(router, basic, fanouts);
         printPassResult("Fanout", counts.fanout_passes, result, stats_before,
             router.route_stats, basic.size(), fanouts.size(), pass_started);
-        if (router.route_stage_deadline_expired) {
-            printUnroutedDecisionHistory("Fanout", fanouts, router);
-            throw TestFailure{
-                "routing-puzzle Fanout exceeded its routing deadline"};
-        }
+        checkRoutingPass("Fanout", result, fanouts, router);
         if (fanouts.empty()
             || (result.completed == 0 && result.advanced == 0
                 && result.changed == 0)) {
@@ -1920,6 +1932,7 @@ StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
     moving.insert(moving.end(), fanouts.begin(), fanouts.end());
     collectIncompleteOriginalTasks(router, puzzle.design.tasks, moving);
     router.moving_stage = true;
+    router.route_progress_stage_name = "Moving";
 
     size_t previous_unfinished = moving.size();
     size_t low_progress_passes = 0;
@@ -1944,11 +1957,7 @@ StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
         collectIncompleteOriginalTasks(router, puzzle.design.tasks, moving);
         printPassResult("Moving", counts.moving_passes, result, stats_before,
             router.route_stats, moving.size(), 0, pass_started);
-        if (router.route_stage_deadline_expired) {
-            printUnroutedDecisionHistory("Moving", moving, router);
-            throw TestFailure{
-                "routing-puzzle Moving exceeded its routing deadline"};
-        }
+        checkRoutingPass("Moving", result, moving, router);
         if (moving.empty()) {
             break;
         }

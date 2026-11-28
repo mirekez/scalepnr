@@ -239,7 +239,54 @@ DockingBridgeBlocker dockingBlocker(const fpga::Wire &edge,
     return blocker;
 }
 
-// Search backward from the sink to the exact anchor reached by the forward trace.
+// Select a free Grounding bridge, with an occupied bridge available for a proof or diagnostic.
+// Used by dockGroundingFromSink() for the anchor join and both reverse transit walks.
+int selectGroundingJoint(const fpga::Tile &tile, fpga::CBNodeNameType type,
+                         int node, int src, int &joint2, bool allow_occupied)
+{
+    const int joint = selectJointToSrc(tile, type, node, src, &joint2);
+    const auto &busy = tile.cb.joint_busy.jump;
+    if (joint < 0 || (!busy.testBit(joint) && !busy.testBit(joint2)))
+        return joint;
+
+    const int occupied_joint2 = joint2;
+    const int alternate = selectJointToSrc(tile, type, node, src, &joint2, true);
+    if (alternate != -2 || !allow_occupied)
+        return alternate;
+
+    joint2 = occupied_joint2;
+    return joint;
+}
+
+using AnchorLandings = absl::flat_hash_map<const fpga::Tile *, NodeMask>;
+
+// Collect the free physical landing DSTs of the exact anchor, grouped by Tile.
+// Used by dockGroundingFromSink() to intersect a relay's arrivals with the anchor boundary.
+// SRCs can resolve to multiple Tiles and DSTs, so each physical mapping needs its own check.
+AnchorLandings freeAnchorLandings(fpga::Tile &tile, fpga::CBNodeNameType kind, int node)
+{
+    AnchorLandings landings;
+    for (const auto &[src, jumps] : tile.cb_type->dst_by_src.values)
+    {
+        if (jumps.empty() || tile.cb.src_busy.jump.testBit(src))
+            continue;
+        int joint2 = -1;
+        if (selectGroundingJoint(tile, kind, node, src, joint2, false) == -2)
+            continue;
+        fpga::Device::JumpTargetCursor cursor;
+        fpga::TileJumpTarget landing;
+        while (fpga::Device::current().nextJumpTarget(tile, src, cursor, landing))
+        {
+            if (!landing.tile->cb.dst_busy.jump.testBit(landing.dst_node))
+                landings[landing.tile].setBit(landing.dst_node);
+        }
+
+    }
+
+    return landings;
+}
+
+// Search backward over available arcs to the exact anchor reached by the forward trace.
 // Used by dockGrounding() for ordinary Grounding and dockIOB() for I/O sinks.
 DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                                 const std::string &anchor_wire,
@@ -356,8 +403,9 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             const auto kind = options.source_local ? fpga::CB_NODE_LOCAL
                                                    : fpga::CB_NODE_DST;
             int joint2 = -1;
-            const int joint =
-                selectJointToSrc(anchor_tile, kind, anchor_node, source.src, &joint2);
+            const int joint = selectGroundingJoint(
+                anchor_tile, kind, anchor_node, source.src, joint2,
+                options.allow_takeoff_preemption && !blocked_terminal);
             if (joint == -2 || (!options.source_local &&
                                 node.contains(anchor_tile, anchor_node)))
                 return false;
@@ -376,62 +424,10 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         });
     };
 
-    // Check direct and one-relay attachments to the known anchor before
-    // exploring longer branches. The relay is a local recursive hop frame.
-    const auto try_nearby = [&](const DockingHop &root)
-    {
-        if (!options.source_local && root.tile == &anchor_tile &&
-            root.dst == anchor_node)
-            return finish(root, false);
-        if (options.max_depth == 0 || InputRepairBudget::stopped())
-            return false;
-        const auto *incoming = sources_for(root);
-        if (!incoming)
-            return false;
-        if (try_anchor(root, *incoming, false))
-            return true;
-        if (root.tile->cb.dst_deadend.jump.testBit(root.dst))
-            return false;
-        return fullSearch(0, incoming->size(), [&](size_t index)
-        {
-            const auto &source = (*incoming)[index];
-            if (!admit_from(root, source))
-                return false;
-            auto &tile = *source.tile;
-            tile.cb_type->ensureDerivedMasks();
-            const auto &dsts = tile.cb_type->dsts_reaching_src.get(source.src).jump;
-            return fullSearch(dsts, 0, CB_MAX_NODES, [&](int dst)
-            {
-                if (root.contains(tile, dst) ||
-                    (!options.source_local && &tile == &anchor_tile && dst == anchor_node))
-                    return false;
-                int joint2 = -1;
-                const int joint =
-                    selectJointToSrc(tile, fpga::CB_NODE_DST, dst, source.src, &joint2);
-                if (joint == -2 ||
-                    !canUsePhysicalJump(tile.cb, dst, source.src, joint, joint2, true))
-                    return false;
-                const bool busy_landing = tile.cb.dst_busy.jump.testBit(dst);
-                if (busy_landing && !options.allow_takeoff_preemption)
-                    return false;
-                const auto name = dstName(tile, dst);
-                const auto edge = dockingEdge(source, root, dst, joint, joint2,
-                                              ROUTE_POS_TRANSIT, name);
-                const DockingHop relay{&tile, dst, name, &root, edge, {}, 1};
-                const auto *previous = sources_for(relay);
-                if (!previous || !try_anchor(relay, *previous, false, busy_landing))
-                    return false;
-                ++result.backward_push_count;
-                return true;
-            });
-        });
-    };
-
-    const auto walk = [&](const auto &self, const DockingHop &node,
-                          bool blocked_terminal) -> bool
+    const auto expand = [&](const DockingHop &node)
     {
         if (!options.expand())
-            return true;
+            return false;
         ++result.backward_pop_count;
         countRouteSearchExpansion(RouteSearchEngine::docking_backward);
         if (node.depth == 0)
@@ -442,7 +438,88 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 result.backward_frontier.push_back({node.tile->coord, node.dst, node.depth});
         }
 
+        return true;
+    };
 
+    // A short Grounding join walks from a sink entry through zero or one relay.
+    // With the anchor's landing masks it can join through a second relay in the same direction.
+    const auto try_nearby = [&](const auto &self, const DockingHop &node,
+                                const std::vector<BackwardSource> &incoming,
+                                const AnchorLandings *landings) -> bool
+    {
+        if (!landings && try_anchor(node, incoming, false))
+            return true;
+        if (node.tile->cb.dst_deadend.jump.testBit(node.dst))
+            return false;
+        if (landings && !expand(node))
+            return false;
+
+        const bool need_relay = landings && node.depth == 0;
+        fullSearch(0, incoming.size(), [&](size_t index)
+        {
+            const auto &source = incoming[index];
+            if (!admit_from(node, source) || node.usesSource(*source.tile, source.src))
+                return false;
+            auto &tile = *source.tile;
+            if ((node.tile != &tile && node.tileVisits(tile) >= COMBINATORIAL_TILE_VISIT_LIMIT) ||
+                tile.cb.src_busy.jump.testBit(source.src))
+                return false;
+            tile.cb_type->ensureDerivedMasks();
+            const auto &dsts = tile.cb_type->dsts_reaching_src.get(source.src).jump;
+            const auto visit = [&](int dst)
+            {
+                if (node.contains(tile, dst) ||
+                    (!options.source_local && &tile == &anchor_tile && dst == anchor_node))
+                    return false;
+                const bool busy_landing = tile.cb.dst_busy.jump.testBit(dst);
+                if (busy_landing && (landings || !options.allow_takeoff_preemption))
+                    return false;
+                int joint2 = -1;
+                const int joint = selectGroundingJoint(tile, fpga::CB_NODE_DST, dst,
+                                                       source.src, joint2, false);
+                if (joint == -2)
+                    return false;
+                const auto name = dstName(tile, dst);
+                const auto edge = dockingEdge(source, node, dst, joint, joint2,
+                                              ROUTE_POS_TRANSIT, name);
+                const DockingHop relay{&tile, dst, name, &node, edge, {}, node.depth + 1};
+                const auto *previous = sources_for(relay);
+                if (!previous)
+                    return false;
+                if (need_relay)
+                {
+                    // Discard this DST before descent when none of its physical
+                    // predecessors can be a Tile reached by the anchor's first jump.
+                    if (!std::ranges::any_of(*previous, [&](const BackwardSource &hop)
+                        { return landings->contains(hop.tile); }))
+                        return false;
+                    if (!self(self, relay, *previous, landings))
+                        return options.stopped();
+                }
+
+                else if (!try_anchor(relay, *previous, false, busy_landing))
+                    return false;
+                ++result.backward_push_count;
+                return true;
+            };
+
+            if (landings && !need_relay)
+            {
+                const auto found = landings->find(&tile);
+                return found != landings->end() &&
+                       fullSearch(dsts & found->second, 0, CB_MAX_NODES, visit);
+            }
+
+            return fullSearch(dsts, 0, CB_MAX_NODES, visit);
+        });
+        return result.success;
+    };
+
+    const auto walk = [&](const auto &self, const DockingHop &node,
+                          bool blocked_terminal) -> bool
+    {
+        if (!expand(node))
+            return true;
         if (node.depth == 0 && !options.source_local &&
             node.tile == &anchor_tile && node.dst == anchor_node &&
             finish(node, blocked_terminal))
@@ -498,10 +575,14 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 }
 
                 int joint2 = -1;
-                const int joint = selectJointToSrc(tile, fpga::CB_NODE_DST, dst,
-                                                  source.src, &joint2);
+                const int joint = selectGroundingJoint(tile, fpga::CB_NODE_DST, dst,
+                    source.src, joint2, options.trace_backward_attempts);
                 if (joint == -2)
+                {
+                    ++result.backward_busy_reject_count;
                     return false;
+                }
+
                 const auto name = dstName(tile, dst);
                 const auto edge = dockingEdge(source, node, dst, joint, joint2,
                                               ROUTE_POS_TRANSIT, name);
@@ -525,7 +606,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         });
     };
 
-    const auto terminals = [&](bool nearby)
+    const auto terminals = [&](bool nearby, const AnchorLandings *landings = nullptr)
     {
         return fullSearch(pin_nodes, 0, CB_MAX_NODES, [&](int pin)
         {
@@ -548,15 +629,27 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                                       terminal.front().dst_wire_name, nullptr, {}, terminal};
                 if (nearby)
                 {
-                    ++result.target_entry_count;
-                    if (busy)
-                        ++result.target_busy_count;
-                    else
-                        ++result.target_seed_count;
-                    remember(root, busy ? "blocked_seed" : "seed");
+                    if (!landings)
+                    {
+                        ++result.target_entry_count;
+                        if (busy)
+                            ++result.target_busy_count;
+                        else
+                            ++result.target_seed_count;
+                        remember(root, busy ? "blocked_seed" : "seed");
+                    }
+
                     if (!busy && !result.success)
-                        try_nearby(root);
-                    return false;
+                    {
+                        if (!options.source_local && root.tile == &anchor_tile &&
+                            root.dst == anchor_node)
+                            finish(root, false);
+                        else if (options.max_depth > 0 && !InputRepairBudget::stopped())
+                            if (const auto *incoming = sources_for(root))
+                                try_nearby(try_nearby, root, *incoming, landings);
+                    }
+
+                    return landings && (result.success || options.stopped());
                 }
 
                 if (reserved || (busy && result.blocked_terminal_reachable))
@@ -570,6 +663,15 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
     // Check short anchor attachments before the single recursive search.
     // A busy entry yields an endpoint proof while free entries can still finish.
     terminals(true);
+    if (!result.success && result.target_seed_count && options.max_depth >= 2 && !options.stopped())
+    {
+        const auto kind = options.source_local ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST;
+        const auto landings = freeAnchorLandings(anchor_tile, kind, anchor_node);
+        if (!landings.empty())
+            terminals(true, &landings);
+    }
+
+
     if (!result.success && !options.stopped())
         terminals(false);
     if (!result.success && options.stopped())
