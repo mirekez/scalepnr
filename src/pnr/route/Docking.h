@@ -611,7 +611,8 @@ struct Docking
     const BackwardTakeoffProbe *driver_probe = nullptr;
     BackwardBlockedTakeoffProbe blocked_driver_probe;
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption;
-    const BackwardTakeoffCancel *driver_cancel = nullptr;
+    // Forward and backward traces borrow the stage cancellation check from their caller.
+    const std::function<bool()> *search_cancel = nullptr;
     const BackwardTakeoffStateView *driver_state = nullptr;
     // Fixed-endpoint callers borrow their mapped sink Tiles during tracing.
     // An empty view leaves placement selection unrestricted.
@@ -643,7 +644,7 @@ struct Docking
     bool hasDriver() const;
     bool tryDriver(fpga::Tile &tile, int src,
                    BackwardTakeoffChoice &choice) const;
-    bool driverStopped() const;
+    bool searchStopped() const;
     const fpga::CBState *driverStateOverride(fpga::Tile &tile) const;
     const fpga::CBState &driverState(fpga::Tile &tile) const;
 };

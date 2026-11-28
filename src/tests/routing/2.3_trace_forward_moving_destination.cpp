@@ -6,10 +6,56 @@
 namespace routing_engines
 {
 
+// Expire the stage during forward transit and keep its active net available to deadline reporting.
+// Used by case23() for the fixed-endpoint Moving trace.
+// Each physical pair of lanes must be registered independently at its departure Tile.
+static void checkForwardDeadline()
+{
+    Mesh mesh;
+    const Coord source{0, 4}, sink{0, 5};
+    auto task = connection(mesh, source, sink);
+    for (int x = 0; x < 9; ++x)
+        for (int lane : {0, 1})
+            mesh.jump({x, 4}, {x + 1, 4}, x ? landing_node : output_local,
+                      landing_node, lane, x == 0);
+    mesh.jump(source, sink, secondary_local, 44, 2, true);
+    Route grounding;
+    mesh.ground(grounding, sink, 44);
+    mesh.finalize();
+
+    size_t arrivals = 0;
+    pnr::Docking docking{[&](fpga::Tile &tile, int, bool, Route &terminal)
+    {
+        if (++arrivals == 1)
+        {
+            mesh.router.route_stage_deadline_enabled = true;
+            mesh.router.route_stage_deadline = std::chrono::steady_clock::now();
+        }
+        if (tile.coord != sink)
+            return false;
+        terminal = grounding;
+        return true;
+    }};
+    const std::function<bool()> stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+    docking.search_cancel = &stop;
+    const pnr::RouteStartNodes starts{
+        {&mesh.tile(source), output_local, fpga::CB_NODE_LOCAL},
+        {&mesh.tile(source), secondary_local, fpga::CB_NODE_LOCAL}};
+    pnr::route_detail::TaskCongestionDiagnostic active(mesh.router, task, "fixed input trace");
+    const auto result = pnr::routeForwardToPlacement(starts, docking, 4096, nullptr, {}, sink,
+        nullptr, nullptr, {}, Engine::moving_destination, 200, true);
+    require(mesh.router.route_stage_deadline_expired && result.cancelled && !result.success,
+            "the stage deadline was missed inside forward transit");
+    require(result.anchor == 0 && result.expanded < 512 && result.fragments.empty(),
+            "cancellation continued into another source or left a partial path");
+    mesh.audit();
+}
+
 // Try the best angle first, then resume the parent branch after an exhausted candidate.
 // Used by 2.3_trace_forward_moving_destination.
 void case23()
 {
+    checkForwardDeadline();
     Mesh m;
     const Coord branch{3, 3}, rejected{6, 3}, detour{5, 5}, selected{7, 5}, old{9, 3};
     auto trunk = connection(m, {0, 3}, {3, 6});

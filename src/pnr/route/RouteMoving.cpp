@@ -1801,6 +1801,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         router.rememberFailureDecision(std::move(event));
     };
 
+    const std::function<bool()> stop_trace = [&] { return router.routeStageSearchCancelled(); };
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
                      const auto &start_prefixes)
     {
@@ -1822,6 +1823,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             routeDebugMatches("SCALEPNR_DEBUG_ROUTE_NET", task.net_name) ||
             routeDebugMatches("SCALEPNR_DEBUG_FORWARD_NET", task.net_name);
         Docking docking{probe, local_probe, blocked_arrival};
+        docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
         auto traced = routeForwardToPlacement(
             starts, docking, 0,
@@ -1895,6 +1897,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         if (!router.route_preemption_enabled || !router.canCutRoutes())
             return false;
         Docking docking{probe, local_probe};
+        docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
         TraceRouteForward suffix;
         suffix.docking = &docking;
@@ -1908,7 +1911,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (!RouteDesign::visitTakeoffJumps(router, *tile, node, type,
                     sink_aim, [&](const Wire &takeoff, Tile &landing)
                     {
-                        if (suffix.budget_exhausted ||
+                        if (suffix.cancelled ||
                             (tile->cb.src_deadend.jump.testBit(takeoff.jump) &&
                              std::ranges::find(targets, &landing) == targets.end()))
                             return false;
@@ -1942,6 +1945,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             return true;
         }
 
+        if (suffix.cancelled && !suffix.budget_exhausted)
+            result.cancelled = true;
         return false;
     };
 

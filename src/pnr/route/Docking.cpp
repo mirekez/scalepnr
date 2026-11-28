@@ -1343,9 +1343,11 @@ bool Docking::tryDriver(fpga::Tile &tile, int src,
            (*driver_probe)(tile, src, choice);
 }
 
-bool Docking::driverStopped() const
+// Read the caller's cancellation decision during a live search.
+// Used by both trace directions and recursive sink ingress enumeration.
+bool Docking::searchStopped() const
 {
-    return driver_cancel && *driver_cancel && (*driver_cancel)();
+    return search_cancel && *search_cancel && (*search_cancel)();
 }
 
 const fpga::CBState *Docking::driverStateOverride(fpga::Tile &tile) const
@@ -2668,14 +2670,14 @@ bool Docking::TerminalSearch::run(fpga::Tile &target, fpga::Coord source_hint,
                  root);
 }
 
-// Try each free typed predecessor in source-angle order, resuming after
-// failure.
+// Try free typed predecessors in source-angle order, resuming after each failed path.
+// Used by TerminalSearch::run() and recursively for each predecessor.
 bool Docking::TerminalSearch::trace(
     fpga::Tile &target, fpga::Coord source_hint, BackwardResolveIndex &index,
     std::ostream *decisions, BackwardTakeoffRoute &result, bool &stopped,
     int pin, const Frame &frame)
 {
-    if (docking->driverStopped())
+    if (docking->searchStopped())
     {
         stopped = true;
         return true;

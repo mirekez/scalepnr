@@ -179,6 +179,12 @@ bool TraceRouteForward::next(fpga::Coord aim,
                              size_t depth, size_t same_tile_depth,
                              bool terminal_only)
 {
+    // Sample the stage during transit even after Grounding has spent its allowance.
+    if ((depth == 1 || (expansions_used & 255) == 0) && docking->searchStopped())
+    {
+        cancelled = true;
+        return false;
+    }
     if (expansions_used >= max_expansions ||
         (max_hops != std::numeric_limits<size_t>::max() &&
          !InputRepairBudget::expand()))
@@ -273,7 +279,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
 
     // This single cursor tries physical exits; recursion starts only after a
     // resolved SRC-to-DST jump into the next Tile/CB.
-    while (!budget_exhausted)
+    while (!cancelled)
     {
         if (src < 0)
         {
@@ -482,8 +488,7 @@ void TraceRouteForward::blocked(
         diagnostic->blocker(tile, reason, nodes, *this);
 }
 
-// Try source-connected anchors until one forward trace completes.
-// Trace candidate starts within one expansion allowance and a per-path hop limit.
+// Trace source-connected anchors within a shared allowance until one grounds or the caller stops.
 // Used by fixed-endpoint Moving, destination placement, and forward trace tests.
 TraceRouteForward
 routeForwardToPlacement(const RouteStartNodes &starts,
@@ -534,7 +539,7 @@ routeForwardToPlacement(const RouteStartNodes &starts,
         total_failure_cache_hits += trace.failure_cache_hits;
         total_tile_visit_rejects += trace.tile_visit_rejects;
         total_snapshot_lookup_checks += trace.snapshot_lookup_checks;
-        if (trace.success || (!share_expansions && trace.budget_exhausted))
+        if (trace.success || (trace.cancelled && (!trace.budget_exhausted || !share_expansions)))
             break;
         if (share_expansions)
         {

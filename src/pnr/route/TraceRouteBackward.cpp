@@ -170,7 +170,8 @@ void TraceRouteBackward::retain_failure(
 }
 
 // Complete the known suffix at a packable driver with an exact first jump.
-// Used only by the endpoint-only second pass of Moving Trunks.
+// Used by next() and IngressVisitor during Moving Trunks endpoint preemption.
+// Each incoming physical source needs its own packing and ownership check.
 bool TraceRouteBackward::tryBlockedTakeoff(
     fpga::Tile &arrival_tile, int arrival_dst, fpga::Coord source_hint,
     BackwardResolveIndex &index, BackwardTakeoffRoute &result,
@@ -181,7 +182,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
     auto incoming = incomingCursor(
         index, {arrival_tile.coord.x, arrival_tile.coord.y, arrival_dst});
     auto source = known_source ? known_source : fastSearch(incoming, source_hint - arrival_tile.coord);
-    for (; source && !docking->driverStopped();
+    for (; source && !docking->searchStopped();
          source = known_source ? nullptr : fastSearch(incoming, source_hint - arrival_tile.coord))
     {
         auto &tile = *source->tile;
@@ -238,7 +239,7 @@ bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
             size_t docking_left = allowance;
             const bool joined = dockTakeoffFromDriver(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,
-                docking_left, docking->driver_cancel, preempt);
+                docking_left, docking->search_cancel, preempt);
             remaining_expansions -= allowance - docking_left;
             return joined;
         };
@@ -293,7 +294,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               BackwardTakeoffRoute &result, bool &stopped,
                               const TerminalIngress &ingress, size_t depth)
 {
-    if (docking->driverStopped() || remaining_expansions == 0)
+    if (docking->searchStopped() || remaining_expansions == 0)
     {
         result.expansion_limit_reached = remaining_expansions == 0;
         stopped = true;
@@ -311,7 +312,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     {
         if (tryFixedDriverDocking(arrival_tile, arrival_dst, result, ingress))
             return true;
-        if (remaining_expansions == 0 || docking->driverStopped())
+        if (remaining_expansions == 0 || docking->searchStopped())
         {
             result.expansion_limit_reached = remaining_expansions == 0;
             stopped = true;
@@ -583,7 +584,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     docking.driver_probe = &probe;
     docking.blocked_driver_probe = std::move(blocked_driver_probe);
     docking.fixed_takeoff_preemption = std::move(fixed_takeoff_preemption);
-    docking.driver_cancel = &cancel;
+    docking.search_cancel = &cancel;
     docking.driver_state = state_view;
     TraceRouteBackward trace;
     trace.docking = &docking;
