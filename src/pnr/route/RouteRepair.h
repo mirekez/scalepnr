@@ -328,7 +328,7 @@ struct RouteRepair
         const GapHop *suffix;
     };
 
-    void traceNearbyGapBackward(GapSearch &search, Tile &start);
+    void traceNearbyGapBackward(GapSearch &search, size_t anchor_index);
     bool next(GapSearch &search, size_t i, const GapHop *hop = nullptr);
 
     static RepairNode repairNode(Coord at, int type, int node);
