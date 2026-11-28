@@ -26,5 +26,5 @@ The trial output route alone cannot establish a valid candidate.
 
 ## History
 
-Updated the negative case for blocking failure after a requesting cut.
+Updated the negative case for blocking failure after a requesting cut. The closed case checks that exhausting placements ends Moving Trunks with its input unfinished.
 Run `ctest --test-dir build-release -R '^fpga.source_disconnected_control$'`.

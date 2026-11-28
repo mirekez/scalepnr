@@ -26,5 +26,5 @@ Reachability must include the moved register's real input LOCAL.
 
 ## History
 
-Adjusted the disconnected case to inspect the blocking failure.
+Adjusted the disconnected case to inspect the blocking failure. The closed case checks that exhausting placements ends Moving Trunks with its input unfinished.
 Run `ctest --test-dir build-release -R '^fpga.source_input_branch_preemption_blocked$'`.

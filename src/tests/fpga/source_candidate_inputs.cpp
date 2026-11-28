@@ -1237,8 +1237,8 @@ void moving_source_disconnected_control_regression() {
     }
     catch (const std::runtime_error &error)
     {
-      if (open_control || std::string_view(error.what()) !=
-          "routing failed: requesting connection failed after a routing cut")
+      if (open_control || !reason.starts_with("recursive input ") ||
+          error.what() != "routing failed: " + reason)
         throw;
       failed_after_cut = true;
     }
@@ -1260,6 +1260,8 @@ void moving_source_disconnected_control_regression() {
     f.audit();
   }
 }
+// Check a relocated source with and without a path to its incident CE input.
+// Used by the source_disconnected_control case in grounding_preemption.
 
 void moving_source_timeout_diagnostics_regression() {
   // No sleep, shortened search budget, or altered clock is needed to check

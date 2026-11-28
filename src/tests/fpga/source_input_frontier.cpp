@@ -161,8 +161,8 @@ void moving_source_fan_input_frontier_regression() {
     }
     catch (const std::runtime_error &error)
     {
-      if (connect_branch || std::string_view(error.what()) !=
-          "routing failed: requesting connection failed after a routing cut")
+      if (connect_branch || !reason.starts_with("recursive input ") ||
+          error.what() != "routing failed: " + reason)
         throw;
       failed_after_cut = true;
     }
@@ -188,3 +188,5 @@ void moving_source_fan_input_frontier_regression() {
             "input probing damaged a background transit owner");
   }
 }
+// Check recursive CE routing from a retained sibling branch to a proposed source placement.
+// Used by the source_fan_input_frontier case in grounding_preemption.

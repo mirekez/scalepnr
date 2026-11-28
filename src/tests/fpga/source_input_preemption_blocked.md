@@ -27,5 +27,4 @@ Deferring a displaced binding can report completion with a real GAP still open.
 
 ## History
 
-The original fixture reproduced competition for the control input.
-Updated its assertions for blocking cut repair and hard Moving failure.
+The original fixture reproduced competition for the control input. The closed case checks that exhausting placements ends Moving Trunks with its input unfinished. Updated its assertions for blocking cut repair and hard Moving failure.

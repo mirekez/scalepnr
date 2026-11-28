@@ -13,6 +13,7 @@ set(routing_engine_cases
     4.1_fixed_driver_takeoff
     4.2_docking_driver_preemption
     4.3_docking_driver_io
+    4.4_secondary_register_takeoff
     5.1_repair_after_cut
     5.2_join_retained_fragment
     6.1_close_nearby_gap
@@ -22,10 +23,13 @@ set(routing_engine_cases
     7.2_moving_destination_preempt_place
     7.3_moving_destination_fix_other_inputs
     7.4_moving_destination_to_io
+    7.5_moving_preserves_deferred_fanout
+    7.6_unattempted_fanout_at_placed_sink
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
     9.1_const_repair_during_preemption
+    10.1_const_competing_local_paths
 )
 target_sources(grounding_preemption PRIVATE Mesh.cpp Run.cpp)
 foreach(case IN LISTS routing_engine_cases)

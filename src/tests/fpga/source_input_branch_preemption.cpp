@@ -189,8 +189,8 @@ void source_input_branch_preemption_regression(int mode) {
     }
     catch (const std::runtime_error &error)
     {
-      if (!blocked || std::string_view(error.what()) !=
-          "routing failed: requesting connection failed after a routing cut")
+      if (!blocked || !reason.starts_with("recursive input ") ||
+          error.what() != "routing failed: " + reason)
         throw;
       failed_after_cut = true;
     }
@@ -287,3 +287,5 @@ void source_input_branch_preemption_regression(int mode) {
       "branch routing damaged its retained control sibling");
   f.auditAll();
 }
+// Check a relocated source whose CE branch may require a transit cut.
+// Used by the source_input_branch_preemption cases in grounding_preemption.

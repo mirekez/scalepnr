@@ -14,6 +14,7 @@ Use the configured routing Tile grid and fixed wire connections.
 
 ## Checks
 
+- Confirm that the primary and secondary register Takeoffs use distinct DQ and DMUX pins.
 - Confirm that every generated subtype has a physical Tile.
 - Check each resolved jump against its original fixed wire connections.
 - Check that same-Tile continuity connects both roles of one physical wire.
@@ -29,4 +30,4 @@ The resolved landing records the actual displacement through the grid.
 
 ## History
 
-2026-11-26: added nominal-offset checks to the existing aliased jump check.
+Added row-shifted nominal-offset checks on November 26 and separate register Takeoff checks on November 28.

@@ -58,10 +58,18 @@ void validateConnections(technology::Tech& tech, const std::vector<rtl::Inst*>& 
             auto* module = sink->cell_ref->module_ref->parent_ref.peer;
             if (direct[module].contains(input.port_ref->designator)) continue;
             if (!routed[sink].contains(input.port_ref->makeName()))
-                throw std::runtime_error("unrouted admitted input: "+sink->makeName()+"/"+input.port_ref->makeName());
+                throw std::runtime_error(std::format(
+                    "unrouted admitted input: {}/{} at ({},{})/{} from {}/{} at ({},{})/{} designator={} module={}",
+                    sink->makeName(), input.port_ref->makeName(), sink->coord.x, sink->coord.y,
+                    sink->pos, driver->inst_ref->makeName(), driver->port_ref->makeName(),
+                    driver->inst_ref->coord.x, driver->inst_ref->coord.y, driver->inst_ref->pos,
+                    input.port_ref->designator, module ? module->name : "<none>"));
         }
     }
 }
+// Verify that each admitted sink still has its physical route or a packed direct connection.
+// Called by Pnr::run after each incremental routing run.
+// Each sink has its own logical source, designator and physical route binding.
 }
 
 void Pnr::plan() {

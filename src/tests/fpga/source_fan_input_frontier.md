@@ -26,5 +26,5 @@ The disconnected control removes the approach to the input.
 
 ## History
 
-Updated the disconnected variant for blocking Moving Trunks failure.
+Updated the disconnected variant for blocking Moving Trunks failure. The closed case checks that exhausting placements ends Moving Trunks with its input unfinished.
 Run `ctest --test-dir build-release -R '^fpga.source_fan_input_frontier$'`.

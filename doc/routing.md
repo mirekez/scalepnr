@@ -120,6 +120,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      trace starts at the mapped I/O input LOCAL. Once it reaches a DST within
      five Tiles of the driver, `dockTakeoffFromDriver()` joins that exact DST
      and completes the connection to the I/O input.
+   4.4. **Secondary register Takeoff.** In an Artix-7 slice, the primary register
+     drives its Q pin and the secondary register drives the lane's MUX pin.
+     Packing must leave that pin available when the secondary register or its
+     neighboring LUT needs it for an external net.
 5. RouteRepair.cpp forward fast trace
    5.1. **Entry from endpoint preemption.** `preemptTakeoff()` or
      `preemptGroundingTerminal()` cuts proven transit and calls
@@ -188,6 +192,13 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    7.4. moving_destination_to_io: **Fixed or I/O sink.** `moveUnfinishedDestination()` can call
      `moveUnfinishedTrunk()` for an eligible upstream driver.
       Use fast tracing here and throw failed routing
+   7.5. **Pending Fanouts after a move.** A deferred branch that has never
+     run has no physical binding. When either endpoint moves, keep the
+     unfinished task in its queue until it can route from the live Takeoff.
+   7.6. **First attempt at the placed sink.** After a Fanout handoff, route a
+     deferred branch with no previous attempt or binding through the ordinary
+     Moving task dispatcher. It checks the current Grounding before moving
+     the cell and changing its other connections.
 8. RouteMoving.cpp Moving Trunks backward fast trace
    8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
      calls `traceBackwardToTakeoff()` to start with local search and trace
@@ -288,6 +299,11 @@ A. fastSearch() FastSearch.cpp forward and backwards
 B. fullSearch() FullSearch.cpp forward and backwards
 C. localSearch() LocalSearch.cpp forward and backwards
 D. legacy routeNetTask() - similar to fastSearch() but can have more functions
+
+10. Const routing inside the Crossbar
+   10.1. **Competing local paths.** Search compact paths from the available
+     constant roots before taking a longer detour. A JOINT on the detour may
+     be the only connection between the opposite root and one of its loads.
 
 ### Tracing (angle-guided) and routing (full search)
 
@@ -857,7 +873,10 @@ same persistent SRC deadend mask as other forward searches.
    Once recursive inputs reject a parent position, completing only the trigger
    at that position cannot turn the rejected move into success.
 5. Recheck incident completion after nested changes and keep all displaced
-   tasks accounted for. Outer task lists consult the current binding and skip
+   tasks accounted for. When a driver moves, its deferred Fanouts can still be
+   waiting for a first attempt. Keep these branches queued because they have
+   no physical binding from which Moving could reconstruct them. Outer task
+   lists consult the current binding and skip
    inputs already completed recursively. A successful placement alone is not
    a successful move if one of its required inputs remains unfinished.
 
@@ -901,6 +920,8 @@ commits each root-to-sink path, and must reach zero before Basic begins. A
 blocked constant is a fatal Const-stage routing failure; it is not deferred to
 either movement stage. The failure path writes a visualization centered on the
 blocked sink and highlights the failed logical route.
+Const tries paths of one, two and three arcs from the declared roots before the
+full local search, preserving scarce terminal JOINTs when a short route exists.
 The local path search uses only the numeric `local_local`, `local_joint`,
 `joint_joint`, and `joint_local` masks. Runtime routing does not inspect node
 names or architecture-specific text.

@@ -25,6 +25,6 @@ Bound failed source relocation with a disconnected register logic input.
 
 History:
 
-- Added bounded backward recursion and aligned failure checks with blocking cuts.
+- Added bounded backward recursion and aligned failure checks with blocking cuts. The closed case checks that exhausting placements ends Moving Trunks with its input unfinished.
 
 Fixture connectivity and node names are vendor-agnostic.

@@ -44,7 +44,12 @@ def load_design_stats(path: Path, top: str) -> DesignStats:
 
 
 def verify_scalepnr(path: Path, expect_clock: bool) -> None:
-    text = path.read_text(errors="replace")
+    verify_scalepnr_stages(path.read_text(errors="replace"), expect_clock)
+# Check a standalone ScalePNR log.
+# Called by the verify-scalepnr command and the comparison scripts.
+
+
+def verify_scalepnr_stages(text: str, expect_clock: bool) -> None:
     if "routeDesign stage report: reason=complete" not in text:
         raise ValueError("missing completed routeDesign stage report")
 
@@ -97,6 +102,10 @@ def verify_scalepnr(path: Path, expect_clock: bool) -> None:
             raise ValueError("missing clock-routing completion report")
         if not re.search(r"failed=0(?:\s|$)", clock_reports[-1]):
             raise ValueError(f"clock routing retained failures: {clock_reports[-1]}")
+
+# Check the six physical routing barriers and the clock summary for a single run.
+# Called by verify_scalepnr and the incremental synthesized routing acceptance tests.
+# Each named stage reports its own handoff and task counts in a separate log line.
 
 
 def verify_nextpnr(path: Path) -> None:

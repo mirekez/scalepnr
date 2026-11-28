@@ -16,6 +16,10 @@ See [placing/README.md](placing/README.md) for prerequisites, suite selection,
 acceptance criteria, and result locations. Run bulk placement suites only when
 explicitly requested.
 
+## Synthesized routing acceptance
+
+The [routing suite](routing/README.md) runs the single- and two-clock placement workloads through the Artix-7 router, from 1k to 100k generic cells. Enable it explicitly with `SCALEPNR_SYNTH_ROUTING_TESTS`.
+
 ## Device Routing And Export
 
 | Entry Point | Description |

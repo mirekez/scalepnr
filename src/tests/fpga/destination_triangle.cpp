@@ -243,8 +243,10 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
 
     catch (const std::runtime_error &error)
     {
-        if (open || std::string_view(error.what()) !=
-                        "routing failed: requesting connection failed after a routing cut")
+        const bool expected_failure = source_moving
+            ? reason.starts_with("recursive input ") && error.what() == "routing failed: " + reason
+            : std::string_view(error.what()) == "routing failed: requesting connection failed after a routing cut";
+        if (open || !expected_failure)
             throw;
         failed_after_cut = true;
     }
@@ -300,6 +302,8 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   // input-proof search while selecting placement candidates.
   require(work==0,"Moving performed a removed input-reachability proof");
 }
+// Verify incident connections after moving a source or a destination in a three-cell route.
+// Used by the source and destination triangle family regressions.
 
 void destination_triangle_family_regression(int family,bool open) {run_moving_triangle(family,open,false);}
 void destination_triangle_regression(bool open) {destination_triangle_family_regression(0,open);}

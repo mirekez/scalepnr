@@ -453,14 +453,16 @@ void retainNonFocusMovingTasks(std::vector<Task> &deferred_tasks,
     deferred_tasks = std::move(retained);
 }
 
-// A persistent Moving deferred pool is compacted in place when a focus starts.
-// Remove stale copies of that focus, then append only unrelated active work.
-template <typename Task, typename IsIncident>
+// Keep pending deferred branches when their source or sink becomes the focus.
+// Used by RouteDesign::performMovingRelocation and the Moving queue regression tests.
+// Each task has distinct endpoints and completion state that require individual checks.
+template <typename Task, typename IsIncident, typename IsStaleDeferred>
 size_t appendNonFocusMovingTasks(std::vector<Task> &deferred_tasks,
                                  const std::vector<Task> &active_tasks,
-                                 IsIncident &&is_incident)
+                                 IsIncident &&is_incident,
+                                 IsStaleDeferred &&is_stale_deferred)
 {
-    size_t removed = std::erase_if(deferred_tasks, is_incident);
+    size_t removed = std::erase_if(deferred_tasks, is_stale_deferred);
     for (const Task &task : active_tasks)
     {
         if (!is_incident(task))

@@ -2211,6 +2211,7 @@ add_test(NAME fpga.retired_local_pin_alias_tree COMMAND grounding_preemption ret
 set_tests_properties(fpga.retired_local_pin_alias_tree PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 # Synthesized, technology-independent RTL placement acceptance suite.
 add_subdirectory(tests/placing)
+add_subdirectory(tests/routing)
 
 add_test(NAME fpga.directional_deadend_destination COMMAND grounding_preemption directional_deadend_destination)
 set_tests_properties(fpga.directional_deadend_destination PROPERTIES TIMEOUT 120)

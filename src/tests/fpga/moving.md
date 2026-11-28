@@ -27,3 +27,4 @@ Checks
 History
 
 - Updated aggregate cases for blocking repair and whole-Tile unrouting.
+- Check that moving a driver with a deferred Fanout keeps that unattempted sink in the queue.
