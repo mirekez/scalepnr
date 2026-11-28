@@ -3055,12 +3055,7 @@ bool RouteRepair::run()
 
         std::vector<Wire> replacement;
         timer.next("exact_gap_commit");
-        for (int i = search.reached; search.steps[i].parent >= 0;
-             i = search.steps[i].parent)
-            replacement.push_back(search.steps[i].edge);
-        std::reverse(replacement.begin(), replacement.end());
-        if (terminal_tail)
-            replacement.push_back(search.grounding);
+        search.buildBridge(replacement);
         if (replacement.empty())
             return false;
 
@@ -3143,6 +3138,52 @@ bool RouteRepair::run()
 
     timer.success = true;
     return true;
+}
+
+// Assemble the selected physical jumps, followed by Grounding for an input endpoint.
+// Used by run() and traceFromRetainedLanding() after the recursive search succeeds.
+// Each parent stores its own jump and must be followed to recover the route in order.
+void RouteRepair::GapSearch::buildBridge(std::vector<Wire> &bridge) const
+{
+    for (int i = reached; steps[i].parent >= 0; i = steps[i].parent)
+        bridge.push_back(steps[i].edge);
+    std::reverse(bridge.begin(), bridge.end());
+    if (terminal_tail)
+        bridge.push_back(grounding);
+}
+
+// Angle-trace from an earlier connected DST to the specified end of the cut.
+// Used by repairFromRetainedFork() for a free bridge to the retained island or input.
+bool RouteRepair::traceFromRetainedLanding(Tile &start, int dst, Tile &target, CBNodeNameType kind,
+                                          int node, const NodeMask &reserved, size_t &budget,
+                                          std::vector<Wire> &bridge)
+{
+    if (!budget || (cancel && cancel()))
+        return false;
+    Wire gap;
+    gap.type = Wire::WIRE_GAP;
+    gap.from = start.coord;
+    gap.from_node_type = CB_NODE_DST;
+    gap.from_node = dst;
+    gap.to = target.coord;
+    gap.to_node_type = kind;
+    gap.to_node = node;
+    RepairPhaseTimer timer(net, binding_index, "exact_gap_search");
+    RouteOwnerQueries owners;
+    GapSearch search{.gap = gap, .finish = target, .binding = net.routes[binding_index],
+                     .timer = timer, .owner_queries = owners, .cancelled = cancel,
+                     .reserved_terminal_joints = reserved, .terminal_tail = kind == CB_NODE_LOCAL,
+                     .new_start = false, .debug_repair = false, .label_limit = budget,
+                     .angle_from_fork = true, .steps = {{&start, dst, -1, 0, {}}},
+                     .path_dsts = {{start.coord.x, start.coord.y, dst}}};
+    timer.add(RepairCounter::gap_labels);
+    next(search, 0);
+    budget -= search.steps.size();
+    if (search.reached < 0)
+        return false;
+    search.buildBridge(bridge);
+    timer.success = !bridge.empty();
+    return timer.success;
 }
 
 // Trace from the retained DST to the landing where the forward path entered its repair window.
@@ -3290,7 +3331,7 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, size_t anchor_index)
 }
 
 // Search forward from the current repair DST to the retained boundary.
-// Used by run(), traceNearbyGapBackward(), and recursively for each accepted hop.
+// Used by run(), traceFromRetainedLanding(), traceNearbyGapBackward(), and each accepted hop.
 bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
 {
     auto &timer = search.timer;
@@ -3311,7 +3352,7 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
     if (!pnr::InputRepairBudget::expand())
         return false;
 
-    const bool local_search = withinRepairFullSearch(step.tile->coord, gap.to);
+    const bool local_search = !search.angle_from_fork && withinRepairFullSearch(step.tile->coord, gap.to);
     pnr::countRouteSearchExpansion(local_search ? pnr::RouteSearchEngine::repair_full
                                                 : pnr::RouteSearchEngine::repair_fast);
     timer.expand(trace_from);
@@ -3457,6 +3498,9 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
         SharedRepairEdge owned_edge;
         if (step.tile->cb.src_busy.jump.testBit(src))
         {
+            // The retained fork already supplies the shared segment. New bridge jumps need free leases.
+            if (search.angle_from_fork)
+                return false;
             timer.add(RepairCounter::shared_edge_checks);
             if (search.shared_tile != step.tile || search.shared_dst != step.dst)
             {
@@ -4280,12 +4324,13 @@ static bool repairThroughContinuedTakeoff(RouteDesign &router, const RouteDesign
     return search(search, root, nullptr);
 }
 
-// Dock from a live prefix landing to the beginning of the sink-connected island or its private pin.
+// Reconnect a live prefix landing by angle trace or by Docking within five Tiles of the retained entry.
 // Used by repairTaskGapsImpl() after fixed GAP and driver searches cannot finish the route.
 // Each landing has its own physical jump mappings and transit owners.
 static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &task,
                                    size_t binding_index, std::vector<Wire> &route,
-                                   BackwardResolveIndex &index, bool allow_cut, bool allow_complete_victim,
+                                   fpga::RouteRepair &repair, BackwardResolveIndex &index,
+                                   bool allow_cut, bool allow_complete_victim,
                                    size_t &budget, size_t resume)
 {
     if (route.size() < 3 || route.front().type != Wire::WIRE_TILE_PIN ||
@@ -4328,8 +4373,8 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
             return false;
         const auto &arrival = route[end - 1];
         const int dst = routeLandingDst(arrival);
-        if (dst < 0 || arrival.landing_unrouted ||
-            !withinRepairFullSearch(arrival.to, target->coord))
+        const bool in_docking_range = withinRepairFullSearch(arrival.to, target->coord);
+        if (dst < 0 || arrival.landing_unrouted || (allow_cut && !in_docking_range))
             continue;
         auto *fork = device.getTile(arrival.to.x, arrival.to.y);
         if (!fork || !fork->cb.dst_busy.jump.testBit(dst) ||
@@ -4353,6 +4398,36 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
             if (repaired)
                 return true;
         }
+        if (!allow_cut)
+        {
+            // In range, Docking can use the rest of this fork's allowance for longer internal chains.
+            const size_t angle_allowance = in_docking_range ? remaining / 2 : remaining;
+            size_t angle_left = angle_allowance;
+            std::vector<Wire> bridge;
+            const bool joined = repair.traceFromRetainedLanding(*fork, dst, *target, kind, node,
+                                                                reserved, angle_left, bridge);
+            remaining -= angle_allowance - angle_left;
+            if (joined)
+            {
+                if (!joins_island)
+                    bridge.push_back(pin);
+                if (installRetainedFork(router, branch, binding_index, route, end, resume,
+                                        bridge, private_joints, false, allow_complete_victim))
+                {
+                    budget -= allowance - remaining;
+                    return true;
+                }
+
+            }
+
+        }
+
+        if (!in_docking_range || !remaining)
+        {
+            budget -= allowance - remaining;
+            continue;
+        }
+
         auto result = dockRetainedBoundary(*fork, dst, *target, kind, node, reserved, private_joints, index,
                                          allow_cut, remaining);
         budget -= allowance - remaining;
@@ -4513,7 +4588,7 @@ bool RouteDesign::repairTaskGapsImpl(
         // Prove blocked gap landings with the existing numeric reverse
         // topology; no free continuation is skipped merely because a preemption
         // is possible.
-        const auto cancelled = [&] { return routeStageSearchCancelled(); };
+        const std::function<bool()> cancelled = [&] { return routeStageSearchCancelled(); };
         const bool complete = !source_probe
             ? fpga::repairNetRouteGaps(
                 *task.net, binding_index,
@@ -4527,9 +4602,11 @@ bool RouteDesign::repairTaskGapsImpl(
             retained->back().type != Wire::WIRE_TILE_PIN)
             return false;
 
-        size_t free_docking = max_states / 4;
+        fpga::RouteRepair fork_repair(*task.net, binding_index, cancelled, max_states, 200,
+                                     audit_failure, preemption, incoming);
+        size_t free_bridge_states = max_states / 4;
         size_t occupied_docking = max_states / 4;
-        const auto dock_from_prefix = [&](bool allow_cut, size_t &budget)
+        const auto repair_from_prefix = [&](bool allow_cut, size_t &budget)
         {
             auto last_gap = std::ranges::find(*retained | std::views::reverse, Wire::WIRE_GAP, &Wire::type);
             if (last_gap != retained->rend() && last_gap->to_node_type == CB_NODE_DST)
@@ -4537,19 +4614,19 @@ bool RouteDesign::repairTaskGapsImpl(
                 size_t island_budget = budget / 2;
                 const size_t resume = last_gap.base() - retained->begin();
                 if (resume < retained->size() &&
-                    repairFromRetainedFork(*this, task, binding_index, *retained, index,
+                    repairFromRetainedFork(*this, task, binding_index, *retained, fork_repair, index,
                                            allow_cut, allow_complete_victim, island_budget, resume))
                     return true;
                 budget -= budget / 2 - island_budget;
             }
-            return repairFromRetainedFork(*this, task, binding_index, *retained, index,
+            return repairFromRetainedFork(*this, task, binding_index, *retained, fork_repair, index,
                                           allow_cut, allow_complete_victim, budget, retained->size());
         };
-        if (incoming && dock_from_prefix(false, free_docking))
+        if (incoming && repair_from_prefix(false, free_bridge_states))
             return true;
         if (!route_preemption_enabled)
             return false;
-        if (incoming && dock_from_prefix(true, occupied_docking))
+        if (incoming && repair_from_prefix(true, occupied_docking))
             return true;
 
         const Wire &output = retained->front();
@@ -4557,7 +4634,7 @@ bool RouteDesign::repairTaskGapsImpl(
         if (!departure)
             return false;
         const Coord sink = retained->back().from;
-        size_t takeoff_states = max_states - 2 * (max_states / 4) + free_docking + occupied_docking;
+        size_t takeoff_states = max_states - 2 * (max_states / 4) + free_bridge_states + occupied_docking;
         return visitTakeoffJumps(*this, *departure, output.local, CB_NODE_LOCAL, sink,
             [&](const Wire &first, Tile &)
             {

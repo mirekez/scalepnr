@@ -172,6 +172,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Any cuts follow the blocking repair in item 5.1. On a source restart,
      a jump using the final allowed Tile crossing must land in the sink Tile
      to receive a search label (6.2_repair_last_physical_hop).
+     From an earlier source-connected DST, Repair may use angle-guided
+     search at any distance to the retained island or private input.
+     Keep the prefix through that landing and install the complete bridge
+     before releasing the replaced segment. Docking stays within five Tiles.
 7. RouteMoving.cpp moving Destination forward fast trace
    7.0. moving_destination_find_branch: **Select a Fanout branch point.**
      `moveUnfinishedCell()` tries the indexed source-connected branches first.
