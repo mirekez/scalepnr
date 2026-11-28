@@ -114,34 +114,22 @@ void run(int mode) {
  // Select and commit first, then route every input recursively. There is no
  // input-proof allowance and no budget-driven deferral to a later operation.
  bool done = false;
- bool failed_after_cut = false;
  {
     pnr::RouteCongestionTrace trace(task.net_name, "recursive_order",
                                    {wi, ti, tr, output_net}, &log);
-    try
-    {
-        done = r.moveUnfinishedCell(task, &affected, &task, &reason);
-    }
-
-    catch (const std::runtime_error &error)
-    {
-        if (open || std::string_view(error.what()) !=
-                        "routing failed: requesting connection failed after a routing cut")
-            throw;
-        failed_after_cut = true;
-    }
-
+    done = r.moveUnfinishedCell(task, &affected, &task, &reason);
  }
  std::string text=log.str();size_t work=0,at=0;while((at=text.find("SOURCE_REACHABILITY_POP ",at))!=std::string::npos){++work;++at;}
  at=0;while((at=text.find("INPUT_PROOF_END ",at))!=std::string::npos){auto n=text.find("expanded=",at);require(n!=std::string::npos,"missing input proof counter");work+=std::stoull(text.substr(n+9));++at;}
  require(work==0,"recursive destination moving performed a removed input proof");
  std::cout<<"RESULT done="<<done<<" target="<<receiver->coord.x<<','<<receiver->coord.y<<" input_work="<<work<<" affected="<<affected.size()<<" reason="<<reason<<'\n';
  if(!open) {
-  require(!done && failed_after_cut && r.route_stage_failed,
-          "closed local input failed without ending the stage");
+  require(!done && !r.route_stage_failed && reason.starts_with("recursive input "),
+          "closed local input did not reject the current move: "+reason);
   const auto inputs = r.movingInputTasks(*receiver);
   require(std::any_of(inputs.begin(), inputs.end(), [&](const auto &input)
-                     { return !r.routeTaskIsComplete(input); }),
+                     { return input.net == ti && input.to_port == "I5" &&
+                              !r.routeTaskIsComplete(input); }),
           "closed local input was reported complete");
   f.auditAll();
   return;

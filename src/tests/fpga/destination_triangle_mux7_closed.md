@@ -1,6 +1,6 @@
 # destination_triangle_mux7_closed
 
-Bound failed destination relocation with a disconnected MUXF8 logic input.
+Bound failed destination relocation with a disconnected MUXF7 logic input.
 
 - Keep the register and its completed sibling trunk installed.
 - Start two connected cells in different positions of one Tile.
@@ -16,7 +16,7 @@ Bound failed destination relocation with a disconnected MUXF8 logic input.
 - Share that allowance across compact and typed terminal ingress.
 - Budget exhaustion must not set a forward SRC deadend.
 - Failed driver placement does not prove forward continuation exhausted.
-- Require a hard stage failure when the cut connection stays incomplete.
+- Require Destination Moving to reject the current move without latching a stage failure.
 - Keep the stationary register and original input driver in place.
 - Preserve the completed register trunk.
 - Inspect the live binding and verify the disconnected input stays incomplete.
@@ -25,6 +25,6 @@ Bound failed destination relocation with a disconnected MUXF8 logic input.
 
 History:
 
-- Added bounded backward recursion and aligned failure checks with blocking cuts.
+- Updated the closed control to check the failed move and its live input binding.
 
 Fixture connectivity and node names are vendor-agnostic.

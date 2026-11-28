@@ -16,7 +16,7 @@ Checks
 - Run the real Destination Moving entry point.
 - Count calls to the retired whole-input proof.
 - Require zero input-proof expansions.
-- Require a hard stage failure after the cut.
+- Require Destination Moving to reject the current move without latching a stage failure.
 - Verify a disconnected input remains incomplete.
 - Keep the failed connection inspectable through its live endpoint.
 - Audit live CB and pin leases.
@@ -27,4 +27,4 @@ Checks
 
 History
 
-- Changed completion checks to follow blocking incident routing.
+- Changed completion checks to follow blocking incident routing and verified that a rejected move leaves its input unfinished.
