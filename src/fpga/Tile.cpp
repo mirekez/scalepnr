@@ -4161,6 +4161,19 @@ unsigned Tile::freeElementCount(ElementType type)
     return capacity > used ? capacity - used : 0;
 }
 
+// Check whether this placed element must stay beside a predecessor in the packed chain.
+// Used by strictMoveChainInput() to distinguish independent register lanes.
+bool Tile::hasInputPackingDependency(const rtl::Inst &inst)
+{
+    if (inst.tile.peer != this || inst.pos < 0)
+        return false;
+    const auto type = maybeInstElementType(inst);
+    if (!type)
+        return false;
+    const int bit = elementBitFromPlacedPos(*type, inst.pos);
+    return bit >= 0 && hasNeighbor(*this, *type, bit, false);
+}
+
 bool Tile::hasOccupiedElementNeighbors(rtl::Inst* inst)
 {
     // A timing move may only detach an element with no occupied resource-chain

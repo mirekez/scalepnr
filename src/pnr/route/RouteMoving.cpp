@@ -152,8 +152,10 @@ static int moveElementColumn(MoveElementClass type)
 
 }
 
+// Identify inputs that require a logical driver and sink to move in the same packing cluster.
+// Used by strictMoveCluster(), strictClusterDrivers(), and strictClusterSinks().
 static bool strictMoveChainInput(MoveElementClass driver, MoveElementClass sink,
-                          const rtl::Port *sink_port)
+                                 const rtl::Port *sink_port, rtl::Inst *placed_sink = nullptr)
 {
     if (!sink_port)
     {
@@ -164,7 +166,10 @@ static bool strictMoveChainInput(MoveElementClass driver, MoveElementClass sink,
          driver == MoveElementClass::mux8) &&
         sink == MoveElementClass::fd)
     {
-        return sink_port->name == "D";
+        // During cluster construction the placed lane decides membership. Ordering
+        // already selected members must also work after they have been unplaced.
+        return sink_port->name == "D" && (!placed_sink ||
+            (placed_sink->tile.peer && placed_sink->tile->hasInputPackingDependency(*placed_sink)));
     }
 
     if (sink_port->name != "I0" && sink_port->name != "I1")
@@ -369,6 +374,9 @@ static void appendAttachedPassthroughs(std::vector<rtl::Inst *> &cluster)
 
 }
 
+// Collect the immediate packed drivers of a cluster member.
+// Used by appendClusterDriverFirst(), appendClusterSinkFirst(), and clusterPlacementOrders().
+// Each RTL input names a separate driver whose placed lane determines the dependency.
 static std::vector<rtl::Inst *>
 strictClusterDrivers(rtl::Inst *inst, const std::vector<rtl::Inst *> &cluster)
 {
@@ -401,6 +409,9 @@ strictClusterDrivers(rtl::Inst *inst, const std::vector<rtl::Inst *> &cluster)
     return drivers;
 }
 
+// Collect the immediate packed sinks of a cluster member.
+// Used by clusterPlacementOrders() when choosing a sink-first packing order.
+// Each output can drive several pins with independent placement dependencies.
 static std::vector<rtl::Inst *>
 strictClusterSinks(rtl::Inst *inst, const std::vector<rtl::Inst *> &cluster)
 {
@@ -522,6 +533,8 @@ clusterPlacementOrders(const std::vector<rtl::Inst *> &cluster)
     return orders;
 }
 
+// Collect the placed cells and attached passthroughs that must move with this cell.
+// Used by Moving cluster ownership, placement, input routing, and failure diagnostics.
 std::vector<rtl::Inst *> strictMoveCluster(rtl::Inst *seed)
 {
     std::vector<rtl::Inst *> cluster;
@@ -561,7 +574,7 @@ std::vector<rtl::Inst *> strictMoveCluster(rtl::Inst *seed)
             }
 
             if (!strictMoveChainInput(moveElementClass(driver), inst_type,
-                                      input.port_ref.peer))
+                                      input.port_ref.peer, inst))
             {
                 continue;
             }
@@ -601,7 +614,7 @@ std::vector<rtl::Inst *> strictMoveCluster(rtl::Inst *seed)
 
                 if (!strictMoveChainInput(inst_type, moveElementClass(sink),
                                           sink_conn ? sink_conn->port_ref.peer
-                                                    : nullptr))
+                                                    : nullptr, sink))
                 {
                     continue;
                 }
@@ -1437,6 +1450,36 @@ int moveAttemptLimitFromCells(int cells)
     return std::max(16, cells / 10);
 }
 
+// Check whether an ordinary fixed input has any last arc a forward trace could use.
+// Used by traceMovingConnection() before tracing toward a placed sink.
+// Direct LOCAL and DST edges and the live owners of each occupied JOINT are distinct alternatives.
+static bool fixedInputHasUsablePredecessor(Tile &tile, int pin,
+                                           const RouteDesign::RouteTask &task)
+{
+    auto &cb = *tile.cb_type;
+    cb.ensureDerivedMasks();
+    const auto &joints = cb.local_reachable_joints.get(pin).joint;
+    if (joints == NodeMask{} || (joints & ~tile.cb.joint_busy.jump) != NodeMask{})
+        return true;
+
+    // The root can already be this LOCAL. Direct arcs also bypass all terminal JOINTs.
+    if (routeTileEndpointNodes(tile, *task.from, task.from_port, true).testBit(pin) ||
+        std::ranges::any_of(cb.local_local.values, [&](const auto &row)
+            { return row.second.local.testBit(pin); }) ||
+        std::ranges::any_of(localSearchEntries(cb, pin), [](const auto &entry)
+            { return entry.joint < 0; }))
+        return true;
+
+    return joints.for_each_set_bit([&](int joint)
+    {
+        const auto users = fpga::findNetRoutesByNode(tile, fpga::CB_NODE_JOINT, joint);
+        // A private Const may still have a same-Crossbar replacement. Shared Const
+        // branches stay leased under the endpoint preemption rule.
+        return users.size() < 2 || std::ranges::any_of(users, [](const auto &user)
+            { return !user.net || !user.net->distributed_source; });
+    });
+}
+
 // Finish a placed Moving connection from its live tree or mapped driver output.
 // Used by current-position routing, recursive Moving inputs and route dispatch.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
@@ -1569,15 +1612,20 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // An occupied/reserved terminal LOCAL cannot be preempted by Grounding.
     // Match the ordinary walker: no available mapped input means no legal
     // completion at this placement, so do not enter the recursive trace.
-    const bool has_terminal = std::any_of(
+    const bool io_endpoint = isIOBEndpoint(*task.to);
+    const auto target = std::find_if(
         targets.begin(), targets.end(),
         [&](Tile *tile)
         {
             return tile && tile->cb_type &&
                    pins_for(*tile).for_each_set_bit(
-                       [&](int pin) { return terminal_available(*tile, pin); });
+                       [&](int pin)
+                       {
+                           return terminal_available(*tile, pin) &&
+                                  (io_endpoint || fixedInputHasUsablePredecessor(*tile, pin, task));
+                       });
         });
-    if (!has_terminal)
+    if (target == targets.end())
     {
         router.rememberFailureDecision(std::format(
             "CONNECTION_REJECT reason=no_available_terminal net=\"{}\"",
@@ -1585,6 +1633,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         return false;
     }
 
+    // Physical jumps land at the mapped Crossbar, which can be beside the placed resource.
+    const Coord sink_aim = (*target)->coord;
     auto endpoint = [&](Tile &tile, int pin)
     {
         Wire wire;
@@ -1606,7 +1656,6 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     std::vector<BlockedTerminal> blocked_terminals;
     size_t terminal_probes = 0, docking_calls = 0, docking_forward = 0,
            docking_backward = 0;
-    const bool io_endpoint = isIOBEndpoint(*task.to);
     const int radius = io_endpoint ? 12 : fpga::GROUNDING_RADIUS;
     size_t docking_expansions = fixed_trace_budget * dockingHopLimit(radius);
     auto remember_terminal =
@@ -1779,7 +1828,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 ? &RouteCongestionTrace::current->stream()
             : detailed ? &std::cout
                        : nullptr,
-            {}, task.to->coord,
+            {}, sink_aim,
             routeDebugMatches("SCALEPNR_AUDIT_FORWARD_NET", task.net_name)
                 ? &std::cout
                 : nullptr,
@@ -1856,7 +1905,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (type == fpga::CB_NODE_DST && !router.fanout_preemption_enabled)
                 continue;
             if (!RouteDesign::visitTakeoffJumps(router, *tile, node, type,
-                    task.to->coord, [&](const Wire &takeoff, Tile &landing)
+                    sink_aim, [&](const Wire &takeoff, Tile &landing)
                     {
                         if (suffix.budget_exhausted ||
                             (tile->cb.src_deadend.jump.testBit(takeoff.jump) &&
@@ -1866,7 +1915,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         if (!RouteDesign::preemptTakeoff(&router, takeoff, task,
                                 allow_complete_victim, &released) ||
                             !suffix.run(&landing, fpga::CB_NODE_DST, takeoff.dst,
-                                        task.to->coord, 1) || suffix.fragments.empty())
+                                        sink_aim, 1) || suffix.fragments.empty())
                             return false;
                         auto &first = suffix.fragments.front();
                         if (first.type == Wire::WIRE_ROUTE_EDGE)
@@ -6209,6 +6258,9 @@ bool RouteDesign::moveUnfinishedTrunk(
 {
     BlockingRouteRepair repair(*this, task, true);
     std::vector<rtl::Inst *> moved_sink;
+    std::string local_reason;
+    if (!fail_reason)
+        fail_reason = &local_reason;
     bool completed = moveUnfinishedTrunkImpl(
         task, moved_tasks, fail_reason, released_prefixes, source_moved,
         candidate_retryable, moved_sink);
@@ -6228,7 +6280,8 @@ bool RouteDesign::moveUnfinishedTrunk(
     }
 
     if (!completed && !moved_sink.empty() && !route_stage_failed)
-        failRouting(&task, "could not finish the trunk or its inputs after moving the sink");
+        failRouting(&task, fail_reason->empty() ? "could not finish the trunk or its inputs after moving the sink"
+                                                : *fail_reason);
     return repair.finish(completed);
 }
 
@@ -7260,7 +7313,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                         return preemptTakeoff(this, first, task, true, &released,
                                               false, traced_landing);
                     };
-                return traceBackwardToTakeoff(
+                auto route = traceBackwardToTakeoff(
                     *target_tile, pin_nodes, old_coord, backward_index,
                     [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
                     {
@@ -7273,6 +7326,18 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                     { return !candidate_positions(tile).empty(); },
                     RouteSearchEngine::moving_trunk, std::move(blocked), fixed_takeoffs,
                     std::move(fixed_preemption), grounding);
+                reverse_expanded += route.expanded;
+                reverse_incoming_edges += route.incoming_edges;
+                reverse_near_source_edges += route.source_neighborhood_edges;
+                reverse_probe_calls += route.probe_calls;
+                reverse_tile_visit_rejects += route.tile_visit_reject_count;
+                if (grounding && debug_source())
+                    PNR_LOG1("ROUT", "occupied Grounding trace: tile=({},{}) dst={} "
+                             "expanded={} incoming={} probes={} limit={} success={}",
+                             target_tile->coord.x, target_tile->coord.y, grounding->dst,
+                             route.expanded, route.incoming_edges, route.probe_calls,
+                             route.expansion_limit_reached, route.success);
+                return route;
             };
 
             const BackwardBlockedTakeoffProbe blocked_takeoff =
@@ -7379,18 +7444,11 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                     std::move(backward_route.diagnostic_fragments));
             }
 
-            reverse_expanded += backward_route.expanded;
             // The compact terminal table is not exhaustive for typed
             // LOCAL/JOINT chains. Preserve the trace's evidence across
             // all endpoint mappings.
             free_terminal_ingress |=
                 backward_route.free_terminal_ingress;
-            reverse_incoming_edges += backward_route.incoming_edges;
-            reverse_near_source_edges +=
-                backward_route.source_neighborhood_edges;
-            reverse_probe_calls += backward_route.probe_calls;
-            reverse_tile_visit_rejects +=
-                backward_route.tile_visit_reject_count;
             if (backward_route.success)
             {
                 break;

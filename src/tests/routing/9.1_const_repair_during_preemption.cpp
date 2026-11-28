@@ -67,6 +67,16 @@ void checkConstGrounding(bool alternate, bool shared_joint = false)
     const auto peer_id = net.routeId(net.findRouteBinding(
         sibling.from, sibling.to, sibling.from_port, sibling.to_port, sibling.net_name).index);
     mesh.router.route_preemption_enabled = true;
+    if (shared_joint)
+    {
+        mesh.router.moving_trunks_stage = true;
+        const auto before = work(Engine::moving_destination);
+        require(!pnr::route_detail::traceMovingConnection(mesh.router, task, true) &&
+                    work(Engine::moving_destination) == before,
+                "fixed-position trace searched beyond a protected shared Const at every sink entry");
+        mesh.router.moving_trunks_stage = false;
+    }
+
     std::string reason;
     const bool routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     const bool repairable = alternate && !shared_joint;

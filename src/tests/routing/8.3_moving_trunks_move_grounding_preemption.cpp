@@ -1,13 +1,44 @@
 #include "Mesh.h"
+#include "RouteMoving.h"
 
 namespace routing_engines
 {
+
+// Check whether Moving keeps a colocated mux with the register it drives.
+// Used by case83() for both the fabric-input and mandatory packing topologies.
+static void checkRegisterCluster(bool mandatory)
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord site{4, 4};
+    auto &tile = mesh.tile(site);
+    auto &elements = tile.tile_type->elements;
+    elements.push_back({.name = "mux", .type = ELEMENT_MUXF8});
+    elements.push_back({.name = "register", .type = ELEMENT_FD});
+    if (mandatory)
+    {
+        elements[elements.size() - 2].right_blockers[0] = 1;
+        elements.back().left_blockers[0] = 1;
+    }
+
+    auto &driver = mesh.cell(site, "driver", {{"O", true}}, false, "MUXF8", 2);
+    auto &sink = mesh.cell(site, "sink", {{"D", false}}, false, "FDRE", 0);
+    mesh.net(driver, "O", sink, "D", "data");
+    tile.invalidatePlacementCaches();
+    const auto sink_cluster = pnr::route_detail::strictMoveCluster(&sink);
+    const auto driver_cluster = pnr::route_detail::strictMoveCluster(&driver);
+    require(std::ranges::count(sink_cluster, &driver) == int(mandatory) &&
+                std::ranges::count(driver_cluster, &sink) == int(mandatory),
+            "Moving grouped a mux and register differently from their packing dependency");
+}
 
 // Move a blocked sink to the first packable Grounding and repair its transit victim.
 // Used by runRoutingEngineRegression() for 8.3_moving_trunks_move_grounding_preemption.
 void case83()
 {
     using namespace fpga;
+    checkRegisterCluster(false);
+    checkRegisterCluster(true);
     Mesh mesh;
     const Coord old_driver{1, 4}, new_driver{2, 4}, relay{4, 4};
     const Coord old_sink{7, 4}, bad_sink{8, 4}, new_sink{8, 5}, farther_sink{9, 4};

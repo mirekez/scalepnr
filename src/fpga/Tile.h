@@ -129,6 +129,9 @@ struct Tile
     // Apply the sparse occupancy quota without removing any physical position bits.
     unsigned packingCapacity(unsigned positions) const;
     unsigned freeElementCount(ElementType type);
+    // Check a placed element's lane for a mandatory upstream packing dependency.
+    // Used by strictMoveChainInput() when classifying register data inputs.
+    bool hasInputPackingDependency(const rtl::Inst &inst);
     bool hasOccupiedElementNeighbors(rtl::Inst* inst);
     // Return the exact position tryAdd would select without assigning the cell
     // or consuming any Element resource.
