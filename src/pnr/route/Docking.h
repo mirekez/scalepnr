@@ -722,8 +722,8 @@ DockingResult dockGrounding(
 // Dock a source-connected fork to the cut binding's retained DST or private input.
 // Used by Repair to validate a new suffix, including an occupied branch Takeoff.
 DockingResult dockRetainedBoundary(fpga::Tile &anchor, int dst, fpga::Tile &target,
-                                fpga::CBNodeNameType kind, int node,
-                                NodeMask reserved_joints, BackwardResolveIndex &index,
+                                fpga::CBNodeNameType kind, int node, NodeMask reserved_joints,
+                                const NodeMask &private_joints, BackwardResolveIndex &index,
                                 bool allow_takeoff, size_t &budget);
 
 // Search forward from a mapped driver LOCAL to the exact DST in a traced suffix.
