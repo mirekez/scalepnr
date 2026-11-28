@@ -102,6 +102,32 @@ struct DockingOptions
     }
 };
 
+// Lease one typed node while its outgoing edges are being searched.
+// Used by driver Docking and by the sink JOINT walk to exclude its active path.
+struct DockingNodeLease
+{
+    NodeMask &occupied;
+    int node;
+    bool was_busy;
+
+    // Claim the node while preserving the existing owner of an approved occupied Takeoff.
+    // Used by DriverDockingSearch and visitGroundingJoints() before descending.
+    DockingNodeLease(NodeMask &occupied, int node)
+        : occupied(occupied), node(node), was_busy(occupied.testBit(node))
+    {
+        occupied.setBit(node);
+    }
+
+    // Release only a lease added by this branch.
+    // Used when driver Docking or visitGroundingJoints() returns.
+    ~DockingNodeLease()
+    {
+        if (!was_busy)
+            occupied.clearBit(node);
+    }
+
+};
+
 // One landing and the edge toward the sink, owned by the current call.
 struct DockingHop
 {
@@ -112,6 +138,7 @@ struct DockingHop
     fpga::Wire edge_to_terminal;
     std::span<const fpga::Wire> internal_edges;
     int depth = 0;
+    const DockingPathLink<fpga::Wire> *terminal_chain = nullptr;
 
     bool contains(const fpga::Tile &candidate, int node) const
     {
@@ -139,10 +166,13 @@ struct DockingHop
                (toward_terminal ? toward_terminal->tileVisits(candidate) : 0);
     }
 
-    // Publish the walked suffix with the exact physical annotations.
-    // Used by suffix() for accepted paths and requested diagnostics.
+    // Emit the accepted CB hops and the exact arcs into the mapped sink pin.
+    // Used by suffix(), retained-landing joins and recursive appendSuffix() calls.
+    // Each link describes a distinct programmable arc in route order.
     void appendSuffix(std::vector<fpga::Wire> &path) const
     {
+        for (auto *link = terminal_chain; link; link = link->parent)
+            path.push_back(link->value);
         path.insert(path.end(), internal_edges.begin(), internal_edges.end());
         if (!toward_terminal)
             return;
@@ -285,7 +315,48 @@ AnchorLandings freeAnchorLandings(fpga::Tile &tile, fpga::CBNodeNameType kind, i
     return landings;
 }
 
-// Search backward over available arcs to the exact anchor reached by the forward trace.
+// Walk the sink Crossbar from its mapped LOCAL through free JOINTs to a landing DST.
+// Used by dockGroundingFromSink() for paths longer than the compact terminal entries.
+bool visitGroundingJoints(fpga::Tile &tile, int pin, const BackwardTerminalNode &node,
+                          const DockingPathLink<fpga::Wire> *suffix, const DockingOptions &options,
+                          DockingResult &result, absl::FunctionRef<bool(const DockingHop &)> visit)
+{
+    using namespace fpga;
+    return FullSearch::predecessors(*tile.cb_type, node.type, node.node,
+        [&](CBNodeNameType kind, int id)
+        {
+            if (options.stopped())
+                return true;
+            const BackwardTerminalNode previous{&tile, kind, id};
+            if (kind == CB_NODE_DST)
+            {
+                if (!suffix || suffix->size < 3)
+                    return false;
+                const DockingPathLink<Wire> path{typedDockingEdge(previous, node), suffix};
+                Wire endpoint;
+                endpoint.type = Wire::WIRE_TILE_PIN;
+                endpoint.from = endpoint.to = tile.coord;
+                endpoint.local = pin;
+                endpoint.pos = ROUTE_POS_TRANSIT;
+                endpoint.setPinDirection(TILE_PIN_INPUT);
+                return visit({&tile, id, dstName(tile, id), nullptr, {},
+                              std::span<const Wire>{&endpoint, 1}, 0, &path});
+            }
+
+            if (kind != CB_NODE_JOINT || tile.cb.joint_busy.jump.testBit(id) ||
+                options.reserved_terminal_joints.testBit(id))
+                return false;
+            if (!options.expand())
+                return true;
+            ++result.backward_pop_count;
+            countRouteSearchExpansion(RouteSearchEngine::docking_backward);
+            const DockingNodeLease lease{tile.cb.joint_busy.jump, id};
+            const DockingPathLink<Wire> edge{typedDockingEdge(previous, node), suffix};
+            return visitGroundingJoints(tile, pin, previous, &edge, options, result, visit);
+        });
+}
+
+// Join a compact or multi-JOINT sink entry to the exact anchor of the forward trace.
 // Used by dockGrounding() for ordinary Grounding and dockIOB() for I/O sinks.
 DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                                 const std::string &anchor_wire,
@@ -671,8 +742,45 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
     }
 
 
+    // A mapped input may have free DSTs beyond the two-JOINT compact table.
+    // Check physical joins before spending the remaining budget on a longer approach.
+    const auto long_entries = [&](bool nearby)
+    {
+        return fullSearch(pin_nodes, 0, CB_MAX_NODES, [&](int pin)
+        {
+            if (target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.local.testBit(pin) ||
+                target_tile.cb_type->local_reachable_joints.get(pin).joint == NodeMask{})
+                return false;
+            return visitGroundingJoints(target_tile, pin, {&target_tile, fpga::CB_NODE_LOCAL, pin},
+                nullptr, options, result, [&](const DockingHop &root)
+                {
+                    const bool anchor_here = !options.source_local && &anchor_tile == root.tile &&
+                                             anchor_node == root.dst;
+                    if (target_tile.cb.dst_busy.jump.testBit(root.dst) && !anchor_here)
+                        return false;
+                    if (anchor_here)
+                        return finish(root, false);
+                    if (nearby)
+                    {
+                        if (options.max_depth == 0)
+                            return false;
+                        if (const auto *sources = sources_for(root))
+                            try_nearby(try_nearby, root, *sources, nullptr);
+                    }
+
+                    else
+                        walk(walk, root, false);
+                    return result.success || options.stopped();
+                });
+        });
+    };
+
+    if (!result.success && !options.stopped())
+        long_entries(true);
     if (!result.success && !options.stopped())
         terminals(false);
+    if (!result.success && !options.stopped())
+        long_entries(false);
     if (!result.success && options.stopped())
     {
         // A budget stop can leave a free sink entry untried.
@@ -695,32 +803,6 @@ struct TakeoffTileVisit
     unsigned visits(const fpga::Tile &candidate) const
     {
         return (&tile == &candidate) + (previous ? previous->visits(candidate) : 0);
-    }
-
-};
-
-// Lease one typed node while its outgoing edges are being searched.
-// Used by DriverDockingSearch::next() and visitBlockedJumps().
-struct TakeoffNodeLease
-{
-    NodeMask &occupied;
-    int node;
-    bool was_busy;
-
-    // Claim the node while preserving the existing owner of an approved occupied Takeoff.
-    // Used by next() and visitBlockedJumps() before descending.
-    TakeoffNodeLease(NodeMask &occupied, int node)
-        : occupied(occupied), node(node), was_busy(occupied.testBit(node))
-    {
-        occupied.setBit(node);
-    }
-
-    // Release only a lease added by this branch.
-    // Used when next() or visitBlockedJumps() returns.
-    ~TakeoffNodeLease()
-    {
-        if (!was_busy)
-            occupied.clearBit(node);
     }
 
 };
@@ -823,7 +905,7 @@ struct DriverDockingSearch
 
         --expansions_left;
         countRouteSearchExpansion(RouteSearchEngine::docking_forward);
-        const TakeoffNodeLease lease{occupied, node};
+        const DockingNodeLease lease{occupied, node};
         const BackwardTerminalNode from{&tile, type, node};
         const auto edge_to = [&](fpga::Tile &target, fpga::CBNodeNameType to, int id)
         {
@@ -920,10 +1002,10 @@ struct DriverDockingSearch
                         return true;
                     }
 
-                    const TakeoffNodeLease local_lease{driver.cb.local_busy.local, local};
-                    const TakeoffNodeLease src_lease{sources, src};
-                    const TakeoffNodeLease entry_joint_lease{busy_joints, joints.joint2};
-                    const TakeoffNodeLease exit_joint_lease{busy_joints, joints.joint};
+                    const DockingNodeLease local_lease{driver.cb.local_busy.local, local};
+                    const DockingNodeLease src_lease{sources, src};
+                    const DockingNodeLease entry_joint_lease{busy_joints, joints.joint2};
+                    const DockingNodeLease exit_joint_lease{busy_joints, joints.joint};
                     const TakeoffTileVisit start{driver};
                     const Path first{std::move(takeoff), nullptr};
                     if (land(target, fpga::CB_NODE_DST, landing.dst_node, start, 1, first,

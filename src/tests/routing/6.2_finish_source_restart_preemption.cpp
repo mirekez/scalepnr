@@ -58,6 +58,41 @@ void checkFullSearchRestart()
     m.audit();
 }
 
+// Ground the private input from a completed sibling crossing the sink on its way to another load.
+// Used by case62() to exercise a blocked retained DST beside a usable same-source landing.
+void checkSiblingLanding()
+{
+    Mesh mesh;
+    const Coord source{1, 3}, sink{7, 3}, peer{8, 6}, fork{4, 3};
+    auto task = connection(mesh, source, sink);
+    auto &load = mesh.cell(peer, "sibling", {{"I0", false}});
+    mesh.net(*task.from, "O", load, "I0", "request");
+    auto sibling = mesh.task(*task.net, *task.from, load);
+    const auto original = mesh.line({source, fork, {5, 3}, sink});
+    constexpr int alternate = 46, joint = 57;
+    Route through{mesh.pin(source, output_local, true),
+                  mesh.jump(source, {4, 6}, output_local, landing_node, 1, true),
+                  mesh.jump({4, 6}, sink, landing_node, alternate),
+                  mesh.jump(sink, peer, alternate)};
+    mesh.ground(through, peer, landing_node);
+    Route expected(through.begin(), through.begin() + 3);
+    mesh.ground(expected, sink, alternate, input_local, joint);
+    const size_t binding = mesh.store(task, original);
+    const size_t sibling_binding = mesh.store(sibling, through);
+    mesh.cut(task, binding, fork, original[2].jump);
+    mesh.tile(fork).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    mesh.finalize();
+
+    require(fpga::repairNetRouteGaps(*task.net, binding, {}, 1, 30, {}),
+            "the private input did not Ground from its sibling's connected landing");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(sibling), through);
+    mesh.audit();
+    require(fpga::discardNetBranch(*sibling.net, sibling_binding), "could not remove the donor branch");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+
 // Repair a retained GAP only after proving the exact blocked terminal ingress.
 // Used by case62() to check a proved Grounding cut and blocking repair.
 void checkEndpointPreemption()
@@ -85,12 +120,13 @@ void checkEndpointPreemption()
 
 } // namespace
 
-// Exercise source restart with fast and full search and repair with an occupied endpoint.
+// Exercise source restart, sibling Grounding, and blocking repair of an occupied endpoint.
 // Used by runRoutingEngineRegression() for 6.2_finish_source_restart_preemption.
 void case62()
 {
     checkAngleGuidedRestart();
     checkFullSearchRestart();
+    checkSiblingLanding();
     checkEndpointPreemption();
 }
 

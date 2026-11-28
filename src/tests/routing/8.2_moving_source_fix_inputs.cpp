@@ -78,6 +78,42 @@ void checkActiveFeedbackDriver(bool at_current_placement)
     mesh.audit();
 }
 
+// Keep a moved driver's former trunk as a Fanout task rooted at its new Takeoff.
+// Used by case82() to check Moving Trunks' handoff of a disconnected output.
+void checkDisplacedDriverOutput()
+{
+    Mesh mesh;
+    const Coord old{1, 3}, selected{3, 5}, fork{5, 5}, sink{8, 5}, sibling{5, 2};
+    auto &driver = mesh.cell(old, "driver", {{"O", true}}, true);
+    auto &load = mesh.cell(sink, "trunk_sink", {{"I0", false}});
+    auto &consumer = mesh.cell(sibling, "former_sink", {{"I0", false}});
+    load.outline.fixed = true;
+    mesh.packable(selected);
+    auto &net = mesh.net(driver, "O", load, "I0", "signal");
+    mesh.net(driver, "O", consumer, "I0", "signal");
+    auto trigger = mesh.task(net, driver, load);
+    const auto displaced = mesh.task(net, driver, consumer);
+    mesh.store(displaced, mesh.line({old, {3, 3}, sibling}));
+    const auto trunk = mesh.line({selected, fork, sink});
+    Route branch{trunk[0], trunk[1], mesh.jump(fork, sibling, landing_node)};
+    mesh.ground(branch, sibling, landing_node);
+    mesh.finalize();
+
+    std::string reason;
+    const bool moved = mesh.router.moveUnfinishedTrunk(trigger, nullptr, &reason);
+    require(moved, reason);
+    expectPath(mesh.route(trigger), trunk);
+    auto &fanouts = mesh.router.fanout_route_todo;
+    require(driver.coord == selected && fanouts.size() == 1 &&
+                fanouts.front().to == &consumer && fanouts.front().fanout &&
+                !mesh.router.routeTaskIsComplete(displaced),
+            "Moving must hand the former driver output to Fanouts");
+    mesh.router.fanout_stage = true;
+    require(mesh.router.routeFanoutTask(fanouts.front()), "Fanouts could not reconnect the former trunk");
+    expectPath(mesh.route(displaced), branch);
+    mesh.audit();
+}
+
 // Resolve a saved logical driver to its current physical source before Moving.
 // Used by case82() to cover a task retained across source legalization.
 void checkRetargetedSource()
@@ -113,6 +149,7 @@ void case82()
     checkActiveFeedbackDriver(true);
     checkActiveFeedbackDriver(false);
     checkRetargetedSource();
+    checkDisplacedDriverOutput();
 }
 
 } // namespace routing_engines

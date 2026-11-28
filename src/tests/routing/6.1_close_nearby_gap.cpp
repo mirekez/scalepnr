@@ -9,14 +9,12 @@ namespace
 // Reconnect an eight-jump detour through repeated Tiles while preserving the cut endpoints.
 // Used by case61() for the captured Moving Trunks gap geometry.
 // Each decoy DST has distinct physical successors which must be loaded into the fixture.
-void checkRetainedDstDetour()
+void checkRetainedDstDetour(bool shared_start)
 {
     Mesh m;
     auto task = connection(m, {2, 1}, {9, 1});
     const auto original = m.line({{2, 1}, {3, 1}, {4, 1}, {8, 1}, {9, 1}});
     const size_t binding = m.store(task, original);
-    m.cut(task, binding, {4, 1}, original[3].jump);
-    m.tile({4, 1}).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
     m.jump({4, 1}, {4, 2}, landing_node, 100);
     for (int lane = 0; lane < 9; ++lane)
         for (int input = 100; input <= 108; ++input)
@@ -32,6 +30,50 @@ void checkRetainedDstDetour()
         m.jump({0, 5}, {4, 1}, 46, 47),
         m.jump({4, 1}, {8, 1}, 47, landing_node)};
     expected.insert(expected.end(), original.end() - 3, original.end());
+    std::optional<Task> sibling, keeper;
+    Route branch;
+    if (shared_start)
+    {
+        const Coord peer{9, 8};
+        auto &load = m.cell(peer, "sibling", {{"I0", false}});
+        m.net(*task.from, "O", load, "I0", "request");
+        sibling = m.task(*task.net, *task.from, load);
+        sibling->fanout = true;
+        branch.assign(expected.begin(), expected.begin() + 5);
+        branch.push_back(m.jump({9, 6}, peer, 42));
+        m.ground(branch, peer, landing_node);
+        auto &local_load = m.cell({4, 1}, "landing_owner", {{"I0", false}});
+        m.net(*task.from, "O", local_load, "I0", "request");
+        keeper = m.task(*task.net, *task.from, local_load);
+        keeper->fanout = true;
+        Route endpoint(original.begin(), original.begin() + 3);
+        m.ground(endpoint, {4, 1}, landing_node);
+        m.finalize();
+        m.router.fanout_stage = true;
+        require(m.router.routeFanoutTask(*keeper), "could not route the owner of the fork DST");
+        expectPath(m.route(*keeper), endpoint);
+        require(m.router.routeFanoutTask(*sibling), "could not establish the two shared jumps");
+        m.router.fanout_stage = false;
+        expectPath(m.route(*sibling), branch);
+    }
+    m.cut(task, binding, {4, 1}, original[3].jump);
+    if (sibling)
+    {
+        const auto sibling_index = task.net->findRouteBinding(
+            sibling->from, sibling->to, "O", "I0", sibling->net_name).index;
+        const auto terminal_index = task.net->findRouteBinding(
+            keeper->from, keeper->to, "O", "I0", keeper->net_name).index;
+        auto &borrowed = *fpga::routeBindingStorage(task.net->routes[sibling_index]);
+        auto &owned = *fpga::routeBindingStorage(task.net->routes[terminal_index]);
+        borrowed[2].owns_landing = false;
+        borrowed[3].owns_dst = false;
+        owned[owned.size() - 2].owns_dst = true;
+        const auto found = fpga::findNetOwnersByNode(m.tile({4, 1}), fpga::CB_NODE_DST, landing_node);
+        require(std::ranges::none_of(found, [&](const auto &r) { return r.net == task.net && r.binding_index == sibling_index; }),
+                "the through branch must borrow the landing from its sibling");
+        m.audit();
+    }
+    m.tile({4, 1}).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
     m.finalize();
     auto index = m.router.backwardDockingIndex({5, 5}, 10);
     const fpga::RepairIncomingSources incoming = [&](Coord at, fpga::CBNodeNameType type,
@@ -43,6 +85,13 @@ void checkRetainedDstDetour()
     require(work(Engine::repair_full) - before < 512, "the decoy consumed the GAP allowance");
     expectPath(m.route(task), expected);
     m.audit();
+    if (sibling)
+    {
+        expectPath(m.route(*sibling), branch);
+        require(fpga::discardNetBranch(*task.net, binding), "could not remove the repaired branch");
+        expectPath(m.route(*sibling), branch);
+        m.audit();
+    }
 }
 
 } // namespace
@@ -67,7 +116,8 @@ void case61()
     require(work(Engine::repair_full) > before, "local GAP did not enumerate full successors");
     expectPath(m.route(task), proposed);
     m.audit();
-    checkRetainedDstDetour();
+    checkRetainedDstDetour(false);
+    checkRetainedDstDetour(true);
 }
 
 } // namespace routing_engines

@@ -3,10 +3,67 @@
 namespace routing_engines
 {
 
-// Ground to the exact reached DST through a free JOINT despite an earlier disconnected sink entry.
+// Ground through three consecutive JOINTs only while the entire chain is usable.
+// Used by case31() to check the full search from an adjacent trace anchor.
+static void groundThroughThreeJoints()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{2, 5}, anchor{3, 5}, sink{4, 5};
+    const auto takeoff = mesh.jump(source, anchor, output_local, landing_node, 0, true);
+    const auto hop = mesh.jump(anchor, sink, landing_node);
+    const auto task = connection(mesh, source, sink);
+    constexpr int first = 51, middle = 36, last = 14;
+    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, first);
+    mesh.arc(sink, CB_NODE_JOINT, first, CB_NODE_JOINT, middle);
+    mesh.arc(sink, CB_NODE_JOINT, middle, CB_NODE_JOINT, last);
+    mesh.arc(sink, CB_NODE_JOINT, last, CB_NODE_JOINT, middle);
+    mesh.arc(sink, CB_NODE_JOINT, last, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+
+    auto &target = mesh.tile(sink);
+    const auto before = target.cb.joint_busy.jump;
+    NodeMask pins, reserved;
+    pins.setBit(input_local);
+    reserved.setBit(middle);
+    const auto dock = [&](const NodeMask &blocked)
+    {
+        size_t budget = 24;
+        return pnr::dockGrounding(mesh.tile(anchor), landing_node, {}, target, pins,
+                                  5, 5, false, blocked, nullptr, false, false, &budget);
+    };
+    require(!dock(reserved).success, "reserved middle JOINT used for Grounding");
+    target.cb.joint_busy.jump.setBit(middle);
+    require(!dock({}).success && target.cb.joint_busy.jump.testBit(middle),
+            "Grounding used or released an occupied middle JOINT");
+    target.cb.joint_busy.jump.clearBit(middle);
+
+    const auto route = dock({});
+    require(route.success && route.fragments.size() == 6, "long Grounding chain was omitted");
+    const auto &path = route.fragments;
+    require(path[0].jump == hop.jump && path[0].dst == landing_node &&
+            path[1].from_node == landing_node && path[1].to_node == first &&
+            path[2].from_node == first && path[2].to_node == middle &&
+            path[3].from_node == middle && path[3].to_node == last &&
+            path[4].from_node == last && path[4].to_node == input_local &&
+            path.back().type == Wire::WIRE_TILE_PIN && path.back().local == input_local,
+            "Grounding must return the exact physical jump and every sink Crossbar arc");
+    require(target.cb.joint_busy.jump == before, "Grounding left a branch leased");
+    Route traced;
+    require(fixedTrace(mesh, task, anchor, landing_node, traced, true),
+            "forward trace failed to enter multi-JOINT full Grounding");
+    fpga::releaseRouteLeases(traced);
+    Route complete{mesh.pin(source, output_local, true), takeoff};
+    complete.insert(complete.end(), path.begin(), path.end());
+    mesh.store(task, std::move(complete));
+    mesh.audit();
+}
+
+// Check exact anchor joins, compact Grounding and longer sink Crossbar paths.
 // Used by 3.1_start_grounding_within_five.
 void case31()
 {
+    groundThroughThreeJoints();
     Mesh m;
     const Coord start{0, 2}, outside{3, 2}, boundary{4, 2}, sink{9, 2};
     auto task = connection(m, start, sink);

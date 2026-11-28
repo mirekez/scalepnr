@@ -8292,14 +8292,8 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
             continue;
         }
 
-        for (const auto &snapshot : binding_snapshots)
-        {
-            if (!snapshot.route.empty() &&
-                snapshot.binding_index < snapshot.net->routes.size() &&
-                snapshot.net->routeCanBePreempted())
-                rememberCutRoute(*snapshot.net, snapshot.binding_index);
-        }
-
+        // Moving released these output trees. Their replacement tasks start
+        // from the new placement; preemption already recorded its transit cuts.
         size_t displaced_fanouts = 0;
         size_t displaced_trunks = 0;
         for (RouteTask &replacement : displaced_outputs)

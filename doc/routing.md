@@ -90,7 +90,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      free physical landing DSTs by Tile. The reverse search intersects those
      DSTs with the first relay's arrivals that can reach its chosen SRC.
      Each expansion for this join uses the same Grounding budget as the
-     recursive search through longer paths to the exact anchor.
+     recursive search through longer paths to the exact anchor. Sink-side full search also
+     follows longer free JOINT chains to the mapped LOCAL, checking each JOINT
+     against live occupancy and packed input reservations under the same budget.
    3.3. docking_sink_preemption: **Endpoint preemption proof.** If free routing fails,
      `traceFixedConnection()` can preempt only after bounded Grounding proves
      a complete path. The proof identifies the occupied first jump for
@@ -144,11 +146,13 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      before `RouteRepair::run()` inserts the replacement into the route.
      For two nearby retained DSTs, `traceNearbyGapBackward()` can follow
      physical predecessors from the end when the reverse index is available.
+     It can join the connected hops of a sibling leaving the GAP start.
      It passes the selected jumps to `next()` to verify the forward path.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_source_restart_preemption: **Restart at the driver and prove
      occupied endpoints.** If Repair cannot close the GAP from its starting
-     DST, `RouteRepair::repairFromSource()` restarts at the cut binding's
+     DST, a completed sibling passing through the sink Tile can Ground a
+     private input from its leased landing. Otherwise `RouteRepair::repairFromSource()` restarts at the cut binding's
      driver LOCAL. It ranks SRC exits by angle outside the repair window and
      enumerates eligible successors inside it to join a retained suffix or
      reach the sink LOCAL. It can call `preemptGroundingTerminal()` for the
@@ -777,7 +781,9 @@ starts.
    whose endpoints change: moving a physical driver invalidates its source
    trees; moving an input invalidates its private suffix, preserving shared
    trunks and surviving branches. Move the cluster and commit the prepared
-   trunk in source-to-sink order.
+   trunk in source-to-sink order. Queue former sinks of the same driver port
+   for Fanouts from the new trunk. Repair any transit cuts made for the
+   selected Takeoff or Grounding before the requesting move returns.
 5. Reconstruct every live ordinary input, including inputs without a stored
    route binding. `moveInputSources()` first skips completed bindings and can
    try normal angle-guided routing at the existing source location. For each
