@@ -222,10 +222,10 @@ bool targetDstCanEnterPin(const fpga::Tile &tile, int dst, NodeMask pins,
             });
 }
 
-// Find a physically incoming path that avoids another input's JOINTs.
-// Used by traceFixedConnection() to reject incompatible packed endpoints.
-// Test each path because a DST can reach the pin through different JOINTs.
-bool targetPinsHaveUnreservedEntryPath(const fpga::Tile &tile, NodeMask pins,
+// Reject sinks whose compact entries and possible longer JOINT chains are all reserved.
+// Used by traceFixedConnection() before it starts a fixed-endpoint trace.
+// Each input and each predecessor JOINT has a different connectivity mask.
+bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
                                        const NodeMask &reserved_joints)
 {
     if (!tile.cb_type)
@@ -242,6 +242,13 @@ bool targetPinsHaveUnreservedEntryPath(const fpga::Tile &tile, NodeMask pins,
                                                       reserved_joints))
                     return true;
             }
+
+            // Full Grounding checks the entire chain when the forward trace is in range.
+            const auto last = tile.cb_type->local_reachable_joints.get(pin).joint & ~reserved_joints;
+            if (last != NodeMask{})
+                for (const auto &[joint, row] : tile.cb_type->joint_joint.values)
+                    if (!reserved_joints.testBit(joint) && (row.joint & last) != NodeMask{})
+                        return true;
 
             return false;
         });

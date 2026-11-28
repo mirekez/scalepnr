@@ -94,9 +94,9 @@ bool leaseLocalOutput(fpga::CBState &state, int src, LocalPath path);
 bool targetDstCanEnterPin(const fpga::Tile &tile, int dst, NodeMask pins,
                           bool reuse_dst = false);
 
-// Check whether a mapped input has an entry avoiding reserved JOINTs.
+// Check whether a compact entry or an unreserved longer JOINT chain may reach a mapped input.
 // Used by traceFixedConnection() before starting a fixed-endpoint trace.
-bool targetPinsHaveUnreservedEntryPath(const fpga::Tile &tile, NodeMask pins,
+bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
                                        const NodeMask &reserved_joints);
 
 } // namespace pnr

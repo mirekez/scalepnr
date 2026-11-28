@@ -2125,7 +2125,7 @@ void logDockingAttemptPaths(const std::string &net_name, Tile &target,
 
 }
 
-// Configure and run the forward trace for one fixed pair of routing endpoints.
+// Trace fixed endpoints whose mapped inputs admit local search or full Grounding.
 // Used by routePlacedConnection(), extendPartialRoute() and routeFanoutConnection().
 bool traceFixedConnection(
     Tile &from, Tile &to, int from_pos, rtl::Inst &dst_inst,
@@ -2159,7 +2159,7 @@ bool traceFixedConnection(
         fpga::packedInputJointReservations(to, &dst_inst, to_port);
     pins &= ~to.pin_state.leased_nodes;
     if (pins == NodeMask{} ||
-        !targetPinsHaveUnreservedEntryPath(to, pins, reserved_joints))
+        !targetPinsMayHaveUnreservedEntry(to, pins, reserved_joints))
         return false;
     if (stats)
         ++stats->route_searches;
