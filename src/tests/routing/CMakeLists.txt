@@ -16,8 +16,13 @@ set(routing_engine_cases
     4.4_secondary_register_takeoff
     5.1_repair_after_cut
     5.2_join_retained_fragment
+    5.3_repair_backward_from_retained_src
     6.1_close_nearby_gap
     6.2_finish_source_restart_preemption
+    6.2_repair_last_physical_hop
+    6.2_repair_from_earlier_landing
+    6.2_repair_direct_retained_join
+    6.2_repair_open_landing
     6.3_repair_shared_input_from_fork
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place

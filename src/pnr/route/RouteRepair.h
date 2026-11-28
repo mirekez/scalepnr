@@ -9,6 +9,11 @@
 #include <set>
 #include <string_view>
 
+namespace pnr
+{
+struct BackwardResolveIndex;
+}
+
 namespace fpga
 {
 // Opt-in observations only: counters and numeric expansion identities never
@@ -151,7 +156,14 @@ struct RouteRepair
                 const RepairGroundingPreemption &grounding_preemption,
                 const RepairIncomingSources &incoming_sources);
 
-    bool run();
+    bool run(pnr::BackwardResolveIndex *reverse_index = nullptr);
+
+    // Trace free jumps from a source-connected prefix to the retained entry or input at any distance.
+    // Used by repairFromRetainedFork() before it installs a replacement bridge.
+    bool traceFromPrefixLanding(Tile &start, int dst, Tile &target, CBNodeNameType kind,
+                                  int node, const NodeMask &reserved, size_t &budget,
+                                  std::vector<Wire> &bridge);
+
 
     // Shared source-tree search for GAP fallback, initial routing, and audits.
     static bool repairFromSource(
@@ -166,7 +178,8 @@ struct RouteRepair
         const RepairIncomingSources &incoming_sources = {},
         bool *budget_limited = nullptr,
         bool preview_relocated_source = false,
-        const RepairTakeoff *takeoff = nullptr);
+        const RepairTakeoff *takeoff = nullptr,
+        pnr::BackwardResolveIndex *reverse_index = nullptr);
 
   private:
     using RepairNode = std::tuple<int, int, int, int>;
@@ -191,8 +204,12 @@ struct RouteRepair
             const RepairNode &node,
             absl::FunctionRef<bool(const RepairNode &)> visit,
             bool landings_first = false) const;
+        // Find a direct physical landing which feeds the retained SRC.
+        // Used by visitOrderedSuccessors() for a nearby bound repair.
+        std::optional<RepairNode> directRetainedJoin(
+            Tile &tile, CBNodeNameType kind, int id, const RepairNode &retained_exit) const;
         bool visitOrderedSuccessors(
-            const RepairNode &node, int selected_src,
+            const RepairNode &node, int selected_src, const RepairNode *retained_exit,
             absl::FunctionRef<bool(const RepairNode &, int)> visit);
 
         bool sourceAvailable(Tile &tile, int src) const;
@@ -276,6 +293,22 @@ struct RouteRepair
         void next(const char *phase);
     };
 
+    // A cut binding's fixed driver, shared search allowance and eligibility checks.
+    struct RetainedSourceTrace
+    {
+        const RepairNode &source;
+        pnr::BackwardResolveIndex &index;
+        const std::function<bool()> &cancel;
+        absl::FunctionRef<bool(const RepairNode &, const RepairNode &)> allowed;
+        RepairPhaseTimer &timer;
+        size_t remaining;
+
+        bool connect(std::span<const RepairNode> suffix, const std::set<RepairNode> &detached,
+                     int max_hops, std::vector<RepairNode> &path);
+        bool next(Tile &tile, int src, int hops_left, bool takeoff_only,
+                  std::vector<RepairNode> &path);
+    };
+
     struct GapStep
     {
         Tile *tile;
@@ -307,10 +340,15 @@ struct RouteRepair
         bool new_start;
         bool debug_repair;
         size_t label_limit;
+        bool angle_from_fork = false;
         std::vector<GapStep> steps;
         std::set<std::tuple<int, int, int>> path_dsts;
         int reached = -1;
         Wire grounding;
+
+        // Read the selected jumps in driver-to-sink order.
+        // Used by run() and traceFromPrefixLanding() once next() reaches the boundary.
+        void buildBridge(std::vector<Wire> &bridge) const;
 
         // Reused only for the last expanded incoming DST.
         SharedRepairEdges shared_edges{};

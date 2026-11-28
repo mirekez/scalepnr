@@ -124,7 +124,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      drives its Q pin and the secondary register drives the lane's MUX pin.
      Packing must leave that pin available when the secondary register or its
      neighboring LUT needs it for an external net.
-5. RouteRepair.cpp forward fast trace
+5. RouteRepair.cpp angle-guided Repair
    5.1. **Entry from endpoint preemption.** `preemptTakeoff()` or
      `preemptGroundingTerminal()` cuts proven transit and calls
      `rememberCutRoute()`. After the requester owns its route,
@@ -137,7 +137,16 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    5.2. **Trace toward the retained boundary.** `RouteRepair::run()` starts
      `RouteRepair::next()` at the GAP's starting DST. More than five Tiles
      away on either axis, `fastSearch()` ranks exits toward the retained
-     boundary. The same recursion uses item 6.1 within five Tiles on both axes.
+     boundary. For a GAP starting at the cut, the recursion uses item 6.1
+     within five Tiles on both axes. When starting from a connected prefix DST,
+     Repair may use angle search at any distance, as described in item 6.2.
+   5.3. **Trace backward from a retained SRC to the fixed driver.** When the exact
+     GAP cannot be closed, `repairFromSource()` can start at the first private
+     SRC of the sink-connected fragment. `RetainedSourceTrace::next()` follows
+     physical predecessors by angle at any distance. At the driver, local search
+     must connect its mapped output LOCAL to the reached SRC. Repair installs
+     that prefix with the verified suffix. The backward search shares the
+     source restart's allowance and counts toward `repair_fast`.
 6. RouteRepair.cpp forward full 5x5
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
      `RouteRepair::next()` enumerates departures with `FullSearch::srcNodes()`
@@ -171,7 +180,20 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      and call `preemptTakeoff()` after `repairFromSource()` proves its suffix.
      Share the remaining source label allowance among eligible occupied exits.
      Leave unused labels available to subsequent exits.
-     Any cuts follow the blocking repair in item 5.1.
+     Any cuts follow the blocking repair in item 5.1. On a source restart,
+     a jump using the final allowed Tile crossing must land in the sink Tile
+     to receive a search label (6.2_repair_last_physical_hop).
+     From an earlier source-connected DST, Repair may use angle-guided
+     search at any distance to the retained island or private input.
+     Keep the prefix through that landing and install the complete bridge
+     before releasing the replaced segment. Docking stays within five Tiles.
+     During a source restart near a retained SRC, try a direct jump to a free
+     DST that feeds that SRC before exploring other exits. Validate that
+     physical landing and the remaining suffix against their live leases.
+     If the cut leaves its starting DST free, the preceding Tile still drives
+     it. Repair can angle-trace from that DST straight to the private input
+     and claim the landing when it installs the connection. A different
+     route owning the landing prevents this start.
 7. RouteMoving.cpp moving Destination forward fast trace
    7.0. moving_destination_find_branch: **Select a Fanout branch point.**
      `moveUnfinishedCell()` tries the indexed source-connected branches first.
