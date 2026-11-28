@@ -82,11 +82,13 @@ inline int selectJointToSrc(const fpga::Tile &tile,
     {
         if (tile.cb_type->dst_src.get(from_node).jump.testBit(src))
             return -1;
-        const NodeMask starts = tile.cb_type->dst_joint.get(from_node).joint &
-                                ~tile.cb.joint_busy.jump;
         const NodeMask ends =
             tile.cb_type->src_reachable_joints.get(src).joint &
             ~tile.cb.joint_busy.jump;
+        if (ends == NodeMask{})
+            return -2;
+        const NodeMask starts = tile.cb_type->dst_joint.get(from_node).joint &
+                                ~tile.cb.joint_busy.jump;
         joint = (starts & ends).firstSetBit();
         if (joint >= 0)
             return joint;
