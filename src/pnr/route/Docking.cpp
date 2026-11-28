@@ -1719,17 +1719,69 @@ DockingResult dockGrounding(fpga::Tile &anchor_tile, int anchor_node,
                        allow_takeoff_preemption, expansions_left});
 }
 
+// Join a connected DST to the private input in the same Tile through available JOINTs.
+// Used by dockRetainedBoundary() when the interrupted Grounding owns reusable terminal JOINTs.
+static DockingResult dockPrivateInputInTile(fpga::Tile &tile, int dst, int pin, NodeMask unavailable,
+                                            size_t &budget)
+{
+    using namespace fpga;
+    using Path = DockingPathLink<Wire>;
+    DockingResult result;
+    const auto &cb = *tile.cb_type;
+    const auto walk = [&](const auto &self, const BackwardTerminalNode &from, const Path *prefix) -> bool
+    {
+        if (!budget || !InputRepairBudget::expand())
+            return false;
+        --budget;
+        countRouteSearchExpansion(RouteSearchEngine::docking_forward);
+        const bool landing = from.type == CB_NODE_DST;
+        const auto &locals = landing ? cb.dst_local.get(from.node).local : cb.joint_local.get(from.node).local;
+        if (locals.testBit(pin))
+        {
+            const Path last{typedDockingEdge(from, {&tile, CB_NODE_LOCAL, pin}), prefix};
+            last.appendInOrder(result.fragments);
+            auto &endpoint = result.fragments.emplace_back();
+            endpoint.type = Wire::WIRE_TILE_PIN;
+            endpoint.from = endpoint.to = tile.coord;
+            endpoint.local = pin;
+            endpoint.setPinDirection(TILE_PIN_INPUT);
+            return true;
+        }
+        const auto &joints = landing ? cb.dst_joint.get(from.node).joint : cb.joint_joint.get(from.node).joint;
+        return fullSearch(joints & ~unavailable, 0, CB_MAX_NODES, [&](int id)
+        {
+            if (unavailable.testBit(id))
+                return false;
+            unavailable.setBit(id);
+            const BackwardTerminalNode next{&tile, CB_NODE_JOINT, id};
+            const Path edge{typedDockingEdge(from, next), prefix};
+            return self(self, next, &edge);
+        });
+    };
+    result.success = walk(walk, {&tile, CB_NODE_DST, dst}, nullptr);
+    return result;
+}
+
 // Search backward from a retained DST or private input to a connected fork.
 // Used by repairFromRetainedFork() after the existing GAP and source searches fail.
 DockingResult dockRetainedBoundary(fpga::Tile &anchor, int dst, fpga::Tile &target,
-                                fpga::CBNodeNameType kind, int node,
-                                NodeMask reserved_joints, BackwardResolveIndex &index,
+                                fpga::CBNodeNameType kind, int node, NodeMask reserved_joints,
+                                const NodeMask &private_joints, BackwardResolveIndex &index,
                                 bool allow_takeoff, size_t &budget)
 {
     NodeMask pins;
     const bool input = kind == fpga::CB_NODE_LOCAL;
     if (input)
+    {
         pins.setBit(node);
+        if (&anchor == &target && private_joints != NodeMask{})
+        {
+            auto local = dockPrivateInputInTile(target, dst, node,
+                reserved_joints | (target.cb.joint_busy.jump & ~private_joints), budget);
+            if (local.success)
+                return local;
+        }
+    }
     return dockGroundingFromSink(anchor, dst, {}, target, pins,
         DockingOptions{dockingHopLimit(fpga::GROUNDING_RADIUS), fpga::GROUNDING_RADIUS,
                        false, reserved_joints, &index, false, allow_takeoff, &budget, input ? node : -1},

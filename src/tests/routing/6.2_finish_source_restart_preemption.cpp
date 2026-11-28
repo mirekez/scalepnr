@@ -154,6 +154,66 @@ void checkRetainedForkTakeoff(bool retain_island)
     mesh.audit();
 }
 
+// Reuse the cut input's two terminal JOINTs from a different live DST in its own Tile.
+// Used by case62() for the six-JOINT Grounding of Example 1 input 29548/I1.
+// Each adjacent pair describes a distinct directed Crossbar arc in the captured chain.
+void checkPrivateGroundingJoints()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{1, 4}, sink{6, 4}, cut{7, 5}, relay{8, 4};
+    auto task = connection(mesh, source, sink);
+    Route old{mesh.pin(source, output_local, true),
+              mesh.jump(source, sink, output_local, 35, 1, true),
+              mesh.jump(sink, cut, 35), mesh.jump(cut, relay, landing_node),
+              mesh.jump(relay, sink, landing_node, 41)};
+    mesh.ground(old, sink, 41, input_local, 8);
+    auto &terminal = old[old.size() - 2];
+    terminal.joint2 = 22;
+    auto &type = *mesh.tile(sink).cb_type;
+    type.dst_joint[41].joint.clearBit(8);
+    mesh.arc(sink, CB_NODE_DST, 41, CB_NODE_JOINT, 22);
+    mesh.arc(sink, CB_NODE_JOINT, 22, CB_NODE_JOINT, 8);
+    const size_t binding = mesh.store(task, old);
+    mesh.cut(task, binding, cut, old[3].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(old[3].jump);
+    const std::array chain{60, 45, 64, 49, 22, 8};
+    mesh.arc(sink, CB_NODE_DST, 35, CB_NODE_JOINT, chain.front());
+    for (size_t i = 1; i < chain.size(); ++i)
+        mesh.arc(sink, CB_NODE_JOINT, chain[i - 1], CB_NODE_JOINT, chain[i]);
+    const Coord decoy{6, 3};
+    mesh.jump(sink, decoy, 35, 75);
+    mesh.arc(decoy, CB_NODE_DST, 75, CB_NODE_JOINT, 600);
+    for (int id = 600; id < 900; ++id)
+        mesh.arc(decoy, CB_NODE_JOINT, id, CB_NODE_JOINT, id + 1);
+    const Coord other_source{3, 6}, other_sink{8, 6};
+    auto &driver = mesh.cell(other_source, "other_driver", {{"O", true}});
+    auto &load = mesh.cell(other_sink, "other_load", {{"I0", false}});
+    auto &signal = mesh.net(driver, "O", load, "I0", "other_net");
+    auto other = mesh.task(signal, driver, load);
+    Route transit{mesh.pin(other_source, output_local, true),
+                  mesh.jump(other_source, sink, output_local, 52, 7, true),
+                  mesh.jump(sink, other_sink, 52, 53, 7, false, 49)};
+    mesh.ground(transit, other_sink, 53);
+    const size_t other_binding = mesh.store(other, transit);
+    mesh.finalize();
+    require(!mesh.router.repairTaskGaps(task, binding, 192), "Repair used a foreign JOINT");
+    expectPath(mesh.route(other), transit);
+    mesh.audit();
+    require(discardNetBranch(signal, other_binding), "could not free the intermediate JOINT");
+    require(mesh.router.repairTaskGaps(task, binding, 192),
+            "an earlier DST could not rejoin the private terminal JOINT chain");
+    const auto &repaired = mesh.route(task);
+    require(repaired.size() == chain.size() + 4 &&
+            repaired[1].jump == old[1].jump && repaired.back().local == input_local,
+            "the physical prefix or input pin changed");
+    for (size_t i = 0; i < chain.size(); ++i)
+        require(repaired[i + 2].type == Wire::WIRE_ROUTE_EDGE &&
+                repaired[i + 2].to_node_type == CB_NODE_JOINT && repaired[i + 2].to_node == chain[i],
+                "Grounding omitted a physical JOINT");
+    mesh.audit();
+}
+
 } // namespace
 
 // Exercise source restart, sibling Grounding, and blocking repair of an occupied endpoint.
@@ -166,6 +226,7 @@ void case62()
     checkEndpointPreemption();
     checkRetainedForkTakeoff(false);
     checkRetainedForkTakeoff(true);
+    checkPrivateGroundingJoints();
 }
 
 } // namespace routing_engines

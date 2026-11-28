@@ -4082,11 +4082,53 @@ bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
         allow_complete_victim));
 }
 
+// Find the JOINTs in the binding's final Grounding that can accept a new incoming arc.
+// Used by repairFromRetainedFork() before tracing to a retained pin.
+// Each compact or typed wire records its own arc and each JOINT can have other live consumers.
+static NodeMask privateGroundingJoints(rtl::Net &net, size_t binding, std::span<const Wire> route, Tile &tile)
+{
+    NodeMask joints;
+    size_t begin = route.size() - 1;
+    int kind = CB_NODE_LOCAL, node = route.back().local;
+    while (begin)
+    {
+        const auto &wire = route[begin - 1];
+        if (wire.shared || wire.from != tile.coord || wire.to != tile.coord)
+            break;
+        if (wire.type == Wire::WIRE_CROSSBAR && wire.jump < 0 && begin + 1 == route.size())
+        {
+            if (wire.joint >= 0) joints.setBit(wire.joint);
+            if (wire.joint2 >= 0) joints.setBit(wire.joint2);
+            --begin;
+            break;
+        }
+        if (wire.type != Wire::WIRE_ROUTE_EDGE || !wire.owns_dst ||
+            wire.to_node_type != kind || wire.to_node != node)
+            break;
+        if (kind == CB_NODE_JOINT) joints.setBit(node);
+        --begin;
+        kind = wire.from_node_type;
+        node = wire.from_node;
+        if (kind != CB_NODE_JOINT)
+            break;
+    }
+    NodeMask reusable;
+    (joints & tile.cb.joint_busy.jump).for_each_set_bit([&](int joint)
+    {
+        if (!routeUsesNode(route.first(begin), tile, CB_NODE_JOINT, joint, false, false) &&
+            repairBoundaryIsUnshared(net, binding, tile, CB_NODE_JOINT, joint))
+            reusable.setBit(joint);
+        return false;
+    });
+    return reusable;
+}
+
 // Insert the proved bridge between the retained prefix and the original island or input pin.
 // Used by repairFromRetainedFork() for a free route or a proved branch Takeoff.
 static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &branch,
                                 size_t binding_index, std::vector<Wire> &route, size_t end,
-                                size_t resume, std::vector<Wire> &bridge, bool occupied, bool allow_complete_victim)
+                                size_t resume, std::vector<Wire> &bridge, const NodeMask &private_joints,
+                                bool occupied, bool allow_complete_victim)
 {
     const Wire pin = route.back();
     if (bridge.empty() || router.routeStageSearchCancelled())
@@ -4123,6 +4165,13 @@ static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTas
     {
         bridge.back() = pin;
         available.push_back({pin.from, CB_NODE_LOCAL, pin.local});
+        private_joints.for_each_set_bit([&](int joint)
+        {
+            if (routeUsesNode(bridge, *Device::current().getTile(pin.from.x, pin.from.y),
+                              CB_NODE_JOINT, joint, false, false))
+                available.push_back({pin.from, CB_NODE_JOINT, joint});
+            return false;
+        });
     }
     if (!commitPreparedRouteWithPreemption(bridge, available, [&]
         { return !occupied || RouteDesign::preemptTakeoff(&router, first, branch, allow_complete_victim); }))
@@ -4186,6 +4235,7 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
     else if (!target->isPinNodeLeased(node))
         return false;
     const auto reserved = joins_island ? NodeMask{} : packedInputJointReservations(*target, task.to, task.to_port);
+    const auto private_joints = joins_island ? NodeMask{} : privateGroundingJoints(*task.net, binding_index, route, *target);
     RouteDesign::RouteTask branch{.from = task.from, .to = task.to, .net = task.net,
         .from_port = task.from_port, .to_port = task.to_port, .net_name = task.net_name, .fanout = true};
     for (size_t end = gap - route.begin(); end > 1 && budget; --end)
@@ -4209,17 +4259,17 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
         // Leave search work for earlier live landings on long retained trunks.
         const size_t allowance = std::max<size_t>(1, budget / end);
         size_t remaining = allowance;
-        auto result = dockRetainedBoundary(*fork, dst, *target, kind, node, reserved, index,
+        auto result = dockRetainedBoundary(*fork, dst, *target, kind, node, reserved, private_joints, index,
                                          allow_cut, remaining);
         budget -= allowance - remaining;
         if (result.success && installRetainedFork(router, branch, binding_index, route, end, resume,
-                                                  result.fragments, false, allow_complete_victim))
+                                                  result.fragments, private_joints, false, allow_complete_victim))
             return true;
         for (auto &proof : result.blocked_bridges)
             if (allow_cut && proof.valid && proof.joins_frontiers && !proof.blocked_terminal &&
                 proof.forward_prefix.empty() && proof.tile == fork->coord && proof.dst == dst &&
                 installRetainedFork(router, branch, binding_index, route, end, resume,
-                                    proof.backward_suffix, true, allow_complete_victim))
+                                    proof.backward_suffix, private_joints, true, allow_complete_victim))
                 return true;
     }
     return false;
