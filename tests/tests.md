@@ -10,6 +10,7 @@ regression gate.
 | --- | --- |
 | `placing/1k`, `5k`, `10k`, `30k`, `50k`, `80k`, `100k` | Synthesized placement workloads covering arithmetic pipelines, FIRs, map/reduce, memory lookup, FIFOs, crossbars, CRC, meshes, arbiters, and compare/exchange logic. Check cell counts, packing, timing, and placement-stage performance. |
 | `placing/<size>/2clk` | Two-clock variants plus an asynchronous FIFO, with per-clock and cross-domain timing checks. |
+| `placing/spider/<size>` | Mesh and wide-pipeline placement at 5k, 10k, 50k and 100k cells with opposite-edge, same-edge and seeded random perimeter pins. Measures global Outline and final placement geometry and timing. |
 | `placing/run.py`, `report.py` | Run selected placement cases and summarize their metrics. Generators and manifests describe reproducible workloads. |
 
 See [placing/README.md](placing/README.md) for prerequisites, suite selection,

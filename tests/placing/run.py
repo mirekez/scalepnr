@@ -43,6 +43,56 @@ def synthesize(yosys, source, work):
                 yosys=subprocess.check_output([yosys, '-V'], text=True).strip())
 
 
+def validate_synthesis(metadata, target):
+    count = metadata['cells']
+    if not .90*target <= count <= 1.10*target:
+        raise RuntimeError(f'Synthesized {count} cells; expected {target} +/-10%')
+    if not metadata['types'].get('$lut') or len(metadata['types']) < 2:
+        raise RuntimeError('Expected a mix of combinational and sequential cells')
+# Checks the mapped cell count and mix for the standard and spider workloads.
+# Called by main() here and in spider/benchmark.py.
+
+
+def run_placement(placer, netlist, constraints, work):
+    (work/'metrics.json').unlink(missing_ok=True)
+    with (work/'placement.log').open('w') as log:
+        result = subprocess.run([placer, str(netlist), constraints, str(work/'metrics.json')],
+                                cwd=work, stdout=log, stderr=subprocess.STDOUT, timeout=1800)
+    if result.returncode:
+        print((work/'placement.log').read_text()[-14000:])
+        raise RuntimeError(f'Placement failed ({result.returncode}); artifacts: {work}')
+    metrics = json.loads((work/'metrics.json').read_text())
+    diagnostics = {}
+    lines = (work/'placement.log').read_text().splitlines()
+    polish_count = sum(s['stage'] == 'post_swap_sorting' for s in metrics['stages'])
+    for label in ('OUTLINE_SUMMARY', 'PLACE_PRE_SMEAR', 'PLACE_SMEAR_SUMMARY',
+                  'PLACE_SORTING_SUMMARY', 'PLACE_SWAPPING_SUMMARY', 'PLACE_POST_SWAP_SORTING'):
+        events = [dict(item.split('=', 1) for item in line.split()[1:] if '=' in item)
+                  for line in lines if line.startswith(label+' ')]
+        expected = 1 if label == 'OUTLINE_SUMMARY' else metrics['runs']
+        if label == 'PLACE_SORTING_SUMMARY':
+            expected += polish_count
+        if label == 'PLACE_POST_SWAP_SORTING':
+            expected = polish_count
+        if len(events) != expected:
+            raise RuntimeError(f'{label}: expected {expected} summaries, got {len(events)}')
+        if label == 'OUTLINE_SUMMARY' and int(events[0]['bunch_capacity_iterations']) <= 0:
+            raise RuntimeError('Outline skipped coarse capacity spreading')
+        diagnostics[label] = events
+    if 'io' in metrics:
+        capacity = [dict(item.split('=', 1) for item in line.split()[1:])
+                    for line in lines if line.startswith('OUTLINE_CAPACITY ')]
+        if len(capacity) != 1:
+            raise RuntimeError('Expected one physical Outline capacity pass')
+        diagnostics['OUTLINE_CAPACITY'] = capacity
+    metrics['diagnostics'] = diagnostics
+    (work/'metrics.json').write_text(json.dumps(metrics, indent=2)+'\n')
+    return metrics
+# Runs the full placer and checks its stage summaries for a synthesized workload.
+# Called by main() here and in spider/benchmark.py.
+# Each summary must be counted against the stages that actually ran for this design.
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--yosys', required=True)
@@ -64,11 +114,7 @@ def main():
             raise RuntimeError('Two-clock tests require two declared, distinct periods')
     started = time.monotonic()
     metadata = synthesize(args.yosys, args.source, args.work)
-    count = metadata['cells']
-    if not .90*spec['target'] <= count <= 1.10*spec['target']:
-        raise RuntimeError(f'Synthesized {count} cells; expected {spec["target"]} +/-10%')
-    if not metadata['types'].get('$lut') or len(metadata['types']) < 2:
-        raise RuntimeError('Expected a mix of combinational and sequential cells')
+    validate_synthesis(metadata, target)
     metadata['synthesis_seconds'] = time.monotonic()-started
     metadata['source_sha256'] = hashlib.sha256(args.source.read_bytes()).hexdigest()
     metadata['placer_sha256'] = hashlib.sha256(Path(args.placer).read_bytes()).hexdigest()
@@ -84,36 +130,11 @@ def main():
         metadata['constraints_tcl_sha256'] = hashlib.sha256(tcl_path.read_bytes()).hexdigest()
         constraint_arg = str(constraint_path.resolve())
     (args.work/'synthesis.json').write_text(json.dumps(metadata, indent=2)+'\n')
-    with (args.work/'placement.log').open('w') as log:
-        result = subprocess.run([args.placer, str(args.work/'netlist.json'),
-                                 constraint_arg, str(args.work/'metrics.json')],
-                                cwd=args.work, stdout=log, stderr=subprocess.STDOUT,
-                                timeout=1800)
-    if result.returncode:
-        print((args.work/'placement.log').read_text()[-14000:])
-        raise RuntimeError(f'Placement failed ({result.returncode}); artifacts: {args.work}')
-    metrics = json.loads((args.work/'metrics.json').read_text())
-    diagnostics = {}
-    lines = (args.work/'placement.log').read_text().splitlines()
-    polish_count = sum(s['stage'] == 'post_swap_sorting' for s in metrics['stages'])
-    for label in ('OUTLINE_SUMMARY', 'PLACE_PRE_SMEAR', 'PLACE_SMEAR_SUMMARY',
-                  'PLACE_SORTING_SUMMARY', 'PLACE_SWAPPING_SUMMARY', 'PLACE_POST_SWAP_SORTING'):
-        events = [dict(item.split('=', 1) for item in line.split()[1:] if '=' in item)
-                  for line in lines if line.startswith(label+' ')]
-        expected = 1 if label == 'OUTLINE_SUMMARY' else metrics['runs']
-        if label == 'PLACE_SORTING_SUMMARY':
-            expected += polish_count
-        if label == 'PLACE_POST_SWAP_SORTING':
-            expected = polish_count
-        if len(events) != expected:
-            raise RuntimeError(f'{label}: expected {expected} summaries, got {len(events)}')
-        if label == 'OUTLINE_SUMMARY' and int(events[0]['bunch_capacity_iterations']) <= 0:
-            raise RuntimeError('Outline skipped coarse capacity spreading')
-        diagnostics[label] = events
-    metrics['diagnostics'] = diagnostics
-    (args.work/'metrics.json').write_text(json.dumps(metrics, indent=2)+'\n')
-    print(f'{args.source.parent.name}/{args.source.stem}: {count} cells, '
+    metrics = run_placement(args.placer, args.work/'netlist.json', constraint_arg, args.work)
+    print(f'{args.source.parent.name}/{args.source.stem}: {metadata["cells"]} cells, '
           f'{metrics["runs"]} runs, WNS {metrics["final_wns_ns"]:.3f} ns; {args.work}')
+# Synthesizes and places a standard single- or two-clock workload.
+# CTest invokes the script once per workload.
 
 if __name__ == '__main__':
     main()
