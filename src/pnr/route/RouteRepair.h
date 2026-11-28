@@ -153,6 +153,13 @@ struct RouteRepair
 
     bool run();
 
+    // Trace free jumps from a source-connected prefix to the retained entry or input at any distance.
+    // Used by repairFromRetainedFork() before it installs a replacement bridge.
+    bool traceFromPrefixLanding(Tile &start, int dst, Tile &target, CBNodeNameType kind,
+                                  int node, const NodeMask &reserved, size_t &budget,
+                                  std::vector<Wire> &bridge);
+
+
     // Shared source-tree search for GAP fallback, initial routing, and audits.
     static bool repairFromSource(
         rtl::Net &net, size_t index, const std::function<bool()> &cancel,
@@ -191,8 +198,12 @@ struct RouteRepair
             const RepairNode &node,
             absl::FunctionRef<bool(const RepairNode &)> visit,
             bool landings_first = false) const;
+        // Find a direct physical landing which feeds the retained SRC.
+        // Used by visitOrderedSuccessors() for a nearby bound repair.
+        std::optional<RepairNode> directRetainedJoin(
+            Tile &tile, CBNodeNameType kind, int id, const RepairNode &retained_exit) const;
         bool visitOrderedSuccessors(
-            const RepairNode &node, int selected_src,
+            const RepairNode &node, int selected_src, const RepairNode *retained_exit,
             absl::FunctionRef<bool(const RepairNode &, int)> visit);
 
         bool sourceAvailable(Tile &tile, int src) const;
@@ -307,10 +318,15 @@ struct RouteRepair
         bool new_start;
         bool debug_repair;
         size_t label_limit;
+        bool angle_from_fork = false;
         std::vector<GapStep> steps;
         std::set<std::tuple<int, int, int>> path_dsts;
         int reached = -1;
         Wire grounding;
+
+        // Read the selected jumps in driver-to-sink order.
+        // Used by run() and traceFromPrefixLanding() once next() reaches the boundary.
+        void buildBridge(std::vector<Wire> &bridge) const;
 
         // Reused only for the last expanded incoming DST.
         SharedRepairEdges shared_edges{};

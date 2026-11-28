@@ -137,7 +137,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    5.2. **Trace toward the retained boundary.** `RouteRepair::run()` starts
      `RouteRepair::next()` at the GAP's starting DST. More than five Tiles
      away on either axis, `fastSearch()` ranks exits toward the retained
-     boundary. The same recursion uses item 6.1 within five Tiles on both axes.
+     boundary. For a GAP starting at the cut, the recursion uses item 6.1
+     within five Tiles on both axes. When starting from a connected prefix DST,
+     Repair may use angle search at any distance, as described in item 6.2.
 6. RouteRepair.cpp forward full 5x5
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
      `RouteRepair::next()` enumerates departures with `FullSearch::srcNodes()`
@@ -169,7 +171,20 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      displaced by the first jump before returning. If these attempts fail,
      `repairTaskGapsImpl()` can try a first jump from `visitTakeoffJumps()`
      and call `preemptTakeoff()` after `repairFromSource()` proves its suffix.
-     Any cuts follow the blocking repair in item 5.1.
+     Any cuts follow the blocking repair in item 5.1. On a source restart,
+     a jump using the final allowed Tile crossing must land in the sink Tile
+     to receive a search label (6.2_repair_last_physical_hop).
+     From an earlier source-connected DST, Repair may use angle-guided
+     search at any distance to the retained island or private input.
+     Keep the prefix through that landing and install the complete bridge
+     before releasing the replaced segment. Docking stays within five Tiles.
+     During a source restart near a retained SRC, try a direct jump to a free
+     DST that feeds that SRC before exploring other exits. Validate that
+     physical landing and the remaining suffix against their live leases.
+     If the cut leaves its starting DST free, the preceding Tile still drives
+     it. Repair can angle-trace from that DST straight to the private input
+     and claim the landing when it installs the connection. A different
+     route owning the landing prevents this start.
 7. RouteMoving.cpp moving Destination forward fast trace
    7.0. moving_destination_find_branch: **Select a Fanout branch point.**
      `moveUnfinishedCell()` tries the indexed source-connected branches first.
