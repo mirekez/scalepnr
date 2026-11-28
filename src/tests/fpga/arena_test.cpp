@@ -1408,7 +1408,7 @@ void docking_preserves_occupied_transit()
 
 } // namespace
 
-// Check Basic deferral, Fanouts handoff, and terminal failure in Moving and Const.
+// Check Basic and Fanouts deferral and terminal failure in Moving and Const.
 // Used by the arena_test fail-fast and soft_failure_handoff selectors.
 void routing_tasks_fail_fast(bool soft_only = false)
 {
@@ -1480,36 +1480,31 @@ void routing_tasks_fail_fast(bool soft_only = false)
         bool failed = false;
         try {
             const auto result = router.routeTaskBatch(mode, tasks, tasks.size(), 1);
-            if (basic) {
-                require(!result.failed && result.completed == 1 && result.attempted == 2 &&
-                            !router.route_stage_failed,
-                        "Basic did not dispatch the independent connection after its first failure");
-                require(router.moving_deferred_todo.size() == 1 &&
-                            router.moving_deferred_todo.front().net == failed_net &&
-                            router.moving_deferred_todo.front().to == sink &&
-                            !router.moving_deferred_todo.front().remove_after_pass &&
-                            router.pending_route_todo.empty(),
-                        "Basic did not hand the failed trunk to Moving exactly once");
-            } else {
-                require(!hard_failure && result.completed == 0 && result.attempted == 1 &&
-                            result.failed && tasks.front().net == failed_net,
-                        "Fanouts did not retain its failed task for the Moving handoff");
-            }
+            require(!hard_failure && !result.failed && result.completed == 1 &&
+                        result.attempted == 2 && !router.route_stage_failed,
+                    "soft failure prevented the independent connection from finishing");
+            const auto &deferred = basic ? router.moving_deferred_todo : router.moving_destination_todo;
+            const auto &other_queue = basic ? router.moving_destination_todo : router.moving_deferred_todo;
+            require(deferred.size() == 1 && deferred.front().net == failed_net &&
+                        deferred.front().to == sink && deferred.front().fanout == !basic &&
+                        !deferred.front().remove_after_pass && other_queue.empty() &&
+                        router.pending_route_todo.empty(),
+                    "soft failure did not place the failed connection in its Moving queue exactly once");
         } catch (const std::runtime_error& error) {
             failed = std::string(error.what()).find("current connection did not finish") != std::string::npos;
             if (!failed) throw; // Do not swallow an assertion from the soft-return checks.
         }
         require(failed == hard_failure, "stage used the wrong soft/hard failure policy");
-        require(failed_task().remove_after_pass == basic,
+        require(failed_task().remove_after_pass == !hard_failure,
                 "failed task has the wrong Basic or Moving queue ownership");
         require(sink->wires.empty(), "failed task committed an incomplete suffix");
         require(!router.complete_routes_only, "task scope leaked after failure");
-        if (basic) {
+        if (!hard_failure) {
             require(router.routeTaskIsComplete(tasks.back()) && tasks.back().remove_after_pass,
-                    "Basic did not finish the second connection");
+                    "the stage did not finish the second connection");
             require(sink->tile->isPinNodeLeased(17) &&
                         sink->tile->cb.local_busy.local.testBit(17),
-                    "Basic deferral released the occupied sink pin");
+                    "deferral released the occupied sink pin");
         } else {
             require(router.route_stats.edge_accepted == edges_before_failure &&
                         next_sink->wires.empty() && next_net->routes.empty(),
@@ -1553,7 +1548,7 @@ void routing_tasks_fail_fast(bool soft_only = false)
         require(retained == Router::failure_decision_limit &&
                     final_event.find("FAILED stage=") != std::string::npos,
                 "failure decisions were not capped or did not end with the failed task");
-        if (basic)
+        if (!hard_failure)
             continue;
         auto expect_failed_stage = [&](std::vector<Router::RouteTask>& queued,
                                        std::string_view queue_name) {

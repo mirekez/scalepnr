@@ -6420,7 +6420,7 @@ void RouteDesign::collectRouteTasks(rtl::Inst &inst, RegBunch *bunch)
 // source_input_branch_preemption.cpp and source_input_preemption.cpp.
 bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                                   int attempt_budget, bool hard_failure,
-                                  bool allow_source_move, bool defer_basic_failure)
+                                  bool allow_source_move, bool defer_soft_failure)
 {
     if (route_stage_failed)
         return false;
@@ -6675,8 +6675,9 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                     binding.owner ? binding.owner->wires.size() : 0);
         }
 
-        const bool continuing_basic =
-            defer_basic_failure && !hard_failure && !routeStageSearchCancelled();
+        const bool continuing_stage =
+            defer_soft_failure && !hard_failure && !routeStageSearchCancelled();
+        const bool defer_fanout = fanout_stage || task.fanout;
         const char *detail =
             route_stage_deadline_expired
                 ? ": stage deadline expired during task"
@@ -6684,14 +6685,17 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                 ? ": progress watchdog cancelled task"
             : hard_failure
                 ? ": current connection did not finish; no task/stage handoff"
-            : continuing_basic
+            : continuing_stage && defer_fanout
+                ? ": current connection did not finish; queued for Moving destinations"
+            : continuing_stage
                 ? ": current connection did not finish; queued for Moving Trunks"
-                : ": current connection did not finish; immediate routing handoff";
+                : ": current connection did not finish; stage handoff";
         failRouting(&task, std::string(stage) + detail, fpga::CB_NODE_LOCAL, -1,
-                    hard_failure, continuing_basic);
-        if (continuing_basic)
+                    hard_failure, continuing_stage);
+        if (continuing_stage)
         {
-            moving_deferred_todo.push_back(task);
+            auto &deferred = defer_fanout ? moving_destination_todo : moving_deferred_todo;
+            deferred.push_back(task);
             task.remove_after_pass = true;
             noteRouteTaskRetired();
         }
@@ -6787,8 +6791,8 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
     const bool hard_failure = mode == RouteTaskMode::Moving ||
                               mode == RouteTaskMode::Constant || moving_stage ||
                               moving_trunks_stage || moving_focus_inst;
-    const bool defer_basic_failure = mode == RouteTaskMode::Generic &&
-                                     !fanout_stage && route_progress_stage != FANOUT_STAGE_INDEX;
+    const bool defer_soft_failure = mode == RouteTaskMode::Fanout ||
+        (mode == RouteTaskMode::Generic && !fanout_stage && route_progress_stage != FANOUT_STAGE_INDEX);
 
     for (auto it = tasks.begin(); it != tasks.end();)
     {
@@ -6982,7 +6986,7 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
         debug_active_route_task_valid = true;
         task_complete = repair.finish(routeTaskOrFail(
             *it, mode_name(), task_attempt_budget, hard_failure, allow_source_move,
-            defer_basic_failure));
+            defer_soft_failure));
         if (!task_complete)
         {
             debug_active_route_task_valid = false;
@@ -7227,7 +7231,7 @@ void RouteDesign::rememberFailureDecision(std::string decision)
         "event={} attempt={} {}", sequence, active_failure_attempt, decision);
 }
 
-// Log failed routing and capture live ownership for stage failures or the first deferred Basic trunk.
+// Log failed routing and capture live ownership for stage failures and the first deferral in each stage.
 // Called by RouteDesign::BlockingRouteRepair::constRepair(), RouteDesign::BlockingRouteRepair::finish(),
 // RouteDesign::checkSharedRoutePrefixOwners(), RouteDesign::moveUnfinishedCellImpl(),
 // RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(),
@@ -7237,9 +7241,9 @@ void RouteDesign::rememberFailureDecision(std::string decision)
 //
 void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                               fpga::CBNodeNameType failure_node_type,
-                              int failure_node, bool hard_failure, bool continuing_basic)
+                              int failure_node, bool hard_failure, bool continuing_stage)
 {
-    if (!continuing_basic || hard_failure)
+    if (!continuing_stage || hard_failure)
         route_stage_failed = true;
     if (hard_failure && RouteSearchStageReport::current)
         RouteSearchStageReport::current->finish();
@@ -7266,10 +7270,15 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
     rememberFailureDecision(std::format(
         "FAILED stage=\"{}\" net=\"{}\" reason=\"{}\" hard={}",
         route_progress_stage_name, task->net_name, reason, hard_failure));
-    // One full snapshot represents the first Basic failure. Every deferred
-    // trunk still records its own event without redrawing the device.
-    if (continuing_basic && !moving_deferred_todo.empty())
-        return;
+    if (continuing_stage)
+    {
+        // Preserve the first full snapshot for this stage. Each deferred
+        // connection keeps a separate event in the log.
+        const auto &deferred = fanout_stage || task->fanout
+            ? moving_destination_todo : moving_deferred_todo;
+        if (!deferred.empty())
+            return;
+    }
     dumpFailureDecisions(std::cout);
     if (hard_failure)
     {
@@ -9536,7 +9545,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                                                 : "Moving destinations")
                         : (fanout_stage ? "Fanouts routing" : "Basic routing"),
                     task_attempt_budget, moving_stage, moving_stage,
-                    pass_stage_index == BASIC_STAGE_INDEX);
+                    pass_stage_index == BASIC_STAGE_INDEX || fanout_stage);
                 task_progress = task_complete || route_progress;
                 task_changed = task_complete || route_changed;
                 route_stats.task_invoke_ns += static_cast<uint64_t>(
@@ -11246,12 +11255,11 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             bool entering_moving_stage = !moving_stage || moving_trunks_stage;
             if (!moving_trunks_stage && !moving_destination_todo.empty())
             {
-                for (RouteTask &task : moving_destination_todo)
-                {
-                    appendUniqueRouteTask(route_todo, task);
-                }
-
+                route_todo.insert(route_todo.end(),
+                    std::make_move_iterator(moving_destination_todo.begin()),
+                    std::make_move_iterator(moving_destination_todo.end()));
                 moving_destination_todo.clear();
+                deduplicateRouteTasks(route_todo);
             }
 
             if (!moving_stage)

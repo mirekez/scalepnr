@@ -246,12 +246,9 @@ void fanout_search_budget_regression(int mode)
     rtl::Inst *later = nullptr;
     if (mode == 4)
     {
-        // A soft failure must end Fanouts immediately, not route this later
-        // load and postpone the disconnected load until the stage budget
-        // expires. Its direct free connection is independent of the impossible
-        // first sink; the destination Tile has no logic Elements to host a
-        // moved first sink.
-        later = f.cell("later_must_wait", {1, 14});
+        // This direct suffix is independent of the failed first suffix.
+        // The first sink has no legal destination placement in Moving.
+        later = f.cell("later_routable_load", {1, 14});
         later->conns[0].port_ref->designator = 1;
         later->conns[0].set(&f.source->conns[1]);
         auto &b = f.bunches.emplace_back();
@@ -326,14 +323,13 @@ void fanout_search_budget_regression(int mode)
     {
         require(!failure.empty(),
                 "unreachable connection was counted as success");
-        require(!f.complete(later) && later->wires.empty(),
-                "Fanouts continued with a later connection after soft failure");
+        require(f.complete(later),
+                "Moving destinations started before Fanouts completed the independent suffix");
         require(f.tech.route.moving_stage && !f.tech.route.moving_trunks_stage,
-                "soft failure did not immediately enter destination routing");
+                "the disconnected suffix did not enter Moving destinations");
         require(!f.tech.route.route_stage_deadline_expired &&
                     !f.tech.route.route_stage_watchdog_expired,
-                "handoff waited for a deadline/watchdog instead of the first "
-                "failed connection");
+                "handoff waited for a deadline or watchdog");
     }
 
     require(f.complete(f.first), "Basic did not finish the reference trunk");

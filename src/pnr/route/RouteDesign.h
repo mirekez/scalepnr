@@ -665,11 +665,11 @@ struct RouteDesign
     // moving_foreign_victim.cpp, moving_incident_retry.cpp, moving_test.cpp, source_boundary_restarts.cpp,
     // source_candidate_inputs.cpp, source_input_branch_preemption.cpp and source_input_preemption.cpp.
     //
-    // Basic can defer the failed trunk and continue dispatching. Stage cancellation still ends dispatch.
+    // Basic and Fanouts can defer a failed connection and continue until stage cancellation.
     bool routeTaskOrFail(RouteTask &task, std::string_view stage,
                          int attempt_budget = 5, bool hard_failure = true,
                          bool allow_source_move = false,
-                         bool defer_basic_failure = false);
+                         bool defer_soft_failure = false);
     bool complete_routes_only = false;
     // Route one Fanout and complete repairs for any displaced bindings.
     // Called by RouteDesign::routeNetTaskImpl(), with calls in 2.2_trace_forward.cpp, 6.1_close_nearby_gap.cpp,
@@ -839,7 +839,7 @@ struct RouteDesign
     // RouteDesign::tryCompleteMovingSourcePrefix(), with calls in moving_test.cpp.
     void recordRouteTaskFailure(RouteTask &task, fpga::Coord coord,
                                 fpga::CBNodeNameType type, int node);
-    // Report a failed task and latch stage failures. Basic captures its first deferred trunk.
+    // Report a failed task and latch stage failures. Capture the first deferred route in each stage.
     // Called by RouteDesign::BlockingRouteRepair::constRepair(), RouteDesign::BlockingRouteRepair::finish(),
     // RouteDesign::checkSharedRoutePrefixOwners(), RouteDesign::moveUnfinishedCellImpl(),
     // RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(),
@@ -850,7 +850,7 @@ struct RouteDesign
     failRouting(const RouteTask *task, std::string_view reason,
                 fpga::CBNodeNameType failure_node_type = fpga::CB_NODE_LOCAL,
                 int failure_node = -1, bool hard_failure = true,
-                bool continuing_basic = false);
+                bool continuing_stage = false);
     // Check all output ports and connect the required output to the reached SRC.
     // Called by RouteDesign::moveUnfinishedTrunkImpl() and RouteDesign::routeInputSourceTry(), with calls in 1.4_trace_docking_5x5.cpp and source_local_input.cpp.
     bool routeOutTry(rtl::Inst &inst, fpga::Tile &resource_tile, int pos,

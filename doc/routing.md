@@ -521,15 +521,14 @@ can use longer LOCAL chains and resolved cross-Tile LOCAL links. Moving's
 current-placement completion accepts only the task's mapped input pin and
 retains source-connected prefix ownership until the suffix is complete.
 
-**Report the first unfinished connection as soon as its search ends.**
-Basic removes that trunk from its active queue and defers it to Moving
-Trunks, leaving any retained route and its leases in place. Keep dispatching
-Basic tasks. When the active queue is empty, start Moving Trunks with the
-deferred trunks and keep their suffixes parked until the trunks complete.
-A stage-wide deadline or watchdog cancellation ends Basic's dispatch and
-hands off the remaining trunks together with those already deferred.
+**Report an unfinished connection as soon as its search ends.**
+Basic defers failed trunks to Moving Trunks. Fanouts defers failed suffixes
+to Moving destinations. Keep the connection's retained route and leases
+and continue dispatching the stage's other tasks. Enter the following
+Moving stage once the active queue is empty. Moving Trunks keeps suffixes
+parked until every trunk completes. A deadline or watchdog cancellation
+ends dispatch and adds the remaining active work to the same handoff.
 
-Fanouts hands off to Moving destinations at its first failed connection.
 Moving and Const terminate when their own connection fails. Rejected
 candidates inside the search remain part of the current connection attempt.
 A terminal stage failure stays latched until the scheduler changes stages
@@ -539,11 +538,10 @@ queues its bindings under item 5.1.
 ## Routing failure
 
 **Report failures without losing unfinished work.** Record a soft event
-for each Basic trunk deferred to Moving. Capture the first Basic event
-with the live Tile state, ownership audit, backward report and failed-net
-PNG. A stage-wide cancellation, a Fanout handoff, or a hard failure
-captures the corresponding active connection. Deferral does not count
-as a routed connection.
+for each deferred trunk or suffix. Capture each stage's first event with
+the live Tile state, ownership audit, backward report and failed-net PNG.
+Stage-wide cancellation and hard failure capture the active connection.
+Deferral does not count as a routed connection.
 
 Moving Trunks (Basic moving), Moving destinations (Fanouts moving), Clock,
 and Const use hard failure: diagnostics are written, then routing exits or
@@ -574,10 +572,8 @@ permit routing handoff; Moving deadlines remain fatal. The report includes
 `failure_mode=soft|hard`. A run still succeeds only when all admitted work
 is complete. This policy supersedes the former all-stages fail-fast rule.
 
-A failed Basic trunk stays queued for Moving Trunks while other Basic
-trunks continue. Fanout handoff preserves its first unfinished suffix
-and all later work. Hard failures stop both Moving stages, Const and
-the incident routing run inside Moving.
+Hard failures stop both Moving stages, Const and the incident routing
+run inside Moving.
 
 
 ## Shared Crossbar Data
