@@ -163,7 +163,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Joining the island keeps its original Grounding and leases. A prefix that already visits
      the input Tile may connect through free JOINTs to the JOINTs owned exclusively by its old Grounding.
      Keep the mapped pin, check packing reservations, and record each typed arc. Try free paths
-     first, then a branch Takeoff with a proved continuation. Repair the transit
+     first, then a branch Takeoff with a proved continuation. Free same-Crossbar SRC-to-DST
+     continuations may lead from the leased branch point to its first inter-Tile jump.
+     Check their leases and keep each continuity arc in the route. Repair the transit
      displaced by the first jump before returning. If these attempts fail,
      `repairTaskGapsImpl()` can try a first jump from `visitTakeoffJumps()`
      and call `preemptTakeoff()` after `repairFromSource()` proves its suffix.

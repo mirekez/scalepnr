@@ -4078,6 +4078,7 @@ namespace
 constexpr size_t FULL_NAME_LIMIT = std::numeric_limits<size_t>::max();
 using route_detail::ROUTE_POS_FORK;
 using route_detail::ROUTE_POS_SOURCE;
+using route_detail::ROUTE_POS_TRANSIT;
 
 bool preemptionOwnerIsProtected(const RouteDesign *router,
                                 const rtl::NetRouteBinding &binding)
@@ -4106,6 +4107,63 @@ bool sameTakeoffVictim(const TakeoffVictim &left,
 
 } // namespace
 
+// Verify every directed Crossbar arc and the resolved physical jump of a compact Takeoff.
+// Used by preemptTakeoff() for the first departure and its intra-Tile continuations.
+// A compact fragment can carry zero, one or two ordered JOINTs between its input and SRC.
+static bool takeoffArcsExist(const Wire &takeoff, fpga::CBNodeNameType from_type)
+{
+    const auto has_arc = [&](fpga::CBNodeNameType from_type, int from,
+                             Coord to, fpga::CBNodeNameType to_type, int node)
+    {
+        Wire arc;
+        arc.from = takeoff.from;
+        arc.to = to;
+        arc.from_node_type = from_type;
+        arc.from_node = from;
+        arc.to_node_type = to_type;
+        arc.to_node = node;
+        return numericRouteEdgeExists(arc);
+    };
+
+    int from_node = takeoff.local;
+    for (int joint : {takeoff.joint2, takeoff.joint})
+    {
+        if (joint < 0)
+            continue;
+        if (!has_arc(from_type, from_node, takeoff.from, fpga::CB_NODE_JOINT, joint))
+            return false;
+        from_type = fpga::CB_NODE_JOINT;
+        from_node = joint;
+    }
+
+    return has_arc(from_type, from_node, takeoff.from, fpga::CB_NODE_SRC, takeoff.jump) &&
+           has_arc(fpga::CB_NODE_SRC, takeoff.jump, takeoff.to, fpga::CB_NODE_DST, takeoff.dst);
+}
+
+// Recover the leased branch DST before any free same-Crossbar wire continuations.
+// Used by preemptTakeoff() for a transit-position departure in the supplied requester path.
+// Each continuation has its own SRC, resolved landing and directed arcs to validate.
+static int continuedTakeoffRoot(const Wire &takeoff, const Tile &tile, std::span<const Wire> requester)
+{
+    if (requester.empty() || requester.front().pos != ROUTE_POS_FORK || takeoff.from == takeoff.to)
+        return -1;
+    int dst = requester.front().local;
+    for (const auto &wire : requester)
+    {
+        if (wire.type != Wire::WIRE_CROSSBAR || wire.from != tile.coord || wire.local != dst)
+            return -1;
+        if (&wire == &takeoff)
+            return requester.front().local;
+        if (wire.to != tile.coord || wire.dst < 0 || wire.jump < 0 ||
+            tile.cb.src_busy.jump.testBit(wire.jump) || tile.cb.dst_busy.jump.testBit(wire.dst) ||
+            tile.cb.joint_busy.jump.testBit(wire.joint) || tile.cb.joint_busy.jump.testBit(wire.joint2) ||
+            !takeoffArcsExist(wire, fpga::CB_NODE_DST))
+            return -1;
+        dst = wire.dst;
+    }
+    return -1;
+}
+
 // Validate and release the resources of one proven first jump.
 // Used by fixed routing, Moving, Repair and fixed-driver Docking's owner probe.
 bool RouteDesign::preemptTakeoff(
@@ -4119,7 +4177,8 @@ bool RouteDesign::preemptTakeoff(
         router->routeStageSearchCancelled() ||
         takeoff.type != Wire::WIRE_CROSSBAR || takeoff.jump < 0 ||
         takeoff.dst < 0 ||
-        (takeoff.pos != ROUTE_POS_SOURCE && takeoff.pos != ROUTE_POS_FORK))
+        (takeoff.pos != ROUTE_POS_SOURCE && takeoff.pos != ROUTE_POS_FORK &&
+         takeoff.pos != ROUTE_POS_TRANSIT))
         return false;
 
     auto &device = fpga::Device::current();
@@ -4128,11 +4187,15 @@ bool RouteDesign::preemptTakeoff(
     if (!departure || !departure->cb_type || !landing)
         return false;
 
-    const bool branch_takeoff = takeoff.pos == ROUTE_POS_FORK;
+    const bool branch_takeoff = takeoff.pos != ROUTE_POS_SOURCE;
+    const int root = takeoff.pos == ROUTE_POS_TRANSIT
+        ? continuedTakeoffRoot(takeoff, *departure, requester) : takeoff.local;
+    if (root < 0)
+        return false;
     if (branch_takeoff)
     {
         const auto owners = fpga::findNetOwnersByNode(
-            *departure, fpga::CB_NODE_DST, takeoff.local);
+            *departure, fpga::CB_NODE_DST, root);
         if (!task.fanout || !std::ranges::any_of(owners, [&](const auto &owner)
             {
                 if (!owner.net || owner.binding_index >= owner.net->routes.size())
@@ -4144,8 +4207,7 @@ bool RouteDesign::preemptTakeoff(
                     return false;
                 const auto gap = std::ranges::find(*route, Wire::WIRE_GAP, &Wire::type);
                 return fpga::routeUsesNode(std::span(route->begin(), gap), *departure,
-                                           fpga::CB_NODE_DST, takeoff.local,
-                                           false, true);
+                                           fpga::CB_NODE_DST, root, false, true);
             }))
             return false;
     }
@@ -4161,33 +4223,7 @@ bool RouteDesign::preemptTakeoff(
             return false;
     }
 
-    const auto has_arc = [&](fpga::CBNodeNameType from_type, int from,
-                             Coord to, fpga::CBNodeNameType to_type, int node)
-    {
-        Wire arc;
-        arc.from = takeoff.from;
-        arc.to = to;
-        arc.from_node_type = from_type;
-        arc.from_node = from;
-        arc.to_node_type = to_type;
-        arc.to_node = node;
-        return numericRouteEdgeExists(arc);
-    };
-
-    auto from_type = branch_takeoff ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL;
-    int from_node = takeoff.local;
-    for (int joint : {takeoff.joint2, takeoff.joint})
-    {
-        if (joint < 0)
-            continue;
-        if (!has_arc(from_type, from_node, takeoff.from, fpga::CB_NODE_JOINT, joint))
-            return false;
-        from_type = fpga::CB_NODE_JOINT;
-        from_node = joint;
-    }
-
-    if (!has_arc(from_type, from_node, takeoff.from, fpga::CB_NODE_SRC, takeoff.jump) ||
-        !has_arc(fpga::CB_NODE_SRC, takeoff.jump, takeoff.to, fpga::CB_NODE_DST, takeoff.dst))
+    if (!takeoffArcsExist(takeoff, branch_takeoff ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL))
         return false;
 
     std::vector<fpga::RouteCutNode> cuts;

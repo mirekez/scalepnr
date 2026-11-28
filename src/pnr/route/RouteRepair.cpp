@@ -4124,11 +4124,11 @@ static NodeMask privateGroundingJoints(rtl::Net &net, size_t binding, std::span<
 }
 
 // Insert the proved bridge between the retained prefix and the original island or input pin.
-// Used by repairFromRetainedFork() for a free route or a proved branch Takeoff.
+// Used by repairFromRetainedFork() and repairThroughContinuedTakeoff() to install the proved path.
 static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &branch,
                                 size_t binding_index, std::vector<Wire> &route, size_t end,
                                 size_t resume, std::vector<Wire> &bridge, const NodeMask &private_joints,
-                                bool occupied, bool allow_complete_victim)
+                                bool occupied, bool allow_complete_victim, size_t departure_index = 0)
 {
     const Wire pin = route.back();
     if (bridge.empty() || router.routeStageSearchCancelled())
@@ -4159,7 +4159,12 @@ static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTas
     else
         return false;
     std::vector<RouteCutNode> available;
-    if (occupied && !RouteDesign::preemptTakeoff(&router, first, branch, allow_complete_victim, &available))
+    const auto cut_takeoff = [&](std::vector<RouteCutNode> *preview)
+    {
+        return RouteDesign::preemptTakeoff(&router, bridge[departure_index], branch, allow_complete_victim,
+                                           preview, false, false, bridge);
+    };
+    if (occupied && !cut_takeoff(&available))
         return false;
     if (!joins_island)
     {
@@ -4174,7 +4179,7 @@ static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTas
         });
     }
     if (!commitPreparedRouteWithPreemption(bridge, available, [&]
-        { return !occupied || RouteDesign::preemptTakeoff(&router, first, branch, allow_complete_victim); }))
+        { return !occupied || cut_takeoff(nullptr); }))
         return false;
     preserveSurvivingSourcePrefix(*branch.net, binding_index, nullptr, end);
     // The first discarded transit fragment may have owned the fork DST.
@@ -4191,9 +4196,84 @@ static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTas
     registerNetRouteTiles(*branch.net, route, binding_index);
     releaseRouteLeases(removed.front());
     refreshNetRouteTiles(*branch.net, removed);
-    PNR_LOG1("ROUT", "Repair grounded from retained fork: net='{}' tile=({},{}) dst={} takeoff_cut={} retained_island={}",
-             branch.net_name, fork.x, fork.y, dst, occupied, joins_island);
+    PNR_LOG1("ROUT", "Repair grounded from retained fork: net='{}' tile=({},{}) dst={} takeoff_cut={} retained_island={} intra_tile_continuations={}",
+             branch.net_name, fork.x, fork.y, dst, occupied, joins_island, departure_index);
     return true;
+}
+
+// Prove an occupied branch departure reached through free continuations inside its own Crossbar.
+// Used by repairFromRetainedFork() during the occupied pass for a private sink input.
+static bool repairThroughContinuedTakeoff(RouteDesign &router, const RouteDesign::RouteTask &branch,
+                                         size_t binding, std::vector<Wire> &route, size_t end, Tile &fork,
+                                         Tile &sink, int pin, const NodeMask &reserved,
+                                         const NodeMask &private_joints, bool allow_complete_victim, size_t &budget)
+{
+    struct Continuation
+    {
+        Wire wire;
+        const Continuation *previous;
+    };
+    const auto append = [](const auto &self, const Continuation &link, std::vector<Wire> &path) -> void
+    {
+        if (link.previous)
+            self(self, *link.previous, path);
+        path.push_back(link.wire);
+    };
+    const int root = routeLandingDst(route[end - 1]);
+    const NodeMask unavailable = reserved | (sink.cb.joint_busy.jump & ~private_joints);
+    NodeMask visited;
+    visited.setBit(root);
+    const auto search = [&](const auto &self, int node, const Continuation *prefix) -> bool
+    {
+        return RouteDesign::visitTakeoffJumps(router, fork, node, CB_NODE_DST, sink.coord,
+            [&](const Wire &jump, Tile &landing)
+        {
+            if (!budget || !InputRepairBudget::expand())
+                return false;
+            --budget;
+            countRouteSearchExpansion(RouteSearchEngine::docking_forward);
+            if (fork.cb.src_deadend.jump.testBit(jump.jump))
+                return false;
+            Wire edge = jump;
+            edge.pos = prefix ? route_detail::ROUTE_POS_TRANSIT : route_detail::ROUTE_POS_FORK;
+            edge.owns_dst = prefix != nullptr;
+            if (&landing == &fork)
+            {
+                if (visited.testBit(edge.dst) || fork.cb.dst_busy.jump.testBit(edge.dst) ||
+                    fork.cb.src_busy.jump.testBit(edge.jump) || fork.cb.joint_busy.jump.testBit(edge.joint) ||
+                    fork.cb.joint_busy.jump.testBit(edge.joint2))
+                    return false;
+                visited.setBit(edge.dst);
+                const Continuation local{edge, prefix};
+                const bool success = self(self, edge.dst, &local);
+                visited.clearBit(edge.dst);
+                return success;
+            }
+            if (!prefix || &landing != &sink ||
+                (!fork.cb.src_busy.jump.testBit(edge.jump) && !sink.cb.dst_busy.jump.testBit(edge.dst) &&
+                 !fork.cb.joint_busy.jump.testBit(edge.joint) && !fork.cb.joint_busy.jump.testBit(edge.joint2)))
+                return false;
+            return localSearch(*sink.cb_type, LocalSearchDirection::input, pin, edge.dst, unavailable,
+                [&](LocalPath path)
+            {
+                std::vector<Wire> bridge;
+                append(append, *prefix, bridge);
+                const size_t departure = bridge.size();
+                bridge.push_back(edge);
+                Wire terminal;
+                terminal.from = terminal.to = sink.coord;
+                terminal.local = edge.dst;
+                terminal.joint = path.joint;
+                terminal.joint2 = path.joint2;
+                terminal.pos = route_detail::ROUTE_POS_TRANSIT;
+                bridge.push_back(terminal);
+                bridge.push_back(route.back());
+                return installRetainedFork(router, branch, binding, route, end, route.size(), bridge,
+                                           private_joints, true, allow_complete_victim, departure);
+            });
+        });
+    };
+    return search(search, root, nullptr);
 }
 
 // Dock from a live prefix landing to the beginning of the sink-connected island or its private pin.
@@ -4259,6 +4339,16 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
         // Leave search work for earlier live landings on long retained trunks.
         const size_t allowance = std::max<size_t>(1, budget / end);
         size_t remaining = allowance;
+        if (allow_cut && !joins_island && fork != target)
+        {
+            size_t continuity_budget = remaining / 2;
+            const size_t initial_budget = continuity_budget;
+            const bool repaired = repairThroughContinuedTakeoff(router, branch, binding_index, route, end,
+                *fork, *target, node, reserved, private_joints, allow_complete_victim, continuity_budget);
+            remaining -= initial_budget - continuity_budget;
+            if (repaired)
+                return true;
+        }
         auto result = dockRetainedBoundary(*fork, dst, *target, kind, node, reserved, private_joints, index,
                                          allow_cut, remaining);
         budget -= allowance - remaining;

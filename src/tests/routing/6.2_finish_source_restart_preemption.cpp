@@ -154,6 +154,47 @@ void checkRetainedForkTakeoff(bool retain_island)
     mesh.audit();
 }
 
+// Reach an occupied inter-Tile Takeoff through a free continuation of the fork's Crossbar wire.
+// Used by case62() to reproduce the alternate ingress for Example 1 input 29548/I1.
+void checkContinuedForkTakeoff()
+{
+    Mesh mesh;
+    const Coord source{1, 4}, fork{4, 4}, cut{6, 3}, sink{6, 5};
+    auto task = connection(mesh, source, sink);
+    Route original{mesh.pin(source, output_local, true),
+                   mesh.jump(source, fork, output_local, 19, 0, true),
+                   mesh.jump(fork, cut, 19),
+                   mesh.jump(cut, sink, landing_node, 41)};
+    mesh.ground(original, sink, 41, input_local, 8);
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, original[3].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+
+    auto local = mesh.jump(fork, fork, 19, 2, 1);
+    auto crossing = mesh.jump(fork, sink, 2, 32, 3);
+    Route expected{original[0], original[1], local, crossing};
+    mesh.ground(expected, sink, 32, input_local, 8);
+    auto transit = occupyJump(mesh, crossing);
+    mesh.finalize();
+    mesh.router.route_preemption_enabled = true;
+    // Block only the internal continuation while the branch and transit stay live.
+    mesh.tile(fork).cb.src_busy.jump.setBit(local.jump);
+    require(!mesh.router.repairTaskGaps(task, binding, 256),
+            "Repair bypassed a lease on the intra-Tile continuation");
+    mesh.tile(fork).cb.src_busy.jump.clearBit(local.jump);
+    expectPath(mesh.route(transit.task), transit.original);
+    require(!mesh.router.repairTaskGaps(task, binding, 256, false, false),
+            "intra-Tile continuity bypassed the completed-victim policy");
+    expectPath(mesh.route(transit.task), transit.original);
+    require(mesh.router.repairCutRoute(task, binding, true),
+            "a free intra-Tile continuation could not reach the branch Takeoff");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(transit.task), transit.bypass);
+    require(mesh.router.route_stats.preempt_success == 1 && mesh.router.pending_route_todo.empty(),
+            "the continued Takeoff did not finish its displaced transit");
+    mesh.audit();
+}
+
 // Reuse the cut input's two terminal JOINTs from a different live DST in its own Tile.
 // Used by case62() for the six-JOINT Grounding of Example 1 input 29548/I1.
 // Each adjacent pair describes a distinct directed Crossbar arc in the captured chain.
@@ -227,6 +268,7 @@ void case62()
     checkRetainedForkTakeoff(false);
     checkRetainedForkTakeoff(true);
     checkPrivateGroundingJoints();
+    checkContinuedForkTakeoff();
 }
 
 } // namespace routing_engines
