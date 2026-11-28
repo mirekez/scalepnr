@@ -4276,9 +4276,45 @@ static bool repairThroughContinuedTakeoff(RouteDesign &router, const RouteDesign
     return search(search, root, nullptr);
 }
 
-// Dock from a live prefix landing to the beginning of the sink-connected island or its private pin.
-// Used by repairTaskGapsImpl() after fixed GAP and driver searches cannot finish the route.
-// Each landing has its own physical jump mappings and transit owners.
+static bool canDriveRetainedIsland(const RouteDesign::RouteTask &task, size_t binding_index,
+                                   Tile &tile, int dst)
+{
+    bool open = true;
+    visitRepairTileBindings(tile, [&](rtl::Net &net, size_t index)
+    {
+        if (!open || index >= net.routes.size() || (&net == task.net && index == binding_index))
+            return;
+        auto &binding = net.routes[index];
+        const auto *route = routeBindingStorage(binding);
+        if (!route)
+            return;
+        bool starts_at_gap = false, uses_entry = false;
+        for (const Wire &wire : *route)
+        {
+            if (wire.to == tile.coord)
+            {
+                if (!wire.landing_unrouted &&
+                    ((wire.type == Wire::WIRE_CROSSBAR && wire.jump >= 0 && wire.dst == dst) ||
+                     (wire.type == Wire::WIRE_ROUTE_EDGE && wire.to_node_type == CB_NODE_DST && wire.to_node == dst)))
+                {
+                    open = false;
+                    return;
+                }
+                starts_at_gap |= wire.type == Wire::WIRE_GAP && wire.to_node_type == CB_NODE_DST && wire.to_node == dst;
+            }
+            if (wire.from == tile.coord)
+                uses_entry |= (wire.type == Wire::WIRE_CROSSBAR && wire.pos != 0 && wire.local == dst) ||
+                              (wire.type == Wire::WIRE_ROUTE_EDGE && wire.from_node_type == CB_NODE_DST && wire.from_node == dst);
+        }
+        open = !uses_entry || (starts_at_gap &&
+            rtl::sameRouteSource(task.from, task.from_port, binding.from, binding.from_port));
+    });
+    return open;
+}
+// Check that every binding on the retained DST enters through a GAP from the same driver.
+// Called by repairFromRetainedFork() before connecting a new physical arrival.
+// The individual bindings distinguish a disconnected island from a DST with a live incoming wire.
+
 static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &task,
                                    size_t binding_index, std::vector<Wire> &route,
                                    BackwardResolveIndex &index, bool allow_cut, bool allow_complete_victim,
@@ -4298,8 +4334,9 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
     const Coord target_coord = joins_island ? boundary.to : pin.from;
     const int node = joins_island ? boundary.to_node : pin.local;
     auto *target = device.getTile(target_coord.x, target_coord.y);
-    if (!target || !target->cb_type || node < 0 || !repairBoundaryIsUnshared(
-            *task.net, binding_index, *target, kind, node))
+    if (!target || !target->cb_type || node < 0 ||
+        !(joins_island ? canDriveRetainedIsland(task, binding_index, *target, node)
+                       : repairBoundaryIsUnshared(*task.net, binding_index, *target, kind, node)))
         return false;
     if (joins_island)
     {
@@ -4364,6 +4401,9 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
     }
     return false;
 }
+
+// Dock from a live prefix landing to the beginning of the sink-connected island or its private pin.
+// Used by repairTaskGapsImpl() after fixed GAP and driver searches cannot finish the route.
 
 // Repair existing gaps and consider authorized endpoint preemption when needed.
 // Used by the task-level gap entry point and blocking victim repair.
