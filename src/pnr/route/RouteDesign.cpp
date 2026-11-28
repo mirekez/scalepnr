@@ -6414,7 +6414,7 @@ void RouteDesign::collectRouteTasks(rtl::Inst &inst, RegBunch *bunch)
 // Finish one routing task or report its failure to the active routing stage.
 // Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(), with
 // calls in 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
-// 7.7_nested_trunk_displaced_fanout.cpp, arena_test.cpp, basic_transit_local.cpp, fanout_local_trunk.cpp,
+// 7.7_nested_trunk_displaced_fanout.cpp, 7.8_restore_takeoff_after_failed_repair.cpp, arena_test.cpp, basic_transit_local.cpp, fanout_local_trunk.cpp,
 // fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp, moving_foreign_victim.cpp,
 // moving_incident_retry.cpp, moving_test.cpp, source_boundary_restarts.cpp, source_candidate_inputs.cpp,
 // source_input_branch_preemption.cpp and source_input_preemption.cpp.
@@ -6521,15 +6521,15 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     }
 
-    // A usable Takeoff only admits the Generic attempt. It does not prove the
-    // fixed sink is reachable from this placement. Destination Moving can also
-    // invalidate an output to a frozen older chunk by moving its driver. Both
-    // top-level paths must finish source routing for THIS connection; nested
-    // input batches must not relocate cells inside an active move.
+    // Moving destinations can inherit a frozen sink or a source that lost its
+    // Takeoff after Repair. Both can require the ordinary trunk search for this
+    // connection. Nested input batches have their own relocation rules.
     bool frozen_destination = false;
+    bool blocked_takeoff = false;
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
         !moving_trunks_stage)
     {
+        blocked_takeoff = !moving_focus_inst && movingSourceNeedsRelocation(task);
         rtl::Inst *target = movingPlacementTarget(task.to);
         frozen_destination = target && target->tile.peer &&
                              (target->outline.fixed || target->pnr_completed ||
@@ -6553,7 +6553,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     }
 
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
-        (moving_trunks_stage || frozen_destination) &&
+        (moving_trunks_stage || frozen_destination || blocked_takeoff) &&
         !routeStageSearchCancelled())
     {
         bool retryable = false, source_moved = false;

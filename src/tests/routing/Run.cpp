@@ -33,6 +33,7 @@ void case74();
 void case75();
 void case76();
 void case77();
+void case78();
 void case81();
 void case82();
 void case83();
@@ -41,6 +42,8 @@ void case101();
 
 } // namespace routing_engines
 
+// Dispatch the named fixture for the routing engines.
+// Called by the grounding_preemption executable's routing_engine mode.
 void runRoutingEngineRegression(std::string_view name)
 {
     using namespace routing_engines;
@@ -79,6 +82,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.5_moving_preserves_deferred_fanout", case75},
         Test{"7.6_unattempted_fanout_at_placed_sink", case76},
         Test{"7.7_nested_trunk_displaced_fanout", case77},
+        Test{"7.8_restore_takeoff_after_failed_repair", case78},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
