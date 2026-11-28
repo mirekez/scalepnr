@@ -966,6 +966,29 @@ RouteRepair::RepairNodeLease::~RepairNodeLease()
         reusable_nodes->insert(std::move(reusable_node));
 }
 
+// Visit the live bindings passing through a Tile, including branches that borrow their incoming DST.
+// Used by collectSharedRepairEdges() and traceNearbyGapBackward() to find matching source paths.
+// Registrations identify individual bindings and older Tiles list the nets whose bindings must be checked.
+static void visitRepairTileBindings(Tile &tile, absl::FunctionRef<void(rtl::Net &, size_t)> inspect)
+{
+    if (tile.routed_bindings_authoritative)
+    {
+        for (const auto &ref : tile.routed_bindings)
+            if (ref.net)
+                inspect(*ref.net, ref.net->findRouteBindingById(ref.route_id));
+    }
+
+    else
+    {
+        for (const auto &ref : tile.routedNets)
+            if (ref.peer)
+                for (size_t i = 0; i < ref.peer->routes.size(); ++i)
+                    inspect(*ref.peer, i);
+    }
+}
+
+// Find the exact departures already carried by the physical source at this DST.
+// Used by next() to validate reuse of an occupied jump during GAP repair.
 void RouteRepair::collectSharedRepairEdges(
     Tile &tile, int dst, const rtl::NetRouteBinding &source,
     NodeMask &found, SharedRepairEdges &edges)
@@ -1060,21 +1083,7 @@ void RouteRepair::collectSharedRepairEdges(
 
     };
 
-    if (tile.routed_bindings_authoritative)
-    {
-        for (const auto &ref : tile.routed_bindings)
-            if (ref.net)
-                inspect(*ref.net, ref.net->findRouteBindingById(ref.route_id));
-    }
-
-    else
-    {
-        for (const auto &ref : tile.routedNets)
-            if (ref.peer)
-                for (size_t i = 0; i < ref.peer->routes.size(); ++i)
-                    inspect(*ref.peer, i);
-    }
-
+    visitRepairTileBindings(tile, inspect);
 }
 
 // The configured cap bounds fast free probes, not a later explicit-budget
@@ -3155,15 +3164,17 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
     absl::flat_hash_map<std::tuple<int, int, int>, std::span<const Wire>> shared_prefixes;
     if (start.cb.dst_busy.jump.testBit(search.gap.from_node))
     {
-        for (const auto &ref : findNetRoutesByNode(start, CB_NODE_DST, search.gap.from_node))
+        visitRepairTileBindings(start, [&](rtl::Net &candidate, size_t index)
         {
-            auto &other = ref.net->routes[ref.binding_index];
+            if (index >= candidate.routes.size())
+                return;
+            auto &other = candidate.routes[index];
             if (!rtl::sameRouteSource(search.binding.from, search.binding.from_port,
                                       other.from, other.from_port))
-                continue;
+                return;
             const auto *route = routeBindingStorage(other);
             if (!route || !isRouteComplete(*route))
-                continue;
+                return;
             size_t first = route->size();
             for (size_t i = 0; i < route->size(); ++i)
             {
@@ -3186,7 +3197,7 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
                 if (!added && prefix.size() < known->second.size())
                     known->second = prefix;
             }
-        }
+        });
     }
     const auto join_prefix = [&](auto &&self, std::span<const Wire> prefix, const GapHop *suffix) -> void
     {
@@ -3251,7 +3262,13 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
                         int joint2 = -1;
                         if (known != shared_prefixes.end() &&
                             pnr::selectJointToSrc(*tile, CB_NODE_DST, previous, src, &joint2, true) != -2)
+                        {
                             join_prefix(join_prefix, known->second, &hop);
+                            if (search.reached >= 0 && search.timer.enabled)
+                                std::fprintf(stderr, "REPAIR_SHARED_JOIN call=%llu tile=(%d,%d) dst=%d shared_hops=%zu hops=%d\n",
+                                             static_cast<unsigned long long>(search.timer.id), at.x, at.y, previous,
+                                             known->second.size(), search.steps[search.reached].depth);
+                        }
                         return stopped();
                     });
                 }
