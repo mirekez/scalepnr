@@ -1106,8 +1106,35 @@ static size_t sourceFreeStateLimit(size_t max_states)
     return max_states;
 }
 
+// Check whether one physical Tile crossing could finish a repair at its sink.
+// Used by repairFromSource() on a landing with just one crossing left.
+// SRC and dedicated LOCAL mappings have independent physical landings, resolved by Device.
+static bool hasLastRepairHop(const Tile &from, const Tile &sink)
+{
+    if (!from.cb_type)
+        return false;
+
+    auto &device = Device::current();
+    for (const auto &[src, entries] : from.cb_type->dst_by_src.values)
+    {
+        Device::JumpTargetCursor cursor;
+        TileJumpTarget target;
+        while (device.nextJumpTarget(from, src, cursor, target))
+            if (target.tile == &sink)
+                return true;
+    }
+
+    for (const auto &[local, entries] : from.cb_type->local_by_local.values)
+        if (device.visitLocalTargets(from, local,
+                [&](const TileLocalTarget &target) { return target.tile == &sink; }))
+            return true;
+
+    return false;
+}
+
 // Search from the real driver to complete a partially routed binding.
-// Used for bounded free-only probes, exact-gap fallback, and Moving input repair.
+// Used by run(), repairTaskGapsImpl(), auditRouteCompletion(), previewUnboundNetRoute(),
+// routeUnboundWithPolicies(), and completeNetRouteFromSource().
 bool RouteRepair::repairFromSource(
     rtl::Net &net, size_t index, const std::function<bool()> &cancel,
     size_t max_states, int max_hops,
@@ -1801,6 +1828,18 @@ bool RouteRepair::repairFromSource(
 
                 if (!allowed(step.node, next))
                     return false;
+
+                // Spend a label only when the remaining physical hops could reach the sink.
+                if (!unbound && jump && hops >= max_hops - 1 && repairCoord(next) != sink_tile->coord)
+                {
+                    const Coord landing = repairCoord(next);
+                    if (hops == max_hops || !hasLastRepairHop(*device.getTile(landing.x, landing.y), *sink_tile))
+                    {
+                        traceRepairDecision("source_edge", step.node, next, "sink_outside_remaining_hops");
+                        return false;
+                    }
+
+                }
 
                 if (trace_frontier)
                 {
