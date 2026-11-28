@@ -32,16 +32,30 @@ def clock_constraints(design, top, clocks, pins, layout=None):
     usable = sorted((p for p in pins if p["site"].startswith("IOB_")
                      and "IOB33" in p["tile"] and p["pin_function"].startswith("IO_")),
                     key=lambda p: p["pin"])
+    edge_layout = layout in ("tight", "bangle", "split", "shared")
     if layout == "random":
         random.Random(314159).shuffle(usable)
-    elif layout in ("tight", "bangle"):
+    elif edge_layout:
         usable.sort(key=lambda p: int(p["site"].split("Y")[1]))
     elif layout is not None:
         raise ValueError(f"unknown I/O layout {layout}")
-    clock_pins = [p for p in usable if "MRCC" in p["pin_function"] and
-                  (layout not in ("tight", "bangle") or p["tile"].startswith("LIOB33"))][:len(clocks)]
-    if len(clock_pins) < len(clocks):
-        raise ValueError("package has too few MRCC clock input pins")
+    if layout in ("split", "shared"):
+        if set(clocks) != {"clk_a", "clk_b"}:
+            raise ValueError(f"{layout} requires the two spider clock domains")
+        # The two-clock placement fixtures reserve the ends of the edge columns.
+        interior = []
+        for edge in ("LIOB33", "RIOB33"):
+            column = [pin for pin in usable if pin["tile"].startswith(edge)]
+            interior.extend(column[1:-1])
+        usable = interior
+    clock_pins = []
+    for clock in clocks:
+        edge = "RIOB33" if layout == "split" and clock == "clk_b" else "LIOB33"
+        pin = next((p for p in usable if "MRCC" in p["pin_function"] and p not in clock_pins
+                    and (not edge_layout or p["tile"].startswith(edge))), None)
+        if pin is None:
+            raise ValueError(f"package has too few MRCC clock input pins for {clock}")
+        clock_pins.append(pin)
     names = []
     for name, port in sorted(ports.items()):
         if port["direction"] not in ("input", "output"):
@@ -56,13 +70,15 @@ def clock_constraints(design, top, clocks, pins, layout=None):
     remaining = [p for p in usable if p not in clock_pins]
     if len(names) > len(remaining):
         raise ValueError(f"{len(names) + len(clocks)} ports exceed {len(usable)} available I/O pins")
-    if layout in ("tight", "bangle"):
+    if edge_layout:
         west = iter(p for p in remaining if p["tile"].startswith("LIOB33"))
         east = iter(p for p in remaining if p["tile"].startswith("RIOB33"))
         assignments = []
         for name in names:
-            output = ports[name.split("[")[0]]["direction"] == "output"
-            pin = next(east if output and layout == "tight" else west, None)
+            port = name.split("[")[0]
+            use_east = ((layout == "tight" and ports[port]["direction"] == "output") or
+                        (layout == "split" and port.endswith("_b")))
+            pin = next(east if use_east else west, None)
             if pin is None:
                 raise ValueError(f"too few bonded pins for {name} in the {layout} layout")
             assignments.append((name, pin))

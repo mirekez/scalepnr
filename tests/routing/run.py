@@ -106,7 +106,11 @@ def run_case(args):
     tier = source.parent.parent if two_clocks else source.parent
     if spec["target"] != int(tier.name.removesuffix("k")) * 1000:
         raise ValueError("manifest target differs from size tier")
-    if two_clocks:
+    if two_clocks and args.layout:
+        timing = {"clocks": spec["clocks"], "max_delays": []}
+        if set(timing["clocks"]) != {"clk_a", "clk_b"}:
+            raise ValueError("two-clock spider design requires clk_a and clk_b")
+    elif two_clocks:
         timing = json.loads(source.with_suffix(".json").read_text())
         if (timing != spec["constraints"] or len(timing["clocks"]) != 2 or
                 constraint_tcl(timing) != source.with_suffix(".tcl").read_text()):
@@ -189,7 +193,7 @@ def run_logged(command, log, env=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--layout", choices=("tight", "bangle", "random"))
+    parser.add_argument("--layout", choices=("tight", "bangle", "split", "shared", "random"))
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--yosys", required=True)
     parser.add_argument("--scalepnr", required=True)
