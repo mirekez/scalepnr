@@ -4554,24 +4554,46 @@ bool RouteDesign::repairTaskGapsImpl(
             return false;
         const Coord sink = retained->back().from;
         size_t takeoff_states = max_states - 2 * (max_states / 4) + free_docking + occupied_docking;
+        if (takeoff_states < 3)
+            return false;
+        // Count only authorized jumps so a lone eligible Takeoff keeps the whole allowance.
+        // Rebuild one release list at a time when its turn comes.
+        const auto eligible = [&](const Wire &first, std::vector<fpga::RouteCutNode> &released)
+        {
+            return !TraceRouteForward::isDeadend(*departure, first.jump, sink) &&
+                   preemptTakeoff(this, first, task, allow_complete_victim, &released);
+        };
+        size_t candidates = 0;
+        visitTakeoffJumps(*this, *departure, output.local, CB_NODE_LOCAL, sink,
+            [&](const Wire &first, Tile &)
+            {
+                std::vector<fpga::RouteCutNode> released;
+                if (eligible(first, released))
+                    ++candidates;
+                return false;
+            });
+        if (!candidates)
+            return false;
         return visitTakeoffJumps(*this, *departure, output.local, CB_NODE_LOCAL, sink,
             [&](const Wire &first, Tile &)
             {
-                if (takeoff_states < 3 ||
-                    TraceRouteForward::isDeadend(*departure, first.jump, sink))
-                    return false;
                 std::vector<fpga::RouteCutNode> released;
-                if (!preemptTakeoff(this, first, task, allow_complete_victim, &released))
+                if (takeoff_states < 3 || !candidates || !eligible(first, released))
                     return false;
+                const size_t allowance = std::max<size_t>(3, takeoff_states / candidates);
+                --candidates;
+                size_t left = allowance;
                 const std::function<bool()> cut = [&]
                 {
                     return preemptTakeoff(this, first, task, allow_complete_victim);
                 };
-                const fpga::RepairTakeoff takeoff{first, released, cut, takeoff_states};
-                return fpga::RouteRepair::repairFromSource(
+                const fpga::RepairTakeoff takeoff{first, released, cut, left};
+                const bool done = fpga::RouteRepair::repairFromSource(
                     *task.net, binding_index, cancelled, max_states, 200, {},
                     nullptr, nullptr, false, false, 1, nullptr, false, false,
                     {}, nullptr, false, &takeoff);
+                takeoff_states -= allowance - left;
+                return done;
             });
     }();
     fanout_branch_indexes.clear();

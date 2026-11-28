@@ -195,6 +195,50 @@ void checkContinuedForkTakeoff()
     mesh.audit();
 }
 
+// Keep a second occupied driver Takeoff reachable when the first leads into a large dead end.
+// Used by case62() to check that source restart shares its label allowance across candidate jumps.
+// Each arc in the dead end joins a different pair of physical JOINTs.
+void checkCompetingDriverTakeoffs()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{3, 4}, cut{3, 2}, landing{4, 4}, sink{7, 4};
+    auto task = connection(mesh, source, sink);
+    const Route old = mesh.line({source, cut, {6, 2}, sink});
+    const size_t binding = mesh.store(task, old);
+    mesh.cut(task, binding, cut, old[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(old[2].jump);
+
+    const Wire first = mesh.jump(source, landing, output_local, 46, 2, true);
+    const Wire second = mesh.jump(source, landing, output_local, 47, 3, true);
+    const Coord other_source{0, 7}, other_sink{8, 8};
+    auto &driver = mesh.cell(other_source, "first_owner_driver", {{"O", true}});
+    auto &load = mesh.cell(other_sink, "first_owner_sink", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", load, "I0", "first_owner");
+    auto first_owner = mesh.task(net, driver, load);
+    Route transit{mesh.pin(other_source, output_local, true),
+                  mesh.jump(other_source, {1, 7}, output_local, 74, 6, true),
+                  mesh.jump({1, 7}, source, 74, 75, 6),
+                  mesh.jump(source, landing, 75, first.dst, 2),
+                  mesh.jump(landing, other_sink, first.dst, 76, 6)};
+    mesh.ground(transit, other_sink, 76);
+    mesh.store(first_owner, transit);
+    const auto second_owner = occupyJump(mesh, second);
+    mesh.arc(landing, CB_NODE_DST, first.dst, CB_NODE_JOINT, 600);
+    for (int joint = 600; joint < 950; ++joint)
+        mesh.arc(landing, CB_NODE_JOINT, joint, CB_NODE_JOINT, joint + 1);
+    Route expected{old.front(), second, mesh.jump(landing, sink, second.dst, 48, 4)};
+    mesh.ground(expected, sink, 48);
+    mesh.finalize();
+    mesh.router.route_preemption_enabled = true;
+    require(mesh.router.repairTaskGaps(task, binding, 192, true),
+            "the first occupied driver exit consumed the second exit's search budget");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(first_owner), transit);
+    expectPath(mesh.route(second_owner.task), second_owner.bypass);
+    mesh.audit();
+}
+
 // Reuse the cut input's two terminal JOINTs from a different live DST in its own Tile.
 // Used by case62() for the six-JOINT Grounding of Example 1 input 29548/I1.
 // Each adjacent pair describes a distinct directed Crossbar arc in the captured chain.
@@ -269,6 +313,7 @@ void case62()
     checkRetainedForkTakeoff(true);
     checkPrivateGroundingJoints();
     checkContinuedForkTakeoff();
+    checkCompetingDriverTakeoffs();
 }
 
 } // namespace routing_engines
