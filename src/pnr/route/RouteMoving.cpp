@@ -6330,9 +6330,20 @@ bool RouteDesign::moveUnfinishedTrunk(
     if (!completed && (*source_moved || !sink_move.members.empty()) && !route_stage_failed)
         failRouting(&task, fail_reason->empty() ? "could not finish the trunk or its inputs after moving an endpoint"
                                                 : *fail_reason);
-    return repair.finish(completed);
+    if (!repair.finish(completed))
+        return false;
+
+    // Nested trunk searches use their own stage policy. On return to Moving
+    // destinations, their displaced outputs belong to the live deferred pool.
+    if (moving_stage && !moving_trunks_stage && !fanout_route_todo.empty())
+    {
+        for (const RouteTask &branch : fanout_route_todo)
+            appendUniqueRouteTask(moving_deferred_todo, branch);
+        fanout_route_todo.clear();
+    }
+    return true;
 }
-// Finish a Moving Trunk and end the stage when a committed endpoint move exhausts its placements.
+// Finish a Moving Trunk, return its displaced branches to the calling stage, and report exhaustion.
 // Used by the Moving Trunks stage, recursive input routing, and fixed Fanout sink routing.
 
 struct TrunkGrounding

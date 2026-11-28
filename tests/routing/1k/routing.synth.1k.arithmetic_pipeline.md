@@ -27,4 +27,4 @@ ctest --test-dir build -R '^routing\.synth\.1k\.arithmetic_pipeline$' --output-o
 
 ## History
 
-Exposed a VCC detour through BYP_ALT4, conflicting Takeoffs on secondary flip-flops, and deferred Fanouts lost when their driver moved.
+Exposed a VCC detour through BYP_ALT4, conflicting Takeoffs on secondary flip-flops, and lost Fanouts. A nested trunk move later sent displaced outputs back to the finished Fanouts stage.

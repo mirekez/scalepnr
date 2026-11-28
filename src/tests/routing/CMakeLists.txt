@@ -25,6 +25,7 @@ set(routing_engine_cases
     7.4_moving_destination_to_io
     7.5_moving_preserves_deferred_fanout
     7.6_unattempted_fanout_at_placed_sink
+    7.7_nested_trunk_displaced_fanout
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

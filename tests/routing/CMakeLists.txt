@@ -26,4 +26,18 @@ foreach(size 1k 5k 10k 30k 50k 80k 100k)
             endif()
         endforeach()
     endforeach()
+    if(size MATCHES "^(5k|10k|50k|100k)$")
+        foreach(family mesh wide_pipeline)
+            foreach(layout tight bangle random)
+                set(name "routing.synth.${size}.spider.${family}.${layout}")
+                add_test(NAME "${name}" COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/run.py" --yosys "${SCALEPNR_YOSYS}"
+                    --scalepnr $<TARGET_FILE:scalepnr> --layout "${layout}"
+                    --source "${designs}/spider/${size}/${family}.sv"
+                    --work "${CMAKE_CURRENT_BINARY_DIR}/spider/${size}/${family}/${layout}")
+                set_tests_properties("${name}" PROPERTIES TIMEOUT 21600
+                    LABELS "routing;long;spider;${size};${layout}" RESOURCE_LOCK routing_artix7_memory)
+            endforeach()
+        endforeach()
+    endif()
 endforeach()

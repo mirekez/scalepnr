@@ -207,6 +207,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      deferred branch with no previous attempt or binding through the ordinary
      Moving task dispatcher. It checks the current Grounding before moving
      the cell and changing its other connections.
+   7.7. **Displaced outputs after Fanouts.** If a recursive Moving Trunks call
+     moves an input driver during Moving destinations, its former outputs
+     resume as deferred branches of the current stage. Their replacement
+     paths must use the driver's new Takeoff.
 8. RouteMoving.cpp Moving Trunks backward fast trace
    8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
      calls `traceBackwardToTakeoff()` to start with local search and trace

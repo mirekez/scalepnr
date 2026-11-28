@@ -193,7 +193,7 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
   } profile;
   std::vector<Task> affected; std::string reason;
   bool done = false;
-  bool failed_after_cut = false;
+  bool stopped_on_grandchild = false;
   try
   {
     done = destination ? router.moveUnfinishedCell(root,&affected,&root,&reason)
@@ -201,10 +201,10 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
   }
   catch (const std::runtime_error &error)
   {
-    if (!disconnected || std::string_view(error.what()) !=
-        "routing failed: requesting connection failed after a routing cut")
+    if (!disconnected || !std::string_view(error.what()).starts_with(
+        "routing failed: recursive input '" + ab.net_name + "' (upstream_a/Q -> upstream_b/D):"))
       throw;
-    failed_after_cut = true;
+    stopped_on_grandchild = true;
   }
   // Completing the parent requires real nested source relocations, not previews.
   if (!disconnected) {
@@ -242,7 +242,7 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
   } else {
     // A failed grandchild must not turn the parent into a successful move.
     check(!done && !router.routeTaskIsComplete(ab) &&
-          (failed_after_cut == router.route_stage_failed),
+          stopped_on_grandchild && router.route_stage_failed,
           "disconnected upstream input was silently accepted: "+reason);
     // Report the failing grandchild, not only the parent's completed trunk.
     std::ostringstream history;
@@ -272,3 +272,5 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
   check(work[fpga::RepairCounter::source_calls]==0 && work[fpga::RepairCounter::gap_calls]==0 &&
         work[fpga::RepairCounter::two_ended_calls]==0,"recursive moving launched a broad route search");
 }
+// Check that recursive source and destination moves finish each incident input or stop on the disconnected grandchild.
+// Used by the six recursive Moving cases in moving_test.
