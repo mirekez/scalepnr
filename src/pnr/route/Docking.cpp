@@ -357,16 +357,16 @@ bool visitGroundingJoints(fpga::Tile &tile, int pin, const BackwardTerminalNode 
         });
 }
 
-// Join a compact or multi-JOINT sink entry to the exact anchor of the forward trace.
-// Used by dockGrounding(), dockIOB(), and dockRetainedInput().
+// Join the forward anchor to a mapped input or to the exact DST of its retained suffix.
+// Used by dockGrounding(), dockIOB(), and dockRetainedBoundary().
 DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                                 const std::string &anchor_wire,
                                 fpga::Tile &target_tile, NodeMask pin_nodes,
-                                const DockingOptions &options)
+                                const DockingOptions &options, int retained_dst = -1)
 {
     DockingResult result;
     if (!anchor_tile.cb_type || !target_tile.cb_type || anchor_node < 0 ||
-        pin_nodes == NodeMask{})
+        (pin_nodes == NodeMask{} && retained_dst < 0))
         return result;
 
     auto &index = *options.prebuilt_backward_index;
@@ -676,6 +676,16 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             });
         });
     };
+
+    if (retained_dst >= 0)
+    {
+        const DockingHop root{&target_tile, retained_dst, dstName(target_tile, retained_dst)};
+        if (const auto *sources = sources_for(root); sources && !options.stopped())
+            try_nearby(try_nearby, root, *sources, nullptr);
+        if (!result.success && !options.stopped())
+            walk(walk, root, false);
+        return result;
+    }
 
     const auto terminals = [&](bool nearby, const AnchorLandings *landings = nullptr)
     {
@@ -1709,17 +1719,21 @@ DockingResult dockGrounding(fpga::Tile &anchor_tile, int anchor_node,
                        allow_takeoff_preemption, expansions_left});
 }
 
-// Search backward from a private retained input for a suffix to the specified fork.
+// Search backward from a retained DST or private input to a connected fork.
 // Used by repairFromRetainedFork() after the existing GAP and source searches fail.
-DockingResult dockRetainedInput(fpga::Tile &anchor, int dst, fpga::Tile &sink, int pin,
+DockingResult dockRetainedBoundary(fpga::Tile &anchor, int dst, fpga::Tile &target,
+                                fpga::CBNodeNameType kind, int node,
                                 NodeMask reserved_joints, BackwardResolveIndex &index,
                                 bool allow_takeoff, size_t &budget)
 {
     NodeMask pins;
-    pins.setBit(pin);
-    return dockGroundingFromSink(anchor, dst, {}, sink, pins,
+    const bool input = kind == fpga::CB_NODE_LOCAL;
+    if (input)
+        pins.setBit(node);
+    return dockGroundingFromSink(anchor, dst, {}, target, pins,
         DockingOptions{dockingHopLimit(fpga::GROUNDING_RADIUS), fpga::GROUNDING_RADIUS,
-                       false, reserved_joints, &index, false, allow_takeoff, &budget, pin});
+                       false, reserved_joints, &index, false, allow_takeoff, &budget, input ? node : -1},
+        input ? -1 : node);
 }
 
 // Dock a fixed output to the exact traced DST through free arcs or one eligible occupied Takeoff.

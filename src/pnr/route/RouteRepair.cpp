@@ -74,9 +74,10 @@ void fpga::printRepairStatistics(std::ostream &out, std::string_view context)
 
 namespace
 {
-// Check whether any other binding references this exclusively owned terminal.
-// Used by source repair and reachability diagnostics after checking lease owners.
-bool terminalInputIsUnshared(
+// Check whether another binding uses this terminal or retained island entry.
+// Used by source repair, retained-fork Docking, and reachability diagnostics.
+// Each registered binding can refer to the same node through different wire fragments.
+bool repairBoundaryIsUnshared(
     rtl::Net &net, size_t index, Tile &tile, fpga::CBNodeNameType kind, int node)
 {
     std::unordered_set<rtl::Net *> nets{&net};
@@ -250,7 +251,7 @@ static bool auditRouteReachability(rtl::Net &net, size_t binding_index,
                 [&](const auto &ref)
                 {
                     return ref.net == &net && ref.binding_index == binding_index;
-                }) && terminalInputIsUnshared(
+                }) && repairBoundaryIsUnshared(
                 net, binding_index, *tile, static_cast<CBNodeNameType>(kind),
                 id);
         return l;
@@ -1466,7 +1467,7 @@ bool RouteRepair::repairFromSource(
                 // path is valid.
                 if (!detached.contains(to) &&
                     (unbound || !private_terminal ||
-                     !terminalInputIsUnshared(
+                     !repairBoundaryIsUnshared(
                          net, index, *tile, static_cast<CBNodeNameType>(kind),
                          id)))
                     return decision(false, "different_incoming_arc");
@@ -2613,7 +2614,7 @@ static bool groundFromSiblingLanding(rtl::Net &net, size_t index, std::vector<Wi
             if (arrival == base->end())
                 continue;
             // Repointing an input shared by another binding requires a group replacement.
-            if (!terminalInputIsUnshared(net, index, *tile, CB_NODE_LOCAL, pin.local))
+            if (!repairBoundaryIsUnshared(net, index, *tile, CB_NODE_LOCAL, pin.local))
                 return false;
 
             preserveSurvivingSourcePrefix(net, index);
@@ -4081,18 +4082,26 @@ bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
         allow_complete_victim));
 }
 
-// Replace the disconnected suffix only after the selected path and its first jump pass the lease checks.
+// Insert the proved bridge between the retained prefix and the original island or input pin.
 // Used by repairFromRetainedFork() for a free route or a proved branch Takeoff.
 static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &branch,
                                 size_t binding_index, std::vector<Wire> &route, size_t end,
-                                std::vector<Wire> &suffix, bool occupied, bool allow_complete_victim)
+                                size_t resume, std::vector<Wire> &bridge, bool occupied, bool allow_complete_victim)
 {
     const Wire pin = route.back();
-    if (suffix.empty() || suffix.back().type != Wire::WIRE_TILE_PIN ||
-        suffix.back().local != pin.local || suffix.back().from != pin.from ||
-        router.routeStageSearchCancelled())
+    if (bridge.empty() || router.routeStageSearchCancelled())
         return false;
-    auto &first = suffix.front();
+    const bool joins_island = resume < route.size();
+    if (joins_island)
+    {
+        const auto &gap = route[resume - 1];
+        if (bridge.back().to != gap.to || routeLandingDst(bridge.back()) != gap.to_node)
+            return false;
+    }
+    else if (bridge.back().type != Wire::WIRE_TILE_PIN || bridge.back().local != pin.local ||
+             bridge.back().from != pin.from)
+        return false;
+    auto &first = bridge.front();
     const auto &arrival = route[end - 1];
     const int dst = routeLandingDst(arrival);
     if (first.from != arrival.to)
@@ -4107,13 +4116,15 @@ static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTas
         first.owns_from = false;
     else
         return false;
-    suffix.back() = pin;
     std::vector<RouteCutNode> available;
     if (occupied && !RouteDesign::preemptTakeoff(&router, first, branch, allow_complete_victim, &available))
         return false;
-    // Only this binding uses the retained pin. The commit reuses both its LOCAL and its pin lease.
-    available.push_back({pin.from, CB_NODE_LOCAL, pin.local});
-    if (!commitPreparedRouteWithPreemption(suffix, available, [&]
+    if (!joins_island)
+    {
+        bridge.back() = pin;
+        available.push_back({pin.from, CB_NODE_LOCAL, pin.local});
+    }
+    if (!commitPreparedRouteWithPreemption(bridge, available, [&]
         { return !occupied || RouteDesign::preemptTakeoff(&router, first, branch, allow_complete_victim); }))
         return false;
     preserveSurvivingSourcePrefix(*branch.net, binding_index, nullptr, end);
@@ -4124,39 +4135,57 @@ static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTas
         first.owns_from = true;
     std::vector<std::vector<Wire>> removed(1);
     removed.front().assign(std::make_move_iterator(route.begin() + end),
-                           std::make_move_iterator(route.end()));
+                           std::make_move_iterator(route.begin() + resume));
     const Coord fork = arrival.to;
-    route.resize(end);
-    route.insert(route.end(), std::make_move_iterator(suffix.begin()), std::make_move_iterator(suffix.end()));
+    auto position = route.erase(route.begin() + end, route.begin() + resume);
+    route.insert(position, std::make_move_iterator(bridge.begin()), std::make_move_iterator(bridge.end()));
     registerNetRouteTiles(*branch.net, route, binding_index);
     releaseRouteLeases(removed.front());
     refreshNetRouteTiles(*branch.net, removed);
-    PNR_LOG1("ROUT", "Repair grounded from retained fork: net='{}' tile=({},{}) dst={} takeoff_cut={}",
-             branch.net_name, fork.x, fork.y, dst, occupied);
+    PNR_LOG1("ROUT", "Repair grounded from retained fork: net='{}' tile=({},{}) dst={} takeoff_cut={} retained_island={}",
+             branch.net_name, fork.x, fork.y, dst, occupied, joins_island);
     return true;
 }
 
-// Dock from a live prefix landing to the binding's private input before replacing its disconnected suffix.
+// Dock from a live prefix landing to the beginning of the sink-connected island or its private pin.
 // Used by repairTaskGapsImpl() after fixed GAP and driver searches cannot finish the route.
 // Each landing has its own physical jump mappings and transit owners.
 static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &task,
                                    size_t binding_index, std::vector<Wire> &route,
                                    BackwardResolveIndex &index, bool allow_cut, bool allow_complete_victim,
-                                   size_t &budget)
+                                   size_t &budget, size_t resume)
 {
     if (route.size() < 3 || route.front().type != Wire::WIRE_TILE_PIN ||
-        route.back().type != Wire::WIRE_TILE_PIN || route.back().shared)
+        route.back().type != Wire::WIRE_TILE_PIN || (resume == route.size() && route.back().shared))
         return false;
     const auto gap = std::ranges::find(route, Wire::WIRE_GAP, &Wire::type);
     if (gap == route.end())
         return false;
     const Wire pin = route.back();
     auto &device = Device::current();
-    auto *sink = device.getTile(pin.from.x, pin.from.y);
-    if (!sink || !sink->cb_type || !sink->isPinNodeLeased(pin.local) ||
-        !terminalInputIsUnshared(*task.net, binding_index, *sink, CB_NODE_LOCAL, pin.local))
+    const bool joins_island = resume < route.size();
+    const auto kind = joins_island ? CB_NODE_DST : CB_NODE_LOCAL;
+    const auto &boundary = joins_island ? route[resume - 1] : pin;
+    const Coord target_coord = joins_island ? boundary.to : pin.from;
+    const int node = joins_island ? boundary.to_node : pin.local;
+    auto *target = device.getTile(target_coord.x, target_coord.y);
+    if (!target || !target->cb_type || node < 0 || !repairBoundaryIsUnshared(
+            *task.net, binding_index, *target, kind, node))
         return false;
-    const auto reserved = packedInputJointReservations(*sink, task.to, task.to_port);
+    if (joins_island)
+    {
+        const auto &next = route[resume];
+        const bool owns_entry = next.type == Wire::WIRE_CROSSBAR
+            ? next.pos != 0 && next.local == node && next.owns_dst
+            : next.type == Wire::WIRE_ROUTE_EDGE && next.from_node_type == CB_NODE_DST &&
+              next.from_node == node && next.owns_from;
+        if (boundary.to_node_type != CB_NODE_DST || !owns_entry || next.shared ||
+            next.from != target_coord || !target->cb.dst_busy.jump.testBit(node))
+            return false;
+    }
+    else if (!target->isPinNodeLeased(node))
+        return false;
+    const auto reserved = joins_island ? NodeMask{} : packedInputJointReservations(*target, task.to, task.to_port);
     RouteDesign::RouteTask branch{.from = task.from, .to = task.to, .net = task.net,
         .from_port = task.from_port, .to_port = task.to_port, .net_name = task.net_name, .fanout = true};
     for (size_t end = gap - route.begin(); end > 1 && budget; --end)
@@ -4166,7 +4195,7 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
         const auto &arrival = route[end - 1];
         const int dst = routeLandingDst(arrival);
         if (dst < 0 || arrival.landing_unrouted ||
-            !withinRepairFullSearch(arrival.to, sink->coord))
+            !withinRepairFullSearch(arrival.to, target->coord))
             continue;
         auto *fork = device.getTile(arrival.to.x, arrival.to.y);
         if (!fork || !fork->cb.dst_busy.jump.testBit(dst) ||
@@ -4180,16 +4209,16 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
         // Leave search work for earlier live landings on long retained trunks.
         const size_t allowance = std::max<size_t>(1, budget / end);
         size_t remaining = allowance;
-        auto result = dockRetainedInput(*fork, dst, *sink, pin.local, reserved, index,
-                                        allow_cut, remaining);
+        auto result = dockRetainedBoundary(*fork, dst, *target, kind, node, reserved, index,
+                                         allow_cut, remaining);
         budget -= allowance - remaining;
-        if (result.success && installRetainedFork(router, branch, binding_index, route, end,
+        if (result.success && installRetainedFork(router, branch, binding_index, route, end, resume,
                                                   result.fragments, false, allow_complete_victim))
             return true;
         for (auto &proof : result.blocked_bridges)
             if (allow_cut && proof.valid && proof.joins_frontiers && !proof.blocked_terminal &&
                 proof.forward_prefix.empty() && proof.tile == fork->coord && proof.dst == dst &&
-                installRetainedFork(router, branch, binding_index, route, end,
+                installRetainedFork(router, branch, binding_index, route, end, resume,
                                     proof.backward_suffix, true, allow_complete_victim))
                 return true;
     }
@@ -4356,13 +4385,27 @@ bool RouteDesign::repairTaskGapsImpl(
 
         size_t free_docking = max_states / 4;
         size_t occupied_docking = max_states / 4;
-        if (incoming && repairFromRetainedFork(*this, task, binding_index, *retained, index,
-                                               false, allow_complete_victim, free_docking))
+        const auto dock_from_prefix = [&](bool allow_cut, size_t &budget)
+        {
+            auto last_gap = std::ranges::find(*retained | std::views::reverse, Wire::WIRE_GAP, &Wire::type);
+            if (last_gap != retained->rend() && last_gap->to_node_type == CB_NODE_DST)
+            {
+                size_t island_budget = budget / 2;
+                const size_t resume = last_gap.base() - retained->begin();
+                if (resume < retained->size() &&
+                    repairFromRetainedFork(*this, task, binding_index, *retained, index,
+                                           allow_cut, allow_complete_victim, island_budget, resume))
+                    return true;
+                budget -= budget / 2 - island_budget;
+            }
+            return repairFromRetainedFork(*this, task, binding_index, *retained, index,
+                                          allow_cut, allow_complete_victim, budget, retained->size());
+        };
+        if (incoming && dock_from_prefix(false, free_docking))
             return true;
         if (!route_preemption_enabled)
             return false;
-        if (incoming && repairFromRetainedFork(*this, task, binding_index, *retained, index,
-                                               true, allow_complete_victim, occupied_docking))
+        if (incoming && dock_from_prefix(true, occupied_docking))
             return true;
 
         const Wire &output = retained->front();

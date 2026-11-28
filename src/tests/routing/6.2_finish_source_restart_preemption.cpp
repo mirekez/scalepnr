@@ -119,19 +119,25 @@ void checkEndpointPreemption()
 }
 
 // Retake a transit jump from an earlier connected fork to the private input's only open entry.
-// Used by case62() to exercise the same blocking Repair call as an actual Takeoff victim.
-void checkRetainedForkTakeoff()
+// Used by case62() for a new Grounding and for a jump into the original sink-connected island.
+void checkRetainedForkTakeoff(bool retain_island)
 {
     Mesh mesh;
     const Coord source{1, 4}, fork{4, 4}, cut_tile{6, 3}, relay{6, 5}, sink{8, 4};
     auto task = connection(mesh, source, sink);
-    const auto old = mesh.line({source, fork, {4, 2}, cut_tile, sink});
+    const Coord island{7, 4};
+    const auto old = retain_island
+        ? mesh.line({source, fork, {4, 2}, cut_tile, island, sink})
+        : mesh.line({source, fork, {4, 2}, cut_tile, sink});
     const size_t binding = mesh.store(task, old);
     mesh.cut(task, binding, cut_tile, old[4].jump);
     mesh.tile(cut_tile).cb_type->dst_src[landing_node].jump.clearBit(old[4].jump);
     Route expected{old[0], old[1], mesh.jump(fork, relay, landing_node, 42, 3),
-                   mesh.jump(relay, sink, 42, 41, 4)};
-    mesh.ground(expected, sink, 41);
+                   mesh.jump(relay, retain_island ? island : sink, 42, retain_island ? landing_node : 41, 4)};
+    if (retain_island)
+        expected.insert(expected.end(), old.begin() + 5, old.end());
+    else
+        mesh.ground(expected, sink, 41);
     const auto transit = occupyJump(mesh, expected[2]);
     mesh.finalize();
     mesh.router.route_preemption_enabled = true;
@@ -158,7 +164,8 @@ void case62()
     checkFullSearchRestart();
     checkSiblingLanding();
     checkEndpointPreemption();
-    checkRetainedForkTakeoff();
+    checkRetainedForkTakeoff(false);
+    checkRetainedForkTakeoff(true);
 }
 
 } // namespace routing_engines
