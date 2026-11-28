@@ -1325,12 +1325,13 @@ void Tech::placeDesign(bool outline_first)
     };
     if (outline_first) outlineDesign();
     outline.debug_snapshot = std::move(previous_snapshot);
-    place.placeDesign(estimate.data_outs);
+    std::unordered_map<pnr::RegBunch*, pnr::RegBunch*> shared_reservations;
+    place.placeDesign(estimate.data_outs, outline_first ? nullptr : &shared_reservations);
     if (placement_stage_completed) placement_stage_completed("packing");
     sorting.run(timings);
     if (placement_stage_completed) placement_stage_completed("sorting");
     draw_stage("140_sorted");
-    const auto swapped = swapping.run(timings);
+    const auto swapped = swapping.run(timings, shared_reservations);
     if (placement_stage_completed) placement_stage_completed("swapping");
     // A bunch exchange can open a local repair that Sorting could not make
     // before the exchange. Finish that repair before Pnr freezes this run.
@@ -1347,6 +1348,8 @@ void Tech::placeDesign(bool outline_first)
     std::print("\nPLACE_STATE insts={} placed={} routes={} fragments={}",
         counts.insts, counts.placed, counts.routes, counts.route_fragments);
 }
+// Runs the placement stages on the whole design or the cells admitted by PnR.
+// Called by place_design, Pnr::run(), and placement fixtures.
 
 void Tech::routeDesign()
 {

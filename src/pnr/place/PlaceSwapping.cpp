@@ -156,12 +156,16 @@ findEndpoint(const pnr::PlaceTimingAnalysis &analysis,
 
 } // namespace
 
-pnr::PlaceSwappingResult pnr::PlaceSwapping::run(clk::Timings &timings) {
+pnr::PlaceSwappingResult pnr::PlaceSwapping::run(
+    clk::Timings &timings,
+    const std::unordered_map<RegBunch *, RegBunch *> &shared_reservations) {
   std::vector<rtl::Inst *> cells;
   if (tech)
     collectInsts(tech->design.top, cells);
-  return run(timings, cells);
+  return run(timings, cells, shared_reservations);
 }
+// Collects placed design cells and applies the Swapping stage.
+// Called by Tech::placeDesign() and the placement fixtures.
 
 double pnr::PlaceSwapping::temperatureForPass(
     double initial_temperature, size_t pass_index) const {
@@ -233,7 +237,8 @@ bool pnr::PlaceSwapping::acceptsTimingTradeoff(
 
 pnr::PlaceSwappingResult
 pnr::PlaceSwapping::run(clk::Timings &timings,
-                        const std::vector<rtl::Inst *> &cells) {
+                        const std::vector<rtl::Inst *> &cells,
+                        const std::unordered_map<RegBunch *, RegBunch *> &shared_reservations) {
   auto started = std::chrono::steady_clock::now();
   PlaceSwappingResult result;
   if (!tech || cells.empty())
@@ -440,6 +445,11 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
     return result;
   }
 
+  auto packingBunch = [&](const rtl::Inst *inst) {
+    auto *bunch = inst ? inst->bunch_ref.peer : nullptr;
+    auto reservation = shared_reservations.find(bunch);
+    return reservation == shared_reservations.end() ? bunch : reservation->second;
+  };
   std::unordered_map<RegBunch *, BunchInfo> groups;
   groups.reserve(cells.size() / 2);
   for (rtl::Inst *inst : cells) {
@@ -447,8 +457,9 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
         !fpga::isPlaceableElement(*inst)) {
       continue;
     }
-    BunchInfo &group = groups[inst->bunch_ref.peer];
-    group.bunch = inst->bunch_ref.peer;
+    auto *bunch = packingBunch(inst);
+    BunchInfo &group = groups[bunch];
+    group.bunch = bunch;
     group.members.push_back(inst);
     group.fixed |= inst->outline.fixed;
   }
@@ -612,7 +623,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
       Coord member_offset = inst->coord - group.anchor->coord;
       for (const WeightedPeer &weighted_peer : weightedPeers(*inst)) {
         rtl::Inst *peer = weighted_peer.inst;
-        if (!peer || !peer->tile.peer || peer->bunch_ref.peer == group.bunch)
+        if (!peer || !peer->tile.peer || packingBunch(peer) == group.bunch)
           continue;
         double weight = weighted_peer.weight;
         Coord desired_anchor = peer->coord - member_offset;
@@ -907,11 +918,11 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
     std::unordered_map<rtl::Inst *, PlaceTimingEndpoint *> worst_deficite;
     std::unordered_map<RegBunch *, double> group_setup_slack;
     auto accountGroupSlack = [&](rtl::Inst *inst, double slack_ns) {
-      if (!inst || !inst->bunch_ref.peer ||
-          !groups.contains(inst->bunch_ref.peer))
+      auto *bunch = packingBunch(inst);
+      if (!bunch || !groups.contains(bunch))
         return;
       auto [found, inserted] =
-          group_setup_slack.emplace(inst->bunch_ref.peer, slack_ns);
+          group_setup_slack.emplace(bunch, slack_ns);
       if (!inserted)
         found->second = std::min(found->second, slack_ns);
     };
@@ -1079,17 +1090,17 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
     return false;
   };
 
-  auto minimumBunchSetupSlack = [](const PlaceTimingAnalysis &analysis,
+  auto minimumBunchSetupSlack = [&](const PlaceTimingAnalysis &analysis,
                                    const RegBunch *bunch) {
     double minimum_slack = std::numeric_limits<double>::infinity();
     for (const PlaceTimingEndpoint &endpoint : analysis.endpoint_details) {
       bool touches = endpoint.data_in && endpoint.data_in->inst_ref.peer &&
-                     endpoint.data_in->inst_ref->bunch_ref.peer == bunch;
+                     packingBunch(endpoint.data_in->inst_ref.peer) == bunch;
       if (!touches) {
         touches = std::ranges::any_of(
             endpoint.critical_edges, [&](const PlaceTimingEdge &edge) {
-              return (edge.driver && edge.driver->bunch_ref.peer == bunch) ||
-                     (edge.sink && edge.sink->bunch_ref.peer == bunch);
+              return packingBunch(edge.driver) == bunch ||
+                     packingBunch(edge.sink) == bunch;
             });
       }
       if (touches)
@@ -1118,7 +1129,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
     };
     auto projected = [&](rtl::Inst *inst) {
       Coord coordinate = currentPosition(inst);
-      if (inst && inst->bunch_ref.peer == moving_group.bunch) {
+      if (inst && packingBunch(inst) == moving_group.bunch) {
         coordinate = coordinate + displacement;
         if (compact_combs && inst != moving_group.anchor && !isClocked(*inst))
           coordinate = target_anchor;
@@ -1147,7 +1158,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
         // rejection test for this actual relocation operation. Bound the
         // best possible wire delay before paying for a packing/timing trial.
         auto freedom = [&](rtl::Inst *inst) {
-          return inst->bunch_ref.peer == moving_group.bunch &&
+          return packingBunch(inst) == moving_group.bunch &&
                          inst != moving_group.anchor
                      ? std::max(0, config.placement_radius) : 0;
         };
@@ -1213,8 +1224,8 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
           a_name ? a_name : "", b_name ? b_name : "");
       return;
     }
-    auto a_group = groups.find(a->bunch_ref.peer);
-    auto b_group = groups.find(b->bunch_ref.peer);
+    auto a_group = groups.find(packingBunch(a));
+    auto b_group = groups.find(packingBunch(b));
     if (a_group == groups.end() && b_group == groups.end()) {
       std::print("\nPLACE_SWAPPING_MIDPOINT result=no_movable_marker_bunch");
       return;
@@ -1285,7 +1296,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
           rtl::Inst *requested_cell = findNamed(name.c_str());
           auto requested_group =
               requested_cell
-                  ? groups.find(requested_cell->bunch_ref.peer)
+                  ? groups.find(packingBunch(requested_cell))
                   : groups.end();
           if (requested_group != groups.end() && requested_group->second.anchor &&
               !requested_group->second.fixed) {
@@ -1875,6 +1886,35 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
     // maps are not rebuilt until the complete pass is validated.
     PlaceTimingAnalysis local_analysis = current;
     TimingCellMaps maps = buildTimingCellMaps(local_analysis);
+    if (timing_map_frame == 0)
+      captureTimingMapFrame(maps, "initial");
+    result.deficite_cells = maps.deficite.size();
+    result.proficite_cells = maps.proficite_cells;
+    result.proficite_regions = maps.proficite.size();
+    result.proficite_regions_relaxed = maps.relaxed_regions;
+    std::print("\nPLACE_SWAPPING_MAP pass={} DEFICITE={} PROFICITE={} "
+               "regions={} relaxed_to_{:.3f}ns={}",
+               pass + 1, maps.deficite.size(), maps.proficite_cells,
+               maps.proficite.size(), config.minimum_proficite_slack_ns,
+               maps.relaxed_regions);
+
+    if (maps.proficite_cells == 0 && !config.repack_combinational_fallback)
+      break;
+
+    if (maps.deficite.empty()) {
+      std::print("\nPLACE_SWAPPING_PASS pass={} TEMPERATURE={:.3f} "
+                 "A_B_limit_ns={:.3f} attempts=0 provisional=0 accepted=0 "
+                 "DEFICITE=0 PROFICITE={} worst_slack_ns={:.3f}->{:.3f} "
+                 "tns_ns={:.3f}->{:.3f} full_analysis=false "
+                 "temperature_ok=true relaxed=false "
+                 "acceptance_cap_reached=false",
+                 pass + 1, pass_temperature, pass_ab_slack_limit,
+                 maps.proficite_cells, pass_worst_before, pass_worst_before,
+                 pass_tns_before, pass_tns_before);
+      break;
+    }
+
+    // Only candidate trials need the dependency index over all setup cones.
     std::unordered_map<RegBunch *, std::vector<PlaceTimingEndpoint *>>
         setup_endpoints_by_bunch;
     setup_endpoints_by_bunch.reserve(groups.size());
@@ -1882,8 +1922,8 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
          local_analysis.endpoint_details) {
       std::unordered_set<RegBunch *> endpoint_bunches;
       auto account = [&](rtl::Inst *inst) {
-        if (inst && inst->bunch_ref.peer)
-          endpoint_bunches.insert(inst->bunch_ref.peer);
+        if (auto *bunch = packingBunch(inst))
+          endpoint_bunches.insert(bunch);
       };
       account(setup_endpoint.data_in
                   ? setup_endpoint.data_in->inst_ref.peer
@@ -1942,34 +1982,6 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
         snapshot.endpoint->critical_edges = snapshot.critical_edges;
       }
     };
-    if (timing_map_frame == 0)
-      captureTimingMapFrame(maps, "initial");
-    result.deficite_cells = maps.deficite.size();
-    result.proficite_cells = maps.proficite_cells;
-    result.proficite_regions = maps.proficite.size();
-    result.proficite_regions_relaxed = maps.relaxed_regions;
-    std::print("\nPLACE_SWAPPING_MAP pass={} DEFICITE={} PROFICITE={} "
-               "regions={} relaxed_to_{:.3f}ns={}",
-               pass + 1, maps.deficite.size(), maps.proficite_cells,
-               maps.proficite.size(), config.minimum_proficite_slack_ns,
-               maps.relaxed_regions);
-
-    if (maps.proficite_cells == 0 && !config.repack_combinational_fallback)
-      break;
-
-    if (maps.deficite.empty()) {
-      std::print("\nPLACE_SWAPPING_PASS pass={} TEMPERATURE={:.3f} "
-                 "A_B_limit_ns={:.3f} attempts=0 provisional=0 accepted=0 "
-                 "DEFICITE=0 PROFICITE={} worst_slack_ns={:.3f}->{:.3f} "
-                 "tns_ns={:.3f}->{:.3f} full_analysis=false "
-                 "temperature_ok=true relaxed=false "
-                 "acceptance_cap_reached=false",
-                 pass + 1, pass_temperature, pass_ab_slack_limit,
-                 maps.proficite_cells, pass_worst_before, pass_worst_before,
-                 pass_tns_before, pass_tns_before);
-      break;
-    }
-
     if (trace_a && trace_b) {
       auto traced =
           std::ranges::find_if(maps.deficite, [&](const DeficiteCell &entry) {
@@ -2017,8 +2029,8 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
       for (const PlaceTimingEdge &edge : endpoint->critical_edges) {
         if (!edge.driver || !edge.sink)
           continue;
-        auto driver_group = groups.find(edge.driver->bunch_ref.peer);
-        auto sink_group = groups.find(edge.sink->bunch_ref.peer);
+        auto driver_group = groups.find(packingBunch(edge.driver));
+        auto sink_group = groups.find(packingBunch(edge.sink));
         if (driver_group == groups.end() || sink_group == groups.end()) {
           ++result.skipped_missing_bunch_edges;
           continue;
@@ -2047,8 +2059,8 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
         if (endpoint_accepted || pass_acceptance_cap_reached ||
             finishProvisionalWork() || timedOut())
           break;
-        auto first_group = groups.find(edge->driver->bunch_ref.peer);
-        auto second_group = groups.find(edge->sink->bunch_ref.peer);
+        auto first_group = groups.find(packingBunch(edge->driver));
+        auto second_group = groups.find(packingBunch(edge->sink));
         if (first_group == groups.end() || second_group == groups.end()) {
           ++result.skipped_missing_bunch_edges;
           continue;
@@ -2766,8 +2778,12 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
                pass_used_relaxed_rule,
                pass_acceptance_cap_reached,
                pass_recovery_reserve_reached);
+    // With no provisional moves, the next pass would see the same candidates.
+    // Cooling only tightens their slack limits, so none can become eligible.
+    const bool exhausted_candidates = !pass_has_provisional_swaps &&
+        config.temperature_cooling_per_pass_ns >= 0;
     if (result.timed_out || pass_recovery_reserve_reached ||
-        (!pass_improved && pass_temperature <= epsilon))
+        exhausted_candidates || (!pass_improved && pass_temperature <= epsilon))
       break;
   }
 
@@ -2791,7 +2807,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
       const PlaceTimingEdge &longest = *std::ranges::max_element(
           worst->critical_edges, {}, &PlaceTimingEdge::wire_delay_ns);
       if (!longest.driver || !longest.sink ||
-          longest.driver->bunch_ref.peer != longest.sink->bunch_ref.peer)
+          packingBunch(longest.driver) != packingBunch(longest.sink))
         break;
 
       std::array<std::vector<rtl::Inst *>, 2> neighborhoods{};
@@ -2805,7 +2821,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
         }
         if (trace_neighborhood) {
           for (rtl::Inst *inst : neighborhoods[side]) {
-            auto group = groups.find(inst->bunch_ref.peer);
+            auto group = groups.find(packingBunch(inst));
             std::print("\nPLACE_SWAPPING_NEIGHBORHOOD repair={} side={} "
                        "member='{}' coord=({},{}) fixed={}",
                        repair + 1, side, inst->makeName(full_name_limit),
@@ -2834,7 +2850,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
                          repair + 1, side, shift.x, shift.y);
             return false;
           }
-          auto group = groups.find(inst->bunch_ref.peer);
+          auto group = groups.find(packingBunch(inst));
           if (group == groups.end() || group->second.fixed) {
             if (trace_neighborhood)
               std::print("\nPLACE_SWAPPING_NEIGHBORHOOD_TRIAL repair={} "
@@ -2901,7 +2917,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
           snapshot.inst->outline.y =
               (snapshot.inst->coord.y + 0.25F * (snapshot.inst->pos / 4)) /
               std::max(tech->place.aspect_y, 0.0001F);
-          auto group = groups.find(snapshot.inst->bunch_ref.peer);
+          auto group = groups.find(packingBunch(snapshot.inst));
           if (group->second.anchor == snapshot.inst) {
             group->second.bunch->x = snapshot.inst->coord.x /
                 std::max(tech->place.aspect_x, 0.0001F);
@@ -3062,7 +3078,7 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
               edge.driver->coord.x, edge.driver->coord.y,
               edge.sink->makeName(full_name_limit), edge.sink->coord.x,
               edge.sink->coord.y,
-              edge.driver->bunch_ref.peer == edge.sink->bunch_ref.peer,
+              packingBunch(edge.driver) == packingBunch(edge.sink),
               edge.wire_delay_ns);
         }
       }
@@ -3083,3 +3099,5 @@ pnr::PlaceSwapping::run(clk::Timings &timings,
   report();
   return result;
 }
+// Repairs setup timing in legal packed placement using bounded bunch moves.
+// Called by the whole-design overload, placement fixtures, and focused Swapping and clock tests.
