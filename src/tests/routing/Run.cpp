@@ -24,6 +24,7 @@ void case51();
 void case52();
 void case61();
 void case62();
+void case63();
 void case70();
 void case71();
 void case72();
@@ -40,8 +41,6 @@ void case101();
 
 } // namespace routing_engines
 
-// Dispatch exactly one numbered routing regression.
-// Used by the grounding_preemption test executable.
 void runRoutingEngineRegression(std::string_view name)
 {
     using namespace routing_engines;
@@ -71,6 +70,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.2_join_retained_fragment", case52},
         Test{"6.1_close_nearby_gap", case61},
         Test{"6.2_finish_source_restart_preemption", case62},
+        Test{"6.3_repair_shared_input_from_fork", case63},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},
@@ -89,3 +89,5 @@ void runRoutingEngineRegression(std::string_view name)
     require(entry != cases.end(), "unknown routing engine regression");
     entry->run();
 }
+// Dispatch exactly one numbered routing regression.
+// Used by the grounding_preemption test executable.
