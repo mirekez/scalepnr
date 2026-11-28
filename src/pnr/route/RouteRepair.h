@@ -198,8 +198,12 @@ struct RouteRepair
             const RepairNode &node,
             absl::FunctionRef<bool(const RepairNode &)> visit,
             bool landings_first = false) const;
+        // Find a direct physical landing which feeds the retained SRC.
+        // Used by visitOrderedSuccessors() for a nearby bound repair.
+        std::optional<RepairNode> directRetainedJoin(
+            Tile &tile, CBNodeNameType kind, int id, const RepairNode &retained_exit) const;
         bool visitOrderedSuccessors(
-            const RepairNode &node, int selected_src,
+            const RepairNode &node, int selected_src, const RepairNode *retained_exit,
             absl::FunctionRef<bool(const RepairNode &, int)> visit);
 
         bool sourceAvailable(Tile &tile, int src) const;

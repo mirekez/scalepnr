@@ -176,6 +176,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      search at any distance to the retained island or private input.
      Keep the prefix through that landing and install the complete bridge
      before releasing the replaced segment. Docking stays within five Tiles.
+     During a source restart near a retained SRC, try a direct jump to a free
+     DST that feeds that SRC before exploring other exits. Validate that
+     physical landing and the remaining suffix against their live leases.
 7. RouteMoving.cpp moving Destination forward fast trace
    7.0. moving_destination_find_branch: **Select a Fanout branch point.**
      `moveUnfinishedCell()` tries the indexed source-connected branches first.

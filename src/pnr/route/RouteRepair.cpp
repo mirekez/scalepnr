@@ -627,10 +627,48 @@ const NodeMask &RouteRepair::RepairSuccessorSearch::localExits(
     return entry->second;
 }
 
+// Select the next edge of a free direct jump into the retained suffix's first SRC.
+// Used by visitOrderedSuccessors() when a bound source repair approaches its retained Tile.
+// Every SRC bit can resolve to different physical Tile/DST pairs, which the local masks cannot identify.
+std::optional<RouteRepair::RepairNode> RouteRepair::RepairSuccessorSearch::directRetainedJoin(
+    Tile &tile, CBNodeNameType kind, int id, const RepairNode &retained_exit) const
+{
+    const int retained_src = std::get<3>(retained_exit);
+    if (kind == CB_NODE_DST && tile.coord == aim &&
+        tile.cb_type->dst_src.get(id).jump.testBit(retained_src))
+        return retained_exit;
+
+    NodeMask exits;
+    if (kind == CB_NODE_DST)
+        exits = tile.cb_type->dst_src.get(id).jump & ~tile.cb.src_busy.jump;
+    else if (kind == CB_NODE_SRC)
+        exits.setBit(id);
+    else
+        return std::nullopt;
+
+    for (int src = exits.firstSetBit(); src >= 0; src = exits.nextSetBit(src + 1))
+    {
+        Device::JumpTargetCursor cursor;
+        TileJumpTarget landing;
+        while (device.nextJumpTarget(tile, src, cursor, landing))
+        {
+            if (landing.tile->coord != aim ||
+                landing.tile->cb.dst_busy.jump.testBit(landing.dst_node) ||
+                !landing.tile->cb_type->dst_src.get(landing.dst_node).jump.testBit(retained_src))
+                continue;
+            return kind == CB_NODE_SRC ? repairNode(aim, CB_NODE_DST, landing.dst_node)
+                                       : repairNode(tile.coord, CB_NODE_SRC, src);
+        }
+
+    }
+
+    return std::nullopt;
+}
+
 // Stream candidates in terminal, angle, and physical fallback order.
 // Used by repairFromSource at each recursive source-repair node.
 bool RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(
-    const RepairNode &node, int selected_src,
+    const RepairNode &node, int selected_src, const RepairNode *retained_exit,
     absl::FunctionRef<bool(const RepairNode &, int)> visit)
 {
     const auto [x, y, kind, id] = node;
@@ -647,16 +685,24 @@ bool RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(
     if (has_terminal && visit(sink, -1))
         return true;
     const bool nearby = repairing && withinRepairFullSearch({x, y}, aim);
+    const auto preferred = nearby && retained_exit
+        ? directRetainedJoin(*tile, static_cast<CBNodeNameType>(kind), id, *retained_exit)
+        : std::nullopt;
+    if (preferred && visit(*preferred, -1))
+        return true;
+
     const bool landings_first = kind == CB_NODE_SRC && !nearby;
     auto visit_remaining = [&](absl::FunctionRef<bool(const RepairNode &)> accept)
     {
-        if (!has_terminal)
+        if (!has_terminal && !preferred)
             return visitSuccessors(node, accept, landings_first);
         bool skip_terminal = true;
         return visitSuccessors(node,
             [&](const RepairNode &next)
             {
-                if (skip_terminal && next == sink)
+                if (preferred && next == *preferred)
+                    return false;
+                if (has_terminal && skip_terminal && next == sink)
                 {
                     skip_terminal = false;
                     return false;
@@ -1579,6 +1625,11 @@ bool RouteRepair::repairFromSource(
     if (!suffix.empty())
         node_search.aim = repairCoord(suffix.front());
 
+    const RepairNode *retained_exit =
+        !unbound && suffix.size() >= 2 && std::get<2>(suffix[1]) == CB_NODE_SRC &&
+        repairCoord(suffix[1]) == node_search.aim && detached.contains(suffix[1])
+            ? &suffix[1] : nullptr;
+
     using Step = RepairStep;
     (void)incoming_sources;
     bool free_budget_limited = false;
@@ -1728,7 +1779,7 @@ bool RouteRepair::repairFromSource(
 
         bool completed = false;
         const bool stop_choices = node_search.visitOrderedSuccessors(
-            step.node, goal,
+            step.node, goal, retained_exit,
             [&](const RepairNode &next, int next_goal)
             {
                 if (cancelled && cancelled())
