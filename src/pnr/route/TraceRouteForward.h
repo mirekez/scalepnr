@@ -203,6 +203,7 @@ TraceRouteForward routeForwardToPlacement(
     RouteDiagnostic::DeadendReplay *deadend_replay = nullptr,
     const std::function<size_t(size_t)> &prefix_size = {},
     RouteSearchEngine engine = RouteSearchEngine::trace_forward,
-    size_t max_hops = std::numeric_limits<size_t>::max());
+    size_t max_hops = std::numeric_limits<size_t>::max(),
+    bool share_expansions = false);
 
 } // namespace pnr

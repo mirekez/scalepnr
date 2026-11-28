@@ -3952,6 +3952,7 @@ namespace pnr::route_detail
 {
 // One outer task invocation is a diagnostic work cycle; nested input proofs
 // retain their own net identity in the trace without consuming another cycle.
+// Used by ordinary routing, Fanouts, Moving, and blocking route repair.
 
 TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
                          const RouteDesign::RouteTask &task,
@@ -3969,6 +3970,7 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
     record_attempt = router.moving_stage || router.moving_trunks_stage ||
                      router.moving_focus_inst;
     started = std::chrono::steady_clock::now();
+    cpu_started = std::clock();
     searches_before = router.route_stats.route_searches;
     pops_before = router.route_stats.search_pops;
     cuts_before = router.route_stats.preempt_success;
@@ -4059,15 +4061,16 @@ bool TaskCongestionDiagnostic::tracingSourceInput() const
     return trace && (timeout_trace || sampled_source_input);
 }
 
-// Identify the live connection and its enclosing work at a watchdog warning.
-// Used by RouteDesign::routeStageSearchCancelled when the watchdog first latches.
-// Each stack scope has its own task and timing, so masks cannot represent them.
-void TaskCongestionDiagnostic::reportWatchdog()
+// Identify the live connection and its enclosing work before cancellation unwinds it.
+// Used by RouteDesign::routeStageSearchCancelled at the deadline and watchdog warning.
+// Walk the task stack because each scope has its own endpoint identity and timing.
+void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
 {
     if (!current)
-        PNR_LOG("ROUT", "WATCHDOG_TASK active=false\n");
+        PNR_LOG("ROUT", "{}_TASK active=false\n", event);
 
     const auto now = std::chrono::steady_clock::now();
+    const auto cpu_now = std::clock();
     for (auto *scope = current; scope; scope = scope->previous)
     {
         const auto &task = scope->task;
@@ -4076,13 +4079,17 @@ void TaskCongestionDiagnostic::reportWatchdog()
                                            task.net_name);
         const bool has_fragments = route && !route->empty();
         PNR_LOG("ROUT",
-                "WATCHDOG_TASK attempt={} parent={} operation='{}' net='{}' "
-                "elapsed_ms={} from='{}'/'{}' to='{}'/'{}' fragments={} "
+                "{}_TASK attempt={} parent={} operation='{}' net='{}' "
+                "elapsed_ms={} process_cpu_ms={:.1f} from='{}'/'{}' to='{}'/'{}' fragments={} "
                 "landing={} complete={} searches={} pops={} cuts={}\n",
-                scope->attempt, scope->parent_attempt, scope->operation,
+                event, scope->attempt, scope->parent_attempt, scope->operation,
                 task.net_name,
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     now - scope->started).count(),
+                cpu_now == std::clock_t(-1) || scope->cpu_started == std::clock_t(-1)
+                    ? -1.0
+                    : (static_cast<double>(cpu_now) - scope->cpu_started) *
+                          1000.0 / CLOCKS_PER_SEC,
                 instNameForDump(task.from), task.from_port,
                 instNameForDump(task.to), task.to_port,
                 route ? route->size() : 0,
@@ -5548,6 +5555,8 @@ bool RouteDesign::routeStageSearchCancelled()
         now = std::chrono::steady_clock::now();
     if (route_stage_deadline_enabled && now >= route_stage_deadline)
     {
+        if (!route_stage_deadline_expired)
+            TaskCongestionDiagnostic::reportActiveTasks("DEADLINE");
         route_stage_deadline_expired = true;
         return true;
     }
@@ -5582,7 +5591,7 @@ bool RouteDesign::routeStageSearchCancelled()
                 "watchdog_detected=1 watchdog_attempts={} remaining_tasks={}",
                 route_progress_stage_name, watchdog_attempt_limit,
                 sample.remaining_tasks);
-        TaskCongestionDiagnostic::reportWatchdog();
+        TaskCongestionDiagnostic::reportActiveTasks("WATCHDOG");
         if (auto *reporter = RouteSearchStageReport::current)
             reporter->reportWatchdog();
         route_stage_watchdog_expired = watchdog_diagnostics.exhausted() &&
@@ -6229,12 +6238,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
             &retryable);
         if (task_complete)
         {
-            const auto *finished =
-                findBoundRoute(task.net, task.from, task.to, task.from_port,
-                               task.to_port, task.net_name);
-            PNR_ASSERT(
-                finished && routeIsComplete(*finished),
-                "whole-task source routing returned an unfinished connection");
+            PNR_ASSERT(routeTaskIsComplete(task),
+                       "whole-task source routing returned an unfinished connection");
             task.search.clear();
             route_changed = route_progress = true;
             PNR_LOG1("ROUT", "Whole task source relocation completed: net='{}'",

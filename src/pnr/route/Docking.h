@@ -418,6 +418,7 @@ struct Docking
         const Docking *docking = nullptr;
         const std::function<bool(const BackwardTerminalIngress &)> &visitor;
         size_t &remaining_expansions;
+        size_t remaining_ingress_expansions;
 
         // Sort one call's free predecessors by direction and hop length.
         struct Candidate

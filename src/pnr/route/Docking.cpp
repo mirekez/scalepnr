@@ -1,6 +1,7 @@
 #include "Docking.h"
 #include "FullSearch.h"
 #include "RouteDiagnostic.h"
+#include "RouteDesign.h"
 #include "RouteHelpers.h"
 #include "Device.h"
 #include "InputRepairBudget.h"
@@ -2498,8 +2499,11 @@ bool Docking::TerminalSearch::trace(
         stopped = true;
         return true;
     }
+    if (remaining_ingress_expansions == 0)
+        return true;
 
     --remaining_expansions;
+    --remaining_ingress_expansions;
     countRouteSearchExpansion(RouteSearchEngine::docking_backward);
     const auto &current = frame.node;
     if (current.type == fpga::CB_NODE_DST)
@@ -2663,7 +2667,6 @@ void Docking::visitBackwardTerminals(
     BackwardTakeoffRoute &result, bool &stopped, size_t &remaining_expansions,
     const std::function<bool(const BackwardTerminalIngress &)> &visitor) const
 {
-    TerminalSearch typed_walk{this, visitor, remaining_expansions};
     const auto &trace = index.shared_cache ? index.shared_cache->trace : index.trace;
     const auto directions = trace.dst_directions.find(&target);
     const auto *direction_masks = directions == trace.dst_directions.end()
@@ -2710,7 +2713,10 @@ void Docking::visitBackwardTerminals(
         return;
 
     // Compact entries cover only short terminal paths. The bounded full
-    // search enumerates longer ingress chains and hands each one to the trace.
+    // search enumerates longer ingress chains and leaves budget for the next
+    // backward or preemption attempt when no chain can finish the trunk.
+    TerminalSearch typed_walk{this, visitor, remaining_expansions,
+        route_detail::fixed_trace_budget * dockingHopLimit(fpga::GROUNDING_RADIUS)};
     fullSearch(pins, 0, CB_MAX_NODES, [&](int pin)
     {
         return typed_walk.run(target, source_hint, index, decisions, result,

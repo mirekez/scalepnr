@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "TraceRouteForward.h"
 
 #include <algorithm>
 #include <optional>
@@ -103,6 +104,47 @@ void checkBranchSelection(BranchSelection selection)
     m.audit();
 }
 
+// Let a later live branch use the trace budget when the first branch runs long.
+// Used by case70() for fixed-endpoint Moving Fanout fallback.
+void checkSharedBranchBudget()
+{
+    Mesh mesh;
+    const Coord source{0, 4}, first{1, 4}, second{4, 4}, old{8, 4}, target{5, 5};
+    auto trunk = connection(mesh, source, old);
+    mesh.store(trunk, mesh.line({source, first, second, old}));
+    mesh.jump(first, {1, 5}, landing_node, 42);
+    mesh.jump({1, 5}, {1, 6}, 42, 43);
+    mesh.jump({1, 6}, {1, 7}, 43, 44);
+    mesh.jump({1, 7}, {1, 8}, 44, 45);
+    mesh.jump({1, 8}, {1, 9}, 45, 46);
+    mesh.jump(second, target, landing_node, 48);
+    Route grounding;
+    mesh.ground(grounding, target, 48);
+    mesh.finalize();
+
+    pnr::Docking docking{[&](fpga::Tile &at, int dst, bool, Route &terminal)
+    {
+        if (at.coord != target || dst != 48)
+            return false;
+        terminal = grounding;
+        return true;
+    }};
+    const pnr::RouteStartNodes starts{{&mesh.tile(first), landing_node, fpga::CB_NODE_DST},
+                                     {&mesh.tile(second), landing_node, fpga::CB_NODE_DST}};
+    const auto prefix = [](size_t index) { return index + 2; };
+    const auto trace = [&](bool share)
+    {
+        return pnr::routeForwardToPlacement(starts, docking, 6, nullptr, {}, target,
+                                            nullptr, nullptr, prefix, Engine::moving_destination,
+                                            std::numeric_limits<size_t>::max(), share);
+    };
+    require(!trace(false).success, "the first branch must exhaust the unshared allowance");
+    const auto result = trace(true);
+    require(result.success && result.anchor == 1 && result.expansions_used <= 6,
+            "the second branch did not receive its share of the trace allowance");
+    mesh.audit();
+}
+
 } // namespace
 
 // Check reuse, discovery, and preemption of a Destination Moving Fanout branch.
@@ -112,6 +154,7 @@ void case70()
     checkBranchSelection(BranchSelection::indexed);
     checkBranchSelection(BranchSelection::additional);
     checkBranchSelection(BranchSelection::occupied_takeoff);
+    checkSharedBranchBudget();
 }
 
 } // namespace routing_engines

@@ -5,6 +5,7 @@
 #include "Docking.h"
 #include "FullSearch.h"
 #include "InputRepairBudget.h"
+#include "RouteDesign.h"
 #include "RoutePreemption.h"
 #include "RouteTaskTiming.h"
 #include "TraceRouteCommon.h"
@@ -230,15 +231,27 @@ bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
         if (!driver.tile ||
             !withinSearchWindow(anchor.coord, driver.tile->coord, fpga::GROUNDING_RADIUS))
             continue;
+        const auto dock = [&](const FixedTakeoffPreemptionProbe &preempt)
+        {
+            // Keep budget for other ingress and reverse-hop candidates.
+            const size_t allowance = std::min(remaining_expansions,
+                route_detail::fixed_trace_budget * dockingHopLimit(fpga::GROUNDING_RADIUS));
+            size_t docking_left = allowance;
+            const bool joined = dockTakeoffFromDriver(
+                *driver.tile, driver.output_locals, anchor, dst, result.fragments,
+                docking_left, docking->driver_cancel, preempt);
+            remaining_expansions -= allowance - docking_left;
+            return joined;
+        };
+        // Projected Grounding may open a route from a free driver Takeoff.
+        const bool free_takeoff = dock({});
         const auto &preempt = docking->fixed_takeoff_preemption;
-        if (!dockTakeoffFromDriver(*driver.tile, driver.output_locals, anchor, dst,
-                                   result.fragments, remaining_expansions,
-                                   docking->driver_cancel, preempt))
+        if (!free_takeoff && (!preempt || !dock(preempt)))
             continue;
 
         result.source_tile = driver.tile;
         result.takeoff.local = result.fragments.front().local;
-        if (preempt)
+        if (!free_takeoff)
         {
             const auto &takeoff = result.fragments.front();
             result.source_src = takeoff.jump;

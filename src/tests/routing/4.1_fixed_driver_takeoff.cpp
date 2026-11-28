@@ -2,10 +2,12 @@
 
 namespace routing_engines
 {
+namespace
+{
 
 // Dock forward from the fixed driver to the exact reverse-trace anchor.
-// Used by 4.1_fixed_driver_takeoff.
-void case41()
+// Used by case41() to exercise typed LOCAL relays in Docking.
+void checkTypedRelay()
 {
     using namespace fpga;
     Mesh m;
@@ -35,6 +37,50 @@ void case41()
             "fixed-driver Docking did not finish at the reached anchor");
     expectPath(result.fragments, proposed);
     m.audit();
+}
+
+// Keep trying Grounding entries after a Docking search exhausts its allowance.
+// Used by case41() to verify that both entries share the backward trace budget.
+void checkDockingLeavesBudgetForAnotherEntry()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{2, 4}, relay{4, 4}, sink{6, 4};
+    const auto proposed = mesh.line({source, relay, sink});
+    constexpr int disconnected_entry = 2, disconnected_relay = 34;
+    mesh.jump(relay, sink, disconnected_relay, disconnected_entry, 1);
+    mesh.arc(sink, CB_NODE_DST, disconnected_entry, CB_NODE_LOCAL, input_local);
+
+    constexpr int joint_begin = 40, joint_end = 49;
+    for (int joint = joint_begin; joint < joint_end; ++joint)
+    {
+        mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, joint);
+        for (int next = joint_begin; next < joint_end; ++next)
+            if (next != joint)
+                mesh.arc(source, CB_NODE_JOINT, joint, CB_NODE_JOINT, next);
+    }
+
+    mesh.finalize();
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
+    constexpr size_t trace_allowance = 4096;
+    const auto result = pnr::traceBackwardToTakeoff(
+        mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
+        nullptr, nullptr, trace_allowance, {}, Engine::trace_backward, {}, {&fixed, 1});
+    require(result.success && result.expanded > 1 && result.expansions_used < trace_allowance,
+            "one Docking anchor consumed the entire backward trace allowance");
+    expectPath(result.fragments, proposed);
+    mesh.audit();
+}
+
+} // namespace
+
+// Verify fixed-driver Takeoff at a reached anchor and across alternative ingress entries.
+// Used by runRoutingEngineRegression() for 4.1_fixed_driver_takeoff.
+void case41()
+{
+    checkTypedRelay();
+    checkDockingLeavesBudgetForAnotherEntry();
 }
 
 } // namespace routing_engines

@@ -90,6 +90,42 @@ void checkTransitTakeoff()
     mesh.audit();
 }
 
+// Repair an occupied Takeoff's victim before trying a new driver placement.
+// Used by case81() when the first driver's input cannot reach that position.
+void checkRetryAfterTakeoffCut(bool move_sink)
+{
+    Mesh mesh;
+    const Coord old{2, 4}, selected{2, 5}, sink{8, 4}, upstream{1, 7};
+    auto &driver = mesh.cell(old, "driver", {{"I0", false}, {"O", true}}, true);
+    auto &load = mesh.cell(move_sink ? Coord{8, 3} : sink, "sink", {{"I0", false}}, true);
+    load.outline.fixed = !move_sink;
+    auto &control = mesh.cell(upstream, "upstream", {{"O", true}});
+    mesh.packable(selected);
+    mesh.packable(sink);
+    auto &net = mesh.net(driver, "O", load, "I0", "trunk");
+    auto task = mesh.task(net, driver, load);
+    auto &input = mesh.net(control, "O", driver, "I0", "driver_input");
+    auto input_task = mesh.task(input, control, driver);
+    const auto rejected = mesh.line({old, {5, 4}, sink});
+    const auto victim = occupyJump(mesh, rejected[1]);
+    const auto proposed = mesh.line({selected, {5, 5}, sink}, output_local, input_local, 1);
+    const auto incoming = mesh.line({upstream, {2, 6}, selected});
+    mesh.finalize();
+
+    mesh.router.route_preemption_enabled = true;
+    std::string reason;
+    const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    require(complete, reason);
+    require(driver.coord == selected && load.coord == sink &&
+                mesh.router.route_stats.preempt_success == 1,
+            "the first cut must be repaired before accepting the second position");
+    expectPath(mesh.route(task), proposed);
+    expectPath(mesh.route(input_task), incoming);
+    expectPath(mesh.route(victim.task), victim.bypass);
+    require(mesh.router.pending_route_todo.empty(), "a cut victim escaped blocking repair");
+    mesh.audit();
+}
+
 // Keep the driver when its Takeoff JOINT can be freed by a local Const bypass.
 // Used by case81() for the Const Takeoff acceptance and rejection cases.
 void checkConstTakeoff(bool alternate)
@@ -149,6 +185,8 @@ void case81()
 {
     checkDriverPlacement();
     checkTransitTakeoff();
+    checkRetryAfterTakeoffCut(false);
+    checkRetryAfterTakeoffCut(true);
     checkConstTakeoff(true);
     checkConstTakeoff(false);
 }
