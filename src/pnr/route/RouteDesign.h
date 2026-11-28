@@ -414,8 +414,8 @@ struct RouteDesign
     std::vector<RouteTask> fanout_route_todo;
     // Sink-routing tasks stay parked until Fanout routing has finished.
     std::vector<RouteTask> moving_destination_todo;
-    // Tasks outside the current relocation focus remain in the active Moving
-    // sources or Moving destinations stage through this queue.
+    // Failed Basic trunks wait here for Moving Trunks. During Moving this
+    // queue parks tasks outside the current relocation focus.
     std::vector<RouteTask> moving_deferred_todo;
     bool fanout_stage = false;
     bool fanout_preemption_enabled = true;
@@ -502,7 +502,7 @@ struct RouteDesign
     // Check the routing deadline and report the active work when the watchdog latches.
     // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCellImpl(),
     // RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::moveUnfinishedTrunk(),
-    // RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::noteRouteProgressCompletion(),
+    // RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::noteRouteTaskRetired(),
     // RouteDesign::performMovingRelocation(), RouteDesign::preemptGroundingTerminal(),
     // RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(), RouteDesign::routeDesign(),
     // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
@@ -520,9 +520,9 @@ struct RouteDesign
     // Queue compaction supplies the exact outstanding count after each pass.
     // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign(), with calls in moving_test.cpp.
     void updateRouteProgressRemaining(size_t remaining_tasks);
-    // A completed task is committed progress even before pass compaction erases it.
-    // Called by RouteDesign::routeDesign() and RouteDesign::routeTaskBatch().
-    void noteRouteProgressCompletion();
+    // Count a completed or handed-off task before pass compaction.
+    // Called by RouteDesign::routeDesign(), RouteDesign::routeTaskBatch() and RouteDesign::routeTaskOrFail().
+    void noteRouteTaskRetired();
     // Create a bounded backward Docking index backed by the router's shared connectivity cache.
     // Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedTrunkImpl(),
     // RouteDesign::repairTaskGapsImpl(), RouteDesign::tryCompleteMovingSourcePrefix(),
@@ -665,11 +665,11 @@ struct RouteDesign
     // moving_foreign_victim.cpp, moving_incident_retry.cpp, moving_test.cpp, source_boundary_restarts.cpp,
     // source_candidate_inputs.cpp, source_input_branch_preemption.cpp and source_input_preemption.cpp.
     //
-    // Soft failure ends the stage and immediately hands THIS task to routing. Moving keeps hard failure; an
-    // exhausted routing cannot defer the task.
+    // Basic can defer the failed trunk and continue dispatching. Stage cancellation still ends dispatch.
     bool routeTaskOrFail(RouteTask &task, std::string_view stage,
                          int attempt_budget = 5, bool hard_failure = true,
-                         bool allow_source_move = false);
+                         bool allow_source_move = false,
+                         bool defer_basic_failure = false);
     bool complete_routes_only = false;
     // Route one Fanout and complete repairs for any displaced bindings.
     // Called by RouteDesign::routeNetTaskImpl(), with calls in 2.2_trace_forward.cpp, 6.1_close_nearby_gap.cpp,
@@ -839,7 +839,7 @@ struct RouteDesign
     // RouteDesign::tryCompleteMovingSourcePrefix(), with calls in moving_test.cpp.
     void recordRouteTaskFailure(RouteTask &task, fpga::Coord coord,
                                 fpga::CBNodeNameType type, int node);
-    // Soft and hard failures render the same live mesh and ownership diagnostics.
+    // Report a failed task and latch stage failures. Basic captures its first deferred trunk.
     // Called by RouteDesign::BlockingRouteRepair::constRepair(), RouteDesign::BlockingRouteRepair::finish(),
     // RouteDesign::checkSharedRoutePrefixOwners(), RouteDesign::moveUnfinishedCellImpl(),
     // RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(),
@@ -849,7 +849,8 @@ struct RouteDesign
     void
     failRouting(const RouteTask *task, std::string_view reason,
                 fpga::CBNodeNameType failure_node_type = fpga::CB_NODE_LOCAL,
-                int failure_node = -1, bool hard_failure = true);
+                int failure_node = -1, bool hard_failure = true,
+                bool continuing_basic = false);
     // Check all output ports and connect the required output to the reached SRC.
     // Called by RouteDesign::moveUnfinishedTrunkImpl() and RouteDesign::routeInputSourceTry(), with calls in 1.4_trace_docking_5x5.cpp and source_local_input.cpp.
     bool routeOutTry(rtl::Inst &inst, fpga::Tile &resource_tile, int pos,

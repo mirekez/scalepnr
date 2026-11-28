@@ -1,36 +1,30 @@
-# A soft failure must end the routing stage
+# Routing soft failure handoff
 
-A whole-connection search can return false after calling the soft diagnostic
-handler. Previously, Basic and Fanouts continued with the next connection and
-retried the failed connection in later passes, potentially until the stage
-budget expired. A failure report therefore did not identify a stage boundary.
+A failed Basic trunk waits for Moving Trunks while other Basic tasks run.
+Fanouts hands its unfinished queue to Moving destinations at the first
+failed suffix. Moving and Const treat failed connections as hard failures.
 
-A soft failure now ends the current stage immediately. Its unfinished
-connection stays first and enters the corresponding Moving stage.
-Moving must finish that connection or fail routing. Hard failures stop
-immediately. An internal rejected search candidate remains an ordinary part
-of the search, rather than a whole-connection failure.
+## Fixture
 
-## Regression checks
+Use abstract numeric Crossbars and fixed endpoints.
+The arena submits a blocked input before an independently routable input.
+The scheduler fixture disconnects the nearest trunk sink and gives another
+driver a short, free route. The disconnected driver's suffix remains parked.
 
-- `fpga.routing_soft_failure_handoff` submits a blocked input followed by a
-  routable connection to both Generic and Fanout batches. Each must attempt
-  exactly one connection, report failed-stage status, retain that connection
-  first, and leave the later connection untouched. The test checks unchanged
-  live resource leases, restored task scope, failure text and a nonempty PNG.
-  A fresh router proves the later connection really is routable. Repeated
-  batches on the failed router, including reordered pending work and duplicate
-  failed tasks, must attempt zero tasks and leave all leases unchanged.
-  Direct task dispatch must not bypass the ended stage either.
-- `fpga.routing_fail_fast` also checks terminal failure in Moving Trunks,
-  Destination Moving, Const and nested Generic/Fanout routing batches.
-- `fpga.routing_soft_failure_scheduler_heartbeat` and
-  `fpga.routing_soft_failure_scheduler_batch` run the real stage scheduler.
-  A complete trunk serves an unreachable suffix and a later suffix with a
-  proven free direct path. The unreachable suffix must reach fatal Moving
-  before the later suffix is routed, without waiting for a deadline
-  or watchdog. Ownership is audited before and after the failed run.
+## Execution
 
-All fixture node names are synthetic. The batch regression was run against
-production behavior before the fix and failed because the second connection
-was attempted after the first failed.
+Run the arena batch with Generic, Fanout, Moving and Const modes.
+Run the real scheduler with heartbeat dispatch and with batch dispatch.
+The disconnected fixed endpoint reaches a terminal failure in Moving.
+
+## Checks
+
+Basic completes the independent trunk and defers its failed task once.
+The arena keeps the blocked pin leased and the failed route unfinished.
+Fanouts preserves the later suffix when the first one fails.
+The real scheduler enters the correct Moving stage without a deadline.
+Check the first soft event's text report and PNG and the hard-failure latch.
+
+## History
+
+Example 1 exposed the Basic handoff moving trunks the Basic stage had yet to try.
