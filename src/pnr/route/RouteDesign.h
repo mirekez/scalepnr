@@ -301,19 +301,17 @@ struct RouteDesign
         BlockingRouteRepair(RouteDesign &router, const RouteTask &request,
                             bool hard_failure);
         ~BlockingRouteRepair();
-        bool constRepair();
+        void constRepair();
         bool finish(bool completed);
     };
 
     BlockingRouteRepair *active_route_repair = nullptr;
     void finishWatchdogAttempt(const RouteTask &task, bool counted);
-    std::optional<RouteTask> failed_repair_task;
     bool canCutRoutes() const;
     bool hasCutRoutes() const;
     bool routeWasCut(const RouteTask &task) const;
     void rememberCutRoute(rtl::Net &net, size_t index);
     bool repairCutRoute(RouteTask &task, size_t binding_index, bool hard_failure);
-    void prioritizeFailedRepair(std::vector<RouteTask> &tasks);
 
     struct RouteBatchResult
     {
@@ -517,7 +515,7 @@ struct RouteDesign
     bool sourceTreeHasCompleteExit(rtl::Inst &from,
                                    const std::string &from_port) const;
     bool movingSourceNeedsRelocation(const RouteTask &task) const;
-    void requeueNet(rtl::Net &net, bool fanout = false);
+    void unrouteFailedRepair(rtl::Net &net);
     size_t sourceTreeRouteCount(rtl::Net &seed_net, rtl::Inst *from,
                                 const std::string &from_port) const;
     bool sourceTreeTouchesFinishedInst(rtl::Net &seed_net, rtl::Inst *from,

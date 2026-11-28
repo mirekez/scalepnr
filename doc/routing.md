@@ -133,8 +133,12 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `BlockingRouteRepair::finish()` calls `repairCutRoute()` for each cut
      binding. For a retained GAP, that calls `repairTaskGapsImpl()` and
      `fpga::repairNetRouteGaps()`. A binding without a retained GAP goes
-     through `routeNetTask()`. A failed repair ends the stage through
-     `failRouting()`. List each new preemption path under its routing engine
+     through `routeNetTask()`. When Repair exhausts its alternatives, unroute
+     the entire affected net. Release its Takeoff, retained islands, Grounding
+     and sibling branches, preserving leases with surviving owners. Queue every
+     live binding through the ordinary task scheduler. The first load of each
+     source without a surviving trunk rebuilds the trunk, and the other loads
+     return as Fanouts. This is the only way Repair may defer work. List each new preemption path under its routing engine
      with the calls that prove the endpoint, cut the transit, and start Repair.
    5.2. **Trace toward the retained boundary.** `RouteRepair::run()` starts
      `RouteRepair::next()` at the GAP's starting DST. More than five Tiles
@@ -173,7 +177,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      and call `preemptTakeoff()` after `repairFromSource()` proves its suffix.
      Share the remaining source label allowance among eligible occupied exits.
      Leave unused labels available to subsequent exits.
-     Any cuts follow the blocking repair in item 5.1.
+     Any cuts and exhausted repairs follow the whole-net rule in item 5.1.
 7. RouteMoving.cpp moving Destination forward fast trace
    7.0. moving_destination_find_branch: **Select a Fanout branch point.**
      `moveUnfinishedCell()` tries the indexed source-connected branches first.
@@ -243,7 +247,6 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      An occupied entry can be used after proving the exact Grounding and
      validating the cut through `preemptGroundingTerminal()`. Publish the
      trunk and finish affected routes in the requesting call.
-
 9. Preemption calls
    9.1. preempt_sink: **Preempt the exact Grounding entry.**
      `routePlacedConnection()`, `extendPartialRoute()`, and
@@ -265,8 +268,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      only after `proveConstCanUseOtherWay()` proves a same-Crossbar path from
      the original root to the same input LOCAL, clear of the requester and
      other loads. `BlockingRouteRepair::constRepair()` then reconnects that
-     load in the requesting call. A failed proof rejects the cut, and a failed
-     repair calls `failRouting()`.
+     load in the requesting call. A failed proof rejects the cut. If the proved
+     replacement becomes unavailable after the cut, release the whole Const net
+     and queue each load for a fresh connection from its local root.
    9.2. preempt_driver: **Preempt the driver's first jump.**
      `traceFixedConnection()` can obtain an occupied Takeoff from
      `dockGrounding()` and `materializeDockingBridge()`. In Moving Trunks,
@@ -415,7 +419,7 @@ Moving a driver invalidates its output trees; moving a sink invalidates its priv
 Ordinary Grounding uses a radius-five square and I/O docking uses radius twelve. Each recursive call holds one active hop and returns to its caller for the next candidate.
 
 **Transit / preemption:** transit passes through fabric without using that segment as its protected start or finish. Only Takeoff and Grounding may preempt eligible foreign transit.
-Try free alternatives first. Protect Takeoff, Grounding and the current source tree, and check all dependent owners before cutting. The requesting connection routes and takes ownership of its nodes first. Its routing call then repairs each cut binding before returning. A repair that needs its own preemption follows the same order and protects the active requesters. A failed repair calls `failRouting` for the broken binding and ends the stage.
+Try free alternatives first. Protect Takeoff, Grounding and the current source tree, and check all dependent owners before cutting. The requesting connection routes and takes ownership of its nodes first. Its routing call then repairs each cut binding before returning. A repair that needs its own preemption follows the same order and protects the active requesters. When Repair exhausts its alternatives, release the entire displaced net and return all of its live bindings to ordinary tasks as in item 5.1.
 
 **Takeoff preemption:** verify the path to the mapped sink input before cutting the exact occupied resources of the first jump. The first jump starts at a driver LOCAL or a live, source-connected Fanout branch DST. It can use its departure SRC and JOINTs and the DST where that jump lands.
 
@@ -528,9 +532,8 @@ Failure state is retained by the router: a subsequent batch or direct task
 call in the same stage returns failure without attempting work or changing
 queues or leases. Resetting that stage's timer cannot resume it. Only an
 explicit scheduler transition to the designated next stage, or a new run,
-clears this state. If a cut binding fails repair in Basic or Fanouts, that
-binding enters the designated Moving stage first. Preserve any other unfinished
-bindings at the stage boundary.
+clears this state. An exhausted Repair releases the displaced net and queues its
+bindings. The requester may then finish and the scheduler can service those tasks.
 
 ## Routing failure
 
@@ -736,8 +739,8 @@ Grounding and Takeoff may preempt foreign transit on the exact endpoint
 paths defined above. A cut removes
 whole CB visits and preserves any valid prefix or island. After the requesting
 connection holds its leases, repair each affected binding before the request
-returns. A failed repair ends Basic with the same soft handoff as a failed
-requesting connection.
+returns. If Repair exhausts the alternatives, unroute the whole victim net and
+queue its bindings under item 5.1.
 
 Basic throughput must be measured separately from device loading and later
 stages. `SCALEPNR_ROUTE_PROFILE=1` with `SCALEPNR_ROUTE_PASS_DETAIL=1` prints
@@ -1029,8 +1032,9 @@ Takeoff can cut a transit route through the Tile or the single Const branch
 described in item 9.2. The requesting output LOCAL must already be usable.
 
 The starting route claims the freed exit and reaches its sink. Repair then
-uses the live ownership state to reconnect each displaced binding. If the
-requesting connection or a repair fails, end the stage through `failRouting`.
+uses the live ownership state to reconnect each displaced binding. An exhausted
+Repair releases its entire net for ordinary tasks. The requesting connection
+must still reach its own Grounding to count as complete.
 
 ### Grounding Docking
 

@@ -5393,7 +5393,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
         // sink can move while the new driver and its finished inputs stay live.
         for (auto &output : cut_outputs)
         {
-            if (routeTaskIsComplete(output))
+            if (!routeWasCut(output) || routeTaskIsComplete(output))
                 continue;
 
             {
@@ -5407,10 +5407,9 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 moveUnfinishedDestination(output, nullptr, &reason, false))
                 continue;
 
-            if (!route_stage_failed)
-                failRouting(&output, "could not repair a cut routing binding: " + reason,
-                            fpga::CB_NODE_LOCAL, -1, true);
-            return false;
+            unrouteFailedRepair(*output.net);
+            if (route_stage_failed)
+                return false;
         }
 
         if (fail_reason)
@@ -7733,8 +7732,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                 task.from_port, task.to_port, task.net_name);
             fpga::registerNetRouteTiles(*task.net, owner->wires[route_index],
                                         binding_index);
-            if (!active_route_repair->constRepair())
-                return false;
+            active_route_repair->constRepair();
             route_changed = true;
             route_progress = true;
             const size_t trunk_fragments = owner->wires[route_index].size();
@@ -8248,8 +8246,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
             task.from_port, task.to_port, task.net_name);
         fpga::registerNetRouteTiles(*task.net, task.to->wires.back(),
                                     binding_index);
-        if (!active_route_repair->constRepair())
-            return false;
+        active_route_repair->constRepair();
 
         // Publish placement metadata before nested moves inspect this parent.
         // A later child failure must not leave new coordinates with old outline

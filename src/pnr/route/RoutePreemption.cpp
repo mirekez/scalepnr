@@ -3926,10 +3926,12 @@ void RouteDesign::rememberCutRoute(rtl::Net &net, size_t index)
 // Install the already-proven local branches after the signal owns its route.
 // Used by finish() and Moving Trunks before recursively routing other inputs.
 // Each typed edge and its individual lease must be published to its original binding.
-bool RouteDesign::BlockingRouteRepair::constRepair()
+void RouteDesign::BlockingRouteRepair::constRepair()
 {
     for (auto &cut : const_cuts)
     {
+        if (!cut.binding.net)
+            continue;
         auto &net = *cut.binding.net;
         const auto index = net.findRouteBindingById(cut.binding.route_id);
         auto *route = index < net.routes.size()
@@ -3944,8 +3946,8 @@ bool RouteDesign::BlockingRouteRepair::constRepair()
                     static_cast<fpga::CBNodeNameType>(edge.to_node_type)).testBit(edge.to_node);
             }))
         {
-            router.failRouting(&request, "could not repair the cut Const branch");
-            return false;
+            router.unrouteFailedRepair(net);
+            continue;
         }
 
         for (auto edge = path.begin(); edge != end; ++edge)
@@ -3961,115 +3963,38 @@ bool RouteDesign::BlockingRouteRepair::constRepair()
     }
 
     const_cuts.clear();
-    return true;
 }
 
-// Finish cut repairs before returning the requesting connection to its caller.
-// Used by routing tasks, Moving, and nested endpoint repairs.
+// Finish every cut in the requesting call or release its whole net for ordinary routing.
+// Used by routing tasks, Moving and nested endpoint repairs.
+// Each cut identifies a separate live binding whose repair may release other cuts on that net.
 bool RouteDesign::BlockingRouteRepair::finish(bool completed)
 {
-    if (!const_cuts.empty())
-    {
-        if (!completed || !router.routeTaskIsComplete(request))
-        {
-            router.failRouting(&request, "requesting connection failed after a Const cut");
-            return false;
-        }
-
-        if (!constRepair())
-            return false;
-    }
-
-    if (cuts.empty())
+    if (cuts.empty() && const_cuts.empty())
         return completed && !router.route_stage_failed;
 
-    // The requesting route already owns its nodes. Repair each cut with live
-    // leases in place. Failure leaves the cuts visible for diagnostics.
     const bool request_routed = completed && router.routeTaskIsComplete(request);
-    std::optional<RouteTask> failed;
+    constRepair();
     for (const auto &cut : cuts)
     {
-        const size_t index = cut.net->findRouteBindingById(cut.route_id);
-        if (index >= cut.net->routes.size())
+        if (!cut.net)
             continue;
-
-        auto &binding = cut.net->routes[index];
-        RouteTask task{.from = binding.from,
-                       .to = binding.to,
-                       .net = cut.net,
-                       .from_port = binding.from_port,
-                       .to_port = binding.to_port,
+        auto &net = *cut.net;
+        const auto index = net.findRouteBindingById(cut.route_id);
+        if (index >= net.routes.size())
+            continue;
+        auto &binding = net.routes[index];
+        RouteTask task{.from = binding.from, .to = binding.to, .net = &net,
+                       .from_port = binding.from_port, .to_port = binding.to_port,
                        .net_name = binding.route_name,
                        .fanout = routeNeedsFanoutRepair(fpga::routeBindingStorage(binding)),
                        .endpoints_prepared = true};
-        if (router.routeTaskIsComplete(task))
-            continue;
-
-        if (request_routed && !failed && !router.route_stage_failed)
-        {
-            if (router.repairCutRoute(task, index, hard_failure))
-                continue;
-            failed = std::move(task);
-            if (hard_failure)
-                break;
-            if (router.route_stage_failed)
-                router.enqueueRouteTask(*failed, router.pending_route_todo);
-        }
-
-        else if (!hard_failure)
-        {
-            // The stage is ending. Preserve the other unfinished bindings for
-            // its existing soft-failure handoff.
-            router.enqueueRouteTask(task, router.pending_route_todo);
-        }
-
+        if (!router.routeTaskIsComplete(task) &&
+            (router.route_stage_failed || !router.repairCutRoute(task, index, hard_failure)))
+            router.unrouteFailedRepair(net);
     }
-
-    if (router.route_stage_failed)
-        return false;
-    if (!request_routed)
-    {
-        router.failRouting(&request,
-                           "requesting connection failed after a routing cut",
-                           fpga::CB_NODE_LOCAL, -1, hard_failure);
-        return false;
-    }
-
-    if (failed)
-    {
-        if (!hard_failure)
-            router.failed_repair_task = *failed;
-        router.failRouting(&*failed, "could not repair a cut routing binding",
-                           fpga::CB_NODE_LOCAL, -1, hard_failure);
-        return false;
-    }
-
-    if (!router.routeTaskIsComplete(request))
-    {
-        router.failRouting(&request,
-                           "requesting connection became incomplete during repair",
-                           fpga::CB_NODE_LOCAL, -1, hard_failure);
-        return false;
-    }
-
     cuts.clear();
-    return true;
-}
-
-void RouteDesign::prioritizeFailedRepair(std::vector<RouteTask> &tasks)
-{
-    if (!failed_repair_task)
-        return;
-
-    const RouteTask &failed = *failed_repair_task;
-    std::erase_if(tasks, [&](const RouteTask &task)
-                  {
-                      return task.net == failed.net && task.to == failed.to &&
-                             task.to_port == failed.to_port &&
-                             task.net_name == failed.net_name;
-                  });
-    tasks.insert(tasks.begin(), std::move(*failed_repair_task));
-    failed_repair_task.reset();
+    return request_routed && !router.route_stage_failed && router.routeTaskIsComplete(request);
 }
 
 namespace
@@ -4080,14 +4005,17 @@ using route_detail::ROUTE_POS_FORK;
 using route_detail::ROUTE_POS_SOURCE;
 using route_detail::ROUTE_POS_TRANSIT;
 
-bool preemptionOwnerIsProtected(const RouteDesign *router,
+// Protect the nets and physical source trees of every enclosing requesting connection.
+// Used by Takeoff and Grounding preemption when checking transit owners.
+// Nested repairs have different active nets and endpoints, which cannot be compared by a node mask.
+bool preemptionOwnerIsProtected(const RouteDesign *router, const rtl::Net &net,
                                 const rtl::NetRouteBinding &binding)
 {
     if (!router)
         return false;
     for (auto *active = router->active_route_repair; active;
          active = active->previous)
-        if (rtl::sameRouteSource(binding.from, binding.from_port,
+        if (active->request.net == &net || rtl::sameRouteSource(binding.from, binding.from_port,
                                  active->request.from, active->request.from_port))
             return true;
     return pnr::preemptionOwnerIsTransactionProtected(
@@ -4374,7 +4302,7 @@ bool RouteDesign::preemptTakeoff(
                     ref.net == current_net,
                     sourceRouteKey(current_source, current_source_port),
                     sourceRouteKey(binding.from, binding.from_port)) ||
-                preemptionOwnerIsProtected(router, binding))
+                preemptionOwnerIsProtected(router, *ref.net, binding))
             {
                 return reject_takeoff("same_source_or_incomplete_owner");
             }
@@ -4833,7 +4761,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                             owner.net == task.net,
                             sourceRouteKey(task.from, task.from_port),
                             sourceRouteKey(binding.from, binding.from_port)) ||
-                        preemptionOwnerIsProtected(this, binding) ||
+                        preemptionOwnerIsProtected(this, *owner.net, binding) ||
                         bindingGroundsInTile(
                             owner.net->routes[owner.binding_index], tile) ||
                         !canPreemptDuringFocusedMove(

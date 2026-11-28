@@ -5,7 +5,9 @@ namespace routing_engines
 namespace
 {
 
-void checkConstGrounding(bool alternate, bool shared_joint = false)
+// Exercise Const preemption before and after a replacement Grounding has been proved.
+// Used by case91() for free, blocked, shared and subsequently occupied replacements.
+void checkConstGrounding(bool alternate, bool shared_joint = false, bool occupy_bypass = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -78,6 +80,37 @@ void checkConstGrounding(bool alternate, bool shared_joint = false)
         mesh.router.moving_trunks_stage = false;
     }
 
+    if (occupy_bypass)
+    {
+        pnr::RouteDesign::BlockingRouteRepair repair(mesh.router, task, true);
+        require(mesh.router.preemptLocalConstBranch(tile, {{sink, CB_NODE_JOINT, contested}}, path, nullptr),
+                "the open replacement should admit a Const cut");
+        mesh.store(task, path);
+
+        const Coord other_source{6, 3};
+        auto &other_driver = mesh.cell(other_source, "other_driver", {{"O", true}});
+        auto &other_load = mesh.cell(sink, "other_load", {{"I0", false}}, false, "LUT6", 19);
+        auto &other_net = mesh.net(other_driver, "O", other_load, "I0", "other");
+        auto other = mesh.task(other_net, other_driver, other_load);
+        constexpr int other_pin = 106, other_dst = 78;
+        tile.tile_type->pin_map.input_nodes[tile.getNodeNum("LUT6", "I0", 19)] = NodeMask{0, 1} << other_pin;
+        Route crossing{mesh.pin(other_source, output_local, true),
+                       mesh.jump(other_source, sink, output_local, other_dst, 3, true)};
+        mesh.ground(crossing, sink, other_dst, other_pin, bypass);
+        mesh.finalize();
+        mesh.store(other, crossing);
+        require(repair.finish(true) && mesh.router.routeTaskIsComplete(task) &&
+                    mesh.router.routeTaskIsComplete(other) && !mesh.router.route_stage_failed,
+                "exhausted Const Repair damaged the requester or bypass owner");
+        const auto &queued = mesh.router.pending_route_todo;
+        require(mesh.route(victim).empty() && mesh.route(sibling).empty() && queued.size() == 2 &&
+                    queued[0].to == &load && queued[1].to == &peer &&
+                    !queued[0].fanout && !queued[1].fanout && queued[0].net == &net && queued[1].net == &net,
+                "both Const loads must return as independent local-root tasks");
+        mesh.audit();
+        return;
+    }
+
     std::string reason;
     const bool routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     const bool repairable = alternate && !shared_joint;
@@ -108,9 +141,6 @@ void checkConstGrounding(bool alternate, bool shared_joint = false)
     mesh.audit();
 }
 
-// Seed the contested Const route before making the optional repair bypass available.
-// Used by case91() to check acceptance, missing bypass, and shared ownership.
-
 } // namespace
 
 // Exercise synchronous same-Tile Const repair and rejection without a replacement.
@@ -120,6 +150,7 @@ void case91()
     checkConstGrounding(true);
     checkConstGrounding(false);
     checkConstGrounding(true, true);
+    checkConstGrounding(true, false, true);
 }
 
 } // namespace routing_engines

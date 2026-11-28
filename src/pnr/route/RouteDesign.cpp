@@ -4758,8 +4758,9 @@ bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
     return true;
 }
 
-// Rebuild constant branches invalidated by a placement change before the move
-// is exposed to ordinary routing. Completed constants are removed in place.
+// Reconnect displaced Const loads locally and return exhausted bound nets to the task queue.
+// Used by moveUnfinishedCellImpl(), moveInputSources() and the Const relocation regressions.
+// Each task has a separate mapped input, root and live binding to inspect.
 bool RouteDesign::routeConstantTasksImmediately(std::vector<RouteTask> &tasks,
                                                 std::string *fail_reason)
 {
@@ -4768,6 +4769,7 @@ bool RouteDesign::routeConstantTasksImmediately(std::vector<RouteTask> &tasks,
     moving_stage = false;
     route_preemption_enabled = false;
     bool success = true;
+    std::unordered_set<rtl::Net *> deferred;
     for (RouteTask &task : tasks)
     {
         if (!task.net || !task.net->distributed_source)
@@ -4777,8 +4779,22 @@ bool RouteDesign::routeConstantTasksImmediately(std::vector<RouteTask> &tasks,
 
         task.fanout = false;
         task.distributed_one = task.net->distributed_one;
+        if (deferred.contains(task.net))
+        {
+            if (task.net->findRouteBinding(task.from, task.to, task.from_port, task.to_port,
+                                           task.net_name).index >= task.net->routes.size())
+                enqueueRouteTask(task, pending_route_todo);
+            continue;
+        }
         if (!routeDistributedLocalTask(task))
         {
+            if (task.net->findRouteBinding(task.from, task.to, task.from_port, task.to_port,
+                                           task.net_name).index < task.net->routes.size())
+            {
+                unrouteFailedRepair(*task.net);
+                deferred.insert(task.net);
+                continue;
+            }
             success = false;
             if (fail_reason)
             {
@@ -5602,8 +5618,8 @@ bool RouteDesign::routeStageSearchCancelled()
     return false;
 }
 
-// A stage transition starts a fresh watchdog; re-entering the same stage
-// keeps its existing deficient-window history.
+// Start the new stage watchdog with its task count and retain same-stage failure state.
+// Used by routeDesign(), Moving stage transitions and watchdog regressions.
 void RouteDesign::resetRouteProgressWatchdog(size_t stage,
                                              std::string stage_name,
                                              size_t remaining_tasks,
@@ -5613,11 +5629,7 @@ void RouteDesign::resetRouteProgressWatchdog(size_t stage,
     // Resetting a timer in the same failed stage cannot resume its work queue.
     // Only the scheduler's explicit transition permits the next stage to run.
     if (stage != route_progress_stage)
-    {
         route_stage_failed = false;
-        failed_repair_task.reset();
-    }
-
 
     fpga::printRepairStatistics(std::cout, "before " + stage_name);
     route_progress_stage = stage;
@@ -5650,38 +5662,42 @@ void RouteDesign::noteRouteProgressCompletion()
     routeStageSearchCancelled();
 }
 
-void RouteDesign::requeueNet(rtl::Net &net, bool fanout)
+// Release a failed Repair's entire logical net and queue a fresh task for every live binding.
+// Used by blocking transit and Const Repair and by Moving when a displaced output cannot reconnect.
+// Each binding has its own endpoints and each physical source needs its own first trunk task.
+void RouteDesign::unrouteFailedRepair(rtl::Net &net)
 {
-    if (net.void_net)
+    fpga::unrouteNet(net);
+    fanout_branch_indexes.clear();
+    route_changed = true;
+
+    // All outstanding cuts on this net now belong to the ordinary tasks.
+    for (auto *scope = active_route_repair; scope; scope = scope->previous)
     {
-        return;
+        for (auto &cut : scope->cuts)
+            if (cut.net == &net)
+                cut.net = nullptr;
+        for (auto &cut : scope->const_cuts)
+            if (cut.binding.net == &net)
+                cut.binding.net = nullptr;
     }
 
-    for (size_t route_index = 0; route_index < net.routes.size(); ++route_index)
+    std::unordered_set<std::string> sources;
+    const size_t before = pending_route_todo.size();
+    for (const auto &binding : net.routes)
     {
-        const rtl::NetRouteBinding &binding = net.routes[route_index];
-        if (netBindingIsVoid(net, binding))
-        {
+        if (netBindingIsVoid(net, binding) || !binding.from || !binding.to || binding.route_name.empty())
             continue;
-        }
-
-        if (!binding.from || !binding.to || binding.route_name.empty())
-        {
-            continue;
-        }
-
-        enqueueRouteTask(
-            RouteTask{.from = binding.from,
-                      .to = binding.to,
-                      .net = &net,
-                      .from_port = binding.from_port,
-                      .to_port = binding.to_port,
-                      .net_name = binding.route_name,
-                      .fanout = fanout ||
-                                netHasCompleteRouteExcept(net, route_index)},
-            pending_route_todo);
+        const bool fanout = !net.distributed_source &&
+            (!sources.insert(sourceRouteKey(binding.from, binding.from_port)).second ||
+             sourceTreeHasCompleteExit(*binding.from, binding.from_port));
+        enqueueRouteTask(RouteTask{.from = binding.from, .to = binding.to, .net = &net,
+                                   .from_port = binding.from_port, .to_port = binding.to_port,
+                                   .net_name = binding.route_name, .fanout = fanout,
+                                   .distributed_one = net.distributed_one}, pending_route_todo);
     }
-
+    PNR_LOG1("ROUT", "Repair unrouted net='{}' queued_tasks={}", net.makeName(FULL_NAME_LIMIT),
+             pending_route_todo.size() - before);
 }
 
 // Remove every routed branch that starts from the same physical source pin.
@@ -6365,6 +6381,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     return true;
 }
 
+// Dispatch a bounded batch of ordinary routing tasks and account for completed connections.
+// Used by routeDesign(), Moving and routing regressions.
 RouteDesign::RouteBatchResult
 RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
                             size_t task_limit, int recursion_limit,
@@ -6832,7 +6850,6 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
         ++it;
     }
 
-    prioritizeFailedRepair(tasks);
     result.after = tasks.size();
     return result;
 }
@@ -8035,7 +8052,6 @@ size_t RouteDesign::stageRemainingTasks(const MovingStageState<RouteTask> &movin
 void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 {
     route_stage_failed = false;
-    failed_repair_task.reset();
     failure_decisions = {};
     failure_decision_sequence = failure_attempt_sequence =
         active_failure_attempt = 0;
@@ -9184,7 +9200,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                     debug_active_route_task_valid = false;
                     task_failed_this_pass = true;
                     std::rotate(route_todo.begin(), it, std::next(it));
-                    prioritizeFailedRepair(route_todo);
                     break;
                 }
 
