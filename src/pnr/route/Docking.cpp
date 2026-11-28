@@ -2596,6 +2596,8 @@ bool Docking::TerminalSearch::tried_compact_path(
     });
 }
 
+// Rank one unleased predecessor for a typed sink ingress.
+// Used by TerminalSearch::trace() and its PhysicalSourceVisitor.
 void Docking::TerminalSearch::consider(
     const Frame &current, fpga::Tile *tile, fpga::CBNodeNameType type, int node,
     std::vector<Candidate> &choices, BackwardTerminalNode &blocked,
@@ -2622,9 +2624,9 @@ void Docking::TerminalSearch::consider(
             ? cb.local_busy.local.testBit(node) || tile->isPinNodeLeased(node) ||
                   ((tile != &target || node != pin) &&
                    inputLocalReserved(*tile, node))
-        : type == fpga::CB_NODE_JOINT
-            ? cb.joint_busy.jump.testBit(node)
-            : type == fpga::CB_NODE_DST && cb.dst_busy.jump.testBit(node);
+        : type == fpga::CB_NODE_JOINT ? cb.joint_busy.jump.testBit(node)
+        : type == fpga::CB_NODE_SRC   ? cb.src_busy.jump.testBit(node)
+                                      : type == fpga::CB_NODE_DST && cb.dst_busy.jump.testBit(node);
     if (busy)
     {
         if (angle < blocked_angle ||

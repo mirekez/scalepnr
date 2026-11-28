@@ -29,6 +29,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `TraceRouteBackward::next()` traces from that DST toward the driver. If
      the compact entries yield no route and budget remains,
      `Docking::TerminalSearch::trace()` supplies longer ingress paths.
+     A longer ingress can cross a directed SRC-to-JOINT arc inside the
+     sink Crossbar. Check the SRC lease before using that path.
      An occupied Takeoff follows item 1.4, including blocking repair.
      See item 3.1 for Basic's Grounding search from the sink.
    1.2. trace_backward: **Fast transit through a Crossbar.** `TraceRouteBackward::next()` uses

@@ -281,7 +281,9 @@ bool FullSearch::visitSuccessors(
     return false;
 }
 
-// Visit typed predecessors inside one CB, stopping on the first acceptance.
+// Visit every directed predecessor inside the Crossbar, stopping on acceptance.
+// Used by sink Grounding joint search and backward terminal ingress.
+// Reverse lookup must inspect the source rows containing this destination bit.
 bool FullSearch::predecessors(
     const CBType &cb, CBNodeNameType kind, int id,
     const std::function<bool(CBNodeNameType, int)> &visit)
@@ -309,7 +311,8 @@ bool FullSearch::predecessors(
         return from(cb.dst_joint, &fpga::CBJointState::joint, CB_NODE_DST) ||
                from(cb.joint_joint, &fpga::CBJointState::joint,
                     CB_NODE_JOINT) ||
-               from(cb.local_joint, &fpga::CBJointState::joint, CB_NODE_LOCAL);
+               from(cb.local_joint, &fpga::CBJointState::joint, CB_NODE_LOCAL) ||
+               from(cb.src_joint, &fpga::CBJointState::joint, CB_NODE_SRC);
     case CB_NODE_DST:
     case CB_NODE_JUMP:
         return false;

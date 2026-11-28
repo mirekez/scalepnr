@@ -3,10 +3,56 @@
 namespace routing_engines
 {
 
+// Ground through a directed SRC-to-JOINT arc in the sink Crossbar and respect its lease.
+// Used by case11() for free and occupied internal SRCs.
+static void checkSourceJointIngress(bool occupied)
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord driver{1, 2}, sink{4, 2};
+    auto task = connection(mesh, driver, sink);
+    Route expected{mesh.pin(driver, output_local, true),
+                   mesh.jump(driver, sink, output_local, landing_node, 0, true)};
+    expected.push_back(mesh.pin(sink, input_local, false));
+    const int relay = occupied ? mesh.tile(sink).cb.src_busy.jump.firstSetBit() : 304;
+    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_SRC, relay);
+    mesh.arc(sink, CB_NODE_SRC, relay, CB_NODE_JOINT, 300);
+    mesh.arc(sink, CB_NODE_JOINT, 300, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 5);
+    const auto found = pnr::traceBackwardToTakeoff(
+        mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index,
+        [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+        {
+            choice.local = output_local;
+            return tile.coord == driver && src == expected[1].jump;
+        });
+    require(found.success == !occupied, occupied ? "Grounding reused an occupied SRC"
+                                                 : "reverse Grounding missed the directed SRC-to-JOINT arc");
+    if (found.success)
+    {
+        expectPath(found.fragments, expected);
+        require(std::ranges::any_of(found.fragments, [&](const Wire &edge)
+        {
+            return edge.type == Wire::WIRE_ROUTE_EDGE && edge.from == sink && edge.to == sink &&
+                   edge.from_node_type == CB_NODE_SRC && edge.from_node == relay &&
+                   edge.to_node_type == CB_NODE_JOINT && edge.to_node == 300;
+        }), "the internal SRC-to-JOINT arc was absent from the proved route");
+        Route complete{expected.front()};
+        complete.insert(complete.end(), found.fragments.begin(), found.fragments.end());
+        mesh.store(task, std::move(complete));
+        require(mesh.tile(sink).cb.src_busy.jump.testBit(relay), "the internal SRC has no lease");
+    }
+    mesh.audit();
+}
+
 // Reach the only live ingress through a longer LOCAL/JOINT chain.
 // Used by 1.1_start_from_local_also_preemption.
 void case11()
 {
+    checkSourceJointIngress(false);
+    checkSourceJointIngress(true);
     using namespace fpga;
     Mesh m;
     const Coord driver{1, 2}, sink{8, 2};
