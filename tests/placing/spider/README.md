@@ -28,6 +28,45 @@ in [the placement suite](../README.md). All three layouts use the same resource
 budget. `benchmark.py --layout random --seed N` accepts another unsigned
 32-bit seed for a repeat run from a completed synthesis fixture.
 
+## Two clocks
+
+The `2clk/` directory in each tier pairs two independent 48-bit domains.
+Each mesh domain is its own registered grid. Each pipeline domain has the
+same stage count as the single-clock workload. The size target applies to
+the pair. Each clock has its own period in the manifest, and the three
+layouts share both periods and the synthesized netlist.
+
+| Tier | Mesh periods A / B (ns) | Pipeline periods A / B (ns) |
+| --- | --- | --- |
+| 5k | 0.88 / 1.10 | 0.85 / 1.01 |
+| 10k | 1.22 / 1.51 | 1.15 / 1.64 |
+| 50k | 3.05 / 3.57 | 2.85 / 3.52 |
+| 100k | 4.52 / 5.44 | 3.70 / 4.92 |
+
+The periods were set roughly 0.13 ns below each domain's longest estimated
+path across the three reference layouts. That puts the hardest layouts past
+the placer's 0.10 ns setup repair threshold in the reference placement.
+
+| Layout | Fixed pins for each clock and its two data buses |
+| --- | --- |
+| `split` | `clk_a` and its buses use the west edge, `clk_b` and its buses use the east edge |
+| `shared` | Both domains use distinct slots on the west edge |
+| `random` | Both domains draw from the same seeded pool of unique perimeter slots |
+
+The split and shared tests use edge sites between the corners. The synthesis
+fixture traces each output bus back to its own inputs and checks the clock net
+of every mapped register. Placement checks the audited endpoint counts for
+both clocks at every measured stage and checks both clocks' final setup slack.
+The reports include register density and I/O wire lengths per clock, with
+per-clock WNS and TNS from Outline through the end of placement. WNS is
+signed slack in ns. TNS is the sum of setup deficits in ns, so it is
+positive when endpoints miss their clock period.
+
+```sh
+ctest --test-dir build-release -j4 -R '^placing\.spider\.[^.]+\.2clk\.' --output-on-failure
+python3 tests/placing/spider/report.py --build build-release --two-clocks
+```
+
 ## What the tests measure
 
 The full netlist goes through coarse spreading and physical tile capacity
@@ -57,10 +96,12 @@ ctest --test-dir build-release -j4 -R '^placing\.spider\.' --output-on-failure
 python3 tests/placing/spider/report.py --build build-release
 ```
 
-Use `-R '^placing\.spider\.5k\.'` for the first six placement cases. CTest
+Use `-R '^placing\.spider\.5k\.(mesh|wide_pipeline)\.'` for the six
+single-clock placements in the smallest tier. CTest
 automatically includes their Yosys and design synthesis fixtures. For each
 case, `build-release/tests/placing/spider/<size>/<design>/<layout>/` holds the
-pin constraints, run log and `metrics.json`. Each design directory holds the
+pin constraints, run log and `metrics.json`. Two-clock cases use an additional
+`2clk/` directory between the size and design. Each design directory holds the
 shared netlist and synthesis log. The CSV includes the clock period and
 estimated worst path delay for both phases. `report.py --sizes 5k 10k` prints
 only those tiers. Run `python3 tests/placing/spider/generate.py` to regenerate the
