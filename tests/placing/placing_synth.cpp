@@ -19,6 +19,7 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 
 namespace {
 void require(bool ok, std::string_view message) {
@@ -37,6 +38,7 @@ struct Fixture {
     std::map<int, Referable<rtl::Conn>*> drivers;
     std::vector<std::pair<Referable<rtl::Conn>*, int>> sinks;
     std::unordered_map<rtl::Inst*, std::pair<fpga::Coord,int>> fixed;
+    std::unordered_map<rtl::Inst*, std::string> pin_domains;
     Json::Value metrics{Json::objectValue};
     size_t expected_endpoints = 0, outlined = 0, packed = 0, sorted = 0, swapped = 0;
     std::map<std::string, size_t> expected_by_clock;
@@ -123,37 +125,40 @@ struct Fixture {
     std::array<std::vector<IoSite>, 2> ioSites(
         const std::array<size_t, 2>& counts, std::string_view layout, unsigned seed) const
     {
-        require(layout == "tight" || layout == "bangle" || layout == "random", "invalid I/O layout");
+        const bool opposite_edges = layout == "tight" || layout == "split";
+        const bool random = layout == "random";
+        const bool skip_corners = layout == "split" || layout == "shared";
+        require(opposite_edges || random || layout == "bangle" || layout == "shared", "invalid I/O layout");
         std::array<std::vector<IoSite>, 2> sites;
         for (int slot = 0; slot < 16; ++slot) {
-            for (int y = 0; y < side; ++y) {
+            for (int y = skip_corners; y < side - skip_corners; ++y) {
                 sites[0].push_back({{0, y}, 1024 + slot});
-                if (layout != "bangle")
-                    sites[layout == "tight" ? 1 : 0].push_back({{side - 1, y}, 1024 + slot});
+                if (opposite_edges || random)
+                    sites[opposite_edges ? 1 : 0].push_back({{side - 1, y}, 1024 + slot});
             }
-            if (layout == "random") {
+            if (random) {
                 for (int x = 1; x < side - 1; ++x) {
                     sites[0].push_back({{x, 0}, 1024 + slot});
                     sites[0].push_back({{x, side - 1}, 1024 + slot});
                 }
             }
         }
-        if (layout == "random") {
+        if (random) {
             std::mt19937 generator(seed);
             std::shuffle(sites[0].begin(), sites[0].end(), generator);
         }
-        if (layout != "tight") {
+        if (!opposite_edges) {
             require(counts[0] + counts[1] <= sites[0].size(), "I/O layout exceeds available shared sites");
-            const auto first_output = sites[0].begin() + counts[0];
-            sites[1].assign(first_output, first_output + counts[1]);
+            const auto second_group = sites[0].begin() + counts[0];
+            sites[1].assign(second_group, second_group + counts[1]);
         }
-        for (size_t direction = 0; direction < sites.size(); ++direction) {
-            require(counts[direction] <= sites[direction].size(), "I/O layout exceeds edge capacity");
-            sites[direction].resize(counts[direction]);
+        for (size_t group = 0; group < sites.size(); ++group) {
+            require(counts[group] <= sites[group].size(), "I/O layout exceeds edge capacity");
+            sites[group].resize(counts[group]);
         }
         return sites;
     }
-    // Allocates distinct perimeter sites for the input and output bits.
+    // Allocates distinct perimeter sites for two directions or clock domains.
     // Called by Fixture() for spider I/O constraints.
     // Each edge coordinate and slot must be enumerated to assign individual pins.
 
@@ -175,12 +180,29 @@ struct Fixture {
             port_counts[port["direction"] == "output"] += port["bits"].size();
         tech.design.top_cell.ports.reserve(port_counts[1]); tech.design.top.conns.reserve(port_counts[1]);
         const bool spider = constraints.isMember("io_layout");
+        const auto& io_domains = std::as_const(constraints)["io_clock_domains"];
+        std::map<std::string, size_t> port_groups;
+        std::array<size_t, 2> group_indices{};
         std::array<std::vector<IoSite>, 2> io_sites;
         if (spider) {
             require(constraints["io_seed"].isUInt(), "invalid I/O seed");
             const auto layout = constraints["io_layout"].asString();
             const auto seed = constraints["io_seed"].asUInt();
-            io_sites = ioSites(port_counts, layout, seed);
+            auto site_counts = port_counts;
+            if (!io_domains.isNull()) {
+                const auto clocks = constraints["clocks"].getMemberNames();
+                require(clocks.size() == 2 && io_domains.isObject() && io_domains.size() == module["ports"].size(),
+                        "clock-specific placement requires one domain for every port and two clocks");
+                site_counts = {};
+                for (const auto& name : module["ports"].getMemberNames()) {
+                    const auto clock = io_domains[name].asString();
+                    require(clock == clocks[0] || clock == clocks[1], "invalid I/O clock domain for " + name);
+                    const size_t group = clock == clocks[1];
+                    port_groups.emplace(name, group);
+                    site_counts[group] += module["ports"][name]["bits"].size();
+                }
+            }
+            io_sites = ioSites(site_counts, layout, seed);
             metrics["io"]["layout"] = layout;
             metrics["io"]["seed"] = seed;
             tech.outline.legalize_capacity_in_outline = constraints.get("outline_capacity", false).asBool();
@@ -191,7 +213,8 @@ struct Fixture {
                 anchor(inst, {output ? side - 1 : 0, int(index % side)}, 1024 + index / side);
                 return;
             }
-            const auto& site = io_sites[output][index];
+            const auto group = port_groups.empty() ? size_t(output) : port_groups.at(name);
+            const auto& site = io_sites[group][group_indices[group]++];
             anchor(inst, site.coord, site.pos);
             Json::Value pin;
             pin["port"] = name;
@@ -200,6 +223,10 @@ struct Fixture {
             pin["x"] = site.coord.x;
             pin["y"] = site.coord.y;
             pin["slot"] = site.pos - 1024;
+            if (!port_groups.empty()) {
+                pin["clock_domain"] = io_domains[name];
+                pin_domains.emplace(&inst, io_domains[name].asString());
+            }
             metrics["io"]["pins"].append(std::move(pin));
         };
         int next=10000000;
@@ -430,6 +457,7 @@ struct Fixture {
         using Density = std::array<unsigned, fpga::ELEMENT_TYPE_COUNT>;
         std::vector<Density> density(side * side);
         std::vector<int> core_wires, io_wires;
+        std::map<std::string, std::vector<int>> clock_io_wires;
         std::array<size_t, 4> quadrants{};
         double sx = 0, sy = 0, sxx = 0, syy = 0;
         const double span = side - 1;
@@ -443,6 +471,11 @@ struct Fixture {
             const auto [x0, y0] = position(source);
             const auto [x1, y1] = position(sink);
             return std::abs(x0 - x1) + std::abs(y0 - y1);
+        };
+        auto record_io_wire = [&](rtl::Inst& pin, int length) {
+            io_wires.push_back(length);
+            if (auto domain = pin_domains.find(&pin); domain != pin_domains.end())
+                clock_io_wires[domain->second].push_back(length);
         };
         for (auto* inst : core) {
             const auto [x, y] = position(*inst);
@@ -461,13 +494,13 @@ struct Fixture {
                 if (fpga::isPlaceableElement(*driver))
                     core_wires.push_back(distance(*driver, *inst));
                 else if (driver->cell_ref->type == "IBUF")
-                    io_wires.push_back(distance(*driver, *inst));
+                    record_io_wire(*driver, distance(*driver, *inst));
             }
         }
         for (auto& inst : tech.design.top.insts) {
             if (inst.cell_ref->type != "OBUF") continue;
             auto* driver = inst.conns.front().follow()->inst_ref.peer;
-            io_wires.push_back(distance(*driver, inst));
+            record_io_wire(inst, distance(*driver, inst));
         }
         Json::Value result(Json::objectValue);
         const auto count = static_cast<double>(core.size());
@@ -499,6 +532,19 @@ struct Fixture {
         };
         result["core_wire"] = wires(core_wires);
         result["io_wire"] = wires(io_wires);
+        if (!pin_domains.empty()) {
+            for (const auto& [clock, endpoints] : tech.timings.clocked_inputs) {
+                std::vector<unsigned> registers(side * side);
+                for (const auto& endpoint : endpoints) {
+                    if (!endpoint.constrained) continue;
+                    const auto [x, y] = position(*endpoint.data_in->inst_ref.peer);
+                    ++registers[y * side + x];
+                }
+                auto& grid = result["clock_register_density"][clock->name];
+                for (auto count : registers) grid.append(count);
+                result["clock_io_wire"][clock->name] = wires(clock_io_wires.at(clock->name));
+            }
+        }
         return result;
     }
     // Measures density and data-wire geometry at Outline targets and placed Tiles.
@@ -545,6 +591,7 @@ struct Fixture {
                 row["wns_ns"] = timing.worst_slack_ns;
                 row["tns_ns"] = timing.total_negative_slack_ns;
                 row["endpoints"] = Json::UInt64(timing.endpoints);
+                row["clocks"] = clockResults(timing);
             }
         } else {
             legality();

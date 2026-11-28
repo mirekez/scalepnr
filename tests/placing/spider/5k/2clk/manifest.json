@@ -1,0 +1,16 @@
+{
+  "mesh": {
+    "target": 5000,
+    "clocks": {
+      "clk_a": 0.88,
+      "clk_b": 1.1
+    }
+  },
+  "wide_pipeline": {
+    "target": 5000,
+    "clocks": {
+      "clk_a": 0.85,
+      "clk_b": 1.01
+    }
+  }
+}

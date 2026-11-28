@@ -1,0 +1,30 @@
+# 5k/2clk/mesh
+
+Compare the spatial and setup timing effects of clock-domain pin layouts at 5k cells.
+
+## Fixture
+
+Each clock drives an 8 × 10 mesh of 16-bit registered nodes.
+Each domain has its own 48-bit input and output and an independently constrained clock.
+Both domains share the same physical device and placement resource budget.
+Yosys maps the workload once for all three layouts.
+
+## Execution
+
+Run placing.spider.5k.2clk.mesh.split with one domain on each edge.
+Run placing.spider.5k.2clk.mesh.shared with both domains on the west edge.
+Run placing.spider.5k.2clk.mesh.random with seeded perimeter sites.
+Each run performs global Outline and completes every placement chunk.
+
+## Checks
+
+Trace each synthesized bus through mapped logic to the correct inputs and clock.
+Check fixed pins, register density by domain and legal placement through each stage.
+Record projected and final WNS and TNS for each capture clock.
+Compare the number of tiles occupied by each domain and by both domains together.
+Check the final setup slack and compare the I/O wire lengths for both domains.
+
+## History
+
+Added with the independent-clock extensions to the spider matrix.
+See the [suite instructions](../../README.md) for layouts, artifacts, and CSV reporting.
