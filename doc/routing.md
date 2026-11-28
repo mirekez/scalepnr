@@ -765,7 +765,9 @@ starts.
    whose endpoints change: moving a physical driver invalidates its source
    trees; moving an input invalidates its private suffix, preserving shared
    trunks and surviving branches. Move the cluster and commit the prepared
-   trunk in source-to-sink order.
+   trunk in source-to-sink order. Queue former sinks of the same driver port
+   for Fanouts from the new trunk. Repair any transit cuts made for the
+   selected Takeoff or Grounding before the requesting move returns.
 5. Reconstruct every live ordinary input, including inputs without a stored
    route binding. `moveInputSources()` first skips completed bindings and can
    try normal angle-guided routing at the existing source location. For each
