@@ -991,8 +991,9 @@ std::vector<DockingLocalNode> searchDockingLocalPath(
     using Path = DockingPathLink<DockingLocalNode>;
     std::vector<DockingLocalNode> path;
     NodeMask explored_locals, explored_joints;
+    const DockingLocalNode target{fpga::CB_NODE_LOCAL, target_local};
     const auto &cb = *tile.cb_type;
-    const auto walk = [&](const auto &self, const Path &step) -> bool
+    const auto walk = [&](const auto &self, const Path &step, int remaining) -> bool
     {
         if (visited_count)
             ++*visited_count;
@@ -1003,6 +1004,17 @@ std::vector<DockingLocalNode> searchDockingLocalPath(
             step.appendInOrder(path);
             return true;
         }
+
+        const auto &locals = local_node ? cb.local_local.get(node.value).local
+                                        : cb.joint_local.get(node.value).local;
+        if (locals.testBit(target_local) && available(target))
+        {
+            step.appendInOrder(path);
+            path.push_back(target);
+            return true;
+        }
+        if (remaining == 1)
+            return false;
 
         auto visit = [&](fpga::CBNodeNameType type, const NodeMask &nodes,
                          NodeMask &explored)
@@ -1015,12 +1027,15 @@ std::vector<DockingLocalNode> searchDockingLocalPath(
                 if (!available(next))
                     return false;
                 explored.setBit(id);
-                return self(self, Path{next, &step});
+                if (self(self, Path{next, &step}, remaining > 0 ? remaining - 1 : -1))
+                    return true;
+                // A shallower sibling can reach the same node with more hops left.
+                if (remaining > 0)
+                    explored.clearBit(id);
+                return false;
             });
         };
 
-        const auto &locals = local_node ? cb.local_local.get(node.value).local
-                                        : cb.joint_local.get(node.value).local;
         const auto &joints = local_node ? cb.local_joint.get(node.value).joint
                                         : cb.joint_joint.get(node.value).joint;
         return visit(fpga::CB_NODE_LOCAL, locals, explored_locals) ||
@@ -1033,15 +1048,25 @@ std::vector<DockingLocalNode> searchDockingLocalPath(
             ++*root_count;
             return false;
         });
-    fullSearch(root_nodes, 0, CB_MAX_NODES, [&](int root)
+    // Check compact Const paths across all roots before exhaustive traversal.
+    // A long early path can consume a JOINT required by the opposite constant.
+    for (int limit : {1, 2, 3, -1})
     {
-        if (explored_locals.testBit(root))
-            return false;
-        explored_locals.setBit(root);
-        return walk(walk, Path{{fpga::CB_NODE_LOCAL, root}, nullptr});
-    });
+        explored_locals = {};
+        explored_joints = {};
+        if (fullSearch(root_nodes, 0, CB_MAX_NODES, [&](int root)
+        {
+            if (explored_locals.testBit(root))
+                return false;
+            explored_locals.setBit(root);
+            return walk(walk, Path{{fpga::CB_NODE_LOCAL, root}, nullptr}, limit);
+        }))
+            break;
+    }
     return path;
 }
+// Find an available tile-local path without consuming a long detour before a compact connection.
+// Used by RouteDesign::routeDistributedLocalTask and Const branch repair in RoutePreemption.
 
 // A reverse landing can host the driver if any linked Tile admits placement.
 bool Docking::canPlaceAtReverseLanding(fpga::Tile &tile, int dst,

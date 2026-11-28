@@ -1786,21 +1786,27 @@ NodeMask outputNodesForElement(Tile& tile, ElementType type, int bit, rtl::Inst*
 bool outputLocalCompatible(Tile& tile, rtl::Inst* inst, ElementType type, int bit)
 {
     // Reject external outputs that alias an already occupied output local.
-    if (generatedPassthroughKind(inst).empty()) {
+    if (!inst) return true;
+    const bool passthrough = !generatedPassthroughKind(inst).empty();
+    if (!passthrough && (!tile.tile_type || tile.tile_type->pin_map.output_nodes.empty()
+                         || !hasExternalOutputNet(*inst))) {
         return true;
     }
-    NodeMask candidate_nodes = outputNodesForElement(tile, type, bit, inst);
-    if (candidate_nodes == NodeMask{}) {
-        return true;
-    }
-    bool candidate_external = inst && hasExternalOutputNet(*inst);
-    for (rtl::Inst* owner : assignedInsts(tile)) {
-        if (!owner || owner == inst || !owner->cell_ref.peer) {
+    const bool generated_external = passthrough && hasExternalOutputNet(*inst);
+    NodeMask candidate_nodes{};
+    for (auto* peer : static_cast<Referable<Tile>&>(tile).getPeers()) {
+        auto* owner = peer ? instFromTileRef(peer) : nullptr;
+        if (!owner || owner == inst || owner->tile.peer != &tile || !owner->cell_ref.peer) {
             continue;
         }
-        ElementType owner_type = instElementType(*owner);
-        int owner_bit = elementBitFromPlacedPos(owner_type, owner->pos);
-        NodeMask owner_nodes = outputNodesForElement(tile, owner_type, owner_bit, owner);
+        const auto owner_type = maybeInstElementType(*owner);
+        if (!owner_type || (!generated_external && !hasExternalOutputNet(*owner))) continue;
+        if (candidate_nodes == NodeMask{}) {
+            candidate_nodes = outputNodesForElement(tile, type, bit, inst);
+            if (candidate_nodes == NodeMask{}) return true;
+        }
+        int owner_bit = elementBitFromPlacedPos(*owner_type, owner->pos);
+        NodeMask owner_nodes = outputNodesForElement(tile, *owner_type, owner_bit, owner);
         if ((candidate_nodes & owner_nodes) == NodeMask{}) {
             continue;
         }
@@ -1816,16 +1822,17 @@ bool outputLocalCompatible(Tile& tile, rtl::Inst* inst, ElementType type, int bi
             // identity between its first and final packed elements.
             continue;
         }
-        if (candidate_external || hasExternalOutputNet(*owner)) {
-            if (packDebugEnabled()) {
-                std::fprintf(packDebugOutput(), "pack-debug   reject bit=%d reason=output-alias owner=%s owner_bit=%d\n",
-                    bit, owner->makeName().c_str(), owner_bit);
-            }
-            return false;
+        if (packDebugEnabled()) {
+            std::fprintf(packDebugOutput(), "pack-debug   reject bit=%d reason=output-alias owner=%s owner_bit=%d\n",
+                bit, owner->makeName().c_str(), owner_bit);
         }
+        return false;
     }
     return true;
 }
+// Check whether the candidate and its Tile neighbors need the same mapped output LOCAL.
+// Used by packing candidate checks and strict sink-lane feasibility checks.
+// Each packed neighbor has its own mapped pins, driver and local chain connections.
 
 struct InputRouteEndpoint
 {
@@ -3437,7 +3444,7 @@ std::string normalizedResourcePinName(std::string type, std::string port, int po
     }
     if (type.find("FD") == 0) {
         if (port == "D") return std::string{prefix} + "X";
-        if (port == "Q") return std::string{prefix} + "Q";
+        if (port == "Q") return std::string{prefix} + ((pos % 128) >= 64 ? "MUX" : "Q");
         if (port == "R" || port == "S" || port == "CLR" || port == "PRE" || port == "SRST" || port == "ARST") return "SR";
         if (port == "C") return "CLK";
         if (port == "CE" || port == "EN") return "CE";
@@ -3448,6 +3455,8 @@ std::string normalizedResourcePinName(std::string type, std::string port, int po
     }
     return port;
 }
+// Resolve the physical site pin for a logical port at its packed BEL position.
+// Used by modeledResourcePinName for Tile and routing endpoint lookups.
 
 std::string modeledResourcePinName(const TileType* tile_type, std::string type, std::string port, int pos)
 {
@@ -4025,7 +4034,7 @@ int Tile::getNodeNum(std::string type, std::string port, int pos)
         if (port == "C") return 0;
         if (port == "CE" || port == "EN") return 1;
         if (port == "D") return indexedNode(ff_d, bel);
-        if (port == "Q") return indexedNode(ff_q, bel);
+        if (port == "Q") return indexedNode((pos % 128) >= 64 ? mux_out : ff_q, bel);
         if (port == "R" || port == "S" || port == "CLR" || port == "PRE" || port == "SRST" || port == "ARST") return 199;
     }
     if (type.find("LUT") == 0) {
@@ -4058,6 +4067,8 @@ int Tile::getNodeNum(std::string type, std::string port, int pos)
     }
     return -1;
 }
+// Resolve the site-local resource number for the selected BEL and logical port.
+// Used by Tile pin lookups, packing, routing diagnostics, and fabric fixtures.
 
 bool fpga::isPlaceableElement(const rtl::Inst& inst)
 {

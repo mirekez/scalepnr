@@ -66,6 +66,7 @@ void moving_numeric_input_anchor_regression() {
       require(f.tile({7,0}).unassign(f.source) &&
                   f.tile({1,0}).tryAddAt(f.source,0)==0,
               "cannot commit the input receiver's selected placement");
+      f.source->outline.fixed = true;
       pnr::RouteDesign::RouteTask input{
           driver, f.source, f.enable, "O", "CE", "numeric_control_input"};
       input.endpoints_prepared=true;
@@ -112,3 +113,5 @@ void moving_numeric_input_anchor_regression() {
       f.auditAll();
     }
 }
+// Verify that recursive CE routing reaches the same retained landing in both wire encodings.
+// Used by grounding_preemption's moving_numeric_input_anchor case.

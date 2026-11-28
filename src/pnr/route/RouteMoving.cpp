@@ -6260,9 +6260,6 @@ struct RouteDesign::TrunkSinkMove
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                           RouteDesign::TrunkSinkMove &sink_move);
 
-// Finish a trunk and repair every input or binding displaced by either endpoint.
-// Used by the Moving Trunks stage, recursive input routing and fixed Fanout sinks.
-// Check each incident connection because the new placement changes both Grounding and Takeoff.
 bool RouteDesign::moveUnfinishedTrunk(
     RouteTask &task, std::vector<RouteTask> *moved_tasks,
     std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
@@ -6276,16 +6273,17 @@ bool RouteDesign::moveUnfinishedTrunk(
     if (!fail_reason)
         fail_reason = &local_reason;
     bool completed = false;
-    if (source_moved)
-        *source_moved = false;
+    bool driver_moved = false;
+    if (!source_moved)
+        source_moved = &driver_moved;
+    *source_moved = false;
     for (;;)
     {
         bool moved_driver = false;
         completed = moveUnfinishedTrunkImpl(
             task, moved_tasks, fail_reason, released_prefixes, &moved_driver,
             candidate_retryable, sink_move);
-        if (source_moved)
-            *source_moved |= moved_driver;
+        *source_moved |= moved_driver;
         if (sink_move.members.empty() || route_stage_failed)
             break;
 
@@ -6329,11 +6327,13 @@ bool RouteDesign::moveUnfinishedTrunk(
     if (!completed && fail_reason && !fail_reason->empty())
         rememberFailureDecision(std::format("MOVING_TRUNK_REJECT net=\"{}\" reason=\"{}\"",
                                             task.net_name, *fail_reason));
-    if (!completed && !sink_move.members.empty() && !route_stage_failed)
-        failRouting(&task, fail_reason->empty() ? "could not finish the trunk or its inputs after moving the sink"
+    if (!completed && (*source_moved || !sink_move.members.empty()) && !route_stage_failed)
+        failRouting(&task, fail_reason->empty() ? "could not finish the trunk or its inputs after moving an endpoint"
                                                 : *fail_reason);
     return repair.finish(completed);
 }
+// Finish a Moving Trunk and end the stage when a committed endpoint move exhausts its placements.
+// Used by the Moving Trunks stage, recursive input routing, and fixed Fanout sink routing.
 
 struct TrunkGrounding
 {
@@ -8980,6 +8980,16 @@ bool RouteDesign::performMovingRelocation(
             moving_deferred_todo.end(),
             std::make_move_iterator(skipped.begin()),
             std::make_move_iterator(skipped.end()));
+        if (!moving_trunks_stage && !route_todo.empty())
+        {
+            const RouteTask &next = route_todo.front();
+            // Fanouts hands over its untouched suffix when its first branch fails.
+            // Dispatch a fresh branch at its existing sink before changing placement.
+            if (next.fanout && next.attempt == 0 &&
+                !findBoundRoute(next.net, next.from, next.to, next.from_port,
+                                next.to_port, next.net_name))
+                return false;
+        }
         if (route_todo.empty())
         {
             if (moving_deferred_todo.empty())
@@ -9411,10 +9421,14 @@ bool RouteDesign::performMovingRelocation(
             // Replace only this focus's incident tasks. Unrelated work
             // deferred by earlier stage deadlines must survive every
             // focused relocation.
+            auto incident = [&](const RouteTask &queued)
+            { return taskMatchesMovingFocus(moving, queued); };
+            // An unattempted Fanout has no binding to reconstruct after its
+            // driver moves. Keep it queued until the sink has a complete path.
             size_t removed_stale_incident = pnr::appendNonFocusMovingTasks(
-                moving_deferred_todo, route_todo,
+                moving_deferred_todo, route_todo, incident,
                 [&](const RouteTask &deferred)
-                { return taskMatchesMovingFocus(moving, deferred); });
+                { return incident(deferred) && routeTaskIsComplete(deferred); });
             if (removed_stale_incident != 0 &&
                 envFlagEnabled("SCALEPNR_ROUTE_MOVE_DETAIL"))
             {

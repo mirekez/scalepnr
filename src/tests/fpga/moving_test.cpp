@@ -4265,6 +4265,7 @@ void moving_empty_binding_uses_recursive_inputs(bool preserve_binding, bool bypa
     }
     require(mesh.tile(4).unassign(&sink) && mesh.tile(19).tryAddAt(&sink, 0) == 0,
             "cannot relocate empty-binding sink");
+    sink.outline.fixed = true;
     const int pin = mesh.tile(19).getPinNodes("FDRE", "D", 0).firstSetBit();
     auto input = tilePin({19,0}, pin);
     input.pos = 0;
@@ -4368,6 +4369,9 @@ void moving_empty_binding_uses_recursive_inputs(bool preserve_binding, bool bypa
     }
     audit();
 }
+
+// Check recursive input routing to a relocated sink with empty, absent, or retired storage.
+// Used by the six moving_empty_binding and moving_retired_binding cases in main().
 
 void moving_local_only_seed_routes_remote_sink()
 {
@@ -6984,23 +6988,25 @@ void unfocused_moving_relocates_after_bounded_global_sweep()
         "terminal Moving timeout did not fail at stage entry");
 }
 
+// Check that a change of focus preserves a branch for which a route has yet to be built.
+// Called by the Moving scheduler regression suite.
 void moving_focus_keeps_deferred_pool_persistent()
 {
     struct Task {
-        int id = 0;
-        bool incident = false;
+        int id;
+        bool incident;
+        bool complete;
     };
-    std::vector<Task> deferred{{1, false}, {2, true}};
-    std::vector<Task> active{{3, true}, {4, false}};
+    std::vector<Task> deferred{{1, false, false}, {2, true, true}, {5, true, false}};
+    std::vector<Task> active{{3, true, false}, {4, false, false}};
 
     size_t removed = pnr::appendNonFocusMovingTasks(
-        deferred, active, [](const Task& task) { return task.incident; });
+        deferred, active, [](const Task& task) { return task.incident; },
+        [](const Task& task) { return task.incident && task.complete; });
 
-    // Unrelated deferred work stays in place, while stale copies of the new
-    // focus are removed before replacement tasks become active.
-    require(removed == 1 && deferred.size() == 2 && deferred[0].id == 1
-            && deferred[1].id == 4,
-        "Moving focus retained stale incident work in its deferred pool");
+    require(removed == 1 && deferred.size() == 3 && deferred[0].id == 1
+            && deferred[1].id == 5 && deferred[2].id == 4,
+        "Moving focus dropped a pending branch or retained a completed one");
 }
 
 void moving_stage_handoff_compacts_stale_work_once()
@@ -7033,6 +7039,8 @@ void moving_stage_handoff_compacts_stale_work_once()
         "Moving stage handoff retained stale or duplicate scheduler work");
 }
 
+// Check that successive moves discard obsolete copies of reconstructed branches.
+// Called by the Moving scheduler regression suite.
 void repeated_relocation_does_not_duplicate_incident_tasks()
 {
     struct Task {
@@ -7046,6 +7054,7 @@ void repeated_relocation_does_not_duplicate_incident_tasks()
     // the newly reconstructed incident routes are activated.
     require(pnr::appendNonFocusMovingTasks(
                 deferred, active,
+                [](const Task& task) { return task.incident; },
                 [](const Task& task) { return task.incident; }) == 2,
         "first relocation did not remove stale incident tasks");
     deferred.push_back({2, true});
@@ -7055,6 +7064,7 @@ void repeated_relocation_does_not_duplicate_incident_tasks()
     // rather than growing one stale task generation per attempted placement.
     require(pnr::appendNonFocusMovingTasks(
                 deferred, active,
+                [](const Task& task) { return task.incident; },
                 [](const Task& task) { return task.incident; }) == 2
             && deferred.size() == 1 && deferred.front().id == 1,
         "repeated relocation inflated the deferred task pool");
@@ -7236,6 +7246,8 @@ void useful_focused_placement_retries_incident_routes_in_parallel()
             "large Moving incident set inflated its parallel retry window");
 }
 
+// Check that a relocation retains incident and unrelated tasks in their appropriate queues.
+// Called by the Moving scheduler regression suite.
 void relocation_partitions_active_work_without_global_rebuild()
 {
     struct Task {
@@ -7247,7 +7259,8 @@ void relocation_partitions_active_work_without_global_rebuild()
     std::vector<Task> replacement{{2, true}};
 
     pnr::appendNonFocusMovingTasks(
-        deferred, active, [](const Task& task) { return task.incident; });
+        deferred, active, [](const Task& task) { return task.incident; },
+        [](const Task& task) { return task.incident; });
     pnr::preserveActiveIncidentTasks(
         replacement, active, [](const Task& task) { return task.incident; },
         [](const Task& lhs, const Task& rhs) { return lhs.id == rhs.id; });
@@ -7261,6 +7274,8 @@ void relocation_partitions_active_work_without_global_rebuild()
         "Moving relocation did not partition active work exactly once");
 }
 
+// Check that changing focus from a source to a destination keeps its queued connections.
+// Called by the Moving scheduler regression suite.
 void outgoing_focus_switch_keeps_previous_work()
 {
     int old_focus = 1, sink = 2, helper = 3, unrelated = 4;
@@ -7283,7 +7298,7 @@ void outgoing_focus_switch_keeps_previous_work()
     std::vector<Task> deferred{{5, &unrelated, &unrelated}};
     std::vector<Task> replacement{{1, &old_focus, &sink}};
     auto incident = [&](const Task& task) { return task.from == &sink || task.to == &sink; };
-    pnr::appendNonFocusMovingTasks(deferred, active, incident);
+    pnr::appendNonFocusMovingTasks(deferred, active, incident, incident);
     pnr::preserveActiveIncidentTasks(replacement, active, incident,
         [](const Task& a, const Task& b) { return a.id == b.id; });
     require(deferred.size() == 3 && deferred[0].id == 5 &&

@@ -5,8 +5,6 @@ namespace routing_engines
 namespace
 {
 
-// Route a signal through a Const JOINT with and without a legal local replacement.
-// Used by case91() to check acceptance, missing bypass, and shared ownership.
 void checkConstGrounding(bool alternate, bool shared_joint = false)
 {
     using namespace fpga;
@@ -27,8 +25,6 @@ void checkConstGrounding(bool alternate, bool shared_joint = false)
     mesh.arc(sink, CB_NODE_LOCAL, root, CB_NODE_JOINT, contested);
     mesh.arc(sink, CB_NODE_JOINT, contested, CB_NODE_JOINT, bypass);
     mesh.arc(sink, CB_NODE_JOINT, bypass, CB_NODE_LOCAL, secondary_local);
-    if (alternate)
-        mesh.arc(sink, CB_NODE_LOCAL, root, CB_NODE_JOINT, bypass);
     if (shared_joint)
         mesh.arc(sink, CB_NODE_JOINT, contested, CB_NODE_JOINT, peer_joint);
     else
@@ -66,6 +62,11 @@ void checkConstGrounding(bool alternate, bool shared_joint = false)
         victim.from, victim.to, victim.from_port, victim.to_port, victim.net_name).index);
     const auto peer_id = net.routeId(net.findRouteBinding(
         sibling.from, sibling.to, sibling.from_port, sibling.to_port, sibling.net_name).index);
+    if (alternate)
+    {
+        mesh.arc(sink, CB_NODE_LOCAL, root, CB_NODE_JOINT, bypass);
+        mesh.finalize();
+    }
     mesh.router.route_preemption_enabled = true;
     if (shared_joint)
     {
@@ -106,6 +107,9 @@ void checkConstGrounding(bool alternate, bool shared_joint = false)
             "unexpected count of Const cuts");
     mesh.audit();
 }
+
+// Seed the contested Const route before making the optional repair bypass available.
+// Used by case91() to check acceptance, missing bypass, and shared ownership.
 
 } // namespace
 

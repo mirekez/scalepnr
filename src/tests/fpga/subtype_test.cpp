@@ -808,6 +808,20 @@ void runA7SubtypeReverseTest()
     loadA7Device(device, db);
     const fpga::SubtypeBuildStats& stats = device.last_subtype_build;
 
+    auto* logic = device.getTile(13, 148);
+    require(logic && logic->tile_type && logic->tile_type->name == "CLBLM_R",
+            "expected the CLBLM_R attached to the tested register Takeoffs");
+    const auto primary = logic->getOutputPinNodes("FDRE", "Q", 12);
+    const auto secondary = logic->getOutputPinNodes("FDRE", "Q", 76);
+    require(primary != NodeMask{} && secondary != NodeMask{} &&
+            (primary & secondary) == NodeMask{} &&
+            primary == logic->tile_type->pin_map.getNodesForPin(fpga::TILE_PIN_OUTPUT, "DQ", 0) &&
+            secondary == logic->tile_type->pin_map.getNodesForPin(fpga::TILE_PIN_OUTPUT, "DMUX", 0),
+            "DFF and D5FF must have separate Takeoffs through DQ and DMUX");
+    require(logic->getNodeNum("FDRE", "Q", 12) == 197 &&
+            logic->getNodeNum("FDRE", "Q", 76) == 213,
+            "numeric register pin lookup disagrees with the site pin lookup");
+
     checkFocusedBackwardIndex(device, raw);
     checkFocusedAdjacentEastBackwardIndex(device, raw);
     checkOneNumberBoundarySource(device, raw);
@@ -962,6 +976,8 @@ void runA7SubtypeReverseTest()
     require(construction_seconds <= 300.0,
         "subtype construction took " + std::to_string(construction_seconds) + " seconds");
 }
+// Verify the Artix-7 device's subtype connectivity and packed register endpoints.
+// Called by main for the fpga.subtypes regression.
 
 }
 

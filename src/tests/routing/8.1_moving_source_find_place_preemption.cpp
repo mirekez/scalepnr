@@ -158,8 +158,6 @@ void checkRetryAfterTakeoffCut(bool move_sink)
     mesh.audit();
 }
 
-// Keep the driver when its Takeoff JOINT can be freed by a local Const bypass.
-// Used by case81() for the Const Takeoff acceptance and rejection cases.
 void checkConstTakeoff(bool alternate)
 {
     using namespace fpga;
@@ -175,8 +173,6 @@ void checkConstTakeoff(bool alternate)
     mesh.arc(driver, CB_NODE_LOCAL, root, CB_NODE_JOINT, contested);
     mesh.arc(driver, CB_NODE_JOINT, contested, CB_NODE_JOINT, bypass);
     mesh.arc(driver, CB_NODE_JOINT, bypass, CB_NODE_LOCAL, secondary_local);
-    if (alternate)
-        mesh.arc(driver, CB_NODE_LOCAL, root, CB_NODE_JOINT, bypass);
 
     auto &tile = mesh.tile(driver);
     tile.cb_type->constant_one_nodes.setBit(root);
@@ -195,6 +191,11 @@ void checkConstTakeoff(bool alternate)
     require(mesh.router.routeDistributedLocalTask(victim) &&
                 mesh.route(victim).front().to_node == contested,
             "could not place the Const lease on the proposed Takeoff JOINT");
+    if (alternate)
+    {
+        mesh.arc(driver, CB_NODE_LOCAL, root, CB_NODE_JOINT, bypass);
+        mesh.finalize();
+    }
     mesh.router.route_preemption_enabled = true;
     std::string reason;
     const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
@@ -208,6 +209,9 @@ void checkConstTakeoff(bool alternate)
             "unexpected count of Const Takeoff cuts");
     mesh.audit();
 }
+
+// Keep the driver when its occupied Takeoff JOINT can be freed by a local Const bypass.
+// Used by case81() for the Const Takeoff acceptance and rejection cases.
 
 } // namespace
 

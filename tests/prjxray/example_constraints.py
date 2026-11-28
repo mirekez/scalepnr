@@ -9,12 +9,19 @@ from pathlib import Path
 
 
 def constraints(design, top, clock, period, pins):
-    if not math.isfinite(period) or period <= 0:
-        raise ValueError("clock period must be positive and finite")
+    return clock_constraints(design, top, {clock: period}, pins)
+# Generate constraints for the single-clock boardless examples.
+# Called by main and ConstraintsTest.generate.
+
+
+def clock_constraints(design, top, clocks, pins):
     module = design["modules"][top]
     ports = module["ports"]
-    if clock not in ports or ports[clock]["direction"] != "input" or len(ports[clock]["bits"]) != 1:
-        raise ValueError("clock must name a scalar input port")
+    for clock, period in clocks.items():
+        if not math.isfinite(period) or period <= 0:
+            raise ValueError("clock period must be positive and finite")
+        if clock not in ports or ports[clock]["direction"] != "input" or len(ports[clock]["bits"]) != 1:
+            raise ValueError("clock must name a scalar input port")
     # Do not let an unsupported hard macro disappear silently in db2fasm.
     supported = re.compile(r"(?:LUT[1-6]|FDRE|FDSE|FDCE|FDPE|IBUF|OBUF|BUFG|VCC|GND)")
     unsupported = sorted({c["type"] for c in module["cells"].values()
@@ -24,31 +31,35 @@ def constraints(design, top, clock, period, pins):
     usable = sorted((p for p in pins if p["site"].startswith("IOB_")
                      and "IOB33" in p["tile"] and p["pin_function"].startswith("IO_")),
                     key=lambda p: p["pin"])
-    clock_pin = next((p for p in usable if "MRCC" in p["pin_function"]), None)
-    if clock_pin is None:
-        raise ValueError("package has no MRCC clock input pin")
+    clock_pins = [p for p in usable if "MRCC" in p["pin_function"]][:len(clocks)]
+    if len(clock_pins) < len(clocks):
+        raise ValueError("package has too few MRCC clock input pins")
     names = []
     for name, port in sorted(ports.items()):
         if port["direction"] not in ("input", "output"):
             raise ValueError(f"boardless examples require unidirectional ports: {name}")
         if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name):
             raise ValueError(f"unsafe Tcl port name: {name}")
-        if name == clock:
+        if name in clocks:
             continue
         offset = port.get("offset", 0)
         names.extend([name] if len(port["bits"]) == 1 and not offset else
                      [f"{name}[{i}]" for i in range(offset, offset + len(port["bits"]))])
-    remaining = [p for p in usable if p["pin"] != clock_pin["pin"]]
+    remaining = [p for p in usable if p not in clock_pins]
     if len(names) > len(remaining):
-        raise ValueError(f"{len(names) + 1} ports exceed {len(usable)} available I/O pins")
-    lines = ["# Boardless test pinout: NOT a board programming constraint file.",
-             f"create_clock -name {clock} -period {period:g} [get_ports {{{clock}}}]"]
-    for name, pin in [(clock, clock_pin), *zip(names, remaining)]:
+        raise ValueError(f"{len(names) + len(clocks)} ports exceed {len(usable)} available I/O pins")
+    lines = ["# Boardless test pinout: NOT a board programming constraint file."]
+    lines.extend(f"create_clock -name {clock} -period {period:g} [get_ports {{{clock}}}]"
+                 for clock, period in clocks.items())
+    for name, pin in [*zip(clocks, clock_pins), *zip(names, remaining)]:
         if not re.fullmatch(r"[A-Z]+[0-9]+", pin["pin"]):
             raise ValueError("invalid package pin name")
         lines += [f"set_property IOSTANDARD LVCMOS33 [get_ports {{{name}}}]",
                   f"set_property PACKAGE_PIN {pin['pin']} [get_ports {{{name}}}]"]
     return "\n".join(lines) + "\n"
+# Allocate one MRCC for each clock and a distinct package pin for every port bit.
+# Called by constraints and the synthesized routing suite.
+# Each port has its own name, width and pin assignment to validate and emit.
 
 
 def main():

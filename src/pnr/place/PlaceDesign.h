@@ -230,7 +230,8 @@ struct PlaceDesign
         const std::vector<rtl::Inst*>* drawing_cells = nullptr,
         double displacement_scale = -1.0);
     PlacePreSmearResult preSmearBunches(
-        const std::vector<rtl::Inst*>& cells);
+        const std::vector<rtl::Inst*>& cells,
+        std::unordered_map<RegBunch*, RegBunch*>* shared_reservations = nullptr);
     size_t commitPreSmearReservations();
     void smearOversubscribedCells(const std::vector<rtl::Inst*>& cells);
     void drawPlacementSnapshot(
@@ -254,7 +255,8 @@ struct PlaceDesign
     PlaceTimingRefinement refineTiming(clk::Timings& timings,
                                        size_t max_passes = 6,
                                        size_t max_anchor_cells_per_pass = 64);
-    void placeDesign(std::list<Referable<RegBunch>>& bunch_list);
+    void placeDesign(std::list<Referable<RegBunch>>& bunch_list,
+                     std::unordered_map<RegBunch*, RegBunch*>* shared_reservations = nullptr);
     void recurseDrawDesign(rtl::Inst& inst, RegBunch* bunch, int depth = 0);
     png_draw image;
 };
