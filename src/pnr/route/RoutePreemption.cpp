@@ -58,6 +58,7 @@ namespace
 thread_local uint64_t route_mutation_revision = 0;
 
 // Visit live registrations, or fall back to the Net's binding list.
+// Called by RouteOwnerQueries::allMatch(), findNetRouteCutVictims(), findNetRoutesByNode() and visitNodeOwners().
 template <class Visit>
 bool visitTileBindings(Tile &tile, OwnershipQueryWork *work, const Visit &stop)
 {
@@ -86,8 +87,8 @@ bool visitTileBindings(Tile &tile, OwnershipQueryWork *work, const Visit &stop)
     }) != tile.routedNets.size();
 }
 
-// Return the prefix that is physically shared with another live binding from
-// the same source port; stale Wire::shared flags alone do not prove ownership.
+// Return the prefix that is physically shared with another live binding from the same source port; stale Wire::shared flags alone do not prove ownership.
+// Called by detachNetRouteDestinationImpl().
 size_t liveSharedPrefixLength(
     rtl::Net &net, size_t binding_index,
     const std::unordered_set<const rtl::NetRouteBinding *> *excluded = nullptr)
@@ -170,11 +171,16 @@ size_t liveSharedPrefixLength(
     return longest;
 }
 
+// Remove this net's binding references from a Tile.
+// Called by refreshNetRouteTiles().
 void clearTileNetRef(Tile &tile, rtl::Net &net)
 {
     tile.removeRoutedBindings(&net);
 }
 
+// Collect Tiles touched by the endpoints of the route fragments.
+// Called by refreshNetRouteTiles().
+// Every fragment can introduce two different Tile coordinates.
 void appendRouteTiles(const std::vector<Wire> &route,
                       std::unordered_set<Tile *> &tiles)
 {
@@ -196,17 +202,21 @@ void appendRouteTiles(const std::vector<Wire> &route,
 
 }
 
+// Register this net in the Tile's routed-net list.
+// Called by registerNetRouteTilesFrom().
 void addTileNetRef(Tile &tile, rtl::Net &net)
 {
     tile.addRoutedNet(&net);
 }
 
+// Release a removed fragment's resources while preserving other owners' leases.
+// Called by clearRouteLeases() and releaseRouteFragmentLease().
 void releaseFragmentWithOwners(const std::vector<Wire> &route,
                                size_t fragment_index,
                                RouteOwnerQueries &owners);
 
-// Accumulate optional work counters without retaining an index across
-// mutations.
+// Accumulate optional work counters without retaining an index across mutations.
+// Called by clearRouteLeases() and releaseRouteFragmentLease().
 void addOwnershipWork(OwnershipQueryWork *work, const OwnershipQueryWork &added)
 {
     if (!work)
@@ -217,6 +227,8 @@ void addOwnershipWork(OwnershipQueryWork *work, const OwnershipQueryWork &added)
     work->tile_builds += added.tile_builds;
 }
 
+// Release leases for a batch of removed routes, accounting for surviving owners.
+// Called by clearRouteLeases(), releaseRouteLeases(), unrouteNet(), unrouteNetRouteTree(), unrouteNetRoutesFromNodes() and unrouteSourceRouteTree().
 void clearRouteLeases(const std::vector<const std::vector<Wire> *> &routes,
                       bool clear_shared = false,
                       OwnershipQueryWork *work = nullptr)
@@ -380,14 +392,18 @@ void clearRouteLeases(const std::vector<const std::vector<Wire> *> &routes,
 
 }
 
+// Release the leases of one removed route with the requested shared-resource policy.
+// Called by attachNetRoute(), eraseRouteSuffix(), releaseRouteLeases(), unrouteNetRoute() and unrouteNetRoutesFromNodes().
 void clearRouteLeases(const std::vector<Wire> &route, bool clear_shared = false)
 {
     clearRouteLeases(std::vector<const std::vector<Wire> *>{&route},
                      clear_shared);
 }
 
-// Drop only the landing claim of an inter-Tile jump. Its numeric destination
-// remains available to start rebuilding the next Tile.
+// Drop only the landing claim of an inter-Tile jump.
+// Called by eraseRouteSuffix(), previewNetRouteCuts() and unrouteNetRoutesFromNodes().
+//
+// Its numeric destination remains available to start rebuilding the next Tile.
 std::optional<Wire> detachLanding(Wire &departure)
 {
     if (departure.from == departure.to)
@@ -422,6 +438,8 @@ std::optional<Wire> detachLanding(Wire &departure)
 }
 
 
+// Release a typed node when the ownership lookup permits it.
+// Called by releaseFragmentWithOwners().
 void releaseTypedNode(Coord at, int type, int node, RouteOwnerQueries &owners)
 {
     auto *tile = Device::current().getTile(at.x, at.y);
@@ -448,6 +466,8 @@ void releaseTypedNode(Coord at, int type, int node, RouteOwnerQueries &owners)
 
 }
 
+// Release a removed fragment's resources while preserving other owners' leases.
+// Called by clearRouteLeases() and releaseRouteFragmentLease().
 void releaseFragmentWithOwners(const std::vector<Wire> &route,
                                size_t fragment_index, RouteOwnerQueries &owners)
 {
@@ -591,7 +611,10 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
 } // namespace
 
 // Transfer shared prefix leases to a surviving binding that still uses them.
-// Used by route removal, replacement, Fanouts, and repair.
+// Called by RouteDesign::routeFanoutConnection(), RouteRepair::repairFromSource(), attachNetRoute(),
+// eraseRouteSuffix(), groundFromSiblingLanding(), installRetainedFork(), invalidateMovedSinkRoute(),
+// invalidateMovedSinkRoutes(), unrouteNet(), unrouteNetRoute(), unrouteNetRouteTree() and
+// unrouteNetRoutesFromNodes().
 void fpga::preserveSurvivingSourcePrefix(
     rtl::Net &net, size_t removed_binding_index,
     const std::unordered_set<const rtl::NetRouteBinding *> *excluded,
@@ -740,6 +763,11 @@ void fpga::preserveSurvivingSourcePrefix(
 
 }
 
+// Read physical node use in route fragments; repair and owner queries share these identity and ownership rules.
+// Called by RouteDesign::preemptLocalConstBranch(), RouteDesign::preemptTakeoff(),
+// RouteOwnerQueries::allMatch(), RouteRepair::collectSharedRepairEdges(), auditTileCongestionImpl(),
+// findNetRoutesByNode(), installRetainedFork(), privateGroundingJoints(), proveConstCanUseOtherWay(),
+// repairBoundaryIsUnshared(), traceHistoryOwnerLookup() and visitNodeOwners().
 bool fpga::routeUsesNode(std::span<const Wire> route, const Tile &tile,
                          CBNodeNameType node_type, int node, bool transit_only,
                          bool owned_only, OwnershipQueryWork *work)
@@ -924,6 +952,11 @@ bool fpga::routeUsesNode(std::span<const Wire> route, const Tile &tile,
 }
 
 // Rebuild only tile registrations touched by removed or retargeted routes.
+// Called by RouteRepair::repairFromSource(), RouteRepair::run(), attachNetRoute(), eraseRouteSuffix(),
+// groundFromSiblingLanding(), installRetainedFork(), retargetNetRouteBindings(), unrouteNet(),
+// unrouteNetRoute(), unrouteNetRouteTree(), unrouteNetRoutesFromNodes() and unrouteSourceRouteTree().
+// Surviving bindings must be reindexed on each affected Tile after the routes change.
+//
 // A local route edit must not scan the complete device grid.
 void fpga::refreshNetRouteTiles(rtl::Net &net,
                           const std::vector<std::vector<Wire>> &affected)
@@ -955,6 +988,7 @@ void fpga::refreshNetRouteTiles(rtl::Net &net,
 }
 
 // Standalone fragment release gets a fresh index of the current live routes.
+// Called by RouteRepair::repairFromSource(), with calls in routing_test.cpp.
 void fpga::releaseRouteFragmentLease(const std::vector<Wire> &route,
                                      size_t fragment_index,
                                      OwnershipQueryWork *work)
@@ -964,19 +998,44 @@ void fpga::releaseRouteFragmentLease(const std::vector<Wire> &route,
     addOwnershipWork(work, owners.work());
 }
 
+// Release a route fragment set using one owner scan per affected tile.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::tryCompleteMovingSourcePrefix(),
+// groundFromSiblingLanding(), installRetainedFork() and releaseRouteFragments(), with calls in
+// 3.1_start_grounding_within_five.cpp, 3.3_endpoint_preemption_proof.cpp and fanout_gap_replay.cpp.
 void fpga::releaseRouteLeases(const std::vector<Wire> &route)
 {
     clearRouteLeases(route, true);
 }
 
-// Repair can replace several aliases together before releasing their old
-// fragments through one live-owner scan.
+// Repair can replace several aliases together before releasing their old fragments through one live-owner scan.
+// Called by RouteRepair::repairFromSource().
 void fpga::releaseRouteLeases(
     const std::vector<const std::vector<Wire> *> &routes)
 {
     clearRouteLeases(routes, true);
 }
 
+// Attach committed storage.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection(),
+// RouteDesign::routeNetTaskImpl(), RouteRepair::repairFromSource(),
+// Tech::basic_string::char_traits::allocator::readDesignState(), attachSharedDestinationLocalFanout(),
+// routeTaskTree(), routeTaskTreeBatch() and traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp,
+// basic_grounding_detour.cpp, cut_preview_work.cpp, destination_direct_move.cpp, destination_input_order.cpp,
+// destination_input_preemption.cpp, destination_output_island.cpp, destination_prefix_output.cpp,
+// destination_retained_shared_ce.cpp, destination_triangle.cpp, fanout_complete_input.cpp,
+// fanout_diagnostic_work.cpp, fanout_docking_owner.cpp, fanout_gap_replay.cpp, fanout_local_trunk.cpp,
+// fanout_numeric_grounding.cpp, fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp,
+// fanout_transit_local.cpp, grounding_preemption.cpp, incremental_constant_packing.cpp,
+// incremental_grounding_packing.cpp, lease_release_owner_work.cpp, moving_completed_retirement.cpp,
+// moving_foreign_victim.cpp, moving_input_peer_scope.cpp, moving_local_gap_routing.cpp,
+// moving_numeric_input_anchor.cpp, moving_partial_routing.cpp, moving_preemption_cycle.cpp,
+// moving_source_exit_preemption.cpp, moving_terminal_ownership.cpp, moving_test.cpp, owner_working_set.cpp,
+// ownership_query_work.cpp, partial_preemption.cpp, recursive_moving.cpp, route_region_replay.cpp,
+// routing_puzzle.cpp, routing_test.cpp, source_boundary_restarts.cpp, source_candidate_inputs.cpp,
+// source_exhausted_retry.cpp, source_fallback_precedence.cpp, source_input_branch_preemption.cpp,
+// source_input_frontier.cpp, source_input_preemption.cpp, source_local_input.cpp, source_local_output.cpp,
+// source_shared_terminal.cpp and truncated_shared_prefix.cpp.
 size_t fpga::attachNetRoute(rtl::Net &net, rtl::Inst &owner, size_t route_index,
                             rtl::Inst *from, rtl::Inst *to,
                             const std::string &from_port,
@@ -1099,6 +1158,8 @@ size_t fpga::attachNetRoute(rtl::Net &net, rtl::Inst &owner, size_t route_index,
     return net.routes.size() - 1;
 }
 
+// Move route ownership to replacement physical endpoints while preserving its logical name.
+// Called by RouteDesign::prepareRouteTaskEndpoints(), with calls in routing_puzzle.cpp and routing_test.cpp.
 size_t fpga::retargetNetRouteBindings(rtl::Net &old_net, rtl::Net &new_net,
                                       rtl::Inst *old_from, rtl::Inst *old_to,
                                       const std::string &old_from_port,
@@ -1173,6 +1234,8 @@ size_t fpga::retargetNetRouteBindings(rtl::Net &old_net, rtl::Net &new_net,
 }
 
 // Keep every branch of one physical source tree on the same endpoint identity.
+// Called by RouteDesign::prepareRouteTaskEndpoints(), with calls in routing_test.cpp.
+// Each binding referencing the old physical source must be updated separately.
 size_t fpga::retargetNetRouteSourceBindings(rtl::Net &net, rtl::Inst *old_from,
                                             const std::string &old_from_port,
                                             rtl::Inst *new_from,
@@ -1200,6 +1263,30 @@ size_t fpga::retargetNetRouteSourceBindings(rtl::Net &net, rtl::Inst *old_from,
     return changed;
 }
 
+// Register the route's Tile ownership starting with its first fragment.
+// Called by RouteDesign::BlockingRouteRepair::constRepair(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::routeDistributedLocalTask(),
+// RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
+// RouteDesign::tryCompleteMovingSourcePrefix(), RouteRepair::repairFromSource(),
+// Tech::basic_string::char_traits::allocator::readDesignState(), attachNetRoute(),
+// attachSharedDestinationLocalFanout(), groundFromSiblingLanding(), installRetainedFork(),
+// refreshNetRouteTiles(), retargetNetRouteBindings(), routeTaskTree(), routeTaskTreeBatch() and
+// traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp, basic_grounding_detour.cpp,
+// cut_preview_work.cpp, destination_direct_move.cpp, destination_input_order.cpp,
+// destination_input_preemption.cpp, destination_output_island.cpp, destination_prefix_output.cpp,
+// destination_retained_shared_ce.cpp, destination_triangle.cpp, fanout_complete_input.cpp,
+// fanout_diagnostic_work.cpp, fanout_docking_owner.cpp, fanout_gap_replay.cpp, fanout_local_trunk.cpp,
+// fanout_numeric_grounding.cpp, fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp,
+// fanout_transit_local.cpp, grounding_preemption.cpp, incremental_constant_packing.cpp,
+// incremental_grounding_packing.cpp, lease_release_owner_work.cpp, moving_completed_retirement.cpp,
+// moving_foreign_victim.cpp, moving_input_peer_scope.cpp, moving_local_gap_routing.cpp,
+// moving_numeric_input_anchor.cpp, moving_partial_routing.cpp, moving_preemption_cycle.cpp,
+// moving_source_exit_preemption.cpp, moving_terminal_ownership.cpp, moving_test.cpp, owner_working_set.cpp,
+// ownership_query_work.cpp, partial_preemption.cpp, recursive_moving.cpp, repair_prefixes.cpp,
+// route_region_replay.cpp, routing_puzzle.cpp, routing_test.cpp, source_boundary_restarts.cpp,
+// source_candidate_inputs.cpp, source_exhausted_retry.cpp, source_fallback_precedence.cpp,
+// source_input_branch_preemption.cpp, source_input_frontier.cpp, source_input_preemption.cpp,
+// source_local_input.cpp, source_local_output.cpp, source_shared_terminal.cpp and truncated_shared_prefix.cpp.
 void fpga::registerNetRouteTiles(rtl::Net &net, const std::vector<Wire> &route,
                                  size_t binding_index)
 {
@@ -1207,7 +1294,8 @@ void fpga::registerNetRouteTiles(rtl::Net &net, const std::vector<Wire> &route,
 }
 
 // Register published fragments and warn when their path grows unusually long.
-// Used by registerNetRouteTiles and Generic continuation in routeNetTaskImpl.
+// Called by RouteDesign::routeNetTaskImpl() and registerNetRouteTiles(), with calls in
+// ownership_query_work.cpp, packing_perf.cpp and repair_trace_snapshots.cpp.
 // Each fragment names its own endpoint Tiles, so registration walks the path.
 void fpga::registerNetRouteTilesFrom(rtl::Net &net,
                                      const std::vector<Wire> &route,
@@ -1258,6 +1346,10 @@ void fpga::registerNetRouteTilesFrom(rtl::Net &net,
 
 }
 
+// Return the first matching net that uses a specified typed Tile node.
+// Called by brutalLocalExitFailure(), logTargetTileEntryTable(), nodeOwnerForDump() and
+// printMovingTerminalAlternatives(), with calls in grounding_preemption.cpp, incremental_constant_packing.cpp,
+// incremental_grounding_packing.cpp, moving_test.cpp and routing_test.cpp.
 rtl::Net *fpga::findNetByNode(Tile &tile, CBNodeNameType node_type, int node,
                               bool transit_only)
 {
@@ -1268,6 +1360,8 @@ rtl::Net *fpga::findNetByNode(Tile &tile, CBNodeNameType node_type, int node,
 
 namespace
 {
+// Pack Tile coordinates into a key for the congestion audit.
+// Called by CongestionAuditIndex::CongestionAuditIndex() and CongestionAuditIndex::bindings().
 uint64_t auditCoordKey(Coord coord)
 {
     return (uint64_t(uint32_t(coord.x)) << 32) | uint32_t(coord.y);
@@ -1275,8 +1369,11 @@ uint64_t auditCoordKey(Coord coord)
 
 } // namespace
 
-// Bindings are processed contiguously, so the last entry deduplicates repeated
-// visits without a second per-tile hash table or copies of route fragments.
+// Bindings are processed contiguously, so the last entry deduplicates repeated visits without a second per-tile hash table or copies of route fragments.
+// Called by RouteCongestionTrace::~RouteCongestionTrace(), RouteDesign::failRouting(),
+// RouteDesign::routeDesign() and dumpBackwardTerminalReport(), with calls in cut_preview_work.cpp,
+// fanout_gap_replay.cpp, owner_working_set.cpp, packing_perf.cpp and route_region_replay.cpp.
+// Each binding and its fragments contribute a distinct owner to the affected coordinates.
 fpga::CongestionAuditIndex::CongestionAuditIndex(
     const std::vector<rtl::Net *> &nets)
     : design_nets(nets.begin(), nets.end())
@@ -1315,6 +1412,7 @@ fpga::CongestionAuditIndex::CongestionAuditIndex(
 }
 
 // Return an immutable empty range for coordinates untouched by any live route.
+// Called by auditTileCongestionImpl().
 const std::vector<fpga::NetRouteRef> &
 fpga::CongestionAuditIndex::bindings(Coord tile) const
 {
@@ -1323,6 +1421,8 @@ fpga::CongestionAuditIndex::bindings(Coord tile) const
     return found == by_tile.end() ? empty : found->second;
 }
 
+// Compare a Tile's physical leases with the routed owners that claim them.
+// Called by auditTileCongestion().
 static fpga::CongestionAudit
 auditTileCongestionImpl(fpga::Tile &tile, std::ostream &out,
                         const std::unordered_set<rtl::Net *> &nets,
@@ -1675,6 +1775,19 @@ auditTileCongestionImpl(fpga::Tile &tile, std::ostream &out,
     return audit;
 }
 
+// Audit a Tile's leases and owners by scanning the supplied design nets.
+// Called by RouteDesign::failRouting() and RouteRepair::repairFromSource(), with calls in Mesh.cpp,
+// arena_test.cpp, basic_detour.cpp, basic_free_detour.cpp, basic_grounding_detour.cpp,
+// basic_local_templates.cpp, basic_search_budget.cpp, basic_transit_local.cpp, fanout_complete_input.cpp,
+// fanout_docking_owner.cpp, fanout_gap_replay.cpp, fanout_local_trunk.cpp, fanout_numeric_grounding.cpp,
+// fanout_numeric_seed.cpp, fanout_search_budget.cpp, fanout_shared_input_repair.cpp,
+// fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp, fanout_transit_local.cpp,
+// fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp, fixed_endpoint_routing.cpp,
+// grounding_preemption.cpp, incremental_constant_packing.cpp, incremental_grounding_packing.cpp,
+// lease_release_owner_work.cpp, moving_test.cpp, moving_tile_reentry.cpp, packing_perf.cpp,
+// partial_preemption.cpp, recursive_moving.cpp, routing_test.cpp, source_fallback_precedence.cpp,
+// source_input_frontier.cpp and src/tests/pnr/pnr.cpp.
+//
 // The exhaustive entry remains the reference implementation for audit checks.
 fpga::CongestionAudit
 fpga::auditTileCongestion(Tile &tile, std::ostream &out,
@@ -1684,6 +1797,12 @@ fpga::auditTileCongestion(Tile &tile, std::ostream &out,
     return auditTileCongestionImpl(tile, out, nets, nullptr);
 }
 
+// Audit a Tile's leases and owners using the prebuilt binding index.
+// Called by RouteCongestionTrace::blocked(), RouteCongestionTrace::~RouteCongestionTrace(),
+// RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeDesign() and
+// dumpBackwardTerminalReport(), with calls in cut_preview_work.cpp, fanout_gap_replay.cpp,
+// owner_working_set.cpp, packing_perf.cpp and route_region_replay.cpp.
+//
 // The indexed entry shares all lease and registration verification logic.
 fpga::CongestionAudit
 fpga::auditTileCongestion(Tile &tile, std::ostream &out,
@@ -1694,6 +1813,8 @@ fpga::auditTileCongestion(Tile &tile, std::ostream &out,
 
 namespace
 {
+// Read the net selected for route-history diagnostics.
+// Called by RouteHistoryScope::RouteHistoryScope() and unrouteNetRoutesFromNodes().
 const std::string &routeHistoryNet()
 {
     static const std::string selected = []
@@ -1707,6 +1828,8 @@ const std::string &routeHistoryNet()
 thread_local std::string_view route_history_actor;
 thread_local size_t route_history_sequence = 0;
 
+// Select the configured stream for route-history output.
+// Called by RouteHistoryScope::RouteHistoryScope(), RouteHistoryScope::~RouteHistoryScope() and traceHistoryOwnerLookup().
 std::ostream &routeHistoryOutput()
 {
     // A dash shares stdout with the per-task trace without opening or
@@ -1731,6 +1854,10 @@ struct RouteHistoryWatch
     CBNodeNameType type = CB_NODE_DST;
 };
 
+// Decode the configured Tile coordinates and typed node to watch for lease changes.
+// Called by RouteHistoryScope::RouteHistoryScope(), RouteHistoryScope::~RouteHistoryScope(),
+// RouteOwnerQueries::allMatch(), allNetOwnersMatch(), traceHistoryOwnerLookup() and
+// unrouteNetRoutesFromNodes().
 const RouteHistoryWatch &routeHistoryWatch()
 {
     static const RouteHistoryWatch watch = []
@@ -1761,12 +1888,17 @@ const RouteHistoryWatch &routeHistoryWatch()
 
 std::unordered_set<rtl::Net *> route_history_discovered;
 
+// Check the watched Crossbar or pin resource for an active lease.
+// Called by RouteHistoryScope::RouteHistoryScope() and RouteHistoryScope::~RouteHistoryScope().
 bool watchedLease(const Tile &tile, const RouteHistoryWatch &watch)
 {
     return congestionNodeMask(tile.cb, watch.type).testBit(watch.node) ||
            (watch.type == CB_NODE_LOCAL && tile.isPinNodeLeased(watch.node));
 }
 
+// Trace ownership lookups that touch the configured history node.
+// Called by findNetOwnersByNode().
+// Each matching binding has its own route and fragment position to report.
 void traceHistoryOwnerLookup(Tile &tile, CBNodeNameType type, int node,
                              const std::vector<NetRouteRef> &result)
 {
@@ -1819,6 +1951,12 @@ void traceHistoryOwnerLookup(Tile &tile, CBNodeNameType type, int node,
 
 } // namespace
 
+// Record the acting net and initial watched lease for a route-history scope.
+// Called by RouteRepair::repairFromSource(), RouteRepair::run(),
+// TaskCongestionDiagnostic::TaskCongestionDiagnostic(), attachNetRoute(), detachNetRouteDestinationImpl(),
+// discardNetBranch(), preserveSurvivingSourcePrefix(), registerNetRouteTilesFrom(), trimNetRouteToTakeoff(),
+// truncateNetRoute(), unrouteLastRouteStep(), unrouteNetBranch(), unrouteNetRoute(), unrouteNetRouteFromNodes()
+// and unrouteNetRouteTree(), with calls in routing_test.cpp.
 fpga::RouteHistoryScope::RouteHistoryScope(rtl::Net *net, const char *operation,
                                            std::string_view actor)
     : operation(operation)
@@ -1854,11 +1992,24 @@ fpga::RouteHistoryScope::RouteHistoryScope(rtl::Net *net, const char *operation,
     out.flush();
 }
 
+// Invalidates diagnostics and request-local free-search snapshots after route edits.
+// Called by RouteCongestionTrace::blocked(), RouteCongestionTrace::sameSnapshot(),
+// RouteCongestionTrace::~RouteCongestionTrace(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteOwnerQueries::allMatch(), RouteRepair::RepairPhaseTimer::RepairPhaseTimer() and
+// RouteRepair::RepairPhaseTimer::~RepairPhaseTimer(), with calls in cut_preview_work.cpp,
+// fanout_gap_replay.cpp, lease_release_owner_work.cpp, packing_perf.cpp, repair_trace_snapshots.cpp and
+// route_region_replay.cpp.
 uint64_t fpga::routeMutationRevision()
 {
     return route_mutation_revision;
 }
 
+// Report the watched lease change and restore the enclosing route-history actor.
+// Called on scope exit in RouteRepair::repairFromSource(), RouteRepair::run(),
+// TaskCongestionDiagnostic::TaskCongestionDiagnostic(), attachNetRoute(), detachNetRouteDestinationImpl(),
+// discardNetBranch(), preserveSurvivingSourcePrefix(), registerNetRouteTilesFrom(), trimNetRouteToTakeoff(),
+// truncateNetRoute(), unrouteLastRouteStep(), unrouteNetBranch(), unrouteNetRoute(), unrouteNetRouteFromNodes()
+// and unrouteNetRouteTree(), with calls in routing_test.cpp.
 fpga::RouteHistoryScope::~RouteHistoryScope()
 {
     if (watch_valid)
@@ -1915,6 +2066,11 @@ fpga::RouteHistoryScope::~RouteHistoryScope()
         route_history_actor = previous_actor;
 }
 
+// Return every route binding using a physical node so shared/stale ownership is handled atomically.
+// Called by RouteDesign::preemptTakeoff(), findNetByNode(), fixedInputHasUsablePredecessor() and
+// proveConstCanUseOtherWay(), with calls in basic_grounding_detour.cpp, fanout_shared_input_repair.cpp,
+// grounding_preemption.cpp, moving_test.cpp, partial_preemption.cpp, routing_test.cpp and
+// source_fallback_precedence.cpp.
 std::vector<NetRouteRef> fpga::findNetRoutesByNode(Tile &tile,
                                                    CBNodeNameType node_type,
                                                    int node, bool transit_only)
@@ -1935,6 +2091,8 @@ std::vector<NetRouteRef> fpga::findNetRoutesByNode(Tile &tile,
 
 namespace
 {
+// Visit bindings that use this typed node and apply the owner predicate.
+// Called by allNetOwnersMatch() and findNetOwnersByNode().
 template <class Accept>
 bool visitNodeOwners(Tile &tile, CBNodeNameType node_type, int node,
                      bool transit_only, Accept &&accept,
@@ -1960,6 +2118,9 @@ bool visitNodeOwners(Tile &tile, CBNodeNameType node_type, int node,
 
 } // namespace
 
+// Check the matching owners of a typed Tile node against the supplied condition.
+// Called by RouteRepair::next(), RouteRepair::repairFromSource(), releaseFragmentWithOwners() and
+// releaseTypedNode(), with calls in owner_working_set.cpp and ownership_query_work.cpp.
 bool fpga::RouteOwnerQueries::allMatch(
     Tile &tile, CBNodeNameType type, int node,
     const std::function<bool(const NetRouteRef &)> &accept, bool transit_only)
@@ -2093,6 +2254,17 @@ bool fpga::RouteOwnerQueries::allMatch(
     return any && rejected == entries.size();
 }
 
+// Return only bindings that own the node lease; shared route-tree replicas are excluded.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(),
+// RouteRepair::run(), allNetOwnersMatch(), attachSharedDestinationLocalFanout(), auditRouteReachability(),
+// extendPartialRoute(), groundFromSiblingLanding(), localRouteNodeOwnedByNet(), movingConnectedPrefixSize() and
+// reuseCompletedDestinationInput(), with calls in 6.1_close_nearby_gap.cpp, fanout_gap_replay.cpp,
+// fanout_numeric_grounding.cpp, fanout_shared_input_repair.cpp, fixed_endpoint_preemption.cpp,
+// lease_release_owner_work.cpp, moving_local_gap_routing.cpp, moving_partial_routing.cpp,
+// moving_terminal_ownership.cpp, moving_test.cpp, ownership_query_work.cpp, partial_preemption.cpp,
+// repair_prefixes.cpp, routing_test.cpp, source_boundary_restarts.cpp, source_candidate_inputs.cpp,
+// source_fallback_precedence.cpp and truncated_shared_prefix.cpp.
 std::vector<NetRouteRef> fpga::findNetOwnersByNode(Tile &tile,
                                                    CBNodeNameType node_type,
                                                    int node, bool transit_only,
@@ -2111,6 +2283,10 @@ std::vector<NetRouteRef> fpga::findNetOwnersByNode(Tile &tile,
     return result;
 }
 
+// Read-only query: require at least one real owner and every owner to match.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::preemptGroundingTerminal(),
+// RouteOwnerQueries::allMatch(), Tile.cpp:constantInputPathAvailable(),
+// Tile.cpp:inputMandatoryJointsAvailable() and repairFromRetainedFork(), with calls in partial_preemption.cpp.
 bool fpga::allNetOwnersMatch(
     Tile &tile, CBNodeNameType node_type, int node,
     const std::function<bool(const NetRouteRef &)> &accept, bool transit_only)
@@ -2130,6 +2306,18 @@ bool fpga::allNetOwnersMatch(
     return visitNodeOwners(tile, node_type, node, transit_only, accept);
 }
 
+// Unroute the specified binding and update its resource ownership.
+// Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::preemptLocalConstBranch(),
+// RouteDesign::routeDesign(), RouteDesign::routeDistributedLocalTask(), discardNetBranch(),
+// unrouteLastRouteStep() and unrouteNetConnection(), with calls in 3.3_endpoint_preemption_proof.cpp,
+// arena_test.cpp, basic_detour.cpp, basic_grounding_detour.cpp, basic_local_templates.cpp,
+// basic_search_budget.cpp, basic_transit_local.cpp, fanout_complete_input.cpp, fanout_docking_owner.cpp,
+// fanout_gap_replay.cpp, fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_source_priority.cpp,
+// fanout_transit_local.cpp, moving_numeric_input_anchor.cpp, moving_test.cpp, owner_working_set.cpp,
+// ownership_query_work.cpp, packing_perf.cpp, recursive_moving.cpp, repair_prefixes.cpp, routing_test.cpp,
+// source_candidate_inputs.cpp, source_fallback_precedence.cpp, source_input_branch_preemption.cpp,
+// source_input_frontier.cpp, source_shared_terminal.cpp, src/tests/pnr/pnr.cpp and truncated_shared_prefix.cpp,
+// also exercised by 6.3_repair_shared_input_from_fork.cpp.
 bool fpga::unrouteNetRoute(rtl::Net &net, size_t route_binding_index)
 {
     RouteHistoryScope history(&net, __func__);
@@ -2158,6 +2346,8 @@ bool fpga::unrouteNetRoute(rtl::Net &net, size_t route_binding_index)
     return true;
 }
 
+// Remove the suffix beginning at one physical node while retaining the committed prefix immediately before that node.
+// Used in routing_test.cpp.
 bool fpga::unrouteNetRouteFromNode(rtl::Net &net, size_t route_binding_index,
                                    Coord tile_coord, CBNodeNameType node_type,
                                    int node)
@@ -2166,6 +2356,9 @@ bool fpga::unrouteNetRouteFromNode(rtl::Net &net, size_t route_binding_index,
         net, route_binding_index, {RouteCutNode{tile_coord, node_type, node}});
 }
 
+// Give a completed replacement ownership of a landing released by a cut.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::tryCompleteMovingSourcePrefix(),
+// extendPartialRoute() and traceMovingConnection(), with calls in moving_test.cpp.
 void fpga::leaseRebuiltArrival(Wire &departure, Wire &entry)
 {
     const int dst = routeLandingDst(departure);
@@ -2199,6 +2392,8 @@ void fpga::leaseRebuiltArrival(Wire &departure, Wire &entry)
 namespace
 {
 
+// Remove the suffix beginning at the affected Tile visit.
+// Called by detachNetRouteDestinationImpl(), truncateNetRoute(), unrouteNetBranch() and unrouteNetRouteFromNodes().
 bool eraseRouteSuffix(rtl::Net &net, size_t binding_index, size_t first,
                       const std::unordered_set<const rtl::NetRouteBinding *> *excluded = nullptr)
 {
@@ -2231,6 +2426,10 @@ bool eraseRouteSuffix(rtl::Net &net, size_t binding_index, size_t first,
 
 } // namespace
 
+// Retain an exact fragment prefix and release only its suffix leases.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeNetTaskImpl(),
+// RouteDesign::tryCompleteMovingSourcePrefix(), traceMovingConnection(), trimNetRouteToTakeoff() and
+// unrouteLastRouteStep(), with calls in moving_test.cpp and truncated_shared_prefix.cpp.
 bool fpga::truncateNetRoute(rtl::Net &net, size_t route_binding_index,
                             size_t keep_fragments)
 {
@@ -2245,6 +2444,8 @@ bool fpga::truncateNetRoute(rtl::Net &net, size_t route_binding_index,
 }
 
 // Include the incoming hop of a contested DST, not just its outgoing fragment.
+// Called by canPreemptNetRouteFromNodes(), findNetRouteCutVictims(), firstCutTileFragment(),
+// previewNetRouteCuts(), transitCutEnd() and unrouteNetRouteFromNodes().
 static size_t routeNodeCut(std::span<const Wire> route,
                            std::span<const fpga::RouteCutNode> nodes,
                            OwnershipQueryWork *work = nullptr)
@@ -2310,6 +2511,8 @@ static size_t routeNodeCut(std::span<const Wire> route,
     });
 }
 
+// Find the start of the Tile visit affected by a requested node cut.
+// Called by canPreemptNetRouteFromNodes(), previewNetRouteCuts(), unrouteNetRouteFromNodes() and unrouteNetRoutesFromNodes().
 static size_t firstCutTileFragment(std::span<const Wire> route,
                                    std::span<const RouteCutNode> cuts)
 {
@@ -2334,6 +2537,15 @@ static size_t firstCutTileFragment(std::span<const Wire> route,
     return firstTileFragment(route, first);
 }
 
+// Physical dependencies, including shared replicas and fork arrivals whose owns_dst flag is false.
+// Called by RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptLocalConstBranch(),
+// RouteDesign::preemptTakeoff(), RouteRepair::repairFromSource() and unrouteNetRoutesFromNodes(), with calls in
+// basic_grounding_detour.cpp, cut_preview_work.cpp, destination_direct_move.cpp, fanout_docking_owner.cpp,
+// fanout_gap_replay.cpp, fanout_shared_terminal_gap.cpp, grounding_preemption.cpp,
+// lease_release_owner_work.cpp, moving_foreign_victim.cpp, moving_partial_routing.cpp,
+// moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp, moving_test.cpp, partial_preemption.cpp,
+// route_region_replay.cpp, source_fallback_precedence.cpp, source_local_output.cpp and
+// truncated_shared_prefix.cpp.
 std::vector<fpga::NetRouteRef>
 fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
                              OwnershipQueryWork *work)
@@ -2370,8 +2582,10 @@ fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
     return result;
 }
 
-// Select whole CB visits around the actual conflicting resources. The two
-// neighboring visits keep their local paths, including a retained suffix DST.
+// Select whole CB visits around the actual conflicting resources.
+// Called by previewNetRouteCuts() and unrouteNetRoutesFromNodes().
+//
+// The two neighboring visits keep their local paths, including a retained suffix DST.
 static size_t transitCutEnd(std::span<const Wire> route, size_t &first,
                             std::span<const RouteCutNode> cuts)
 {
@@ -2431,6 +2645,10 @@ static size_t transitCutEnd(std::span<const Wire> route, size_t &first,
                ? end : first;
 }
 
+// Predict the affected suffixes and surviving owners before applying the cuts.
+// Called by RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptTakeoff() and previewNetRouteCut(),
+// with calls in basic_grounding_detour.cpp, cut_preview_work.cpp, fanout_gap_replay.cpp,
+// grounding_preemption.cpp, moving_test.cpp, partial_preemption.cpp and source_fallback_precedence.cpp.
 std::vector<fpga::RouteCutNode>
 fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
                           const std::vector<RouteCutNode> &cuts,
@@ -2660,6 +2878,8 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
     return released;
 }
 
+// Read-only footprint of a suffix cut: excludes retained-prefix landings and resources still owned by another live binding.
+// Used in moving_test.cpp.
 std::vector<fpga::RouteCutNode>
 fpga::previewNetRouteCut(rtl::Net &net, size_t binding_index,
                          const std::vector<RouteCutNode> &cuts)
@@ -2668,6 +2888,11 @@ fpga::previewNetRouteCut(rtl::Net &net, size_t binding_index,
 }
 
 // Preemption cannot release the source endpoint or its first physical hop.
+// Called by RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptTakeoff() and
+// unrouteNetRoutesFromNodes(), with calls in basic_grounding_detour.cpp, fanout_gap_replay.cpp,
+// fixed_endpoint_preemption.cpp, moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp,
+// moving_test.cpp, route_region_replay.cpp, source_fallback_precedence.cpp and source_local_output.cpp.
+// Cut eligibility depends on the fragments preceding the chosen boundary in route order.
 bool fpga::canPreemptNetRouteFromNodes(rtl::Net &net,
                                        size_t route_binding_index,
                                        const std::vector<RouteCutNode> &nodes)
@@ -2701,6 +2926,7 @@ bool fpga::canPreemptNetRouteFromNodes(rtl::Net &net,
 }
 
 // Remove the first conflicting CB visit and the rest of this wire.
+// Called by unrouteNetRouteFromNode(), with calls in moving_test.cpp, routing_test.cpp and source_local_output.cpp.
 bool fpga::unrouteNetRouteFromNodes(rtl::Net &net, size_t route_binding_index,
                                     const std::vector<RouteCutNode> &nodes)
 {
@@ -2722,6 +2948,13 @@ bool fpga::unrouteNetRouteFromNodes(rtl::Net &net, size_t route_binding_index,
     return eraseRouteSuffix(net, route_binding_index, cut);
 }
 
+// Preflight every dependent binding, trim them all, then release orphaned resources.
+// Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff(), with calls in Mesh.cpp,
+// basic_grounding_detour.cpp, destination_direct_move.cpp, fanout_docking_owner.cpp, fanout_gap_replay.cpp,
+// fanout_shared_terminal_gap.cpp, grounding_preemption.cpp, lease_release_owner_work.cpp,
+// moving_foreign_victim.cpp, moving_preemption_cycle.cpp, moving_test.cpp, partial_preemption.cpp,
+// source_fallback_precedence.cpp and truncated_shared_prefix.cpp,
+// also exercised by 6.3_repair_shared_input_from_fork.cpp.
 bool fpga::unrouteNetRoutesFromNodes(const std::vector<NetRouteRef> &victims,
                                      const std::vector<RouteCutNode> &cuts,
                                      bool preserve_downstream,
@@ -2880,6 +3113,8 @@ bool fpga::unrouteNetRoutesFromNodes(const std::vector<NetRouteRef> &victims,
 namespace
 {
 
+// Trim a binding back to its retained source Takeoff.
+// Called by unrouteNetRouteToTakeoff().
 bool trimNetRouteToTakeoff(rtl::Net &net, size_t route_binding_index)
 {
     RouteHistoryScope history(&net, __func__);
@@ -2905,11 +3140,15 @@ bool trimNetRouteToTakeoff(rtl::Net &net, size_t route_binding_index)
 
 } // namespace
 
+// Retain the source endpoint and first physical takeoff while releasing the rest of one incomplete route.
+// Used in routing_test.cpp and truncated_shared_prefix.cpp.
 bool fpga::unrouteNetRouteToTakeoff(rtl::Net &net, size_t route_binding_index)
 {
     return trimNetRouteToTakeoff(net, route_binding_index);
 }
 
+// Release one unique route tail step while retaining the preceding committed prefix.
+// Called by RouteDesign::routeFanoutConnection() and RouteDesign::routeNetTaskImpl(), with calls in routing_test.cpp.
 bool fpga::unrouteLastRouteStep(rtl::Net &net, size_t route_binding_index)
 {
     RouteHistoryScope history(&net, __func__);
@@ -2937,6 +3176,8 @@ bool fpga::unrouteLastRouteStep(rtl::Net &net, size_t route_binding_index)
                : truncateNetRoute(net, route_binding_index, step_index);
 }
 
+// Release the selected branch while preserving the reusable source route.
+// Called by RouteDesign::routeNetTaskImpl() and unrouteBrunch(), with calls in routing_test.cpp.
 bool fpga::unrouteNetBranch(rtl::Net &net, size_t route_binding_index)
 {
     RouteHistoryScope history(&net, __func__);
@@ -2966,13 +3207,15 @@ bool fpga::unrouteNetBranch(rtl::Net &net, size_t route_binding_index)
     return eraseRouteSuffix(net, route_binding_index, branch_start);
 }
 
+// Forward the legacy branch-unroute entry point to unrouteNetBranch().
+// No in-tree callers.
 bool fpga::unrouteBrunch(rtl::Net &net, size_t route_binding_index)
 {
     return unrouteNetBranch(net, route_binding_index);
 }
 
-// Match pre-move anchor selection to the fabric retained during sink
-// detachment.
+// Match pre-move anchor selection to the fabric retained during sink detachment.
+// Called by detachNetRouteDestinationImpl() and invalidateMovedSinkRoutes(), with calls in docking_test.cpp and moving_test.cpp.
 size_t fpga::retainedRoutePrefixSize(const std::vector<Wire> &route,
                                      bool source_moves, bool destination_moves)
 {
@@ -3004,6 +3247,7 @@ size_t fpga::retainedRoutePrefixSize(const std::vector<Wire> &route,
 }
 
 // Release the terminal while preserving proven private and live shared fabric.
+// Called by detachNetRouteDestination(), invalidateMovedSinkRoute() and invalidateMovedSinkRoutes().
 static bool detachNetRouteDestinationImpl(
     rtl::Net &net, size_t route_binding_index,
     const std::unordered_set<const rtl::NetRouteBinding *> *excluded,
@@ -3042,6 +3286,8 @@ static bool detachNetRouteDestinationImpl(
     return eraseRouteSuffix(net, route_binding_index, keep, excluded);
 }
 
+// Retain the routed fabric prefix and release only the old sink terminal path.
+// Used in routing_test.cpp.
 bool fpga::detachNetRouteDestination(rtl::Net &net, size_t route_binding_index)
 {
     if (route_binding_index >= net.routes.size())
@@ -3054,8 +3300,8 @@ bool fpga::detachNetRouteDestination(rtl::Net &net, size_t route_binding_index)
                                          route && isRouteComplete(*route));
 }
 
-// A moved sink always needs routing again; preserve only the reusable prefix
-// when its binding currently owns physical route fragments.
+// A moved sink always needs routing again; preserve only the reusable prefix when its binding currently owns physical route fragments.
+// Used in moving_test.cpp, repair_prefixes.cpp and routing_test.cpp.
 bool fpga::invalidateMovedSinkRoute(rtl::Net &net, size_t route_binding_index)
 {
     if (route_binding_index >= net.routes.size())
@@ -3077,6 +3323,9 @@ bool fpga::invalidateMovedSinkRoute(rtl::Net &net, size_t route_binding_index)
     return true;
 }
 
+// Invalidate affected sink routes after an endpoint moves, respecting the supplied exclusions.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl() and moveTrunkSink(),
+// with calls in moving_incident_retry.cpp and moving_test.cpp.
 bool fpga::invalidateMovedSinkRoutes(
     const std::vector<NetRouteRef> &routes,
     const std::vector<ProvenRoutePrefix> &proven_prefixes)
@@ -3163,6 +3412,11 @@ bool fpga::invalidateMovedSinkRoutes(
     return changed;
 }
 
+// Discard the branch while preserving fragments still owned by its siblings.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl() and rotateFanoutBranch(), with calls in
+// 6.1_close_nearby_gap.cpp, 6.2_finish_source_restart_preemption.cpp, arena_test.cpp, moving_test.cpp and
+// routing_test.cpp.
 bool fpga::discardNetBranch(rtl::Net &net, size_t route_binding_index)
 {
     RouteHistoryScope history(&net, __func__);
@@ -3173,8 +3427,9 @@ bool fpga::discardNetBranch(rtl::Net &net, size_t route_binding_index)
     return unrouteNetRoute(net, route_binding_index);
 }
 
-// Clear an atomic route tree, including shared fanout fragments owned by the
-// tree.
+// Clear an atomic route tree, including shared fanout fragments owned by the tree.
+// Used in grounding_preemption.cpp and routing_test.cpp.
+// The selected bindings have separate wire storage and potentially overlapping lease owners.
 bool fpga::unrouteNetRouteTree(rtl::Net &net,
                                const std::vector<size_t> &route_binding_indices)
 {
@@ -3220,6 +3475,8 @@ bool fpga::unrouteNetRouteTree(rtl::Net &net,
     return true;
 }
 
+// Release every binding in one complete physical source tree atomically.
+// Called by RouteDesign::routeDesign() and RouteDesign::unrouteSourceTree(), with calls in fanout_gap_replay.cpp and grounding_preemption.cpp.
 bool fpga::unrouteSourceRouteTree(const std::vector<NetRouteRef> &routes)
 {
     std::unordered_map<rtl::Net *, std::vector<std::vector<Wire>>>
@@ -3288,6 +3545,11 @@ bool fpga::unrouteSourceRouteTree(const std::vector<NetRouteRef> &routes)
     return true;
 }
 
+// Remove the net's routes and release their physical leases.
+// Used in fanout_gap_replay.cpp, grounding_preemption.cpp, incremental_grounding_packing.cpp,
+// moving_input_crossbar_replay.cpp, moving_test.cpp, partial_preemption.cpp, routing_test.cpp and
+// source_boundary_restarts.cpp.
+// Each binding must be detached before removing leases from the collected routes.
 bool fpga::unrouteNet(rtl::Net &net)
 {
     bool changed = false;
@@ -3326,8 +3588,9 @@ bool fpga::unrouteNet(rtl::Net &net)
     return changed;
 }
 
-// Release every binding for one exact driver-to-sink connection while
-// preserving unrelated connections represented by the same rtl::Net object.
+// Release every binding for one exact driver-to-sink connection while preserving unrelated connections represented by the same rtl::Net object.
+// Called by Tile.cpp:markVoidNetsBetween(), with calls in repair_prefixes.cpp and routing_test.cpp.
+// The matching endpoint connection can occur in any of the net's binding records.
 size_t fpga::unrouteNetConnection(rtl::Net &net, rtl::Inst *from, rtl::Inst *to,
                                   const std::string &from_port,
                                   const std::string &to_port)
@@ -3356,6 +3619,8 @@ size_t fpga::unrouteNetConnection(rtl::Net &net, rtl::Inst *from, rtl::Inst *to,
 namespace pnr
 {
 
+// Check the requested prefix and tail and try a legal replacement Grounding.
+// Called by RouteRepair::repairFromSource().
 GroundingReplacementResult
 tryGroundingReplacement(const GroundingReplacement &request)
 {
@@ -3433,6 +3698,8 @@ tryGroundingReplacement(const GroundingReplacement &request)
 namespace pnr
 {
 
+// Validate and lease physical resources without applying directional search marks.
+// Called by commitPreparedRoute().
 bool leasePreparedJump(CBState &cb, int dst, int src, int joint, int joint2,
                        bool source, bool fork)
 {
@@ -3456,7 +3723,18 @@ bool leasePreparedJump(CBState &cb, int dst, int src, int joint, int joint2,
 }
 
 // Lease every selected route fragment and release the additions if a lease fails.
-// Used by fixed routing, Docking, Moving and commitPreparedRouteWithPreemption().
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::tryCompleteMovingSourcePrefix(), commitPreparedRouteWithPreemption(), traceFixedConnection() and
+// traceMovingConnection(), with calls in Mesh.cpp, arena_test.cpp, backwards_resolve.cpp,
+// destination_direct_move.cpp, destination_input_order.cpp, destination_input_preemption.cpp,
+// destination_output_island.cpp, destination_triangle.cpp, fanout_diagnostic_work.cpp,
+// fanout_docking_owner.cpp, fanout_shared_terminal_gap.cpp, moving_completed_retirement.cpp,
+// moving_foreign_victim.cpp, moving_input_peer_scope.cpp, moving_numeric_input_anchor.cpp,
+// moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp, moving_terminal_ownership.cpp,
+// moving_test.cpp, partial_preemption.cpp, recursive_moving.cpp, source_boundary_restarts.cpp,
+// source_candidate_inputs.cpp, source_exhausted_retry.cpp, source_input_branch_preemption.cpp,
+// source_input_frontier.cpp, source_input_preemption.cpp, source_local_input.cpp, source_local_output.cpp,
+// source_shared_terminal.cpp and truncated_shared_prefix.cpp.
 bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment)
 {
     struct Snapshot
@@ -3672,6 +3950,10 @@ bool commitPreparedRoute(std::vector<Wire> &route, size_t *failed_fragment)
     return true;
 }
 
+// Prove every lease with only the specified cut nodes made available.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// installRetainedFork(), traceFixedConnection() and traceMovingConnection(), with calls in
+// fanout_gap_replay.cpp and moving_test.cpp.
 bool commitPreparedRouteWithPreemption(
     std::vector<Wire> &route, const std::vector<fpga::RouteCutNode> &cuts,
     const std::function<bool()> &preempt, size_t *failed_fragment)
@@ -3788,6 +4070,9 @@ bool commitPreparedRouteWithPreemption(
 namespace pnr
 {
 
+// Inspect the leases and foreign transit owners of a mandatory local path.
+// Called by RouteDesign::BlockingRouteRepair::constRepair(), RouteDesign::routeDistributedLocalTask(),
+// distributedLocalNodeAvailable() and proveConstCanUseOtherWay().
 NodeMask &leasedLocalRouteNodes(Tile &tile, fpga::CBNodeNameType type)
 {
     switch (type)
@@ -3809,6 +4094,8 @@ NodeMask &leasedLocalRouteNodes(Tile &tile, fpga::CBNodeNameType type)
     return tile.cb.local_busy.local;
 }
 
+// Check whether the specified net exclusively owns this local routing node.
+// Called by RouteDesign::routeDistributedLocalTask() and distributedLocalNodeAvailable().
 bool localRouteNodeOwnedByNet(Tile &tile, const DockingLocalNode &node,
                               const rtl::Net &net)
 {
@@ -3820,7 +4107,7 @@ bool localRouteNodeOwnedByNet(Tile &tile, const DockingLocalNode &node,
 }
 
 // Check a distributed local path uses a free or same-net node.
-// Used by the distributed local route search.
+// Called by findDistributedLocalPath().
 bool distributedLocalNodeAvailable(Tile &tile, const DockingLocalNode &node,
                                    const rtl::Net &net)
 {
@@ -3837,6 +4124,13 @@ bool distributedLocalNodeAvailable(Tile &tile, const DockingLocalNode &node,
 namespace pnr
 {
 
+// Associate cuts with the routing request responsible for repairing them.
+// Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
+// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedDestination(),
+// RouteDesign::moveUnfinishedTrunk(), RouteDesign::repairCutRoute(), RouteDesign::repairTaskGaps(),
+// RouteDesign::routeFanoutTask(), RouteDesign::routeNetTask(), RouteDesign::routeTaskBatch() and
+// RouteDesign::routeTaskOrFail(), with calls in 5.1_repair_after_cut.cpp, fanout_gap_replay.cpp and
+// partial_preemption.cpp.
 RouteDesign::BlockingRouteRepair::BlockingRouteRepair(
     RouteDesign &router, const RouteTask &request, bool hard_failure)
     : router(router), request(request), previous(router.active_route_repair),
@@ -3854,6 +4148,13 @@ RouteDesign::BlockingRouteRepair::BlockingRouteRepair(
 }
 
 // Close the watchdog attempt after the requester and its cut repairs have finished.
+// Called on scope exit in RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
+// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedDestination(),
+// RouteDesign::moveUnfinishedTrunk(), RouteDesign::repairCutRoute(), RouteDesign::repairTaskGaps(),
+// RouteDesign::routeFanoutTask(), RouteDesign::routeNetTask(), RouteDesign::routeTaskBatch(),
+// RouteDesign::routeTaskOrFail() and previewNetRouteCuts(), with calls in 5.1_repair_after_cut.cpp,
+// fanout_gap_replay.cpp and partial_preemption.cpp.
+//
 // Used when BlockingRouteRepair leaves scope in routing, Moving, and repair.
 RouteDesign::BlockingRouteRepair::~BlockingRouteRepair()
 {
@@ -3864,7 +4165,7 @@ RouteDesign::BlockingRouteRepair::~BlockingRouteRepair()
 }
 
 // Charge a finished routing attempt to the watchdog and log the remaining allowance.
-// Used by BlockingRouteRepair and TaskCongestionDiagnostic.
+// Called by RouteDesign::BlockingRouteRepair::~BlockingRouteRepair() and TaskCongestionDiagnostic::~TaskCongestionDiagnostic().
 void RouteDesign::finishWatchdogAttempt(const RouteTask &task, bool counted)
 {
     if (watchdog_diagnostics.endAttempt(counted))
@@ -3878,19 +4179,28 @@ void RouteDesign::finishWatchdogAttempt(const RouteTask &task, bool counted)
 
 }
 
+// Check whether the live request may preempt a route in this stage.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::preemptTakeoff(), RouteDesign::rememberCutRoute(), RouteDesign::unrouteSourceTree() and
+// traceMovingConnection().
 bool RouteDesign::canCutRoutes() const
 {
     return active_route_repair && !route_stage_failed;
 }
 
 // Check whether the active requester has displaced a route that needs repair.
-// Used by Fanout routing before it may try another branch.
+// Called by RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl() and RouteDesign::prepareFanoutBatchTask().
 bool RouteDesign::hasCutRoutes() const
 {
     return active_route_repair &&
            (!active_route_repair->cuts.empty() || !active_route_repair->const_cuts.empty());
 }
 
+// Check whether this route task refers to a cut owned by the active repair request.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::prepareRouteTaskEndpoints(), RouteDesign::routeTaskOrFail() and
+// RouteDesign::unrouteSourceTree().
+// Cut records carry individual net and binding identities.
 bool RouteDesign::routeWasCut(const RouteTask &task) const
 {
     if (!active_route_repair || !task.net)
@@ -3912,6 +4222,9 @@ bool RouteDesign::routeWasCut(const RouteTask &task) const
     return false;
 }
 
+// Record a cut binding under the active routing request for subsequent repair.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::preemptTakeoff() and RouteDesign::unrouteSourceTree().
 void RouteDesign::rememberCutRoute(rtl::Net &net, size_t index)
 {
     PNR_ASSERT(canCutRoutes(), "routing cut outside its requesting connection");
@@ -3924,7 +4237,7 @@ void RouteDesign::rememberCutRoute(rtl::Net &net, size_t index)
 }
 
 // Install the already-proven local branches after the signal owns its route.
-// Used by finish() and Moving Trunks before recursively routing other inputs.
+// Called by RouteDesign::BlockingRouteRepair::finish() and RouteDesign::moveUnfinishedTrunkImpl().
 // Each typed edge and its individual lease must be published to its original binding.
 void RouteDesign::BlockingRouteRepair::constRepair()
 {
@@ -3966,7 +4279,12 @@ void RouteDesign::BlockingRouteRepair::constRepair()
 }
 
 // Finish every cut in the requesting call or release its whole net for ordinary routing.
-// Used by routing tasks, Moving and nested endpoint repairs.
+// Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
+// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedDestination(),
+// RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::repairCutRoute(),
+// RouteDesign::repairTaskGaps(), RouteDesign::routeFanoutTask(), RouteDesign::routeNetTask(),
+// RouteDesign::routeTaskBatch() and RouteDesign::routeTaskOrFail(), with calls in 5.1_repair_after_cut.cpp and
+// partial_preemption.cpp.
 // Each cut identifies a separate live binding whose repair may release other cuts on that net.
 bool RouteDesign::BlockingRouteRepair::finish(bool completed)
 {
@@ -4026,6 +4344,8 @@ bool preemptionOwnerIsProtected(const RouteDesign *router, const rtl::Net &net,
 using TakeoffVictim = fpga::NetRouteRef;
 
 // Compare the stable net/binding identity used while checking a Takeoff.
+// Called by RouteDesign::preemptTakeoff().
+//
 // This keeps shared-node owner enumeration from scheduling duplicate cuts.
 bool sameTakeoffVictim(const TakeoffVictim &left,
                              const fpga::NetRouteRef &right)
@@ -4036,7 +4356,7 @@ bool sameTakeoffVictim(const TakeoffVictim &left,
 } // namespace
 
 // Verify every directed Crossbar arc and the resolved physical jump of a compact Takeoff.
-// Used by preemptTakeoff() for the first departure and its intra-Tile continuations.
+// Called by RouteDesign::preemptTakeoff() and continuedTakeoffRoot().
 // A compact fragment can carry zero, one or two ordered JOINTs between its input and SRC.
 static bool takeoffArcsExist(const Wire &takeoff, fpga::CBNodeNameType from_type)
 {
@@ -4069,7 +4389,7 @@ static bool takeoffArcsExist(const Wire &takeoff, fpga::CBNodeNameType from_type
 }
 
 // Recover the leased branch DST before any free same-Crossbar wire continuations.
-// Used by preemptTakeoff() for a transit-position departure in the supplied requester path.
+// Called by RouteDesign::preemptTakeoff().
 // Each continuation has its own SRC, resolved landing and directed arcs to validate.
 static int continuedTakeoffRoot(const Wire &takeoff, const Tile &tile, std::span<const Wire> requester)
 {
@@ -4093,7 +4413,9 @@ static int continuedTakeoffRoot(const Wire &takeoff, const Tile &tile, std::span
 }
 
 // Validate and release the resources of one proven first jump.
-// Used by fixed routing, Moving, Repair and fixed-driver Docking's owner probe.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::repairTaskGapsImpl(), installRetainedFork(), traceFixedConnection() and traceMovingConnection(),
+// with calls in 5.1_repair_after_cut.cpp and fanout_gap_replay.cpp.
 bool RouteDesign::preemptTakeoff(
     RouteDesign *router, const Wire &takeoff, const RouteTask &task,
     bool allow_complete_victim, std::vector<fpga::RouteCutNode> *released_nodes,
@@ -4490,8 +4812,10 @@ bool RouteDesign::preemptTakeoff(
     return true;
 }
 
-// Visit physical first jumps in angle order. The visitor verifies the suffix.
-// Used by fixed routing and Moving to prove an exact Takeoff.
+// Visit physical first jumps in angle order.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::repairTaskGapsImpl(), repairThroughContinuedTakeoff() and traceMovingConnection().
+//
+// The visitor verifies the suffix.
 bool RouteDesign::visitTakeoffJumps(
     RouteDesign &router, Tile &tile, int node, CBNodeNameType type, Coord aim,
     absl::FunctionRef<bool(const Wire &, Tile &)> visit)
@@ -4550,7 +4874,7 @@ bool RouteDesign::visitTakeoffJumps(
 }
 
 // Return the occupied DST and JOINTs of one exact Grounding path.
-// Used by Grounding preemption and the numeric repair fixtures.
+// Called by RouteDesign::preemptGroundingTerminal(), with calls in basic_grounding_detour.cpp, fanout_gap_replay.cpp and source_fallback_precedence.cpp.
 std::vector<fpga::RouteCutNode>
 groundingTerminalCuts(Tile &tile, const GroundingTerminalPath &entry)
 {
@@ -4568,7 +4892,7 @@ groundingTerminalCuts(Tile &tile, const GroundingTerminalPath &entry)
 }
 
 // Prove a replacement for one Const load from its original root in this CB.
-// Used by preemptLocalConstBranch() before changing the live binding or leases.
+// Called by RouteDesign::preemptLocalConstBranch().
 static std::vector<Wire> proveConstCanUseOtherWay(
     Tile &tile, const fpga::NetRouteRef &victim, std::span<const Wire> requester)
 {
@@ -4634,7 +4958,7 @@ static std::vector<Wire> proveConstCanUseOtherWay(
 }
 
 // Release a privately owned local Const branch for a proven endpoint path.
-// Used by preemptGroundingTerminal() and Moving Trunks Takeoff for proof and cut.
+// Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff().
 bool RouteDesign::preemptLocalConstBranch(
     Tile &tile, const std::vector<fpga::RouteCutNode> &cuts,
     std::span<const Wire> requester, std::vector<fpga::RouteCutNode> *preview_releases)
@@ -4676,7 +5000,9 @@ bool RouteDesign::preemptLocalConstBranch(
 }
 
 // Release only the proven sink-CB DST and JOINTs after validating every owner.
-// Used by Basic, Fanouts, Destination Moving, and retained-route repair.
+// Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
+// traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and
+// partial_preemption.cpp.
 GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
     Tile &tile, int local, NodeMask incoming_dsts, NodeMask unavailable_joints,
     const RouteTask &task, const GroundingTerminalPath &required_path,

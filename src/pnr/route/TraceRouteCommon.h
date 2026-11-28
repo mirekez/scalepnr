@@ -17,8 +17,10 @@ namespace route_detail
 inline constexpr std::size_t fixed_trace_budget = 200;
 }
 
-// Placement invalidates both reservation maps; a remote LOCAL arrival may
-// reach a tile before any DST placement probe has initialized those maps.
+// Placement invalidates both reservation maps; a remote LOCAL arrival may reach a tile before any DST placement probe has initialized those maps.
+// Called by Docking::TerminalSearch::consider(), Docking::blocksReservedTransit(),
+// Docking::canEnterReservedLocal(), Docking::visitLeasedIngress(), DriverDockingSearch::next(),
+// RouteDiagnostic::local(), TraceRouteBackward::next(), TraceRouteForward::next() and routeBackwardToTakeoff().
 inline bool inputLocalReserved(fpga::Tile &tile, int node)
 {
     if (!tile.input_joint_reservations_initialized)
@@ -26,6 +28,8 @@ inline bool inputLocalReserved(fpga::Tile &tile, int node)
     return tile.input_local_reservations.contains(node);
 }
 
+// Check that the SRC, DST and bridge JOINTs permit this physical jump.
+// Called by TraceRouteBackward::next(), canLeaseJump(), dockGroundingFromSink(), dumpBackwardTerminalReport() and routeBackwardToTakeoff().
 inline bool canUsePhysicalJump(const fpga::CBState &cb, int dst, int src,
                                int joint, int joint2,
                                bool allow_existing_dst = false)
@@ -49,6 +53,8 @@ inline bool canUsePhysicalJump(const fpga::CBState &cb, int dst, int src,
     return true;
 }
 
+// Test whether this jump may be leased under the requested DST-sharing rule.
+// No in-tree callers.
 inline bool canLeaseJump(const fpga::CBState &cb, int dst, int src, int joint,
                          int joint2, bool allow_existing_dst = false)
 {
@@ -56,7 +62,8 @@ inline bool canLeaseJump(const fpga::CBState &cb, int dst, int src, int joint,
 }
 
 // Select exact JOINTs before a Takeoff or transit jump to an SRC.
-// Used by Docking, fixed routing, Moving, preemption and route diagnostics.
+// Called by RouteDesign::visitTakeoffJumps(), RouteRepair::traceNearbyGapBackward(),
+// dumpBackwardTerminalReport(), routeBackwardToTakeoff() and selectGroundingJoint().
 inline int selectJointToSrc(const fpga::Tile &tile,
                             fpga::CBNodeNameType from_type, int from_node,
                             int src, int *joint2, bool free_joints_only = false)
@@ -130,6 +137,10 @@ inline int selectJointToSrc(const fpga::Tile &tile,
     return joint >= 0 ? joint : -2;
 }
 
+// Resolve the named SRC wire of a direct or bridged Crossbar exit.
+// Called by DockingHop::appendSuffix(), DriverDockingSearch::visitBlockedJumps(),
+// RouteDesign::visitTakeoffJumps(), TraceRouteBackward::EdgeBuilder::operator(), TraceRouteForward::next() and
+// routeBackwardToTakeoff().
 inline fpga::InternedString srcWireName(const fpga::Tile &tile,
                                         fpga::CBNodeNameType from_type,
                                         int from_node, int src, int joint,
@@ -181,6 +192,8 @@ inline fpga::InternedString srcWireName(const fpga::Tile &tile,
     return {};
 }
 
+// Resolve the originating wire name of a direct or bridged Crossbar connection.
+// Called by TraceRouteBackward::EdgeBuilder::operator() and routeBackwardToTakeoff().
 inline fpga::InternedString fromWireName(const fpga::Tile &tile,
                                          fpga::CBNodeNameType from_type,
                                          int from_node, int src, int joint,
@@ -220,6 +233,10 @@ inline fpga::InternedString fromWireName(const fpga::Tile &tile,
     return {};
 }
 
+// Mark a Crossbar departure when the following fragment supplies its graph arrival.
+// Called by DockingHop::suffix(), TraceRouteBackward::next(), TraceRouteBackward::tryBlockedTakeoff(),
+// TraceRouteBackward::tryFixedDriverDocking() and routeBackwardToTakeoff().
+// Graph arrivals are identified by comparing adjacent pairs in the ordered route.
 inline void markGraphArrivals(std::vector<fpga::Wire> &route)
 {
     for (size_t i = 1; i < route.size(); ++i)

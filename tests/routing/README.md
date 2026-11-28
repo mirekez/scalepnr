@@ -1,6 +1,7 @@
 # Synthesized routing acceptance
 
-The 171 long CTest cases cover seven placement size tiers. The original 147 use
+The 195 long CTest cases cover seven placement size tiers. Per-fix regressions live in
+`src/tests`. Run these workloads separately, starting with the smallest tier. The original 147 use
 the single-clock and two-clock design manifests.
 Each case reads the original SystemVerilog and clock requirements from
 `tests/placing/<size>[/2clk]`. The matching directories here contain the case
@@ -8,12 +9,16 @@ descriptions. The size is the placement manifest's generic LUT4-plus-register
 count. The router uses the actual LUT1–LUT6 and flip-flop counts from Artix-7
 synthesis. Both counts appear in the results for the original 147 cases.
 
-The other 24 cases read the mesh and wide pipeline from `tests/placing/spider`
+The 48 spider cases read the mesh and wide pipeline from `tests/placing/spider`
 at 5k, 10k, 50k and 100k. The XC7A100T package has two bonded IOB columns.
 The tight layout assigns inputs and clock to the west and outputs to the east.
 Bangle uses the west column for all 193 ports. Random uses seed 314159
 to assign distinct pins from both columns, including an MRCC for the clock.
-The spider case directories are `spider/<size>/<family>/<layout>/` under the build tree.
+The two-clock spider designs pin each independently clocked 48-bit domain to its
+own column in the split layout, share the west column in the shared layout, and
+use both columns in the random layout. Split and shared reserve the ends of both
+columns. Their clock periods come from each tier’s manifest. Spider artifacts
+live in `spider/<size>[/2clk]/<family>/<layout>/` under the routing build tree.
 
 ## Running a case
 

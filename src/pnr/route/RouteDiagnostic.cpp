@@ -17,6 +17,7 @@ namespace pnr
 {
 
 // Attach a deadline log that becomes active during recursion.
+// Called by TraceRouteForward::next().
 void RouteDiagnostic::attach_deadline_stream()
 {
 
@@ -24,12 +25,16 @@ void RouteDiagnostic::attach_deadline_stream()
         decisions = &RouteCongestionTrace::current->stream();
 }
 
+// Log the index of the anchor being tried by the forward trace.
+// Called by routeForwardToPlacement().
 void RouteDiagnostic::attempt(size_t index)
 {
     if (decisions)
         *decisions << "FORWARD_ATTEMPT anchor=" << index << '\n';
 }
 
+// Reset path-local diagnostic state before searching from a new anchor.
+// Called by TraceRouteForward::run().
 void RouteDiagnostic::begin_anchor(fpga::Tile *tile,
                                           fpga::CBNodeNameType type, int node,
                                           size_t prefix_size)
@@ -49,6 +54,8 @@ void RouteDiagnostic::begin_anchor(fpga::Tile *tile,
     *decisions << '\n';
 }
 
+// Report the forward search outcome and counters for the completed anchor.
+// Called by TraceRouteForward::run().
 void RouteDiagnostic::finish_anchor(size_t queued,
                                            const TraceRouteForward &trace)
 {
@@ -69,6 +76,8 @@ void RouteDiagnostic::finish_anchor(size_t queued,
                << " cancelled=" << trace.cancelled << '\n';
 }
 
+// Save the Tile's original Crossbar state on its first visit by this diagnostic scope.
+// Called by TraceRouteForward::LeaseScope::LeaseScope().
 bool RouteDiagnostic::remember(fpga::Tile &tile,
                                       TraceRouteForward &trace)
 {
@@ -92,6 +101,8 @@ bool RouteDiagnostic::remember(fpga::Tile &tile,
     return true;
 }
 
+// Remove the Tile snapshot that this scope added.
+// Called by TraceRouteForward::LeaseScope::~LeaseScope().
 void RouteDiagnostic::forget(fpga::Tile &tile, bool added)
 {
     if (added)
@@ -102,6 +113,8 @@ void RouteDiagnostic::forget(fpga::Tile &tile, bool added)
 
 }
 
+// Expose saved Tile states to the observer before a terminal probe.
+// Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
 void RouteDiagnostic::before_probe(fpga::CBNodeNameType type,
                                           bool has_local_probe)
 {
@@ -109,6 +122,8 @@ void RouteDiagnostic::before_probe(fpga::CBNodeNameType type,
         (*observer)(saved);
 }
 
+// Report occupied exits removed by the fast selector's occupancy mask.
+// Called by TraceRouteForward::next().
 void RouteDiagnostic::busy_exits(size_t cursor, fpga::Tile &tile,
                                        const NodeMask &connected, int joint,
                                        TraceRouteForward &trace)
@@ -126,6 +141,7 @@ void RouteDiagnostic::busy_exits(size_t cursor, fpga::Tile &tile,
 }
 
 // Emit decisions only when a log was requested.
+// No in-tree callers.
 void RouteDiagnostic::reject(size_t cursor)
 {
 
@@ -134,6 +150,8 @@ void RouteDiagnostic::reject(size_t cursor)
                    << " reason=arrival_lease\n";
 }
 
+// Describe a forward search state and its parent in the decision log.
+// Called by TraceRouteForward::next().
 void RouteDiagnostic::state(size_t cursor, long long parent,
                                    fpga::Tile &tile, fpga::CBNodeNameType type,
                                    int node)
@@ -146,6 +164,8 @@ void RouteDiagnostic::state(size_t cursor, long long parent,
     *decisions << '\n';
 }
 
+// Record the search state at which Grounding succeeded.
+// Called by TraceRouteForward::finishApproach(), TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
 void RouteDiagnostic::grounded(size_t cursor, bool local)
 {
 
@@ -155,6 +175,8 @@ void RouteDiagnostic::grounded(size_t cursor, bool local)
                    << cursor << '\n';
 }
 
+// Log the number of available SRC choices for the current state.
+// No in-tree callers.
 void RouteDiagnostic::source_count(size_t cursor, size_t count)
 {
 
@@ -163,6 +185,8 @@ void RouteDiagnostic::source_count(size_t cursor, size_t count)
                    << '\n';
 }
 
+// Log the physical target reached by a candidate SRC.
+// Called by TraceRouteForward::next().
 void RouteDiagnostic::target(size_t cursor, int src,
                                     const fpga::TileJumpTarget &target)
 {
@@ -177,6 +201,8 @@ void RouteDiagnostic::target(size_t cursor, int src,
                << '\n';
 }
 
+// Record the parent and child indices of a forward descent.
+// Called by TraceRouteForward::next().
 void RouteDiagnostic::descend(size_t parent, size_t child)
 {
 
@@ -185,6 +211,8 @@ void RouteDiagnostic::descend(size_t parent, size_t child)
                    << '\n';
 }
 
+// Describe the SRC and bridge JOINTs of a candidate forward edge.
+// Called by RouteDiagnostic::busy_exits() and TraceRouteForward::next().
 void RouteDiagnostic::edge(size_t cursor, fpga::Tile &tile, int src,
                                   int joint, int joint2, bool free)
 {
@@ -198,6 +226,8 @@ void RouteDiagnostic::edge(size_t cursor, fpga::Tile &tile, int src,
                << " free=" << free << '\n';
 }
 
+// Log the number of physical targets resolved from this SRC.
+// No in-tree callers.
 void RouteDiagnostic::target_count(size_t cursor, int src, size_t count)
 {
 
@@ -206,6 +236,8 @@ void RouteDiagnostic::target_count(size_t cursor, int src, size_t count)
                    << " count=" << count << '\n';
 }
 
+// Describe a candidate intra-Tile terminal in the forward decision log.
+// No in-tree callers.
 void RouteDiagnostic::local_target(size_t cursor,
                                           const fpga::TileLocalTarget &target,
                                           bool busy)
@@ -218,6 +250,8 @@ void RouteDiagnostic::local_target(size_t cursor,
     *decisions << " busy=" << busy << '\n';
 }
 
+// Record a forward trace visit to a LOCAL node.
+// No in-tree callers.
 void RouteDiagnostic::local(size_t cursor, fpga::Tile &tile, int local)
 {
 
@@ -232,6 +266,7 @@ void RouteDiagnostic::local(size_t cursor, fpga::Tile &tile, int local)
 }
 
 // Record the active typed-node path and bounded repeated-visit evidence.
+// Called by TraceRouteForward::next().
 void RouteDiagnostic::enter(fpga::Tile &tile, fpga::CBNodeNameType type,
                                    int dst, fpga::Coord aim, size_t cursor,
                                    long long parent, size_t depth,
@@ -370,6 +405,8 @@ void RouteDiagnostic::enter(fpga::Tile &tile, fpga::CBNodeNameType type,
 
 }
 
+// Record a physical jump in the forward trace.
+// Called by TraceRouteForward::next().
 void RouteDiagnostic::jump(fpga::Coord aim, fpga::Tile &from,
                                   fpga::Tile &to, size_t cursor, int src,
                                   size_t source_choice, size_t depth)
@@ -393,6 +430,9 @@ void RouteDiagnostic::jump(fpga::Coord aim, fpga::Tile &from,
                << " goal_after=" << after << " depth=" << depth << '\n';
 }
 
+// Start an audit entry for the current forward SRC choice.
+// No in-tree callers.
+//
 // Record why each angle-ranked exit did or did not descend.
 void RouteDiagnostic::source_start(Step &step, int src)
 {
@@ -401,6 +441,8 @@ void RouteDiagnostic::source_start(Step &step, int src)
         step.sources.push_back(Source{.src = src});
 }
 
+// Record rejection of a SRC already marked as a dead end.
+// No in-tree callers.
 void RouteDiagnostic::preexisting_deadend(Step &step)
 {
 
@@ -408,6 +450,8 @@ void RouteDiagnostic::preexisting_deadend(Step &step)
         step.sources.back().preexisting_deadend = true;
 }
 
+// Count blocked physical targets for the current audited SRC.
+// No in-tree callers.
 void RouteDiagnostic::blocked_target(Step &step)
 {
 
@@ -415,6 +459,8 @@ void RouteDiagnostic::blocked_target(Step &step)
         ++step.sources.back().blocked_targets;
 }
 
+// Count descents from the current audited SRC.
+// No in-tree callers.
 void RouteDiagnostic::target_descent(Step &step)
 {
 
@@ -422,6 +468,8 @@ void RouteDiagnostic::target_descent(Step &step)
         ++step.sources.back().descents;
 }
 
+// Record the number of physical targets resolved for the current audited SRC.
+// No in-tree callers.
 void RouteDiagnostic::source_targets(Step &step, size_t count)
 {
 
@@ -429,6 +477,8 @@ void RouteDiagnostic::source_targets(Step &step, size_t count)
         step.sources.back().targets = count;
 }
 
+// Record the selected JOINTs, missing topology and busy leases for the audited exit.
+// No in-tree callers.
 void RouteDiagnostic::source_choice(Step &step, fpga::Tile &tile,
                                            fpga::CBNodeNameType type, int dst,
                                            int src, int joint, int joint2,
@@ -449,6 +499,8 @@ void RouteDiagnostic::source_choice(Step &step, fpga::Tile &tile,
     choice.free = free;
 }
 
+// Summarize the outcomes of the forward SRC candidates.
+// No in-tree callers.
 void RouteDiagnostic::source_outcomes(Step &step, fpga::Tile &tile,
                                              fpga::CBNodeNameType type, int dst,
                                              fpga::Coord aim, size_t cursor,
@@ -510,6 +562,8 @@ void RouteDiagnostic::source_outcomes(Step &step, fpga::Tile &tile,
 
 }
 
+// Count and sample SRCs skipped because of speculative dead-end marks.
+// No in-tree callers.
 void RouteDiagnostic::speculative_skip(fpga::Tile &tile, int src,
                                               size_t depth, size_t cursor)
 {
@@ -522,6 +576,8 @@ void RouteDiagnostic::speculative_skip(fpga::Tile &tile, int src,
 }
 
 // Cross-check the shared fast selector against the loaded angle order.
+// Called by TraceRouteForward::candidates().
+// Candidate SRCs have separate ranks, availability and rejection reasons to report.
 void RouteDiagnostic::audit_candidates(
     fpga::CBType &type, fpga::CBNodeNameType from_type, int from_node,
     fpga::Coord angle, const NodeMask &allowed,
@@ -548,6 +604,8 @@ void RouteDiagnostic::audit_candidates(
                from_node);
 }
 
+// Return the Manhattan distance to the diagnostic aim, or a sentinel for an unset aim.
+// Called by RouteDiagnostic::enter(), RouteDiagnostic::jump() and RouteDiagnostic::source_outcomes().
 int RouteDiagnostic::distance(fpga::Coord aim, fpga::Coord point)
 {
     return aim.x < 0 || aim.y < 0
@@ -555,6 +613,9 @@ int RouteDiagnostic::distance(fpga::Coord aim, fpga::Coord point)
                : std::abs(aim.x - point.x) + std::abs(aim.y - point.y);
 }
 
+// Print a typed node's Tile, number and physical name.
+// Called by RouteDiagnostic::begin_anchor(), RouteDiagnostic::edge(), RouteDiagnostic::local(),
+// RouteDiagnostic::local_target(), RouteDiagnostic::state() and RouteDiagnostic::target().
 void RouteDiagnostic::describe(std::ostream *out, fpga::Tile &tile,
                                       fpga::CBNodeNameType type, int id)
 {
@@ -565,6 +626,8 @@ void RouteDiagnostic::describe(std::ostream *out, fpga::Tile &tile,
     *out << " name=" << (name ? *name : "?");
 }
 
+// Report the occupied node against the saved and current Crossbar states.
+// Called by RouteDiagnostic::busy_exits() and TraceRouteForward::blocked().
 void RouteDiagnostic::blocker(
     fpga::Tile &tile, const char *reason,
     std::initializer_list<std::pair<fpga::CBNodeNameType, int>> nodes,

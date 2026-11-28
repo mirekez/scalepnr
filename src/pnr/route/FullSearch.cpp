@@ -12,13 +12,24 @@ namespace pnr
 {
 using namespace fpga;
 
+// Check whether both coordinate offsets fit the square search radius.
+// Called by DriverDockingSearch::land(), DriverDockingSearch::visitBlockedJumps(),
+// TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryFixedDriverDocking(),
+// buildBackwardResolveIndex(), dockGroundingFromSink(), dockTakeoffFromDriver(), dumpBackwardTerminalReport(),
+// resolveBackwardSources(), routeBackwardToTakeoff(), traceFixedConnection() and withinRepairFullSearch().
 bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius)
 {
     return std::abs(candidate.x - target.x) <= radius &&
            std::abs(candidate.y - target.y) <= radius;
 }
 
-// Exhaust numeric alternatives in order. A successful visitor ends the scan.
+// Exhaust numeric alternatives in order.
+// Called by Docking::TerminalSearch::trace(), Docking::TerminalSearch::tried_compact_path(),
+// DriverDockingSearch::blockedStart(), RouteRepair::next(), dockGroundingFromSink(), fullSearch(),
+// routeBackwardToTakeoff() and visitBackwardPhysicalSources().
+// Each visitor result determines whether the remaining numeric interval must be searched.
+//
+// A successful visitor ends the scan.
 bool fullSearch(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit)
 {
     if (begin >= end)
@@ -29,6 +40,10 @@ bool fullSearch(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit)
     return fullSearch(begin, middle, visit) || fullSearch(middle, end, visit);
 }
 
+// Visit set nodes in the requested index range until the visitor accepts one.
+// Called by Docking::visitBackwardTerminals(), dockGroundingFromSink(), dockPrivateInputInTile(),
+// dockTakeoffFromDriver(), fullSearch(), routeBackwardToTakeoff() and searchDockingLocalPath().
+// Set bits identify candidates, but success depends on visiting them in order and testing the callback.
 bool fullSearch(const NodeMask &mask, int begin, int end,
                 absl::FunctionRef<bool(int)> visit)
 {
@@ -43,8 +58,8 @@ bool fullSearch(const NodeMask &mask, int begin, int end,
            fullSearch(mask, middle, end, visit);
 }
 
-// Return the first alias for Docking's route fragments and route tests;
-// delegates the lookup to FullSearch::connNames.
+// Return the first alias for Docking's route fragments and route tests; delegates the lookup to FullSearch::connNames.
+// Called by Docking::connName().
 const CBConnName *FullSearch::connName(const CBType &type,
                                        CBNodeNameType from_type, int from_value,
                                        CBNodeNameType to_type, int to_value)
@@ -59,8 +74,8 @@ const CBConnName *FullSearch::connName(const CBType &type,
     return &conns->front();
 }
 
-// Return aliases to Tech's selectConcreteConn, RouteDesign's route validation,
-// and FullSearch::connName.
+// Return aliases to Tech's selectConcreteConn, RouteDesign's route validation, and FullSearch::connName.
+// Called by Docking::connNames() and FullSearch::connName().
 const std::vector<CBConnName> *
 FullSearch::connNames(const CBType &type, CBNodeNameType from_type,
                       int from_value, CBNodeNameType to_type, int to_value)
@@ -79,7 +94,7 @@ FullSearch::connNames(const CBType &type, CBNodeNameType from_type,
 }
 
 // Read the loaded SRC candidates reachable from a typed Crossbar node.
-// Used by Docking, RouteDesign, repair and FullSearch::orderedSrcNodes().
+// Called by Docking::srcNodes(), FullSearch::orderedSrcNodes(), RouteRepair::next() and RouteRepair::run(), with calls in fanout_gap_replay.cpp.
 const std::vector<uint16_t> *FullSearch::srcNodes(const CBType &type,
                                                   CBNodeNameType from_type,
                                                   int from_value)
@@ -99,6 +114,8 @@ const std::vector<uint16_t> *FullSearch::srcNodes(const CBType &type,
 }
 
 // Enumerate the mask selector's complete order for bounded Docking callers.
+// Called by Docking::orderedSrcNodes() and FullSearch::orderedSrcNodes().
+// Sparse SRC and jump records contribute distinct offsets to the angle ordering.
 const std::vector<uint16_t> &FullSearch::orderedSrcNodes(CBType &type,
                                                          Coord angle)
 {
@@ -122,6 +139,8 @@ const std::vector<uint16_t> &FullSearch::orderedSrcNodes(CBType &type,
 }
 
 // Filter the complete numeric order for Docking's typed-node enumeration.
+// Called by Docking::orderedSrcNodes().
+// Reachability must be combined with the order of the angle-ranked SRC list.
 const std::vector<uint16_t> &
 FullSearch::orderedSrcNodes(CBType &type, CBNodeNameType from_type,
                             int from_value, Coord angle)
@@ -149,6 +168,7 @@ FullSearch::orderedSrcNodes(CBType &type, CBNodeNameType from_type,
 }
 
 // Sparse rank lookup keeps direction groups compact and access constant-time.
+// Called by fastSearch().
 const BackwardHopChoices::Range *
 BackwardHopChoices::range(uint16_t direction) const
 {
@@ -162,6 +182,8 @@ BackwardHopChoices::range(uint16_t direction) const
 }
 
 // Build immutable physical-hop groups once, outside recursive trace calls.
+// Called by Docking::prepareBackwardTrace().
+// The sorted source records must be grouped into contiguous runs of equal rank.
 BackwardHopChoices
 FullSearch::backwardHopChoices(std::span<const BackwardResolveSource> sources,
                                Coord target)
@@ -204,6 +226,8 @@ FullSearch::backwardHopChoices(std::span<const BackwardResolveSource> sources,
 }
 
 // Invert only direct numeric arcs; backward hops do not enumerate CB paths.
+// Called by Docking::prepareBackwardTrace().
+// Each typed adjacency row contributes different reverse links to the destination masks.
 BackwardCrossbarMasks FullSearch::backwardMasks(const CBType &type)
 {
     BackwardCrossbarMasks result;
@@ -246,7 +270,7 @@ BackwardCrossbarMasks FullSearch::backwardMasks(const CBType &type)
 }
 
 // Visit direct CB arcs in typed numeric order until a candidate is accepted.
-// Used by source repair's successor enumeration.
+// Called by DriverDockingSearch::next() and RouteRepair::RepairSuccessorSearch::visitSuccessors().
 bool FullSearch::visitSuccessors(
     const fpga::CBType &cb, fpga::CBNodeNameType kind, int id,
     absl::FunctionRef<bool(fpga::CBNodeNameType, int)> visit)
@@ -282,7 +306,7 @@ bool FullSearch::visitSuccessors(
 }
 
 // Visit every directed predecessor inside the Crossbar, stopping on acceptance.
-// Used by sink Grounding joint search and backward terminal ingress.
+// Called by Docking::TerminalSearch::trace() and visitGroundingJoints().
 // Reverse lookup must inspect the source rows containing this destination bit.
 bool FullSearch::predecessors(
     const CBType &cb, CBNodeNameType kind, int id,
