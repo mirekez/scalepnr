@@ -39,6 +39,8 @@ struct TraceRouteBackward
                             fpga::Coord source_hint);
     static void debug_probe(std::ostream *out, fpga::Tile &tile, int src,
                             bool accepted);
+    static void debug_depth_limit(std::ostream *out, fpga::Tile &tile,
+                                  int dst, size_t depth);
 
     // One route buffer belongs to the attempt, never to a recursive frame.
     std::vector<fpga::Wire> reverse_edges;
@@ -161,7 +163,7 @@ struct TraceRouteBackward
     bool next(fpga::Tile &arrival_tile, int arrival_dst,
               fpga::Coord source_hint, BackwardResolveIndex &index,
               std::ostream *decisions, BackwardTakeoffRoute &result,
-              bool &stopped, const TerminalIngress &ingress);
+              bool &stopped, const TerminalIngress &ingress, size_t depth);
 
     // Finish only at the driver on an occupied first jump.
     bool tryBlockedTakeoff(fpga::Tile &arrival_tile, int arrival_dst,
@@ -185,7 +187,8 @@ struct TraceRouteBackward
     BackwardTakeoffRoute run(fpga::Tile &target, NodeMask pins,
                              fpga::Coord source_hint,
                              BackwardResolveIndex &index,
-                             std::ostream *decisions);
+                             std::ostream *decisions,
+                             const BackwardTerminalIngress *grounding = nullptr);
 };
 
 // Direction-guided relocation trace: keep the first free prioritized hop.
@@ -200,6 +203,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     RouteSearchEngine engine = RouteSearchEngine::trace_backward,
     BackwardBlockedTakeoffProbe blocked_driver_probe = {},
     std::span<const FixedDriverTakeoff> fixed_driver_tiles = {},
-    FixedTakeoffPreemptionProbe fixed_takeoff_preemption = {});
+    FixedTakeoffPreemptionProbe fixed_takeoff_preemption = {},
+    const BackwardTerminalIngress *grounding = nullptr);
 
 } // namespace pnr

@@ -1,6 +1,6 @@
 # moving_input_peer_scope
 
-Verify Source Moving protects other required inputs during recursive routing.
+Verify Moving Trunks protects other required inputs during recursive routing.
 A separate control exercises eligible foreign transit and immediate repair.
 
 ## Fixture

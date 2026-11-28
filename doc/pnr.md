@@ -62,7 +62,7 @@ Both movers select a legal placement before try routing its other inputs, if fai
 then call the same source-moving method recursively for the input drivers,
 without broad input-route proofs or per-input search budgets. Already-complete
 physical bindings are skipped when their outer queued tasks are encountered.
-See [Moving Sources](routing.md#4-moving-sources) and
+See [Moving Trunks](routing.md#4-moving-trunks) and
 [Moving Destinations](routing.md#6-moving-destinations) for the algorithm and
 ownership rules.
 Retain their routes by default, but allow eligible

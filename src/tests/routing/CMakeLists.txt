@@ -16,15 +16,16 @@ set(routing_engine_cases
     5.1_repair_after_cut
     5.2_join_retained_fragment
     6.1_close_nearby_gap
-    6.2_finish_source_restart
-    6.3_repair_endpoint_preemption
+    6.2_finish_source_restart_preemption
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
     7.3_moving_destination_fix_other_inputs
     7.4_moving_destination_to_io
-    8.1_moving_source_find_place
+    8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
+    8.3_moving_trunks_move_grounding_preemption
+    9.1_const_repair_during_preemption
 )
 target_sources(grounding_preemption PRIVATE Mesh.cpp Run.cpp)
 foreach(case IN LISTS routing_engine_cases)

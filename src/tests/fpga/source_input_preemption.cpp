@@ -4,7 +4,7 @@
 using namespace routing_tests;
 
 // Prove and repair a cut at the CE input of a fixed or newly placed sink.
-// Used by the Source Moving preemption, reference Grounding, and closed controls.
+// Used by the Moving Trunks preemption, reference Grounding, and closed controls.
 void source_input_preemption_regression(int mode) {
   const bool control_only=mode==1;
   SourceInputFixture f(false,0,8);
@@ -32,7 +32,7 @@ void source_input_preemption_regression(int mode) {
   receiver->wires.push_back(std::move(route));
   auto id=fpga::attachNetRoute(*victim,*receiver,0,driver,receiver,"Q","I0",victim->name);
   fpga::registerNetRouteTiles(*victim,receiver->wires[0],id);f.auditAll();
-  auto& router=f.tech.route;router.moving_stage=router.moving_sources_stage=!control_only;
+  auto& router=f.tech.route;router.moving_stage=router.moving_trunks_stage=!control_only;
   router.complete_routes_only=router.preserve_routes=true;
   router.route_preemption_enabled=true;
   router.iteration_limit=router.route_suffix_depth_limit=200;router.route_recursion_budget=200;
@@ -50,7 +50,7 @@ void source_input_preemption_regression(int mode) {
     bool done = false;
     std::string failure;
     try {
-      done = router.moveUnfinishedSource(
+      done = router.moveUnfinishedTrunk(
           task, nullptr, &reason, &released, &moved, &retryable);
     } catch (const std::runtime_error &error) {
       if (mode != 2)
@@ -73,8 +73,8 @@ void source_input_preemption_regression(int mode) {
           "hard routing failure released the cut binding's Takeoff");
       return;
     }
-    require(done,"Source Moving rejected the only legal bank: CE needs eligible transit preemption: "+reason);
-    require(f.source->tile.peer==&f.tile({1,0}),"Source Moving missed the reference register bank");
+    require(done,"Moving Trunks rejected the only legal bank: CE needs eligible transit preemption: "+reason);
+    require(f.source->tile.peer==&f.tile({1,0}),"Moving Trunks missed the reference register bank");
     auto complete=[&](rtl::Net& net,rtl::Inst* from,rtl::Inst* to,const char* input) {
       return std::any_of(net.routes.begin(),net.routes.end(),[&](const auto& binding) {
         return binding.from==from && binding.to==to && binding.to_port==input &&

@@ -6,7 +6,7 @@ fixed cells on a 5-by-3 synthetic routing grid. Resource names are abstract.
 Basic first completes a trunk with a deferred second sink. Another net's
 Grounding then preempts a transit JOINT on that trunk and completes. The cut
 preserves a gap and enqueues its repair as Fanout work. Basic now has no tasks,
-so Moving sources also reaches zero. The broken handoff rejects the untouched
+so Moving Trunks also reaches zero. The broken handoff rejects the untouched
 sibling for lacking a completed Generic trunk, before attempting the repair.
 The original device trace cut a SRC, whereas this fixture cuts a JOINT; the
 retained-gap notification and handoff failure are the same.
@@ -27,7 +27,7 @@ placements, and clean lease/owner/registration audits on every Tile.
 The handoff now promotes one existing retained-gap repair per missing source
 before releasing that source's siblings. It neither discards the trunk nor
 treats a disconnected downstream suffix as a completed source tree. A missing
-trunk with no queued repair still fails after Moving sources; an unsuccessful
+trunk with no queued repair still fails after Moving Trunks; an unsuccessful
 repair still follows normal fail-fast routing.
 
 Run with:

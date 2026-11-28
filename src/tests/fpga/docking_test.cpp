@@ -1629,7 +1629,7 @@ void backward_search_trace_records_free_busy_and_probe_results() {
   auto plain = run();
   std::ostringstream out;
   {
-    pnr::RouteCongestionTrace trace("signal_17", "Moving sources", {}, &out);
+    pnr::RouteCongestionTrace trace("signal_17", "Moving Trunks", {}, &out);
     auto logged = run();
     // Logging observes both the occupied alternative and the usable one; it
     // must not change search order, success, probe count or committed state.
@@ -1751,7 +1751,7 @@ void moving_source_probes_before_exhausting_reverse_component()
   // tiles. This reproduced the full-component delay in the 51K-cell run.
   require(route.success && route.source_tile == near_target &&
               route.expanded == 1 && probes == 1,
-          "Moving Sources exhausted reverse routing before trying placement");
+          "Moving Trunks exhausted reverse routing before trying placement");
 
   near_target->cb.dst_busy.jump.setBit(0);
   probes = 0;
@@ -1766,7 +1766,7 @@ void moving_source_probes_before_exhausting_reverse_component()
   // another route when the reached placement itself works.
   require(route.success &&
               near_target->cb.dst_busy.jump.testBit(0),
-          "Moving Sources preempted before testing its free takeoff");
+          "Moving Trunks preempted before testing its free takeoff");
 
   restore_route();
   probes = 0;
@@ -1809,7 +1809,7 @@ void moving_source_reverse_search_depth_is_ten_hops() {
   constexpr int local = 31;
   const int east = encodedJump(1, 0);
   const int depth = pnr::movingSourceSearchDepth();
-  require(depth == 10, "Moving Sources depth policy changed");
+  require(depth == 10, "Moving Trunks depth policy changed");
   fpga::CBType cb = makeLinearDockingCrossbar();
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, local, "SOURCE_LOCAL");
   cb.local_src[local].jump |= bit(east);
@@ -1825,7 +1825,7 @@ void moving_source_reverse_search_depth_is_ten_hops() {
     choice = {local, -1, -1};
     return true;
   };
-  // All three Moving Sources searches must accept exactly ten hops, reject
+  // All three Moving Trunks searches must accept exactly ten hops, reject
   // eleven, and exhaust the bounded frontier without needing cancellation.
   for (int distance : {10, 11}) {
     auto *target = fpga::Device::current().getTile(distance, 0);
@@ -1928,7 +1928,7 @@ void backward_route_stops_at_first_legal_takeoff() {
           "cancelled backward routing continued into placement probing");
 
   // Check: one difficult source probe yields at its explicit expansion budget
-  // so later Moving Sources tasks cannot be starved by one reverse search.
+  // so later Moving Trunks tasks cannot be starved by one reverse search.
   pnr::BackwardTakeoffRoute bounded = pnr::routeBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, 0,
       [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; },
@@ -2060,7 +2060,7 @@ void backward_route_stops_at_first_legal_takeoff() {
 
   // Check: unrestricted route-guided probing accepts the first legal
   // direction-led frontier even when it lies outside the old source's local
-  // neighborhood. Moving Sources uses this mode so one narrow radius cannot
+  // neighborhood. Moving Trunks uses this mode so one narrow radius cannot
   // consume the complete reverse-search budget.
   fpga::Tile *remote_frontier = fpga::Device::current().getTile(2, 0);
   std::vector<fpga::CBState> clean_frontier;
@@ -2530,7 +2530,7 @@ void moving_source_backward_docking_preserves_partial_prefix() {
   fpga::Tile *anchor_tile = fpga::Device::current().getTile(1, 0);
   fpga::Tile *target_tile = fpga::Device::current().getTile(4, 0);
   require(anchor_tile && target_tile,
-          "Moving Sources backward-docking grid is incomplete");
+          "Moving Trunks backward-docking grid is incomplete");
 
   // Emulate the useful landing owned by an incomplete Generic trunk. Moving
   // Sources must dock its destination-side search here without releasing it.
@@ -2548,14 +2548,14 @@ void moving_source_backward_docking_preserves_partial_prefix() {
               suffix.fragments.front().from == anchor_tile->coord &&
               suffix.fragments.back().type == fpga::Wire::WIRE_TILE_PIN &&
               suffix.fragments.back().local == pin,
-          "Moving Sources failed to dock backward to its Generic prefix");
+          "Moving Trunks failed to dock backward to its Generic prefix");
 
   // Check: speculative backward docking does not release or duplicate the
   // live anchor lease before the suffix is committed by RouteDesign.
   require(anchor_tile->cb.dst_busy.jump.testBit(dst) &&
               anchor_tile->cb.src_busy.jump == NodeMask{} &&
               target_tile->cb.dst_busy.jump == NodeMask{},
-          "Moving Sources backward docking changed live prefix leases");
+          "Moving Trunks backward docking changed live prefix leases");
 }
 
 void combinatorial_search_allows_two_tile_visits_and_rejects_third() {

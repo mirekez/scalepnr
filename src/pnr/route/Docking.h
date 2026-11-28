@@ -530,6 +530,9 @@ struct Docking
         const std::function<bool(const BackwardTerminalIngress &)> &visitor)
         const;
 
+    static BackwardTerminalIngress compactIngress(
+        fpga::Tile &tile, int pin, const fpga::CBType::TerminalEntry &entry);
+
     struct DriverStateScope
     {
         std::vector<std::pair<fpga::Tile *, fpga::CBState>> saved;
@@ -644,7 +647,7 @@ struct Docking
     const fpga::CBState &driverState(fpga::Tile &tile) const;
 };
 
-// Moving Sources probes eligible landings as it reaches them. It requests a
+// Moving Trunks probes eligible landings as it reaches them. It requests a
 // transit cut only after exhausting free continuations and placement probes.
 // Budgets and cancellation never permit a cut.
 // Search destination-to-source through the numeric reverse jump index. Zero

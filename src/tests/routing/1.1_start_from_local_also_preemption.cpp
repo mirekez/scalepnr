@@ -44,7 +44,7 @@ void case11()
     m.finalize();
     m.router.route_preemption_enabled = true;
     std::string reason;
-    const bool completed = m.router.moveUnfinishedSource(task, nullptr, &reason);
+    const bool completed = m.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(completed, reason);
     expectPath(m.route(task), proposed);
     expectPath(m.route(owner.task), owner.bypass);

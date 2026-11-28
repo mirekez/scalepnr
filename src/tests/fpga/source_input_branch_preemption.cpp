@@ -165,7 +165,7 @@ void source_input_branch_preemption_regression(int mode) {
   f.auditAll();
   const auto retained_before=sibling->wires[0];
   auto& router=f.tech.route;
-  router.moving_stage=router.moving_sources_stage=!control_only;
+  router.moving_stage=router.moving_trunks_stage=!control_only;
   router.complete_routes_only=router.preserve_routes=true;
   router.route_preemption_enabled=true;
   router.iteration_limit=router.route_suffix_depth_limit=router.route_recursion_budget=200;
@@ -185,7 +185,7 @@ void source_input_branch_preemption_regression(int mode) {
     bool failed_after_cut = false;
     try
     {
-      done=router.moveUnfinishedSource(task, nullptr, &reason, &released, &moved, &retryable);
+      done=router.moveUnfinishedTrunk(task, nullptr, &reason, &released, &moved, &retryable);
     }
     catch (const std::runtime_error &error)
     {
@@ -206,12 +206,12 @@ void source_input_branch_preemption_regression(int mode) {
       f.auditAll();return;
     }
     require(done,
-        "Source Moving rejected CE with a free terminal and a preemptible branch Takeoff: "+reason);
+        "Moving Trunks rejected CE with a free terminal and a preemptible branch Takeoff: "+reason);
     // The angle-led search may choose either legal nearby bank after its cut.
     require(f.source->tile.peer && (mode==7
         ? (f.source->tile.peer==&target || f.source->tile.peer==&f.tile({2,0}))
         : f.source->tile.peer==&target),
-        "Source Moving missed the legal nearby banks");
+        "Moving Trunks missed the legal nearby banks");
     auto complete=[&](rtl::Net& net,rtl::Inst* from,rtl::Inst* to,const char* input) {
       return std::any_of(net.routes.begin(),net.routes.end(),[&](const auto& b) {
         return b.from==from && b.to==to && b.to_port==input && b.owner &&

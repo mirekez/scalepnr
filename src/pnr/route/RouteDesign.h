@@ -289,10 +289,17 @@ struct RouteDesign
         bool hard_failure;
         std::optional<bool> watchdog_attempt;
         std::vector<fpga::Tile::RoutedBinding> cuts;
+        struct ConstBranch
+        {
+            fpga::Tile::RoutedBinding binding;
+            std::vector<fpga::Wire> replacement;
+        };
+        std::vector<ConstBranch> const_cuts;
 
         BlockingRouteRepair(RouteDesign &router, const RouteTask &request,
                             bool hard_failure);
         ~BlockingRouteRepair();
+        bool constRepair();
         bool finish(bool completed);
     };
 
@@ -349,7 +356,7 @@ struct RouteDesign
     // focused preemption remains available against unrelated transit routes.
     std::unordered_set<std::string> preemption_protected_source_keys;
     bool protected_route_preemption_enabled = false;
-    bool moving_sources_stage = false;
+    bool moving_trunks_stage = false;
     bool moving_stage = false;
     rtl::Inst *moving_focus_inst = nullptr;
     // Active upstream cells prevent recursive relocation through a feedback
@@ -535,7 +542,7 @@ struct RouteDesign
     MovingSourceAnchorResult tryCompleteMovingSourcePrefix(
         RouteTask &task, rtl::Inst &source, size_t max_expansions,
         fpga::NetRouteRef *missed_prefix = nullptr, size_t *expanded = nullptr);
-    bool moveUnfinishedSource(RouteTask &task,
+    bool moveUnfinishedTrunk(RouteTask &task,
                               std::vector<RouteTask> *moved_tasks = nullptr,
                               std::string *fail_reason = nullptr,
                               size_t *released_prefixes = nullptr,
@@ -576,7 +583,12 @@ struct RouteDesign
         NodeMask unavailable_joints, const RouteTask &task,
         const GroundingTerminalPath &required_path,
         std::vector<fpga::RouteCutNode> *preview_releases = nullptr,
-        bool allow_complete_victim = true);
+        bool allow_complete_victim = true,
+        std::span<const fpga::Wire> requester = {});
+    bool preemptLocalConstBranch(fpga::Tile &tile,
+        const std::vector<fpga::RouteCutNode> &cuts,
+        std::span<const fpga::Wire> requester,
+        std::vector<fpga::RouteCutNode> *preview_releases);
     bool movingSourceTrunksComplete(rtl::Inst &inst);
     size_t collectMovingSourceTasks(rtl::Inst &inst,
                                     std::vector<RouteTask> &trunk_tasks,
@@ -591,7 +603,8 @@ struct RouteDesign
         bool allow_complete_victim,
         std::vector<fpga::RouteCutNode> *preview_releases = nullptr,
         bool preview_moving_placement = false,
-        bool preview_traced_landing = false);
+        bool preview_traced_landing = false,
+        std::span<const fpga::Wire> requester = {});
     static bool visitTakeoffJumps(
         RouteDesign &router, fpga::Tile &tile, int node,
         fpga::CBNodeNameType type, fpga::Coord aim,
@@ -610,10 +623,10 @@ struct RouteDesign
         const RouteTask *trigger_task, std::string *fail_reason,
         bool replay_failed_candidates, bool *already_complete);
 
-    bool moveUnfinishedSourceImpl(
+    bool moveUnfinishedTrunkImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
-        bool *candidate_retryable);
+        bool *candidate_retryable, std::vector<rtl::Inst *> &moved_sink);
 
     bool moveUnfinishedDestinationImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,

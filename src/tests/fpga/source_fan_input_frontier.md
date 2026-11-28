@@ -1,6 +1,6 @@
 # source_fan_input_frontier
 
-Verify Source Moving routes a candidate input from the retained Fanout frontier.
+Verify Moving Trunks routes a candidate input from the retained Fanout frontier.
 The disconnected control removes the approach to the input.
 
 ## Fixture
@@ -26,5 +26,5 @@ The disconnected control removes the approach to the input.
 
 ## History
 
-Updated the disconnected variant for blocking Source Moving failure.
+Updated the disconnected variant for blocking Moving Trunks failure.
 Run `ctest --test-dir build-release -R '^fpga.source_fan_input_frontier$'`.

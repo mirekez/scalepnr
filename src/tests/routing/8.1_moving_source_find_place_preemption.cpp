@@ -1,0 +1,156 @@
+#include "Mesh.h"
+
+namespace routing_engines
+{
+namespace
+{
+
+constexpr int lower_position = 11;
+constexpr int upper_position = 15;
+constexpr int mux_position = 9;
+
+// Supply a mux element with two ordered, dedicated LUT input lanes.
+// Used by case81() for the original and candidate source Tiles.
+void addMuxClusterSlots(Mesh &mesh, Coord at)
+{
+    using namespace fpga;
+    auto &tile = mesh.tile(at);
+    auto &elements = tile.tile_type->elements;
+    Element lower{.name = "lower", .type = ELEMENT_LUT5, .bitmap_pos = 2};
+    Element upper{.name = "upper", .type = ELEMENT_LUT5, .bitmap_pos = 3};
+    Element mux{.name = "mux", .type = ELEMENT_MUXF7, .bitmap_pos = 2,
+                .elements_to_left = ELEMENT_MUXF7};
+    lower.right_blockers[2] = 1 << 2;
+    upper.right_blockers[2] = 1 << 3;
+    mux.left_blockers[2] = 1 << 2;
+    mux.left_blockers[3] = 1 << 2;
+    elements = {lower, upper, mux};
+    tile.tile_type->pin_map.output_nodes[tile.getNodeNum("MUXF7", "O", mux_position)]
+        .setBit(output_local);
+}
+
+// Find and route a new mux placement with its dedicated input drivers.
+// Used by case81() to check ordinary driver relocation after Grounding.
+void checkDriverPlacement()
+{
+    Mesh m;
+    const Coord old{0, 4}, selected{2, 4}, transit{6, 4}, sink{9, 4};
+    addMuxClusterSlots(m, old);
+    addMuxClusterSlots(m, selected);
+    addMuxClusterSlots(m, transit);
+    auto &lower = m.cell(old, "lower", {{"O", true}}, true, "LUT6", lower_position);
+    auto &upper = m.cell(old, "upper", {{"O", true}}, true, "LUT6", upper_position);
+    auto &driver = m.cell(old, "driver",
+                          {{"O", true}, {"I0", false}, {"I1", false}}, false,
+                          "MUXF7", mux_position);
+    driver.tile.clear();
+    driver.pos = -1;
+    m.net(upper, "O", driver, "I0", "upper_data");
+    m.net(lower, "O", driver, "I1", "lower_data");
+    require(m.tile(old).tryAddAt(&driver, mux_position) == mux_position,
+            "initial mux placement rejected its dedicated LUT lanes");
+    auto &load = m.cell(sink, "sink", {{"I0", false}});
+    auto &net = m.net(driver, "O", load, "I0", "source_move");
+    auto task = m.task(net, driver, load);
+    const auto proposed = m.line({selected, {4, 5}, transit, sink});
+    m.finalize();
+    const auto before = work(Engine::moving_trunk);
+    std::string reason;
+    const bool completed = m.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    require(completed, reason);
+    require(driver.coord == selected && load.coord == sink && work(Engine::moving_trunk) > before,
+            "Moving Trunks accepted a transit Tile without output Takeoff");
+    require(lower.coord == selected && lower.pos == lower_position &&
+                upper.coord == selected && upper.pos == upper_position &&
+                driver.pos == mux_position,
+            "Moving Trunks failed to pack the mux's two dedicated input lanes");
+    expectPath(m.route(task), proposed);
+    m.audit();
+}
+
+// Keep the current driver and free its exact Takeoff from a transit route.
+// Used by case81() to exercise transit preemption during the placement check.
+void checkTransitTakeoff()
+{
+    Mesh mesh;
+    const Coord driver{3, 3}, sink{8, 3};
+    auto task = connection(mesh, driver, sink);
+    const auto proposed = mesh.line({driver, {4, 3}, {6, 3}, sink});
+    const auto owner = occupyJump(mesh, proposed[1]);
+    mesh.finalize();
+    mesh.router.route_preemption_enabled = true;
+    std::string reason;
+    const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    require(complete, reason);
+    require(task.from->coord == driver, "the blocked current driver placement was skipped");
+    expectPath(mesh.route(task), proposed);
+    expectPath(mesh.route(owner.task), owner.bypass);
+    require(mesh.router.route_stats.preempt_success == 1,
+            "the requesting Takeoff did not preempt exactly one transit route");
+    mesh.audit();
+}
+
+// Keep the driver when its Takeoff JOINT can be freed by a local Const bypass.
+// Used by case81() for the Const Takeoff acceptance and rejection cases.
+void checkConstTakeoff(bool alternate)
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord driver{3, 3}, relay{5, 3}, sink{8, 3};
+    auto task = connection(mesh, driver, sink);
+    task.to->outline.fixed = true;
+    constexpr int root = 100, contested = 101, bypass = 102, load_pos = 11;
+    Route proposed{mesh.pin(driver, output_local, true),
+                   mesh.jump(driver, relay, output_local, landing_node, 0, true, contested),
+                   mesh.jump(relay, sink, landing_node)};
+    mesh.ground(proposed, sink, landing_node);
+    mesh.arc(driver, CB_NODE_LOCAL, root, CB_NODE_JOINT, contested);
+    mesh.arc(driver, CB_NODE_JOINT, contested, CB_NODE_JOINT, bypass);
+    mesh.arc(driver, CB_NODE_JOINT, bypass, CB_NODE_LOCAL, secondary_local);
+    if (alternate)
+        mesh.arc(driver, CB_NODE_LOCAL, root, CB_NODE_JOINT, bypass);
+
+    auto &tile = mesh.tile(driver);
+    tile.cb_type->constant_one_nodes.setBit(root);
+    auto &constant = mesh.cell(driver, "constant", {{"O", true}});
+    auto &load = mesh.cell(driver, "constant_load", {{"I0", false}}, false, "LUT6", load_pos);
+    auto &net = mesh.net(constant, "O", load, "I0", "one");
+    auto victim = mesh.task(net, constant, load);
+    net.distributed_source = net.distributed_one = net.route_protected = true;
+    tile.tile_type->pin_map.input_nodes[tile.getNodeNum("LUT6", "I0", load_pos)] =
+        NodeMask{0, 1} << secondary_local;
+    auto &literal = constant.conns.front();
+    literal.port_ref->is_global = true;
+    literal.port_ref->designator = load.conns.front().port_ref->designator = -2;
+    mesh.tech.design.VCC = &rtl::Conn::fromBase(literal);
+    mesh.finalize();
+    require(mesh.router.routeDistributedLocalTask(victim) &&
+                mesh.route(victim).front().to_node == contested,
+            "could not place the Const lease on the proposed Takeoff JOINT");
+    mesh.router.route_preemption_enabled = true;
+    std::string reason;
+    const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    require(complete == alternate, "unexpected Const Takeoff result: " + reason);
+    require(mesh.router.routeTaskIsComplete(victim) &&
+                mesh.route(victim).front().to_node == (alternate ? bypass : contested),
+            "Const load did not keep a valid local path");
+    if (alternate)
+        expectPath(mesh.route(task), proposed);
+    require(mesh.router.route_stats.preempt_success == (alternate ? 1 : 0),
+            "unexpected count of Const Takeoff cuts");
+    mesh.audit();
+}
+
+} // namespace
+
+// Exercise free cluster relocation, transit Takeoff cuts, and proved Const Takeoff.
+// Used by runRoutingEngineRegression() for 8.1_moving_source_find_place_preemption.
+void case81()
+{
+    checkDriverPlacement();
+    checkTransitTakeoff();
+    checkConstTakeoff(true);
+    checkConstTakeoff(false);
+}
+
+} // namespace routing_engines

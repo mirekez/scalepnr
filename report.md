@@ -134,7 +134,7 @@ failed trunk exits across passes. A direct final hop and the docking search may
 ignore these marks because reaching a sink is a different problem from proving
 a transit continuation unproductive.
 
-### 2.4 Moving sources
+### 2.4 Moving Trunks
 
 The second stage receives only trunks left by Basic. It disables persistent
 deadends, moves each blocked physical driver to a nearby sparse legal placement,
@@ -246,7 +246,7 @@ the crossbar clean.
 
 | CTest name | Source | Main behavior covered |
 |---|---|---|
-| `fpga.routing` | `src/tests/fpga/routing_test.cpp` | Basic/Moving-sources/Fanout/Moving-destinations task rules and barriers, shared-prefix ownership, branch removal, void-net designators, deadend scope, alternate-exit retry, route completion, and transit-victim selection. |
+| `fpga.routing` | `src/tests/fpga/routing_test.cpp` | Basic/Moving Trunks/Fanout/Moving-destinations task rules and barriers, shared-prefix ownership, branch removal, void-net designators, deadend scope, alternate-exit retry, route completion, and transit-victim selection. |
 | `fpga.grounding_preemption` | `grounding_preemption.cpp` | No preemption while a valid destination is free; no endpoint or protected victim; physically reachable entries only; exact transit victim release and requeue. |
 | `fpga.moving` | `moving_test.cpp` | Private-suffix invalidation, preservation of large sibling trees, fixed-sink relocation through the movable source, focus ordering, rerouting all incident inputs, and lease cleanup. |
 | `fpga.packing` | `packing_test.cpp` | Element position masks, LUT/MUX/FD chains, all lane positions, recursive distant conflicts, connected versus independent packing, and 16-position resource capacity. |

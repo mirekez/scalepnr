@@ -234,7 +234,7 @@ struct LocalInputFixture : SourceInputFixture {
 };
 }
 
-// Verify Source Moving can accommodate typed LOCAL relays on coupled inputs.
+// Verify Moving Trunks can accommodate typed LOCAL relays on coupled inputs.
 // Used by source_local_input and its disconnected control.
 void moving_source_local_input_regression() {
   // Construct and commit the golden solution separately. A bare free suffix
@@ -270,7 +270,7 @@ void moving_source_local_input_regression() {
     f.auditAll();
   }
   LocalInputFixture f;auto& router=f.tech.route;
-  router.moving_stage=router.moving_sources_stage=true;router.route_preemption_enabled=false;
+  router.moving_stage=router.moving_trunks_stage=true;router.route_preemption_enabled=false;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0",
       SourceInputFixture::port(*f.sink,"I0").makeNetName()};
@@ -286,7 +286,7 @@ void moving_source_local_input_regression() {
           !f.tile({25,5}).input_local_reservations.contains(26) &&
           f.tile({45,38}).input_local_reservations.contains(40),
       "hypothetical placement left stale input reservations");
-  const bool done=router.moveUnfinishedSource(task,nullptr,&reason,nullptr,&moved);
+  const bool done=router.moveUnfinishedTrunk(task,nullptr,&reason,nullptr,&moved);
   std::cout << "LOCAL_INPUT_MOVING complete=" << done << " moved=" << moved << " reason=" << reason << '\n';
   require(done && moved && f.source->tile.peer==&f.tile({25,5}) && f.source->pos==4,
       "source routing discarded a feasible disjoint Q/CE/D solution: "+reason);
@@ -301,7 +301,7 @@ void moving_source_local_input_regression() {
 
   LocalInputFixture disconnected(false);
   auto& rejected=disconnected.tech.route;
-  rejected.moving_stage=rejected.moving_sources_stage=true;
+  rejected.moving_stage=rejected.moving_trunks_stage=true;
   rejected.preserve_routes=true;
   rejected.route_preemption_enabled=false;
   rejected.iteration_limit=rejected.route_suffix_depth_limit=200;
@@ -312,7 +312,7 @@ void moving_source_local_input_regression() {
   bool completed = false;
   try
   {
-    completed = rejected.moveUnfinishedSource(failed,nullptr,&failure,nullptr,&parent_moved);
+    completed = rejected.moveUnfinishedTrunk(failed,nullptr,&failure,nullptr,&parent_moved);
   }
   catch (const std::runtime_error &error)
   {

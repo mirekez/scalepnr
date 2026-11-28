@@ -179,7 +179,7 @@ void moving_partial_routing_regression(int mode) {
   auto victims=fpga::findNetRouteCutVictims(cuts);
   require(victims.size()==1 && victims[0].net==victim_net && victims[0].binding_index==1,"exact Grounding DST must affect only the incomplete sibling");
   auto& router=f.tech.route;router.moving_stage=router.complete_routes_only=router.preserve_routes=true;
-  router.moving_sources_stage=false;router.route_preemption_enabled=true;
+  router.moving_trunks_stage=false;router.route_preemption_enabled=true;
   router.route_recursion_budget=router.iteration_limit=router.route_suffix_depth_limit=200;
   router.indexSourceRoute(victim_net,victim_source,"O");router.indexSourceRoute(request_net,source,"O");
   pnr::RouteDesign::RouteTask task{source,sinks[3],request_net,"O","I0",SourceInputFixture::port(*sinks[3],"I0").makeNetName()};

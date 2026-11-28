@@ -1,6 +1,6 @@
 # source_pin_lookup_reuse
 
-Verify physical pin lookup reuse within a real Source Moving attempt.
+Verify physical pin lookup reuse within a real Moving Trunks attempt.
 The lookup scope must close when the connection finishes.
 
 ## Fixture

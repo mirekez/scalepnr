@@ -15,7 +15,7 @@ Use the real bound driver output and sink input LOCAL.
 Reproduce the original 53-node witness with the read-only route audit.
 Check that a ten-hop budget cannot finish the longer physical path.
 Add single-LOCAL connections at the Crossbars with two-LOCAL transit.
-Invoke the ordinary routing entry before the Source Moving fallback.
+Invoke the ordinary routing entry before the Moving Trunks fallback.
 
 ## Checks
 

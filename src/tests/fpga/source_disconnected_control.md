@@ -1,6 +1,6 @@
 # source_disconnected_control
 
-Verify Source Moving rejects a register position with disconnected CE.
+Verify Moving Trunks rejects a register position with disconnected CE.
 The trial output route alone cannot establish a valid candidate.
 
 ## Fixture
@@ -14,7 +14,7 @@ The trial output route alone cannot establish a valid candidate.
 
 ## Checks
 
-- Call production Source Moving.
+- Call production Moving Trunks.
 - Reject a candidate whose required CE cannot be routed.
 - Inspect the terminal stage failure after the requesting cut.
 - Do not report an incomplete input as complete.

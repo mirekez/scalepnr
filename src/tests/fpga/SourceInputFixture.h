@@ -57,7 +57,9 @@ struct SourceInputFixture {
   rtl::Inst *source=nullptr, *sink=nullptr, *control=nullptr;
   rtl::Net *signal=nullptr, *enable=nullptr;
 
-  explicit SourceInputFixture(bool output_conflict,int current_wire=0,size_t net_capacity=4, int width=8, int requested_height=0);
+  explicit SourceInputFixture(bool output_conflict, int current_wire=0,
+      size_t net_capacity=4, int width=8, int requested_height=0,
+      fpga::Coord fallback={1,0});
 
   void capturedWideWire();
   void capturedResolvedLocalWire();

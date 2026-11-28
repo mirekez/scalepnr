@@ -215,7 +215,7 @@ void fanout_complete_input_regression(int mode, int moving_context) {
   // Moving bans broad wire proofs, not attaching an already complete input.
   // Exercise both stage flags and recursion without relying on either flag.
   f.tech.route.moving_stage = moving_context == 1 || moving_context == 2;
-  f.tech.route.moving_sources_stage = moving_context == 2;
+  f.tech.route.moving_trunks_stage = moving_context == 2;
   if (moving_context == 3) f.tech.route.moving_input_cells.insert(f.sink);
   const char *profile_before = std::getenv("SCALEPNR_PROFILE_REPAIR");
   const std::string profile_value = profile_before ? profile_before : "";

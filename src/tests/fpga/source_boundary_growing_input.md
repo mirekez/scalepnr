@@ -1,6 +1,6 @@
 # source_boundary_growing_input
 
-Verify blocking repair during Source Moving with a growing control frontier.
+Verify blocking repair during Moving Trunks with a growing control frontier.
 The data route must finish at the CE-compatible source location.
 
 ## Fixture
@@ -14,7 +14,7 @@ Use numeric CB nodes and ordinary resource pin mappings.
 
 ## Checks
 
-Run the production Source Moving task.
+Run the production Moving Trunks task.
 Verify the register moves to the CE-compatible bank.
 Complete its data path and its control connection.
 Require a real preemption instead of inferring one from placement.

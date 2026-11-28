@@ -1440,7 +1440,7 @@ void routing_tasks_fail_fast(bool soft_only = false)
         router.preserve_routes = true; // failRouting throws after writing artifacts.
         router.route_preemption_enabled = false;
         router.moving_stage = stage == 1 || stage == 3 || stage >= 5;
-        router.moving_sources_stage = stage == 1;
+        router.moving_trunks_stage = stage == 1;
         router.fanout_stage = stage == 2;
         Router::RouteTaskMode mode = stage == 5 ? Router::RouteTaskMode::Generic
             : stage == 6 ? Router::RouteTaskMode::Fanout

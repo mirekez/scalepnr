@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-// Verify reverse transit through one JOINT, one LOCAL, and a direct arc.
+// Verify angle-ranked ingress and reverse transit through direct and single-bridge arcs.
 // Used by 1.2_trace_backward.
 void case12()
 {
@@ -20,6 +20,9 @@ void case12()
     m.arc({4, 3}, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
     m.arc({4, 3}, CB_NODE_LOCAL, 306, CB_NODE_SRC, proposed[3].jump);
     m.ground(proposed, sink, landing_node);
+    constexpr int off_angle_dst = 1;
+    m.jump({9, 4}, sink, output_local, off_angle_dst, 0, true);
+    m.arc(sink, CB_NODE_DST, off_angle_dst, CB_NODE_LOCAL, input_local);
     m.finalize();
     auto index = pnr::buildBackwardResolveIndex(m.device, sink, 10);
     const auto traced = pnr::traceBackwardToTakeoff(
@@ -29,7 +32,8 @@ void case12()
             choice.local = output_local;
             return tile.coord == source && src == proposed[1].jump;
         });
-    require(traced.success && traced.expanded == 4, "expected one reverse call per landing Tile");
+    require(traced.success && traced.expanded == 4,
+            "reverse trace must try the aimed ingress before the lower-numbered detour");
     expectPath(traced.fragments, proposed);
     require(std::ranges::any_of(traced.fragments, [](const Wire &wire)
     {

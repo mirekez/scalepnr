@@ -4331,7 +4331,7 @@ int ElementPackingPreview::reservePlacementAt(rtl::Inst* inst, int pos)
         ~Restore() { enforce_pack_live_routes = value; }
     } restore;
     enforce_pack_live_routes = false;
-    // Moving Sources may have detached its original cluster before this preview.
+    // Moving Trunks may have detached its original cluster before this preview.
     if (impl->reservations.empty()) impl->invalidateInputReservations();
     return reserveAt(inst, pos, false);
 }

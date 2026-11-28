@@ -7,7 +7,7 @@ Preserve a relocated driver's usable output when routing its loads.
 - Install a LUT with six inputs and two output loads.
 - Keep the nearby load and distant load at their original positions.
 - Preserve the output MUX and LUT packing restrictions.
-- Move the LUT through the production Moving Sources entry point.
+- Move the LUT through the production Moving Trunks entry point.
 - Require the captured legal destination position.
 - Verify the direct LOCAL162 output has an independent route witness.
 - Verify the replacement MUX output remains a closed component.

@@ -1,6 +1,6 @@
 # source_local_input
 
-Verify Source Moving can route CE through a loaded LOCAL relay.
+Verify Moving Trunks can route CE through a loaded LOCAL relay.
 The disconnected control checks failure before any foreign route is cut.
 
 ## Fixture
@@ -14,7 +14,7 @@ The disconnected control checks failure before any foreign route is cut.
 
 ## Checks
 
-- Exercise the production Source Moving entry.
+- Exercise the production Moving Trunks entry.
 - Move the register in the connected case.
 - Require a complete routed output and CE input.
 - Verify the ownership of the input relay.

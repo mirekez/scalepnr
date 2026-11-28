@@ -197,7 +197,7 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
   try
   {
     done = destination ? router.moveUnfinishedCell(root,&affected,&root,&reason)
-                       : router.moveUnfinishedSource(root,&affected,&reason);
+                       : router.moveUnfinishedTrunk(root,&affected,&reason);
   }
   catch (const std::runtime_error &error)
   {
@@ -266,7 +266,7 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
           !audit.stale_registrations && !audit.conflicting_driver_nodes,details.str());
   }
   check(router.moving_input_cells.empty(),"recursive movement left an active parent");
-  check(!router.moving_sources_stage,"nested source move leaked its stage to the parent");
+  check(!router.moving_trunks_stage,"nested source move leaked its stage to the parent");
   // No input/output connection may be proved by a broad graph search in Moving.
   const auto &work=fpga::repairStatistics();
   check(work[fpga::RepairCounter::source_calls]==0 && work[fpga::RepairCounter::gap_calls]==0 &&

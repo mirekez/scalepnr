@@ -286,7 +286,7 @@ struct ReplayMesh
         net.name = "replay_feedback";
         pnr::RouteDesign router;
         router.fpga = &device;
-        router.moving_sources_stage = true;
+        router.moving_trunks_stage = true;
         router.route_preemption_enabled = false;
         pnr::RouteDesign::RouteTask task{
             .from = &driver, .to = &sink, .net = &net,

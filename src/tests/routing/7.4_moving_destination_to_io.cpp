@@ -26,7 +26,7 @@ void routeToIo(bool has_takeoff)
         m.tile(selected).cb_type->local_src[output_local].jump.clearBit(proposed[1].jump);
     m.finalize();
     m.router.moving_stage = true;
-    const auto before = work(Engine::moving_source);
+    const auto before = work(Engine::moving_trunk);
     if (!has_takeoff)
     {
         m.router.preserve_routes = true;
@@ -42,7 +42,7 @@ void routeToIo(bool has_takeoff)
 
         require(threw && m.router.route_stage_failed && !m.router.routeTaskIsComplete(task) &&
                     sink.coord == io && m.router.pending_route_todo.empty() &&
-                    work(Engine::moving_source) > before,
+                    work(Engine::moving_trunk) > before,
                 "unreachable I/O sink did not fail in the fast trace's task");
         m.audit();
         return;
@@ -51,7 +51,7 @@ void routeToIo(bool has_takeoff)
     std::string reason;
     const bool completed = m.router.moveUnfinishedDestination(task, nullptr, &reason);
     require(completed, reason);
-    require(driver.coord == selected && sink.coord == io && work(Engine::moving_source) > before,
+    require(driver.coord == selected && sink.coord == io && work(Engine::moving_trunk) > before,
             "the I/O case did not use backward source relocation");
     expectPath(m.route(task), proposed);
     m.audit();

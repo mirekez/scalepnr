@@ -20,9 +20,9 @@ void case13()
     m.ground(proposed, sink, landing_node);
     m.finalize();
     std::string reason;
-    const bool completed = m.router.moveUnfinishedSource(task, nullptr, &reason);
+    const bool completed = m.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(completed, reason);
-    require(driver.coord == moved && load.coord == sink, "Source Moving chose the wrong placement");
+    require(driver.coord == moved && load.coord == sink, "Moving Trunks chose the wrong placement");
     expectPath(m.route(task), proposed);
     require(m.route(task)[1].joint == 310, "driver did not use the proposed output JOINT");
     m.audit();

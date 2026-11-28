@@ -2535,8 +2535,26 @@ bool Docking::visitLeasedIngress(
     return visitor(ingress);
 }
 
+// Describe one compact DST-to-LOCAL connection and the nodes it must lease.
+// Used by backward terminal search and Moving Trunks' proved Grounding.
+BackwardTerminalIngress Docking::compactIngress(
+    fpga::Tile &tile, int pin, const fpga::CBType::TerminalEntry &entry)
+{
+    BackwardTerminalIngress ingress{&tile, entry.dst, pin};
+    ingress.nodes.push_back({&tile, fpga::CB_NODE_DST, entry.dst});
+    ingress.nodes.push_back({&tile, fpga::CB_NODE_LOCAL, pin});
+    if (entry.joint >= 0)
+        ingress.nodes.push_back({&tile, fpga::CB_NODE_JOINT, entry.joint});
+    if (entry.joint2 >= 0)
+        ingress.nodes.push_back({&tile, fpga::CB_NODE_JOINT, entry.joint2});
+    const auto suffix = terminalWires(tile, pin, entry);
+    ingress.suffix.assign(suffix.begin(), suffix.end());
+    ingress.suffix.back().setPinDirection(fpga::TILE_PIN_INPUT);
+    return ingress;
+}
+
 // Enumerate bounded terminal ingress paths before handing one to the hop trace.
-// Used by TraceRouteBackward::run().
+// Used by TraceRouteBackward::run(), with compact ingress ranked by the first physical hop.
 void Docking::visitBackwardTerminals(
     fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
     BackwardResolveIndex &index, std::ostream *decisions,
@@ -2544,41 +2562,46 @@ void Docking::visitBackwardTerminals(
     const std::function<bool(const BackwardTerminalIngress &)> &visitor) const
 {
     TerminalSearch typed_walk{this, visitor, remaining_expansions};
-    // Preserve the compact ordinary terminal representation and its existing
-    // angle/short-hop behavior before considering longer typed ingress chains.
+    const auto &trace = index.shared_cache ? index.shared_cache->trace : index.trace;
+    const auto directions = trace.dst_directions.find(&target);
+    const auto *direction_masks = directions == trace.dst_directions.end()
+        ? nullptr : &directions->second;
     fullSearch(pins, 0, CB_MAX_NODES, [&](int pin)
     {
+        if (target.isPinNodeLeased(pin))
+            return false;
         const auto &entries = localSearchEntries(*target.cb_type, pin);
-        return fullSearch(0, entries.size(), [&](size_t entry_index)
-        {
-            const auto &entry = entries[entry_index];
-            const auto *incoming = resolveBackwardSources(
-                index, {target.coord.x, target.coord.y, entry.dst}, true);
-            if ((!incoming || incoming->empty()) &&
-                !target.incoming_dst_nodes.testBit(entry.dst))
-                return false;
+        NodeMask available;
+        const auto &state = driverState(target);
+        for (const auto &entry : entries)
+            if (canUseLocalInput(state, entry.dst, pin, {entry.joint, entry.joint2}))
+                available.setBit(entry.dst);
 
-            BackwardTerminalIngress ingress{&target, entry.dst, pin};
-            ingress.nodes.push_back({&target, fpga::CB_NODE_DST, entry.dst});
-            ingress.nodes.push_back({&target, fpga::CB_NODE_LOCAL, pin});
-            if (entry.joint >= 0)
-                ingress.nodes.push_back({&target, fpga::CB_NODE_JOINT, entry.joint});
-            if (entry.joint2 >= 0)
-                ingress.nodes.push_back({&target, fpga::CB_NODE_JOINT, entry.joint2});
-            fpga::Wire enter;
-            enter.from = enter.to = target.coord;
-            enter.local = entry.dst;
-            enter.joint = entry.joint;
-            enter.joint2 = entry.joint2;
-            enter.pos = ROUTE_POS_TRANSIT;
-            fpga::Wire endpoint;
-            endpoint.type = fpga::Wire::WIRE_TILE_PIN;
-            endpoint.from = endpoint.to = target.coord;
-            endpoint.local = pin;
-            endpoint.setPinDirection(fpga::TILE_PIN_INPUT);
-            ingress.suffix = {enter, endpoint};
-            return visitLeasedIngress(ingress, target, visitor);
-        });
+        // A numerically low ingress DST may send the trace away from the driver.
+        // Rank the physical predecessor directions just as for a transit DST.
+        BackwardDstCursor cursor;
+        for (int dst; (dst = fastSearch(direction_masks, source_hint - target.coord,
+                                       cursor, available)) >= 0;)
+        {
+            const auto *incoming = resolveBackwardSources(
+                index, {target.coord.x, target.coord.y, dst}, true);
+            if ((!incoming || incoming->empty()) &&
+                !target.incoming_dst_nodes.testBit(dst))
+                continue;
+
+            const auto [first, end] = std::ranges::equal_range(
+                entries, static_cast<uint16_t>(dst), {},
+                &fpga::CBType::TerminalEntry::dst);
+            for (auto entry = first; entry != end; ++entry)
+            {
+                auto ingress = compactIngress(target, pin, *entry);
+                if (visitLeasedIngress(ingress, target, visitor))
+                    return true;
+            }
+
+        }
+
+        return false;
     });
 
     if (result.success || stopped)

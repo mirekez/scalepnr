@@ -235,7 +235,7 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
     {
       require(owner && !fpga::isRouteComplete(*owner) &&
               f.tech.route.route_stage_failed && f.tech.route.moving_stage &&
-              !f.tech.route.moving_sources_stage,
+              !f.tech.route.moving_trunks_stage,
               "blocked owner did not end the Moving destinations stage");
       require(f.complete(*f.request,*f.request_sink) &&
               f.complete(*f.signal,*f.stable) &&

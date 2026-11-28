@@ -567,7 +567,7 @@ bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &resu
 
 bool RouteDesign::routeFanoutTask(RouteTask &task, int depth)
 {
-    BlockingRouteRepair repair(*this, task, moving_stage || moving_sources_stage);
+    BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
     return repair.finish(routeFanoutConnection(task, depth));
 }
 
@@ -656,7 +656,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
     // Moving traces a replacement suffix without consuming its retained tree.
     // The legacy Fanout backstep below may pop a sole takeoff on failure; that
     // is not a legal way to reject a recursive Moving connection attempt.
-    if (moving_stage || moving_sources_stage || !moving_input_cells.empty())
+    if (moving_stage || moving_trunks_stage || !moving_input_cells.empty())
         return traceMovingConnection(*this, task);
     if (route_recursion_budget <= 0)
     {
@@ -760,7 +760,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
             route_preemption_enabled && fanout_preemption_enabled &&
             pnr::movingRouteMayPreempt(moving_stage,
                                        moving_focus_inst != nullptr,
-                                       moving_sources_stage);
+                                       moving_trunks_stage);
         bool root_blocked = false;
         if (route_detail::extendPartialRoute(
                 *existing_route, *task.to, task.to_port, iteration_limit,
@@ -1175,11 +1175,17 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
     }
 
     constexpr size_t max_fanout_branch_attempts_per_task = 64;
-    size_t retry_skip =
-        std::min(task.fanout_branch_offset, branch_index.branches.size());
-    size_t desired_candidates =
-        std::min(branch_index.branches.size(),
-                 max_fanout_branch_attempts_per_task + retry_skip);
+    // Complete-only routing must collect every branch it can try in this call.
+    size_t desired_candidates = branch_index.branches.size();
+    if (!complete_routes_only)
+    {
+        const size_t retry_skip =
+            std::min(task.fanout_branch_offset, desired_candidates);
+        desired_candidates =
+            std::min(desired_candidates,
+                     max_fanout_branch_attempts_per_task + retry_skip);
+    }
+
     auto collect_indexed_branch = [&](size_t indexed_branch_number)
     {
         if (indexed_branch_number >= branch_index.branches.size())
@@ -1229,7 +1235,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
         const bool check_takeoff =
             route_preemption_enabled && fanout_preemption_enabled &&
             movingRouteMayPreempt(moving_stage, moving_focus_inst != nullptr,
-                                   moving_sources_stage) &&
+                                   moving_trunks_stage) &&
             pnr::Docking::srcNodes(*target_tile->cb_type, fpga::CB_NODE_DST,
                                   target_dst);
         // A saturated live branch may have a proven first jump into free
@@ -1708,7 +1714,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
                 route_preemption_enabled && fanout_preemption_enabled &&
                 pnr::movingRouteMayPreempt(moving_stage,
                                            moving_focus_inst != nullptr,
-                                           moving_sources_stage);
+                                           moving_trunks_stage);
             const auto *retained = branch_prefix(branch);
             if (!retained)
                 continue;

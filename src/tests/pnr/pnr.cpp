@@ -1006,7 +1006,7 @@ void movingWithDeferredInput() {
     const auto admitted=router.movingInputTasks(*f.insts[1]);
     require(admitted.size()==1 && admitted.front().from==f.insts[0],
             "task collection silently omitted an admitted unplaced input");
-    require(!router.moveUnfinishedSource(task,&tasks,&reason,nullptr,&moved)
+    require(!router.moveUnfinishedTrunk(task,&tasks,&reason,nullptr,&moved)
                 && reason.find("invalid endpoint")!=std::string::npos,
             "an admitted unplaced driver must still reject relocation: "+reason);
     require(f.insts[1]->tile.peer==old && output.routes.empty(),
@@ -1015,7 +1015,7 @@ void movingWithDeferredInput() {
     // Only the explicit future-chunk flag permits excluding this dependency.
     require(router.movingInputTasks(*f.insts[1]).empty(),
             "task collection admitted a future-chunk input");
-    bool success=router.moveUnfinishedSource(task,&tasks,&reason,nullptr,&moved);
+    bool success=router.moveUnfinishedTrunk(task,&tasks,&reason,nullptr,&moved);
     require(success,"source relocation included future input: "+reason);
     require(moved && f.insts[1]->tile.peer!=old,"fixture did not force relocation");
     require(!f.insts[0]->tile.peer && f.parent->nets.front().routes.empty(),

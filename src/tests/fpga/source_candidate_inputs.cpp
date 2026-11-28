@@ -6,7 +6,10 @@
 
 namespace routing_tests {
 
-SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,size_t net_capacity,int width,int requested_height) {
+// Build a source-placement fixture with an optional off-angle fallback slot.
+// Used by the Moving Trunks, input routing, and preemption regression fixtures.
+SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,size_t net_capacity,
+                                       int width,int requested_height,fpga::Coord fallback) {
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
     device.route_wire_graph.clear(); device.local_route_wire_mappings.clear();
     const int height=requested_height>0?requested_height:current_wire==135?18:current_wire==119?16:current_wire==80?7:3;
@@ -29,7 +32,7 @@ SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,siz
       type.pin_map.output_nodes[t.getNodeNum("FDRE","Q",0)].setBit(141);
       type.pin_map.output_nodes[t.getNodeNum("LUT6","O",3)].setBit(169);
     }
-    for(fpga::Coord c:std::vector<fpga::Coord>{{1,0},{2,0},{7,0}}) {
+    for(fpga::Coord c:std::vector<fpga::Coord>{fallback,{2,0},{7,0}}) {
       fpga::Element e; e.name="register_slot"; e.type=fpga::ELEMENT_FD;
       tile(c).tile_type->elements.push_back(e);
     }
@@ -57,8 +60,8 @@ SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,siz
       edge({2,0},{0,0},141,100+n,500+n,true);
       terminal({0,0},500+n,87);
     }
-    edge({1,0},{0,0},141,300,800,true); terminal({0,0},800,87);
-    edge({6,0},{1,0},169,900,700,true); terminal({1,0},700,63);
+    edge(fallback,{0,0},141,300,800,true); terminal({0,0},800,87);
+    edge({6,0},fallback,169,900,700,true); terminal(fallback,700,63);
 
     // Retain eight genuine prefix landings for the control input, matching the
     // failed proof's tree shape. The private old terminal must be replaced.
@@ -202,7 +205,7 @@ void SourceInputFixture::capturedDispatcherWire() {
   // Its audited free completion had 135 nodes and 105 inter-Tile hops; the
   // first two jumps belonged to a complete sibling. Source-only completion
   // exhausted its production bound, although the same physical two-ended
-  // search used by Source Moving could join this path. Preserve every node,
+  // search used by Moving Trunks could join this path. Preserve every node,
   // arc kind and repeated Tile; remap coordinates and abstract names only.
   std::vector<fpga::Coord> locations{{7,0}};
   for(int n=0;n<104;++n) locations.push_back({n%8,2+n/8});
@@ -339,10 +342,13 @@ void SourceInputFixture::capturedResolvedLocalWire() {
 using routing_tests::SourceInputFixture;
 using routing_tests::require;
 
+// Exercise fallback after a preferred placement's recursive control input fails.
+// Used by fpga.source_candidate_inputs and fpga.source_candidate_inputs_output_conflict.
 void moving_source_candidate_input_work_regression(bool output_conflict) {
-  SourceInputFixture f(output_conflict);
+  const fpga::Coord fallback{1,1};
+  SourceInputFixture f(output_conflict, 0, 4, 8, 0, fallback);
   auto &router=f.tech.route;
-  router.moving_stage=router.moving_sources_stage=true;
+  router.moving_stage=router.moving_trunks_stage=true;
   router.route_preemption_enabled=false;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","candidate_signal"};
@@ -351,20 +357,19 @@ void moving_source_candidate_input_work_regression(bool output_conflict) {
   bool moved=false; std::string reason;
   {
     pnr::RouteCongestionTrace capture(task.net_name,"source_input_regression",{f.signal,f.enable},&trace);
-    require(router.moveUnfinishedSource(task,nullptr,&reason,nullptr,&moved),
+    require(router.moveUnfinishedTrunk(task,nullptr,&reason,nullptr,&moved),
         "source with a proven complete placement failed: "+reason);
   }
   // The first committed Q exit at position 2 either disconnects or occupies
-  // CE's required path. Post-commit input failure retries the parent at 1;
-  // it does not preflight every alternative Q exit at the rejected position.
-  require(moved && f.source->tile.peer==&f.tile({1,0}),
+  // CE's required path. Post-commit input failure retries at off-angle (1,1).
+  require(moved && f.source->tile.peer==&f.tile(fallback),
       "source did not select the expected complete placement");
   {
     // The first parent placement has a legal output but disconnected input.
     // Recursive input failure must advance to the next placement, not end Moving.
     const auto& tried=router.move_tried_placements.at(reinterpret_cast<uintptr_t>(f.source));
     auto bad=std::find(tried.begin(),tried.end(),pnr::movingPlacementKey(2,0,0));
-    auto good=std::find(tried.begin(),tried.end(),pnr::movingPlacementKey(1,0,0));
+    auto good=std::find(tried.begin(),tried.end(),pnr::movingPlacementKey(fallback.x,fallback.y,0));
     require(bad!=tried.end() && good!=tried.end() && bad<good,
         "recursive failure did not reject the first parent placement before selecting the next");
   }
@@ -387,12 +392,12 @@ void moving_source_candidate_input_work_regression(bool output_conflict) {
   require(walks==0,"source placement used the removed input-proof search");
 }
 
-// Route the current placements before giving Source Moving the connection.
+// Route the current placements before giving Moving Trunks the connection.
 // Used by fpga.source_current_wire.
 void moving_source_current_wire_regression() {
   SourceInputFixture f(false,53);
   auto &router=f.tech.route;
-  router.moving_stage=router.moving_sources_stage=true;
+  router.moving_stage=router.moving_trunks_stage=true;
   router.route_preemption_enabled=false;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   rtl::NetRouteBinding endpoints;
@@ -417,12 +422,12 @@ void moving_source_current_wire_regression() {
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0",endpoints.route_name};
   task.endpoints_prepared=true;
   bool moved=false; std::string reason;
-  // The stage tries ordinary angle-led tracing before Source Moving. Calling
+  // The stage tries ordinary angle-led tracing before Moving Trunks. Calling
   // only the mover would instead select its first legal new source position.
   router.complete_routes_only=true;
   router.route_recursion_budget=router.route_suffix_depth_limit;
   const bool done=router.routeNetTask(task) ||
-      router.moveUnfinishedSource(task,nullptr,&reason,nullptr,&moved);
+      router.moveUnfinishedTrunk(task,nullptr,&reason,nullptr,&moved);
   std::cout << "source captured current wire complete=" << done << " moved=" << moved << " reason=" << reason << '\n';
   require(done && !moved && f.source->tile.peer==&f.tile({7,0}) && f.source->pos==0,
       "source relocation search ignored the complete 53-node current-position route");
@@ -635,7 +640,7 @@ void moving_source_resolved_local_regression()
             "replay");
     f.audit();
     auto &router = f.tech.route;
-    router.moving_stage = router.moving_sources_stage = true;
+    router.moving_stage = router.moving_trunks_stage = true;
     router.route_preemption_enabled = false;
     router.iteration_limit = router.route_suffix_depth_limit = 200;
     pnr::RouteDesign::RouteTask task{f.source, f.sink, f.signal,
@@ -644,7 +649,7 @@ void moving_source_resolved_local_regression()
     bool moved = false;
     std::string reason;
     const bool replay =
-        router.moveUnfinishedSource(task, nullptr, &reason, nullptr, &moved);
+        router.moveUnfinishedTrunk(task, nullptr, &reason, nullptr, &moved);
     std::cout << "resolved-local source replay complete=" << replay
               << " moved=" << moved << " pos=" << f.source->pos
               << " reason=" << reason << '\n';
@@ -731,7 +736,7 @@ void moving_destination_unbound_probe_regression()
         cb.rebuildOutgoingSrcs();
     f.device.rebuildIncomingDstMasks();
     router.moving_stage = true;
-    router.moving_sources_stage = false;
+    router.moving_trunks_stage = false;
     task.fanout = true;
     router.route_recursion_budget = router.route_suffix_depth_limit;
     // Moving must follow the retained tree with its normal angle-led tracer,
@@ -762,13 +767,13 @@ void moving_destination_unbound_probe_regression()
 void moving_source_generic_relocation_regression() {
   // The real failure had an admitted movable register, an older fixed sink,
   // and a free Takeoff, but no full route from the current register position.
-  // Generic routing failed before invoking Source Moving. Keep those facts
+  // Generic routing failed before invoking Moving Trunks. Keep those facts
   // with abstract nodes, a live control-input tree and a known legal source
   // placement. A free exit is not proof that a source can stay where it is.
   for(int mode=0;mode<7;++mode) {
     SourceInputFixture f(false);
     auto &router=f.tech.route;
-    router.moving_stage=router.moving_sources_stage=true;
+    router.moving_stage=router.moving_trunks_stage=true;
     router.route_preemption_enabled=false;
     router.iteration_limit=router.route_suffix_depth_limit=200;
     router.preserve_routes=true;
@@ -785,7 +790,7 @@ void moving_source_generic_relocation_regression() {
         "current placement unexpectedly has a complete wire-only route");
     f.audit();
     if(mode==2) f.source->outline.fixed=f.source->pnr_completed=true;
-    if(mode==3) router.moving_sources_stage=false;
+    if(mode==3) router.moving_trunks_stage=false;
     // Destination Moving must also move a movable source when its load is
     // frozen. The explicit opt-in still keeps nested batches wire-only.
     const bool expect_success=mode<=3 || mode==5;
@@ -801,9 +806,9 @@ void moving_source_generic_relocation_regression() {
         completed=router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving,
                                         tasks,1,5,mode==5).completed==1;
       } else {
-        completed=mode==0 ? router.moveUnfinishedSource(task,nullptr,&reason,nullptr,&moved)
-                          : mode==4 ? router.routeTaskOrFail(task,"Moving sources",5)
-                                    : router.routeTaskOrFail(task,"Moving sources",5,true,true);
+        completed=mode==0 ? router.moveUnfinishedTrunk(task,nullptr,&reason,nullptr,&moved)
+                          : mode==4 ? router.routeTaskOrFail(task,"Moving Trunks",5)
+                                    : router.routeTaskOrFail(task,"Moving Trunks",5,true,true);
       }
     } catch(const std::exception &e) {
       if(expect_success) throw;
@@ -815,7 +820,7 @@ void moving_source_generic_relocation_regression() {
     } else {
       require(completed && f.source->tile.peer==&f.tile({1,0}) &&
           f.sink->tile.peer==&f.tile({0,0}) && f.sink->outline.fixed && f.sink->pnr_completed,
-          "whole-task Source Moving skipped its legal source placement: "+reason);
+          "whole-task Moving Trunks skipped its legal source placement: "+reason);
       require(!f.source->tile->hasFreeElement(fpga::ELEMENT_FD) &&
           f.tile({7,0}).hasFreeElement(fpga::ELEMENT_FD),
           "source relocation did not update packing ownership");
@@ -845,7 +850,7 @@ void moving_destination_promoted_source_regression() {
   for(int mode=0;mode<7;++mode) {
     SourceInputFixture f(false);
     auto &router=f.tech.route;
-    router.moving_stage=true; router.moving_sources_stage=false;
+    router.moving_stage=true; router.moving_trunks_stage=false;
     router.route_preemption_enabled=false;
     router.iteration_limit=router.route_suffix_depth_limit=200;
     router.preserve_routes=true; f.sink->pnr_completed=true;
@@ -881,7 +886,7 @@ void moving_destination_promoted_source_regression() {
       if(mode==0) {
         // Independent positive control: the existing source solver can route
         // both Q and CE at the alternative placement before dispatch changes.
-        done=router.moveUnfinishedSource(task,nullptr,&reason);
+        done=router.moveUnfinishedTrunk(task,nullptr,&reason);
       } else if(mode==2 || mode==3) {
         done=router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving,
                                   tasks,1,5,mode==2).completed==1;
@@ -890,7 +895,7 @@ void moving_destination_promoted_source_regression() {
       }
     } catch(const std::exception &e) { reason=e.what(); }
     std::cout << "Promoted destination source: mode=" << mode << " complete=" << done
-              << " source_stage=" << router.moving_sources_stage << '\n';
+              << " source_stage=" << router.moving_trunks_stage << '\n';
     if(expect_success) {
       require(done,"promoted Generic task skipped feasible Source routing: "+reason);
       require(f.source->tile.peer==&f.tile({1,0}) &&
@@ -911,7 +916,7 @@ void moving_destination_promoted_source_regression() {
           f.source->tile.peer==&f.tile({7,0}) && f.sink->wires.empty(),
           "nested/non-Moving/focused guard allowed relocation or leaked routing");
     }
-    require(!router.moving_sources_stage && router.moving_focus_inst==saved_focus,
+    require(!router.moving_trunks_stage && router.moving_focus_inst==saved_focus,
         "promoted source routing leaked Source-stage or placement focus state");
     require(f.tile({7,2}).cb.dst_busy.jump==NodeMask{},"disconnected source exit leaked its landing");
     f.audit();
@@ -926,7 +931,7 @@ void moving_source_candidate_input_depth_regression() {
   // known feasible coupled placement, not a captured bypass in the real run.
   SourceInputFixture f(false);
   auto &router=f.tech.route;
-  router.moving_stage=router.moving_sources_stage=true;
+  router.moving_stage=router.moving_trunks_stage=true;
   router.route_preemption_enabled=false;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   // Keep a completed, fixed sibling's tree, rather than misidentifying the
@@ -981,7 +986,7 @@ void moving_source_candidate_input_depth_regression() {
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","input_depth"};
   task.endpoints_prepared=true;
   bool moved=false; std::string reason;
-  const bool done=router.moveUnfinishedSource(task,nullptr,&reason,nullptr,&moved);
+  const bool done=router.moveUnfinishedTrunk(task,nullptr,&reason,nullptr,&moved);
   std::cout << "source input depth short=" << short_proof.success
             << " full=" << complete_proof.success << " moved=" << moved
             << " reason=" << reason << '\n';
@@ -1010,7 +1015,7 @@ void moving_fixed_sink_task_relocation_regression() {
     SourceInputFixture f(false);
     auto &router = f.tech.route;
     router.moving_stage = true;
-    router.moving_sources_stage = false;
+    router.moving_trunks_stage = false;
     router.moving_focus_inst = f.source;
     router.route_preemption_enabled = false;
     router.iteration_limit = router.route_suffix_depth_limit = 200;
@@ -1071,7 +1076,7 @@ void moving_fixed_sink_task_relocation_regression() {
     // The old chunk remains fixed; neither failed probes nor a successful move
     // may leak a lease on the disconnected output landing.
     require(f.sink->tile.peer == &f.tile({0,0}) && f.sink->outline.fixed &&
-            f.sink->pnr_completed && !router.moving_sources_stage &&
+            f.sink->pnr_completed && !router.moving_trunks_stage &&
             f.tile({7,2}).cb.dst_busy.jump == NodeMask{},
             "routing changed the frozen sink, stage, or disconnected landing");
     f.audit();
@@ -1088,7 +1093,7 @@ void moving_fixed_sink_source_relocation_regression() {
   for(int mode=0;mode<5;++mode) {
     SourceInputFixture f(false);
     auto &router=f.tech.route;
-    router.moving_stage=true; router.moving_sources_stage=false;
+    router.moving_stage=true; router.moving_trunks_stage=false;
     router.route_preemption_enabled=false;
     router.iteration_limit=router.route_suffix_depth_limit=200;
     router.complete_routes_only=router.preserve_routes=true;
@@ -1131,7 +1136,7 @@ void moving_fixed_sink_source_relocation_regression() {
       router.route_stage_deadline=std::chrono::steady_clock::now()-std::chrono::seconds(1);
     }
     bool moved=false;std::string reason;
-    const bool done=mode==0 ? router.moveUnfinishedSource(task,nullptr,&reason,nullptr,&moved)
+    const bool done=mode==0 ? router.moveUnfinishedTrunk(task,nullptr,&reason,nullptr,&moved)
                             : router.moveUnfinishedDestination(task,nullptr,&reason,mode!=4);
     f.audit();
     if(mode>=3) {
@@ -1143,7 +1148,7 @@ void moving_fixed_sink_source_relocation_regression() {
     require(done && f.source->tile.peer==&f.tile({1,0}),
         "fixed-sink routing skipped a proven source relocation: "+reason);
     require(f.sink->tile.peer==&f.tile({0,0}) && sibling->tile.peer==&f.tile({7,2}) &&
-        f.sink->outline.fixed && sibling->outline.fixed && !router.moving_sources_stage,
+        f.sink->outline.fixed && sibling->outline.fixed && !router.moving_trunks_stage,
         "routing moved an old sink or leaked a stage change");
     pnr::RouteDesign::RouteTask replacement{f.source,sibling,f.signal,"Q","I0",sibling_name};
     replacement.fanout=replacement.endpoints_prepared=true;
@@ -1170,7 +1175,7 @@ void moving_source_disconnected_control_regression() {
   for(bool open_control : {false,true}) {
     SourceInputFixture f(false);
     auto &router=f.tech.route;
-    router.moving_stage=router.moving_sources_stage=true;
+    router.moving_stage=router.moving_trunks_stage=true;
     router.route_preemption_enabled=false;
     router.iteration_limit=router.route_suffix_depth_limit=200;
     std::vector<fpga::Wire> retained(f.source->wires.front().begin(),
@@ -1228,7 +1233,7 @@ void moving_source_disconnected_control_regression() {
     router.preserve_routes = !open_control;
     try
     {
-      done=router.moveUnfinishedSource(task,&affected,&reason,nullptr,&moved);
+      done=router.moveUnfinishedTrunk(task,&affected,&reason,nullptr,&moved);
     }
     catch (const std::runtime_error &error)
     {
@@ -1276,7 +1281,7 @@ void moving_source_timeout_diagnostics_regression() {
   setenv("SCALEPNR_SOURCE_TIMEOUT_TRACE_MS","10000",1);
   SourceInputFixture f(false);
   auto &router=f.tech.route;
-  router.moving_stage=router.moving_sources_stage=true;
+  router.moving_stage=router.moving_trunks_stage=true;
   router.route_preemption_enabled=false;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   router.route_stage_deadline_enabled=true;
@@ -1290,7 +1295,7 @@ void moving_source_timeout_diagnostics_regression() {
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","timeout_control_probe"};
   task.endpoints_prepared=true;
   std::string reason;
-  require(router.moveUnfinishedSource(task,nullptr,&reason) && f.source->tile.peer==&f.tile({1,0}),
+  require(router.moveUnfinishedTrunk(task,nullptr,&reason) && f.source->tile.peer==&f.tile({1,0}),
       "diagnostics changed the known coupled relocation: "+reason);
   const auto text=out.str();
   // Input routing now runs after the parent commit. Diagnose the actual

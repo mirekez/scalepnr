@@ -90,7 +90,7 @@ void watchdog_runs_full_diagnostic_attempts_before_cancelling()
 {
     pnr::RouteDesign router;
     router.watchdog_attempt_limit = 2;
-    router.resetRouteProgressWatchdog(3, "Moving sources", 1, 1, 1);
+    router.resetRouteProgressWatchdog(3, "Moving Trunks", 1, 1, 1);
     router.route_progress_watchdog.reset(1, std::chrono::steady_clock::now() -
         std::chrono::seconds(2), std::chrono::seconds(1), 1, 1);
     // Detection grants the attempt allowance without enabling verbose traces:
@@ -111,7 +111,7 @@ void watchdog_runs_full_diagnostic_attempts_before_cancelling()
     // entry point. Each return must consume exactly one outer diagnostic cycle.
     for (unsigned remaining : {1U, 0U}) {
         std::string reason;
-        require(!router.moveUnfinishedSource(task, nullptr, &reason) && !reason.empty(),
+        require(!router.moveUnfinishedTrunk(task, nullptr, &reason) && !reason.empty(),
                 "unplaced routing fixture unexpectedly succeeded");
         require(router.watchdog_diagnostics.watchdog_attempts == remaining &&
                     router.routeStageSearchCancelled() == (remaining == 0),
@@ -161,7 +161,7 @@ void deadline_diagnostics_are_scoped_and_keep_the_deadline()
     pnr::RouteDesign::RouteTask task;
     task.net_name = "deadline_signal_811";
     std::string reason;
-    router.moveUnfinishedSource(task, nullptr, &reason);
+    router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(output.str().find("deadline_window=1") != std::string::npos &&
                 output.str().find("deadline_signal_811") != std::string::npos &&
                 router.route_stage_deadline == deadline,
@@ -266,50 +266,50 @@ void require(bool condition, const std::string& message)
     }
 }
 
-void moving_sources_use_bounded_relocation_batches()
+void moving_trunks_use_bounded_relocation_batches()
 {
-    // Check: Moving Sources enters route-first relocation immediately instead
+    // Check: Moving Trunks enters route-first relocation immediately instead
     // of spending its first pass retrying every unfinished trunk in place.
     require(pnr::movingStageStartsWithRelocation(true, true) &&
                 pnr::movingStageStartsWithRelocation(false, true) &&
                 !pnr::movingStageStartsWithRelocation(true, false),
-            "Moving Sources did not start with route-first relocation");
+            "Moving Trunks did not start with route-first relocation");
 
     // Check: a large unfinished queue receives small route-and-measure batches
     // instead of one destructive full-quantum relocation.
     require(pnr::movingSourceRelocationBatchLimit(5000, 18000) == 62,
-            "Moving sources did not bound the relocation batch");
+            "Moving Trunks did not bound the relocation batch");
 
     // Check: the final source batch contains only the remaining drivers.
     require(pnr::movingSourceRelocationBatchLimit(5000, 31) == 31,
-            "Moving sources overran the final relocation batch");
+            "Moving Trunks overran the final relocation batch");
 
     // Check: low-yield source probing cannot consume an entire stage while
     // trying to fill a success quota; each batch width returns control to
     // ordinary trunk routing.
     require(pnr::movingSourceRelocationAttemptLimit(62, 18000) == 62 &&
                 pnr::movingSourceRelocationAttemptLimit(31, 31) == 31,
-            "Moving sources did not bound rejected relocation probes");
+            "Moving Trunks did not bound rejected relocation probes");
 
     // Check: Generic routing advances an unfinished trunk incrementally.
     // Its committed prefix must survive the next route-first relocation batch.
     require(pnr::movingSourceRetainsPrefix(true) &&
                 !pnr::movingSourceRetainsPrefix(false),
-            "Moving sources discarded incremental route progress");
+            "Moving Trunks discarded incremental route progress");
 
     // Check: an incomplete Generic prefix is retained as a reverse-docking
     // anchor. Empty and complete routes must not enter anchor routing.
     require(pnr::movingSourceUsesBackwardAnchor(true, false) &&
                 !pnr::movingSourceUsesBackwardAnchor(false, false) &&
                 !pnr::movingSourceUsesBackwardAnchor(true, true),
-            "Moving sources discarded or misclassified its docking anchor");
+            "Moving Trunks discarded or misclassified its docking anchor");
 
     // Check: only a retained prefix that failed every backward anchor is
     // released before replacement search. Successful docking keeps it live.
     require(pnr::movingSourceReleasesPrefixAfterDockMiss(true, false) &&
                 !pnr::movingSourceReleasesPrefixAfterDockMiss(true, true) &&
                 !pnr::movingSourceReleasesPrefixAfterDockMiss(false, false),
-            "Moving sources retained unreachable prefix congestion or "
+            "Moving Trunks retained unreachable prefix congestion or "
             "released a successfully docked prefix");
 
     // Check: route-first routing may place at any reached reverse frontier and
@@ -317,7 +317,7 @@ void moving_sources_use_bounded_relocation_batches()
     require(pnr::movingSourcePlacementRadius() < 0 &&
                 pnr::movingSourceProbeLimit() == 0 &&
                 pnr::movingSourceSearchDepth() == 10,
-            "Moving sources clipped its reverse frontier or stopped before "
+            "Moving Trunks clipped its reverse frontier or stopped before "
             "proving every route-guided placement unusable");
 
     // Check: unattempted source work is admitted as a complete trunk workset,
@@ -329,7 +329,7 @@ void moving_sources_use_bounded_relocation_batches()
                 active_sources.size() == 3 && deferred_sources.empty() &&
                 !pnr::activateMovingSourceWorkset(active_sources,
                                                   deferred_sources),
-            "Moving sources restored its retry workset one task at a time");
+            "Moving Trunks restored its retry workset one task at a time");
 
     // Check: exhausting only placement probes or only numeric expansion keeps
     // the same bounded search, while exhausting both advances the next retry.
@@ -341,7 +341,7 @@ void moving_sources_use_bounded_relocation_batches()
                     1024 &&
                 pnr::nextMovingSourceExpansionBudget(4096, true, true, 4096) ==
                     4096,
-            "Moving sources did not advance its exhausted reverse frontier");
+            "Moving Trunks did not advance its exhausted reverse frontier");
 
     // Check: isolated failures and small productive batches do not trigger an
     // O(N) Generic scan; each topology-change class has an explicit threshold.
@@ -349,12 +349,12 @@ void moving_sources_use_bounded_relocation_batches()
                 pnr::movingSourceGenericRoutingDue(256, 0, 0) &&
                 pnr::movingSourceGenericRoutingDue(0, 32, 0) &&
                 pnr::movingSourceGenericRoutingDue(0, 0, 1024),
-            "Moving sources did not threshold Generic routing");
+            "Moving Trunks did not threshold Generic routing");
 
     require(pnr::movingSourceGenericRoutingDue(0, 0, 0, 1) &&
                 pnr::movingSourceGenericRoutingDue(2, 0, 7, 3) &&
                 !pnr::movingSourceGenericRoutingDue(0, 0, 0, 0),
-            "Moving sources starved pending victims below batch thresholds");
+            "Moving Trunks starved pending victims below batch thresholds");
 
     require(pnr::movingRelocationCanContinue(true, true, false, false) &&
                 pnr::movingRelocationCanContinue(true, false, true, false) &&
@@ -375,7 +375,7 @@ void moving_sources_use_bounded_relocation_batches()
     // every unfinished trunk after a bounded relocation batch.
     require(pnr::movingSourceGenericTaskLimit(18000) == 4096 &&
                 pnr::movingSourceGenericTaskLimit(127) == 127,
-            "Moving sources did not bound Generic routing work");
+            "Moving Trunks did not bound Generic routing work");
 
     // Check: every displaced binding from the output port whose replacement
     // trunk was just committed is deferred as a fanout, even before a binding
@@ -384,13 +384,13 @@ void moving_sources_use_bounded_relocation_batches()
     require(pnr::movedSourceRouteBecomesFanout(true, false) &&
                 pnr::movedSourceRouteBecomesFanout(false, true) &&
                 !pnr::movedSourceRouteBecomesFanout(false, false),
-            "Moving sources recreated same-port fanouts as Generic trunks");
+            "Moving Trunks recreated same-port fanouts as Generic trunks");
 
     // Check: an incomplete trunk with a committed partial prefix still enters
     // route-guided relocation; only a complete trunk is skipped.
     require(pnr::movingSourceRouteGuidedTaskNeedsRelocation(false) &&
                 !pnr::movingSourceRouteGuidedTaskNeedsRelocation(true),
-            "Moving sources mistook a partial trunk for a completed route");
+            "Moving Trunks mistook a partial trunk for a completed route");
 
     // Check: recording the original placement does not enlarge the first
     // candidate search, while each actual rejected alternative does.
@@ -404,7 +404,7 @@ void moving_source_failure_stops_the_stage()
     // Check: a complete route-first source repair failure is fatal because no
     // later routing stage is allowed to inherit an unfinished Generic trunk.
     require(pnr::movingFailureRequiresExit(false),
-            "Moving Sources retained a source after its repair failed");
+            "Moving Trunks retained a source after its repair failed");
 
     // Successful repair continues; destination exhaustion follows the same
     // immediate-failure policy instead of retrying or processing other tasks.
@@ -414,14 +414,14 @@ void moving_source_failure_stops_the_stage()
     // A candidate may be rejected inside the search. Once the search returns
     // false, a retryable flag cannot authorize switching to another source.
     require(pnr::movingFailureRequiresExit(false, true),
-            "Moving Sources allowed a failed task to yield via retryable flag");
+            "Moving Trunks allowed a failed task to yield via retryable flag");
 }
 
-void moving_sources_keep_generic_preemption_enabled()
+void moving_trunks_keep_generic_preemption_enabled()
 {
-    // Check: Source Moving can use endpoint preemption while rebuilding a trunk.
+    // Check: Moving Trunks can use endpoint preemption while rebuilding a trunk.
     require(pnr::movingRouteMayPreempt(true, false, true),
-            "Moving sources disabled trunk preemption");
+            "Moving Trunks disabled trunk preemption");
     require(!pnr::movingRouteMayPreempt(true, false, false),
             "unfocused Moving destinations enabled endpoint preemption");
 }
@@ -460,7 +460,7 @@ void moving_source_route_endpoint_keeps_physical_cluster_owner()
                 pnr::movingSourcePlacementTarget(&destination,
                                                   resolve_owner) ==
                     &destination,
-            "Moving sources lost generated-endpoint placement ownership");
+            "Moving Trunks lost generated-endpoint placement ownership");
 
     struct Choice
     {
@@ -480,7 +480,7 @@ void moving_source_route_endpoint_keeps_physical_cluster_owner()
                 pnr::routeFirstClusterPlacementComplete(
                     cluster, complete,
                     [](const Choice& choice) { return choice.member; }),
-            "Moving sources accepted an incomplete packed-cluster preview");
+            "Moving Trunks accepted an incomplete packed-cluster preview");
 }
 
 void rejected_route_first_move_restores_the_complete_cluster()
@@ -522,10 +522,10 @@ void moving_source_batches_only_blocked_takeoffs()
                 pnr::movingSourceNeedsRelocation(false, false),
             "Moving source takeoff classification is inverted");
 
-    // Check: Moving Sources itself is route-guided and replaces every
+    // Check: Moving Trunks itself is route-guided and replaces every
     // incomplete trunk, including a partial trunk that already owns takeoff.
     require(pnr::movingSourceRouteGuidedTaskNeedsRelocation(false),
-            "route-first Moving Sources skipped a partial trunk takeoff");
+            "route-first Moving Trunks skipped a partial trunk takeoff");
 }
 
 void moving_source_candidate_requires_a_free_takeoff()
@@ -6560,7 +6560,7 @@ void moving_replacement_input_releases_retained_prefix(bool sibling, bool reuse)
                 !device.getTile(0, 1)->cb.dst_busy.jump.testBit(220),
             "Moving did not retain the source CB and release old Grounding");
 
-    // Build the new committed route in separate storage, as source Moving
+    // Build the new committed route in separate storage, as Moving Trunks
     // does for an input proof that does not extend its binding in place.
     std::vector<fpga::Wire> replacement{tilePin({0, 0}, 17)};
     if (reuse) {
@@ -7960,9 +7960,9 @@ int main(int argc, char** argv)
         incident_binding_uses_precomputed_endpoint_closure();
         failed_route_anchor_controls_moving_search_center();
         multi_input_sink_balances_only_incoming_route_anchors();
-        moving_sources_use_bounded_relocation_batches();
+        moving_trunks_use_bounded_relocation_batches();
         moving_source_failure_stops_the_stage();
-        moving_sources_keep_generic_preemption_enabled();
+        moving_trunks_keep_generic_preemption_enabled();
         moving_source_input_transaction_protects_sibling_trees();
         moving_source_route_endpoint_keeps_physical_cluster_owner();
         rejected_route_first_move_restores_the_complete_cluster();

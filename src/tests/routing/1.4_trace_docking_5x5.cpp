@@ -36,7 +36,7 @@ void case14()
     expectPath(m.route(owner.task), owner.original);
 
     std::string reason;
-    const bool completed = m.router.moveUnfinishedSource(task, nullptr, &reason);
+    const bool completed = m.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(completed, reason);
     expectPath(m.route(task), proposed);
     expectPath(m.route(owner.task), owner.bypass);

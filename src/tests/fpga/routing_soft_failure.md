@@ -22,7 +22,7 @@ of the search, rather than a whole-connection failure.
   batches on the failed router, including reordered pending work and duplicate
   failed tasks, must attempt zero tasks and leave all leases unchanged.
   Direct task dispatch must not bypass the ended stage either.
-- `fpga.routing_fail_fast` also checks terminal failure in Source Moving,
+- `fpga.routing_fail_fast` also checks terminal failure in Moving Trunks,
   Destination Moving, Const and nested Generic/Fanout routing batches.
 - `fpga.routing_soft_failure_scheduler_heartbeat` and
   `fpga.routing_soft_failure_scheduler_batch` run the real stage scheduler.

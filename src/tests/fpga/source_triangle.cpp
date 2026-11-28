@@ -1,4 +1,4 @@
-// Source Moving is exercised separately from Destination Moving. The shared
+// Moving Trunks is exercised separately from Destination Moving. The shared
 // fixture keeps the three-cell geometry/real owners, but reverses the work:
 // the right-hand cell's output must reach the stationary register. Moving that
 // source away from its co-located input driver must turn a LOCAL->LOCAL

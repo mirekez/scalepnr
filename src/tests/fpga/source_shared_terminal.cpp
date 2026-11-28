@@ -42,13 +42,13 @@ void source_shared_terminal_regression() {
   // The candidate has a legal output, and the shared input has a real owner.
   require(target.isPinNodeLeased(63),"resident terminal was not occupied");
   auto& router=f.tech.route;
-  router.moving_stage=router.moving_sources_stage=true;
+  router.moving_stage=router.moving_trunks_stage=true;
   router.route_preemption_enabled=true;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","output_signal"};
   task.endpoints_prepared=true;
   std::string reason;
-  const bool done=router.moveUnfinishedSource(task,nullptr,&reason);
+  const bool done=router.moveUnfinishedTrunk(task,nullptr,&reason);
   std::cout<<"shared input move="<<done<<" reason="<<reason<<'\n';
   // A same-signal occupied terminal must not make this unique useful bank fail.
   require(done && f.source->tile.peer==&target,"shared-terminal placement rejected: "+reason);

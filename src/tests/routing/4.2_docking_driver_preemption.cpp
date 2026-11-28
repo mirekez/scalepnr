@@ -37,7 +37,7 @@ Transit occupyTakeoffJoint(Mesh &mesh, Coord takeoff, int joint)
     return {std::move(task), std::move(original), std::move(bypass), binding};
 }
 
-// Run Source Moving through fixed-driver Docking with one blocked first Takeoff.
+// Run Moving Trunks through fixed-driver Docking with one blocked first Takeoff.
 // Used by case42() for cut, repair and failure checks.
 void checkDriverPreemption(TakeoffBlocker blocker)
 {
@@ -93,7 +93,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
     bool repair_failed = false;
     try
     {
-        routed = mesh.router.moveUnfinishedSource(task, nullptr, &reason);
+        routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     }
 
     catch (const std::runtime_error &error)
@@ -104,7 +104,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
         repair_failed = true;
     }
 
-    require(work(Engine::docking_forward) > before, "Source Moving skipped driver Docking");
+    require(work(Engine::docking_forward) > before, "Moving Trunks skipped driver Docking");
     if (blocker == TakeoffBlocker::no_repair)
     {
         require(repair_failed && mesh.router.route_stage_failed &&

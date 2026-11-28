@@ -124,12 +124,12 @@ bool resolveMovingEndpointDependencies(std::vector<Member> &endpoints,
 }
 
 // Synchronous input repair uses endpoint preemption only in a focused move
-// or during Source Moving.
+// or during Moving Trunks.
 inline bool immediateMovingInputMayPreempt(bool preemption_enabled,
-                                           bool moving_sources,
+                                           bool moving_trunks,
                                            bool has_moving_focus)
 {
-    return preemption_enabled && (moving_sources || has_moving_focus);
+    return preemption_enabled && (moving_trunks || has_moving_focus);
 }
 
 // Moving computes its complete endpoint closure once per focus. Binding
@@ -149,7 +149,7 @@ inline bool movingPackingTraceEnabled(bool detailed, long bytes)
     return detailed || bytes >= 0;
 }
 
-// Basic hands only unresolved trunks to Moving sources. Deferred suffixes stay
+// Basic hands only unresolved trunks to Moving Trunks. Deferred suffixes stay
 // parked until every trunk has a complete physical source exit.
 template <typename Task>
 size_t prepareMovingSourceTasks(std::vector<Task> &trunk_tasks)
@@ -162,7 +162,7 @@ size_t prepareMovingSourceTasks(std::vector<Task> &trunk_tasks)
     return trunk_tasks.size();
 }
 
-// Moving Sources docks its reverse search to an incomplete Generic prefix.
+// Moving Trunks docks its reverse search to an incomplete Generic prefix.
 // Complete routes need no routing and empty routes provide no anchor.
 inline bool movingSourceUsesBackwardAnchor(bool has_route, bool route_complete)
 {
@@ -177,7 +177,7 @@ inline bool movingSourceReleasesPrefixAfterDockMiss(bool has_anchor,
     return has_anchor && !docked;
 }
 
-// Moving sources is a mandatory barrier: neither a focused relocation nor a
+// Moving Trunks is a mandatory barrier: neither a focused relocation nor a
 // deferred trunk may survive when the scheduler releases Fanout work.
 inline bool movingSourcesReachedZero(size_t active_trunks,
                                      size_t deferred_trunks, bool has_focus)
@@ -185,18 +185,18 @@ inline bool movingSourcesReachedZero(size_t active_trunks,
     return active_trunks == 0 && deferred_trunks == 0 && !has_focus;
 }
 
-// Both moving stages begin with relocation. Moving Sources must run its
+// Both moving stages begin with relocation. Moving Trunks must run its
 // destination-to-source route probe before another generic trunk retry.
-inline bool movingStageStartsWithRelocation(bool moving_sources, bool has_tasks)
+inline bool movingStageStartsWithRelocation(bool moving_trunks, bool has_tasks)
 {
-    (void)moving_sources;
+    (void)moving_trunks;
     return has_tasks;
 }
 
 // Both moving stages finish one focused endpoint before selecting the next.
-inline bool movingRelocatesImmediatelyAfterFocus(bool moving_sources)
+inline bool movingRelocatesImmediatelyAfterFocus(bool moving_trunks)
 {
-    (void)moving_sources;
+    (void)moving_trunks;
     return true;
 }
 
@@ -220,7 +220,7 @@ inline size_t movingSourceRelocationAttemptLimit(size_t relocation_limit,
     return std::min(pending_sources, relocation_limit);
 }
 
-// Basic handoff removes stale prefixes once; incremental Moving Sources
+// Basic handoff removes stale prefixes once; incremental Moving Trunks
 // routing must retain every newly committed prefix across later passes.
 inline bool movingSourceRetainsPrefix(bool has_partial_prefix)
 {
@@ -278,14 +278,14 @@ inline size_t movingSourceReleaseCount(size_t released_prefixes,
     return follows_routing ? 0 : released_prefixes;
 }
 
-// Process a rotating Generic routing chunk so large Moving Sources worksets
+// Process a rotating Generic routing chunk so large Moving Trunks worksets
 // return promptly to reverse-anchor and route-guided placement probes.
 inline size_t movingSourceGenericTaskLimit(size_t pending_tasks)
 {
     return std::min<size_t>(pending_tasks, 4096);
 }
 
-// Moving Sources rebuilds every unfinished trunk from its destination. A
+// Moving Trunks rebuilds every unfinished trunk from its destination. A
 // committed partial prefix is not completion and must not suppress relocation.
 inline bool movingSourceRouteGuidedTaskNeedsRelocation(bool route_complete)
 {
@@ -559,10 +559,10 @@ size_t partitionMovingReplacementTasks(std::vector<Task> &replacement_tasks,
 
 // Fixed placement forbids relocation, not destination wire routing. Apply
 // the same admission rule to deferred work as to the active Moving queue.
-inline bool movingDeferredTaskEligible(bool moving_sources, bool can_move,
+inline bool movingDeferredTaskEligible(bool moving_trunks, bool can_move,
                                        bool placed, bool fixed, bool io)
 {
-    return can_move || (!moving_sources && placed && (fixed || io));
+    return can_move || (!moving_trunks && placed && (fixed || io));
 }
 
 // A deferred scan that found only cooling-down endpoints must advance the
@@ -739,9 +739,9 @@ size_t preserveActiveIncidentTasks(std::vector<Task> &replacement_tasks,
 
 // Mandatory source routing may exchange its blocked reverse boundary with
 // one completed transit route; other Moving modes retain completed work.
-inline bool movingSourceBoundaryMayExchangeComplete(bool moving_sources_stage)
+inline bool movingSourceBoundaryMayExchangeComplete(bool moving_trunks_stage)
 {
-    return moving_sources_stage;
+    return moving_trunks_stage;
 }
 
 // Moving may rip unfinished trees, but a completed moved endpoint is immutable.
@@ -779,11 +779,11 @@ inline int movingFocusNoCompletionLimit(int recursion_limit)
 
 // Once every unfinished route targets a downstream load, the current focus is
 // stable and Moving must hand the work off instead of moving that driver again.
-inline bool movingFocusHandsOffToLoads(bool moving_sources,
+inline bool movingFocusHandsOffToLoads(bool moving_trunks,
                                        bool has_route_into_focus,
                                        bool has_route_out_of_focus)
 {
-    return !moving_sources && !has_route_into_focus && has_route_out_of_focus;
+    return !moving_trunks && !has_route_into_focus && has_route_out_of_focus;
 }
 
 // A distributed source can reach the moved sink independently of placement.
@@ -1003,9 +1003,9 @@ inline bool incidentBindingNeedsRouting(bool void_net, bool has_route,
 // routes. Only unfocused destination repair must preserve unrelated trees.
 inline bool canPreemptDuringFocusedMove(bool moving_stage,
                                         bool has_moving_focus,
-                                        bool moving_sources = false)
+                                        bool moving_trunks = false)
 {
-    return !moving_stage || moving_sources || has_moving_focus;
+    return !moving_stage || moving_trunks || has_moving_focus;
 }
 
 // A bounded Moving Generic failure preserves its committed prefix. A blocked
@@ -1259,9 +1259,9 @@ normalizeMovingSourceRoles(std::vector<Task> &tasks, SourceKey source_key,
 // Source routing is Generic trunk routing and may preempt transit globally;
 // destination routing requires an isolated focus before it may do so.
 inline bool movingRouteMayPreempt(bool moving_stage, bool has_moving_focus,
-                                  bool moving_sources = false)
+                                  bool moving_trunks = false)
 {
-    return !moving_stage || moving_sources || has_moving_focus;
+    return !moving_stage || moving_trunks || has_moving_focus;
 }
 
 // Visit Moving candidates in deterministic expanding-square order and stop as
@@ -1305,12 +1305,12 @@ bool forEachMovingCandidateCoord(int center_x, int center_y, int radius,
 // Diagnostics cannot extend a stage or turn expired work into a failed-node
 // proof. The half-open interval lets tests check the window without sleeping.
 inline bool
-sourceTimeoutDiagnosticWindow(bool moving_sources, bool deadline_enabled,
+sourceTimeoutDiagnosticWindow(bool moving_trunks, bool deadline_enabled,
                               std::chrono::steady_clock::time_point deadline,
                               std::chrono::steady_clock::time_point now,
                               std::chrono::milliseconds window)
 {
-    return moving_sources && deadline_enabled && window.count() > 0 &&
+    return moving_trunks && deadline_enabled && window.count() > 0 &&
            now < deadline && deadline - now <= window;
 }
 

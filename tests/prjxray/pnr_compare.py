@@ -53,7 +53,7 @@ def verify_scalepnr(path: Path, expect_clock: bool) -> None:
         "Clock routing",
         "Const routing",
         "Basic routing",
-        "Moving sources",
+        "Moving Trunks",
         "Fanouts routing",
         "Moving destinations",
     ):
@@ -68,7 +68,7 @@ def verify_scalepnr(path: Path, expect_clock: bool) -> None:
         if stage in (
             "Clock routing",
             "Const routing",
-            "Moving sources",
+            "Moving Trunks",
             "Moving destinations",
         ) and "timeout=false" not in report:
             raise ValueError(f"{stage} timed out: {report}")
@@ -83,8 +83,8 @@ def verify_scalepnr(path: Path, expect_clock: bool) -> None:
         raise ValueError("Const routing retained unrouted constant routes")
     # Basic may hand trunks to source relocation, but Fanouts cannot begin until
     # that mandatory barrier has completed every physical source trunk.
-    if final_tasks["Moving sources"] != 0:
-        raise ValueError("Moving sources retained unrouted trunk tasks")
+    if final_tasks["Moving Trunks"] != 0:
+        raise ValueError("Moving Trunks retained unrouted trunk tasks")
     # Fanout leftovers are the documented input to destination relocation.
     if final_tasks["Moving destinations"] != 0:
         raise ValueError("Moving destinations retained unrouted physical routes")

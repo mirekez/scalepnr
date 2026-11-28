@@ -3883,9 +3883,12 @@ bool RouteDesign::canCutRoutes() const
     return active_route_repair && !route_stage_failed;
 }
 
+// Check whether the active requester has displaced a route that needs repair.
+// Used by Fanout routing before it may try another branch.
 bool RouteDesign::hasCutRoutes() const
 {
-    return active_route_repair && !active_route_repair->cuts.empty();
+    return active_route_repair &&
+           (!active_route_repair->cuts.empty() || !active_route_repair->const_cuts.empty());
 }
 
 bool RouteDesign::routeWasCut(const RouteTask &task) const
@@ -3920,8 +3923,63 @@ void RouteDesign::rememberCutRoute(rtl::Net &net, size_t index)
         cuts.push_back({&net, id});
 }
 
+// Install the already-proven local branches after the signal owns its route.
+// Used by finish() and Moving Trunks before recursively routing other inputs.
+// Each typed edge and its individual lease must be published to its original binding.
+bool RouteDesign::BlockingRouteRepair::constRepair()
+{
+    for (auto &cut : const_cuts)
+    {
+        auto &net = *cut.binding.net;
+        const auto index = net.findRouteBindingById(cut.binding.route_id);
+        auto *route = index < net.routes.size()
+            ? fpga::routeBindingStorage(net.routes[index]) : nullptr;
+        auto &path = cut.replacement;
+        auto *tile = router.fpga->getTile(path.front().from.x, path.front().from.y);
+        const auto end = std::prev(path.end());
+        if (!route || !route->empty() || !tile || tile->isPinNodeLeased(end->local) ||
+            std::any_of(path.begin(), end, [&](const Wire &edge)
+            {
+                return leasedLocalRouteNodes(*tile,
+                    static_cast<fpga::CBNodeNameType>(edge.to_node_type)).testBit(edge.to_node);
+            }))
+        {
+            router.failRouting(&request, "could not repair the cut Const branch");
+            return false;
+        }
+
+        for (auto edge = path.begin(); edge != end; ++edge)
+            leasedLocalRouteNodes(*tile, static_cast<fpga::CBNodeNameType>(edge->to_node_type))
+                .setBit(edge->to_node);
+        const int pin = end->local;
+        tile->leasePinNode(pin);
+        *route = std::move(path);
+        fpga::registerNetRouteTiles(net, *route, index);
+        PNR_LOG1("ROUT", "Const branch repaired: tile=({},{}) pin={} route_id={} requester='{}'",
+                 tile->coord.x, tile->coord.y, pin, cut.binding.route_id,
+                 request.net_name);
+    }
+
+    const_cuts.clear();
+    return true;
+}
+
+// Finish cut repairs before returning the requesting connection to its caller.
+// Used by routing tasks, Moving, and nested endpoint repairs.
 bool RouteDesign::BlockingRouteRepair::finish(bool completed)
 {
+    if (!const_cuts.empty())
+    {
+        if (!completed || !router.routeTaskIsComplete(request))
+        {
+            router.failRouting(&request, "requesting connection failed after a Const cut");
+            return false;
+        }
+
+        if (!constRepair())
+            return false;
+    }
+
     if (cuts.empty())
         return completed && !router.route_stage_failed;
 
@@ -4052,7 +4110,8 @@ bool sameTakeoffVictim(const TakeoffVictim &left,
 bool RouteDesign::preemptTakeoff(
     RouteDesign *router, const Wire &takeoff, const RouteTask &task,
     bool allow_complete_victim, std::vector<fpga::RouteCutNode> *released_nodes,
-    bool preview_moving_placement, bool preview_traced_landing)
+    bool preview_moving_placement, bool preview_traced_landing,
+    std::span<const Wire> requester)
 {
     if (!router || !task.net || !task.from ||
         !router->route_preemption_enabled ||
@@ -4177,6 +4236,11 @@ bool RouteDesign::preemptTakeoff(
         return reject_takeoff("no_busy_cut");
     }
 
+    if (router->moving_trunks_stage && allow_complete_victim && router->canCutRoutes() &&
+        router->preemptLocalConstBranch(*departure, cuts,
+            requester.empty() ? std::span{&takeoff, 1} : requester, released_nodes))
+        return true;
+
     std::vector<TakeoffVictim> victims;
     for (const fpga::RouteCutNode &cut : cuts)
     {
@@ -4287,7 +4351,7 @@ bool RouteDesign::preemptTakeoff(
                     router->moving_stage,
                     router->moving_focus_inst != nullptr ||
                         router->active_route_repair != nullptr || branch_takeoff,
-                    router->moving_sources_stage) ||
+                    router->moving_trunks_stage) ||
                 !pnr::canPreemptMovingRoute(router->moving_stage,
                                             finished_endpoint))
             {
@@ -4538,13 +4602,121 @@ groundingTerminalCuts(Tile &tile, const GroundingTerminalPath &entry)
     return cuts;
 }
 
+// Prove a replacement for one Const load from its original root in this CB.
+// Used by preemptLocalConstBranch() before changing the live binding or leases.
+static std::vector<Wire> proveConstCanUseOtherWay(
+    Tile &tile, const fpga::NetRouteRef &victim, std::span<const Wire> requester)
+{
+    auto &net = *victim.net;
+    auto &binding = net.routes[victim.binding_index];
+    const auto *route = fpga::routeBindingStorage(binding);
+    if (!route || route->size() < 2 || !routeIsComplete(*route) || !binding.to ||
+        route->front().from_node_type != fpga::CB_NODE_LOCAL ||
+        route->back().type != Wire::WIRE_TILE_PIN ||
+        route->back().endpoint().pin_dir != fpga::TILE_PIN_INPUT ||
+        std::any_of(route->begin(), std::prev(route->end()), [&](const Wire &edge)
+        {
+            return edge.type != Wire::WIRE_ROUTE_EDGE ||
+                   edge.from != tile.coord || edge.to != tile.coord;
+        }) || route->back().from != tile.coord)
+        return {};
+
+    const int root = route->front().from_node;
+    const int pin = route->back().local;
+    const auto &roots = net.distributed_one ? tile.cb_type->constant_one_nodes
+                                           : tile.cb_type->constant_zero_nodes;
+    if (!roots.testBit(root) ||
+        routeUsesNode(requester, tile, fpga::CB_NODE_LOCAL, root, false, false))
+        return {};
+
+    const NodeMask reserved = packedInputJointReservations(tile, binding.to,
+                                                          binding.to_port);
+    const auto nodes = searchDockingLocalPath(tile, pin, NodeMask{0, 1} << root,
+        [&](const DockingLocalNode &node)
+        {
+            if ((node.type == fpga::CB_NODE_JOINT && reserved.testBit(node.value)) ||
+                routeUsesNode(requester, tile, node.type, node.value, false, false))
+                return false;
+            if (!leasedLocalRouteNodes(tile, node.type).testBit(node.value) &&
+                !(node.type == fpga::CB_NODE_LOCAL && tile.isPinNodeLeased(node.value)))
+                return true;
+            if (!routeUsesNode(*route, tile, node.type, node.value, false, true))
+                return false;
+            const auto users = fpga::findNetRoutesByNode(tile, node.type, node.value);
+            return users.size() == 1 && users.front().net == &net &&
+                   users.front().binding_index == victim.binding_index;
+        });
+    if (nodes.size() < 2)
+        return {};
+
+    std::vector<Wire> replacement;
+    replacement.reserve(nodes.size());
+    for (size_t i = 1; i < nodes.size(); ++i)
+    {
+        Wire edge;
+        edge.type = Wire::WIRE_ROUTE_EDGE;
+        edge.from = edge.to = tile.coord;
+        edge.from_node_type = nodes[i - 1].type;
+        edge.from_node = nodes[i - 1].value;
+        edge.to_node_type = nodes[i].type;
+        edge.to_node = nodes[i].value;
+        replacement.push_back(std::move(edge));
+    }
+
+    replacement.push_back(route->back());
+    replacement.back().shared = false;
+    return replacement;
+}
+
+// Release a privately owned local Const branch for a proven endpoint path.
+// Used by preemptGroundingTerminal() and Moving Trunks Takeoff for proof and cut.
+bool RouteDesign::preemptLocalConstBranch(
+    Tile &tile, const std::vector<fpga::RouteCutNode> &cuts,
+    std::span<const Wire> requester, std::vector<fpga::RouteCutNode> *preview_releases)
+{
+    if (cuts.empty() || std::ranges::any_of(active_route_repair->const_cuts,
+        [&](const auto &cut) { return cut.replacement.front().from == tile.coord; }))
+        return false;
+    const auto victims = fpga::findNetRouteCutVictims(cuts);
+    if (victims.size() != 1 || !victims.front().net->distributed_source)
+        return false;
+    const auto &victim = victims.front();
+    const auto *route = fpga::routeBindingStorage(victim.net->routes[victim.binding_index]);
+    if (!route || !std::ranges::all_of(cuts, [&](const auto &cut)
+        {
+            return cut.tile == tile.coord && cut.type == fpga::CB_NODE_JOINT &&
+                   routeUsesNode(*route, tile, cut.type, cut.node, false, true) &&
+                   routeUsesNode(requester, tile, cut.type, cut.node, false, false);
+        }))
+        return false;
+
+    auto replacement = proveConstCanUseOtherWay(tile, victim, requester);
+    if (replacement.empty())
+        return false;
+    if (preview_releases)
+    {
+        *preview_releases = cuts;
+        return true;
+    }
+
+    const auto route_id = victim.net->routeId(victim.binding_index);
+    if (!fpga::unrouteNetRoute(*victim.net, victim.binding_index))
+        return false;
+    active_route_repair->const_cuts.push_back({{victim.net, route_id},
+                                              std::move(replacement)});
+    ++route_stats.preempt_attempts;
+    ++route_stats.preempt_success;
+    route_changed = true;
+    return true;
+}
+
 // Release only the proven sink-CB DST and JOINTs after validating every owner.
 // Used by Basic, Fanouts, Destination Moving, and retained-route repair.
 GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
     Tile &tile, int local, NodeMask incoming_dsts, NodeMask unavailable_joints,
     const RouteTask &task, const GroundingTerminalPath &required_path,
     std::vector<fpga::RouteCutNode> *preview_releases,
-    bool allow_complete_victim)
+    bool allow_complete_victim, std::span<const Wire> requester)
 {
     if (!route_preemption_enabled || routeStageSearchCancelled() ||
         (!preview_releases && !canCutRoutes()) ||
@@ -4592,6 +4764,10 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             }
 
             const auto cuts = groundingTerminalCuts(tile, path);
+            if (!requester.empty() && allow_complete_victim && active_route_repair &&
+                preemptLocalConstBranch(tile, cuts, requester, preview_releases))
+                return true;
+
             std::vector<fpga::NetRouteRef> victims;
             for (const fpga::RouteCutNode &cut : cuts)
             {
@@ -4603,7 +4779,8 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
 
                 for (const fpga::NetRouteRef &owner : owners)
                 {
-                    if (!owner.net || !owner.net->routeCanBePreempted() ||
+                    if (!owner.net || owner.net->distributed_source ||
+                        !owner.net->routeCanBePreempted() ||
                         owner.binding_index >= owner.net->routes.size())
                     {
                         return false;
@@ -4624,7 +4801,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                             owner.net->routes[owner.binding_index], tile) ||
                         !canPreemptDuringFocusedMove(
                             moving_stage, moving_focus_inst != nullptr,
-                            moving_sources_stage) ||
+                            moving_trunks_stage) ||
                         !canPreemptMovingRoute(
                             moving_stage,
                             movingInstIsFinished(move_finished_insts,

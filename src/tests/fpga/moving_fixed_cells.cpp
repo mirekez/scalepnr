@@ -9,7 +9,7 @@ using namespace routing_tests;
 void moving_fixed_source_regression() {
   SourceInputFixture f(false);
   auto &router=f.tech.route;
-  router.moving_stage=router.moving_sources_stage=true;
+  router.moving_stage=router.moving_trunks_stage=true;
   router.route_preemption_enabled=false;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   f.source->outline.fixed=f.source->pnr_completed=true;
@@ -18,7 +18,7 @@ void moving_fixed_source_regression() {
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","fixed_register_output"};
   task.endpoints_prepared=true;
   bool moved=false;std::string reason;
-  require(router.moveUnfinishedSource(task,nullptr,&reason,nullptr,&moved),
+  require(router.moveUnfinishedTrunk(task,nullptr,&reason,nullptr,&moved),
       "fixed register was excluded from backward relocation: "+reason);
   require(moved && f.source->tile.peer==&f.tile({1,0}),
       "backward search missed the only feasible fixed-register placement");

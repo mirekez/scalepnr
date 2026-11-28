@@ -3830,7 +3830,7 @@ bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
                                  size_t max_states, bool source_probe,
                                  bool allow_complete_victim)
 {
-    BlockingRouteRepair repair(*this, task, moving_stage || moving_sources_stage);
+    BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
     return repair.finish(repairTaskGapsImpl(
         task, binding_index, max_states, source_probe,
         allow_complete_victim));
@@ -3936,7 +3936,7 @@ bool RouteDesign::repairTaskGapsImpl(
     // broad gap/source searches below, not attachment to an already routed
     // input.
     if (!blocking_cut &&
-        (moving_stage || moving_sources_stage || !moving_input_cells.empty()))
+        (moving_stage || moving_trunks_stage || !moving_input_cells.empty()))
         return false;
     std::function<void(Tile &)> audit_failure;
     if (RouteCongestionTrace::current)

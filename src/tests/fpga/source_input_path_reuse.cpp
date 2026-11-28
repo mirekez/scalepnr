@@ -59,13 +59,13 @@ void source_input_path_reuse_regression(bool conflict, bool banks) {
   for(auto& cb:f.device.cb_types)cb.rebuildOutgoingSrcs();
   f.device.rebuildIncomingDstMasks();f.auditAll();
   auto& router=f.tech.route;
-  router.moving_stage=router.moving_sources_stage=true;
+  router.moving_stage=router.moving_trunks_stage=true;
   router.route_preemption_enabled=true;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   pnr::RouteDesign::RouteTask task{source,f.sink,output,"Q","I0","output_signal"};
   task.endpoints_prepared=true;
   std::string reason;
-  const bool done=router.moveUnfinishedSource(task,nullptr,&reason);
+  const bool done=router.moveUnfinishedTrunk(task,nullptr,&reason);
   // Relocation must complete every incident binding.
   require(done && source->tile.peer==&f.tile({1,0}),"later source bank was lost: "+reason);
   for(auto* net:{output,first,second}) {

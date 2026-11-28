@@ -23,7 +23,6 @@ void case51();
 void case52();
 void case61();
 void case62();
-void case63();
 void case70();
 void case71();
 void case72();
@@ -31,6 +30,8 @@ void case73();
 void case74();
 void case81();
 void case82();
+void case83();
+void case91();
 
 } // namespace routing_engines
 
@@ -63,15 +64,16 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.1_repair_after_cut", case51},
         Test{"5.2_join_retained_fragment", case52},
         Test{"6.1_close_nearby_gap", case61},
-        Test{"6.2_finish_source_restart", case62},
-        Test{"6.3_repair_endpoint_preemption", case63},
+        Test{"6.2_finish_source_restart_preemption", case62},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},
         Test{"7.3_moving_destination_fix_other_inputs", case73},
         Test{"7.4_moving_destination_to_io", case74},
-        Test{"8.1_moving_source_find_place", case81},
+        Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
+        Test{"8.3_moving_trunks_move_grounding_preemption", case83},
+        Test{"9.1_const_repair_during_preemption", case91},
     };
     const auto entry = std::ranges::find(cases, name, &Test::name);
     require(entry != cases.end(), "unknown routing engine regression");

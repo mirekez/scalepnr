@@ -207,7 +207,7 @@ const char *routeStageName(size_t stage)
 {
     static constexpr const char *names[] = {
         "Clock routing",  "Const routing",   "Basic routing",
-        "Moving sources", "Fanouts routing", "Moving destinations"};
+        "Moving Trunks", "Fanouts routing", "Moving destinations"};
     PNR_ASSERT(stage < ROUTE_STAGE_COUNT, "invalid routing stage {}", stage);
     return names[stage];
 }
@@ -292,7 +292,7 @@ class RouteSearchStageReport
         static constexpr std::array<std::string_view, route_search_engine_count>
             names{"trace_backward", "trace_forward", "docking_forward",
                   "docking_backward", "repair_fast", "repair_full",
-                  "moving_destination", "moving_source"};
+                  "moving_destination", "moving_trunk"};
         std::string line = std::format(
             "ROUT_SEARCH_STATS stage=\"{}\" event={} interval_s={:.3f}",
             stage, event,
@@ -2427,7 +2427,7 @@ bool traceFixedConnection(
                 }
                 return router->preemptGroundingTerminal(
                            to, candidate.pin, incoming, reserved_joints,
-                           task, candidate.entry, released).dst >= 0;
+                           task, candidate.entry, released, true, candidate.route).dst >= 0;
             };
             std::vector<fpga::RouteCutNode> released;
             if (!cut(&released) || !commitPreparedRouteWithPreemption(
@@ -3856,7 +3856,7 @@ bool RouteDesign::routePlacedConnection(
                             route_preemption_enabled &&
                             pnr::movingRouteMayPreempt(
                                 moving_stage, moving_focus_inst != nullptr,
-                                moving_sources_stage);
+                                moving_trunks_stage);
                         bool candidate_routed =
                             route_detail::traceFixedConnection(
                             *from_route_tile, *to_route_tile, local, to,
@@ -3966,7 +3966,7 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
     parent_attempt = router.active_failure_attempt;
     attempt = ++router.failure_attempt_sequence;
     router.active_failure_attempt = attempt;
-    record_attempt = router.moving_stage || router.moving_sources_stage ||
+    record_attempt = router.moving_stage || router.moving_trunks_stage ||
                      router.moving_focus_inst;
     started = std::chrono::steady_clock::now();
     searches_before = router.route_stats.route_searches;
@@ -4918,7 +4918,7 @@ bool RouteDesign::routeTaskIsComplete(const RouteTask &task) const
 
 bool RouteDesign::routeNetTask(RouteTask &task, int depth)
 {
-    BlockingRouteRepair repair(*this, task, moving_stage || moving_sources_stage);
+    BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
     return repair.finish(routeNetTaskImpl(task, depth));
 }
 
@@ -4973,7 +4973,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth)
             const auto *retained = fpga::routeBindingStorage(task.net->routes[found.index]);
             if (retained && fpga::hasRouteGaps(*retained))
             {
-                if (!moving_stage && !moving_sources_stage &&
+                if (!moving_stage && !moving_trunks_stage &&
                     moving_input_cells.empty())
                     return false;
                 const size_t keep =
@@ -5115,7 +5115,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth)
         bool allow_preempt = route_preemption_enabled &&
                              pnr::movingRouteMayPreempt(
                                  moving_stage, moving_focus_inst != nullptr,
-                                 moving_sources_stage);
+                                 moving_trunks_stage);
         bool continued = route_detail::extendPartialRoute(
             *existing_route, *task.to, task.to_port, route_depth_limit,
             route_complete, &route_stats, this, task.net, task.from,
@@ -6138,7 +6138,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         // their existing policy, and relocation below restores normal
         // preemption.
         if (allow_source_move && hard_failure && moving_stage &&
-            !moving_sources_stage && target && target->tile.peer &&
+            !moving_trunks_stage && target && target->tile.peer &&
             !isIoBuffer(*target, Tech::current().buffers_ports))
             route_preemption_enabled = false;
         for (;;)
@@ -6192,7 +6192,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     // input batches must not relocate cells inside an active move.
     bool frozen_destination = false;
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
-        !moving_sources_stage)
+        !moving_trunks_stage)
     {
         rtl::Inst *target = movingPlacementTarget(task.to);
         frozen_destination = target && target->tile.peer &&
@@ -6217,14 +6217,14 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     }
 
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
-        (moving_sources_stage || frozen_destination) &&
+        (moving_trunks_stage || frozen_destination) &&
         !routeStageSearchCancelled())
     {
         bool retryable = false, source_moved = false;
         size_t prefixes_released = 0;
         std::string reason;
         route_recursion_budget = std::max(1, attempt_budget);
-        task_complete = moveUnfinishedSource(
+        task_complete = moveUnfinishedTrunk(
             task, nullptr, &reason, &prefixes_released, &source_moved,
             &retryable);
         if (task_complete)
@@ -6256,7 +6256,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     // allow_source_move marks top-level routing; nested wire-only probes must
     // still never start another relocation inside an active candidate move.
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
-        !moving_sources_stage && !routeStageSearchCancelled())
+        !moving_trunks_stage && !routeStageSearchCancelled())
     {
         rtl::Inst *target = movingPlacementTarget(task.to);
         if (target && target->tile.peer && !isIoBuffer(*target, Tech::current().buffers_ports))
@@ -6441,7 +6441,7 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
     // routing.
     const bool hard_failure = mode == RouteTaskMode::Moving ||
                               mode == RouteTaskMode::Constant || moving_stage ||
-                              moving_sources_stage || moving_focus_inst;
+                              moving_trunks_stage || moving_focus_inst;
 
     for (auto it = tasks.begin(); it != tasks.end();)
     {
@@ -7486,7 +7486,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
             if (!placements)
                 throw std::runtime_error("cannot open placement map report");
             auto *focus = movingPlacementTarget(
-                moving_sources_stage ? task->from : task->to);
+                moving_trunks_stage ? task->from : task->to);
             if (focus && focus->cell_ref.peer && focus->tile.peer &&
                 !isIoBuffer(*focus, Tech::current().buffers_ports))
             {
@@ -8009,7 +8009,7 @@ size_t RouteDesign::stageRemainingTasks(const MovingStageState<RouteTask> &movin
         remaining += live_tasks(fanout_route_todo);
     }
 
-    else if (stage_index == MOVING_SOURCES_STAGE_INDEX)
+    else if (stage_index == MOVING_TRUNKS_STAGE_INDEX)
     {
         remaining += live_tasks(moving_deferred_todo) +
                      live_tasks(moving.source_retry_todo);
@@ -8133,7 +8133,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     resetPassPreemptionState();
     fanout_stage = false;
     fanout_preemption_enabled = true;
-    moving_sources_stage = false;
+    moving_trunks_stage = false;
     moving_stage = false;
     moving_focus_inst = nullptr;
     move_tried_placements.clear();
@@ -8282,7 +8282,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     read_stage_timeout(CLOCK_STAGE_INDEX, "SCALEPNR_ROUTE_CLOCK_TIMEOUT");
     read_stage_timeout(CONSTANT_STAGE_INDEX, "SCALEPNR_ROUTE_CONST_TIMEOUT");
     read_stage_timeout(BASIC_STAGE_INDEX, "SCALEPNR_ROUTE_BASIC_TIMEOUT");
-    read_stage_timeout(MOVING_SOURCES_STAGE_INDEX,
+    read_stage_timeout(MOVING_TRUNKS_STAGE_INDEX,
                        "SCALEPNR_ROUTE_MOVING_SOURCE_TIMEOUT");
     read_stage_timeout(FANOUT_STAGE_INDEX, "SCALEPNR_ROUTE_FANOUT_TIMEOUT");
     read_stage_timeout(MOVING_DESTINATIONS_STAGE_INDEX,
@@ -8354,7 +8354,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     size_t basic_growth_passes = 0;
     int fanout_no_completion_passes = 0;
     bool fanout_seed_repair_active = false;
-    bool moving_sources_completed = false;
+    bool moving_trunks_completed = false;
     bool basic_rest_diagnostics_dumped = false;
 
     const std::function<void(const char *)> print_stage_report =
@@ -8368,7 +8368,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             reason, route_stage_timeout_seconds[CLOCK_STAGE_INDEX],
             route_stage_timeout_seconds[CONSTANT_STAGE_INDEX],
             route_stage_timeout_seconds[BASIC_STAGE_INDEX],
-            route_stage_timeout_seconds[MOVING_SOURCES_STAGE_INDEX],
+            route_stage_timeout_seconds[MOVING_TRUNKS_STAGE_INDEX],
             route_stage_timeout_seconds[FANOUT_STAGE_INDEX],
             route_stage_timeout_seconds[MOVING_DESTINATIONS_STAGE_INDEX],
             route_progress_window_seconds, route_low_progress_window_limit);
@@ -8431,8 +8431,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                        ? "constant"
                        : (stage_index == BASIC_STAGE_INDEX
                               ? "basic"
-                              : (stage_index == MOVING_SOURCES_STAGE_INDEX
-                                     ? "moving_sources"
+                              : (stage_index == MOVING_TRUNKS_STAGE_INDEX
+                                     ? "moving_trunks"
                                      : (stage_index == FANOUT_STAGE_INDEX
                                             ? "fanout"
                                             : "moving_destinations"))));
@@ -8709,8 +8709,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             stage_pass, 5);
         auto epoch_start_time = std::chrono::steady_clock::now();
         size_t pass_stage_index =
-            moving_sources_stage
-                ? MOVING_SOURCES_STAGE_INDEX
+            moving_trunks_stage
+                ? MOVING_TRUNKS_STAGE_INDEX
                 : (moving_stage ? MOVING_DESTINATIONS_STAGE_INDEX
                                 : ((fanout_stage || fanout_seed_repair_active)
                                        ? FANOUT_STAGE_INDEX
@@ -8890,7 +8890,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         size_t attempted_this_pass = 0;
         bool task_failed_this_pass = false;
         size_t task_limit_this_pass = route_todo.size();
-        if (moving_sources_stage && moving.source_generic_routing_pending)
+        if (moving_trunks_stage && moving.source_generic_routing_pending)
         {
             task_limit_this_pass =
                 pnr::movingSourceGenericTaskLimit(route_todo.size());
@@ -9074,8 +9074,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                              "net='{}', from='{}'/'{}', to='{}'/'{}', "
                              "fanout={}, attempt={}",
                              moving_stage
-                                 ? (moving_sources_stage
-                                        ? "Moving sources"
+                                 ? (moving_trunks_stage
+                                        ? "Moving Trunks"
                                         : "Moving destinations")
                                  : ((fanout_stage || fanout_seed_repair_active)
                                         ? "Fanouts routing"
@@ -9135,7 +9135,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 {
                     const char *stage_name_now =
                         moving_stage
-                            ? (moving_sources_stage ? "Moving sources"
+                            ? (moving_trunks_stage ? "Moving Trunks"
                                                     : "Moving destinations")
                             : ((fanout_stage || fanout_seed_repair_active)
                                    ? "Fanouts routing"
@@ -9161,7 +9161,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 task_complete = routeTaskOrFail(
                     *it,
                     moving_stage
-                        ? (moving_sources_stage ? "Moving sources"
+                        ? (moving_trunks_stage ? "Moving Trunks"
                                                 : "Moving destinations")
                         : (fanout_stage ? "Fanouts routing" : "Basic routing"),
                     task_attempt_budget, moving_stage, moving_stage);
@@ -9228,7 +9228,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                         ", changed=" + (task_changed ? "true" : "false") +
                         ", mode=" +
                         (moving_stage
-                             ? (moving_sources_stage ? "Moving sources"
+                             ? (moving_trunks_stage ? "Moving Trunks"
                                                      : "Moving destinations")
                              : ((fanout_stage || fanout_seed_repair_active)
                                     ? "Fanout"
@@ -9237,7 +9237,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 {
                     const char *stage_name_now =
                         moving_stage
-                            ? (moving_sources_stage ? "Moving sources"
+                            ? (moving_trunks_stage ? "Moving Trunks"
                                                     : "Moving destinations")
                             : ((fanout_stage || fanout_seed_repair_active)
                                    ? "Fanouts routing"
@@ -9464,7 +9464,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             bool appended_moving = false;
             for (RouteTask &task : pending_route_todo)
             {
-                if (moving_sources_stage && task.fanout)
+                if (moving_trunks_stage && task.fanout)
                 {
                     fanout_route_todo.push_back(std::move(task));
                     appended_fanout = true;
@@ -9530,7 +9530,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         // One amortized Generic pass consumes capacity released by a
         // substantial source-move batch, then control returns immediately to
         // backward routing.
-        if (moving_sources_stage && moving.source_generic_routing_pending)
+        if (moving_trunks_stage && moving.source_generic_routing_pending)
         {
             moving.source_generic_routing_pending = false;
             moving.relocate_next = !route_todo.empty();
@@ -9582,7 +9582,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             // This focus already completed its Generic/Fanout incident routing.
             // Select the next deferred endpoint without a global queue sweep.
             moving.relocate_next =
-                pnr::movingRelocatesImmediatelyAfterFocus(moving_sources_stage);
+                pnr::movingRelocatesImmediatelyAfterFocus(moving_trunks_stage);
             restored_moving_focus = true;
         }
 
@@ -9734,7 +9734,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 // deferred endpoint without a global queue sweep.
                 moving.relocate_next =
                     pnr::movingRelocatesImmediatelyAfterFocus(
-                        moving_sources_stage);
+                        moving_trunks_stage);
                 continue;
             }
 
@@ -9748,7 +9748,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                     return movingFocusContainsEndpoint(moving, task.from) &&
                            !movingFocusContainsEndpoint(moving, task.to);
                 });
-            if (pnr::movingFocusHandsOffToLoads(moving_sources_stage,
+            if (pnr::movingFocusHandsOffToLoads(moving_trunks_stage,
                                                 has_route_into_focus,
                                                 has_route_out_of_focus))
             {
@@ -9795,7 +9795,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
         bool route_blocked_this_pass = active_this_pass == 0;
         bool start_fanout_after_pass = false;
-        bool start_moving_sources_after_pass = false;
+        bool start_moving_trunks_after_pass = false;
         bool start_moving_after_pass = false;
         bool fanout_full_low_progress_cycle =
             fanout_stage && !route_todo.empty() &&
@@ -9904,28 +9904,28 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             start_fanout_after_pass = true;
         }
 
-        if (moving_sources_stage &&
+        if (moving_trunks_stage &&
             pnr::movingSourcesReachedZero(route_todo.size(),
                                           moving_deferred_todo.size() +
                                               moving.source_retry_todo.size(),
                                           moving_focus_inst != nullptr))
         {
-            moving_sources_completed = true;
-            moving_sources_stage = false;
+            moving_trunks_completed = true;
+            moving_trunks_stage = false;
             moving_stage = false;
             start_fanout_after_pass = !fanout_route_todo.empty();
             start_moving_after_pass =
                 fanout_route_todo.empty() && !moving_destination_todo.empty();
             PNR_LOG1("ROUT",
-                     "routeDesign Moving sources completed with zero trunks; "
+                     "routeDesign Moving Trunks completed with zero trunks; "
                      "releasing {} suffixes to Fanouts",
                      fanout_route_todo.size());
         }
 
         if (route_todo.empty() && !fanout_stage && !moving_stage &&
-            !moving_sources_completed)
+            !moving_trunks_completed)
         {
-            start_moving_sources_after_pass = true;
+            start_moving_trunks_after_pass = true;
         }
 
         else if (route_todo.empty() && !fanout_stage && !moving_stage &&
@@ -9934,7 +9934,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             start_fanout_after_pass = true;
         }
 
-        if (moving_sources_completed && route_todo.empty() &&
+        if (moving_trunks_completed && route_todo.empty() &&
             fanout_route_todo.empty() && !moving_stage &&
             (!moving_destination_todo.empty() || !moving_deferred_todo.empty()))
         {
@@ -9982,7 +9982,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         pass_stage_report.deadend_marks += route_stats.src_deadend_marks;
 
         const char *stage_name =
-            moving_stage ? (moving_sources_stage ? "Moving sources"
+            moving_stage ? (moving_trunks_stage ? "Moving Trunks"
                                                  : "Moving destinations")
                          : ((fanout_stage || fanout_seed_repair_active)
                                 ? "Fanouts routing"
@@ -10512,7 +10512,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                     std::make_move_iterator(deferred_fanout_tasks.begin()),
                     std::make_move_iterator(deferred_fanout_tasks.end()));
                 fanout_stage = false;
-                moving_sources_stage = false;
+                moving_trunks_stage = false;
                 moving_stage = false;
                 fanout_seed_repair_active = true;
                 resetPassPreemptionState();
@@ -10606,10 +10606,10 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             pass_stage_report.watchdog_expired = route_stage_watchdog_expired;
             pass_stage_report.remaining_tasks = unfinished_basic;
             route_stage_deadline_expired = false;
-            start_moving_sources_after_pass = true;
+            start_moving_trunks_after_pass = true;
             PNR_LOG1("ROUT",
                      "routeDesign Basic routing {} with {} trunks; "
-                     "parked {} suffixes until Moving sources reaches zero",
+                     "parked {} suffixes until Moving Trunks reaches zero",
                      basic_timeout_handoff
                          ? "budget exhausted"
                          : (task_failed_this_pass
@@ -10652,11 +10652,11 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             fail_stage_timeout(pass_stage_index);
         }
 
-        if (start_moving_sources_after_pass)
+        if (start_moving_trunks_after_pass)
         {
-            PNR_ASSERT(!moving_sources_completed,
-                       "Moving sources restarted after reaching zero trunks");
-            moving_sources_stage = true;
+            PNR_ASSERT(!moving_trunks_completed,
+                       "Moving Trunks restarted after reaching zero trunks");
+            moving_trunks_stage = true;
             moving_stage = true;
             fanout_stage = false;
             fanout_preemption_enabled = true;
@@ -10674,7 +10674,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             moving.no_completion_passes = 0;
             stage_pass = 0;
             RouteStageReport &source_report =
-                stage_reports[MOVING_SOURCES_STAGE_INDEX];
+                stage_reports[MOVING_TRUNKS_STAGE_INDEX];
             if (!source_report.started)
             {
                 source_report.started = true;
@@ -10682,21 +10682,21 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             }
 
             PNR_LOG1("ROUT",
-                     "routeDesign stage: Moving sources, trunks={}, "
+                     "routeDesign stage: Moving Trunks, trunks={}, "
                      "parked_suffixes={}",
                      route_todo.size(), fanout_route_todo.size());
             if (route_todo.empty())
             {
                 source_report.remaining_tasks = 0;
-                moving_sources_completed = true;
-                moving_sources_stage = false;
+                moving_trunks_completed = true;
+                moving_trunks_stage = false;
                 moving_stage = false;
                 start_fanout_after_pass = !fanout_route_todo.empty();
                 start_moving_after_pass = fanout_route_todo.empty() &&
                                           !moving_destination_todo.empty();
                 PNR_LOG1(
                     "ROUT",
-                    "routeDesign Moving sources completed with zero trunks; "
+                    "routeDesign Moving Trunks completed with zero trunks; "
                     "releasing {} suffixes to Fanouts",
                     fanout_route_todo.size());
             }
@@ -10738,7 +10738,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 // A completed trunk may have been preempted during Basic. Its
                 // retained gap repair is queued as Fanout work, alongside
                 // untouched siblings. Repair that route before testing the
-                // siblings' complete-trunk barrier: Moving sources reaching
+                // siblings' complete-trunk barrier: Moving Trunks reaching
                 // zero does not repair deferred gaps.
                 std::unordered_set<std::string> missing_sources;
                 for (const RouteTask &task : missing_seed_fanouts)
@@ -10787,7 +10787,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                         continue;
                     }
 
-                    if (moving_sources_completed)
+                    if (moving_trunks_completed)
                     {
                         failRouting(&task, "Fanout missing Generic trunk");
                     }
@@ -10805,7 +10805,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 }
 
                 fanout_stage = false;
-                moving_sources_stage = false;
+                moving_trunks_stage = false;
                 moving_stage = false;
                 fanout_seed_repair_active = true;
                 moving_focus_inst = nullptr;
@@ -10831,7 +10831,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                     std::make_move_iterator(ready_fanouts.end()));
                 fanout_stage = true;
                 fanout_preemption_enabled = true;
-                moving_sources_stage = false;
+                moving_trunks_stage = false;
                 moving_stage = false;
                 fanout_seed_repair_active = false;
                 moving_focus_inst = nullptr;
@@ -10849,7 +10849,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
         }
 
-        if (start_moving_after_pass && moving_sources_stage)
+        if (start_moving_after_pass && moving_trunks_stage)
         {
             moving.relocate_next = true;
             low_progress_passes = 0;
@@ -10860,8 +10860,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
         if (start_moving_after_pass)
         {
-            bool entering_moving_stage = !moving_stage || moving_sources_stage;
-            if (!moving_sources_stage && !moving_destination_todo.empty())
+            bool entering_moving_stage = !moving_stage || moving_trunks_stage;
+            if (!moving_trunks_stage && !moving_destination_todo.empty())
             {
                 for (RouteTask &task : moving_destination_todo)
                 {
@@ -10984,7 +10984,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                          route_todo.size());
             }
 
-            moving_sources_stage = false;
+            moving_trunks_stage = false;
             moving_stage = true;
             fanout_stage = false;
             fanout_preemption_enabled = true;
@@ -11025,7 +11025,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 collectIncompleteRouteTasks(tech->design, route_todo);
             if (audited != 0)
             {
-                moving_sources_stage = false;
+                moving_trunks_stage = false;
                 moving_stage = true;
                 fanout_stage = false;
                 fanout_preemption_enabled = true;

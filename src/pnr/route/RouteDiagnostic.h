@@ -682,7 +682,7 @@ enum class RouteSearchEngine : std::size_t
     repair_fast,
     repair_full,
     moving_destination,
-    moving_source,
+    moving_trunk,
     count
 };
 

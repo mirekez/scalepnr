@@ -1,6 +1,6 @@
 # source_local_output
 
-Verify Source Moving can use a typed LOCAL bridge for its output.
+Verify Moving Trunks can use a typed LOCAL bridge for its output.
 The legal moved register position also needs separate CE and data routes.
 
 ## Fixture

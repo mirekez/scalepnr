@@ -4,13 +4,13 @@
 // A real source move repeatedly proved its first input (about 269,000
 // expansions), only to reject its second input from an independent negative
 // proof. The next output/slot repeated that expensive work on the same tile.
-// Keep that ordering and many exits, but use small, neutral-named topology.
-// The new contract commits a candidate then recursively routes its inputs;
-// this fixture must succeed without any speculative input proof.
+// Exercise recursive input failure at the angle-preferred source placement.
+// Used by fpga.source_input_preflight and fpga.source_input_preflight_open.
 void source_input_preflight_regression(bool connect_second) {
     using namespace routing_tests;
     setenv("SCALEPNR_SOURCE_TIMEOUT_TRACE_MS", "10000", 1);
-    SourceInputFixture f(false, 0, 16);
+    const fpga::Coord first_placement{2,0}, later_placement{1,1};
+    SourceInputFixture f(false, 0, 16, 8, 0, later_placement);
     auto add_slot = [&](fpga::Coord at, fpga::ElementType kind) {
         fpga::Element e;
         e.name = "extra_slot";
@@ -40,26 +40,26 @@ void source_input_preflight_regression(bool connect_second) {
     }
     // The nearest candidate has 32 output choices and a valid first input,
     // but no path to its second input. The later candidate accepts all three.
-    f.edge({6,2},{2,0},169,1500,1500,true);
-    f.terminal({2,0},1500,63);
+    f.edge({6,2},first_placement,169,1500,1500,true);
+    f.terminal(first_placement,1500,63);
     // D has a free terminal and incoming fabric, so local availability alone
     // cannot reject it; that fabric is disconnected from its actual driver.
-    f.edge({3,0},{2,0},1503,1503,1503);
-    f.terminal({2,0},1503,88);
-    f.edge({6,2},{1,0},169,1501,1501,true);
-    f.terminal({1,0},1501,63);
-    f.edge({5,2},{1,0},169,1502,1502,true);
-    f.terminal({1,0},1502,88);
+    f.edge({3,0},first_placement,1503,1503,1503);
+    f.terminal(first_placement,1503,88);
+    f.edge({6,2},later_placement,169,1501,1501,true);
+    f.terminal(later_placement,1501,63);
+    f.edge({5,2},later_placement,169,1502,1502,true);
+    f.terminal(later_placement,1502,88);
     if (connect_second) {
-        f.edge({5,2},{2,0},169,1504,1504,true);
-        f.terminal({2,0},1504,88);
+        f.edge({5,2},first_placement,169,1504,1504,true);
+        f.terminal(first_placement,1504,88);
     }
     for (auto &cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
     f.device.rebuildIncomingDstMasks();
     f.auditAll();
 
     auto &router = f.tech.route;
-    router.moving_stage = router.moving_sources_stage = true;
+    router.moving_stage = router.moving_trunks_stage = true;
     router.route_preemption_enabled = false;
     router.iteration_limit = router.route_suffix_depth_limit = 200;
     router.route_stage_deadline_enabled = true;
@@ -75,10 +75,10 @@ void source_input_preflight_regression(bool connect_second) {
             explicit Capture(std::ostream &out) : old(std::cout.rdbuf(out.rdbuf())) {}
             ~Capture() { std::cout.rdbuf(old); }
         } capture(log);
-        complete = router.moveUnfinishedSource(task,nullptr,&reason);
+        complete = router.moveUnfinishedTrunk(task,nullptr,&reason);
     }
     // Rejection must not discard valid relocation or corrupt existing owners.
-    require(complete && source->tile.peer == &f.tile(connect_second ? fpga::Coord{2,0} : fpga::Coord{1,0}),
+    require(complete && source->tile.peer == &f.tile(connect_second ? first_placement : later_placement),
             "preflight lost the later compatible source placement: " + reason);
     // A placement-only success is insufficient: every incident route must
     // have a published complete binding with all leases owned consistently.
@@ -104,10 +104,12 @@ void source_input_preflight_regression(bool connect_second) {
     // The reachable early placement must be tried even when a later input
     // rejects it. Only that actual recursive failure may select the next one.
     const auto& tried=router.move_tried_placements.at(reinterpret_cast<uintptr_t>(source));
-    const auto early=std::find(tried.begin(),tried.end(),pnr::movingPlacementKey(2,0,0));
+    const auto early=std::find(tried.begin(),tried.end(),
+        pnr::movingPlacementKey(first_placement.x,first_placement.y,0));
     require(early!=tried.end(),"recursive move skipped its reachable first placement");
     if(!connect_second) {
-        const auto later=std::find(tried.begin(),tried.end(),pnr::movingPlacementKey(1,0,0));
+        const auto later=std::find(tried.begin(),tried.end(),
+            pnr::movingPlacementKey(later_placement.x,later_placement.y,0));
         require(later!=tried.end() && early<later,
                 "failed second input did not lead to the next parent placement");
     }

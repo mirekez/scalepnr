@@ -1,6 +1,6 @@
 # source_input_branch_preemption_blocked
 
-Verify Source Moving cannot preempt transit for a disconnected CE path.
+Verify Moving Trunks cannot preempt transit for a disconnected CE path.
 Reachability must include the moved register's real input LOCAL.
 
 ## Fixture
@@ -14,7 +14,7 @@ Reachability must include the moved register's real input LOCAL.
 
 ## Checks
 
-- Attempt the move through the production Source Moving entry.
+- Attempt the move through the production Moving Trunks entry.
 - Require explicit stage failure after the requesting route was cut.
 - Reject the incomplete CE connection.
 - Require zero successful foreign cuts.

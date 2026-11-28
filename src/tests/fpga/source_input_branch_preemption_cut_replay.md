@@ -1,7 +1,7 @@
 # source_input_branch_preemption_cut_replay
 
 Check that a remote source-connected Fanout branch can use Takeoff
-preemption while Source Moving reconnects a register's CE input.
+preemption while Moving Trunks reconnects a register's CE input.
 
 ## Fixture
 

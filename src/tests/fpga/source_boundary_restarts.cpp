@@ -135,7 +135,7 @@ struct RestartFixture {
         }
         f.auditAll();
         auto& router = f.tech.route;
-        router.moving_stage = router.moving_sources_stage = true;
+        router.moving_stage = router.moving_trunks_stage = true;
         router.complete_routes_only = router.preserve_routes = true;
         router.route_recursion_budget = 100;
         router.route_preemption_enabled = true;
@@ -189,7 +189,7 @@ static void run_source_boundary_restarts(bool repeated_packable, bool repeated_i
     std::ostream output(&reuse);
     {
         pnr::RouteCongestionTrace trace(task.net_name,"boundary_route",{},&output);
-        require(router.routeTaskOrFail(task,"Moving sources",2,true,true),
+        require(router.routeTaskOrFail(task,"Moving Trunks",2,true,true),
                 "known CE-compatible source relocation was not completed");
     }
     f.auditAll();
@@ -217,7 +217,7 @@ static void run_source_boundary_restarts(bool repeated_packable, bool repeated_i
         auto* net = fixture.victims[n];
         const auto& owner = net->routes.front();
         const auto& route = owner.owner->wires[owner.route_index];
-        require(fpga::isRouteComplete(route), "Source Moving left a cut transit unfinished");
+        require(fpga::isRouteComplete(route), "Moving Trunks left a cut transit unfinished");
         const bool uses_bypass = std::any_of(route.begin(), route.end(), [&](const fpga::Wire &wire)
         {
             return wire.type == fpga::Wire::WIRE_CROSSBAR &&

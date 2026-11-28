@@ -263,7 +263,7 @@ struct LocalOutputFixture : SourceInputFixture {
 };
 }
 
-// Verify Source Moving uses a typed output bridge and repairs its owner.
+// Verify Moving Trunks uses a typed output bridge and repairs its owner.
 // Used by source_local_output and its protected and disconnected controls.
 void moving_source_local_output_regression() {
   // Prove the entire reference placement, including the real transit cut,
@@ -283,7 +283,7 @@ void moving_source_local_output_regression() {
   }
   for(bool occupied:{false,true}) {
     LocalOutputFixture f(occupied);auto& router=f.tech.route;
-    router.moving_stage=router.moving_sources_stage=true;router.complete_routes_only=true;
+    router.moving_stage=router.moving_trunks_stage=true;router.complete_routes_only=true;
     router.route_preemption_enabled=occupied;
     router.iteration_limit=router.route_suffix_depth_limit=200;router.route_recursion_budget=100;
     if (occupied) {
@@ -307,7 +307,7 @@ void moving_source_local_output_regression() {
     pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0",SourceInputFixture::port(*f.sink,"I0").makeNetName()};
     task.endpoints_prepared=true;bool moved=false;std::string reason;
     size_t released=0;bool retryable=false;
-    const bool done=router.moveUnfinishedSource(task, nullptr, &reason, &released, &moved, &retryable);
+    const bool done=router.moveUnfinishedTrunk(task, nullptr, &reason, &released, &moved, &retryable);
     std::cout<<"LOCAL_OUTPUT_MOVING occupied="<<occupied<<" complete="<<done<<" moved="<<moved<<" reason="<<reason<<'\n';
     require(done && moved && f.source->tile.peer==&f.tile({58,4}) && f.source->pos==0,
         "reverse routing missed the captured LOCAL-bridge output: "+reason);
@@ -320,7 +320,7 @@ void moving_source_local_output_regression() {
       const auto &route = f.victim_sink->wires.front();
       require(fpga::isRouteComplete(route) && std::any_of(route.begin(),route.end(),[](const fpga::Wire &wire)
         { return wire.from == fpga::Coord{58,4} && wire.local == 260 && wire.jump == 4000; }),
-        "Source Moving did not finish the cut LOCAL bridge owner");
+        "Moving Trunks did not finish the cut LOCAL bridge owner");
     }
     require(f.sink->tile.peer==&f.tile({22,7}) && f.control->tile.peer==&f.tile({75,12}) &&
         f.data_driver->tile.peer==&f.tile({41,3}),"moving changed a fixed endpoint");
@@ -329,14 +329,14 @@ void moving_source_local_output_regression() {
   for(bool broken:{false,true}) {
     LocalOutputFixture f(true,!broken);auto& router=f.tech.route;
     f.victim->route_protected=!broken;
-    router.moving_stage=router.moving_sources_stage=true;router.complete_routes_only=true;
+    router.moving_stage=router.moving_trunks_stage=true;router.complete_routes_only=true;
     router.route_preemption_enabled=true;
     router.iteration_limit=router.route_suffix_depth_limit=200;router.route_recursion_budget=100;
     pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0",
         SourceInputFixture::port(*f.sink,"I0").makeNetName()};
     task.endpoints_prepared=true;bool moved=false,retryable=false;std::string reason;
   size_t released=0;
-    require(!router.moveUnfinishedSource(task, nullptr, &reason, &released, &moved, &retryable),
+    require(!router.moveUnfinishedTrunk(task, nullptr, &reason, &released, &moved, &retryable),
         "protected owner or disconnected LOCAL bridge was bypassed");
     require(!moved && f.source->tile.peer==&f.tile({70,6}) &&
         router.route_stats.preempt_success==0,"failed output proof changed placement or transit owner");
@@ -354,14 +354,14 @@ void moving_source_local_output_frontier_regression() {
   // Preserve the same Q/CE/D witness and its owner, with 257 real protected
   // approaches encountered before that deeper cut. No synthetic busy bits.
   LocalOutputFixture f(true,true,257);auto& router=f.tech.route;
-  router.moving_stage=router.moving_sources_stage=true;router.complete_routes_only=true;
+  router.moving_stage=router.moving_trunks_stage=true;router.complete_routes_only=true;
   router.route_preemption_enabled=true;
   router.iteration_limit=router.route_suffix_depth_limit=200;router.route_recursion_budget=100;
   pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0",
       SourceInputFixture::port(*f.sink,"I0").makeNetName()};
   task.endpoints_prepared=true;bool moved=false,retryable=false;std::string reason;
 size_t released=0;
-  const bool done=router.moveUnfinishedSource(task, nullptr, &reason, &released, &moved, &retryable);
+  const bool done=router.moveUnfinishedTrunk(task, nullptr, &reason, &released, &moved, &retryable);
   std::cout<<"LOCAL_OUTPUT_FRONTIER protected="<<f.protected_net->routes.size()
       <<" complete="<<done<<" moved="<<moved<<" cuts="<<router.route_stats.preempt_success
       <<" reason="<<reason<<'\n';
@@ -369,7 +369,7 @@ size_t released=0;
       "protected frontier sample hid the eligible transit cut: "+reason);
   require(router.route_stats.preempt_success==1,"protected frontier caused extra cuts");
   require(fpga::isRouteComplete(f.victim_sink->wires.front()),
-      "Source Moving returned before repairing the cut LOCAL bridge owner");
+      "Moving Trunks returned before repairing the cut LOCAL bridge owner");
   int completed=0;
   for(auto* net:{f.signal,f.enable,f.data_net})for(auto& b:net->routes)
     completed+=b.owner && fpga::isRouteComplete(b.owner->wires[b.route_index]);

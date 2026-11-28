@@ -133,7 +133,7 @@ void moving_source_fan_input_frontier_regression() {
   for(bool connect_branch : {false,true}) {
     SourceInputFixture f(false,0,32);
     auto &router=f.tech.route;
-    router.moving_stage=router.moving_sources_stage=true;
+    router.moving_stage=router.moving_trunks_stage=true;
     router.route_preemption_enabled=true;
     router.iteration_limit=router.route_suffix_depth_limit=200;
     auto [alias,sibling]=f.installCEFrontier(connect_branch);
@@ -157,7 +157,7 @@ void moving_source_fan_input_frontier_regression() {
     router.preserve_routes = !connect_branch;
     try
     {
-      done=router.moveUnfinishedSource(task,&affected,&reason,nullptr,&moved);
+      done=router.moveUnfinishedTrunk(task,&affected,&reason,nullptr,&moved);
     }
     catch (const std::runtime_error &error)
     {

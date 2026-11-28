@@ -886,32 +886,32 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
     require(moving_source_count == 2 && timeout_basic.size() == 2 &&
                 !timeout_basic[0].fanout && !timeout_basic[1].fanout &&
                 timeout_fanout.size() == 3,
-        "Basic handoff lost trunks or released suffixes before Moving sources");
+        "Basic handoff lost trunks or released suffixes before Moving Trunks");
     // Check: source routing presents an incomplete Basic prefix as a reverse
     // docking anchor; absent and completed routes need no anchor recovery.
     require(pnr::movingSourceUsesBackwardAnchor(true, false) &&
                 !pnr::movingSourceUsesBackwardAnchor(false, false) &&
                 !pnr::movingSourceUsesBackwardAnchor(true, true),
-        "Moving sources discarded or misclassified its backward anchor");
+        "Moving Trunks discarded or misclassified its backward anchor");
     // Check: an anchor miss releases only that incomplete route before its
     // replacement search; a successful dock retains the useful prefix.
     require(pnr::movingSourceReleasesPrefixAfterDockMiss(true, false) &&
                 !pnr::movingSourceReleasesPrefixAfterDockMiss(true, true) &&
                 !pnr::movingSourceReleasesPrefixAfterDockMiss(false, false),
-        "Moving sources applied the wrong post-docking prefix policy");
+        "Moving Trunks applied the wrong post-docking prefix policy");
     // Check: an active task, deferred task, or relocation focus independently
-    // keeps the mandatory Moving-sources barrier open.
+    // keeps the mandatory Moving Trunks barrier open.
     require(!pnr::movingSourcesReachedZero(1, 0, false) &&
                 !pnr::movingSourcesReachedZero(0, 1, false) &&
                 !pnr::movingSourcesReachedZero(0, 0, true) &&
                 pnr::movingSourcesReachedZero(0, 0, false),
-        "Moving sources accepted a nonzero trunk state");
+        "Moving Trunks accepted a nonzero trunk state");
     // Check: Fanout starts only after the source barrier and only when every
     // parked suffix still has a completed source trunk.
     require(pnr::fanoutMayStartAfterMovingSources(true, 0) &&
                 !pnr::fanoutMayStartAfterMovingSources(false, 0) &&
                 !pnr::fanoutMayStartAfterMovingSources(true, 1),
-        "Fanout bypassed the Moving-sources trunk invariant");
+        "Fanout bypassed the Moving Trunks trunk invariant");
     // Check: distributed constant roots are accepted only by Const routing,
     // while every ordinary task is rejected from that dedicated stage.
     require(pnr::constantTaskModeIsValid(true, true) &&
@@ -935,7 +935,7 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
     // to the next endpoint instead of rescanning the complete deferred queue.
     require(pnr::movingRelocatesImmediatelyAfterFocus(true) &&
                 pnr::movingRelocatesImmediatelyAfterFocus(false),
-        "Moving sources did not advance after a focused source relocation");
+        "Moving Trunks did not advance after a focused source relocation");
     // Check: an exhausted source waits in a separate retry cycle, so every
     // currently deferred source is selected before that source can recur.
     std::vector<int> fair_deferred_sources{1, 2, 3};
@@ -947,24 +947,24 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
                 retry_sources == std::vector<int>({4}) &&
                 !pnr::activateMovingSourceRetryCycle(fair_deferred_sources,
                                                      retry_sources),
-        "Moving sources allowed an exhausted focus to starve deferred sources");
+        "Moving Trunks allowed an exhausted focus to starve deferred sources");
     fair_deferred_sources.clear();
     require(pnr::activateMovingSourceRetryCycle(fair_deferred_sources,
                                                 retry_sources) &&
                 fair_deferred_sources == std::vector<int>({4}) &&
                 retry_sources.empty(),
-        "Moving sources failed to start its next fair retry cycle");
-    // Check: an outgoing-only focus is required trunk work in Moving sources,
+        "Moving Trunks failed to start its next fair retry cycle");
+    // Check: an outgoing-only focus is required trunk work in Moving Trunks,
     // but the same shape is handed to load routing in destination mode.
     require(!pnr::movingFocusHandsOffToLoads(true, false, true) &&
                 pnr::movingFocusHandsOffToLoads(false, false, true),
-        "Moving sources handed its outgoing trunk to destination routing");
+        "Moving Trunks handed its outgoing trunk to destination routing");
     // Check: an exhausted focused retry may end without a routed fragment only
     // when it has actually scheduled the next source placement.
     require(pnr::movingRelocationSatisfiesProgress(true, true) &&
                 !pnr::movingRelocationSatisfiesProgress(true, false) &&
                 !pnr::movingRelocationSatisfiesProgress(false, true),
-        "pending Moving-sources relocation was treated as routing watchdog");
+        "pending Moving Trunks relocation was treated as routing watchdog");
     struct MovingSourceEndpoint {
         MovingSourceEndpoint* owner = nullptr;
     } driver, adapter0, adapter1;
@@ -982,7 +982,7 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
                     &driver, [](MovingSourceEndpoint* endpoint) {
                         return endpoint->owner;
                     }) == &driver,
-        "Moving sources selected a generated adapter instead of its driver");
+        "Moving Trunks selected a generated adapter instead of its driver");
 
     std::vector<TimeoutTask> old_deferred{{10, false}, {11, true}};
     std::vector<TimeoutTask> active_before_focus{{12, false}, {13, true}};
@@ -1241,7 +1241,7 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
     require(!pnr::canPreemptDuringFocusedMove(true, false),
         "unfocused Moving repair preempted an unrelated route tree");
     require(pnr::canPreemptDuringFocusedMove(true, false, true),
-        "Moving sources disabled Generic trunk preemption");
+        "Moving Trunks disabled Generic trunk preemption");
     require(pnr::canPreemptDuringFocusedMove(false, false),
         "Generic/Fanout routing inherited the Moving preemption guard");
 

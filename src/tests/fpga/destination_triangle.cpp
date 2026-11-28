@@ -217,7 +217,7 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   f.auditAll();
   auto& router=f.tech.route;
   router.moving_stage=router.complete_routes_only=router.preserve_routes=true;
-  router.moving_sources_stage=source_moving;router.route_recursion_budget=200;
+  router.moving_trunks_stage=source_moving;router.route_recursion_budget=200;
   router.route_preemption_enabled=false;
   router.iteration_limit=router.route_suffix_depth_limit=200;
   router.indexSourceRoute(signal,reg,"Q");
@@ -237,7 +237,7 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
     try
     {
         done = source_moving
-            ? router.moveUnfinishedSource(task, &affected, &reason, nullptr, &moved)
+            ? router.moveUnfinishedTrunk(task, &affected, &reason, nullptr, &moved)
             : router.moveUnfinishedCell(task, &affected, &task, &reason);
     }
 
@@ -264,7 +264,7 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
     require(receiver->tile.peer==&dest && complete(*signal,*receiver,trigger_port.c_str()),
         "Destination Moving did not finish the trigger at the reference Tile");
     if(source_moving)require(complete(*other,*receiver,other_port.c_str()) && complete(*output,*reg,"D"),
-        "Source Moving deferred an unfinished input/output instead of completing its routing");
+        "Moving Trunks deferred an unfinished input/output instead of completing its routing");
     for(auto& repair:affected)require(router.routeNetTask(repair),"cannot reconnect triangle I0");
     require(complete(*other,*receiver,other_port.c_str()),"triangle receiver lost its other input");
     bool fabric=false,endpoint=false;

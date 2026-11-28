@@ -1,8 +1,10 @@
 #include "Tech.h"
 #include "Device.h"
+#include "JumpEncoding.h"
 #include "RouteClocks.h"
 #include "tcl_pnr.h"
 
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -652,7 +654,10 @@ void repairTest(Fixture& f, bool swapping, bool crossing=false) {
             "repair reassigned a clock domain");
 }
 
-void dataRoutingTest(Fixture& f) {
+// Route ordinary data and an asynchronous crossing in a two-clock design.
+// Used by multi_clock.data_routing.
+void dataRoutingTest(Fixture& f)
+{
     f.clocks();
     auto* cdc = f.reg("cdc_sink", f.slow_buffer);
     f.connect(f.conn(f.fast_source, "Q"), f.conn(cdc, "D"));
@@ -668,12 +673,29 @@ void dataRoutingTest(Fixture& f) {
         cb.rememberConnName(from_type, from, to_type, to,
             *cb.nodeName(from_type, from), *cb.nodeName(to_type, to));
     };
-    fpga::Coord directions[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
-    for (int node = 0; node < 12; ++node) {
+    constexpr fpga::Coord directions[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+    constexpr int lanes = 3;
+    std::array<int, std::size(directions) * lanes> nodes;
+    for (size_t direction = 0; direction < std::size(directions); ++direction)
+    {
+        const auto delta = directions[direction];
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            nodes[direction * lanes + lane] =
+                fpga::jumpIndexForDelta(delta.x, delta.y, lane);
+        }
+
+    }
+
+    for (size_t index = 0; index < nodes.size(); ++index)
+    {
+        const int node = nodes[index];
         cb.rememberNodeName(fpga::CB_NODE_SRC, node, "SRC_" + std::to_string(node));
         cb.rememberNodeName(fpga::CB_NODE_DST, node, "DST_" + std::to_string(node));
         fpga::CBType::ResolvedJump jump;
-        jump.delta = directions[node / 3]; jump.target_cb_type_id = 0; jump.dsts.jump = bit(node);
+        jump.delta = directions[index / lanes];
+        jump.target_cb_type_id = 0;
+        jump.dsts.jump = bit(node);
         cb.dst_by_src[node].push_back(jump);
         arc(fpga::CB_NODE_SRC, node, fpga::CB_NODE_DST, node);
         for (int local : {1, 16}) {
@@ -688,10 +710,13 @@ void dataRoutingTest(Fixture& f) {
         }
         cb.valid_dst_nodes |= bit(node);
     }
-    for (int dst = 0; dst < 12; ++dst) for (int src = 0; src < 12; ++src) {
-        cb.dst_src[dst].jump |= bit(src);
-        arc(fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, src);
-    }
+    for (int dst : nodes)
+        for (int src : nodes)
+        {
+            cb.dst_src[dst].jump |= bit(src);
+            arc(fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, src);
+        }
+
     cb.rebuildOutgoingSrcs(); cb.ensureDerivedMasks();
     for (auto& tile : device.tile_grid) { tile.cb_type = &cb; tile.cb.type = &cb; }
     device.rebuildIncomingDstMasks();

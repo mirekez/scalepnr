@@ -13,18 +13,18 @@ void finalize(SourceInputFixture& f) {
     f.device.rebuildIncomingDstMasks();
 }
 
-// Verify that Source Moving reports a blocked sink even if Destination Moving could move it.
+// Verify Moving Trunks fails at a blocked fixed sink and prove its alternate site.
 // Used by source_exhausted_budget_retry_regression().
-void source_failure_keeps_blocked_sink_placed()
+void source_failure_keeps_blocked_fixed_sink_placed()
 {
     SourceInputFixture f(false);
     auto &router = f.tech.route;
-    router.moving_stage = router.moving_sources_stage = true;
+    router.moving_stage = router.moving_trunks_stage = true;
     router.complete_routes_only = true;
     router.route_preemption_enabled = false;
     router.route_recursion_budget = 100;
     router.iteration_limit = router.route_suffix_depth_limit = 200;
-    f.sink->outline.fixed = false;
+    f.sink->outline.fixed = true;
     auto &old_sink = f.tile({0, 0});
     auto &new_sink = f.tile({5, 0});
     new_sink.tile_type->elements = old_sink.tile_type->elements;
@@ -56,15 +56,16 @@ void source_failure_keeps_blocked_sink_placed()
         SourceInputFixture::port(*f.sink, "I0").makeNetName()};
     task.endpoints_prepared = true;
     std::string reason;
-    require(!router.moveUnfinishedSource(task, nullptr, &reason) &&
+    require(!router.moveUnfinishedTrunk(task, nullptr, &reason) &&
                 reason.find("free_sink_ingress=0") != std::string::npos &&
                 f.sink->tile.peer == &old_sink && f.source->tile.peer == &f.tile({7, 0}) &&
                 f.sink->wires.empty() && router.pending_route_todo.empty() &&
                 fpga::isRouteComplete(owner->wires.front()),
-            "Source Moving did not fail at the blocked ingress: " + reason);
+            "Moving Trunks did not fail at the blocked fixed ingress: " + reason);
     f.auditAll();
 
-    router.moving_sources_stage = false;
+    f.sink->outline.fixed = false;
+    router.moving_trunks_stage = false;
     require(router.moveUnfinishedDestination(task, nullptr, &reason, false) &&
                 f.sink->tile.peer == &new_sink && router.routeTaskIsComplete(task),
             "Destination Moving could not use the fixture's free sink placement: " + reason);
@@ -76,14 +77,14 @@ void source_failure_keeps_blocked_sink_placed()
 // Verify failure at a blocked sink and retry after opening a disconnected trunk.
 // Used by fpga.source_exhausted_budget_retry.
 void source_exhausted_budget_retry_regression() {
-    source_failure_keeps_blocked_sink_placed();
+    source_failure_keeps_blocked_fixed_sink_placed();
     SourceInputFixture f(false);
     // This checks a failed trace, not an input failure after a committed move.
     // Retain all transit resources but provide no alternate packing location.
     for (auto at : {fpga::Coord{1,0}, fpga::Coord{2,0}})
         f.tile(at).tile_type->elements.clear();
     auto& router = f.tech.route;
-    router.moving_stage = router.moving_sources_stage = true;
+    router.moving_stage = router.moving_trunks_stage = true;
     router.complete_routes_only = true;
     router.route_recursion_budget = 100;
     router.route_preemption_enabled = false;
@@ -134,7 +135,7 @@ void source_exhausted_budget_retry_regression() {
     task.endpoints_prepared = true;
     bool moved = false;
     std::string reason;
-    require(!router.moveUnfinishedSource(task, nullptr, &reason, nullptr, &moved),
+    require(!router.moveUnfinishedTrunk(task, nullptr, &reason, nullptr, &moved),
             "disconnected source unexpectedly found a CE-compatible relocation");
     unchanged();
 
@@ -147,7 +148,7 @@ void source_exhausted_budget_retry_regression() {
     // it between calls, so rebuild the router's cached physical reverse graph.
     router.docking_resolved_arcs = {};
     router.docking_resolved_arcs_complete = false;
-    require(router.moveUnfinishedSource(task, nullptr, &reason, nullptr, &moved) && !moved &&
+    require(router.moveUnfinishedTrunk(task, nullptr, &reason, nullptr, &moved) && !moved &&
             f.source->tile.peer == &f.tile({7,0}) && f.sink->wires.size() == 1 &&
             fpga::isRouteComplete(f.sink->wires.front()),
             "new physical continuation did not complete at the current placement");

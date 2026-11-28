@@ -275,7 +275,7 @@ void fanout_search_budget_regression(int mode)
                 "unreachable connection was counted as success");
         require(!f.complete(later) && later->wires.empty(),
                 "Fanouts continued with a later connection after soft failure");
-        require(f.tech.route.moving_stage && !f.tech.route.moving_sources_stage,
+        require(f.tech.route.moving_stage && !f.tech.route.moving_trunks_stage,
                 "soft failure did not immediately enter destination routing");
         require(!f.tech.route.route_stage_deadline_expired &&
                     !f.tech.route.route_stage_watchdog_expired,
@@ -309,7 +309,7 @@ void fanout_search_budget_regression(int mode)
             // it must fail without changing the trunk or committing a wandering
             // suffix.
             require(f.tech.route.moving_stage &&
-                        !f.tech.route.moving_sources_stage,
+                        !f.tech.route.moving_trunks_stage,
                     "blocked Fanout did not reach Moving destinations");
             require(f.tech.route.route_stats.edge_accepted > 0,
                     "blocked search was never attempted");

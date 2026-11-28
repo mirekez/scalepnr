@@ -10,7 +10,7 @@ Install 257 real protected branches before the eligible blocker.
 Use a single eligible transit owner at the legal driver position.
 Give that owner a bypass into its retained suffix.
 Preserve distinct protected owner leases.
-Invoke normal Source Moving with preemption enabled.
+Invoke normal Moving Trunks with preemption enabled.
 
 ## Checks
 

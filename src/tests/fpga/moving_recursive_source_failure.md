@@ -1,6 +1,6 @@
 # moving_recursive_source_failure
 
-Verify Source Moving rejects a disconnected recursive input.
+Verify Moving Trunks rejects a disconnected recursive input.
 The failed input belongs to the grandchild of the original source move.
 
 ## Fixture
@@ -10,7 +10,7 @@ Give the first two moves legal occupied-input routing work.
 Remove the path that would have completed the most upstream input.
 Reserve unrelated transit routes with registered owners.
 Keep genuine live placement and branch choices.
-Call the normal Source Moving entry point.
+Call the normal Moving Trunks entry point.
 
 ## Checks
 
