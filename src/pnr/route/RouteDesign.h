@@ -619,7 +619,8 @@ struct RouteDesign
     // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
     size_t collectMovingFocusTasks(rtl::Inst &inst, std::vector<RouteTask> &tasks);
     // Relocate unfinished endpoints and publish the remaining routing work.
-    // Called by RouteDesign::routeDesign(), with calls in 7.5_moving_preserves_deferred_fanout.cpp and 7.6_unattempted_fanout_at_placed_sink.cpp.
+    // Called by RouteDesign::routeDesign(), with calls in 7.5_moving_preserves_deferred_fanout.cpp,
+    // 7.6_unattempted_fanout_at_placed_sink.cpp and 7.8_restore_takeoff_after_failed_repair.cpp.
     bool performMovingRelocation(
         MovingStageState<RouteTask> &moving, int &low_progress_passes,
         std::span<route_detail::RouteStageReport> stage_reports,
@@ -660,7 +661,8 @@ struct RouteDesign
     // Report unsuccessful whole-connection attempts without treating them as complete.
     // Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(),
     // with calls in 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
-    // 7.7_nested_trunk_displaced_fanout.cpp, arena_test.cpp, basic_transit_local.cpp, fanout_local_trunk.cpp,
+    // 7.7_nested_trunk_displaced_fanout.cpp, 7.8_restore_takeoff_after_failed_repair.cpp, arena_test.cpp,
+    // basic_transit_local.cpp, fanout_local_trunk.cpp,
     // fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp,
     // moving_foreign_victim.cpp, moving_incident_retry.cpp, moving_test.cpp, source_boundary_restarts.cpp,
     // source_candidate_inputs.cpp, source_input_branch_preemption.cpp and source_input_preemption.cpp.
@@ -758,11 +760,12 @@ struct RouteDesign
     // Each indexed net has distinct bindings and physical source exits to inspect.
     bool sourceTreeHasCompleteExit(rtl::Inst &from,
                                    const std::string &from_port) const;
-    // Decide whether the task's driver needs a new placement during Moving Trunks.
-    // Called by RouteDesign::performMovingRelocation(), with calls in moving_test.cpp and source_candidate_inputs.cpp.
+    // Check whether this driver has neither a committed nor a free Takeoff at its placement.
+    // Called by performMovingRelocation() and routeTaskOrFail(), with calls in
+    // 7.8_restore_takeoff_after_failed_repair.cpp, moving_test.cpp and source_candidate_inputs.cpp.
     bool movingSourceNeedsRelocation(const RouteTask &task) const;
     // Release this net and queue each bound sink after Repair exhaustion.
-    // Called by blocking Repair and by Moving for displaced outputs and Const loads.
+    // Called by blocking Repair and by Moving for displaced outputs and Const loads, with a call in 7.8_restore_takeoff_after_failed_repair.cpp.
     void unrouteFailedRepair(rtl::Net &net);
     // Count every routed branch that starts from the same physical source pin.
     // Used in moving_test.cpp.

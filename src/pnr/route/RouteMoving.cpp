@@ -2225,8 +2225,8 @@ size_t RouteDesign::retireCompletedMovingTasks(std::vector<RouteTask> &tasks)
     return dropped;
 }
 
-// Decide whether the task's driver needs a new placement during Moving Trunks.
-// Called by RouteDesign::performMovingRelocation(), with calls in moving_test.cpp and source_candidate_inputs.cpp.
+// Check whether this driver has neither a committed nor a free Takeoff at its placement.
+// Called by performMovingRelocation() and routeTaskOrFail(), with calls in 7.8_restore_takeoff_after_failed_repair.cpp, moving_test.cpp and source_candidate_inputs.cpp.
 bool RouteDesign::movingSourceNeedsRelocation(const RouteTask &task) const
 {
     if (!task.from || !task.from->tile.peer || !task.from->cell_ref.peer)
@@ -8859,7 +8859,8 @@ size_t RouteDesign::collectMovingFocusTasks(rtl::Inst &inst, std::vector<RouteTa
 }
 
 // Relocate unfinished endpoints and publish the remaining routing work.
-// Called by RouteDesign::routeDesign(), with calls in 7.5_moving_preserves_deferred_fanout.cpp and 7.6_unattempted_fanout_at_placed_sink.cpp.
+// Called by RouteDesign::routeDesign(), with calls in 7.5_moving_preserves_deferred_fanout.cpp,
+// 7.6_unattempted_fanout_at_placed_sink.cpp and 7.8_restore_takeoff_after_failed_repair.cpp.
 bool RouteDesign::performMovingRelocation(
     MovingStageState<RouteTask> &moving, int &low_progress_passes,
     std::span<route_detail::RouteStageReport> stage_reports,
@@ -8977,8 +8978,6 @@ bool RouteDesign::performMovingRelocation(
         return true;
     };
 
-    auto source_needs_move = [&](const RouteTask &task)
-    { return movingSourceNeedsRelocation(task); };
     auto relocation_target = [&](const RouteTask &task)
     {
         if (moving_trunks_stage)
@@ -9035,39 +9034,8 @@ bool RouteDesign::performMovingRelocation(
                    (target == moving_focus_inst || !move_blocked(target));
         }
 
-        if (!moving_trunks_stage && source_needs_move(task))
-        {
-            NodeMask output_nodes =
-                task.from && task.from->tile.peer &&
-                        task.from->cell_ref.peer
-                    ? task.from->tile->getOutputPinNodes(
-                          task.from->cell_ref->type, task.from_port,
-                          task.from->pos)
-                    : NodeMask{};
-            failRouting(&task, "invalid driver relocation");
-            PNR_ASSERT(
-                false,
-                "routeDesign moving tried to move driver inst='{}' "
-                "type='{}' "
-                "port='{}' at ({},{})/{} for net='{}' to sink='{}'/'{}'; "
-                "driver "
-                "takeoff must be solved in Generic routing, "
-                "output_nodes={}",
-                task.from ? task.from->makeName(FULL_NAME_LIMIT)
-                          : std::string{},
-                task.from && task.from->cell_ref.peer
-                    ? task.from->cell_ref->type
-                    : std::string{},
-                task.from_port,
-                task.from && task.from->tile.peer ? task.from->tile->coord.x
-                                                  : -1,
-                task.from && task.from->tile.peer ? task.from->tile->coord.y
-                                                  : -1,
-                task.from ? task.from->pos : -1, task.net_name,
-                task.to ? task.to->makeName(FULL_NAME_LIMIT)
-                        : std::string{},
-                task.to_port, maskString(output_nodes));
-        }
+        if (!moving_trunks_stage && movingSourceNeedsRelocation(task))
+            return true;
 
         rtl::Inst *placement_target = relocation_target(task);
         if (pnr::movingQueuedTaskInvalidatesFinishedMark(
@@ -9453,6 +9421,11 @@ bool RouteDesign::performMovingRelocation(
             continue;
         }
 
+        // An exhausted Repair may return a task whose source tree was released.
+        // Let the whole-task dispatcher restore Takeoff before moving its sink.
+        if (!moving_trunks_stage && !moving_focus_inst && movingSourceNeedsRelocation(task))
+            return false;
+
         if (!can_move_task(task))
         {
             rtl::Inst *target = relocation_target(task);
@@ -9502,17 +9475,6 @@ bool RouteDesign::performMovingRelocation(
 
             move_task.to = moving_trunks_stage ? moving_focus_inst
                                                 : relocation_target(task);
-        }
-
-        else if (!moving_trunks_stage && source_needs_move(task) &&
-                 is_movable_inst(task.from))
-        {
-            failRouting(&task, "invalid driver relocation");
-            PNR_ASSERT(
-                false,
-                "routeDesign moving tried to move driver inst='{}' for net "
-                "'{}'; driver takeoff must be solved in Generic routing",
-                task.from->makeName(FULL_NAME_LIMIT), task.net_name);
         }
 
         if (!moving_focus_inst)
@@ -9887,7 +9849,7 @@ bool RouteDesign::performMovingRelocation(
                 task.to && task.to->tile.peer ? task.to->tile->coord.y : -1,
                 task.to ? task.to->pos : -1, task.fanout, task.attempt,
                 is_movable_inst(task.from), is_movable_inst(task.to),
-                source_needs_move(task));
+                movingSourceNeedsRelocation(task));
         }
 
         // With every remaining sink on cooldown, no relocation can advance

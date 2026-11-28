@@ -217,6 +217,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      deferred branch with no previous attempt or binding through the ordinary
      Moving task dispatcher. It checks the current Grounding before moving
      the cell and changing its other connections.
+     When blocking Repair releases a net and a queued task has no committed or
+     free Takeoff, the same dispatcher runs the trunk search after trying the
+     current endpoints. It can recover an occupied Takeoff at the driver or
+     move the driver after verifying Grounding.
    7.7. **Displaced outputs after Fanouts.** If a recursive Moving Trunks call
      moves an input driver during Moving destinations, its former outputs
      resume as deferred branches of the current stage. Their replacement
