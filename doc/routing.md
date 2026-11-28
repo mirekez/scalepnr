@@ -90,7 +90,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      free physical landing DSTs by Tile. The reverse search intersects those
      DSTs with the first relay's arrivals that can reach its chosen SRC.
      Each expansion for this join uses the same Grounding budget as the
-     recursive search through longer paths to the exact anchor.
+     recursive search through longer paths to the exact anchor. Sink-side full search also
+     follows longer free JOINT chains to the mapped LOCAL, checking each JOINT
+     against live occupancy and packed input reservations under the same budget.
    3.3. docking_sink_preemption: **Endpoint preemption proof.** If free routing fails,
      `traceFixedConnection()` can preempt only after bounded Grounding proves
      a complete path. The proof identifies the occupied first jump for
