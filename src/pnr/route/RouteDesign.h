@@ -686,7 +686,6 @@ void dumpTimeoutQueue(const std::vector<RouteDesign::RouteTask> &tasks,
 namespace pnr::route_detail
 {
 
-inline constexpr size_t fixed_trace_budget = 200;
 struct RouteSearchReport;
 
 bool traceFixedConnection(

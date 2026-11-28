@@ -4,11 +4,18 @@
 
 #include "Device.h"
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
 namespace pnr
 {
+
+namespace route_detail
+{
+// Shared expansion allowance for fixed-position traces and bounded Docking probes.
+inline constexpr std::size_t fixed_trace_budget = 200;
+}
 
 // Placement invalidates both reservation maps; a remote LOCAL arrival may
 // reach a tile before any DST placement probe has initialized those maps.
