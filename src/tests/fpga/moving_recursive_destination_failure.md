@@ -27,3 +27,4 @@ Reject broad source- or gap-search proofs during Moving.
 ## History
 
 Align the negative control with blocking recursive routing.
+The hard failure identifies the disconnected grandchild and both physical ports.

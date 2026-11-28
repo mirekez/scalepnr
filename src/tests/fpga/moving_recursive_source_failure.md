@@ -27,3 +27,4 @@ Require no broad input proof.
 ## History
 
 Check rejection and failure propagation without an unrelated transit cut.
+The hard failure identifies the disconnected grandchild and both physical ports.
