@@ -20,6 +20,8 @@ class RouteTaskTiming
   public:
     inline static thread_local RouteTaskTiming *current = nullptr;
 
+    // Start a nested timing record for the selected route task and phase.
+    // Called by TaskCongestionDiagnostic::TaskCongestionDiagnostic(), with calls in task_timing.cpp.
     RouteTaskTiming(std::string_view phase, std::string_view route = {})
         : parent(current), phase(phase),
           route(route.empty() && parent ? parent->route : route)
@@ -42,6 +44,8 @@ class RouteTaskTiming
                   << " route=" << std::quoted(this->route) << '\n';
     }
 
+    // Report elapsed task time and restore the enclosing timing record.
+    // Called on scope exit in TaskCongestionDiagnostic::TaskCongestionDiagnostic(), with calls in task_timing.cpp.
     ~RouteTaskTiming()
     {
         if (!active)
@@ -66,9 +70,15 @@ class RouteTaskTiming
         current = parent;
     }
 
+    // Prevent copying the active RouteTaskTiming scope.
+    // A deleted overload has no call sites.
     RouteTaskTiming(const RouteTaskTiming &) = delete;
+    // Prevent assignment of the active RouteTaskTiming scope.
+    // A deleted overload has no call sites.
     RouteTaskTiming &operator=(const RouteTaskTiming &) = delete;
 
+    // Report whether timing is active for this route-task scope.
+    // Used in task_timing.cpp.
     bool enabled() const
     {
         return active;
@@ -113,7 +123,7 @@ struct RouteWatchdogDiagnostics
     unsigned depth = 0;
 
     // Arm diagnostic sampling once the watchdog detects stalled routing.
-    // Used by RouteDesign.cpp, moving_test.cpp, and routing_test.cpp.
+    // Called by RouteDesign::routeStageSearchCancelled(), with calls in moving_test.cpp and routing_test.cpp.
     void detect(unsigned attempts)
     {
         if (!watchdog_detected)
@@ -125,14 +135,14 @@ struct RouteWatchdogDiagnostics
     }
 
     // Mark entry to a routing attempt and count only the outer attempt.
-    // Used by TaskCongestionDiagnostic and routing_test.cpp.
+    // Called by TaskCongestionDiagnostic::TaskCongestionDiagnostic(), with calls in routing_test.cpp.
     bool beginAttempt()
     {
         return depth++ == 0 && watchdog_detected && watchdog_attempts != 0;
     }
 
     // Consume one diagnostic attempt after the outer routing call finishes.
-    // Used by TaskCongestionDiagnostic and routing_test.cpp.
+    // Called by RouteDesign::finishWatchdogAttempt(), with calls in routing_test.cpp.
     bool endAttempt(bool counted)
     {
         if (depth != 0)
@@ -144,7 +154,7 @@ struct RouteWatchdogDiagnostics
     }
 
     // Check whether watchdog diagnostics have used their attempt allowance.
-    // Used by RouteDesign.cpp and routing_test.cpp.
+    // Called by RouteDesign::routeStageSearchCancelled(), with calls in routing_test.cpp.
     bool exhausted() const
     {
         return watchdog_detected && watchdog_attempts == 0;
@@ -161,7 +171,7 @@ class RouteProgressWatchdog
     static constexpr unsigned default_low_progress_windows = 10;
 
     // Initialize the progress window for a routing stage.
-    // Used by RouteDesign::resetRouteProgressWatchdog and routing_test.cpp.
+    // Called by RouteDesign::resetRouteProgressWatchdog(), with calls in moving_test.cpp and routing_test.cpp.
     void
     reset(size_t remaining_tasks, Clock::time_point now,
           std::chrono::seconds window = std::chrono::seconds(60),
@@ -180,7 +190,7 @@ class RouteProgressWatchdog
     }
 
     // Sample queue reduction and latch a stalled routing stage.
-    // Used by RouteDesign.cpp and routing_test.cpp.
+    // Called by RouteDesign::routeStageSearchCancelled(), with calls in routing_test.cpp.
     RouteProgressSample observe(size_t remaining_tasks, Clock::time_point now)
     {
         current_tasks = remaining_tasks;
@@ -234,7 +244,7 @@ class RouteProgressWatchdog
     }
 
     // Indicate whether queue work keeps the watchdog active.
-    // Used by RouteDesign.cpp.
+    // No in-tree callers.
     bool enabled() const
     {
         return active;
@@ -258,21 +268,21 @@ class RouteStageTimeCharge
 {
   public:
     // Start charging scheduler time to the current stage.
-    // Used by RouteDesign.cpp and repair_prefixes.cpp.
+    // Called by RouteDesign::routeDesign(), with calls in repair_prefixes.cpp.
     explicit RouteStageTimeCharge(double &stage_seconds)
         : stage_seconds(stage_seconds), start(std::chrono::steady_clock::now())
     {
     }
 
     // Add elapsed time when a scheduler iteration leaves scope.
-    // Used by RouteDesign.cpp and repair_prefixes.cpp.
+    // Called on scope exit in RouteDesign::routeDesign(), with calls in repair_prefixes.cpp.
     ~RouteStageTimeCharge()
     {
         finish();
     }
 
     // Add elapsed time once and return the charge.
-    // Used by the scheduler, the destructor, and repair_prefixes.cpp.
+    // Called by RouteDesign::routeDesign() and RouteStageTimeCharge::~RouteStageTimeCharge().
     double finish()
     {
         if (!active)
@@ -295,14 +305,15 @@ class RouteStageTimeCharge
     bool active = true;
 };
 
-// Used by repair_prefixes.cpp, RouteDesign.cpp.
+// Return the time remaining in the routing stage, clamped at zero.
+// Called by RouteDesign::routeDesign(), with calls in repair_prefixes.cpp.
 inline double routeStageSecondsRemaining(double elapsed, double budget)
 {
     return elapsed < budget ? budget - elapsed : 0.0;
 }
 
 // A logical stage has one cumulative budget across all of its re-entries.
-// Used by repair_prefixes.cpp, RouteDesign.cpp.
+// Called by RouteDesign::routeDesign(), with calls in repair_prefixes.cpp.
 inline bool routeStageTimeoutIsFatal(double elapsed, double budget,
                                      bool tasks_remain)
 {
@@ -310,7 +321,7 @@ inline bool routeStageTimeoutIsFatal(double elapsed, double budget,
 }
 
 // Moving stages have no routing successor; Basic/Fanouts finalize their pass.
-// Used by moving_test.cpp, RouteDesign.cpp.
+// Called by RouteDesign::routeDesign(), with calls in moving_test.cpp.
 inline bool routeStageEntryTimeoutRequiresFailure(bool timeout_reached,
                                                   bool terminal_stage)
 {
@@ -318,7 +329,7 @@ inline bool routeStageEntryTimeoutRequiresFailure(bool timeout_reached,
 }
 
 // A soft stage report must not prevent the already-selected routing handoff.
-// Used by routing_test.cpp, RouteDesign.cpp.
+// Called by RouteDesign::routeDesign(), with calls in routing_test.cpp.
 inline bool routeStageTimeoutRequiresFailure(bool timeout_reached,
                                              bool can_handoff)
 {
@@ -326,7 +337,7 @@ inline bool routeStageTimeoutRequiresFailure(bool timeout_reached,
 }
 
 // Soft stages report at pass finalization; terminal stages stop immediately.
-// Used by routing_test.cpp, RouteDesign.cpp.
+// Called by RouteDesign::routeDesign(), with calls in routing_test.cpp.
 inline bool routeStageWatchdogRequiresFailure(bool watchdog_expired,
                                               bool terminal_stage)
 {

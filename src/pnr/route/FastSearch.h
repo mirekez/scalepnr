@@ -25,7 +25,7 @@ struct BackwardDstCursor
     bool initialized = false;
 
     // Discard the cursor for the previous reverse SRC or bridge.
-    // Used by TraceRouteBackward when its connected DST mask changes.
+    // Called by TraceRouteBackward::next().
     void reset()
     {
         bucket = nullptr;
@@ -81,32 +81,49 @@ struct ForwardHopChoice
 using DirectionMasks = fpga::CBType::StateTable<fpga::CBJumpState>;
 
 // Choose one angle-ranked exit, incoming link, or single intra-CB bridge.
+// Called by FullSearch::orderedSrcNodes(), RouteDesign::routeOutTry(), RouteDesign::visitTakeoffJumps(),
+// RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(), RouteRepair::next(),
+// TraceRouteForward::candidates() and fastSearch(), with calls in angle_priority.cpp.
 int fastSearch(const fpga::CBType &type, fpga::Coord angle,
                FastSearchCursor &cursor, const NodeMask &allowed);
+// Find the next angle-ranked exit reachable from the specified typed Crossbar node.
+// Used in angle_priority.cpp and fanout_gap_replay.cpp.
 int fastSearch(fpga::CBType &type, fpga::Coord angle, FastSearchCursor &cursor,
                fpga::CBNodeNameType from_type, int from_node);
+// Select a reverse DST using an already filtered mask.
+// Called by Docking::visitBackwardTerminals().
 int fastSearch(const DirectionMasks *directions, fpga::Coord angle,
                BackwardDstCursor &cursor, const NodeMask &allowed);
+// Select a reverse DST by applying the live occupancy to its direct mask.
+// Called by TraceRouteBackward::next().
 int fastSearch(const DirectionMasks *directions, fpga::Coord angle,
                BackwardDstCursor &cursor, const NodeMask &connected,
                const NodeMask &occupied);
+// Read the next reverse physical source from the current angle bucket.
+// Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
+// Empty angle buckets must be skipped before reading the next incoming link.
 const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
                                         fpga::Coord angle);
+// Continue through caller-filtered LOCAL and JOINT masks.
+// Called by TraceRouteBackward::next().
 CrossbarBridge fastSearch(CrossbarBridgeCursor &cursor, const NodeMask &locals,
                           const NodeMask &joints);
+// Rank all one-bridge and direct SRC exits on the same angle table.
+// Called by TraceRouteForward::next(), with calls in angle_priority.cpp.
 ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
                             fpga::CBNodeNameType arrival_type, int arrival,
                             const ForwardSearchMasks &masks,
                             ForwardHopCursor &cursor, const fpga::CBState &state,
                             const NodeMask &pin_leases, bool probe_local_terminal,
                             const NodeMask &excluded);
+// Borrow the three direct-connectivity masks for this arrival node.
+// Called by TraceRouteForward::next(), with calls in angle_priority.cpp.
 ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
                                       fpga::CBNodeNameType arrival, int node);
 
 
-// Build an ordering-only state that can expose leased sources to preemption
-// checks.
-// Used by routing_test.cpp.
+// Build an ordering-only state that can expose leased sources to preemption checks.
+// No in-tree callers.
 inline fpga::CBState sourceCandidateIterationState(const fpga::CBState &live,
                                                    NodeMask candidate_sources,
                                                    bool include_leased_sources)
@@ -127,8 +144,9 @@ struct FailedEdgePolicy
 };
 
 // Every exhausted incoming exit is remembered, even if its bit was already set.
+// Used in routing_test.cpp.
+//
 // Advancing the parent's cursor never depends on whether the mask changed.
-// Used by routing_test.cpp.
 inline FailedEdgePolicy failedEdgePolicy(bool has_parent,
                                          bool has_incoming_jump)
 {
@@ -140,9 +158,8 @@ inline FailedEdgePolicy failedEdgePolicy(bool has_parent,
 
 }
 
-// Keep leased source bits visible only when the caller will inspect their route
-// owners.
-// Used by routing_test.cpp.
+// Keep leased source bits visible only when the caller will inspect their route owners.
+// Used in routing_test.cpp.
 inline NodeMask availableSourceCandidates(NodeMask candidates,
                                           const fpga::CBState &live,
                                           bool include_leased_sources)
@@ -156,17 +173,17 @@ inline NodeMask availableSourceCandidates(NodeMask candidates,
     return available;
 }
 
-// Free candidates are always tried before the optional leased-source preemption
-// phase.
-// Used by routing_test.cpp.
+// Free candidates are always tried before the optional leased-source preemption phase.
+// Used in routing_test.cpp.
 inline bool sourceCandidateInPhase(bool leased, int phase)
 {
     return phase == 0 ? !leased : leased;
 }
 
-// A route starting at a destination reuses it only when a committed trunk
-// already owns the bit. A partial-route landing is unleased and must own it.
-// Used by routing_test.cpp.
+// A route starting at a destination reuses it only when a committed trunk already owns the bit.
+// Used in routing_test.cpp.
+//
+// A partial-route landing is unleased and must own it.
 inline bool routeStartReusesDestination(const fpga::CBState &state,
                                         bool branch_from_existing,
                                         bool start_from_dst, int dst)

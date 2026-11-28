@@ -28,6 +28,9 @@ struct ConstantSink
     std::string port;
 };
 
+// Collect inputs driven by the requested constant in eligible design instances.
+// Called by RouteVCC::prepareConstantDesign() and collectConstantSinks().
+// Each child and connected input can contribute a different constant load.
 void collectConstantSinks(rtl::Inst &inst, rtl::Conn *constant,
                           std::vector<ConstantSink> &sinks)
 {
@@ -54,6 +57,8 @@ void collectConstantSinks(rtl::Inst &inst, rtl::Conn *constant,
 
 }
 
+// Create the LUT cell and output port for a generated constant source.
+// Called by makeSource().
 Referable<rtl::Cell> *makeSourceCell(rtl::Inst &model, int designator, bool one)
 {
     auto *cell = new Referable<rtl::Cell>();
@@ -77,6 +82,8 @@ Referable<rtl::Cell> *makeSourceCell(rtl::Inst &model, int designator, bool one)
     return cell;
 }
 
+// Instantiate and connect the generated constant driver at the top of the design.
+// Called by RouteVCC::prepareConstantDesign().
 rtl::Inst &makeSource(technology::Tech &tech, rtl::Inst &model, int designator,
                       bool one)
 {
@@ -94,6 +101,8 @@ rtl::Inst &makeSource(technology::Tech &tech, rtl::Inst &model, int designator,
     return source;
 }
 
+// Append a named physical net and assign its generated designator.
+// Called by RouteVCC::prepareConstantDesign().
 rtl::Net &makeNet(rtl::Module &module, int designator, const std::string &name)
 {
     rtl::Net &net = module.nets.emplace_back();
@@ -104,21 +113,29 @@ rtl::Net &makeNet(rtl::Module &module, int designator, const std::string &name)
 
 } // namespace
 
+// Bind the constant-route preparer to the technology design and device.
+// Called by RouteDesign::routeDesign(), with calls in src/tests/pnr/pnr.cpp.
 pnr::RouteVCC::RouteVCC(technology::Tech &tech, fpga::Device &device)
     : tech_(tech), device_(device)
 {
 }
 
+// Prepare the constant-one loads and their physical source bindings.
+// Called by RouteDesign::routeDesign(), with calls in src/tests/pnr/pnr.cpp.
 pnr::RouteVCC::PreparedRoutes pnr::RouteVCC::prepareDesign()
 {
     return prepareConstantDesign(tech_.design.VCC, true);
 }
 
+// Prepare the constant-zero loads and their physical source bindings.
+// Called by RouteDesign::routeDesign(), with calls in src/tests/pnr/pnr.cpp.
 pnr::RouteVCC::PreparedRoutes pnr::RouteVCC::prepareGroundDesign()
 {
     return prepareConstantDesign(tech_.design.GND, false);
 }
 
+// Build the constant nets and source-to-load bindings for the requested polarity.
+// Called by RouteVCC::prepareDesign() and RouteVCC::prepareGroundDesign().
 pnr::RouteVCC::PreparedRoutes
 pnr::RouteVCC::prepareConstantDesign(rtl::Conn *constant, bool one)
 {

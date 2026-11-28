@@ -24,6 +24,9 @@ using RouteStartNodes =
 struct TraceRouteForward
 {
     // Select angle-ranked candidates for the shared Basic/Fanouts trace.
+    // No in-tree callers.
+    // The angle-ranked cursor yields one candidate SRC at a time.
+    //
     // The caller owns leasing, deadend marking, and unresolved diagnostics.
     static void candidates(fpga::CBType &type, fpga::CBNodeNameType from_type,
                            int from_node, fpga::Coord angle,
@@ -49,6 +52,8 @@ struct TraceRouteForward
         size_t count = 0;
         bool diagnostic_added = false;
 
+        // Save the diagnostic Tile snapshot for this forward hop.
+        // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
         LeaseScope(fpga::Tile &tile, RouteDiagnostic *diagnostic,
                    TraceRouteForward &trace)
             : tile(tile), diagnostic(diagnostic)
@@ -57,6 +62,8 @@ struct TraceRouteForward
                 diagnostic_added = diagnostic->remember(tile, trace);
         }
 
+        // Reserve a node and remember whether its lease was already present.
+        // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
         void lease(NodeMask &mask, int node)
         {
             if (node < 0)
@@ -65,6 +72,9 @@ struct TraceRouteForward
             mask.setBit(node);
         }
 
+        // Restore the recorded bits and remove the diagnostic snapshot for this hop.
+        // Called on scope exit in TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+        // Each bit must be returned to its own mask and recorded prior state.
         ~LeaseScope()
         {
             while (count)
@@ -119,13 +129,18 @@ struct TraceRouteForward
     // The recursive path becomes the returned route on success.
     std::vector<fpga::Wire> fragments;
 
+    // Run one angle-led trace from the start of a Tile/CB.
+    // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
     bool run(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
              fpga::Coord aim, size_t prefix_size = 0);
 
+    // Record the deepest exhausted hop for failure reporting.
+    // Called by TraceRouteForward::next().
     void rememberExhaustion(fpga::Coord coord, fpga::CBNodeNameType type,
                             int node, size_t depth);
 
     // Map a coordinate delta to the octant used for LOCAL link priority.
+    // Called by FullSearch::backwardHopChoices() and straightenAnchoredTrees().
     static int direction(fpga::Coord delta)
     {
         const int x = (delta.x > 0) - (delta.x < 0);
@@ -135,6 +150,7 @@ struct TraceRouteForward
     }
 
     // Select the mutable lease mask for a typed node.
+    // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
     static NodeMask &node_mask(fpga::Tile &tile, fpga::CBNodeNameType type)
     {
         return type == fpga::CB_NODE_LOCAL   ? tile.cb.local_busy.local
@@ -143,25 +159,44 @@ struct TraceRouteForward
                                              : tile.cb.dst_busy.jump;
     }
 
+    // Check a learned dead end while allowing a jump that reaches the destination Tile.
+    // Called by RouteDesign::repairTaskGapsImpl(), RouteDesign::routeOutTry(),
+    // RouteRepair::RepairSuccessorSearch::sourceAvailable(),
+    // RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(), RouteRepair::next(),
+    // RouteRepair::repairFromSource() and extendTree(), with calls in fanout_gap_replay.cpp.
+    // Each physical landing can have a different Tile and dead-end state.
+    //
     // Filter SRC choices; a jump directly into the destination may terminate.
     static bool isDeadend(fpga::Tile &tile, int src, fpga::Coord destination);
 
-    // Mark an incoming SRC only after all successor SRCs are persistently dead.
-    // Used only by this trace after a failed continuation.
+    // Mark the SRC as a dead end after exhausting the eligible continuations at every landing.
+    // Called by TraceRouteForward::recordDeadend(), with calls in fanout_gap_replay.cpp.
+    // Each physical landing has its own destination Tile and node to mark or inspect.
+    //
+    // Mark an incoming SRC only after all successor SRCs are persistently dead. Used only by this trace after a
+    // failed continuation.
     static bool markDeadend(fpga::Tile &tile, int src);
 
     // A marked exit remains a candidate only for an eligible next-hop endpoint.
+    // Called by TraceRouteForward::next().
+    // A jump may reach different Tiles and only one may admit the requested terminal.
     bool canFinishJump(fpga::Tile &tile, int src, fpga::Coord aim) const;
 
+    // Failure replay can read the marks that were visible to the original walk.
+    // Called by TraceRouteForward::next().
     bool markedForTransit(fpga::Tile &tile, int src) const;
+    // Report a newly learned mark without deriving it from failed placement probes.
+    // Called by TraceRouteForward::next().
     void recordDeadend(fpga::Tile &tile, int src, size_t depth, size_t cursor);
 
     // Report an occupied node without changing deadend proof.
+    // Called by TraceRouteForward::next().
     void
     blocked(fpga::Tile &tile, const char *reason,
             std::initializer_list<std::pair<fpga::CBNodeNameType, int>> nodes);
 
     // Add a typed graph edge to the route under construction.
+    // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
     static void append_arc(std::vector<fpga::Wire> &path, fpga::Coord from,
                            fpga::CBNodeNameType from_type, int from_node,
                            fpga::Coord to, fpga::CBNodeNameType to_type,
@@ -179,14 +214,18 @@ struct TraceRouteForward
     }
 
     // Check one selected LOCAL terminal without a same-Tile recursive call.
+    // Called by TraceRouteForward::next().
     bool tryLocalTerminal(fpga::Tile &tile, fpga::CBNodeNameType arrival_type,
                           int arrival, int local, bool terminal_only,
                           size_t cursor);
 
+    // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
+    // Called by TraceRouteForward::next().
     bool finishApproach(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
                         bool terminal_only, size_t cursor);
 
     // Each call owns one Tile hop; LOCAL/JOINT bridges use fixed mask checks.
+    // Called by TraceRouteForward::next() and TraceRouteForward::run().
     bool next(fpga::Coord aim, size_t &queued,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,
@@ -194,7 +233,9 @@ struct TraceRouteForward
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.
-// Used by fixed-endpoint Moving, destination placement, and forward trace tests.
+// Called by RouteDesign::moveUnfinishedCellImpl() and traceMovingConnection(), with calls in
+// 2.3_trace_forward_moving_destination.cpp, 7.0_moving_destination_find_branch.cpp,
+// 7.1_moving_destination_find_place.cpp, backwards_resolve.cpp and moving_test.cpp.
 TraceRouteForward routeForwardToPlacement(
     const RouteStartNodes &starts, const Docking &docking,
     size_t max_expansions = 0, std::ostream *decisions = nullptr,

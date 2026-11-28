@@ -27,6 +27,9 @@ using technology::Tech;
 namespace pnr::route_detail
 {
 
+// Collect complete route bindings leaving this physical source port.
+// Called by completeFanoutSeedBindings().
+// Bindings across different nets can refer to the same physical driver port.
 std::vector<SourceRouteBinding> completeSourceBindings(rtl::Inst &inst,
                                                        const std::string &port)
 {
@@ -59,6 +62,8 @@ std::vector<SourceRouteBinding> completeSourceBindings(rtl::Inst &inst,
     return result;
 }
 
+// Collect usable Fanout seeds, including the trunk feeding a generated passthrough.
+// Called by completeIndexedFanoutSeedBindings(), fanoutBranchStarts(), hasCompleteFanoutSeedBinding() and hasOtherCompleteSourceBinding().
 std::vector<SourceRouteBinding>
 completeFanoutSeedBindings(rtl::Inst &inst, const std::string &port,
                            rtl::Inst **seed_inst = nullptr,
@@ -161,6 +166,10 @@ completeFanoutSeedBindings(rtl::Inst &inst, const std::string &port,
     return bindings;
 }
 
+// Check whether a sibling binding can supply a complete Fanout seed.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks().
+// A seed is usable only after comparing its binding identity with the excluded route.
 bool hasOtherCompleteSourceBinding(rtl::Inst &inst, const std::string &port,
                                    const rtl::NetRouteBinding *current)
 {
@@ -179,11 +188,15 @@ bool hasOtherCompleteSourceBinding(rtl::Inst &inst, const std::string &port,
     return false;
 }
 
+// Test whether this source has any complete binding from which to branch.
+// Called by RouteDesign::sourceTreeHasCompleteExit().
 bool hasCompleteFanoutSeedBinding(rtl::Inst &inst, const std::string &port)
 {
     return !completeFanoutSeedBindings(inst, port).empty();
 }
 
+// Find complete Fanout seeds through the router's physical source index.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and traceMovingConnection().
 std::vector<SourceRouteBinding> completeIndexedFanoutSeedBindings(
     RouteDesign &router, rtl::Inst &inst, const std::string &port,
     rtl::Inst **seed_inst, std::string *seed_port,
@@ -250,10 +263,11 @@ std::vector<SourceRouteBinding> completeIndexedFanoutSeedBindings(
     return completeFanoutSeedBindings(inst, port, seed_inst, seed_port);
 }
 
-// Relocation can leave a private prefix aimed at the previous location while
-// a completed sibling already supplies the new shared control pin. Consult
-// live terminal owners before continuing that prefix. attachNetRoute publishes
-// the shared replacement before releasing the obsolete private leases.
+// Relocation can leave a private prefix aimed at the previous location while a completed sibling already supplies the new shared control pin.
+// Called by RouteDesign::routeNetTaskImpl().
+//
+// Consult live terminal owners before continuing that prefix. attachNetRoute publishes the shared replacement
+// before releasing the obsolete private leases.
 bool reuseCompletedDestinationInput(RouteDesign::RouteTask &task)
 {
     if (!task.net || !task.from || !task.to || !task.to->tile.peer)
@@ -307,6 +321,9 @@ bool reuseCompletedDestinationInput(RouteDesign::RouteTask &task)
     return attachSharedDestinationLocalFanout(task, completed_input, targets);
 }
 
+// Count the free exits that can fork from this Tile's connected DST.
+// Called by RouteDesign::routeFanoutConnection() and fanoutBranchStarts().
+// Exits from the same DST can have different bridge and SRC lease states.
 int countAvailableForkExits(Tile &tile, int dst_node,
                             const std::string &incoming_wire,
                             bool exact_count = true)
@@ -360,6 +377,8 @@ struct FanoutBranchStart
     std::string dst_wire;
 };
 
+// Select candidate branch points on the already connected source tree.
+// No in-tree callers.
 std::vector<FanoutBranchStart> fanoutBranchStarts(rtl::Inst &inst,
                                                   const std::string &port)
 {
@@ -463,6 +482,8 @@ std::vector<FanoutBranchStart> fanoutBranchStarts(rtl::Inst &inst,
     return branches;
 }
 
+// Release the previous Fanout branch so another branch point can be tried.
+// Called by RouteDesign::routeFanoutConnection().
 bool rotateFanoutBranch(RouteDesign::RouteTask &task,
                         std::vector<Wire> *existing_route)
 {
@@ -507,6 +528,8 @@ constexpr unsigned fanout_branch_retry_limit = 4;
 
 } // namespace pnr::route_detail
 
+// Keep one trunk task per physical driver and defer its siblings to Fanouts.
+// Used in routing_puzzle.cpp.
 void RouteDesign::scheduleOneSeedPerSource(
     std::vector<RouteTask> &tasks, std::vector<RouteTask> &generic_tasks,
     std::vector<RouteTask> &fanout_tasks)
@@ -521,6 +544,7 @@ void RouteDesign::scheduleOneSeedPerSource(
 }
 
 // Prepare one Fanout task for the batch or defer it until its trunk exists.
+// Called by RouteDesign::routeTaskBatch().
 bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &result)
 {
     // The outer scheduler sends a demoted trunk back to Basic.
@@ -565,6 +589,11 @@ bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &resu
     return true;
 }
 
+// Route one Fanout and complete repairs for any displaced bindings.
+// Called by RouteDesign::routeNetTaskImpl(), with calls in 2.2_trace_forward.cpp, 6.1_close_nearby_gap.cpp,
+// 7.0_moving_destination_find_branch.cpp, 8.2_moving_source_fix_inputs.cpp, arena_test.cpp,
+// fanout_docking_owner.cpp, fanout_numeric_seed.cpp and moving_test.cpp,
+// also exercised by 6.3_repair_shared_input_from_fork.cpp.
 bool RouteDesign::routeFanoutTask(RouteTask &task, int depth)
 {
     BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
@@ -572,7 +601,7 @@ bool RouteDesign::routeFanoutTask(RouteTask &task, int depth)
 }
 
 // Trace a Fanout from a source-connected branch to its placed sink.
-// Used by routeFanoutTask().
+// Called by RouteDesign::routeFanoutTask().
 bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
 {
     TaskCongestionDiagnostic diagnostic(*this, task, "routeFanoutTask");
@@ -1790,6 +1819,16 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
     return false;
 }
 
+// Index a net under its physical driver and port for later branch lookup.
+// Called by RouteDesign::collectRouteTasks(), RouteDesign::enqueueRouteTask(),
+// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl() and
+// RouteDesign::unrouteSourceTree(), with calls in Mesh.cpp, arena_test.cpp, destination_input_order.cpp,
+// destination_input_preemption.cpp, destination_output_island.cpp, destination_prefix_output.cpp,
+// destination_retained_shared_ce.cpp, destination_triangle.cpp, fanout_diagnostic_work.cpp,
+// fanout_numeric_seed.cpp, moving_input_peer_scope.cpp, moving_local_gap_routing.cpp,
+// moving_numeric_input_anchor.cpp, moving_partial_routing.cpp, moving_preemption_cycle.cpp, moving_test.cpp,
+// route_region_replay.cpp, source_candidate_inputs.cpp, source_input_frontier.cpp and
+// source_shared_terminal.cpp.
 void RouteDesign::indexSourceRoute(rtl::Net *net, rtl::Inst *from,
                                    const std::string &from_port)
 {
@@ -1807,6 +1846,15 @@ void RouteDesign::indexSourceRoute(rtl::Net *net, rtl::Inst *from,
 
 }
 
+// Check the indexed source tree for a completed exit on the requested port.
+// Called by RouteDesign::collectMovingSourceTasks(), RouteDesign::moveInputSources(),
+// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::movingInputTasks(), RouteDesign::movingSourceTrunksComplete(),
+// RouteDesign::normalizeMovingQueue(), RouteDesign::performMovingRelocation(),
+// RouteDesign::prepareFanoutBatchTask(), RouteDesign::repairCutRoute(), RouteDesign::routeDesign() and
+// RouteDesign::routeTaskBatch(), with calls in fanout_numeric_seed.cpp, fanout_shared_input_repair.cpp,
+// fanout_trunk_handoff.cpp, moving_test.cpp and source_candidate_inputs.cpp.
+// Each indexed net has distinct bindings and physical source exits to inspect.
 bool RouteDesign::sourceTreeHasCompleteExit(rtl::Inst &from,
                                             const std::string &from_port) const
 {
@@ -1839,14 +1887,17 @@ bool RouteDesign::sourceTreeHasCompleteExit(rtl::Inst &from,
     return hasCompleteFanoutSeedBinding(from, from_port);
 }
 
-// Branch indexes are pass-local. Historical preemptions do not ban repairs.
+// Branch indexes are pass-local.
+// Called by RouteDesign::routeDesign() and RouteDesign::routeTaskBatch().
+//
+// Historical preemptions do not ban repairs.
 void RouteDesign::resetPassPreemptionState()
 {
     fanout_branch_indexes.clear();
 }
 
 // Reuse a source-connected branch that can enter another mapped sink input.
-// Used by the Fanout stage, reuseCompletedDestinationInput() and repairTaskGapsImpl().
+// Called by RouteDesign::repairTaskGapsImpl(), RouteDesign::routeFanoutConnection() and reuseCompletedDestinationInput().
 bool pnr::attachSharedDestinationLocalFanout(
     RouteDesign::RouteTask &task,
     const RouteDesign::FanoutBranchIndex &branch_index,
@@ -2121,6 +2172,8 @@ bool pnr::attachSharedDestinationLocalFanout(
     return false;
 }
 
+// Classify repairs that can keep their source-connected Takeoff.
+// Called by RouteDesign::BlockingRouteRepair::finish().
 bool pnr::routeNeedsFanoutRepair(const std::vector<Wire> *route)
 {
     // A retained gap has a Takeoff even when its prefix is private (the

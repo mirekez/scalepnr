@@ -54,6 +54,8 @@ struct RouteSearchStack
     {
         fpga::Coord from{}, to{};
         int local = -1, src = -1, dst = -1, joint = -1, joint2 = -1;
+        // Compare whether two saved levels describe the same incoming edge.
+        // Called by RouteSearchStack::resume() and mergeRouteTaskState().
         bool operator==(const Edge &other) const;
 
     };
@@ -68,7 +70,15 @@ struct RouteSearchStack
     fpga::Coord target{-1, -1};
     int target_pos = -1;
 
+    // Reset the saved continuation after the retained prefix changes.
+    // Called by RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::repairTaskGapsImpl(),
+    // RouteDesign::routeDesign(), RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
+    // RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(), RouteSearchStack::resume(),
+    // extendPartialRoute(), rotateFanoutBranch() and traceMovingConnection().
     void clear();
+    // Reconcile the saved cursors with the retained prefix and destination.
+    // Called by extendPartialRoute(), with calls in moving_test.cpp.
+    // Scan the ordered fragments because mask operations cannot recover prefix order.
     void resume(std::span<const fpga::Wire> route, fpga::Coord destination,
                 int position);
 
@@ -119,7 +129,17 @@ struct RouteDesign
     uint64_t failure_decision_sequence = 0;
     uint64_t failure_attempt_sequence = 0;
     uint64_t active_failure_attempt = 0;
+    // Keep coarse decisions bounded independently of run length and verbosity.
+    // Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+    // RouteDesign::moveUnfinishedTrunk(), RouteDesign::preemptTakeoff(),
+    // TaskCongestionDiagnostic::TaskCongestionDiagnostic(),
+    // TaskCongestionDiagnostic::~TaskCongestionDiagnostic() and traceMovingConnection(), with calls in
+    // arena_test.cpp.
     void rememberFailureDecision(std::string decision);
+    // Emit chronological retained decisions, identifying any deliberately dropped history.
+    // Called by RouteDesign::failRouting(), with calls in moving_input_crossbar_replay.cpp, moving_test.cpp,
+    // recursive_moving.cpp and source_input_branch_preemption.cpp.
+    // The ring's records must be emitted in sequence-number order.
     void dumpFailureDecisions(std::ostream &out) const;
     // Only the latest failed Moving task; captured while trial packing is live.
     std::shared_ptr<std::FILE> failure_packing_trace;
@@ -245,6 +265,8 @@ struct RouteDesign
         std::array<size_t, max_depth> partial_by_depth{};
         std::array<size_t, max_depth> completed_by_depth{};
 
+        // Reset the routing counters for a fresh statistics interval.
+        // Called by RouteDesign::routeDesign(), with calls in arena_test.cpp.
         void clear();
     };
 
@@ -298,21 +320,66 @@ struct RouteDesign
         };
         std::vector<ConstBranch> const_cuts;
 
+        // Associate cuts with the routing request responsible for repairing them.
+        // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
+        // RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedDestination(),
+        // RouteDesign::moveUnfinishedTrunk(), RouteDesign::repairCutRoute(), RouteDesign::repairTaskGaps(),
+        // RouteDesign::routeFanoutTask(), RouteDesign::routeNetTask(), RouteDesign::routeTaskBatch() and
+        // RouteDesign::routeTaskOrFail(), with calls in 5.1_repair_after_cut.cpp, fanout_gap_replay.cpp and
+        // partial_preemption.cpp.
         BlockingRouteRepair(RouteDesign &router, const RouteTask &request,
                             bool hard_failure);
+        // Close the watchdog attempt after the requester and its cut repairs have finished.
+        // Called on scope exit in RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
+        // RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedDestination(),
+        // RouteDesign::moveUnfinishedTrunk(), RouteDesign::repairCutRoute(), RouteDesign::repairTaskGaps(),
+        // RouteDesign::routeFanoutTask(), RouteDesign::routeNetTask(), RouteDesign::routeTaskBatch() and
+        // RouteDesign::routeTaskOrFail(), with calls in 5.1_repair_after_cut.cpp, fanout_gap_replay.cpp and
+        // partial_preemption.cpp.
         ~BlockingRouteRepair();
+        // Install the already-proven local branches after the signal owns its route.
+        // Called by RouteDesign::BlockingRouteRepair::finish() and RouteDesign::moveUnfinishedTrunkImpl().
+        // Each typed edge and its individual lease must be published to its original binding.
         bool constRepair();
+        // Finish cut repairs before returning the requesting connection to its caller.
+        // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
+        // RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedDestination(),
+        // RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(),
+        // RouteDesign::repairCutRoute(), RouteDesign::repairTaskGaps(), RouteDesign::routeFanoutTask(),
+        // RouteDesign::routeNetTask(), RouteDesign::routeTaskBatch() and RouteDesign::routeTaskOrFail(), with
+        // calls in 5.1_repair_after_cut.cpp and partial_preemption.cpp.
         bool finish(bool completed);
     };
 
     BlockingRouteRepair *active_route_repair = nullptr;
+    // Charge a finished routing attempt to the watchdog and log the remaining allowance.
+    // Called by RouteDesign::BlockingRouteRepair::~BlockingRouteRepair() and TaskCongestionDiagnostic::~TaskCongestionDiagnostic().
     void finishWatchdogAttempt(const RouteTask &task, bool counted);
     std::optional<RouteTask> failed_repair_task;
+    // Check whether the live request may preempt a route in this stage.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::preemptGroundingTerminal(),
+    // RouteDesign::preemptTakeoff(), RouteDesign::rememberCutRoute(), RouteDesign::unrouteSourceTree() and
+    // traceMovingConnection().
     bool canCutRoutes() const;
+    // Check whether the active requester has displaced a route that needs repair.
+    // Called by RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl() and RouteDesign::prepareFanoutBatchTask().
     bool hasCutRoutes() const;
+    // Check whether this route task refers to a cut owned by the active repair request.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::prepareRouteTaskEndpoints(), RouteDesign::routeTaskOrFail() and
+    // RouteDesign::unrouteSourceTree().
+    // Cut records carry individual net and binding identities.
     bool routeWasCut(const RouteTask &task) const;
+    // Record a cut binding under the active routing request for subsequent repair.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::preemptGroundingTerminal(),
+    // RouteDesign::preemptTakeoff() and RouteDesign::unrouteSourceTree().
     void rememberCutRoute(rtl::Net &net, size_t index);
+    // Reconnect one invalidated binding while the requesting route stays leased.
+    // Called by RouteDesign::BlockingRouteRepair::finish(), with calls in 6.2_finish_source_restart_preemption.cpp,
+    // also exercised by 6.3_repair_shared_input_from_fork.cpp.
     bool repairCutRoute(RouteTask &task, size_t binding_index, bool hard_failure);
+    // Give the unresolved repair task priority over other queued work.
+    // Called by RouteDesign::routeDesign() and RouteDesign::routeTaskBatch().
     void prioritizeFailedRepair(std::vector<RouteTask> &tasks);
 
     struct RouteBatchResult
@@ -339,7 +406,10 @@ struct RouteDesign
     };
 
     // Validate shared fanout prefixes and rebuild damaged source trees in place.
+    // Called by RouteDesign::routeDesign(), with calls in repair_prefixes.cpp.
     void checkSharedRoutePrefixOwners(rtl::Design &design);
+    // Keep one trunk task per physical driver and defer its siblings to Fanouts.
+    // Used in routing_puzzle.cpp.
     static void scheduleOneSeedPerSource(std::vector<RouteTask> &tasks,
                                          std::vector<RouteTask> &generic_tasks,
                                          std::vector<RouteTask> &fanout_tasks);
@@ -430,104 +500,302 @@ struct RouteDesign
     std::vector<FailureVisualizationPath> failure_visualization_paths;
     bool debug_active_route_task_valid = false;
     uint64_t failure_sequence = 0;
+    // Branch indexes are pass-local.
+    // Called by RouteDesign::routeDesign() and RouteDesign::routeTaskBatch().
     void resetPassPreemptionState();
+    // Check the routing deadline and report the active work when the watchdog latches.
+    // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCellImpl(),
+    // RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::moveUnfinishedTrunk(),
+    // RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::noteRouteProgressCompletion(),
+    // RouteDesign::performMovingRelocation(), RouteDesign::preemptGroundingTerminal(),
+    // RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(), RouteDesign::routeDesign(),
+    // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
+    // RouteDesign::tryCompleteMovingSourcePrefix(), RouteDesign::updateRouteProgressRemaining(),
+    // RouteDesign::visitTakeoffJumps(), installRetainedFork(), moveTrunkSink(), repairFromRetainedFork(),
+    // traceFixedConnection(), traceMovingConnection() and visitTrunkGrounding(), with calls in
+    // destination_direct_move.cpp and moving_test.cpp,
+    // also exercised by 2.3_trace_forward_moving_destination.cpp.
     bool routeStageSearchCancelled();
+    // A stage transition starts a fresh watchdog; re-entering the same stage keeps its existing deficient-window history.
+    // Called by RouteDesign::routeDesign(), with calls in arena_test.cpp and moving_test.cpp.
     void resetRouteProgressWatchdog(size_t stage, std::string stage_name,
                                     size_t remaining_tasks, int window_seconds,
                                     unsigned low_progress_windows);
+    // Queue compaction supplies the exact outstanding count after each pass.
+    // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign(), with calls in moving_test.cpp.
     void updateRouteProgressRemaining(size_t remaining_tasks);
+    // A completed task is committed progress even before pass compaction erases it.
+    // Called by RouteDesign::routeDesign() and RouteDesign::routeTaskBatch().
     void noteRouteProgressCompletion();
-    // Each active search owns its bounded view; only resolved topology is
-    // shared.
+    // Create a bounded backward Docking index backed by the router's shared connectivity cache.
+    // Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::repairTaskGapsImpl(), RouteDesign::tryCompleteMovingSourcePrefix(),
+    // auditMovingInputFailure(), moveTrunkSink(), traceFixedConnection() and traceMovingConnection(), with
+    // calls in 1.4_trace_docking_5x5.cpp, 3.3_endpoint_preemption_proof.cpp, 6.1_close_nearby_gap.cpp,
+    // moving_test.cpp, source_boundary_restarts.cpp, source_candidate_inputs.cpp and source_local_output.cpp.
+    //
+    // Each active search owns its bounded view; only resolved topology is shared.
     BackwardResolveIndex backwardDockingIndex(fpga::Coord center, int radius);
+    // Walk the instance connections to collect the routing tasks for this run.
+    // Called by RouteDesign::collectRouteTasks() and RouteDesign::routeDesign(), with calls in multi_clock.cpp.
     void collectRouteTasks(rtl::Inst &inst, RegBunch *bunch = nullptr);
+    // Dispatch a batch of eligible routing tasks and summarize the remaining work.
+    // Called by RouteDesign::routeDesign(), with calls in arena_test.cpp, fanout_shared_input_repair.cpp,
+    // fanout_trunk_handoff.cpp, moving_incident_retry.cpp, moving_test.cpp, multi_clock.cpp,
+    // recursive_moving.cpp, routing_puzzle.cpp and source_candidate_inputs.cpp.
     RouteBatchResult
     routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
                    size_t task_limit = std::numeric_limits<size_t>::max(),
                    int recursion_limit = 5, bool allow_source_move = false);
+    // Resolve the task's physical endpoints and prepare any required passthrough.
+    // Called by RouteDesign::prepareFanoutBatchTask() and RouteDesign::routeNetTaskImpl().
     bool prepareRouteTaskEndpoints(RouteTask &task,
                                    bool allow_new_source_passthrough);
+    // Route one task whose source is a database-declared local capability.
+    // Called by RouteDesign::routeConstantTasksImmediately() and RouteDesign::routeNetTaskImpl(), with calls in
+    // 10.1_const_competing_local_paths.cpp, 8.1_moving_source_find_place_preemption.cpp,
+    // 8.3_moving_trunks_move_grounding_preemption.cpp, 9.1_const_repair_during_preemption.cpp,
+    // grounding_preemption.cpp and partial_preemption.cpp.
     bool routeDistributedLocalTask(RouteTask &task);
+    // Rebuild constant branches invalidated by a placement change before the move is exposed to ordinary routing.
+    // Called by RouteDesign::moveInputSources() and RouteDesign::moveUnfinishedCellImpl(), with calls in grounding_preemption.cpp.
+    // Each constant task requires its own routing attempt and result.
     bool routeConstantTasksImmediately(std::vector<RouteTask> &tasks,
                                        std::string *fail_reason = nullptr);
+    // Route one net task and finish repairs for routes displaced by the attempt.
+    // Called by RouteDesign::moveInputSources(), RouteDesign::repairCutRoute(),
+    // RouteDesign::routeFanoutConnection() and RouteDesign::routeTaskOrFail(), with calls in
+    // 2.1_finish_to_local_also_preemption.cpp, 2.2_trace_forward.cpp, 2.4_trace_forward_docking_5x5.cpp,
+    // 3.3_endpoint_preemption_proof.cpp, 7.5_moving_preserves_deferred_fanout.cpp, arena_test.cpp,
+    // destination_output_island.cpp, destination_retained_shared_ce.cpp, destination_triangle.cpp,
+    // fanout_diagnostic_work.cpp, moving_preemption_cycle.cpp, moving_test.cpp,
+    // numeric_transit_annotations.cpp, recursive_moving.cpp and source_candidate_inputs.cpp.
     bool routeNetTask(RouteTask &task, int depth = 0);
     // Query the live physical binding, not a cached whole-net completion flag.
+    // Called by RouteDesign::BlockingRouteRepair::finish(), RouteDesign::collectMovingSeedSources(),
+    // RouteDesign::firstUnfinishedTask(), RouteDesign::moveInputSources(),
+    // RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedDestinationImpl(),
+    // RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::performMovingRelocation(), RouteDesign::repairCutRoute(),
+    // RouteDesign::retireCompletedMovingTasks(), RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl(),
+    // RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(), RouteDesign::unrouteSourceTree() and
+    // traceMovingConnection(), with calls in 10.1_const_competing_local_paths.cpp, 2.2_trace_forward.cpp,
+    // 4.2_docking_driver_preemption.cpp, 7.4_moving_destination_to_io.cpp,
+    // 7.6_unattempted_fanout_at_placed_sink.cpp, 8.1_moving_source_find_place_preemption.cpp,
+    // 8.2_moving_source_fix_inputs.cpp, 8.3_moving_trunks_move_grounding_preemption.cpp,
+    // 9.1_const_repair_during_preemption.cpp, destination_input_order.cpp, destination_output_island.cpp,
+    // destination_triangle.cpp, fanout_gap_replay.cpp, moving_completed_retirement.cpp,
+    // moving_incident_retry.cpp, moving_input_crossbar_replay.cpp, moving_local_gap_routing.cpp,
+    // moving_partial_routing.cpp, moving_preemption_cycle.cpp, moving_terminal_ownership.cpp, moving_test.cpp,
+    // numeric_transit_annotations.cpp, recursive_moving.cpp, source_candidate_inputs.cpp,
+    // source_exhausted_retry.cpp, source_input_frontier.cpp and source_local_input.cpp.
     bool routeTaskIsComplete(const RouteTask &task) const;
+    // Check the Moving focus and its cached generated endpoint chain for this endpoint.
+    // Called by RouteDesign::performMovingRelocation(), RouteDesign::routeDesign() and RouteDesign::taskMatchesMovingFocus().
     bool movingFocusContainsEndpoint(MovingStageState<RouteTask> &moving,
                                     rtl::Inst *endpoint);
+    // Decide whether the task belongs to the current source or destination Moving focus.
+    // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
     bool taskMatchesMovingFocus(MovingStageState<RouteTask> &moving,
                                 const RouteTask &task);
+    // Find the unfinished task across the router's active and deferred queues.
+    // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
     const RouteTask *
     firstUnfinishedTask(const MovingStageState<RouteTask> &moving) const;
+    // Count live tasks remaining in the requested routing stage.
+    // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
     size_t stageRemainingTasks(const MovingStageState<RouteTask> &moving,
                                size_t stage_index) const;
+    // Derive the relocation cooldown from the placements already tried for the cluster.
+    // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
     int movingCooldownEpochs(rtl::Inst *inst) const;
+    // Remove finished Moving tasks and report how many were retired.
+    // Called by RouteDesign::performMovingRelocation(), RouteDesign::restoreMovingDeferredTasks() and RouteDesign::routeDesign().
     size_t dropCompletedMovingTasks(std::vector<RouteTask> &tasks,
                                    const char *queue_name);
+    // Return deferred Moving tasks to their routing queues.
+    // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
     void restoreMovingDeferredTasks(MovingStageState<RouteTask> &moving);
+    // Test the focus's source trunks or incident routes for completion in the active stage.
+    // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
     bool movingFocusIsComplete(rtl::Inst &inst);
+    // Collect the unfinished tasks required to finish the current Moving focus.
+    // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
     size_t collectMovingFocusTasks(rtl::Inst &inst, std::vector<RouteTask> &tasks);
+    // Relocate unfinished endpoints and publish the remaining routing work.
+    // Called by RouteDesign::routeDesign(), with calls in 7.5_moving_preserves_deferred_fanout.cpp and 7.6_unattempted_fanout_at_placed_sink.cpp.
     bool performMovingRelocation(
         MovingStageState<RouteTask> &moving, int &low_progress_passes,
         std::span<route_detail::RouteStageReport> stage_reports,
         const std::function<void(const char *)> &print_stage_report);
+    // Collect the pending seed drivers by physical source port.
+    // Called by RouteDesign::routeDesign() and RouteDesign::routeTaskBatch().
+    // Each live task carries a separate source key and queue disposition.
     std::unordered_set<std::string>
     collectMovingSeedSources(std::vector<RouteTask> &tasks, bool active);
+    // Check whether the task's driver still has a seed waiting for routing.
+    // Called by RouteDesign::routeDesign() and RouteDesign::routeTaskBatch().
     static bool movingSourceSeedPending(
         const std::unordered_set<std::string> &sources, const RouteTask &task);
+    // Canonicalize Moving source endpoints and normalize trunk and sibling queue roles.
+    // Called by RouteDesign::routeDesign().
     void normalizeMovingQueue();
+    // Retire the same physical endpoints that recursive routing considers complete.
+    // Called by RouteDesign::dropCompletedMovingTasks(), with calls in moving_completed_retirement.cpp.
+    // Each task's completion must be checked against its current binding.
     size_t retireCompletedMovingTasks(std::vector<RouteTask> &tasks);
+    // Reconstruct live inputs, including connections without a route binding yet.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunk() and
+    // RouteDesign::moveUnfinishedTrunkImpl(), with calls in destination_input_order.cpp,
+    // destination_triangle.cpp, source_local_input.cpp and src/tests/pnr/pnr.cpp.
     std::vector<RouteTask> movingInputTasks(rtl::Inst &inst);
+    // Finish each input at the parent placement or move its driver synchronously.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunk() and
+    // RouteDesign::moveUnfinishedTrunkImpl(), with calls in 7.7_nested_trunk_displaced_fanout.cpp,
+    // 8.2_moving_source_fix_inputs.cpp, moving_input_peer_scope.cpp, moving_numeric_input_anchor.cpp and
+    // moving_test.cpp.
     bool moveInputSources(std::vector<RouteTask> &inputs, std::string *reason);
+    // Repair a binding and synchronously finish any eligible endpoint cuts.
+    // Used in 6.2_finish_source_restart_preemption.cpp, fanout_complete_input.cpp, fanout_gap_replay.cpp and route_region_replay.cpp.
     bool repairTaskGaps(RouteTask &task, size_t binding_index,
                         size_t max_states = fpga::DEFAULT_ROUTE_REPAIR_STATES,
                         bool source_probe = false,
                         bool allow_complete_victim = true);
-    // Report unsuccessful whole-connection attempts without treating them as
-    // complete. Soft failure ends the stage and immediately hands THIS task to
-    // routing. Moving keeps hard failure; an exhausted routing cannot defer the
-    // task.
+    // Report unsuccessful whole-connection attempts without treating them as complete.
+    // Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(),
+    // with calls in 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
+    // 7.7_nested_trunk_displaced_fanout.cpp, arena_test.cpp, basic_transit_local.cpp, fanout_local_trunk.cpp,
+    // fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp,
+    // moving_foreign_victim.cpp, moving_incident_retry.cpp, moving_test.cpp, source_boundary_restarts.cpp,
+    // source_candidate_inputs.cpp, source_input_branch_preemption.cpp and source_input_preemption.cpp.
+    //
+    // Soft failure ends the stage and immediately hands THIS task to routing. Moving keeps hard failure; an
+    // exhausted routing cannot defer the task.
     bool routeTaskOrFail(RouteTask &task, std::string_view stage,
                          int attempt_budget = 5, bool hard_failure = true,
                          bool allow_source_move = false);
     bool complete_routes_only = false;
+    // Route one Fanout and complete repairs for any displaced bindings.
+    // Called by RouteDesign::routeNetTaskImpl(), with calls in 2.2_trace_forward.cpp, 6.1_close_nearby_gap.cpp,
+    // 7.0_moving_destination_find_branch.cpp, 8.2_moving_source_fix_inputs.cpp, arena_test.cpp,
+    // fanout_docking_owner.cpp, fanout_numeric_seed.cpp and moving_test.cpp,
+    // also exercised by 6.3_repair_shared_input_from_fork.cpp.
     bool routeFanoutTask(RouteTask &task, int depth = 0);
+    // Route an instance's input tasks up to the first blocking failure.
+    // No in-tree callers.
+    // Each input needs its own route attempt, stopping at the first blocking failure.
     bool routeInstTask(rtl::Inst &inst, int depth = 0);
+    // Decide whether this task should emit deadline or net-filtered diagnostics.
+    // Called by RouteDesign::logRouteTaskDecision(), RouteDesign::moveUnfinishedCellImpl(),
+    // RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::routeDesign(),
+    // RouteDesign::routeDistributedLocalTask(), RouteDesign::routeNetTaskImpl() and
+    // RouteDesign::routeTaskBatch(), with calls in moving_test.cpp.
     bool routeTaskDebugMatches(const RouteTask &task) const;
+    // Log the routing decision together with the task's seed and binding state.
+    // Called by RouteDesign::collectRouteTasks(), RouteDesign::moveInputSources(),
+    // RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::prepareFanoutBatchTask(), RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl() and
+    // RouteDesign::routeTaskBatch().
     void logRouteTaskDecision(const char *phase, const RouteTask &task,
                               const std::string &detail = "") const;
     // Retain a bounded unleased physical attempt for terminal visualization.
+    // Called by RouteDesign::moveUnfinishedTrunkImpl() and RouteDesign::tryCompleteMovingSourcePrefix().
+    //
     // A newer attempt for the same route replaces its predecessor.
     void rememberFailureVisualizationPath(RouteTask task,
                                           std::vector<fpga::Wire> route);
     // Incremental orchestration keeps leases and reports failure to its caller.
     bool preserve_routes = false;
+    // Dispatch the routing stages and report unfinished connections.
+    // Called by Tech::routeDesign(), with calls in fanout_numeric_seed.cpp, fanout_search_budget.cpp,
+    // fanout_shared_input_repair.cpp, fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp and
+    // fixed_endpoint_routing.cpp.
     void routeDesign(std::list<Referable<RegBunch>> &bunch_list);
+    // Traverse the design to draw placed instances and routed connections.
+    // Called by RouteDesign::recurseDrawDesign() and RouteDesign::routeDesign().
     void recurseDrawDesign(rtl::Inst &inst, RegBunch *bunch, bool place,
                            int depth = 0);
+    // Connect placed driver and sink ports through dedicated resources or the routing fabric.
+    // Called by RouteDesign::routeNetTaskImpl().
     bool routePlacedConnection(
         rtl::Inst &from, const std::string &from_port, rtl::Inst &to,
         const std::string &to_port, std::vector<Wire> &wire, bool &complete,
         size_t attempt = 0, rtl::Net *net = nullptr,
         const std::string &route_name = std::string{});
+    // Queue a routing task while maintaining its source index and retry state.
+    // Called by RouteDesign::BlockingRouteRepair::finish(), RouteDesign::moveInputSources(),
+    // RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::prepareRouteTaskEndpoints(), RouteDesign::requeueNet(), RouteDesign::routeTaskOrFail() and
+    // RouteDesign::unrouteSourceTree(), with calls in routing_puzzle.cpp.
     bool enqueueRouteTask(const RouteTask &task, std::vector<RouteTask> &queue);
+    // Prepare physical passthrough endpoints and move every affected source-tree binding and queued task together, preserving one Generic seed for rerouting.
+    // Called by RouteDesign::collectMovingSeedSources(), RouteDesign::collectMovingSourceTasks(),
+    // RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCellImpl(),
+    // RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::movingInputTasks(), RouteDesign::movingSourceTrunksComplete(),
+    // RouteDesign::normalizeMovingQueue(), RouteDesign::performMovingRelocation(),
+    // RouteDesign::prepareRouteTaskEndpoints(), RouteDesign::repairCutRoute(),
+    // RouteDesign::retireCompletedMovingTasks(), RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl(),
+    // RouteDesign::routeTaskBatch() and RouteDesign::routeTaskOrFail(), with calls in
+    // moving_completed_retirement.cpp.
     bool canonicalizeRouteTaskSource(RouteTask &task);
+    // Index a net under its physical driver and port for later branch lookup.
+    // Called by RouteDesign::collectRouteTasks(), RouteDesign::enqueueRouteTask(),
+    // RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl() and
+    // RouteDesign::unrouteSourceTree(), with calls in Mesh.cpp, arena_test.cpp, destination_input_order.cpp,
+    // destination_input_preemption.cpp, destination_output_island.cpp, destination_prefix_output.cpp,
+    // destination_retained_shared_ce.cpp, destination_triangle.cpp, fanout_diagnostic_work.cpp,
+    // fanout_numeric_seed.cpp, moving_input_peer_scope.cpp, moving_local_gap_routing.cpp,
+    // moving_numeric_input_anchor.cpp, moving_partial_routing.cpp, moving_preemption_cycle.cpp,
+    // moving_test.cpp, route_region_replay.cpp, source_candidate_inputs.cpp, source_input_frontier.cpp and
+    // source_shared_terminal.cpp.
     void indexSourceRoute(rtl::Net *net, rtl::Inst *from,
                           const std::string &from_port);
+    // Check the indexed source tree for a completed exit on the requested port.
+    // Called by RouteDesign::collectMovingSourceTasks(), RouteDesign::moveInputSources(),
+    // RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::movingInputTasks(), RouteDesign::movingSourceTrunksComplete(),
+    // RouteDesign::normalizeMovingQueue(), RouteDesign::performMovingRelocation(),
+    // RouteDesign::prepareFanoutBatchTask(), RouteDesign::repairCutRoute(), RouteDesign::routeDesign() and
+    // RouteDesign::routeTaskBatch(), with calls in fanout_numeric_seed.cpp, fanout_shared_input_repair.cpp,
+    // fanout_trunk_handoff.cpp, moving_test.cpp and source_candidate_inputs.cpp.
+    // Each indexed net has distinct bindings and physical source exits to inspect.
     bool sourceTreeHasCompleteExit(rtl::Inst &from,
                                    const std::string &from_port) const;
+    // Decide whether the task's driver needs a new placement during Moving Trunks.
+    // Called by RouteDesign::performMovingRelocation(), with calls in moving_test.cpp and source_candidate_inputs.cpp.
     bool movingSourceNeedsRelocation(const RouteTask &task) const;
+    // Requeue the bindings of a physical net for routing.
+    // No in-tree callers.
+    // Each binding has distinct endpoint ports and produces its own queue entry.
     void requeueNet(rtl::Net &net, bool fanout = false);
+    // Remove every routed branch that starts from the same physical source pin.
+    // Used in moving_test.cpp.
+    // Counts depend on the binding records associated with each candidate net.
     size_t sourceTreeRouteCount(rtl::Net &seed_net, rtl::Inst *from,
                                 const std::string &from_port) const;
+    // Check whether moving this source tree would disturb a finished instance.
+    // No in-tree callers.
     bool sourceTreeTouchesFinishedInst(rtl::Net &seed_net, rtl::Inst *from,
                                        const std::string &from_port) const;
+    // Unroute all bindings driven by one physical source port and queue the trunk and its Fanouts.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::prepareRouteTaskEndpoints() and moveTrunkSink(), with calls in grounding_preemption.cpp and
+    // moving_test.cpp.
     size_t unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
                              const std::string &from_port,
                              std::vector<RouteTask> *tasks = nullptr,
                              bool fanout = false,
                              bool include_empty_bindings = true,
                              bool repair_cuts = false);
+    // Route an unfinished input at a new sink placement with blocking route repair.
+    // Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::performMovingRelocation(), with
+    // calls in 7.0_moving_destination_find_branch.cpp, 7.2_moving_destination_preempt_place.cpp,
+    // 7.3_moving_destination_fix_other_inputs.cpp, destination_direct_move.cpp, destination_input_order.cpp,
+    // destination_input_preemption.cpp, destination_output_island.cpp, destination_triangle.cpp,
+    // moving_completed_retirement.cpp, moving_local_gap_routing.cpp, moving_partial_routing.cpp,
+    // moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp, moving_test.cpp, recursive_moving.cpp and
+    // routing_puzzle.cpp.
     bool moveUnfinishedCell(const RouteTask &task,
                             std::vector<RouteTask> *moved_tasks = nullptr,
                             const RouteTask *trigger_task = nullptr,
@@ -541,9 +809,23 @@ struct RouteDesign
         Missed
     };
 
+    // Complete one retained Generic prefix by routing backward from its sink to the newest reachable numeric landing; no placement is changed here.
+    // No in-tree callers.
     MovingSourceAnchorResult tryCompleteMovingSourcePrefix(
         RouteTask &task, rtl::Inst &source, size_t max_expansions,
         fpga::NetRouteRef *missed_prefix = nullptr, size_t *expanded = nullptr);
+    // Route an unfinished trunk with Moving enabled and finish its displaced routes.
+    // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedDestinationImpl(),
+    // RouteDesign::performMovingRelocation() and RouteDesign::routeTaskOrFail(), with calls in
+    // 1.1_start_from_local_also_preemption.cpp, 1.3_trace_backward_moving_source.cpp,
+    // 1.4_trace_docking_5x5.cpp, 4.2_docking_driver_preemption.cpp, 4.3_docking_driver_io.cpp,
+    // 8.1_moving_source_find_place_preemption.cpp, 8.2_moving_source_fix_inputs.cpp,
+    // 8.3_moving_trunks_move_grounding_preemption.cpp, 9.1_const_repair_during_preemption.cpp,
+    // destination_triangle.cpp, moving_fixed_cells.cpp, moving_test.cpp, recursive_moving.cpp,
+    // source_candidate_inputs.cpp, source_exhausted_retry.cpp, source_input_branch_preemption.cpp,
+    // source_input_frontier.cpp, source_input_path_reuse.cpp, source_input_preemption.cpp,
+    // source_input_preflight.cpp, source_local_input.cpp, source_local_output.cpp, source_shared_terminal.cpp
+    // and src/tests/pnr/pnr.cpp.
     bool moveUnfinishedTrunk(RouteTask &task,
                               std::vector<RouteTask> *moved_tasks = nullptr,
                               std::string *fail_reason = nullptr,
@@ -551,16 +833,30 @@ struct RouteDesign
                               bool *source_moved = nullptr,
                               bool *candidate_retryable = nullptr);
     // Retain the most precise numeric frontier reached by an unsuccessful task.
+    // Called by RouteDesign::repairCutRoute(), RouteDesign::repairTaskGapsImpl() and RouteDesign::routeNetTaskImpl().
+    //
     // Failure visualization uses this coordinate instead of guessing from pins.
     void
     rememberRouteTaskFailure(RouteTask &task,
                              const std::vector<fpga::Wire> *route = nullptr);
+    // Preserve chronological failure evidence without affecting search or leases.
+    // Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::rememberRouteTaskFailure() and
+    // RouteDesign::tryCompleteMovingSourcePrefix(), with calls in moving_test.cpp.
     void recordRouteTaskFailure(RouteTask &task, fpga::Coord coord,
                                 fpga::CBNodeNameType type, int node);
+    // Soft and hard failures render the same live mesh and ownership diagnostics.
+    // Called by RouteDesign::BlockingRouteRepair::constRepair(), RouteDesign::BlockingRouteRepair::finish(),
+    // RouteDesign::checkSharedRoutePrefixOwners(), RouteDesign::moveUnfinishedCellImpl(),
+    // RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(), RouteDesign::routeTaskBatch(),
+    // RouteDesign::routeTaskOrFail() and moveTrunkSink(), with calls in arena_test.cpp, basic_detour.cpp and
+    // moving_test.cpp.
     void
     failRouting(const RouteTask *task, std::string_view reason,
                 fpga::CBNodeNameType failure_node_type = fpga::CB_NODE_LOCAL,
                 int failure_node = -1, bool hard_failure = true);
+    // Check all output ports and connect the required output to the reached SRC.
+    // Called by RouteDesign::moveUnfinishedTrunkImpl() and RouteDesign::routeInputSourceTry(), with calls in 1.4_trace_docking_5x5.cpp and source_local_input.cpp.
     bool routeOutTry(rtl::Inst &inst, fpga::Tile &resource_tile, int pos,
                      const std::string &required_port,
                      fpga::Tile &required_route_tile, int required_src,
@@ -568,18 +864,27 @@ struct RouteDesign
                      std::string *fail_reason = nullptr,
                      const BackwardTakeoffStateView *state_view = nullptr,
                      bool allow_busy_takeoff = false);
+    // Try a physical Takeoff from the input driver's placed output.
+    // Used in moving_test.cpp, source_boundary_restarts.cpp and source_candidate_inputs.cpp.
     bool
     routeInputSourceTry(rtl::Inst &driver, const std::string &port,
                         fpga::Tile &route_tile, int src,
                         BackwardTakeoffChoice &choice,
                         const BackwardTakeoffStateView *state_view = nullptr);
+    // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::performMovingRelocation() and
+    // RouteDesign::routeTaskOrFail(), with calls in 7.4_moving_destination_to_io.cpp, moving_fixed_cells.cpp,
+    // moving_test.cpp, source_candidate_inputs.cpp and source_exhausted_retry.cpp.
     bool moveUnfinishedDestination(
         RouteTask &task, std::vector<RouteTask> *moved_tasks = nullptr,
         std::string *fail_reason = nullptr, bool allow_source_relocation = true);
-    // Free one exact grounding path atomically, trying later paths after
-    // rejection. A non-null preview_releases performs only validation and
-    // returns the cut footprint; it does not mutate routes, leases, counters,
-    // or pending tasks.
+    // Free one exact grounding path atomically, trying later paths after rejection.
+    // Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::repairTaskGapsImpl(),
+    // traceFixedConnection(), traceMovingConnection() and visitTrunkGrounding(), with calls in
+    // grounding_preemption.cpp and partial_preemption.cpp.
+    //
+    // A non-null preview_releases performs only validation and returns the cut footprint; it does not mutate
+    // routes, leases, counters, or pending tasks.
     GroundingTerminalPath preemptGroundingTerminal(
         fpga::Tile &tile, int local, NodeMask incoming_dsts,
         NodeMask unavailable_joints, const RouteTask &task,
@@ -587,11 +892,19 @@ struct RouteDesign
         std::vector<fpga::RouteCutNode> *preview_releases = nullptr,
         bool allow_complete_victim = true,
         std::span<const fpga::Wire> requester = {});
+    // Release a privately owned local Const branch for a proven endpoint path.
+    // Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff().
     bool preemptLocalConstBranch(fpga::Tile &tile,
         const std::vector<fpga::RouteCutNode> &cuts,
         std::span<const fpga::Wire> requester,
         std::vector<fpga::RouteCutNode> *preview_releases);
+    // Moving Trunks is complete when every source touched by the moved cluster owns one completed trunk; secondary bindings remain deferred fanouts.
+    // Called by RouteDesign::movingFocusIsComplete().
+    // Each unfinished task can belong to a different trunk or branch.
     bool movingSourceTrunksComplete(rtl::Inst &inst);
+    // Rebuild one Generic trunk task per missing physical source and park every already-seeded secondary binding for the later Fanouts stage.
+    // Called by RouteDesign::collectMovingFocusTasks().
+    // Tasks must be classified individually by source role before queuing them.
     size_t collectMovingSourceTasks(rtl::Inst &inst,
                                     std::vector<RouteTask> &trunk_tasks,
                                     std::vector<RouteTask> &fanout_tasks);
@@ -600,6 +913,9 @@ struct RouteDesign
 
 
     // Cut only the exact first jump of a proven Takeoff.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::repairTaskGapsImpl(), installRetainedFork(), traceFixedConnection() and
+    // traceMovingConnection(), with calls in 5.1_repair_after_cut.cpp and fanout_gap_replay.cpp.
     static bool preemptTakeoff(
         RouteDesign *router, const fpga::Wire &takeoff, const RouteTask &task,
         bool allow_complete_victim,
@@ -607,30 +923,45 @@ struct RouteDesign
         bool preview_moving_placement = false,
         bool preview_traced_landing = false,
         std::span<const fpga::Wire> requester = {});
+    // Visit physical first jumps in angle order.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::repairTaskGapsImpl(), repairThroughContinuedTakeoff() and traceMovingConnection().
     static bool visitTakeoffJumps(
         RouteDesign &router, fpga::Tile &tile, int node,
         fpga::CBNodeNameType type, fpga::Coord aim,
         absl::FunctionRef<bool(const fpga::Wire &, fpga::Tile &)> visit);
+    // Trace a placed connection or advance its source-connected prefix.
+    // Called by RouteDesign::routeNetTask().
     bool routeNetTaskImpl(RouteTask &task, int depth);
+    // Trace a Fanout from a source-connected branch to its placed sink.
+    // Called by RouteDesign::routeFanoutTask().
     bool routeFanoutConnection(RouteTask &task, int depth);
+    // Prepare one Fanout task for the batch or defer it until its trunk exists.
+    // Called by RouteDesign::routeTaskBatch().
     bool prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &result);
     // Apply the caller's victim protection to Grounding during a repair.
+    // Called by RouteDesign::repairCutRoute() and RouteDesign::repairTaskGaps().
     bool repairTaskGapsImpl(
         RouteTask &task, size_t binding_index, size_t max_states, bool source_probe,
         bool allow_complete_victim,
         bool blocking_cut = false);
 
+    // Trace to a legal destination placement and finish the trigger, inputs, and invalidated outputs.
+    // Called by RouteDesign::moveUnfinishedCell().
     bool moveUnfinishedCellImpl(
         const RouteTask &task, std::vector<RouteTask> *moved_tasks,
         const RouteTask *trigger_task, std::string *fail_reason,
         bool replay_failed_candidates, bool *already_complete);
 
     struct TrunkSinkMove;
+    // Trace backward to a legal driver placement and finish its trunk and inputs.
+    // Called by RouteDesign::moveUnfinishedTrunk().
     bool moveUnfinishedTrunkImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
         bool *candidate_retryable, TrunkSinkMove &sink_move);
 
+    // Dispatch sink relocation and handle upstream relocation for fixed endpoints.
+    // Called by RouteDesign::moveUnfinishedDestination().
     bool moveUnfinishedDestinationImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
         std::string *fail_reason, bool allow_source_relocation);
@@ -639,6 +970,7 @@ struct RouteDesign
 };
 
 // Reuse a completed same-source input when Fanouts or repair reaches it.
+// Called by RouteDesign::repairTaskGapsImpl(), RouteDesign::routeFanoutConnection() and reuseCompletedDestinationInput().
 bool attachSharedDestinationLocalFanout(
     RouteDesign::RouteTask &task,
     const RouteDesign::FanoutBranchIndex &branch_index,
@@ -647,7 +979,28 @@ bool attachSharedDestinationLocalFanout(
 class RouteCongestionTrace;
 
 // Shared scheduler utilities used by RouteDesign and its repair dispatcher.
+// Called by InputRouteProtection::protect(), RouteDesign::canonicalizeRouteTaskSource(),
+// RouteDesign::checkSharedRoutePrefixOwners(), RouteDesign::collectMovingSeedSources(),
+// RouteDesign::collectMovingSourceTasks(), RouteDesign::collectRouteTasks(), RouteDesign::indexSourceRoute(),
+// RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::movingSourceNeedsRelocation(),
+// RouteDesign::movingSourceSeedPending(), RouteDesign::normalizeMovingQueue(),
+// RouteDesign::performMovingRelocation(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::preemptTakeoff(), RouteDesign::prepareRouteTaskEndpoints(), RouteDesign::routeDesign(),
+// RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskIsComplete(),
+// RouteDesign::scheduleOneSeedPerSource(), RouteDesign::sourceTreeHasCompleteExit(),
+// RouteDesign::sourceTreeRouteCount(), RouteDesign::sourceTreeTouchesFinishedInst(),
+// RouteDesign::unrouteSourceTree(), TaskCongestionDiagnostic::definition(),
+// completeIndexedFanoutSeedBindings(), incompleteMovingSourceBindings(), movingConnectedPrefixSize() and
+// preemptionOwnerIsProtected(), with calls in 7.0_moving_destination_find_branch.cpp and
+// 8.2_moving_source_fix_inputs.cpp.
 std::string sourceRouteKey(const rtl::Inst *inst, const std::string &port);
+// Merge an existing task's state or append the new task to the queue.
+// Called by RouteDesign::collectMovingSourceTasks(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::movingInputTasks(),
+// RouteDesign::normalizeMovingQueue(), RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(),
+// RouteDesign::scheduleOneSeedPerSource(), RouteDesign::unrouteSourceTree(),
+// collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks().
+// Task identity and retry state must be compared against individual queue entries.
 bool appendUniqueRouteTask(std::vector<RouteDesign::RouteTask> &queue,
                            const RouteDesign::RouteTask &task);
 } // namespace pnr
@@ -655,20 +1008,30 @@ bool appendUniqueRouteTask(std::vector<RouteDesign::RouteTask> &queue,
 namespace pnr::route_detail
 {
 
+// Report the mapped terminal paths and owners at each candidate Tile.
+// Called by RouteDesign::routeDesign() and dumpBasicUnfinishedDiagnosticsLog().
 void logTargetTileEntryTable(const RouteDesign::RouteTask &task,
                              const char *context);
 
+// Print candidate route tiles and entry masks for the destination pin, separate from the current partial endpoint.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl() and dumpBasicUnfinishedDiagnosticsLog().
 void dumpTargetCandidateSummaryLog(const RouteDesign::RouteTask &task,
                                    size_t task_index);
 
+// Log the nodes and ownership of route fragments.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedTrunkImpl() and dumpBasicUnfinishedDiagnosticsLog().
 void dumpRouteFragmentDiagnostics(const RouteDesign::RouteTask &task,
                                   size_t task_index,
                                   const std::vector<fpga::Wire> &route);
 
+// Log a bounded sample of unfinished tasks and their frontiers.
+// Called by RouteDesign::routeDesign() and dumpTimeoutQueue().
 void dumpBasicUnfinishedDiagnosticsLog(
     const std::vector<RouteDesign::RouteTask> &route_todo, int stage_pass,
     const char *reason, bool detailed = true);
 
+// Dump all routable state needed to trace a timeout without rerunning the placer.
+// Called by RouteDesign::routeDesign().
 void dumpFullRoutingState(
     const std::string &filename,
     const std::vector<RouteDesign::RouteTask> &route_todo,
@@ -677,6 +1040,8 @@ void dumpFullRoutingState(
     const std::vector<RouteDesign::RouteTask> &moving_deferred_todo,
     rtl::Design *active_design);
 
+// Log the unfinished tasks in one scheduler queue at stage timeout.
+// Called by RouteDesign::routeDesign().
 void dumpTimeoutQueue(const std::vector<RouteDesign::RouteTask> &tasks,
                       const char *queue_name, const char *stage_name,
                       const char *failure_kind, int stage_pass);
@@ -688,6 +1053,9 @@ namespace pnr::route_detail
 
 struct RouteSearchReport;
 
+// Trace fixed endpoints whose mapped inputs admit local search or full Grounding.
+// Called by RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and
+// extendPartialRoute(), with calls in Mesh.cpp and fanout_gap_replay.cpp.
 bool traceFixedConnection(
     fpga::Tile &from, fpga::Tile &to, int from_pos, rtl::Inst &dst_inst,
     const std::string &to_port, std::vector<fpga::Wire> &wire, int iteration_limit,
@@ -701,6 +1069,8 @@ bool traceFixedConnection(
     std::span<const fpga::Wire> retained_prefix = {},
     size_t *docking_budget = nullptr);
 
+// Continue a retained prefix from its open endpoint toward the requested sink.
+// Called by RouteDesign::routeFanoutConnection() and RouteDesign::routeNetTaskImpl().
 bool extendPartialRoute(
     std::vector<fpga::Wire> &route, rtl::Inst &to, const std::string &to_port,
     int iteration_limit, bool &complete,
@@ -710,12 +1080,28 @@ bool extendPartialRoute(
     const std::string &current_route_name = std::string{},
     bool *root_blocked = nullptr, bool allow_docking_terminal_preempt = false,
     RouteSearchStack *search = nullptr);
+// Relocation can leave a private prefix aimed at the previous location while a completed sibling already supplies the new shared control pin.
+// Called by RouteDesign::routeNetTaskImpl().
 bool reuseCompletedDestinationInput(RouteDesign::RouteTask &task);
+// Merge retry and Fanout progress when two queue entries describe the same task.
+// Called by RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(), appendUniqueRouteTask() and deduplicateRouteTasks().
 void mergeRouteTaskState(RouteDesign::RouteTask &old,
                          const RouteDesign::RouteTask &task);
+// Compare the net, endpoint instances and port identity of two routing tasks.
+// Called by RouteDesign::enqueueRouteTask(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(),
+// appendUniqueRouteTask(), deduplicateRouteTasks() and sameVisualizationRouteTask().
 bool sameRouteTask(const RouteDesign::RouteTask &left,
                    const RouteDesign::RouteTask &right);
+// Rebuild large scheduler queues in insertion order with expected O(n) identity lookup; focus rotation otherwise performs quadratic duplicate scans.
+// Called by RouteDesign::retireCompletedMovingTasks() and RouteDesign::routeDesign().
+// Duplicate tasks carry retry state that must be merged with their individual queue entries.
 void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks);
+// Finish a placed Moving connection from its live tree or mapped driver output.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
+// RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
+// destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
+// moving_terminal_ownership.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim = true);
 class TaskCongestionDiagnostic
@@ -723,18 +1109,33 @@ class TaskCongestionDiagnostic
   public:
     inline static thread_local TaskCongestionDiagnostic *current = nullptr;
 
+    // Start a diagnostic attempt and save the enclosing route task's attempt identifier.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection() and
+    // RouteDesign::routeNetTaskImpl().
     TaskCongestionDiagnostic(RouteDesign &router,
                              const RouteDesign::RouteTask &task,
                              const char *operation,
                              bool sample_source_input = false);
 
-    // Detection can occur inside a running search. Activate lazily there too,
-    // rather than waiting for the next task to construct its diagnostic scope.
+    // Detection can occur inside a running search.
+    // Called by RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::TaskCongestionDiagnostic().
+    //
+    // Activate lazily there too, rather than waiting for the next task to construct its diagnostic scope.
     void refresh();
 
+    // Identify the live connection and its enclosing work before cancellation unwinds it.
+    // Called by RouteDesign::routeStageSearchCancelled().
+    // Walk the task stack because each scope has its own endpoint identity and timing.
     static void reportActiveTasks(std::string_view event);
+    // Test whether source-input diagnostics are active for this attempt.
+    // No in-tree callers.
     bool tracingSourceInput() const;
 
+    // Close the task's diagnostic trace and hand watchdog accounting to its repair scope.
+    // Called on scope exit in RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+    // RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection() and
+    // RouteDesign::routeNetTaskImpl().
     ~TaskCongestionDiagnostic();
 
   private:
@@ -755,8 +1156,13 @@ class TaskCongestionDiagnostic
     std::clock_t cpu_started = 0;
     size_t searches_before = 0, pops_before = 0, cuts_before = 0;
 
+    // Write the net and endpoints that define the current diagnostic task.
+    // Called by TaskCongestionDiagnostic::refresh().
     void definition();
 
+    // Record the state of this task's bound route at the requested phase.
+    // Called by TaskCongestionDiagnostic::refresh() and TaskCongestionDiagnostic::~TaskCongestionDiagnostic().
+    // Each fragment carries a different index, type and physical position to report.
     void state(const char *phase);
 
 };
