@@ -68,6 +68,38 @@ void checkDriverPlacement()
     m.audit();
 }
 
+// Reach the sink from a second register position in the original driver Tile.
+// Used by case81() to check Takeoff selection when the original position cannot exit.
+void checkAlternateDriverLane()
+{
+    Mesh mesh;
+    const Coord driver{3, 3}, sink{6, 3};
+    auto &site = mesh.tile(driver);
+    auto &elements = site.tile_type->elements;
+    elements.push_back({.name = "first", .type = fpga::ELEMENT_FD});
+    elements.push_back({.name = "second", .type = fpga::ELEMENT_FD, .bitmap_pos = 1});
+    auto &source = mesh.cell(driver, "driver", {{"Q", true}}, true, "FDRE", 0);
+    auto &load = mesh.cell(sink, "sink", {{"I0", false}});
+    load.outline.fixed = true;
+    auto &net = mesh.net(source, "Q", load, "I0", "register_data");
+    auto task = mesh.task(net, source, load, "I0", "Q");
+    constexpr int disconnected_output = 93;
+    auto &outputs = site.tile_type->pin_map.output_nodes;
+    outputs[site.getNodeNum("FDRE", "Q", 0)].setBit(disconnected_output);
+    outputs[site.getNodeNum("FDRE", "Q", 4)].setBit(output_local);
+    site.cb_type->local_output_nodes.setBit(disconnected_output);
+    const auto proposed = mesh.line({driver, sink});
+    mesh.finalize();
+
+    std::string reason;
+    const bool completed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    require(completed, reason);
+    require(source.coord == driver && source.pos == 4,
+            "Moving skipped the register position with a free Takeoff in its original Tile");
+    expectPath(mesh.route(task), proposed);
+    mesh.audit();
+}
+
 // Keep the current driver and free its exact Takeoff from a transit route.
 // Used by case81() to exercise transit preemption during the placement check.
 void checkTransitTakeoff()
@@ -179,11 +211,12 @@ void checkConstTakeoff(bool alternate)
 
 } // namespace
 
-// Exercise free cluster relocation, transit Takeoff cuts, and proved Const Takeoff.
+// Check Takeoff from alternate lanes, movable clusters and preemptible endpoints.
 // Used by runRoutingEngineRegression() for 8.1_moving_source_find_place_preemption.
 void case81()
 {
     checkDriverPlacement();
+    checkAlternateDriverLane();
     checkTransitTakeoff();
     checkRetryAfterTakeoffCut(false);
     checkRetryAfterTakeoffCut(true);

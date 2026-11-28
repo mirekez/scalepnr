@@ -7066,10 +7066,8 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                                 << "SOURCE_PACKING_PREVIEW tile=("
                                 << candidate->coord.x << ','
                                 << candidate->coord.y << ")\n";
-                        if (candidate == old_tile)
+                        if (candidate == old_tile && !retrying_parent_placement)
                         {
-                            if (retrying_parent_placement)
-                                continue;
                             std::vector<fpga::ElementPackingChoice>
                                 placements;
                             bool complete = true;
@@ -7098,11 +7096,12 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                                      std::move(placements)});
                             }
 
-                            continue;
                         }
 
-                        if (active_driver || !candidate || !candidate->tile_type ||
-                            candidate->tile_type->elements.empty())
+                        // The current lane has first priority. Other movable lanes in
+                        // the same resource Tile can expose a different output LOCAL.
+                        if (active_driver || (candidate == old_tile && fixed_driver) ||
+                            !candidate || !candidate->tile_type || candidate->tile_type->elements.empty())
                         {
                             continue;
                         }
@@ -7115,6 +7114,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                             int pos = -1;
                         };
 
+                        const int current_endpoint_pos = task.from->pos;
                         std::vector<SavedPlacement> saved;
                         saved.reserve(cluster.size());
                         for (rtl::Inst *member : cluster)
@@ -7126,10 +7126,14 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                             member->pos = -1;
                         }
 
+                        if (candidate == old_tile)
+                            candidate->invalidatePlacementCaches();
                         fpga::ElementPackingPreview preview(*candidate);
                         for (int endpoint_pos :
                              candidate->candidatePositions(task.from))
                         {
+                            if (candidate == old_tile && endpoint_pos == current_endpoint_pos)
+                                continue;
                             const auto checkpoint = preview.checkpoint();
                             const fpga::ElementPackingChoice endpoint{
                                 task.from, endpoint_pos};
