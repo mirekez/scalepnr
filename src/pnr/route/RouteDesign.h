@@ -19,12 +19,14 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <functional>
 #include <iosfwd>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <span>
 #include <tuple>
 #include <unordered_map>
@@ -626,7 +628,8 @@ struct RouteDesign
     bool moveUnfinishedTrunkImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
-        bool *candidate_retryable, std::vector<rtl::Inst *> &moved_sink);
+        bool *candidate_retryable, std::vector<rtl::Inst *> &moved_sink,
+        fpga::Coord sink_origin, std::vector<uint64_t> &tried_sink_placements);
 
     bool moveUnfinishedDestinationImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
@@ -730,7 +733,7 @@ class TaskCongestionDiagnostic
     // rather than waiting for the next task to construct its diagnostic scope.
     void refresh();
 
-    static void reportWatchdog();
+    static void reportActiveTasks(std::string_view event);
     bool tracingSourceInput() const;
 
     ~TaskCongestionDiagnostic();
@@ -750,6 +753,7 @@ class TaskCongestionDiagnostic
     uint64_t parent_attempt = 0;
     bool record_attempt = false;
     std::chrono::steady_clock::time_point started;
+    std::clock_t cpu_started = 0;
     size_t searches_before = 0, pops_before = 0, cuts_before = 0;
 
     void definition();

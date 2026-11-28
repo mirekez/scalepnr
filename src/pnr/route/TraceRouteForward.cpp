@@ -493,13 +493,15 @@ routeForwardToPlacement(const RouteStartNodes &starts,
                         fpga::Coord aim, std::ostream *audit,
                         RouteDiagnostic::DeadendReplay *deadend_replay,
                         const std::function<size_t(size_t)> &prefix_size,
-                        RouteSearchEngine engine, size_t max_hops)
+                        RouteSearchEngine engine, size_t max_hops,
+                        bool share_expansions)
 {
     TraceRouteForward trace;
     trace.docking = &docking;
     trace.engine = engine;
-    trace.max_expansions =
+    const size_t expansion_limit =
         max_expansions ? max_expansions : trace.max_expansions;
+    trace.max_expansions = expansion_limit;
     trace.max_hops = max_hops;
     RouteDiagnostic diagnostic;
     diagnostic.decisions = decisions;
@@ -516,6 +518,12 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     // Each candidate starts one atomic forward trace for this connection.
     for (size_t i = 0; i < starts.size(); ++i)
     {
+        if (share_expansions)
+        {
+            const size_t remaining = expansion_limit - trace.expansions_used;
+            trace.max_expansions = trace.expansions_used +
+                std::max<size_t>(1, remaining / (starts.size() - i));
+        }
         diagnostic.attempt(i);
         const auto [tile, node, type] = starts[i];
         trace.run(tile, type, node, aim, prefix_size ? prefix_size(i) : 0);
@@ -526,8 +534,17 @@ routeForwardToPlacement(const RouteStartNodes &starts,
         total_failure_cache_hits += trace.failure_cache_hits;
         total_tile_visit_rejects += trace.tile_visit_rejects;
         total_snapshot_lookup_checks += trace.snapshot_lookup_checks;
-        if (trace.success || trace.budget_exhausted)
+        if (trace.success || (!share_expansions && trace.budget_exhausted))
             break;
+        if (share_expansions)
+        {
+            if (trace.expansions_used == expansion_limit || InputRepairBudget::stopped())
+            {
+                trace.cancelled = trace.budget_exhausted = true;
+                break;
+            }
+            trace.cancelled = trace.budget_exhausted = false;
+        }
     }
 
     trace.expanded = total_expanded;
@@ -536,6 +553,7 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     trace.failure_cache_hits = total_failure_cache_hits;
     trace.tile_visit_rejects = total_tile_visit_rejects;
     trace.snapshot_lookup_checks = total_snapshot_lookup_checks;
+    trace.max_expansions = expansion_limit;
     trace.docking = nullptr;
     trace.diagnostic = nullptr;
     return trace;

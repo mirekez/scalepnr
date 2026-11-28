@@ -2,10 +2,12 @@
 
 namespace routing_engines
 {
+namespace
+{
 
 // Route a local constant and recursively move the driver of an ordinary input.
-// Used by 8.2_moving_source_fix_inputs.
-void case82()
+// Used by case82() to exercise recursive input routing.
+void checkRecursiveInputs()
 {
     Mesh m;
     const Coord old{0, 5}, selected{3, 5}, parent{9, 5};
@@ -42,6 +44,75 @@ void case82()
                 local_route.back().local == secondary_local && m.router.pending_route_todo.empty(),
             "distributed input did not finish locally in the same stack");
     m.audit();
+}
+
+// Route feedback while its driver placement and input work belong to a parent move.
+// Used by case82() with a path at the current placement and at an alternative Tile.
+void checkActiveFeedbackDriver(bool at_current_placement)
+{
+    Mesh mesh;
+    const Coord source{2, 4}, alternative{3, 4}, relay{5, 4}, sink{8, 4};
+    auto &driver = mesh.cell(source, "feedback_driver", {{"I0", false}, {"O", true}}, true);
+    auto &peer = mesh.cell(sink, "feedback_peer", {{"I0", false}, {"O", true}}, true);
+    mesh.packable(alternative);
+    auto &feedback = mesh.net(driver, "O", peer, "I0", "feedback");
+    auto task = mesh.task(feedback, driver, peer);
+    auto &unresolved = mesh.net(peer, "O", driver, "I0", "parent_input");
+    const auto parent_input = mesh.task(unresolved, peer, driver);
+    const auto proposed = mesh.line({at_current_placement ? source : alternative, relay, sink});
+    mesh.finalize();
+
+    mesh.router.moving_input_cells.insert(&driver);
+    std::string reason;
+    const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    require(complete == at_current_placement,
+            "unexpected result for an active feedback driver: " + reason);
+    if (complete)
+        expectPath(mesh.route(task), proposed);
+    require(driver.coord == source && peer.coord == sink &&
+                mesh.router.moving_input_cells.contains(&driver),
+            "the feedback connection changed the parent move's placement or recursion guard");
+    require(!mesh.router.routeTaskIsComplete(parent_input) &&
+                mesh.router.pending_route_todo.empty(),
+            "the feedback connection took over the parent move's unresolved input");
+    mesh.audit();
+}
+
+// Resolve a saved logical driver to its current physical source before Moving.
+// Used by case82() to cover a task retained across source legalization.
+void checkRetargetedSource()
+{
+    Mesh mesh;
+    const Coord physical_tile{2, 4}, sink{8, 4};
+    auto &logical = mesh.cell({0, 6}, "logical_driver", {{"O", true}});
+    auto &physical = mesh.cell(physical_tile, "physical_driver", {{"O", true}});
+    auto &load = mesh.cell(sink, "sink", {{"I0", false}});
+    auto &signal = mesh.net(physical, "O", load, "I0", "retargeted");
+    auto task = mesh.task(signal, logical, load);
+    mesh.router.source_endpoint_retargets.emplace(
+        pnr::sourceRouteKey(&logical, "O"), std::pair{&physical, std::string("O")});
+    const auto proposed = mesh.line({physical_tile, {5, 4}, sink});
+    mesh.finalize();
+
+    std::string reason;
+    const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    require(complete, reason);
+    require(task.from == &physical && mesh.router.routeTaskIsComplete(task),
+            "the task retained its old source identity after Moving");
+    expectPath(mesh.route(task), proposed);
+    mesh.audit();
+}
+
+} // namespace
+
+// Finish recursive inputs and connect feedback to an active driver in place.
+// Used by runRoutingEngineRegression() for 8.2_moving_source_fix_inputs.
+void case82()
+{
+    checkRecursiveInputs();
+    checkActiveFeedbackDriver(true);
+    checkActiveFeedbackDriver(false);
+    checkRetargetedSource();
 }
 
 } // namespace routing_engines

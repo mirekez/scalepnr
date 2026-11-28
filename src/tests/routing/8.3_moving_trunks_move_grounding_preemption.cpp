@@ -2,19 +2,23 @@
 
 namespace routing_engines
 {
+namespace
+{
 
 // Move a blocked sink to the first packable Grounding and repair its transit victim.
-// Used by runRoutingEngineRegression() for 8.3_moving_trunks_move_grounding_preemption.
-void case83()
+// Used by case83() to check sink relocation before backward tracing.
+void checkSinkRelocation(bool free_old_ingress)
 {
     using namespace fpga;
     Mesh mesh;
     const Coord old_driver{1, 4}, new_driver{2, 4}, relay{4, 4};
-    const Coord old_sink{7, 4}, bad_sink{8, 4}, new_sink{8, 5}, farther_sink{9, 4};
+    const Coord old_sink{7, 4}, bad_sink{8, 4}, disconnected_sink{8, 5};
+    const Coord new_sink{7, 5}, farther_sink{9, 4};
     auto &driver = mesh.cell(old_driver, "driver", {{"O", true}}, true);
     auto &sink = mesh.cell(old_sink, "sink", {{"I0", false}, {"I1", false}}, true);
     mesh.packable(new_driver);
     mesh.packable(bad_sink);
+    mesh.packable(disconnected_sink);
     mesh.packable(new_sink);
     mesh.packable(farther_sink);
     auto &net = mesh.net(driver, "O", sink, "I0", "trunk");
@@ -36,7 +40,7 @@ void case83()
     sink.conns[1].port_ref->designator = -2;
     sink.conns[1].set(&literal);
     mesh.tech.design.VCC = &literal;
-    for (const auto coord : {old_sink, bad_sink, new_sink, farther_sink})
+    for (const auto coord : {old_sink, bad_sink, disconnected_sink, new_sink, farther_sink})
     {
         auto &tile = mesh.tile(coord);
         tile.cb_type->constant_one_nodes.setBit(root);
@@ -46,17 +50,24 @@ void case83()
             NodeMask{0, 1} << secondary_local;
     }
 
-    for (const auto coord : {old_sink, new_sink, farther_sink})
+    for (const auto coord : {old_sink, disconnected_sink, new_sink, farther_sink})
         mesh.arc(coord, CB_NODE_LOCAL, root, CB_NODE_LOCAL, secondary_local);
 
     mesh.arc(old_sink, CB_NODE_DST, background_dst, CB_NODE_LOCAL, input_local);
+    if (free_old_ingress)
+    {
+        mesh.jump({7, 3}, old_sink, 64, 63);
+        mesh.arc(old_sink, CB_NODE_DST, 63, CB_NODE_LOCAL, input_local);
+    }
     mesh.line({new_driver, relay, bad_sink});
+    mesh.jump({8, 6}, disconnected_sink, 33);
+    mesh.arc(disconnected_sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
     const auto proposed = mesh.line({new_driver, relay, new_sink});
     const auto victim = occupyJump(mesh, proposed[2], true);
     mesh.line({new_driver, {5, 4}, farther_sink});
     mesh.finalize();
     // Leave one data input slot beside the protected background in each trial Tile.
-    for (const auto coord : {old_sink, bad_sink, new_sink, farther_sink})
+    for (const auto coord : {old_sink, bad_sink, disconnected_sink, new_sink, farther_sink})
         mesh.tile(coord).packing_input_limit = 2;
     require(mesh.router.routeDistributedLocalTask(const_input),
             "could not route the old sink's Const input");
@@ -66,7 +77,7 @@ void case83()
     const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(complete, reason);
     require(sink.coord == new_sink && driver.coord == new_driver,
-            "the trunk did not use the nearest Grounding and its traced driver placement");
+            "the trunk did not continue past the disconnected Grounding");
     require(work(Engine::moving_trunk) > before,
             "no backward trace ran from the selected Grounding");
     expectPath(mesh.route(task), proposed);
@@ -79,6 +90,104 @@ void case83()
                 mesh.router.pending_route_todo.empty(),
             "Grounding did not cut and repair the transit route in the same call");
     mesh.audit();
+}
+
+// Continue when Grounding completes the trunk but another moved sink input fails.
+// Used by case83() to exercise the complete sink relocation loop.
+void checkSinkRetryAfterInputFailure()
+{
+    Mesh mesh;
+    const Coord source{3, 4}, control{3, 6}, old{7, 4}, first{8, 4}, selected{8, 5};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &other = mesh.cell(control, "other_driver", {{"O", true}});
+    auto &sink = mesh.cell(old, "sink", {{"I0", false}, {"I1", false}}, true);
+    mesh.packable(first);
+    mesh.packable(selected);
+    auto &trunk = mesh.net(driver, "O", sink, "I0", "trunk");
+    auto task = mesh.task(trunk, driver, sink);
+    auto &input = mesh.net(other, "O", sink, "I1", "other_input");
+    auto input_task = mesh.task(input, other, sink, "I1");
+    mesh.line({source, {5, 4}, first});
+    const auto proposed = mesh.line({source, {5, 5}, selected});
+    Route secondary{mesh.pin(control, output_local, true),
+                    mesh.jump(control, {5, 6}, output_local, 59, 0, true),
+                    mesh.jump({5, 6}, selected, 59, 60)};
+    mesh.ground(secondary, selected, 60, secondary_local);
+    mesh.finalize();
+
+    std::string reason;
+    const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    require(complete, reason);
+    require(sink.coord == selected, "the sink kept a placement with an unroutable second input");
+    expectPath(mesh.route(task), proposed);
+    expectPath(mesh.route(input_task), secondary);
+    require(mesh.router.pending_route_todo.empty(), "sink retry left unresolved work");
+    mesh.audit();
+}
+
+// Use an occupied Grounding when the available ingress cannot reach a driver.
+// Used by case83() to check that a free terminal does not hide another terminal.
+void checkOccupiedGroundingWithFreeIngress(bool typed_driver_approach)
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord driver{3, 4}, relay{5, 4}, sink{8, 4}, dangling{8, 3};
+    auto task = connection(mesh, driver, sink);
+    task.to->outline.fixed = true;
+    const auto proposed = mesh.line({driver, relay, sink});
+    const auto victim = occupyJump(mesh, proposed[2], true);
+    if (typed_driver_approach)
+    {
+        task.from->outline.fixed = true;
+        mesh.tile(relay).cb_type->dst_src[landing_node].jump.clearBit(proposed[2].jump);
+        mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
+        mesh.arc(relay, CB_NODE_LOCAL, 306, CB_NODE_LOCAL, 307);
+        mesh.arc(relay, CB_NODE_LOCAL, 307, CB_NODE_SRC, proposed[2].jump);
+
+        // A dense typed ingress component without an arrival must leave time
+        // for the separate occupied Grounding proof.
+        for (int joint = 60; joint < 69; ++joint)
+        {
+            mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
+            for (int previous = 60; previous < 69; ++previous)
+                if (joint != previous)
+                    mesh.arc(sink, CB_NODE_JOINT, previous, CB_NODE_JOINT, joint);
+        }
+    }
+
+    constexpr int free_entry = 33, disconnected_arrival = 34;
+    mesh.jump(dangling, sink, disconnected_arrival, free_entry, 15);
+    mesh.arc(sink, CB_NODE_DST, free_entry, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+    require(!mesh.tile(sink).cb.dst_busy.jump.testBit(free_entry),
+            "the disconnected Grounding entry must be free");
+
+    mesh.router.route_preemption_enabled = true;
+    std::string reason;
+    const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    require(complete, reason);
+    require(task.from->coord == driver && task.to->coord == sink,
+            "the proven occupied Grounding should keep both placements");
+    expectPath(mesh.route(task), proposed);
+    expectPath(mesh.route(victim.task), victim.bypass);
+    require(mesh.router.routeTaskIsComplete(victim.task) &&
+                mesh.router.route_stats.preempt_success == 1 &&
+                mesh.router.pending_route_todo.empty(),
+            "the occupied entry's transit owner was not repaired in the requesting call");
+    mesh.audit();
+}
+
+} // namespace
+
+// Exercise Grounding preemption at both relocated and fixed sink placements.
+// Used by runRoutingEngineRegression() for 8.3_moving_trunks_move_grounding_preemption.
+void case83()
+{
+    checkSinkRelocation(false);
+    checkSinkRelocation(true);
+    checkSinkRetryAfterInputFailure();
+    checkOccupiedGroundingWithFreeIngress(false);
+    checkOccupiedGroundingWithFreeIngress(true);
 }
 
 } // namespace routing_engines

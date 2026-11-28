@@ -4052,6 +4052,7 @@ bool RouteDesign::BlockingRouteRepair::finish(bool completed)
         return false;
     }
 
+    cuts.clear();
     return true;
 }
 
