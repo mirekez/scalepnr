@@ -80,3 +80,5 @@ foreach(size 1k 5k 10k 30k 50k 80k 100k)
     endforeach()
   endforeach()
 endforeach()
+
+add_subdirectory(spider)

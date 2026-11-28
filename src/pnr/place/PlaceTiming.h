@@ -101,6 +101,7 @@ struct PlaceTiming
     double placementNetWeight(const rtl::Inst& inst,
                               const rtl::Inst& peer) const;
     PlaceTimingAnalysis analyze(clk::Timings& timings);
+    PlaceTimingAnalysis analyze(clk::Timings& timings, int outline_width, int outline_height);
     // Fast local correction for an already selected critical path. This only
     // updates its placed wire delays, arrival, and setup slack; it does not
     // traverse the timing forest or search for a different critical path.

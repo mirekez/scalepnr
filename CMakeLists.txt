@@ -1856,6 +1856,7 @@ target_include_directories(estimate_design_test
 
 add_test(NAME placing.estimate_design COMMAND estimate_design_test)
 add_test(NAME placing.estimate_design.deep COMMAND estimate_design_test deep)
+add_test(NAME placing.estimate_design.deep_bunches COMMAND estimate_design_test deep_bunches)
 set_tests_properties(placing.estimate_design.deep PROPERTIES TIMEOUT 30)
 target_link_libraries(estimate_design_test PUBLIC PNG::PNG)
 
@@ -1917,6 +1918,9 @@ target_include_directories(outline_design_test
 
 add_test(NAME placing.outline_design COMMAND outline_design_test directional)
 add_test(NAME placing.outline_design.memory COMMAND outline_design_test memory)
+add_test(NAME placing.outline_design.anchored_capacity COMMAND outline_design_test capacity)
+add_test(NAME placing.outline_design.deep_bunch_traversal COMMAND outline_design_test deep_bunch_traversal)
+add_test(NAME placing.outline_design.deep_shared_comb COMMAND outline_design_test deep_shared_comb)
 add_test(NAME placing.outline_design.100Kcells COMMAND outline_design_test 100Kcells)
 target_link_libraries(outline_design_test PUBLIC PNG::PNG)
 

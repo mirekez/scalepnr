@@ -1269,6 +1269,113 @@ void anchored_capacity_overflow_stays_near_preferred_tile()
     }
 }
 
+void anchored_capacity_keeps_fixed_output_local()
+{
+    Fixture fixture(false);
+    fixture.tile_type.elements = {{
+        .name = "REGISTER_SLOT", .type = fpga::ELEMENT_FD, .bitmap_pos = 0,
+    }};
+    auto* blocker = fixture.makeInst("other_register", "FDRE",
+        {{"Q", rtl::Port::PORT_OUT}});
+    auto* driver = fixture.makeInst("output_register", "FDRE",
+        {{"Q", rtl::Port::PORT_OUT}});
+    auto* output = fixture.makeInst("fixed_output", "OBUF",
+        {{"I", rtl::Port::PORT_IN}});
+    fixture.paint(output, {99, 50});
+    output->outline.fixed = true;
+    fixture.connect(driver, "Q", output, "I");
+    driver->outline = blocker->outline = {5.05F, 5.05F, false};
+
+    pnr::OutlineDesign outline;
+    outline.record_capacity_history = true;
+    outline.optimization_edges = {{blocker, nullptr}, {driver, output}};
+    outline.optimization_peers[blocker] = {};
+    outline.optimization_peers[driver] = {output};
+    outline.optimization_peers[output] = {driver};
+    outline.legalizeOutlineCapacity();
+
+    const auto& trace = outline.capacity_history;
+    require(trace.size() == 2 && trace[0].inst == blocker
+                && trace[0].selected == fpga::Coord{50, 50},
+            "first register did not fill the shared preferred Tile");
+    require(trace[1].inst == driver && trace[1].selected == fpga::Coord{51, 50},
+            "overflow register moved away from its fixed output in the nearest ring");
+    require(static_cast<int>(driver->outline.x*Fixture::chip_width
+                             / pnr::OutlineDesign::mesh_width) == 99
+                && static_cast<int>(driver->outline.y*Fixture::chip_height
+                                    / pnr::OutlineDesign::mesh_height) == 50,
+            "capacity relaxation left an avoidable long wire to the fixed output");
+    require(!driver->tile.peer && !blocker->tile.peer && output->coord == fpga::Coord{99, 50},
+            "capacity planning changed a physical placement");
+}
+// Checks that fixed package pins guide an overflowed register toward its output.
+// Called by the anchored_capacity regression and the full Outline test.
+
+void deep_bunch_traversal_preserves_anchors()
+{
+    Fixture fixture(false);
+    auto* reg = fixture.makeInst("register", "FDRE", {{"Q", rtl::Port::PORT_OUT}});
+    auto* input = fixture.makeInst("input", "IBUF", {{"O", rtl::Port::PORT_OUT}});
+    fixture.paint(input, {0, 25});
+    constexpr int depth = 60000;
+    std::list<Referable<pnr::RegBunch>> bunches;
+    auto& root = bunches.emplace_back(pnr::RegBunch{reg});
+    auto* leaf = &root;
+    for (int level = 1; level < depth; ++level) {
+        auto* parent = leaf;
+        parent->x = level % 2 == 0 ? 4.5F : 0.5F;
+        leaf = &parent->sub_bunches.emplace_back(pnr::RegBunch{reg});
+        leaf->parent = parent;
+    }
+    leaf->reg = input;
+
+    pnr::OutlineDesign outline;
+    outline.placeIOBs(bunches, fixture.assignments);
+    require(leaf->fixed && input->outline.fixed && input->coord == fpga::Coord{0, 25},
+            "package visit did not preserve the fixed input in the deepest bunch");
+    const float parent_before = leaf->parent->x;
+    outline.attractBunch(root, 9, 0);
+    require(leaf->parent->x > parent_before && leaf->x == input->outline.x,
+            "attraction did not reach the deepest movable bunch with its pin fixed");
+    require(!root.fixed && !reg->tile.peer, "package visit placed a core register");
+    while (leaf != &root) {
+        auto* parent = static_cast<Referable<pnr::RegBunch>*>(leaf->parent);
+        parent->sub_bunches.pop_back();
+        leaf = parent;
+    }
+}
+// Checks pin assignment and attraction in a deep bunch hierarchy with the normal stack.
+// Called by the deep_bunch_traversal regression and the full Outline test.
+// The fixture must build and remove the nested bunch nodes individually.
+
+void deep_graph_preserves_shared_comb_link()
+{
+    Fixture fixture(false);
+    std::list<Referable<pnr::RegBunch>> bunches;
+    auto& sink_bunch = bunches.emplace_back(pnr::RegBunch{});
+    auto& source_bunch = bunches.emplace_back(pnr::RegBunch{});
+    auto* previous = fixture.makeInst("shared_logic", "LOGIC1", {{"O", rtl::Port::PORT_OUT}});
+    source_bunch.reg = previous;
+    previous->bunch_ref.set(&source_bunch);
+    for (int level = 0; level < 80000; ++level) {
+        auto* cell = fixture.makeInst("path_" + std::to_string(level), "LOGIC1",
+            {{"I", rtl::Port::PORT_IN}, {"O", rtl::Port::PORT_OUT}});
+        fixture.connect(previous, "O", cell, "I");
+        cell->bunch_ref.set(&sink_bunch);
+        previous = cell;
+    }
+    sink_bunch.reg = previous;
+
+    pnr::OutlineDesign outline;
+    outline.tech = &fixture.tech;
+    require(outline.prepareSharedCombLinks(bunches) == 1
+                && outline.shared_comb_links.at(&sink_bunch) == std::vector<pnr::RegBunch*>{&source_bunch},
+            "deep dependency walk missed the shared logic link at the bottom of the graph");
+}
+// Checks cross-bunch link discovery on a dependency graph deeper than the stack.
+// Called by the deep_shared_comb regression and the full Outline test.
+// The graph must contain enough linked cells to reproduce the deep walk.
+
 }
 
 int main(int argc, char** argv)
@@ -1284,12 +1391,20 @@ int main(int argc, char** argv)
         }
         if (selected == "capacity" || selected == "all") {
             anchored_capacity_overflow_stays_near_preferred_tile();
+            anchored_capacity_keeps_fixed_output_local();
         }
         if (selected == "memory" || selected == "all") {
             repeated_outline_reuses_occupancy_storage();
         }
+        if (selected == "deep_bunch_traversal" || selected == "all") {
+            deep_bunch_traversal_preserves_anchors();
+        }
+        if (selected == "deep_shared_comb" || selected == "all") {
+            deep_graph_preserves_shared_comb_link();
+        }
         require(selected == "directional" || selected == "100Kcells"
-                    || selected == "capacity" || selected == "memory" || selected == "all",
+                    || selected == "capacity" || selected == "memory"
+                    || selected == "deep_bunch_traversal" || selected == "deep_shared_comb" || selected == "all",
                 "unknown outline puzzle case '" + selected + "'");
     }
     catch (const TestFailure& failure) {
@@ -1299,3 +1414,5 @@ int main(int argc, char** argv)
     std::cout << "outline_design_test passed\n";
     return 0;
 }
+// Runs all Outline regressions or the case selected by CTest.
+// Called by the outline_design_test executable.
