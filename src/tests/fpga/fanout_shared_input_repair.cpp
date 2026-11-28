@@ -3,6 +3,7 @@
 #include "Tech.h"
 #include "Wire.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <initializer_list>
 #include <limits>
@@ -98,8 +99,8 @@ struct Fixture {
       edge({1,1},{1,2},200,180,260);
       edge({1,2},{2,1},260,181,20);
     }
-    // This sibling must remain complete after the cut, just like the other
-    // completed branches in the real failure. It does not use JOINT33.
+    // The stable sibling avoids JOINT33 and survives successful Repair.
+    // Exhausted Repair releases it with the rest of the same net.
     edge({0,1},{4,2},300,102,222,true); terminal({4,2},222);
     edge({0,0},{1,0},300,110,210,true); terminal({1,0},210);
     edge({1,0},{1,1},210,111,201);
@@ -208,7 +209,7 @@ struct Fixture {
 };
 } // namespace
 
-// Check the owner completes before another Fanout can share its input.
+// Check shared Fanouts wait for the original or replacement trunk.
 // Used by the shared-input repair cases and their blocked control.
 void fanout_shared_input_repair_regression(bool repair_control, bool blocked_control)
 {
@@ -233,20 +234,28 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
     auto *owner=f.route(*f.signal,*f.owner);
     if (blocked_control)
     {
-      require(owner && !fpga::isRouteComplete(*owner) &&
-              f.tech.route.route_stage_failed && f.tech.route.moving_stage &&
-              !f.tech.route.moving_trunks_stage,
-              "blocked owner did not end the Moving destinations stage");
-      require(f.complete(*f.request,*f.request_sink) &&
-              f.complete(*f.signal,*f.stable) &&
+      const auto &router=f.tech.route;
+      const auto *stable=f.route(*f.signal,*f.stable);
+      require(owner && owner->empty() && stable && stable->empty() &&
+              !f.device.getTile(3,1)->isPinNodeLeased(80) &&
+              !f.device.getTile(4,2)->isPinNodeLeased(80),
+              "exhausted Repair retained wires or Grounding on its released net");
+      require(router.route_stage_failed && router.moving_stage &&
+              !router.moving_trunks_stage && !router.route_todo.empty() &&
+              router.route_todo.front().to==f.owner &&
+              !router.route_todo.front().fanout,
+              "the replacement trunk did not reach Moving ahead of its Fanouts");
+      for (auto *sink : {f.stable, f.sibling}) {
+        require(std::count_if(router.route_todo.begin(), router.route_todo.end(),
+            [&](const auto &task) {
+              return task.net==f.signal && task.from==f.source && task.to==sink &&
+                     task.from_port=="O" && task.to_port=="I0" && task.fanout;
+            })==1, "same-net Fanout did not wait for the replacement trunk");
+      }
+      require(f.complete(*f.request,*f.request_trunk) &&
+              f.complete(*f.request,*f.request_sink) &&
               !f.complete(*f.signal,*f.sibling),
-              "blocked owner changed the requester, stable branch or later sibling");
-      const auto owners=fpga::findNetOwnersByNode(
-          *f.device.getTile(3,1), fpga::CB_NODE_LOCAL, 80);
-      require(fpga::hasRouteGaps(*owner) && f.device.getTile(3,1)->isPinNodeLeased(80) &&
-              owners.size()==1 && owners.front().net==f.signal &&
-              f.signal->routes[owners.front().binding_index].to==f.owner,
-              "failed repair lost the retained sink suffix's input lease or changed its owner");
+              "blocked owner changed the requesting net or completed a dependent Fanout");
       f.audit();
       return;
     }

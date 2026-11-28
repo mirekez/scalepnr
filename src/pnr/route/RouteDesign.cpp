@@ -11099,6 +11099,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         {
             std::vector<RouteTask> ready_fanouts;
             std::vector<RouteTask> missing_seed_fanouts;
+            const auto deferred_seed_sources =
+                collectMovingSeedSources(moving_deferred_todo, moving_trunks_completed);
             std::unordered_set<std::string> promoted_sources;
             size_t promoted_missing_seeds = 0;
             std::vector<RouteTask> deferred_fanouts =
@@ -11119,6 +11121,17 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                         true, task.fanout, queued_route_complete, has_seed))
                 {
                     ready_fanouts.push_back(std::move(task));
+                    continue;
+                }
+
+                // Exhausted Repair can release the seed during Fanouts and
+                // queue its replacement for Moving. Park only its dependent
+                // suffixes so other sources can continue through Fanouts.
+                if (movingSourceSeedPending(deferred_seed_sources, task))
+                {
+                    logRouteTaskDecision("stage.fanout.defer_to_moving_seed", task,
+                                         "replacement trunk is queued for Moving");
+                    moving_destination_todo.push_back(std::move(task));
                     continue;
                 }
 
@@ -11239,6 +11252,10 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                          route_todo.size(), fanout_route_todo.size());
             }
 
+            else if (route_todo.empty() && !moving_destination_todo.empty())
+            {
+                start_moving_after_pass = true;
+            }
         }
 
         if (start_moving_after_pass && moving_trunks_stage)
@@ -11357,6 +11374,9 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                     canonicalizeRouteTaskSource(task);
                 }
 
+                // Process replacement trunks before the suffixes that
+                // depend on them, including the first relocation attempt.
+                route_todo.swap(moving_deferred_todo);
                 pnr::MovingStageQueueCompaction compacted =
                     pnr::compactMovingStageQueues(
                         route_todo, moving_deferred_todo,

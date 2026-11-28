@@ -1,30 +1,30 @@
 # fanout_shared_input_repair_blocked
 
-Verify a sibling cannot share an input whose original binding cannot be repaired.
-The requesting Fanout and a stable branch must stay complete.
+Verify a Fanout waits for a replacement trunk after an exhausted Repair
+releases its logical net during Fanouts.
 
 ## Fixture
 
-- Route the original owner and a stable sibling before adding a requester.
-- Place the later sibling at the same physical input.
+- Route the original trunk and a stable sibling before adding a requester.
+- Place the later sibling at the same physical input as the original sink.
 - Force the requesting Fanout through occupied transit.
-- Remove the displaced owner's only repair bypass.
-- Use real fixed endpoints and named synthetic nodes.
+- Remove the displaced trunk's only repair bypass.
+- Use fixed endpoints and synthetic Crossbar node names.
 - Run through Fanouts and Moving destinations.
 
 ## Checks
 
-- Complete the requesting Fanout through the transit.
-- Keep its original victim registered as unfinished.
-- Stop Moving destinations explicitly when the victim lacks a legal route.
-- Keep the independent stable branch complete.
-- Do not claim that the later sibling has a route.
-- Retain the leased input LOCAL in the original sink suffix.
-- Check the original owner is still the only binding that claims it.
-- Maintain the fixed placements.
-- Audit live routes, registered owners and physical leases.
+- Complete and preserve the requesting net's trunk and Fanout.
+- Release the original trunk and stable sibling with their Grounding leases.
+- Keep the released route bindings registered with empty wires.
+- Carry the fresh trunk and both dependent Fanouts to Moving destinations.
+- Try the replacement trunk before either dependent Fanout.
+- Report terminal failure because the replacement trunk is physically blocked.
+- Audit live routing, registrations, and physical leases after the failure.
 
 ## History
 
-The blocked control checks the retained Grounding Tile after an internal cut.
+The blocked control originally checked a retained Grounding lease after a cut.
+With whole-net release, the Fanout barrier must find the queued replacement
+trunk and send its siblings to Moving with it.
 Run `ctest --test-dir build-release -R '^fpga.fanout_shared_input_repair_blocked$'`.

@@ -138,8 +138,12 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      and sibling branches, preserving leases with surviving owners. Queue every
      live binding through the ordinary task scheduler. The first load of each
      source without a surviving trunk rebuilds the trunk, and the other loads
-     return as Fanouts. This is the only way Repair may defer work. List each new preemption path under its routing engine
-     with the calls that prove the endpoint, cut the transit, and start Repair.
+     return as Fanouts. If this happens during Fanouts, continue routing
+     suffixes whose sources still have trunks. Moving destinations takes the
+     queued replacement trunk before its dependent suffixes.
+     This is the only way Repair may defer work. List each new preemption
+     path under its routing engine with the calls that prove the endpoint,
+     cut the transit, and start Repair.
    5.2. **Trace toward the retained boundary.** `RouteRepair::run()` starts
      `RouteRepair::next()` at the GAP's starting DST. More than five Tiles
      away on either axis, `fastSearch()` ranks exits toward the retained
