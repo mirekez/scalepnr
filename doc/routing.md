@@ -124,7 +124,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      drives its Q pin and the secondary register drives the lane's MUX pin.
      Packing must leave that pin available when the secondary register or its
      neighboring LUT needs it for an external net.
-5. RouteRepair.cpp forward fast trace
+5. RouteRepair.cpp angle-guided Repair
    5.1. **Entry from endpoint preemption.** `preemptTakeoff()` or
      `preemptGroundingTerminal()` cuts proven transit and calls
      `rememberCutRoute()`. After the requester owns its route,
@@ -140,6 +140,13 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      boundary. For a GAP starting at the cut, the recursion uses item 6.1
      within five Tiles on both axes. When starting from a connected prefix DST,
      Repair may use angle search at any distance, as described in item 6.2.
+   5.3. **Trace backward from a retained SRC to the fixed driver.** When the exact
+     GAP cannot be closed, `repairFromSource()` can start at the first private
+     SRC of the sink-connected fragment. `RetainedSourceTrace::next()` follows
+     physical predecessors by angle at any distance. At the driver, local search
+     must connect its mapped output LOCAL to the reached SRC. Repair installs
+     that prefix with the verified suffix. The backward search shares the
+     source restart's allowance and counts toward `repair_fast`.
 6. RouteRepair.cpp forward full 5x5
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
      `RouteRepair::next()` enumerates departures with `FullSearch::srcNodes()`

@@ -9,6 +9,11 @@
 #include <set>
 #include <string_view>
 
+namespace pnr
+{
+struct BackwardResolveIndex;
+}
+
 namespace fpga
 {
 // Opt-in observations only: counters and numeric expansion identities never
@@ -151,7 +156,7 @@ struct RouteRepair
                 const RepairGroundingPreemption &grounding_preemption,
                 const RepairIncomingSources &incoming_sources);
 
-    bool run();
+    bool run(pnr::BackwardResolveIndex *reverse_index = nullptr);
 
     // Trace free jumps from a source-connected prefix to the retained entry or input at any distance.
     // Used by repairFromRetainedFork() before it installs a replacement bridge.
@@ -173,7 +178,8 @@ struct RouteRepair
         const RepairIncomingSources &incoming_sources = {},
         bool *budget_limited = nullptr,
         bool preview_relocated_source = false,
-        const RepairTakeoff *takeoff = nullptr);
+        const RepairTakeoff *takeoff = nullptr,
+        pnr::BackwardResolveIndex *reverse_index = nullptr);
 
   private:
     using RepairNode = std::tuple<int, int, int, int>;
@@ -285,6 +291,22 @@ struct RouteRepair
         void expand(const RepairNode &node);
         void pause(std::chrono::steady_clock::time_point now);
         void next(const char *phase);
+    };
+
+    // A cut binding's fixed driver, shared search allowance and eligibility checks.
+    struct RetainedSourceTrace
+    {
+        const RepairNode &source;
+        pnr::BackwardResolveIndex &index;
+        const std::function<bool()> &cancel;
+        absl::FunctionRef<bool(const RepairNode &, const RepairNode &)> allowed;
+        RepairPhaseTimer &timer;
+        size_t remaining;
+
+        bool connect(std::span<const RepairNode> suffix, const std::set<RepairNode> &detached,
+                     int max_hops, std::vector<RepairNode> &path);
+        bool next(Tile &tile, int src, int hops_left, bool takeoff_only,
+                  std::vector<RepairNode> &path);
     };
 
     struct GapStep
