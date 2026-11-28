@@ -6249,13 +6249,20 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
     return true;
 }
 
+struct RouteDesign::TrunkSinkMove
+{
+    Coord origin;
+    std::vector<uint64_t> tried;
+    std::vector<rtl::Inst *> members;
+    std::vector<RouteTask> displaced_outputs;
+};
+
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
-                          Coord origin, std::vector<uint64_t> &tried,
-                          std::vector<rtl::Inst *> &moved);
+                          RouteDesign::TrunkSinkMove &sink_move);
 
 // Finish a trunk and repair every input or binding displaced by either endpoint.
 // Used by the Moving Trunks stage, recursive input routing and fixed Fanout sinks.
-// Visit each moved cell's mapped inputs because they have independent drivers.
+// Check each incident connection because the new placement changes both Grounding and Takeoff.
 bool RouteDesign::moveUnfinishedTrunk(
     RouteTask &task, std::vector<RouteTask> *moved_tasks,
     std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
@@ -6264,9 +6271,7 @@ bool RouteDesign::moveUnfinishedTrunk(
     canonicalizeRouteTaskSource(task);
     BlockingRouteRepair repair(*this, task, true);
     const bool placed_sink = task.to && task.to->tile.peer;
-    const Coord sink_origin = placed_sink ? task.to->tile->coord : Coord{-1, -1};
-    std::vector<uint64_t> tried_sink_placements;
-    std::vector<rtl::Inst *> moved_sink;
+    TrunkSinkMove sink_move{.origin = placed_sink ? task.to->tile->coord : Coord{-1, -1}};
     std::string local_reason;
     if (!fail_reason)
         fail_reason = &local_reason;
@@ -6278,28 +6283,31 @@ bool RouteDesign::moveUnfinishedTrunk(
         bool moved_driver = false;
         completed = moveUnfinishedTrunkImpl(
             task, moved_tasks, fail_reason, released_prefixes, &moved_driver,
-            candidate_retryable, moved_sink, sink_origin, tried_sink_placements);
+            candidate_retryable, sink_move);
         if (source_moved)
             *source_moved |= moved_driver;
-        if (!completed || moved_sink.empty())
+        if (sink_move.members.empty() || route_stage_failed)
             break;
 
+        if (completed)
         {
-            std::vector<RouteTask> inputs;
+            std::vector<RouteTask> connections;
             std::vector<rtl::Inst *> protected_sinks;
             on_return release_sinks([&]
             {
                 for (auto *member : protected_sinks)
                     moving_input_cells.erase(member);
             });
-            for (auto *member : moved_sink)
+            for (auto *member : sink_move.members)
             {
                 if (moving_input_cells.insert(member).second)
                     protected_sinks.push_back(member);
                 for (const auto &input : movingInputTasks(*member))
-                    appendUniqueRouteTask(inputs, input);
+                    appendUniqueRouteTask(connections, input);
             }
-            completed = moveInputSources(inputs, fail_reason);
+            for (const auto &output : sink_move.displaced_outputs)
+                appendUniqueRouteTask(connections, output);
+            completed = moveInputSources(connections, fail_reason);
         }
 
         if (completed || routeStageSearchCancelled())
@@ -6307,7 +6315,7 @@ bool RouteDesign::moveUnfinishedTrunk(
         canonicalizeRouteTaskSource(task);
         if (hasCutRoutes() && !repair.finish(routeTaskIsComplete(task)))
             break;
-        if (!moveTrunkSink(*this, task, sink_origin, tried_sink_placements, moved_sink))
+        if (!moveTrunkSink(*this, task, sink_move))
             break;
     }
 
@@ -6321,7 +6329,7 @@ bool RouteDesign::moveUnfinishedTrunk(
     if (!completed && fail_reason && !fail_reason->empty())
         rememberFailureDecision(std::format("MOVING_TRUNK_REJECT net=\"{}\" reason=\"{}\"",
                                             task.net_name, *fail_reason));
-    if (!completed && !moved_sink.empty() && !route_stage_failed)
+    if (!completed && !sink_move.members.empty() && !route_stage_failed)
         failRouting(&task, fail_reason->empty() ? "could not finish the trunk or its inputs after moving the sink"
                                                 : *fail_reason);
     return repair.finish(completed);
@@ -6408,11 +6416,10 @@ static bool visitTrunkSinkTiles(
     return false;
 }
 
-// Place a sink cluster with usable Grounding and retire its old incident routes.
+// Place a sink with usable Grounding and retain its displaced outputs for the accepted placement.
 // Used by Moving Trunks before tracing backward from an alternate sink placement.
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
-                          Coord origin, std::vector<uint64_t> &tried,
-                          std::vector<rtl::Inst *> &moved)
+                          RouteDesign::TrunkSinkMove &sink_move)
 {
     auto *old = task.to->tile.peer;
     auto cluster = strictMoveCluster(task.to);
@@ -6427,8 +6434,8 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
         return false;
 
     const int old_pos = task.to->pos;
-    if (tried.empty())
-        tried.push_back(placementKey(old->coord, old_pos));
+    if (sink_move.tried.empty())
+        sink_move.tried.push_back(placementKey(old->coord, old_pos));
     Tile *selected = nullptr;
     std::vector<fpga::ElementPackingChoice> placements;
     std::vector<fpga::ElementPackingChoice> original;
@@ -6441,7 +6448,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
 
     size_t typed_grounding_budget = trunk_trace_budget;
     auto &device = router.fpga ? *router.fpga : fpga::Device::current();
-    visitTrunkSinkTiles(device, origin, [&](Tile &candidate)
+    visitTrunkSinkTiles(device, sink_move.origin, [&](Tile &candidate)
     {
         if (router.routeStageSearchCancelled())
             return true;
@@ -6451,7 +6458,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
         fpga::ElementPackingPreview preview(candidate);
         return movingPackingFits(candidate, preview, cluster, 0, [&]
         {
-            if (placementWasTried(tried, candidate.coord, task.to->pos))
+            if (placementWasTried(sink_move.tried, candidate.coord, task.to->pos))
                 return false;
             for (Tile *target : routeTileCandidates(*task.to, task.to_port, false))
             {
@@ -6535,15 +6542,13 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
     }
 
     for (const auto &[net, source, port] : outputs)
-    {
-        std::vector<RouteDesign::RouteTask> affected;
-        router.unrouteSourceTree(*net, source, port, &affected, false, false, true);
-    }
+        router.unrouteSourceTree(*net, source, port, &sink_move.displaced_outputs,
+                                 false, false, false);
 
     fpga::invalidateMovedSinkRoutes(inputs);
     for (auto *member : cluster)
         unplaceInst(*member, "moving-trunk-sink");
-    moved = std::move(cluster);
+    sink_move.members = std::move(cluster);
     for (const auto &placement : placements)
     {
         auto &member = *placement.inst;
@@ -6562,7 +6567,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
     }
 
     router.route_changed = router.route_progress = true;
-    tried.push_back(placementKey(selected->coord, task.to->pos));
+    sink_move.tried.push_back(placementKey(selected->coord, task.to->pos));
     PNR_LOG1("ROUT", "Moving Trunks sink placed: net='{}' ({},{})/{} -> ({},{})/{}",
              task.net_name, old->coord.x, old->coord.y, old_pos,
              selected->coord.x, selected->coord.y, task.to->pos);
@@ -6574,8 +6579,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
 bool RouteDesign::moveUnfinishedTrunkImpl(
     RouteTask &task, std::vector<RouteTask> *moved_tasks,
     std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
-    bool *candidate_retryable, std::vector<rtl::Inst *> &moved_sink,
-    Coord sink_origin, std::vector<uint64_t> &tried_sink_placements)
+    bool *candidate_retryable, TrunkSinkMove &sink_move)
 {
     if (route_stage_failed)
         return false;
@@ -7510,7 +7514,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
         pin_lookup_cache.reset();
         if (!active_driver && !backward_route.success && !retrying_parent_placement &&
             !routeStageSearchCancelled() &&
-            moveTrunkSink(*this, task, sink_origin, tried_sink_placements, moved_sink))
+            moveTrunkSink(*this, task, sink_move))
             continue;
 
         if (!backward_route.success || !selected_resource || selected_pos < 0 ||
@@ -7653,7 +7657,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
         // takeoff probe deliberately proved only the selected trunk's local
         // output access.
         if (placement_unchanged && (active_driver || docked_fixed_driver ||
-                                    !moved_sink.empty() || !existing_route ||
+                                    !sink_move.members.empty() || !existing_route ||
                                     existing_route->empty()))
         {
             if (existing_route && !existing_route->empty())

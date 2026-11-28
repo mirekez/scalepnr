@@ -625,11 +625,11 @@ struct RouteDesign
         const RouteTask *trigger_task, std::string *fail_reason,
         bool replay_failed_candidates, bool *already_complete);
 
+    struct TrunkSinkMove;
     bool moveUnfinishedTrunkImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
-        bool *candidate_retryable, std::vector<rtl::Inst *> &moved_sink,
-        fpga::Coord sink_origin, std::vector<uint64_t> &tried_sink_placements);
+        bool *candidate_retryable, TrunkSinkMove &sink_move);
 
     bool moveUnfinishedDestinationImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,

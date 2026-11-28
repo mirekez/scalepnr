@@ -121,15 +121,17 @@ void checkSinkRelocation(bool free_old_ingress)
     mesh.audit();
 }
 
-// Continue when Grounding completes the trunk but another moved sink input fails.
+// Retry the sink when its second input or its feedback to the driver cannot connect.
 // Used by case83() to exercise the complete sink relocation loop.
-void checkSinkRetryAfterInputFailure()
+void checkSinkRetryAfterInputFailure(bool feedback)
 {
     Mesh mesh;
     const Coord source{3, 4}, control{3, 6}, old{7, 4}, first{8, 4}, selected{8, 5};
-    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &driver = mesh.cell(source, "driver", {{"O", true}, {"I0", false}});
     auto &other = mesh.cell(control, "other_driver", {{"O", true}});
-    auto &sink = mesh.cell(old, "sink", {{"I0", false}, {"I1", false}}, true);
+    auto &sink = mesh.cell(old, "sink", {{"I0", false}, {"I1", false}, {"O", true}}, true);
+    auto &consumer = feedback ? driver : mesh.cell({9, 7}, "receiver", {{"I0", false}});
+    consumer.outline.fixed = driver.outline.fixed = true;
     mesh.packable(first);
     mesh.packable(selected);
     auto &trunk = mesh.net(driver, "O", sink, "I0", "trunk");
@@ -142,7 +144,12 @@ void checkSinkRetryAfterInputFailure()
                     mesh.jump(control, {5, 6}, output_local, 59, 0, true),
                     mesh.jump({5, 6}, selected, 59, 60)};
     mesh.ground(secondary, selected, 60, secondary_local);
+    auto &output = mesh.net(sink, "O", consumer, "I0", "displaced_output");
+    auto output_task = mesh.task(output, sink, consumer);
+    auto original_output = mesh.line({old, {7, 7}, consumer.coord});
+    auto selected_output = mesh.line({selected, {8, 7}, consumer.coord});
     mesh.finalize();
+    mesh.store(output_task, original_output);
 
     std::string reason;
     const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
@@ -150,6 +157,7 @@ void checkSinkRetryAfterInputFailure()
     require(sink.coord == selected, "the sink kept a placement with an unroutable second input");
     expectPath(mesh.route(task), proposed);
     expectPath(mesh.route(input_task), secondary);
+    expectPath(mesh.route(output_task), selected_output);
     require(mesh.router.pending_route_todo.empty(), "sink retry left unresolved work");
     mesh.audit();
 }
@@ -216,7 +224,8 @@ void case83()
     checkRegisterCluster(true);
     checkSinkRelocation(false);
     checkSinkRelocation(true);
-    checkSinkRetryAfterInputFailure();
+    checkSinkRetryAfterInputFailure(false);
+    checkSinkRetryAfterInputFailure(true);
     checkOccupiedGroundingWithFreeIngress(false);
     checkOccupiedGroundingWithFreeIngress(true);
 }
