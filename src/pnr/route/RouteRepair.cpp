@@ -3137,7 +3137,7 @@ bool RouteRepair::run()
     return true;
 }
 
-// Trace short free paths from a retained DST back to the other end of its GAP.
+// Trace back from a retained DST to its GAP start or to a connected sibling prefix.
 // Used by run() when the physical predecessor index is available for a nearby internal GAP.
 void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
 {
@@ -3149,6 +3149,59 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
         return search.reached >= 0 || search.label_limit <= forward_reserve ||
                search.steps.size() >= search.label_limit || pnr::InputRepairBudget::stopped() ||
                (search.cancelled && search.cancelled());
+    };
+    // A sibling can already carry the signal out of a congested start. Keep views
+    // of those connected hops so the reverse search can meet them at a leased DST.
+    absl::flat_hash_map<std::tuple<int, int, int>, std::span<const Wire>> shared_prefixes;
+    if (start.cb.dst_busy.jump.testBit(search.gap.from_node))
+    {
+        for (const auto &ref : findNetRoutesByNode(start, CB_NODE_DST, search.gap.from_node))
+        {
+            auto &other = ref.net->routes[ref.binding_index];
+            if (!rtl::sameRouteSource(search.binding.from, search.binding.from_port,
+                                      other.from, other.from_port))
+                continue;
+            const auto *route = routeBindingStorage(other);
+            if (!route || !isRouteComplete(*route))
+                continue;
+            size_t first = route->size();
+            for (size_t i = 0; i < route->size(); ++i)
+            {
+                const auto &wire = (*route)[i];
+                if (wire.type != Wire::WIRE_CROSSBAR || wire.jump < 0 || wire.pos == 0 ||
+                    wire.landing_unrouted || wire.dst < 0)
+                {
+                    first = route->size();
+                    continue;
+                }
+                if (wire.from == start.coord && wire.local == search.gap.from_node)
+                    first = i;
+                else if (first < i && ((*route)[i - 1].to != wire.from || (*route)[i - 1].dst != wire.local))
+                    first = route->size();
+                if (first > i || i - first >= static_cast<size_t>(max_hops))
+                    continue;
+                const auto prefix = std::span(*route).subspan(first, i - first + 1);
+                const auto key = std::tuple{wire.to.x, wire.to.y, wire.dst};
+                auto [known, added] = shared_prefixes.try_emplace(key, prefix);
+                if (!added && prefix.size() < known->second.size())
+                    known->second = prefix;
+            }
+        }
+    }
+    const auto join_prefix = [&](auto &&self, std::span<const Wire> prefix, const GapHop *suffix) -> void
+    {
+        if (prefix.empty())
+        {
+            next(search, 0, suffix);
+            return;
+        }
+        const auto &wire = prefix.back();
+        auto *landing = Device::current().getTile(wire.to.x, wire.to.y);
+        if (landing)
+        {
+            const GapHop hop{wire.jump, *landing, wire.dst, suffix};
+            self(self, prefix.first(prefix.size() - 1), &hop);
+        }
     };
     absl::flat_hash_map<std::pair<Tile *, int>, int> explored_depth;
     const auto visit = [&](auto &&self, Tile &landing, int dst, int hops_left,
@@ -3189,6 +3242,19 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
                 if (tile == &start && entries.testBit(search.gap.from_node))
                     free.setBit(search.gap.from_node);
                 const GapHop hop{src, landing, dst, suffix};
+                if (!shared_prefixes.empty())
+                {
+                    const NodeMask leased = entries & tile->cb.dst_busy.jump;
+                    leased.for_each_set_bit([&](int previous)
+                    {
+                        const auto known = shared_prefixes.find({at.x, at.y, previous});
+                        int joint2 = -1;
+                        if (known != shared_prefixes.end() &&
+                            pnr::selectJointToSrc(*tile, CB_NODE_DST, previous, src, &joint2, true) != -2)
+                            join_prefix(join_prefix, known->second, &hop);
+                        return stopped();
+                    });
+                }
                 free.for_each_set_bit([&](int previous)
                 {
                     int joint2 = -1;

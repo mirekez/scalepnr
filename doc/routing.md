@@ -140,6 +140,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      before `RouteRepair::run()` inserts the replacement into the route.
      For two nearby retained DSTs, `traceNearbyGapBackward()` can follow
      physical predecessors from the end when the reverse index is available.
+     It can join the connected hops of a sibling leaving the GAP start.
      It passes the selected jumps to `next()` to verify the forward path.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_source_restart_preemption: **Restart at the driver and prove
