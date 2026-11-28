@@ -2564,6 +2564,78 @@ RouteRepair::RouteRepair(
 {
 }
 
+// Ground a cut binding from a completed sibling already passing through its sink Tile.
+// Used by RouteRepair::run() when the retained GAP boundaries cannot connect.
+static bool groundFromSiblingLanding(rtl::Net &net, size_t index, std::vector<Wire> &route)
+{
+    const auto &binding = net.routes[index];
+    if (route.size() < 2 || route.front().type != Wire::WIRE_TILE_PIN ||
+        route.back().type != Wire::WIRE_TILE_PIN || route.back().shared)
+        return false;
+    const Wire &pin = route.back();
+    auto *tile = Device::current().getTile(pin.from.x, pin.from.y);
+    if (!tile || !tile->cb_type || !tile->isPinNodeLeased(pin.local))
+        return false;
+
+    const NodeMask blocked = tile->cb.joint_busy.jump |
+                             packedInputJointReservations(*tile, binding.to, binding.to_port);
+    for (const auto &entry : pnr::localSearchEntries(*tile->cb_type, pin.local))
+    {
+        if (!tile->cb.dst_busy.jump.testBit(entry.dst) ||
+            !pnr::terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2, blocked))
+            continue;
+        const auto owners = findNetOwnersByNode(*tile, CB_NODE_DST, entry.dst);
+        if (std::ranges::any_of(owners, [&](const NetRouteRef &ref)
+            {
+                const auto &other = ref.net->routes[ref.binding_index];
+                return !rtl::sameRouteSource(binding.from, binding.from_port, other.from, other.from_port);
+            }))
+            continue;
+        for (const auto &ref : owners)
+        {
+            const auto *base = routeBindingStorage(ref.net->routes[ref.binding_index]);
+            if (!base || !isRouteComplete(*base) || base->front().type != Wire::WIRE_TILE_PIN ||
+                base->front().from != route.front().from || base->front().local != route.front().local)
+                continue;
+            const auto arrival = std::ranges::find_if(*base, [&](const Wire &hop)
+            {
+                return hop.to == tile->coord && !hop.landing_unrouted && routeLandingDst(hop) == entry.dst;
+            });
+            if (arrival == base->end())
+                continue;
+            // Repointing an input shared by another binding requires a group replacement.
+            if (!terminalInputIsUnshared(net, index, *tile, CB_NODE_LOCAL, pin.local))
+                return false;
+
+            preserveSurvivingSourcePrefix(net, index);
+            std::vector<Wire> replacement(base->begin(), std::next(arrival));
+            for (auto &wire : replacement)
+                wire.shared = true;
+            Wire terminal;
+            terminal.from = terminal.to = tile->coord;
+            terminal.pos = pnr::route_detail::ROUTE_POS_FORK;
+            terminal.local = entry.dst;
+            terminal.joint = entry.joint;
+            terminal.joint2 = entry.joint2;
+            replacement.push_back(terminal);
+            replacement.push_back(pin);
+            route.swap(replacement);
+            if (entry.joint >= 0)
+                tile->cb.joint_busy.jump.setBit(entry.joint);
+            if (entry.joint2 >= 0)
+                tile->cb.joint_busy.jump.setBit(entry.joint2);
+            registerNetRouteTiles(net, route, index);
+            releaseRouteLeases(replacement);
+            refreshNetRouteTiles(net, {replacement});
+            PNR_LOG1("ROUT", "Repair grounded from sibling: net='{}' sibling='{}' tile=({},{}) dst={} pin={}",
+                     binding.route_name, ref.net->routes[ref.binding_index].route_name,
+                     tile->coord.x, tile->coord.y, entry.dst, pin.local);
+            return true;
+        }
+    }
+    return false;
+}
+
 // Close retained gaps and publish the replacement to each affected binding.
 // Used by repairNetRouteGaps().
 bool RouteRepair::run()
@@ -2590,10 +2662,11 @@ bool RouteRepair::run()
     {
         if (cancelled && cancelled())
             return false;
-        const bool complete = repairFromSource(
-            net, binding_index, cancelled, max_states, max_hops,
-            grounding_preemption, nullptr, nullptr, false, false, 1,
-            nullptr, false, false);
+        const bool complete =
+            groundFromSiblingLanding(net, binding_index, *route) ||
+            repairFromSource(net, binding_index, cancelled, max_states, max_hops,
+                             grounding_preemption, nullptr, nullptr, false, false,
+                             1, nullptr, false, false);
         if (complete)
             timer.success = true;
         return complete;

@@ -144,7 +144,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_source_restart_preemption: **Restart at the driver and prove
      occupied endpoints.** If Repair cannot close the GAP from its starting
-     DST, `RouteRepair::repairFromSource()` restarts at the cut binding's
+     DST, a completed sibling passing through the sink Tile can Ground a
+     private input from its leased landing. Otherwise `RouteRepair::repairFromSource()` restarts at the cut binding's
      driver LOCAL. It ranks SRC exits by angle outside the repair window and
      enumerates eligible successors inside it to join a retained suffix or
      reach the sink LOCAL. It can call `preemptGroundingTerminal()` for the
