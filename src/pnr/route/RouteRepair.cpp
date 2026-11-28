@@ -3192,7 +3192,7 @@ bool RouteRepair::run()
 }
 
 // Assemble the selected physical jumps, followed by Grounding for an input endpoint.
-// Used by run() and traceFromRetainedLanding() after the recursive search succeeds.
+// Used by run() and traceFromPrefixLanding() after the recursive search succeeds.
 // Each parent stores its own jump and must be followed to recover the route in order.
 void RouteRepair::GapSearch::buildBridge(std::vector<Wire> &bridge) const
 {
@@ -3203,9 +3203,9 @@ void RouteRepair::GapSearch::buildBridge(std::vector<Wire> &bridge) const
         bridge.push_back(grounding);
 }
 
-// Angle-trace from an earlier connected DST to the specified end of the cut.
+// Angle-trace from a prefix landing to the retained entry or the mapped input LOCAL.
 // Used by repairFromRetainedFork() for a free bridge to the retained island or input.
-bool RouteRepair::traceFromRetainedLanding(Tile &start, int dst, Tile &target, CBNodeNameType kind,
+bool RouteRepair::traceFromPrefixLanding(Tile &start, int dst, Tile &target, CBNodeNameType kind,
                                           int node, const NodeMask &reserved, size_t &budget,
                                           std::vector<Wire> &bridge)
 {
@@ -3382,7 +3382,7 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, size_t anchor_index)
 }
 
 // Search forward from the current repair DST to the retained boundary.
-// Used by run(), traceFromRetainedLanding(), traceNearbyGapBackward(), and each accepted hop.
+// Used by run(), traceFromPrefixLanding(), traceNearbyGapBackward(), and each accepted hop.
 bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
 {
     auto &timer = search.timer;
@@ -4222,7 +4222,7 @@ static NodeMask privateGroundingJoints(rtl::Net &net, size_t binding, std::span<
     return reusable;
 }
 
-// Insert the proved bridge between the retained prefix and the original island or input pin.
+// Install the bridge to the retained island or input and claim the prefix landing if the cut freed it.
 // Used by repairFromRetainedFork() and repairThroughContinuedTakeoff() to install the proved path.
 static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &branch,
                                 size_t binding_index, std::vector<Wire> &route, size_t end,
@@ -4249,12 +4249,13 @@ static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTas
         return false;
     if (first.type == Wire::WIRE_CROSSBAR && first.local == dst)
     {
-        first.pos = route_detail::ROUTE_POS_FORK;
-        first.owns_dst = false;
+        first.pos = arrival.landing_unrouted ? route_detail::ROUTE_POS_TRANSIT
+                                            : route_detail::ROUTE_POS_FORK;
+        first.owns_dst = arrival.landing_unrouted;
     }
     else if (!occupied && first.type == Wire::WIRE_ROUTE_EDGE &&
              first.from_node_type == CB_NODE_DST && first.from_node == dst)
-        first.owns_from = false;
+        first.owns_from = arrival.landing_unrouted;
     else
         return false;
     std::vector<RouteCutNode> available;
@@ -4290,6 +4291,7 @@ static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTas
     removed.front().assign(std::make_move_iterator(route.begin() + end),
                            std::make_move_iterator(route.begin() + resume));
     const Coord fork = arrival.to;
+    route[end - 1].landing_unrouted = false;
     auto position = route.erase(route.begin() + end, route.begin() + resume);
     route.insert(position, std::make_move_iterator(bridge.begin()), std::make_move_iterator(bridge.end()));
     registerNetRouteTiles(*branch.net, route, binding_index);
@@ -4375,7 +4377,7 @@ static bool repairThroughContinuedTakeoff(RouteDesign &router, const RouteDesign
     return search(search, root, nullptr);
 }
 
-// Reconnect a live prefix landing by angle trace or by Docking within five Tiles of the retained entry.
+// Reconnect a prefix landing to a retained island or private input by angle trace or nearby Docking.
 // Used by repairTaskGapsImpl() after fixed GAP and driver searches cannot finish the route.
 // Each landing has its own physical jump mappings and transit owners.
 static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &task,
@@ -4418,22 +4420,33 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
     const auto private_joints = joins_island ? NodeMask{} : privateGroundingJoints(*task.net, binding_index, route, *target);
     RouteDesign::RouteTask branch{.from = task.from, .to = task.to, .net = task.net,
         .from_port = task.from_port, .to_port = task.to_port, .net_name = task.net_name, .fanout = true};
-    for (size_t end = gap - route.begin(); end > 1 && budget; --end)
+    const size_t gap_index = gap - route.begin();
+    for (size_t end = gap_index; end > 1 && budget; --end)
     {
         if (router.routeStageSearchCancelled())
             return false;
         const auto &arrival = route[end - 1];
         const int dst = routeLandingDst(arrival);
         const bool in_docking_range = withinRepairFullSearch(arrival.to, target->coord);
-        if (dst < 0 || arrival.landing_unrouted || (allow_cut && !in_docking_range))
+        if (dst < 0 || (allow_cut && !in_docking_range))
             continue;
         auto *fork = device.getTile(arrival.to.x, arrival.to.y);
-        if (!fork || !fork->cb.dst_busy.jump.testBit(dst) ||
-            !allNetOwnersMatch(*fork, CB_NODE_DST, dst, [&](const NetRouteRef &owner)
-            {
-                const auto &other = owner.net->routes[owner.binding_index];
-                return rtl::sameRouteSource(task.from, task.from_port, other.from, other.from_port);
-            }))
+        if (!fork)
+            continue;
+        const bool open_landing = arrival.landing_unrouted;
+        if (open_landing)
+        {
+            // A whole-Tile cut releases its incoming DST while the preceding physical departure survives.
+            if (allow_cut || joins_island || end != gap_index ||
+                arrival.to != gap->from || dst != gap->from_node || fork->cb.dst_busy.jump.testBit(dst))
+                continue;
+        }
+        else if (!fork->cb.dst_busy.jump.testBit(dst) ||
+                 !allNetOwnersMatch(*fork, CB_NODE_DST, dst, [&](const NetRouteRef &owner)
+                 {
+                     const auto &other = owner.net->routes[owner.binding_index];
+                     return rtl::sameRouteSource(task.from, task.from_port, other.from, other.from_port);
+                 }))
             continue;
 
         // Leave search work for earlier live landings on long retained trunks.
@@ -4452,10 +4465,10 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
         if (!allow_cut)
         {
             // In range, Docking can use the rest of this fork's allowance for longer internal chains.
-            const size_t angle_allowance = in_docking_range ? remaining / 2 : remaining;
+            const size_t angle_allowance = in_docking_range && !open_landing ? remaining / 2 : remaining;
             size_t angle_left = angle_allowance;
             std::vector<Wire> bridge;
-            const bool joined = repair.traceFromRetainedLanding(*fork, dst, *target, kind, node,
+            const bool joined = repair.traceFromPrefixLanding(*fork, dst, *target, kind, node,
                                                                 reserved, angle_left, bridge);
             remaining -= angle_allowance - angle_left;
             if (joined)
@@ -4473,7 +4486,7 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
 
         }
 
-        if (!in_docking_range || !remaining)
+        if (open_landing || !in_docking_range || !remaining)
         {
             budget -= allowance - remaining;
             continue;

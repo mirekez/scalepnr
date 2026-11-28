@@ -153,9 +153,9 @@ struct RouteRepair
 
     bool run();
 
-    // Trace free jumps from a live fork to the retained entry or input at any distance.
+    // Trace free jumps from a source-connected prefix to the retained entry or input at any distance.
     // Used by repairFromRetainedFork() before it installs a replacement bridge.
-    bool traceFromRetainedLanding(Tile &start, int dst, Tile &target, CBNodeNameType kind,
+    bool traceFromPrefixLanding(Tile &start, int dst, Tile &target, CBNodeNameType kind,
                                   int node, const NodeMask &reserved, size_t &budget,
                                   std::vector<Wire> &bridge);
 
@@ -325,7 +325,7 @@ struct RouteRepair
         Wire grounding;
 
         // Read the selected jumps in driver-to-sink order.
-        // Used by run() and traceFromRetainedLanding() once next() reaches the boundary.
+        // Used by run() and traceFromPrefixLanding() once next() reaches the boundary.
         void buildBridge(std::vector<Wire> &bridge) const;
 
         // Reused only for the last expanded incoming DST.

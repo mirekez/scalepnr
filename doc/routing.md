@@ -179,6 +179,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      During a source restart near a retained SRC, try a direct jump to a free
      DST that feeds that SRC before exploring other exits. Validate that
      physical landing and the remaining suffix against their live leases.
+     If the cut leaves its starting DST free, the preceding Tile still drives
+     it. Repair can angle-trace from that DST straight to the private input
+     and claim the landing when it installs the connection. A different
+     route owning the landing prevents this start.
 7. RouteMoving.cpp moving Destination forward fast trace
    7.0. moving_destination_find_branch: **Select a Fanout branch point.**
      `moveUnfinishedCell()` tries the indexed source-connected branches first.

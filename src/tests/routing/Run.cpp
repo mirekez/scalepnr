@@ -27,6 +27,7 @@ void case62();
 void case62LastPhysicalHop();
 void case62EarlierLanding();
 void case62DirectRetainedJoin();
+void case62OpenLanding();
 void case70();
 void case71();
 void case72();
@@ -77,6 +78,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"6.2_repair_last_physical_hop", case62LastPhysicalHop},
         Test{"6.2_repair_from_earlier_landing", case62EarlierLanding},
         Test{"6.2_repair_direct_retained_join", case62DirectRetainedJoin},
+        Test{"6.2_repair_open_landing", case62OpenLanding},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},
