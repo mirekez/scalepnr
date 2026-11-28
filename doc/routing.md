@@ -169,7 +169,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      displaced by the first jump before returning. If these attempts fail,
      `repairTaskGapsImpl()` can try a first jump from `visitTakeoffJumps()`
      and call `preemptTakeoff()` after `repairFromSource()` proves its suffix.
-     Any cuts follow the blocking repair in item 5.1.
+     Any cuts follow the blocking repair in item 5.1. On a source restart,
+     a jump using the final allowed Tile crossing must land in the sink Tile
+     to receive a search label (6.2_repair_last_physical_hop).
 7. RouteMoving.cpp moving Destination forward fast trace
    7.0. moving_destination_find_branch: **Select a Fanout branch point.**
      `moveUnfinishedCell()` tries the indexed source-connected branches first.

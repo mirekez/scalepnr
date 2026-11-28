@@ -1755,7 +1755,11 @@ bool RouteRepair::repairFromSource(
                     return false;
                 }
 
-                if (hops > max_hops)
+                // A final crossing to any other Tile cannot reach the sink,
+                // even through a retained suffix. Reject it before spending a label.
+                if (hops > max_hops ||
+                    (!unbound && jump && hops == max_hops &&
+                     repairCoord(next) != repairCoord(sink)))
                 {
                     traceRepairDecision("source_edge", step.node, next,
                                         "hop_limit");
