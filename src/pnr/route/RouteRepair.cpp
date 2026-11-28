@@ -1205,6 +1205,19 @@ bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
     NodeMask occupied = tile.cb.dst_busy.jump;
     if (retained_dst >= 0)
         occupied.clearBit(retained_dst);
+    // A reachable driver SRC with a valid Takeoff completes this trace.
+    // Try that direct connection before following transit through the driver Tile.
+    if (tile.coord != driver && withinRepairFullSearch(tile.coord, driver) &&
+        (*entries & ~occupied).for_each_set_bit([&](int dst)
+        {
+            return allowed(repairNode(tile.coord, CB_NODE_DST, dst), exit) &&
+                   fromLanding(tile, dst, hops_left, path, true);
+        }))
+    {
+        path.push_back(exit);
+        return true;
+    }
+
     pnr::CrossbarBridgeCursor bridges;
     pnr::CrossbarBridge bridge;
     while (remaining && !pnr::InputRepairBudget::stopped() && !(cancel && cancel()))
@@ -1245,7 +1258,8 @@ bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
 // Called by repairFromSource() at the retained fragment and recursively at each incoming SRC.
 
 bool RouteRepair::RetainedSourceTrace::fromLanding(Tile &tile, int dst, int hops_left,
-                                                  std::vector<RepairNode> &path)
+                                                  std::vector<RepairNode> &path,
+                                                  bool driver_only)
 {
     if (hops_left <= 0)
         return false;
@@ -1263,14 +1277,18 @@ bool RouteRepair::RetainedSourceTrace::fromLanding(Tile &tile, int dst, int hops
             break;
         if (!pred->tile || !pred->tile->cb_type ||
             pred->tile->cb.src_busy.jump.testBit(pred->src) ||
-            (marked && pred->tile->coord != driver))
+            ((marked || driver_only) && pred->tile->coord != driver))
+            continue;
+        if (driver_only && !pnr::localSearch(*pred->tile->cb_type,
+                pnr::LocalSearchDirection::output, std::get<3>(source), pred->src,
+                pred->tile->cb.joint_busy.jump))
             continue;
         if (occupied && !allowed(repairNode(pred->tile->coord, CB_NODE_SRC, pred->src), arrival))
             continue;
 
         Backward::HopLeases leases;
         leases.lease(tile.cb.dst_busy.jump, dst);
-        if (next(*pred->tile, pred->src, hops_left - 1, marked, path))
+        if (next(*pred->tile, pred->src, hops_left - 1, marked || driver_only, path))
         {
             path.push_back(arrival);
             return true;
@@ -1280,7 +1298,7 @@ bool RouteRepair::RetainedSourceTrace::fromLanding(Tile &tile, int dst, int hops
 
     return false;
 }
-// Follow an angle-ranked physical predecessor from a DST toward the fixed driver.
+// Follow an angle-ranked physical predecessor or complete the exact driver Takeoff from a DST.
 // Called by next() between SRCs and by connect() for a detached Grounding.
 // Each predecessor has its own physical source Tile and SRC lease.
 

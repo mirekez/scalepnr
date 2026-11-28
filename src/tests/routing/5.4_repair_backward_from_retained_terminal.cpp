@@ -48,10 +48,37 @@ static void checkRetainedTerminal(bool blocked)
 // Used by case54BackwardTerminal().
 // Each distractor lane has its own physical SRC mappings and landing DSTs.
 
+static void checkDriverTakeoffFirst()
+{
+    Mesh mesh;
+    const fpga::Coord driver{1, 4}, cut{1, 1}, sink{8, 4}, approach{2, 4}, detour{1, 5};
+    auto task = connection(mesh, driver, sink);
+    const auto original = mesh.line({driver, cut, sink});
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, original[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+
+    mesh.jump(driver, detour, output_local, 56, 0, true);
+    mesh.jump(detour, driver, 56, 57, 0);
+    mesh.jump(driver, approach, 57, 64, 2);
+    mesh.jump(approach, sink, 64, landing_node, 3);
+    Route wanted{original.front(), mesh.jump(driver, approach, output_local, 65, 1, true),
+                 mesh.jump(approach, sink, 65, landing_node, 3)};
+    wanted.insert(wanted.end(), original.end() - 2, original.end());
+    mesh.finalize();
+
+    require(mesh.router.repairTaskGaps(task, binding, 192), "Repair missed a free Takeoff");
+    expectPath(mesh.route(task), wanted);
+    mesh.audit();
+}
+// Finish at the driver's mapped output before following a transit SRC in that Tile.
+// Used by case54BackwardTerminal().
+
 void case54BackwardTerminal()
 {
     checkRetainedTerminal(false);
     checkRetainedTerminal(true);
+    checkDriverTakeoffFirst();
 }
 // Verify backward Repair can start at a leased Grounding entry with no retained SRC.
 // Used by runRoutingEngineRegression() for 5.4_repair_backward_from_retained_terminal.

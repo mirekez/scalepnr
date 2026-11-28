@@ -153,6 +153,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      starts at its private DST and selects a physical predecessor by angle.
      Before accepting the new incoming jump, Repair verifies ownership of the
      retained DST and keeps the original path to the mapped input LOCAL.
+     Near the driver, a direct connected DST with a valid Takeoff completes
+     Repair before it explores another SRC through the driver Tile.
 6. RouteRepair.cpp forward full 5x5
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
      `RouteRepair::next()` enumerates departures with `FullSearch::srcNodes()`
