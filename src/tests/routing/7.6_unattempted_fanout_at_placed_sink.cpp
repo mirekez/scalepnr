@@ -4,7 +4,9 @@
 namespace routing_engines
 {
 
-void case76()
+// Exercise a first in-place Fanout attempt from one Moving queue.
+// Called by case76() with the active and deferred queues.
+static void routeQueuedFanout(bool deferred)
 {
     Mesh mesh;
     const Coord source{0, 3}, branch{2, 3}, sibling{2, 6};
@@ -25,7 +27,8 @@ void case76()
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    router.moving_deferred_todo.push_back(task);
+    auto &queue = deferred ? router.moving_deferred_todo : router.route_todo;
+    queue.push_back(task);
     pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
     int low_progress = 0;
@@ -39,7 +42,13 @@ void case76()
     expectPath(mesh.route(trunk), trunk_path);
     mesh.audit();
 }
-// Verify a pending Fanout gets its first attempt at the existing sink after stage handoff.
-// Called by runRoutingEngineRegression for 7.6_unattempted_fanout_at_placed_sink.
+
+// Verify a pending Fanout gets its first attempt at the existing sink in either queue.
+// Called by runRoutingEngineRegression() for 7.6_unattempted_fanout_at_placed_sink.
+void case76()
+{
+    routeQueuedFanout(true);
+    routeQueuedFanout(false);
+}
 
 } // namespace routing_engines

@@ -9059,7 +9059,6 @@ bool RouteDesign::performMovingRelocation(
                !move_blocked(placement_target);
     };
 
-    bool selected_deferred_task = false;
     if (!moving_focus_inst && route_todo.empty())
     {
         // Focused diagnostics select directly from the persistent deferred
@@ -9121,7 +9120,6 @@ bool RouteDesign::performMovingRelocation(
             }
 
             route_todo.push_back(std::move(candidate));
-            selected_deferred_task = true;
             break;
         }
 
@@ -9454,8 +9452,9 @@ bool RouteDesign::performMovingRelocation(
             }
         }
 
-        // Dispatch a freshly selected deferred branch at its existing sink.
-        if (selected_deferred_task && !moving_trunks_stage && task.fanout &&
+        // Give a fresh branch its first attempt at the existing sink whether
+        // it entered Moving in the active queue or was deferred from a focus.
+        if (!moving_trunks_stage && !moving_focus_inst && task.fanout &&
             task.attempt == 0 && !candidate_route)
             return false;
 
