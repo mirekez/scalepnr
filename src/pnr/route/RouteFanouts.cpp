@@ -594,22 +594,22 @@ bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &resu
 // 7.0_moving_destination_find_branch.cpp, 8.2_moving_source_fix_inputs.cpp, arena_test.cpp,
 // fanout_docking_owner.cpp, fanout_numeric_seed.cpp and moving_test.cpp,
 // also exercised by 6.3_repair_shared_input_from_fork.cpp.
-bool RouteDesign::routeFanoutTask(RouteTask &task, int depth)
+bool RouteDesign::routeFanoutTask(RouteTask &task, int depth, MovingForwardProbe probe)
 {
     BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
-    return repair.finish(routeFanoutConnection(task, depth));
+    return repair.finish(routeFanoutConnection(task, depth, probe));
 }
 
 // Trace a Fanout from a source-connected branch to its placed sink.
 // Called by RouteDesign::routeFanoutTask().
-bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
+bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwardProbe probe)
 {
     TaskCongestionDiagnostic diagnostic(*this, task, "routeFanoutTask");
     PNR_ASSERT(task.from && task.to,
                "routeFanoutTask got null endpoint for net '{}'", task.net_name);
     if (!task.net)
     {
-        return routeNetTask(task, depth);
+        return routeNetTask(task, depth, probe);
     }
 
     ++route_stats.task_attempts;
@@ -686,7 +686,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
     // The legacy Fanout backstep below may pop a sole takeoff on failure; that
     // is not a legal way to reject a recursive Moving connection attempt.
     if (moving_stage || moving_trunks_stage || !moving_input_cells.empty())
-        return traceMovingConnection(*this, task);
+        return traceMovingConnection(*this, task, true, probe);
     if (route_recursion_budget <= 0)
     {
         return false;
@@ -990,7 +990,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
         // Relocation may invalidate the last seed. A synchronous caller still
         // owes an actual Generic attempt; role normalization is not a failure.
         if (complete_routes_only)
-            return routeNetTask(task, depth);
+            return routeNetTask(task, depth, probe);
         ++route_stats.failed;
         --route_recursion_budget;
         return false;
@@ -1803,7 +1803,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth)
     }
 
 
-    if (traceMovingConnection(*this, task))
+    if (traceMovingConnection(*this, task, true, probe))
         return true;
 
     if (branches.empty())

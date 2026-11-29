@@ -5,10 +5,10 @@
 namespace routing_engines
 {
 
-// Bound an unsuccessful fixed-position probe before searching backward for a legal Takeoff.
-// Called by runRoutingEngineRegression() for 8.7_moving_trunks_bounds_fixed_forward_probe.
+// Exercise the same unreachable forward corridor with either entry into Moving Trunks.
+// Called by case87() for the standalone trunk and the recursive destination input.
 // Each successive Crossbar needs two distinct arrivals and departures to exercise branching.
-void case87()
+static void checkBackwardFallback(bool recursive_input)
 {
     using namespace fpga;
     Mesh mesh;
@@ -35,20 +35,41 @@ void case87()
     mesh.finalize();
 
     auto &router = mesh.router;
-    router.moving_stage = router.moving_trunks_stage = true;
+    router.moving_stage = true;
+    router.moving_trunks_stage = !recursive_input;
+    std::string reason;
     const auto before = work(Engine::moving_destination);
-    require(!pnr::route_detail::traceMovingConnection(router, task),
-            "the disconnected corridor unexpectedly reached Grounding");
+    if (recursive_input)
+    {
+        std::vector inputs{task};
+        const bool routed = router.moveInputSources(inputs, &reason);
+        require(routed, reason);
+        require(!router.moving_trunks_stage,
+                "recursive Moving Trunks leaked into Moving destinations");
+    }
+    else
+    {
+        require(!pnr::route_detail::traceMovingConnection(router, task),
+                "the disconnected corridor unexpectedly reached Grounding");
+        const bool routed = router.moveUnfinishedTrunk(task, nullptr, &reason);
+        require(routed, reason);
+    }
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded > 0 && expanded <= 32768,
-            "the current-placement probe expanded " + std::to_string(expanded) + " states");
-    std::string reason;
-    const bool routed = router.moveUnfinishedTrunk(task, nullptr, &reason);
-    require(routed, reason);
+            std::string(recursive_input ? "the recursive input probe" : "the standalone probe") +
+                " expanded " + std::to_string(expanded) + " states");
     require(driver.coord == alternate && load.coord == sink,
             "backward tracing did not find the alternate Takeoff");
     expectPath(mesh.route(task), expected);
     mesh.audit();
+}
+
+// Check that both the standalone trunk and the recursive input use a bounded fixed-position probe.
+// Called by runRoutingEngineRegression() for 8.7_moving_trunks_bounds_fixed_forward_probe.
+void case87()
+{
+    checkBackwardFallback(false);
+    checkBackwardFallback(true);
 }
 
 } // namespace routing_engines

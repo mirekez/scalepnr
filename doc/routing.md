@@ -247,9 +247,11 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      unfinished ordinary input. It calls `moveUnfinishedTrunk()` recursively
      if that input still needs a route, repeating the Grounding and Takeoff
      checks for its upstream driver.
-     A placed forward trace inside Moving Trunks shares its expansion
-     allowance across the candidate starts. The backward search can then
-     find a Takeoff or move an endpoint when the forward probe is exhausted.
+     The placed forward probe shares a bounded expansion allowance across its
+     candidate starts before the backward search. This also applies when
+     Moving destinations calls `moveInputSources()` for a relocated sink.
+     Once that probe is exhausted, the backward search can find a Takeoff or
+     move an endpoint.
    8.3. moving_trunks_move_grounding_preemption: **Find Grounding before moving the driver.**
      `moveUnfinishedTrunk()` first checks the sink's current placement. If
      it cannot start backward there, `moveTrunkSink()` visits resource Tiles

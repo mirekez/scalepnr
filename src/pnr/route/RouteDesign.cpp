@@ -5189,15 +5189,15 @@ bool RouteDesign::routeTaskIsComplete(const RouteTask &task) const
 // destination_output_island.cpp, destination_retained_shared_ce.cpp, destination_triangle.cpp,
 // fanout_diagnostic_work.cpp, moving_preemption_cycle.cpp, moving_test.cpp, numeric_transit_annotations.cpp,
 // recursive_moving.cpp and source_candidate_inputs.cpp.
-bool RouteDesign::routeNetTask(RouteTask &task, int depth)
+bool RouteDesign::routeNetTask(RouteTask &task, int depth, MovingForwardProbe probe)
 {
     BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
-    return repair.finish(routeNetTaskImpl(task, depth));
+    return repair.finish(routeNetTaskImpl(task, depth, probe));
 }
 
 // Trace a placed connection or advance its source-connected prefix.
 // Called by RouteDesign::routeNetTask().
-bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth)
+bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProbe probe)
 {
     if (route_stage_failed)
         return false;
@@ -5318,7 +5318,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth)
 
     if (task.fanout)
     {
-        bool complete = routeFanoutTask(task, depth);
+        bool complete = routeFanoutTask(task, depth, probe);
         if (!complete)
         {
             std::vector<Wire> *route =
@@ -5515,7 +5515,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth)
                     // Relocation can promote a shared prefix to Generic even
                     // though another interrupted sibling reaches a useful fork.
                     // Exhaust the connected source tree with the Moving trace.
-                    if (traceMovingConnection(*this, task))
+                    if (traceMovingConnection(*this, task, true, probe))
                         return true;
                     if (routeTaskDebugMatches(task))
                     {
@@ -5688,7 +5688,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth)
         return false;
     }
 
-    if (traceMovingConnection(*this, task))
+    if (traceMovingConnection(*this, task, true, probe))
         return true;
 
     if ((task.attempt & 63U) == 0U)

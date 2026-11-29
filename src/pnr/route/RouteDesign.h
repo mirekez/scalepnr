@@ -44,6 +44,12 @@ namespace pnr
 namespace route_detail
 {
 struct RouteStageReport;
+
+enum class MovingForwardProbe
+{
+    normal,
+    before_backward_trunk,
+};
 }
 
 // Continuation state for the scheduler’s retained route prefix.
@@ -566,7 +572,8 @@ struct RouteDesign
     // destination_output_island.cpp, destination_retained_shared_ce.cpp, destination_triangle.cpp,
     // fanout_diagnostic_work.cpp, moving_preemption_cycle.cpp, moving_test.cpp,
     // numeric_transit_annotations.cpp, recursive_moving.cpp and source_candidate_inputs.cpp.
-    bool routeNetTask(RouteTask &task, int depth = 0);
+    bool routeNetTask(RouteTask &task, int depth = 0,
+                      route_detail::MovingForwardProbe probe = route_detail::MovingForwardProbe::normal);
     // Query the live physical binding, not a cached whole-net completion flag.
     // Called by RouteDesign::BlockingRouteRepair::finish(), RouteDesign::collectMovingSeedSources(),
     // RouteDesign::firstUnfinishedTask(), RouteDesign::moveInputSources(),
@@ -679,7 +686,8 @@ struct RouteDesign
     // 7.0_moving_destination_find_branch.cpp, 8.2_moving_source_fix_inputs.cpp, arena_test.cpp,
     // fanout_docking_owner.cpp, fanout_numeric_seed.cpp and moving_test.cpp,
     // also exercised by 6.3_repair_shared_input_from_fork.cpp.
-    bool routeFanoutTask(RouteTask &task, int depth = 0);
+    bool routeFanoutTask(RouteTask &task, int depth = 0,
+                         route_detail::MovingForwardProbe probe = route_detail::MovingForwardProbe::normal);
     // Route an instance's input tasks up to the first blocking failure.
     // No in-tree callers.
     // Each input needs its own route attempt, stopping at the first blocking failure.
@@ -941,10 +949,10 @@ struct RouteDesign
         absl::FunctionRef<bool(const fpga::Wire &, fpga::Tile &)> visit);
     // Trace a placed connection or advance its source-connected prefix.
     // Called by RouteDesign::routeNetTask().
-    bool routeNetTaskImpl(RouteTask &task, int depth);
+    bool routeNetTaskImpl(RouteTask &task, int depth, route_detail::MovingForwardProbe probe);
     // Trace a Fanout from a source-connected branch to its placed sink.
     // Called by RouteDesign::routeFanoutTask().
-    bool routeFanoutConnection(RouteTask &task, int depth);
+    bool routeFanoutConnection(RouteTask &task, int depth, route_detail::MovingForwardProbe probe);
     // Prepare one Fanout task for the batch or defer it until its trunk exists.
     // Called by RouteDesign::routeTaskBatch().
     bool prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &result);
@@ -1107,14 +1115,15 @@ bool sameRouteTask(const RouteDesign::RouteTask &left,
 // Called by RouteDesign::retireCompletedMovingTasks() and RouteDesign::routeDesign().
 // Duplicate tasks carry retry state that must be merged with their individual queue entries.
 void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks);
-// Finish a placed Moving connection from a nearby branch, with a bounded probe in Moving Trunks.
+// Finish a placed Moving connection from a nearby branch, with a bounded probe before backward Moving Trunks.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
 // moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp and
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
-                           bool allow_complete_victim = true);
+                           bool allow_complete_victim = true,
+                           MovingForwardProbe probe = MovingForwardProbe::normal);
 class TaskCongestionDiagnostic
 {
   public:

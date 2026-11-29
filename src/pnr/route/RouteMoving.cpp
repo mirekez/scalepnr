@@ -1551,14 +1551,14 @@ static bool fixedInputHasUsablePredecessor(Tile &tile, int pin,
     });
 }
 
-// Finish a placed Moving connection from a nearby branch, with a bounded probe in Moving Trunks.
+// Finish a placed Moving connection from a nearby branch, with a bounded probe before backward Moving Trunks.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
 // moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp and
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
-                           bool allow_complete_victim)
+                           bool allow_complete_victim, MovingForwardProbe forward_probe)
 {
     if (!(router.moving_stage || router.moving_trunks_stage ||
           !router.moving_input_cells.empty()) ||
@@ -1895,8 +1895,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     };
 
     const std::function<bool()> stop_trace = [&] { return router.routeStageSearchCancelled(); };
-    // Moving Trunks has a separate backward search for a legal Takeoff.
-    const size_t forward_expansion_limit = router.moving_trunks_stage ? trunk_trace_budget : 0;
+    // A recursive input also gets a backward search, even during Moving destinations.
+    const bool has_backward_search = router.moving_trunks_stage ||
+        forward_probe == MovingForwardProbe::before_backward_trunk;
+    const size_t forward_expansion_limit = has_backward_search ? trunk_trace_budget : 0;
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
                      const auto &start_prefixes)
     {
@@ -6311,8 +6313,8 @@ static void auditMovingInputFailure(RouteDesign &router,
 // Finish each input at the parent placement or move its driver synchronously.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunk() and
 // RouteDesign::moveUnfinishedTrunkImpl(), with calls in 7.7_nested_trunk_displaced_fanout.cpp,
-// 8.2_moving_source_fix_inputs.cpp, moving_input_peer_scope.cpp, moving_numeric_input_anchor.cpp and
-// moving_test.cpp.
+// 8.2_moving_source_fix_inputs.cpp, 8.7_moving_trunks_bounds_fixed_forward_probe.cpp,
+// moving_input_peer_scope.cpp, moving_numeric_input_anchor.cpp and moving_test.cpp.
 bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                                    std::string *reason)
 {
@@ -6372,7 +6374,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             complete_routes_only = true;
             route_recursion_budget = route_suffix_depth_limit;
             route_changed = route_progress = false;
-            routeNetTask(input);
+            routeNetTask(input, 0, MovingForwardProbe::before_backward_trunk);
         }
 
         if (routeTaskIsComplete(input))
