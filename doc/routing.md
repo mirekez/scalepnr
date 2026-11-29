@@ -990,6 +990,10 @@ reuse earlier Tiles when necessary, rather than clustering suffixes in one CB.
 Fork usage is recovered from completed routes when the branch index is rebuilt.
 First try a source-connected arrival on the sink Crossbar when local search
 can Ground to the mapped input using free resources.
+If the input maps to one Crossbar and every usable compact Grounding entry is
+occupied, check whether a saturated retained branch can make one eligible
+Takeoff cut and land directly on one of those entries. Try that branch before
+tracing remote detours.
 The source Tile is a last-resort fallback: the already connected driver output
 may drive another free Takeoff without removing its existing trunk, but must
 not consume a new Takeoff while an earlier downstream attempt can succeed.
