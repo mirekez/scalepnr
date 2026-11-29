@@ -213,8 +213,8 @@ static void checkDestinationOutputIsland(int mode) {
   } catch (const std::runtime_error &error) {
     failure = error.what();
   }
-  require(router.routeTaskIsComplete(task),
-      "Moving did not finish the trigger before repairing its output");
+  require(router.routeTaskIsComplete(task) == open,
+      "the trigger's completion disagrees with the parent placement result");
   require(router.routeTaskIsComplete(output_task) == open,
       "blocking output repair confused a disconnected island with its open bridge");
   require(std::none_of(affected.begin(), affected.end(), [&](const auto &next) {
@@ -232,6 +232,11 @@ static void checkDestinationOutputIsland(int mode) {
     require(binding.owner && binding.owner->wires.at(binding.route_index).empty() &&
             !f.tile(load_cb).isPinNodeLeased(87),
         "closed output island retained a route or its Grounding");
+    require(!f.tile(cb).isPinNodeLeased(89) &&
+            std::ranges::any_of(trigger->routes, [&](auto &branch) {
+              const auto *route = fpga::routeBindingStorage(branch);
+              return branch.to == sibling && route && fpga::isRouteComplete(*route);
+            }), "exhausted parent retries must release the trigger's Grounding and keep its trunk");
     require(!moved && router.route_stage_failed &&
             failure.starts_with("routing failed: recursive output") &&
             failure.contains(output_task.net_name) && failure.contains("no candidate"),
@@ -277,7 +282,7 @@ static void checkDestinationOutputIsland(int mode) {
       "the affected output did not select the expected sink placement");
   f.auditAll();
 }
-// Check output Repair and sink Moving after the triggering input completes.
+// Check output Repair and sink Moving after initial Grounding, including exhausted parent retries.
 // Called by the three destination_output_island cases in grounding_preemption().
 void destination_output_island_regression(int mode) {
   checkDestinationOutputIsland(mode);
