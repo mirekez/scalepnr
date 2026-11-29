@@ -18,7 +18,7 @@ static void restoreTakeoff(bool deferred)
     auto &router = mesh.router;
     router.moving_stage = true;
     router.route_preemption_enabled = true;
-    router.unrouteFailedRepair(*task.net);
+    router.unrouteFailedRepair(*task.net, task.from, task.from_port);
     const auto transit = occupyJump(mesh, original[1]);
     mesh.finalize();
     require(router.movingSourceNeedsRelocation(task), "fixture must require a new Takeoff");
@@ -60,7 +60,7 @@ static void restoreTrunkWithFreeExit(bool deferred)
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    router.unrouteFailedRepair(*task.net);
+    router.unrouteFailedRepair(*task.net, task.from, task.from_port);
     mesh.tile(source).cb_type->local_src[output_local].jump.clearBit(original[1].jump);
     mesh.finalize();
     require(!router.movingSourceNeedsRelocation(task) && mesh.route(task).empty(),

@@ -23,6 +23,7 @@ void case44();
 void case45();
 void case51();
 void case52();
+void case53();
 void case61();
 void case62();
 void case63();
@@ -37,6 +38,7 @@ void case77();
 void case78();
 void case79();
 void case710();
+void case711();
 void case81();
 void case82();
 void case83();
@@ -78,6 +80,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"4.5_prepared_takeoff_local_ownership", case45},
         Test{"5.1_repair_after_cut", case51},
         Test{"5.2_join_retained_fragment", case52},
+        Test{"5.3_failed_repair_preserves_other_bus_drivers", case53},
         Test{"6.1_close_nearby_gap", case61},
         Test{"6.2_finish_source_restart_preemption", case62},
         Test{"6.3_repair_shared_input_from_fork", case63},
@@ -92,6 +95,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.8_restore_takeoff_after_failed_repair", case78},
         Test{"7.9_pending_generic_before_sibling", case79},
         Test{"7.10_watchdog_after_moving_requeue", case710},
+        Test{"7.11_moving_prefers_nearby_branch", case711},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
