@@ -177,6 +177,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      from the retained DST to the forward anchor or meet an exact segment
      carrying the same signal. The forward engine checks each jump and
      its ownership before Repair inserts the replacement into the route.
+     New forward branches of full search stay within the five-Tile square.
+     A bounded reverse proof may rejoin through a detour outside the square.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
      keeps the connected prefix and the private end of a GAP. A preceding

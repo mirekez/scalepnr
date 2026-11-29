@@ -8,6 +8,36 @@ namespace routing_engines
 namespace
 {
 
+void checkNearbyGapStaysLocal()
+{
+    Mesh mesh;
+    const Coord start{6, 5}, finish{1, 5};
+    auto task = connection(mesh, {9, 5}, {0, 5});
+    const auto original = mesh.line({{9, 5}, {8, 5}, start, finish, {0, 5}});
+    const size_t binding = mesh.store(task, original);
+    const auto decoy = mesh.jump(start, {7, 4}, landing_node, 51);
+    mesh.jump({7, 4}, {7, 3}, 51, 52);
+    const auto entry = mesh.jump(start, {5, 4}, landing_node, 61);
+    const auto exit = mesh.jump({5, 4}, finish, 61);
+    require(decoy.jump < entry.jump, "the decoy must be enumerated before the local bridge");
+    mesh.cut(task, binding, start, original[3].jump);
+    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    mesh.finalize();
+
+    const auto before = work(Engine::repair_fast);
+    require(fpga::repairNetRouteGaps(*task.net, binding), "local bridge could not rejoin the retained DST");
+    require(work(Engine::repair_fast) == before,
+            "nearby full Repair entered angle-guided routing through an outbound decoy");
+    Route expected(original.begin(), original.begin() + 3);
+    expected.push_back(entry);
+    expected.push_back(exit);
+    expected.insert(expected.end(), original.end() - 3, original.end());
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Verify that an outbound decoy cannot turn local forward GAP Repair into an angle-guided detour.
+// Called by case61() alongside the reverse proof for an excursion outside the local window.
+
 void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
 {
     Mesh m;
@@ -127,6 +157,7 @@ void case61()
     require(work(Engine::repair_full) > before, "local GAP did not enumerate full successors");
     expectPath(m.route(task), proposed);
     m.audit();
+    checkNearbyGapStaysLocal();
     checkRetainedDstDetour(false);
     checkRetainedDstDetour(true);
     checkRetainedDstDetour(false, true);
