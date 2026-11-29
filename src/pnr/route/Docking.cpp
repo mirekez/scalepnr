@@ -2783,6 +2783,8 @@ bool Docking::TerminalSearch::run(
     };
     const auto can_follow = [&](const TypedGroundingPath &path, const BackwardTerminalNode &node)
     {
+        if (!reachable_from_dst[node.type].testBit(node.node))
+            return false;
         if (node.type == fpga::CB_NODE_JOINT &&
             (node.tile == &target ? reserved_terminal_joints.testBit(node.node)
                                   : fpga::packedInputJointReservations(*node.tile).testBit(node.node)))
@@ -2803,6 +2805,8 @@ bool Docking::TerminalSearch::run(
         target.coord, 0, nullptr, enter_path, can_follow, exhausted};
     return fullSearch(search, {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr});
 }
+// Trace alternate typed ingress paths while excluding components beyond any DST.
+// Called by Docking::visitBackwardTerminals() after the compact entries.
 
 // Present the caller's explicit driver view only at the Docking boundary.
 // Called by Docking::visitLeasedIngress().
@@ -2910,8 +2914,35 @@ BackwardTerminalIngress Docking::compactIngress(
     return ingress;
 }
 
-// Enumerate bounded terminal ingress paths that preserve other packed inputs.
-// Called by TraceRouteBackward::run() and moveTrunkSink().
+static std::array<NodeMask, fpga::CB_NODE_DST + 1>
+terminalNodesReachableFromDst(fpga::CBType &crossbar)
+{
+    using namespace fpga;
+    crossbar.ensureDerivedMasks();
+    std::array<NodeMask, CB_NODE_DST + 1> reachable;
+    const auto mark = [&](auto &visit, CBNodeNameType type, int node) -> void
+    {
+        auto &nodes = reachable[type];
+        if (nodes.testBit(node))
+            return;
+        nodes.setBit(node);
+        FullSearch::visitSuccessors(crossbar, type, node,
+            [&](CBNodeNameType next_type, int next_node)
+            {
+                visit(visit, next_type, next_node);
+                return false;
+            });
+    };
+    crossbar.valid_dst_nodes.for_each_set_bit([&](int dst)
+    {
+        mark(mark, CB_NODE_DST, dst);
+        return false;
+    });
+    return reachable;
+}
+// Mark the typed Crossbar nodes any DST could reach before applying live lease checks.
+// Called by Docking::visitBackwardTerminals() for noncompact ingress.
+
 void Docking::visitBackwardTerminals(
     fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
     BackwardResolveIndex &index, std::ostream *decisions,
@@ -2969,13 +3000,16 @@ void Docking::visitBackwardTerminals(
     if (result.success || stopped)
         return;
 
-    // Grounding uses the shared full search for longer typed ingress paths.
-    TerminalSearch typed_walk{this, visitor, remaining_expansions, reserved_terminal_joints};
+    // A node outside every DST's directed reach cannot be part of a Grounding path.
+    const auto reachable = terminalNodesReachableFromDst(*target.cb_type);
+    TerminalSearch typed_walk{this, visitor, remaining_expansions, reserved_terminal_joints, reachable};
     fullSearch(pins, 0, CB_MAX_NODES, [&](int pin)
     {
         return typed_walk.run(target, index, decisions, result, stopped, pin);
     });
 }
+// Try compact entries and bounded typed ingress paths that preserve other packed inputs.
+// Called by TraceRouteBackward::run() and moveTrunkSink().
 
 // Visit the exact incoming physical arcs used by reverse tracing.
 // Called by Docking::TerminalSearch::enter() and RouteDesign::repairTaskGapsImpl(), with calls in

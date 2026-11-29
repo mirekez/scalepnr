@@ -39,11 +39,52 @@ static void checkFullSinkGrounding()
     mesh.audit();
 }
 
-// Trace from one selected Fanout branch through an ungroundable Tile to a new sink site.
-// Used by 7.1_moving_destination_find_place.
+static void checkGroundingThroughReconvergingCrossbar()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{3, 3}, rejected{4, 3}, selected{5, 3}, old{9, 3};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(old, "sink", {{"I0", false}}, true);
+    auto &net = mesh.net(driver, "O", sink, "I0", "moving_sink");
+    auto task = mesh.task(net, driver, sink);
+    mesh.packable(rejected);
+    mesh.packable(selected);
+    const auto expected = mesh.line({source, rejected, selected});
+    constexpr int other_arrival = 45;
+    Route unrelated{mesh.jump({4, 4}, rejected, landing_node, other_arrival)};
+    mesh.ground(unrelated, rejected, other_arrival);
+
+    constexpr int first_joint = 72, layers = 13;
+    for (int layer = 0; layer + 1 < layers; ++layer)
+        for (int from : {0, 1})
+            for (int to : {0, 1})
+                mesh.arc(rejected, CB_NODE_JOINT, first_joint + 2 * layer + from,
+                         CB_NODE_JOINT, first_joint + 2 * (layer + 1) + to);
+    const int last_joint = first_joint + 2 * (layers - 1);
+    for (int joint : {last_joint, last_joint + 1})
+        mesh.arc(rejected, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+
+    mesh.router.moving_stage = true;
+    const auto before = work(Engine::docking_backward);
+    std::string reason;
+    require(mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason), reason);
+    const auto expanded = work(Engine::docking_backward) - before;
+    require(expanded > 2 * layers && expanded <= 96,
+            "Grounding visited " + std::to_string(expanded) + " nodes on the reconverging input");
+    require(sink.coord == selected, "Moving lost the second landing after the Grounding rejection");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Check that an unreachable arrival through reconverging JOINTs leaves time for a legal landing.
+// Called by case71() to exercise exact Grounding for the reached DST.
+// Each JOINT layer needs separate directed arcs to both JOINTs of the next layer.
+
 void case71()
 {
     checkFullSinkGrounding();
+    checkGroundingThroughReconvergingCrossbar();
     Mesh m;
     const Coord source{0, 3}, branch{2, 3}, trunk_sink{2, 6};
     const Coord rejected{4, 3}, selected{6, 4}, old{9, 3};
@@ -105,5 +146,7 @@ void case71()
     expectPath(m.route(trunk), trunk_path);
     m.audit();
 }
+// Exercise local Grounding and continue the forward trace beyond an ungroundable placement.
+// Called by runRoutingEngineRegression() for 7.1_moving_destination_find_place.
 
 } // namespace routing_engines
