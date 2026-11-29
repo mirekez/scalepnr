@@ -2673,16 +2673,6 @@ bool RouteDesign::sourceTreeTouchesFinishedInst(
     return false;
 }
 
-// Route an unfinished input at a new sink placement with blocking route repair.
-// Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::performMovingRelocation(), with calls
-// in 7.0_moving_destination_find_branch.cpp, 7.2_moving_destination_preempt_place.cpp,
-// 7.3_moving_destination_fix_other_inputs.cpp, 7.13_moving_preserves_deadline_cancellation.cpp,
-// 7.14_moving_checks_later_grounding_before_detour.cpp, 7.15_moving_branches_from_intra_crossbar_jump.cpp,
-// destination_direct_move.cpp, destination_input_order.cpp,
-// destination_input_preemption.cpp, destination_output_island.cpp, destination_triangle.cpp,
-// moving_completed_retirement.cpp, moving_local_gap_routing.cpp, moving_partial_routing.cpp,
-// moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp, moving_test.cpp, recursive_moving.cpp and
-// routing_puzzle.cpp.
 bool RouteDesign::moveUnfinishedCell(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
     const RouteTask *trigger_task, std::string *fail_reason,
@@ -2701,8 +2691,26 @@ bool RouteDesign::moveUnfinishedCell(
         failRouting(input_failure.task ? &*input_failure.task : (trigger_task ? trigger_task : &task),
                     input_failure.reason);
     }
-    return repair.finish(completed);
+    std::optional<TaskCongestionDiagnostic> repair_diagnostic;
+    if (!repair.cuts.empty())
+        repair_diagnostic.emplace(*this, repair.request, "Moving blocking Repair");
+    const bool finished = repair.finish(completed);
+    if (!finished && fail_reason && fail_reason->empty() && !route_stage_deadline_expired &&
+        !route_stage_watchdog_expired && RouteNetBudget::timedOut(repair.net_budget))
+        *fail_reason = completed
+            ? "one-second net routing attempt budget exhausted during blocking Repair"
+            : "one-second net routing attempt budget exhausted during placement or its blocking Repair";
+    return finished;
 }
+// Route an unfinished input at a new sink placement and identify the requester during blocking Repair.
+// Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::performMovingRelocation(), with calls
+// in 7.0_moving_destination_find_branch.cpp, 7.2_moving_destination_preempt_place.cpp,
+// 7.3_moving_destination_fix_other_inputs.cpp, 7.13_moving_preserves_deadline_cancellation.cpp,
+// 7.14_moving_checks_later_grounding_before_detour.cpp, 7.15_moving_branches_from_intra_crossbar_jump.cpp,
+// destination_direct_move.cpp, destination_input_order.cpp, destination_input_preemption.cpp,
+// destination_output_island.cpp, destination_triangle.cpp, moving_completed_retirement.cpp,
+// moving_local_gap_routing.cpp, moving_partial_routing.cpp, moving_preemption_cycle.cpp,
+// moving_source_exit_preemption.cpp, moving_test.cpp, recursive_moving.cpp and routing_puzzle.cpp.
 
 bool RouteDesign::moveUnfinishedCellImpl(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
