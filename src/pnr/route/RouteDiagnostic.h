@@ -808,6 +808,11 @@ enum class RouteSearchEngine : std::size_t
 inline constexpr auto route_search_engine_count =
     static_cast<std::size_t>(RouteSearchEngine::count);
 
+inline constexpr std::array<std::string_view, route_search_engine_count>
+    route_search_engine_names{"trace_backward", "trace_forward", "docking_forward",
+                              "docking_backward", "repair_fast", "repair_full",
+                              "moving_destination", "moving_trunk"};
+
 using RouteSearchCounts = std::array<std::uint64_t, route_search_engine_count>;
 
 // Count expanded states across all runs. Reporting can sample these counters
@@ -827,10 +832,6 @@ inline void countRouteSearchExpansion(RouteSearchEngine engine)
         1, std::memory_order_relaxed);
 }
 
-// Read every engine counter for the current routing-stage report.
-// Called by RouteSearchStageReport::enter(), RouteSearchStageReport::monitor() and
-// RouteSearchStageReport::reportWatchdog(), with calls in Mesh.cpp and moving_input_crossbar_replay.cpp.
-// Each engine has an independent counter to sample.
 inline RouteSearchCounts routeSearchCounts()
 {
     RouteSearchCounts snapshot;
@@ -838,6 +839,9 @@ inline RouteSearchCounts routeSearchCounts()
         snapshot[i] = route_search_expansions[i].load(std::memory_order_relaxed);
     return snapshot;
 }
+// Sample every engine counter for routing-stage and active-task reports.
+// Called by RouteSearchStageReport, TaskCongestionDiagnostic, Mesh.cpp and moving_input_crossbar_replay.cpp.
+// Each engine has an independent counter to sample.
 
 // Warn when a stored path is published above 500 fragments or crosses that size.
 // Called by RouteDesign::routeNetTaskImpl(), Tech::basic_string::char_traits::allocator::readDesignState(),

@@ -431,7 +431,8 @@ Prepare the device's backward direction and Crossbar tables at Moving stage
 entry, before starting an ordinary net attempt.
 An expired attempt follows the failure rules above.
 At expiration, log the active connection and its enclosing tasks with their
-CPU times before returning from the search.
+CPU times and states expanded by each routing engine before returning from
+the search.
 
 #### Loop prevention
 
