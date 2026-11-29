@@ -2128,6 +2128,53 @@ rtl::Conn* packingInputDriver(rtl::Conn& input, const Element* element)
         ? driver : nullptr;
 }
 
+template<class Available>
+bool constantLocalPath(const CBType& crossbar, const NodeMask& roots,
+                       const NodeMask& targets, const Available& available,
+                       NodeMask* path_joints = nullptr)
+{
+    NodeMask visited_locals, visited_joints;
+    const auto walk = [&](auto& next, bool joint, int node) -> bool {
+        auto& visited = joint ? visited_joints : visited_locals;
+        if (visited.testBit(node)) return false;
+        visited.setBit(node);
+        if ((joint || !roots.testBit(node)) && !available(joint, node)) return false;
+        if (!joint && targets.testBit(node)) return true;
+
+        const auto visit = [&](bool next_joint, const NodeMask& nodes) {
+            return nodes.for_each_set_bit([&](int id) { return next(next, next_joint, id); });
+        };
+        if (!visit(false, joint ? crossbar.joint_local[node].local : crossbar.local_local[node].local)
+            && !visit(true, joint ? crossbar.joint_joint[node].joint : crossbar.local_joint[node].joint))
+            return false;
+        if (joint && path_joints) path_joints->setBit(node);
+        return true;
+    };
+    return roots.for_each_set_bit([&](int root) { return walk(walk, false, root); });
+}
+// Find one local path from a Const root to any mapped input and optionally record its JOINTs.
+// Called by mandatoryConstantInputJoints() and constantInputPathAvailable().
+// Each recursive edge can change the node type and is checked against the permitted leases.
+
+NodeMask mandatoryConstantInputJoints(const CBType& crossbar, const NodeMask& targets, bool one)
+{
+    if (targets == NodeMask{}) return {};
+    const auto& roots = one ? crossbar.constant_one_nodes : crossbar.constant_zero_nodes;
+    NodeMask path_joints, mandatory;
+    if (constantLocalPath(crossbar, roots, targets, [](bool, int) { return true; }, &path_joints)) {
+        path_joints.for_each_set_bit([&](int joint) {
+            if (!constantLocalPath(crossbar, roots, targets,
+                    [&](bool is_joint, int node) { return !is_joint || node != joint; }))
+                mandatory.setBit(joint);
+            return false;
+        });
+    }
+    return mandatory;
+}
+// Find the JOINTs whose removal disconnects every local path from the requested Const polarity.
+// Called by ensureInputJointReservations() for each placed Const input.
+// Excluding each candidate separately distinguishes required JOINTs from independent alternatives.
+
 void ensureInputJointReservations(Tile& route_tile)
 {
     // Cache exact input locals and mandatory joints; placement changes invalidate both lists.
@@ -2166,8 +2213,12 @@ void ensureInputJointReservations(Tile& route_tile)
                     return false;
                 });
                 if (!connHasExternalNet(*owner, owner_conn)) {
-                    // A constant uses local distribution, not a mandatory
-                    // DST-to-input path. Only reserve its physical endpoint.
+                    if (route_tile.cb_type && owner_driver && owner_driver->port_ref.peer) {
+                        const auto joints = mandatoryConstantInputJoints(*route_tile.cb_type,
+                            owner_locals, owner_driver->port_ref->designator == -2);
+                        if (joints != NodeMask{})
+                            route_tile.input_joint_reservations.emplace_back(owner_driver, joints);
+                    }
                     continue;
                 }
                 if (route_tile.packing_input_limit && owner_locals != NodeMask{}) {
@@ -2190,6 +2241,8 @@ void ensureInputJointReservations(Tile& route_tile)
     }
     route_tile.input_joint_reservations_initialized = true;
 }
+// Index mapped inputs and their mandatory ordinary or Const JOINTs for a packed Crossbar.
+// Called by inputLocalReservedByDriverImpl(), inputEndpointCompatible(), inputJointCompatible(), packingInputHeadroom() and packedInputJointReservations().
 
 bool inputLocalReservedByDriverImpl(Tile& route_tile, int local,
                                     rtl::Conn* driver)
@@ -2253,8 +2306,6 @@ bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver)
         (cb.constant_one_nodes == NodeMask{} && cb.constant_zero_nodes == NodeMask{})) return true;
     const bool one = driver.port_ref->designator == -2;
     const NodeMask roots = one ? cb.constant_one_nodes : cb.constant_zero_nodes;
-    NodeMask seen_locals, seen_joints;
-    std::vector<std::pair<bool, int>> pending;
     auto available = [&](bool joint, int node) {
         const bool leased = joint ? tile.cb.joint_busy.jump.testBit(node)
             : (tile.cb.local_busy.local.testBit(node) || tile.isPinNodeLeased(node));
@@ -2267,33 +2318,15 @@ bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver)
                 return owner.net->distributed_source && owner.net->distributed_one == one;
             });
     };
-    roots.for_each_set_bit([&](int root) {
-        seen_locals.setBit(root);
-        pending.emplace_back(false, root);
-        return false;
-    });
-    // Same numeric LOCAL/JOINT graph as constant routing. Search only inside
-    // this CB, stop at the first usable target, and never modify live leases.
-    for (size_t index = 0; index < pending.size(); ++index) {
-        const auto [joint, node] = pending[index];
-        if (!joint && targets.testBit(node)) return true;
-        auto visit = [&](bool next_joint, NodeMask nodes) {
-            NodeMask& seen = next_joint ? seen_joints : seen_locals;
-            (nodes & ~seen).for_each_set_bit([&](int next) {
-                seen.setBit(next);
-                if (available(next_joint, next)) pending.emplace_back(next_joint, next);
-                return false;
-            });
-        };
-        visit(false, joint ? cb.joint_local[node].local : cb.local_local[node].local);
-        visit(true, joint ? cb.joint_joint[node].joint : cb.local_joint[node].joint);
-    }
+    if (constantLocalPath(cb, roots, targets, available)) return true;
     if (packDebugEnabled())
         std::fprintf(packDebugOutput(),
             "pack-debug   constant-input-path-conflict route_tile=(%d,%d) value=%d\n",
             tile.coord.x, tile.coord.y, one);
     return false;
 }
+// Check whether the placed Const input can be reached through the live local leases.
+// Called by inputEndpointCompatible() when testing a constant input.
 
 bool inputEndpointCompatible(Tile& tile, rtl::Inst& inst, int pos, const Element* element)
 {

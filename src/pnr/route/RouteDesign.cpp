@@ -4973,9 +4973,6 @@ bool RouteDesign::routeDistributedLocalTask(RouteTask &task)
     return true;
 }
 
-// Reconnect displaced Const loads locally and return exhausted bound nets to the task queue.
-// Used by moveUnfinishedCellImpl(), moveInputSources() and the Const relocation regressions.
-// Each task has a separate mapped input, root and live binding to inspect.
 bool RouteDesign::routeConstantTasksImmediately(std::vector<RouteTask> &tasks,
                                                 std::string *fail_reason)
 {
@@ -4998,7 +4995,7 @@ bool RouteDesign::routeConstantTasksImmediately(std::vector<RouteTask> &tasks,
         {
             if (task.net->findRouteBinding(task.from, task.to, task.from_port, task.to_port,
                                            task.net_name).index >= task.net->routes.size())
-                enqueueRouteTask(task, pending_route_todo);
+                constant_repair_todo.push_back(task);
             continue;
         }
         if (!routeDistributedLocalTask(task))
@@ -5032,6 +5029,28 @@ bool RouteDesign::routeConstantTasksImmediately(std::vector<RouteTask> &tasks,
 
     return success;
 }
+// Reconnect displaced Const loads locally and queue released loads for a local retry.
+// Called by moveUnfinishedCellImpl() and moveInputSources(), with calls in the Const relocation regressions.
+
+void RouteDesign::retryConstantRepairs()
+{
+    if (constant_repair_todo.empty())
+        return;
+    deduplicateRouteTasks(constant_repair_todo);
+    for (RouteTask &task : constant_repair_todo)
+    {
+        if (routeStageSearchCancelled())
+            failRouting(&task, "Const repair cancelled", fpga::CB_NODE_LOCAL, -1, true);
+        if (!routeDistributedLocalTask(task))
+            failRouting(&task, "Const repair could not reconnect the local root",
+                        fpga::CB_NODE_LOCAL, -1, true);
+    }
+    PNR_LOG1("ROUT", "Const repair restarted {} local loads", constant_repair_todo.size());
+    constant_repair_todo.clear();
+}
+// Rebuild released Const loads at the routing pass boundary.
+// Called by routeDesign() and 9.1_const_repair_during_preemption.cpp.
+// Each mapped input needs its own path and leases in its Crossbar.
 
 // Preserve chronological failure evidence without affecting search or leases.
 // Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::rememberRouteTaskFailure() and
@@ -5935,9 +5954,6 @@ void RouteDesign::noteRouteTaskRetired()
     routeStageSearchCancelled();
 }
 
-// Release the failed driver's source tree or the failed distributed Const net and queue its sinks.
-// Called by BlockingRouteRepair::constRepair(), BlockingRouteRepair::finish(), moveUnfinishedCellImpl() and routeConstantTasksImmediately(), with calls in 7.8_restore_takeoff_after_failed_repair.cpp and 7.9_pending_generic_before_sibling.cpp.
-// Each outstanding cut refers to its own live binding, and each Const load needs its own queued task.
 void RouteDesign::unrouteFailedRepair(rtl::Net &net, rtl::Inst *from,
                                      const std::string &from_port,
                                      std::vector<RouteTask> *restart)
@@ -5985,19 +6001,21 @@ void RouteDesign::unrouteFailedRepair(rtl::Net &net, rtl::Inst *from,
     }
 
     fpga::unrouteNet(net);
-    const size_t before = pending_route_todo.size();
+    const size_t before = constant_repair_todo.size();
     for (const auto &binding : net.routes)
     {
         if (netBindingIsVoid(net, binding) || !binding.from || !binding.to || binding.route_name.empty())
             continue;
-        enqueueRouteTask(RouteTask{.from = binding.from, .to = binding.to, .net = &net,
-                                   .from_port = binding.from_port, .to_port = binding.to_port,
-                                   .net_name = binding.route_name,
-                                   .distributed_one = net.distributed_one}, pending_route_todo);
+        constant_repair_todo.push_back(RouteTask{
+            .from = binding.from, .to = binding.to, .net = &net,
+            .from_port = binding.from_port, .to_port = binding.to_port,
+            .net_name = binding.route_name, .distributed_one = net.distributed_one});
     }
     PNR_LOG1("ROUT", "Repair unrouted net='{}' queued_tasks={}", net.makeName(FULL_NAME_LIMIT),
-             pending_route_todo.size() - before);
+             constant_repair_todo.size() - before);
 }
+// Release a failed physical source tree or distributed Const net and queue its loads.
+// Called by BlockingRouteRepair::constRepair(), queueRepairRestart() and routeConstantTasksImmediately(), with calls in 7.8_restore_takeoff_after_failed_repair.cpp and 7.9_pending_generic_before_sibling.cpp.
 
 // Remove every routed branch that starts from the same physical source pin.
 // Used in moving_test.cpp.
@@ -8453,19 +8471,18 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
     std::exit(EXIT_FAILURE);
 }
 
-// Find the unfinished task across the router's active and deferred queues.
-// Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
 const RouteDesign::RouteTask *
 RouteDesign::firstUnfinishedTask(const MovingStageState<RouteTask> &moving) const
 {
     return pnr::latestUnfinishedRouteTask<RouteTask>(
         {&route_todo, &moving_deferred_todo, &moving.source_retry_todo,
-         &moving_destination_todo, &fanout_route_todo, &pending_route_todo, &repair_restart_todo},
+         &moving_destination_todo, &fanout_route_todo, &pending_route_todo,
+         &repair_restart_todo, &constant_repair_todo},
         [&](const RouteTask &task) { return routeTaskIsComplete(task); });
 }
+// Find the latest unfinished route across active and deferred work.
+// Called by performMovingRelocation() and routeDesign().
 
-// Count live tasks remaining in the requested routing stage.
-// Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
 size_t RouteDesign::stageRemainingTasks(const MovingStageState<RouteTask> &moving,
                                         size_t stage_index) const
 {
@@ -8477,7 +8494,8 @@ size_t RouteDesign::stageRemainingTasks(const MovingStageState<RouteTask> &movin
     };
 
     size_t remaining =
-        live_tasks(route_todo) + live_tasks(pending_route_todo) + live_tasks(repair_restart_todo);
+        live_tasks(route_todo) + live_tasks(pending_route_todo) + live_tasks(repair_restart_todo) +
+        live_tasks(constant_repair_todo);
     if (stage_index == FANOUT_STAGE_INDEX)
     {
         remaining += live_tasks(fanout_route_todo);
@@ -8498,6 +8516,8 @@ size_t RouteDesign::stageRemainingTasks(const MovingStageState<RouteTask> &movin
 
     return remaining;
 }
+// Count the live tasks remaining in the requested stage and its pending repairs.
+// Called by performMovingRelocation() and routeDesign().
 
 // Dispatch the routing stages and report unfinished connections.
 // Find an admitted incomplete binding for a Fanout driver that lost its Generic trunk.
@@ -8539,6 +8559,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 {
     route_stage_failed = false;
     repair_restart_todo.clear();
+    constant_repair_todo.clear();
     failure_decisions = {};
     failure_decision_sequence = failure_attempt_sequence =
         active_failure_attempt = 0;
@@ -9209,7 +9230,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     auto scheduler_has_work = [&]
     {
         return pnr::routeSchedulerHasWork(
-            !route_todo.empty() || !repair_restart_todo.empty() ||
+            !route_todo.empty() || !repair_restart_todo.empty() || !constant_repair_todo.empty() ||
                 (!moving_stage && !fanout_route_todo.empty()),
             moving_stage, !moving_deferred_todo.empty() || !moving.source_retry_todo.empty());
     };
@@ -9317,6 +9338,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             moving.relocate_next = false;
             performMovingRelocation(moving, low_progress_passes,
                                     stage_reports, print_stage_report);
+            retryConstantRepairs();
             if (routeStageSearchCancelled())
             {
                 stage_time_charge.finish();
@@ -9985,6 +10007,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
         std::erase_if(route_todo, [](const RouteTask &task)
                       { return task.remove_after_pass; });
+        if (!task_failed_this_pass)
+            retryConstantRepairs();
         if (!task_failed_this_pass && !repair_restart_todo.empty())
         {
             std::vector<RouteTask> *deferred = nullptr;
@@ -9999,6 +10023,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             completed_this_pass += restarted.completed;
             active_this_pass += restarted.completed;
             task_failed_this_pass = restarted.failed;
+            if (!task_failed_this_pass)
+                retryConstantRepairs();
         }
 
         updateRouteProgressRemaining(stageRemainingTasks(moving, pass_stage_index));
@@ -11629,6 +11655,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
         bool all_route_queues_empty =
             route_todo.empty() && pending_route_todo.empty() &&
+            constant_repair_todo.empty() &&
             fanout_route_todo.empty() && moving_destination_todo.empty() &&
             moving_deferred_todo.empty() && moving.source_retry_todo.empty() &&
             moving_focus_inst == nullptr;
@@ -11687,7 +11714,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             moving.source_retry_todo.size());
     }
 
-    if (!pending_route_todo.empty() || !fanout_route_todo.empty() ||
+    if (!pending_route_todo.empty() || !constant_repair_todo.empty() || !fanout_route_todo.empty() ||
         !moving_destination_todo.empty() || !moving_deferred_todo.empty() ||
         !moving.source_retry_todo.empty())
     {
@@ -11778,6 +11805,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
     image.write(std::string("route_output.png"));
 }
+// Dispatch Clock, Const and ordinary routing and finish released loads in their engines.
+// Called by Tech::routeDesign() and the routing scheduler regressions.
 
 // Traverse the design to draw placed instances and routed connections.
 // Called by RouteDesign::recurseDrawDesign() and RouteDesign::routeDesign().
