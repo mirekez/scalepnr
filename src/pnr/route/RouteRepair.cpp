@@ -3338,9 +3338,10 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
 {
     auto &start = anchor.tile;
     const size_t forward_reserve = max_states - max_states / 4;
+    size_t reverse_label_floor = forward_reserve;
     const auto stopped = [&]
     {
-        return search.label_limit <= forward_reserve || !forward.has_capacity() ||
+        return search.label_limit <= reverse_label_floor || !forward.has_capacity() ||
                pnr::InputRepairBudget::stopped() || forward.stopped();
     };
     if (stopped())
@@ -3510,9 +3511,24 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
     if (!forward_arrivals.empty())
         reverse.forward_arrivals.emplace(matching_arrivals);
     const int hops = std::min(max_hops - anchor.depth, pnr::dockingHopLimit(GROUNDING_RADIUS));
+    const size_t bridge_labels = max_states / 8;
+    if (prepared_trace && anchor.depth == 0 && hops > 1 && bridge_labels > 2)
+    {
+        const size_t first_reverse_limit = std::min<size_t>(128, bridge_labels);
+        const size_t probe_floor = search.label_limit - first_reverse_limit;
+        reverse_label_floor = std::max(forward_reserve, probe_floor);
+        if (pnr::fullSearch(reverse, search.finish, search.gap.to_node, hops))
+            return true;
+        if (search.label_limit > probe_floor)
+            return false;
+        reverse_label_floor = forward_reserve;
+        const int bridge_hops = std::min(max_hops - anchor.depth, hops + prefix_hops);
+        if (pnr::findFreeGapBridge(reverse, anchor, search.finish, search.gap.to_node, bridge_hops, bridge_labels))
+            return true;
+    }
     return pnr::fullSearch(reverse, search.finish, search.gap.to_node, hops);
 }
-// Join short forward prefixes with the reverse proof and keep the angle-guided search as a fallback.
+// Join exact prefixes and try a bounded bridge from both retained ends before the recursive fallback.
 // Called by RouteRepair::searchGap().
 
 // Test the exact GAP end and collect additional claims from active visits to this Tile.
