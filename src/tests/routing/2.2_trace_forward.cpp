@@ -126,13 +126,15 @@ void checkGroundingFromLaterSibling()
 // Ground a new Fanout from a later sibling through two free JOINTs on the common Crossbar.
 // Called by case22().
 
-enum class FanoutGrounding { occupied_landing, leased_joint, free_landing };
+enum class FanoutGrounding { occupied_landing, leased_joint, free_landing, typed_landing };
 
 void checkOccupiedFanoutTakeoffLanding(FanoutGrounding grounding)
 {
     Mesh mesh;
     const Coord source{0, 1}, far{1, 1}, branch{7, 5}, trunk_sink{9, 8}, target{8, 5};
     constexpr int free_dst = landing_node + 1;
+    const bool free_alternative = grounding == FanoutGrounding::free_landing ||
+                                  grounding == FanoutGrounding::typed_landing;
     auto trunk = connection(mesh, source, trunk_sink);
     const auto trunk_path = mesh.line({source, far, branch, trunk_sink});
     auto &load = mesh.cell(target, "fanout_load", {{"I0", false}});
@@ -146,7 +148,7 @@ void checkOccupiedFanoutTakeoffLanding(FanoutGrounding grounding)
     auto victim = occupyJump(mesh, occupied);
     Route expected{trunk_path[0], trunk_path[1]};
     Wire takeoff = occupied;
-    if (grounding == FanoutGrounding::free_landing)
+    if (free_alternative)
     {
         mesh.arc(target, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_LOCAL, input_local);
         takeoff = mesh.jump(far, target, landing_node, free_dst, 6);
@@ -158,8 +160,19 @@ void checkOccupiedFanoutTakeoffLanding(FanoutGrounding grounding)
     takeoff.pos = pnr::route_detail::ROUTE_POS_FORK;
     takeoff.owns_dst = false;
     expected.push_back(takeoff);
-    mesh.ground(expected, target, takeoff.dst, input_local,
-                grounding == FanoutGrounding::leased_joint ? background_joint : -1);
+    if (grounding == FanoutGrounding::typed_landing)
+    {
+        using namespace fpga;
+        constexpr int first = 44, middle = 45, last = 46;
+        mesh.arc(target, CB_NODE_DST, free_dst, CB_NODE_JOINT, first);
+        mesh.arc(target, CB_NODE_JOINT, first, CB_NODE_JOINT, middle);
+        mesh.arc(target, CB_NODE_JOINT, middle, CB_NODE_JOINT, last);
+        mesh.arc(target, CB_NODE_JOINT, last, CB_NODE_LOCAL, input_local);
+        expected.push_back(mesh.pin(target, input_local, false));
+    }
+    else
+        mesh.ground(expected, target, takeoff.dst, input_local,
+                    grounding == FanoutGrounding::leased_joint ? background_joint : -1);
     mesh.finalize();
     mesh.store(trunk, trunk_path);
     auto &router = mesh.router;
@@ -181,7 +194,7 @@ void checkOccupiedFanoutTakeoffLanding(FanoutGrounding grounding)
     require(router.routeFanoutTask(request), "the occupied one-hop Fanout did not Ground");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(trunk), trunk_path);
-    if (grounding == FanoutGrounding::free_landing)
+    if (free_alternative)
     {
         require(router.route_stats.preempt_success == 0, "Fanout cut instead of using the free Grounding");
         expectPath(mesh.route(victim.task), victim.original);
@@ -197,7 +210,7 @@ void checkOccupiedFanoutTakeoffLanding(FanoutGrounding grounding)
     mesh.audit();
 }
 // Try an occupied one-hop Fanout before tracing other branches when its landing can Ground.
-// Called by case22() for an eligible transit cut, a leased Grounding JOINT and a free alternate landing.
+// Called by case22() for an eligible cut, a leased Grounding JOINT and free compact or typed landings.
 
 void checkOtherLandingsAfterExpansionLimit()
 {
@@ -250,6 +263,7 @@ void case22()
     checkOccupiedFanoutTakeoffLanding(FanoutGrounding::occupied_landing);
     checkOccupiedFanoutTakeoffLanding(FanoutGrounding::leased_joint);
     checkOccupiedFanoutTakeoffLanding(FanoutGrounding::free_landing);
+    checkOccupiedFanoutTakeoffLanding(FanoutGrounding::typed_landing);
     checkOtherLandingsAfterExpansionLimit();
 }
 // Exercise continuation, local and occupied Fanout Grounding, and budget-bounded physical landings.
