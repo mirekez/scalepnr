@@ -173,8 +173,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `localSearch()` to Ground at the mapped LOCAL. When the reverse index is
      available, backward `fullSearch()` can follow incoming physical jumps
      from the retained DST to the forward anchor or meet an exact segment
-     carrying the same signal. The forward engine checks each jump and
-     its ownership before Repair inserts the replacement into the route.
+     carrying the same signal. If the anchor is the sole join point, the
+     last reverse hop checks its exact Tile and DST. The forward engine
+     checks each jump and its ownership before Repair inserts the replacement.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
      keeps the connected prefix and the private end of a GAP. A preceding

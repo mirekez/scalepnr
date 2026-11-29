@@ -152,15 +152,7 @@ static bool visitReverseRoute(
         auto *tile = Device::current().getTile(at.x, at.y);
         if (!tile || !tile->cb_type || tile->cb.src_busy.jump.testBit(src))
             return;
-        auto &type = *tile->cb_type;
-        type.ensureDerivedMasks();
-        NodeMask predecessors = type.dsts_reaching_src.get(src).jump;
-        for (const auto &[local, exits] : type.local_src.values)
-            if (exits.jump.testBit(src) && !tile->cb.local_busy.local.testBit(local) &&
-                !tile->isPinNodeLeased(local) && !inputLocalReserved(*tile, local))
-                predecessors |= type.dsts_reaching_local.get(local).jump;
-
-        fullSearch(predecessors, 0, CB_MAX_NODES, [&](int previous)
+        const auto follow = [&](int previous)
         {
             if (search.stopped())
                 return true;
@@ -172,7 +164,25 @@ static bool visitReverseRoute(
                     : visitReverseRoute(search, *tile, previous, hops - 1, &hop, active);
                 return joined;
             }, src);
-        });
+        };
+        // With one hop left, the predecessor has to be a join. Skip other
+        // Crossbars and try the exact DST without walking their LOCAL rows.
+        if (hops == 1 && search.sole_join_tile)
+        {
+            if (tile == search.sole_join_tile)
+                follow(search.sole_join_dst);
+            return;
+        }
+
+        auto &type = *tile->cb_type;
+        type.ensureDerivedMasks();
+        NodeMask predecessors = type.dsts_reaching_src.get(src).jump;
+        for (const auto &[local, exits] : type.local_src.values)
+            if (exits.jump.testBit(src) && !tile->cb.local_busy.local.testBit(local) &&
+                !tile->isPinNodeLeased(local) && !inputLocalReserved(*tile, local))
+                predecessors |= type.dsts_reaching_local.get(local).jump;
+
+        fullSearch(predecessors, 0, CB_MAX_NODES, follow);
     });
     active.erase(key);
     return joined;

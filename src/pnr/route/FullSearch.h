@@ -138,6 +138,8 @@ struct ReverseRouteSearch
     absl::FunctionRef<bool(fpga::Tile &, int)> expand;
     absl::FunctionRef<bool(fpga::Tile &, int, const SearchJump *)> join;
     absl::FunctionRef<bool()> stopped;
+    const fpga::Tile *sole_join_tile = nullptr;
+    int sole_join_dst = -1;
 };
 
 // Vector enumeration belongs to bounded full search used by Docking and repair.

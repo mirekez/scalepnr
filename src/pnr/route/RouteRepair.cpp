@@ -3243,7 +3243,8 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
         search.timer.expand(repairNode(tile.coord, CB_NODE_DST, dst));
         return true;
     };
-    const pnr::ReverseRouteSearch reverse{incoming_sources, expand, join, stopped};
+    const pnr::ReverseRouteSearch reverse{incoming_sources, expand, join, stopped,
+                                          shared_prefixes.empty() ? &start : nullptr, anchor.dst};
     const int hops = std::min(max_hops - anchor.depth, pnr::dockingHopLimit(GROUNDING_RADIUS));
     return pnr::fullSearch(reverse, search.finish, search.gap.to_node, hops);
 }
