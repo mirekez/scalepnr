@@ -75,12 +75,45 @@ void checkSingleAnchorExit(bool retained_branch)
 // Offer a one-hop Grounding after an angle-preferred disconnected corridor.
 // Called by case717() for a driver LOCAL and for a retained Fanout DST.
 
+void checkDriverDocking()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{2, 4}, first_relay{3, 4}, second_relay{4, 4}, sink{6, 4};
+    constexpr int first_joint = 36, last_joint = 37;
+    auto request = connection(mesh, source, sink);
+    auto expected = mesh.line({source, first_relay, second_relay, sink});
+    auto &takeoff = expected[1];
+    mesh.tile(source).cb_type->local_src[output_local].jump.clearBit(takeoff.jump);
+    mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, first_joint);
+    mesh.arc(source, CB_NODE_JOINT, first_joint, CB_NODE_JOINT, last_joint);
+    mesh.arc(source, CB_NODE_JOINT, last_joint, CB_NODE_SRC, takeoff.jump);
+    takeoff.joint = last_joint;
+    takeoff.joint2 = first_joint;
+    mesh.finalize();
+
+    mesh.router.moving_stage = true;
+    const auto before = work(Engine::docking_backward);
+    require(pnr::route_detail::traceMovingConnection(mesh.router, request),
+            "a placed Moving driver could not Ground through its two-JOINT Takeoff");
+    require(work(Engine::docking_backward) > before,
+            "the placed driver completed without bounded Grounding");
+    expectPath(mesh.route(request), expected);
+    require(mesh.tile(source).cb.joint_busy.jump.testBit(first_joint) &&
+                mesh.tile(source).cb.joint_busy.jump.testBit(last_joint),
+            "the driver Takeoff omitted one of its JOINT leases");
+    mesh.audit();
+}
+// Complete a placed connection whose driver LOCAL needs bounded full Grounding.
+// Called by case717().
+
 } // namespace
 
 void case717()
 {
     checkSingleAnchorExit(false);
     checkSingleAnchorExit(true);
+    checkDriverDocking();
 }
 // Check bounded Grounding before forward detours from a single anchor.
 // Called by runRoutingEngineRegression() for 7.17_moving_checks_single_anchor_exits.
