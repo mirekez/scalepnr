@@ -44,14 +44,53 @@ void checkNearbyBranch(bool near_branch_can_ground)
     mesh.audit();
 }
 
+void checkDriverTakeoffAfterRetainedBranches()
+{
+    Mesh mesh;
+    const Coord source{0, 4}, trunk_relay{3, 4}, stable_sink{5, 4};
+    const Coord branch_relay{3, 6}, waiting_sink{8, 6};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}}, true);
+    auto &stable = mesh.cell(stable_sink, "stable", {{"I0", false}});
+    auto &waiting = mesh.cell(waiting_sink, "waiting", {{"I0", false}});
+    stable.outline.fixed = waiting.outline.fixed = true;
+    auto &net = mesh.net(driver, "O", stable, "I0", "feedback");
+    mesh.net(driver, "O", waiting, "I0", "feedback");
+    const auto enclosing = mesh.task(net, driver, stable);
+    const auto input = mesh.task(net, driver, waiting);
+    const auto trunk = mesh.line({source, trunk_relay, stable_sink});
+    const auto branch = mesh.line({source, branch_relay, waiting_sink},
+                                  output_local, input_local, 1);
+    mesh.finalize();
+    mesh.store(enclosing, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    pnr::RouteDesign::BlockingRouteRepair parent(router, enclosing, true);
+    std::vector inputs{input};
+    std::string reason;
+    const auto backward_before = work(Engine::moving_trunk);
+    const bool completed = router.moveInputSources(inputs, &reason);
+    require(completed, reason);
+    require(work(Engine::moving_trunk) == backward_before,
+            "the seeded input entered backward Moving Trunks before trying its second Takeoff");
+    require(driver.coord == source && waiting.coord == waiting_sink,
+            "the second Takeoff changed an enclosing placement");
+    expectPath(mesh.route(input), branch);
+    expectPath(mesh.route(enclosing), trunk);
+    mesh.audit();
+}
+// Finish a nested Fanout through a second Takeoff from its retained driver's LOCAL.
+// Called by case711() after the retained landing preference checks.
+
 } // namespace
 
-// Prefer immediate Grounding from the retained tree before taking a free detour.
-// Called by runRoutingEngineRegression() for 7.11_moving_prefers_nearby_branch.
 void case711()
 {
     checkNearbyBranch(false);
     checkNearbyBranch(true);
+    checkDriverTakeoffAfterRetainedBranches();
 }
+// Prefer retained Grounding and retain a second Takeoff for a nested input.
+// Called by runRoutingEngineRegression() for 7.11_moving_prefers_nearby_branch.
 
 } // namespace routing_engines

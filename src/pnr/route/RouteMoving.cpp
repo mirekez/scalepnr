@@ -1598,14 +1598,6 @@ static int movingBranchLandingDst(const Wire &wire)
     return fpga::routeLandingDst(wire);
 }
 
-// Finish a placed Moving connection from a nearby branch, with a bounded probe before backward Moving Trunks.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
-// RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
-// destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
-// moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp,
-// 7.14_moving_checks_later_grounding_before_detour.cpp,
-// 7.15_moving_branches_from_intra_crossbar_jump.cpp and
-// 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim, MovingForwardProbe forward_probe)
 {
@@ -2165,29 +2157,45 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     decltype(prefixes) source_prefixes;
     const RouteStartNodes *result_starts = &anchors;
     const auto *result_prefixes = &prefixes;
-    if (!result.success && !result.cancelled && !task.fanout)
+    if (!result.success && !result.cancelled)
     {
-        // A Generic task without a usable prefix can start at its mapped
-        // output. Fanouts must keep branching from their existing physical
-        // source tree.
-        for (auto *tile : routeTileCandidates(*task.from, task.from_port, true))
+        const auto add_source_start = [&](Tile *tile, int local)
         {
-            if (!tile || !tile->cb_type)
-                continue;
-            routeTileEndpointNodes(*tile, *task.from, task.from_port, true)
-                .for_each_set_bit(
-                    [&](int local)
-                    {
-                        if (!sourceLocalOwnedByDifferentEndpoint(
-                                *tile, local, *task.from, task.from_port,
-                                task.net))
-                        {
-                            source_starts.emplace_back(tile, local, fpga::CB_NODE_LOCAL);
-                            source_prefixes.emplace_back(nullptr, 0);
-                        }
+            const RouteStartNodes::value_type start{tile, local, fpga::CB_NODE_LOCAL};
+            if (!tile || !tile->cb_type || local < 0 ||
+                std::ranges::find(source_starts, start) != source_starts.end() ||
+                sourceLocalOwnedByDifferentEndpoint(
+                    *tile, local, *task.from, task.from_port, task.net))
+                return;
+            source_starts.push_back(start);
+            source_prefixes.emplace_back(nullptr, 0);
+        };
+        // Add a usable driver LOCAL once when constructing the Takeoff starts.
+        // Called for retained roots and mapped Generic outputs in traceMovingConnection().
 
-                        return false;
-                    });
+        if (task.fanout)
+        {
+            // The connected tree also includes its driver LOCAL. Like ordinary
+            // Fanouts, try a second Takeoff after its retained landings fail.
+            auto &device = fpga::Device::current();
+            for (const auto &prefix : prefixes)
+            {
+                const Wire &root = prefix.first->front();
+                const int local = root.type == Wire::WIRE_ROUTE_EDGE
+                                      ? root.from_node : root.local;
+                add_source_start(device.getTile(root.from.x, root.from.y), local);
+            }
+        }
+        else
+        {
+            for (auto *tile : routeTileCandidates(*task.from, task.from_port, true))
+                if (tile && tile->cb_type)
+                    routeTileEndpointNodes(*tile, *task.from, task.from_port, true)
+                        .for_each_set_bit([&](int local)
+                        {
+                            add_source_start(tile, local);
+                            return false;
+                        });
         }
 
         result = trace("source_exit", source_starts, source_prefixes);
@@ -2233,6 +2241,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     router.fanout_branch_indexes.clear();
     return true;
 }
+// Finish a placed Moving connection from its retained branches or driver Takeoff before backward Moving Trunks.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
+// RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
+// destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
+// moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp,
+// 7.14_moving_checks_later_grounding_before_detour.cpp,
+// 7.15_moving_branches_from_intra_crossbar_jump.cpp and
+// 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCellImpl() and RouteDesign::moveUnfinishedTrunkImpl().
