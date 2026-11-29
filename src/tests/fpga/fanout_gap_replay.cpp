@@ -5666,17 +5666,19 @@ struct GapCostProfile {
   }
 };
 
-static Wire gapCostHole() {
+static Wire gapCostHole(Coord retained) {
   Wire gap;
   gap.type = Wire::WIRE_GAP;
   gap.from = {1, 1};
   gap.from_node_type = fpga::CB_NODE_DST;
   gap.from_node = 500;
-  gap.to = {3, 3};
+  gap.to = retained;
   gap.to_node_type = fpga::CB_NODE_DST;
   gap.to_node = 700;
   return gap;
 }
+// End a Gap cost fixture at its explicitly retained DST.
+// Called by gap_parent_work_regression() for the deep fabric and the return control.
 
 // Bound path claim lookups and verify SRC and JOINT checks on a return to the same Tile.
 // Called by the grounding_preemption executable's gap_parent_work mode.
@@ -5684,11 +5686,12 @@ void gap_parent_work_regression()
 {
     GapCostProfile profile;
     {
-        Fixture f(6, 102);
+        Fixture f(8, 102);
+        const Coord retained{3, 7};
         auto first = f.edge({0, 1}, {1, 1}, 144, 200, 500, 0);
         first.owns_landing = true;
-        Route r{f.pin({0, 1}, 144, true), first, gapCostHole()};
-        f.terminal(r, {3, 3}, 700, 91);
+        Route r{f.pin({0, 1}, 144, true), first, gapCostHole(retained)};
+        f.terminal(r, retained, 700, 91);
         f.install(840, std::move(r));
         f.tile({0, 1}).pin_state.leased_nodes.clearBit(144);
         gapCostFabric(f, 32);
@@ -5718,8 +5721,7 @@ void gap_parent_work_regression()
         Fixture small(3, 5);
         auto takeoff = small.edge({0, 1}, {1, 1}, 144, 200, 500, 0);
         takeoff.owns_landing = true;
-        auto hole = gapCostHole();
-        hole.to = {3, 1};
+        auto hole = gapCostHole({3, 1});
         hole.to_node = 900;
         Route path{small.pin({0, 1}, 144, true), takeoff, hole};
         small.terminal(path, {3, 1}, 900, 91);
@@ -5804,6 +5806,8 @@ void gap_parent_work_regression()
     }
 
 }
+// Measure active-path claims on distant angle-guided routes and a local Tile revisit.
+// Called by the grounding_preemption executable's gap_parent_work mode.
 
 // Measure the reverse Repair walk that reconnects a private retained Grounding.
 // Called by repair_statistics_regression().
@@ -8178,16 +8182,16 @@ static void run_gap_replay(GapReplayTopology topology)
                                      .endpoints_prepared = true};
     if (topology == GapReplayTopology::Captured)
     {
+        GapCostProfile profile;
         std::set<std::pair<int, int>> audited;
         require(!fpga::repairNetRouteGaps(
                     s.net, 2, {}, 32768, 200,
                     [&](Tile &t) { audited.emplace(t.coord.x, t.coord.y); }),
                 "recorded trapped gap unexpectedly repaired");
-        require(
-            audited ==
-                std::set<std::pair<int, int>>{
-                    {16, 28}, {15, 25}, {22, 28}, {26, 28}, {16, 32}, {21, 28}},
-            "production repair visited a different diagnostic frontier");
+        require(fpga::repairStatistics()[fpga::RepairCounter::gap_expanded] == 1,
+                "local GAP Repair expanded beyond the captured starting DST");
+        require(audited == std::set<std::pair<int, int>>{{16, 28}, {15, 25}, {22, 28}},
+                "the audit must show the two retained boundaries and the rejected physical landing");
         require(f.routingUnchangedWithLearnedDeadends(before),
                 "failed repair changed a route, lease or owner");
         require(!fpga::repairNetRouteGaps(s.net, 2, {}, 65536, 400),
@@ -8199,8 +8203,8 @@ static void run_gap_replay(GapReplayTopology topology)
                 task.failure_node == 242,
             "failed repair did not report its first unresolved gap boundary");
         std::puts(
-            "gap replay: reproduced two reached states, 20 busy SRCs, 3 busy "
-            "landings; production fanout failed; ownership audit clean");
+            "gap replay: local Repair audited both retained boundaries; "
+            "production fanout failed; ownership audit clean");
         return;
     }
 
@@ -8301,6 +8305,8 @@ static void run_gap_replay(GapReplayTopology topology)
             "unrouting leaked the intermediate LOCAL");
     f.state();
 }
+// Replay a trapped local GAP and test exact retained repairs through a LOCAL bridge.
+// Called by fanout_gap_replay_regression().
 
 void fanout_gap_replay_regression()
 {
