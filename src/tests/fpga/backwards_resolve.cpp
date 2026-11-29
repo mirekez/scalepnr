@@ -728,8 +728,6 @@ static void sourceMovingTrace()
     }
 }
 
-// A mapped input can be reached through typed fabric without a direct
-// DST-to-LOCAL terminal entry. Keep these paths numeric and lease-free.
 static void typedSourceIngress()
 {
     using LiveState = std::tuple<NodeMask, NodeMask, NodeMask, NodeMask, NodeMask>;
@@ -837,17 +835,18 @@ static void typedSourceIngress()
             "three-joint trace changed live or temporary leases");
     }
 
-    for (int control = 0; control < 5; ++control)
+    for (int control = 0; control < 6; ++control)
     {
         resetDevice(10, 1);
         auto &device = fpga::Device::current();
         auto &source = *device.getTile(1, 0);
         auto &target = *device.getTile(2, 0);
-        auto &entry = control == 3 ? *device.getTile(3, 0) : target;
+        const bool resolved_link = control == 3 || control == 5;
+        auto &entry = resolved_link ? *device.getTile(3, 0) : target;
         source.cb_type->local_src[5].jump = bit(71);
         addJump(source, 71, entry, 19);
         entry.cb_type->dst_local[19].local = bit(48);
-        if (control == 3)
+        if (resolved_link)
         {
             fpga::CBType::ResolvedLocal link{};
             link.delta = target.coord - entry.coord;
@@ -855,6 +854,8 @@ static void typedSourceIngress()
             link.target_node_type = fpga::CB_NODE_LOCAL;
             link.target_nodes = bit(78);
             entry.cb_type->local_by_local[48].push_back(link);
+            if (control == 5)
+                entry.cb.local_busy.local.setBit(48);
         }
 
         else
@@ -886,7 +887,7 @@ static void typedSourceIngress()
             {
                 incoming += at == entry.coord && type == fpga::CB_NODE_LOCAL && node == 48;
             });
-        require(incoming == (control == 3 ? 1 : 0),
+        require(incoming == int(resolved_link),
                 "moving fixture lost the resolved LOCAL predecessor");
         int polls = 0;
         std::ostringstream decisions;
@@ -898,22 +899,26 @@ static void typedSourceIngress()
                 choice.local = 5;
                 return true;
             }, [&] { return control == 4 && ++polls >= 5; }, nullptr, &decisions);
-        require(result.success == (control == 0 || control == 2),
-                "same-Tile Grounding missed its path or bypassed a blocker");
+        require(result.success == (control == 0 || control == 2 || control == 3),
+                "typed Grounding missed its path or bypassed a live blocker");
         if (result.success)
         {
             const auto &path = result.fragments;
             require(result.source_tile == &source && result.free_terminal_ingress &&
                         result.expanded == 1 && result.probe_calls == 1 &&
                         path.front().type == fpga::Wire::WIRE_CROSSBAR &&
-                        path.front().from == source.coord && path.front().to == target.coord,
+                        path.front().from == source.coord && path.front().to == entry.coord,
                     "typed endpoint lost its ordinary SRC-to-DST jump");
-            const int relay = control == 2 ? 51 : 49;
-            require(typedArc(path[2], target.coord, fpga::CB_NODE_LOCAL, 48,
-                                        target.coord, fpga::CB_NODE_LOCAL, relay) &&
+            const int relay = resolved_link ? 78 : control == 2 ? 51 : 49;
+            require(path.size() >= 6 &&
+                        typedArc(path[1], entry.coord, fpga::CB_NODE_DST, 19,
+                                 entry.coord, fpga::CB_NODE_LOCAL, 48) &&
+                        typedArc(path[2], entry.coord, fpga::CB_NODE_LOCAL, 48,
+                                 target.coord, fpga::CB_NODE_LOCAL, relay) &&
                         typedArc(path[path.size() - 3], target.coord, fpga::CB_NODE_LOCAL, 78,
                                  target.coord, fpga::CB_NODE_JOINT, 56) &&
-                        path.back().type == fpga::Wire::WIRE_TILE_PIN,
+                        path.back().type == fpga::Wire::WIRE_TILE_PIN &&
+                        path.back().local == 0,
                     "typed endpoint lost a LOCAL alternative or its mapped input");
             const std::string trace = decisions.str();
             require(trace.find('\0') == std::string::npos &&
@@ -931,6 +936,8 @@ static void typedSourceIngress()
     }
 
 }
+// Check backward Grounding through typed terminal arcs and resolved LOCAL links.
+// Called by main() for backward_typed_ingress and moving_source_trace.
 
 // Compare fast transit with fixed-driver Docking through a two-LOCAL Crossbar.
 // Used by the backward_midtrace_local regression.
