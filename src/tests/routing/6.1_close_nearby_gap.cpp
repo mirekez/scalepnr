@@ -1,5 +1,6 @@
 #include "Mesh.h"
 
+#include <array>
 #include <format>
 
 namespace routing_engines
@@ -181,6 +182,50 @@ void checkDisconnectedFreeWindowEntry()
 // Skip a free combinational component that cannot reach the retained GAP end.
 // Called by case61() for a distant GAP with an earlier angle-ranked window entry.
 // Each decoy arrival connects to separately resolved physical departures in its Crossbar.
+
+void checkLongBridgeBehindReverseDecoy()
+{
+    Mesh mesh;
+    constexpr Coord source{7, 8}, start{7, 7}, finish{8, 7}, sink{9, 7};
+    auto task = connection(mesh, source, sink);
+    const auto original = mesh.line({source, start, finish, sink});
+    const auto binding = mesh.store(task, original);
+    constexpr std::array<Coord, 12> detour{{
+        start, {1, 8}, {1, 9}, {2, 9}, {3, 9}, {4, 9}, {5, 9}, {6, 9}, {7, 9}, {8, 9}, {9, 9}, finish}};
+    Route expected(original.begin(), original.begin() + 2);
+    for (size_t step = 1; step < detour.size(); ++step)
+    {
+        const int arrival = step == 1 ? landing_node : 60 + static_cast<int>(step) - 1;
+        const int landing = step + 1 == detour.size() ? landing_node : 60 + static_cast<int>(step);
+        expected.push_back(mesh.jump(detour[step - 1], detour[step], arrival, landing));
+    }
+    constexpr Coord decoy{8, 8}, relay{7, 7}, outer{6, 6}, upstream{5, 5};
+    const auto last_departure = expected.back();
+    mesh.arc(detour[10], fpga::CB_NODE_DST, 90, fpga::CB_NODE_SRC, last_departure.jump);
+    for (int node = 100; node < 112; ++node)
+        mesh.jump(decoy, detour[10], node, 90);
+    for (int lane = 0; lane < 12; ++lane)
+        for (int node = 120; node < 132; ++node)
+        {
+            mesh.jump(relay, decoy, node, 100 + lane, lane);
+            mesh.jump(outer, relay, node + 20, 120 + lane, lane);
+            mesh.jump(upstream, outer, node + 40, 140 + lane, lane);
+        }
+    expected.insert(expected.end(), original.end() - 3, original.end());
+    mesh.cut(task, binding, start, original[2].jump);
+    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    mesh.finalize();
+
+    auto index = mesh.router.backwardDockingIndex(finish, 10);
+    pnr::Docking::prepareBackwardTrace(index);
+    require(mesh.router.repairTaskGaps(task, binding, 384),
+            "the reverse decoy consumed the GAP allowance before the eleven-jump bridge");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Find an eleven-jump bridge when the angle-guided reverse walk favors a dense decoy.
+// Called by case61() for the Systolic FIR GAP that requires a detour outside the local window.
+// Each lane has distinct physical landings and each decoy arrival supplies separate Crossbar arcs.
 
 void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
 {
@@ -398,6 +443,7 @@ void case61()
     checkReverseDepartureOrder(true);
     checkLocalSharedDepartureBeforeReverse();
     checkDisconnectedFreeWindowEntry();
+    checkLongBridgeBehindReverseDecoy();
     checkRetainedDstDetour(false);
     checkRetainedDstDetour(true);
     checkRetainedDstDetour(false, true);

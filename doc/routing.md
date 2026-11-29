@@ -201,6 +201,11 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      each jump and its ownership before Repair inserts the replacement.
      New forward branches of full search stay within the five-Tile square.
      A bounded reverse proof may rejoin through a detour outside the square.
+     At a nearby retained start, try the angle-ranked reverse walk first.
+     If it spends the short probe allowance, expand the smaller free frontier
+     from either boundary and try a bridge through their exact meeting DST.
+     Replay its hops with live leases and Tile visits. Use the remaining search
+     allowance for the recursive reverse walk and normal forward search.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
      keeps the connected prefix and the private end of a GAP. A preceding
