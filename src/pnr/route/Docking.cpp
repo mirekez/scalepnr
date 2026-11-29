@@ -311,7 +311,7 @@ int selectGroundingJoint(const fpga::Tile &tile, fpga::CBNodeNameType type,
 
 using AnchorLandings = absl::flat_hash_map<const fpga::Tile *, NodeMask>;
 
-bool hasFreeDstDeparture(fpga::Tile &tile, int dst)
+bool hasFreeDstDepartureSrc(fpga::Tile &tile, int dst)
 {
     auto &crossbar = *tile.cb_type;
     const auto &busy_sources = tile.cb.src_busy.jump;
@@ -443,8 +443,10 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         !withinSearchWindow(anchor_tile.coord, target_tile.coord, options.radius))
         return result;
 
-    const bool can_depart = options.source_local || options.allow_takeoff_preemption ||
-                            hasFreeDstDeparture(anchor_tile, anchor_node);
+    const bool can_depart_by_src = options.source_local || options.allow_takeoff_preemption ||
+                                   hasFreeDstDepartureSrc(anchor_tile, anchor_node);
+    const bool can_ground_through_locals = &anchor_tile == &target_tile ||
+                                          !anchor_tile.cb_type->local_by_local.values.empty();
     const bool shared_anchor = RouteTileVisit::visits(anchor_tile) != 0;
     const RouteTileVisit target_visit{
         shared_anchor && &anchor_tile == &target_tile ? nullptr : &target_tile};
@@ -804,7 +806,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                         if (!busy_landing && !options.source_local &&
                             root.tile == &anchor_tile && root.dst == anchor_node)
                             finish(root, false);
-                        else if (can_depart && (!busy_landing || cut_landing) &&
+                        else if (can_depart_by_src && (!busy_landing || cut_landing) &&
                                  options.max_depth > 0 &&
                                  !InputRepairBudget::stopped())
                             if (const auto *incoming = sources_for(root))
@@ -822,7 +824,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
 
                 if (reserved || (busy && result.blocked_terminal_reachable))
                     return false;
-                if (!can_depart && (root.tile != &anchor_tile || root.dst != anchor_node))
+                if (!can_depart_by_src && (root.tile != &anchor_tile || root.dst != anchor_node))
                     return false;
                 walk(walk, root, busy);
                 return result.success || options.stopped();
@@ -833,7 +835,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
     // Check short anchor attachments before the single recursive search.
     // A busy entry yields an endpoint proof while free entries can still finish.
     terminals(true);
-    if (can_depart && !result.success && result.target_seed_count &&
+    if (can_depart_by_src && !result.success && result.target_seed_count &&
         options.max_depth >= 2 && !options.stopped())
     {
         const auto kind = options.source_local ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST;
@@ -859,7 +861,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                         return false;
                     if (anchor_here)
                         return finish(root, false);
-                    if (!can_depart)
+                    if (!can_depart_by_src)
                         return false;
                     if (nearby)
                     {
@@ -876,11 +878,11 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         });
     };
 
-    if (!result.success && (can_depart || &anchor_tile == &target_tile) && !options.stopped())
+    if (!result.success && (can_depart_by_src || can_ground_through_locals) && !options.stopped())
         long_entries(true);
-    if (!result.success && (can_depart || &anchor_tile == &target_tile) && !options.stopped())
+    if (!result.success && (can_depart_by_src || &anchor_tile == &target_tile) && !options.stopped())
         terminals(false);
-    if (can_depart && !result.success && !options.stopped())
+    if (can_depart_by_src && !result.success && !options.stopped())
         long_entries(false);
     if (!result.success && options.stopped())
     {
@@ -892,7 +894,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
 
     return result;
 }
-// Prove Grounding from a forward anchor, including a busy terminal DST reached by its first jump.
+// Prove Grounding from a forward anchor through a free or cuttable SRC or a resolved LOCAL link.
 // Called by dockGrounding().
 
 // A single forward search joins one mapped driver Tile to an existing suffix.

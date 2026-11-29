@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -1671,6 +1672,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     RouteStartNodes anchors;
     std::vector<std::pair<const std::vector<Wire> *, size_t>> prefixes;
     {
+        const bool profile_anchors =
+            routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
+        const std::clock_t started = profile_anchors ? std::clock() : 0;
         std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash> seen;
         MovingPrefixOwnerProofs owner_proofs;
         auto append_route = [&](rtl::NetRouteBinding &binding)
@@ -1717,6 +1721,21 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         for (const auto &source : seed_bindings)
             if (source.binding && source.net != task.net)
                 append_route(*source.binding);
+        if (profile_anchors)
+        {
+            const auto &work = owner_proofs.registered_owners.work();
+            const auto stopped = std::clock();
+            std::cout << std::format(
+                "MOVING_ANCHORS net=\"{}\" driver=({},{})/{} sink=({},{})/{} "
+                "revision={} anchors={} process_cpu_ms={:.1f} owner_queries={} "
+                "owner_tiles={} owner_bindings={} owner_fragments={}\n",
+                task.net_name, task.from->coord.x, task.from->coord.y, task.from->pos,
+                task.to->coord.x, task.to->coord.y, task.to->pos,
+                fpga::routeMutationRevision(), anchors.size(),
+                started == std::clock_t(-1) || stopped == std::clock_t(-1)
+                    ? -1.0 : (static_cast<double>(stopped) - started) * 1000.0 / CLOCKS_PER_SEC,
+                work.queries, work.tile_builds, work.binding_resolutions, work.fragment_visits);
+        }
     }
     // The fixed-position trace has already searched from the driver LOCAL.
     // Only a source-connected branch supplies a different start before Moving.
@@ -2366,7 +2385,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection with one forward allowance across retained and driver starts.
+// Finish a placed Moving connection and report retained-anchor setup work for selected nets.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
