@@ -58,8 +58,6 @@ namespace
 
 thread_local uint64_t route_mutation_revision = 0;
 
-// Visit live registrations, or fall back to the Net's binding list.
-// Called by RouteOwnerQueries::allMatch(), findNetRouteCutVictims(), findNetRoutesByNode() and visitNodeOwners().
 template <class Visit>
 bool visitTileBindings(Tile &tile, OwnershipQueryWork *work, const Visit &stop)
 {
@@ -71,7 +69,7 @@ bool visitTileBindings(Tile &tile, OwnershipQueryWork *work, const Visit &stop)
                 return false;
             if (work)
                 ++work->binding_resolutions;
-            return stop(*ref.net, ref.net->findRouteBindingById(ref.route_id));
+            return stop(*ref.net, ref.net->findRouteBindingById(ref.route_id), &ref);
         }) != tile.routed_bindings.size();
 
     return firstRouteMatch(0, tile.routedNets.size(), [&](size_t i)
@@ -83,10 +81,12 @@ bool visitTileBindings(Tile &tile, OwnershipQueryWork *work, const Visit &stop)
         {
             if (work)
                 ++work->binding_resolutions;
-            return stop(*net, index);
+            return stop(*net, index, nullptr);
         }) != net->routes.size();
     }) != tile.routedNets.size();
 }
+// Visit the Tile's indexed bindings or fall back to its registered nets.
+// Called by RouteOwnerQueries::allMatch(), findNetRouteCutVictims(), findNetRoutesByNode() and visitNodeOwners().
 
 // Return the prefix that is physically shared with another live binding from the same source port; stale Wire::shared flags alone do not prove ownership.
 // Called by detachNetRouteDestinationImpl().
@@ -1316,10 +1316,6 @@ void fpga::registerNetRouteTiles(rtl::Net &net, const std::vector<Wire> &route,
     registerNetRouteTilesFrom(net, route, 0, binding_index);
 }
 
-// Register published fragments and warn when their path grows unusually long.
-// Called by RouteDesign::routeNetTaskImpl() and registerNetRouteTiles(), with calls in
-// ownership_query_work.cpp, packing_perf.cpp and repair_trace_snapshots.cpp.
-// Each fragment names its own endpoint Tiles, so registration walks the path.
 void fpga::registerNetRouteTilesFrom(rtl::Net &net,
                                      const std::vector<Wire> &route,
                                      size_t first_fragment,
@@ -1355,19 +1351,22 @@ void fpga::registerNetRouteTilesFrom(rtl::Net &net,
         if (from_tile)
         {
             addTileNetRef(*from_tile, net);
-            from_tile->addRoutedBinding(&net, route_id);
+            from_tile->addRoutedBinding(&net, route_id, index);
         }
 
         Tile *to_tile = Device::current().getTile(fragment.to.x, fragment.to.y);
         if (to_tile)
         {
             addTileNetRef(*to_tile, net);
-            to_tile->addRoutedBinding(&net, route_id);
+            to_tile->addRoutedBinding(&net, route_id, index);
         }
 
     }
 
 }
+// Publish the binding and the fragment indices in each Tile it touches.
+// Called by RouteDesign::routeNetTaskImpl(), registerNetRouteTiles(), ownership_query_work.cpp, packing_perf.cpp and repair_trace_snapshots.cpp.
+// Each fragment names its own endpoint Tiles.
 
 // Return the first matching net that uses a specified typed Tile node.
 // Called by brutalLocalExitFailure(), logTargetTileEntryTable(), nodeOwnerForDump() and
@@ -2099,7 +2098,7 @@ std::vector<NetRouteRef> fpga::findNetRoutesByNode(Tile &tile,
                                                    int node, bool transit_only)
 {
     std::vector<NetRouteRef> result;
-    visitTileBindings(tile, nullptr, [&](rtl::Net &net, size_t index)
+    visitTileBindings(tile, nullptr, [&](rtl::Net &net, size_t index, const Tile::RoutedBinding *)
     {
         if (index < net.routes.size())
             if (const auto *route = routeBindingStorage(net.routes[index]);
@@ -2111,6 +2110,8 @@ std::vector<NetRouteRef> fpga::findNetRoutesByNode(Tile &tile,
 
     return result;
 }
+// Return every binding using the node, including shared route fragments.
+// Called by RouteDesign::preemptTakeoff(), findNetByNode(), fixedInputHasUsablePredecessor(), proveConstCanUseOtherWay() and routing regressions.
 
 namespace
 {
@@ -2124,7 +2125,8 @@ bool visitNodeOwners(Tile &tile, CBNodeNameType node_type, int node,
     if (work)
         ++work->queries;
     bool found = false;
-    const bool rejected = visitTileBindings(tile, work, [&](rtl::Net &net, size_t index)
+    const bool rejected = visitTileBindings(tile, work, [&](rtl::Net &net, size_t index,
+                                                           const Tile::RoutedBinding *)
     {
         if (index >= net.routes.size())
             return false;
@@ -2137,13 +2139,12 @@ bool visitNodeOwners(Tile &tile, CBNodeNameType node_type, int node,
     });
     return found && !rejected;
 }
+// Visit all bindings that own the requested node in registration order.
+// Called by allNetOwnersMatch() and findNetOwnersByNode().
 
 
 } // namespace
 
-// Check the matching owners of a typed Tile node against the supplied condition.
-// Called by RouteRepair::visitGapHop(), RouteRepair::repairFromSource(), releaseFragmentWithOwners() and
-// releaseTypedNode(), with calls in owner_working_set.cpp and ownership_query_work.cpp.
 bool fpga::RouteOwnerQueries::allMatch(
     Tile &tile, CBNodeNameType type, int node,
     const std::function<bool(const NetRouteRef &)> &accept, bool transit_only)
@@ -2172,39 +2173,61 @@ bool fpga::RouteOwnerQueries::allMatch(
         // it above.
         auto &indexed = tiles[&tile];
         ++counts.tile_builds;
-        auto add_binding = [&](rtl::Net &net, size_t index)
+        visitTileBindings(tile, &counts, [&](rtl::Net &net, size_t index,
+                                            const Tile::RoutedBinding *registration)
         {
             if (index >= net.routes.size())
-                return;
+                return false;
             const auto *route = routeBindingStorage(net.routes[index]);
             if (!route)
-                return;
-            std::array<NodeMask, CB_NODE_DST + 1> owned{}, transit{};
-            for (const Wire &w : *route)
+                return false;
+            std::span<const Wire> fragments = *route;
+            if (registration &&
+                registration->first_fragment < registration->past_last_fragment &&
+                registration->past_last_fragment != std::numeric_limits<uint32_t>::max() &&
+                registration->past_last_fragment <= fragments.size())
+                fragments = fragments.subspan(registration->first_fragment,
+                    registration->past_last_fragment - registration->first_fragment);
+            for (const Wire &w : fragments)
             {
                 ++counts.fragment_visits;
                 const bool from = sameCoord(w.from, tile.coord);
                 const bool to = sameCoord(w.to, tile.coord);
                 if (!from && !to)
                     continue;
-                // Reuse the lease predicate on a single fragment instead of
-                // duplicating shared landing, terminal, fork and numeric-edge
-                // ownership rules.
+                // Keep the same lease and transit rules as an exhaustive query.
                 auto remember = [&](CBNodeNameType kind, int id)
                 {
                     if (id < 0 || id >= CB_MAX_NODES || kind > CB_NODE_DST)
                         return;
                     const std::span<const Wire> one(&w, 1);
-                    if (routeUsesNode(one, tile, kind, id, false, true,
-                                            &counts))
+                    if (!routeUsesNode(one, tile, kind, id, false, true, &counts))
+                        return;
+                    auto &owners = indexed[kind * CB_MAX_NODES + id];
+                    const bool same_binding = !owners.empty() &&
+                        owners.back().ref.net == &net &&
+                        owners.back().ref.binding_index == index;
+                    if (same_binding && owners.back().transit)
+                        return;
+                    const bool transit = routeUsesNode(one, tile, kind, id, true, true, &counts);
+                    // All fragments of this binding are consecutive in the scan.
+                    if (same_binding)
                     {
-                        owned[kind].setBit(id);
-                        if (routeUsesNode(one, tile, kind, id, true, true,
-                                                &counts))
-                            transit[kind].setBit(id);
+                        owners.back().transit = transit;
+                        return;
                     }
-
+                    owners.push_back({{&net, index}, transit});
                 };
+                // Record each typed owner in registration order and merge transit eligibility across its fragments.
+                // Called by RouteOwnerQueries::allMatch() while indexing the current Tile.
+
+                // A shared replica owns only an explicitly reserved compact landing.
+                if (w.shared)
+                {
+                    if (to && w.type == Wire::WIRE_CROSSBAR && w.owns_landing)
+                        remember(CB_NODE_DST, w.dst);
+                    continue;
+                }
 
                 if (w.type == Wire::WIRE_ROUTE_EDGE)
                 {
@@ -2222,10 +2245,12 @@ bool fpga::RouteOwnerQueries::allMatch(
                     if (from)
                     {
                         remember(CB_NODE_SRC, w.jump);
-                        remember(CB_NODE_DST, w.local);
+                        if (w.pos == 0)
+                            remember(CB_NODE_LOCAL, w.local);
+                        else if (w.owns_dst)
+                            remember(CB_NODE_DST, w.local);
                         remember(CB_NODE_JOINT, w.joint);
                         remember(CB_NODE_JOINT, w.joint2);
-                        remember(CB_NODE_LOCAL, w.local);
                     }
 
                     if (to && w.owns_landing)
@@ -2239,22 +2264,6 @@ bool fpga::RouteOwnerQueries::allMatch(
 
             }
 
-            // Emit each binding only once per typed node, preserving
-            // registration order even when its vector repeats fragments or
-            // revisits the tile.
-            for (unsigned kind = 0; kind <= CB_NODE_DST; ++kind)
-                owned[kind].for_each_set_bit(
-                    [&](int id)
-                    {
-                        indexed[kind * CB_MAX_NODES + id].push_back(
-                            {{&net, index}, transit[kind].testBit(id)});
-                        return false;
-                    });
-        };
-
-        visitTileBindings(tile, &counts, [&](rtl::Net &net, size_t index)
-        {
-            add_binding(net, index);
             return false;
         });
         found = tiles.find(&tile);
@@ -2276,6 +2285,8 @@ bool fpga::RouteOwnerQueries::allMatch(
     });
     return any && rejected == entries.size();
 }
+// Index a Tile's typed owners within the fragment ranges of its live bindings.
+// Called by movingConnectedPrefixSize(), RouteRepair::visitGapHop(), RouteRepair::repairFromSource(), releaseFragmentWithOwners(), releaseTypedNode(), owner_working_set.cpp and ownership_query_work.cpp.
 
 // Return only bindings that own the node lease; shared route-tree replicas are excluded.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
@@ -2593,7 +2604,7 @@ fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
         const auto &node = cuts[index];
         auto *tile = Device::current().getTile(node.tile.x, node.tile.y);
         if (tile && node.node >= 0)
-            visitTileBindings(*tile, work, [&](rtl::Net &net, size_t binding)
+            visitTileBindings(*tile, work, [&](rtl::Net &net, size_t binding, const Tile::RoutedBinding *)
             {
                 inspect(&net, binding);
                 return false;
@@ -2603,6 +2614,8 @@ fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
 
     return result;
 }
+// Collect bindings affected by cuts of the requested typed nodes.
+// Called by preemptTakeoff(), preemptGroundingTerminal() and the preemption fixtures.
 
 // Select whole CB visits around the actual conflicting resources.
 // Called by previewNetRouteCuts() and unrouteNetRoutesFromNodes().

@@ -192,11 +192,24 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      If every usable departure at the anchor is a same-source jump inside the
      square, follow those jumps first. Check for a reverse join once an arrival
      offers a free departure or a shared jump out of the square.
+     At a free arrival, follow same-Tile jumps to check for an exit or the
+     exact retained DST before starting a reverse search.
+     After leaving the retained prefix through a free jump, skip a free
+     window entry if the reverse index exhausts the retained DST's small free
+     component without reaching it. An incomplete probe leaves the usual
+     search available.
      When the anchor is the sole join, the
      last reverse hop checks its exact Tile and DST. The forward engine checks
      each jump and its ownership before Repair inserts the replacement.
      New forward branches of full search stay within the five-Tile square.
      A bounded reverse proof may rejoin through a detour outside the square.
+     At a nearby retained start or the first free arrival from outside the
+     window, try the angle-ranked reverse walk first.
+     If it spends the short probe allowance, expand the smaller free frontier
+     from either boundary and try a bridge through their exact meeting DST.
+     Skip entrances already at the retained path's Tile-visit limit. Replay
+     the bridge with live leases and Tile visits. Use the remaining search
+     allowance for the recursive reverse walk and normal forward search.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
      keeps the connected prefix and the private end of a GAP. A preceding
@@ -723,6 +736,8 @@ The stage scheduler reports deadline or watchdog cancellation, including when it
 Report the active output connection and its enclosing Moving request when the
 deadline interrupts a fixed-endpoint trace of a relocated cell's cut output.
 Automatic congestion tracing starts within the 100 ms window before the deadline. Once the deadline has passed, the scheduler records the active connection stack and cancels the search.
+The deadline trace captures the placement Tiles and their mapped Takeoff and
+Grounding Crossbars even if the active search remains far from either endpoint.
 
 Each diagnostic attempt includes the synchronous repairs of its cut bindings.
 The cutoff report identifies the active cut binding while Repair searches its retained GAP.
@@ -1269,6 +1284,12 @@ route remains with the sink instance route vector.
 When a route is committed, every tile touched by its wire fragments must
 reference the route net. When a net is unrouted, all tile references to that net
 must be cleared.
+Each authoritative binding registration records the first and last fragment
+positions touching the Tile. Update those positions as the route is published
+so the Tile's owner index reads only the relevant span.
+Emit owners in registration order while reading those fragments. A binding
+appears once per typed node and qualifies for transit if any of its fragments
+does. Shared replicas contribute only explicitly reserved compact landings.
 
 Each net also indexes physical route bindings by complete endpoint identity:
 source instance and pin, sink instance and pin, and route identity. Appending a

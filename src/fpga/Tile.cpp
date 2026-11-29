@@ -79,7 +79,7 @@ void Tile::clearRoutedNets()
     routed_net_index_data = routedNets.data();
 }
 
-void Tile::addRoutedBinding(rtl::Net* net, uint64_t route_id)
+void Tile::addRoutedBinding(rtl::Net* net, uint64_t route_id, size_t fragment)
 {
     if (!net || route_id == 0) {
         return;
@@ -89,11 +89,21 @@ void Tile::addRoutedBinding(rtl::Net* net, uint64_t route_id)
         [&](const RoutedBinding& old) {
             return old.net == net && old.route_id == route_id;
         });
+    constexpr auto unbounded = std::numeric_limits<uint32_t>::max();
+    const bool bounded = fragment < unbounded;
+    const uint32_t first = bounded ? static_cast<uint32_t>(fragment) : 0;
+    const uint32_t end = bounded ? first + 1 : unbounded;
     if (found == routed_bindings.end()) {
-        routed_bindings.push_back(RoutedBinding{net, route_id});
+        routed_bindings.push_back(RoutedBinding{net, route_id, first, end});
+    } else {
+        found->first_fragment = std::min(found->first_fragment, first);
+        found->past_last_fragment = std::max(found->past_last_fragment, end);
     }
     addRoutedNet(net);
 }
+// Register a binding and extend its route-fragment range on this Tile.
+// Called by registerNetRouteTilesFrom() and packing_perf.cpp.
+// Each registered net and route ID needs its own range within the list.
 
 void Tile::removeRoutedBindings(rtl::Net* net)
 {

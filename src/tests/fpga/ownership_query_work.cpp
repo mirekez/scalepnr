@@ -130,33 +130,38 @@ void ownership_query_work_regression() {
               << " bindings=" << work.binding_resolutions << " fragments=" << work.fragment_visits
               << " tile_builds=" << work.tile_builds << std::endl;
     require(work.queries == query_count, "ownership query counter lost work");
-    // Red baseline: 217590 binding resolutions and 28167468 fragment visits
-    // for 6912 queries. The fixed implementation needs 32 and 4529; preserve
-    // those improved bounds, including singleton lease-predicate inspections.
+    // The legacy index visits each full route for this Tile. Authoritative
+    // registrations bound those visits even when the Tile is revisited later.
+    const size_t fragment_limit = authoritative ? 2450 : 4466;
     bounded_work &= work.binding_resolutions <= Fixture::branches &&
-                    work.fragment_visits <= 4529 &&
+                    work.fragment_visits <= fragment_limit &&
                     work.tile_builds == 1;
   }
   require(bounded_work, "per-node queries repeatedly resolved bindings and scanned route fragments");
   tile.routed_bindings_authoritative = true;
   fpga::RouteOwnerQueries queries;
   auto accept = [](const auto &) { return true; };
-  require(queries.allMatch(tile, fpga::CB_NODE_SRC, 2, accept),
+  require(queries.allMatch(f.device.tile_grid[32], fpga::CB_NODE_SRC, 2, accept),
+          "missing owner in a registered two-fragment Tile");
+  require(queries.work().fragment_visits <= 500,
+          "an authoritative owner scan walked remote fragments of the same binding");
+  fpga::RouteOwnerQueries mutation_queries;
+  require(mutation_queries.allMatch(tile, fpga::CB_NODE_SRC, 2, accept),
           "missing initial owner before mutation test");
   // A production unroute changes the revision and clears the lease; the same
   // query object must not keep the released owner alive.
   require(fpga::unrouteNetRoute(f.net, 2), "test route was not unrouted");
-  require(!queries.allMatch(tile, fpga::CB_NODE_SRC, 2, accept) &&
+  require(!mutation_queries.allMatch(tile, fpga::CB_NODE_SRC, 2, accept) &&
           !tile.cb.src_busy.jump.testBit(2), "unroute left a cached owner or lease");
   // Re-publication can change vector storage and binding lookup indexes.
   // An existing query must see the new owner without remembering pointers.
   f.sinks[2].wires[0] = f.sinks[3].wires[0];
   fpga::registerNetRouteTiles(f.net, f.sinks[2].wires[0], 2);
   size_t owners = 0;
-  require(queries.allMatch(tile, fpga::CB_NODE_SRC, 3, [&](const auto &) {
+  require(mutation_queries.allMatch(tile, fpga::CB_NODE_SRC, 3, [&](const auto &) {
     ++owners; return true;
   }) && owners == 2, "route publication did not invalidate cached ownership");
-  require(queries.work().tile_builds == 3, "mutation did not rebuild exactly once per revision");
+  require(mutation_queries.work().tile_builds == 3, "mutation did not rebuild exactly once per revision");
   // Acceptance must still examine a later foreign owner, even after a prior
   // query accepted every owner of the shared node.
   rtl::Inst foreign_driver;
@@ -193,11 +198,19 @@ void ownership_query_work_regression() {
   takeoff.pos = 0; takeoff.local = 113; takeoff.joint = 114;
   takeoff.jump = 115; takeoff.dst = 116; takeoff.owns_landing = true;
   route.push_back(takeoff);
+  fpga::Wire transit = terminal;
+  transit.to = f.device.tile_grid[65].coord;
+  transit.jump = 117; transit.dst = 118;
+  route.push_back(transit);
   tile.cb.dst_busy.jump.setBit(110); tile.cb.dst_busy.jump.setBit(116);
   tile.cb.joint_busy.jump.setBit(111); tile.cb.joint_busy.jump.setBit(114);
   tile.cb.local_busy.local.setBit(112); tile.cb.local_busy.local.setBit(113);
   tile.cb.src_busy.jump.setBit(115);
+  tile.cb.src_busy.jump.setBit(117);
   fpga::registerNetRouteTilesFrom(f.net, route, first, 2);
+  const auto transit_owners = fpga::findNetOwnersByNode(tile, fpga::CB_NODE_DST, 110, true);
+  require(transit_owners.size() == 1 && transit_owners.front().binding_index == 2,
+          "later transit fragment did not qualify the earlier terminal owner");
   for (bool transit : {false, true})
     for (auto kind : {fpga::CB_NODE_SRC, fpga::CB_NODE_DST,
                       fpga::CB_NODE_JOINT, fpga::CB_NODE_LOCAL})
@@ -214,3 +227,5 @@ void ownership_query_work_regression() {
                 "terminal/takeoff transit eligibility differs from lease predicate");
       }
 }
+// Verify indexed ownership against exhaustive scans and bound fragment work on registered Tiles.
+// Called by the fpga.ownership_query_work regression.
