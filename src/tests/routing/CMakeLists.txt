@@ -46,6 +46,7 @@ set(routing_engine_cases
     7.17_moving_checks_single_anchor_exits
     7.18_moving_rechecks_takeoff_after_packing
     7.19_moving_bounds_output_probe_before_relocation
+    7.20_moving_validates_retained_prefix_once
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -68,3 +69,5 @@ foreach(case IN LISTS routing_engine_cases)
         ENVIRONMENT "SCALEPNR_FAILURE_ARTIFACT_DIR=${CMAKE_CURRENT_BINARY_DIR}/${case}"
     )
 endforeach()
+set_property(TEST 7.20_moving_validates_retained_prefix_once APPEND PROPERTY
+    ENVIRONMENT "SCALEPNR_ROUTE_HISTORY_NODE=0,4,LOCAL,10" "SCALEPNR_ROUTE_HISTORY_LOG=-")

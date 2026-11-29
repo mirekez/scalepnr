@@ -252,6 +252,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    7.11. **Nearby branches for placed inputs.** The forward Moving trace
      tries retained branch points in distance order from the sink Crossbar.
      Equal distances favor the shorter retained prefix.
+     The task Net supplies its retained paths and the seed index adds
+     completed branches on other Nets from the same physical driver.
      After the retained landings fail, a Fanout can try a second Takeoff from
      the driver LOCAL that roots the retained trunk.
    7.14. **Ground directly from retained landings before tracing a detour.**

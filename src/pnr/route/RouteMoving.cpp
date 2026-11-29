@@ -1689,8 +1689,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         append_route(binding);
     const auto seed_bindings =
         completeIndexedFanoutSeedBindings(router, *task.from, task.from_port);
+    // The task Net's complete and partial bindings were already checked.
     for (const auto &source : seed_bindings)
-        if (source.binding)
+        if (source.binding && source.net != task.net)
             append_route(*source.binding);
     // A completed local-only sibling has no fabric branch point. Like a removed
     // seed, it must allow this task to establish the first physical takeoff.

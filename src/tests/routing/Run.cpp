@@ -52,6 +52,7 @@ void case716();
 void case717();
 void case718();
 void case719();
+void case720();
 void case81();
 void case82();
 void case83();
@@ -125,6 +126,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.17_moving_checks_single_anchor_exits", case717},
         Test{"7.18_moving_rechecks_takeoff_after_packing", case718},
         Test{"7.19_moving_bounds_output_probe_before_relocation", case719},
+        Test{"7.20_moving_validates_retained_prefix_once", case720},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
