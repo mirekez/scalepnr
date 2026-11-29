@@ -390,6 +390,8 @@ struct RouteDesign
     // Called by RouteDesign::BlockingRouteRepair::finish(), with calls in 6.2_finish_source_restart_preemption.cpp,
     // also exercised by 6.3_repair_shared_input_from_fork.cpp.
     bool repairCutRoute(RouteTask &task, size_t binding_index, bool hard_failure);
+    bool queueRepairRestart(const RouteTask &task, bool hard_failure);
+    bool repairRestartQueued(const RouteTask &task) const;
 
     struct RouteBatchResult
     {
@@ -408,6 +410,10 @@ struct RouteDesign
         std::vector<std::string> attempted_names;
     };
 
+    RouteBatchResult routeRepairRestarts(std::string_view stage, int attempt_budget,
+                                         bool moving, std::vector<RouteTask> *deferred,
+                                         std::vector<RouteTask> &moving_source_retries);
+
     struct DebugRouteWatch
     {
         RouteTask task;
@@ -424,6 +430,8 @@ struct RouteDesign
                                          std::vector<RouteTask> &fanout_tasks);
     std::vector<RouteTask> route_todo;
     std::vector<RouteTask> pending_route_todo;
+    std::vector<RouteTask> repair_restart_todo;
+    std::unordered_set<std::string> repair_restarted_sources;
     std::vector<RouteTask> fanout_route_todo;
     // Sink-routing tasks stay parked until Fanout routing has finished.
     std::vector<RouteTask> moving_destination_todo;
@@ -792,7 +800,8 @@ struct RouteDesign
     // Release the failed driver's source tree or the failed distributed Const net and queue its sinks.
     // Called by BlockingRouteRepair::constRepair(), BlockingRouteRepair::finish(), moveUnfinishedCellImpl() and routeConstantTasksImmediately(), with calls in 7.8_restore_takeoff_after_failed_repair.cpp and 7.9_pending_generic_before_sibling.cpp.
     void unrouteFailedRepair(rtl::Net &net, rtl::Inst *from = nullptr,
-                             const std::string &from_port = {});
+                             const std::string &from_port = {},
+                             std::vector<RouteTask> *restart = nullptr);
     // Count every routed branch that starts from the same physical source pin.
     // Used in moving_test.cpp.
     // Counts depend on the binding records associated with each candidate net.

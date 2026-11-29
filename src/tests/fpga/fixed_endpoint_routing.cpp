@@ -180,8 +180,8 @@ struct FanoutBudget {
 };
 }
 
-// Verify fixed connections repair in place or release the exhausted net.
-// Used by fixed endpoint routing and its deadline and blocked controls.
+// Verify fixed connections finish in place or stop with their real blocked binding.
+// Used by fixed_endpoint_routing, fixed_endpoint_control, and fixed_endpoint_blocked.
 void fixed_endpoint_routing_regression(int mode) {
   debug_level=1;
   const bool blocked=mode==2;
@@ -201,22 +201,22 @@ void fixed_endpoint_routing_regression(int mode) {
   }
   require(f.complete(*f.request,*f.request_sink),
           "Basic Grounding did not complete its replacement before the handoff");
-  const auto *owner=f.route(*f.signal,*f.owner);
-  require(owner,"owner route binding disappeared");
+  require(f.complete(*f.signal,*f.stable),
+          "preemption damaged the independent stable branch");
   if (blocked) {
-    const auto *sibling=f.route(*f.signal,*f.stable);
+    const auto &router=f.tech.route;
     require(failure.starts_with("routing failed: Moving Trunks failed:") &&
-            f.tech.route.route_stage_failed && f.tech.route.moving_trunks_stage,
-            "the requeued trunk did not reach its terminal Moving failure: "+failure);
-    require(owner->empty() && sibling && sibling->empty() &&
-            !f.device.getTile(3,1)->isPinNodeLeased(80) &&
-            !f.device.getTile(4,2)->isPinNodeLeased(80),
-            "exhausted Repair retained wires or Grounding on the released net");
-    const auto &suffixes=f.tech.route.fanout_route_todo;
-    require(std::any_of(suffixes.begin(), suffixes.end(), [&](const auto &task) {
-      return task.net==f.signal && task.from==f.source && task.to==f.stable &&
-             task.from_port=="O" && task.to_port=="I0" && task.fanout;
-    }), "released sibling did not wait for the replacement trunk");
+            router.route_stage_failed && router.moving_trunks_stage &&
+            !f.complete(*f.signal,*f.owner) && router.repair_restart_todo.empty(),
+            "the failed fresh Basic trace did not hand off to a terminal Moving Trunks failure");
+    require(!f.device.getTile(0,1)->cb.src_busy.jump.testBit(100) &&
+            !f.device.getTile(1,1)->cb.dst_busy.jump.testBit(200) &&
+            !f.device.getTile(1,1)->cb.src_busy.jump.testBit(246) &&
+            !f.device.getTile(2,1)->cb.dst_busy.jump.testBit(20) &&
+            !f.device.getTile(2,1)->cb.src_busy.jump.testBit(140) &&
+            !f.device.getTile(3,1)->cb.dst_busy.jump.testBit(220) &&
+            !f.device.getTile(3,1)->isPinNodeLeased(80),
+            "the blocked fixed owner kept its old Takeoff, transit, or Grounding");
   } else {
     require(f.complete(*f.signal,*f.stable),
             "successful Repair damaged the stable branch");

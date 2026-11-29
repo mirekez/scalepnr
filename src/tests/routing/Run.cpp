@@ -30,6 +30,13 @@ void case55();
 void case56();
 void case61();
 void case62();
+void case62LastPhysicalHop();
+void case53BackwardRepair();
+void case54BackwardTerminal();
+void case62EarlierLanding();
+void case62SharedRetainedAllowance();
+void case62DirectRetainedJoin();
+void case62OpenLanding();
 void case63();
 void case64();
 void case70();
@@ -105,6 +112,13 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.6_source_repair_aims_past_detached_tail", case56},
         Test{"6.1_close_nearby_gap", case61},
         Test{"6.2_finish_source_restart_preemption", case62},
+        Test{"6.2_repair_last_physical_hop", case62LastPhysicalHop},
+        Test{"5.3_repair_backward_from_retained_src", case53BackwardRepair},
+        Test{"5.4_repair_backward_from_retained_terminal", case54BackwardTerminal},
+        Test{"6.2_repair_from_earlier_landing", case62EarlierLanding},
+        Test{"6.2_repair_shared_state_allowance", case62SharedRetainedAllowance},
+        Test{"6.2_repair_direct_retained_join", case62DirectRetainedJoin},
+        Test{"6.2_repair_open_landing", case62OpenLanding},
         Test{"6.3_repair_shared_input_from_fork", case63},
         Test{"6.4_repair_retained_gap_through_local", case64},
         Test{"7.0_moving_destination_find_branch", case70},

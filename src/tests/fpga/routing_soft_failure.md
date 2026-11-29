@@ -27,4 +27,4 @@ Check the first soft event's text report and PNG and the hard-failure latch.
 
 ## History
 
-Example 1 exposed both handoffs moving connections their stages had yet to try.
+Example 1 exposed premature handoffs. The fixture also checks soft-failure ownership.

@@ -17,8 +17,8 @@ void addLogicSlot(fpga::Tile &tile) {
   tile.tile_type->elements.push_back(element);
 }
 
-// Check requester completion and the displaced binding after an occupied Takeoff.
-// Used by moving_source_exit_preemption_regression for SRC and DST fixtures.
+// Move a requester through an occupied exit and check how its displaced owner resumes.
+// Used by moving_source_exit_preemption_regression() for SRC and DST controls.
 void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
   SourceInputFixture f(false, 0, 8, 8);
   addLogicSlot(f.tile({3, 0}));
@@ -98,7 +98,7 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
             router.route_stats.preempt_success == 0 &&
             fpga::isRouteComplete(owner_sink->wires[0]) &&
             f.sink->tile.peer == &f.tile({0, 0}) &&
-            router.pending_route_todo.empty(),
+            router.pending_route_todo.empty() && router.repair_restart_todo.empty(),
         "protected source exit was cut or accepted");
   } else {
     const auto &binding = f.signal->routes.at(request_binding);
@@ -107,35 +107,60 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
             f.sink->tile.peer == &f.tile({5, 0}) && binding.owner &&
             fpga::isRouteComplete(binding.owner->wires[binding.route_index]),
         "requesting connection did not finish before victim repair: " + reason);
-    const auto &victim = owner->routes.at(owner_binding);
-    require(victim.owner && victim.route_index < victim.owner->wires.size(),
-        "transit victim lost its endpoint binding");
-    const auto &retained = victim.owner->wires[victim.route_index];
+    require(router.pending_route_todo.empty(),
+        "Moving left repair work in the ordinary pending queue");
+
     if (repairable) {
-      require(retained.size() >= 2 &&
+      const auto &victim = owner->routes.at(owner_binding);
+      const auto &retained = victim.owner->wires.at(victim.route_index);
+      require(router.repair_restart_todo.empty() &&
+              fpga::isRouteComplete(retained) && retained.size() >= 2 &&
               retained[0].type == fpga::Wire::WIRE_TILE_PIN &&
               retained[1].type == fpga::Wire::WIRE_CROSSBAR &&
               retained[1].from == fpga::Coord{3, 0} &&
               retained[1].to == fpga::Coord{7, 0} &&
-              retained[1].jump == 310,
-          "repaired victim lost its original Takeoff");
-      require(fpga::isRouteComplete(retained) && router.pending_route_todo.empty() &&
+              retained[1].jump == 310 &&
               std::any_of(retained.begin(), retained.end(), [](const auto &hop) {
                 return hop.from == fpga::Coord{7, 0} && hop.jump == 305;
               }),
-          "displaced binding did not take its detour before Moving returned");
+          "displaced binding did not preserve its Takeoff and use the synchronous detour");
     } else {
-      require(retained.empty() && !f.tile({3, 0}).cb.src_busy.jump.testBit(310) &&
+      require(owner_sink->wires.empty() || owner_sink->wires.front().empty(),
+          "exhausted Repair retained part of the displaced binding");
+      require(!f.tile({3, 0}).isPinNodeLeased(169) &&
+              !f.tile({3, 0}).cb.src_busy.jump.testBit(310) &&
+              !f.tile({7, 0}).cb.dst_busy.jump.testBit(600) &&
+              !f.tile({5, 0}).cb.src_busy.jump.testBit(400) &&
+              !f.tile({1, 0}).cb.dst_busy.jump.testBit(700) &&
               !f.tile({1, 0}).isPinNodeLeased(63),
-          "unrepairable victim retained wires, Takeoff or Grounding");
-      require(router.pending_route_todo.size() == 1,
-          "unrepairable victim did not produce one ordinary routing task");
-      const auto &pending = router.pending_route_todo.front();
-      require(pending.net == owner && pending.from == owner_source &&
-              pending.to == owner_sink && pending.from_port == "O" &&
-              pending.to_port == "CE" && pending.net_name == victim.route_name &&
-              !pending.fanout,
-          "queued task does not identify the released victim trunk");
+          "exhausted Repair did not release the owner's Takeoff, transit, and Grounding");
+      require(router.repair_restart_todo.size() == 1 &&
+              router.repair_restart_todo.front().net == owner &&
+              router.repair_restart_todo.front().from == owner_source &&
+              router.repair_restart_todo.front().to == owner_sink &&
+              router.repair_restarted_sources.size() == 1,
+          "Moving did not queue exactly one fresh restart for the displaced owner");
+      f.auditAll();
+
+      std::vector<pnr::RouteDesign::RouteTask> moving_source_retries;
+      std::string failure;
+      try {
+        router.routeRepairRestarts("Moving destinations", 64, true, nullptr,
+                                   moving_source_retries);
+      } catch (const std::runtime_error &error) {
+        failure = error.what();
+      }
+      require(router.route_stage_failed &&
+              failure.find("current connection did not finish") != std::string::npos &&
+              router.repair_restarted_sources.size() == 1 &&
+              moving_source_retries.empty() && router.moving_destination_todo.empty() &&
+              router.pending_route_todo.empty() &&
+              std::none_of(router.repair_restart_todo.begin(), router.repair_restart_todo.end(),
+                           [&](const auto &restart) { return restart.net == owner; }),
+          "a failed fresh Moving trace did not end the stage exactly once: " + failure);
+      require(fpga::isRouteComplete(binding.owner->wires[binding.route_index]) &&
+              router.route_stats.preempt_success == 1,
+          "the fresh attempt disturbed the completed requester");
     }
   }
   f.auditAll();

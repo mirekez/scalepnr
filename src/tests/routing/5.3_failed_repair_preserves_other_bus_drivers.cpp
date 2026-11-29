@@ -55,7 +55,7 @@ void checkBusRelease(bool aliased_sibling, bool cut_independent)
     expectPath(mesh.route(request), request_path);
     require(mesh.route(blocked).empty() && mesh.route(branch).empty(),
             "the released source still owns a trunk or sibling route");
-    const auto &queue = mesh.router.pending_route_todo;
+    const auto &queue = mesh.router.repair_restart_todo;
     require(queue.size() == 2 && pnr::route_detail::sameRouteTask(queue[0], blocked) &&
                 !queue[0].fanout && pnr::route_detail::sameRouteTask(queue[1], branch) &&
                 queue[1].fanout,

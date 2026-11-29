@@ -24,6 +24,13 @@ set(routing_engine_cases
     5.6_source_repair_aims_past_detached_tail
     6.1_close_nearby_gap
     6.2_finish_source_restart_preemption
+    6.2_repair_last_physical_hop
+    5.3_repair_backward_from_retained_src
+    5.4_repair_backward_from_retained_terminal
+    6.2_repair_from_earlier_landing
+    6.2_repair_shared_state_allowance
+    6.2_repair_direct_retained_join
+    6.2_repair_open_landing
     6.3_repair_shared_input_from_fork
     6.4_repair_retained_gap_through_local
     7.0_moving_destination_find_branch

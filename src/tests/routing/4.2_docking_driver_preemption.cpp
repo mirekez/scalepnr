@@ -103,7 +103,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
     require(work(Engine::docking_forward) > before, "Moving Trunks skipped driver Docking");
     if (blocker == TakeoffBlocker::no_repair)
     {
-        const auto &queued = mesh.router.pending_route_todo;
+        const auto &queued = mesh.router.repair_restart_todo;
         require(routed && !mesh.router.route_stage_failed && mesh.router.routeTaskIsComplete(task) &&
                     mesh.route(owner.task).empty() && mesh.route(*sibling).empty() &&
                     mesh.router.route_stats.preempt_success == 1 && queued.size() == 2,
@@ -115,11 +115,11 @@ void checkDriverPreemption(TakeoffBlocker blocker)
         const auto &bypass = owner.bypass[2];
         mesh.arc(bypass.from, CB_NODE_DST, bypass.local, CB_NODE_SRC, bypass.jump);
         mesh.finalize();
-        auto retries = std::move(mesh.router.pending_route_todo);
-        require(mesh.router.routeTaskOrFail(retries[0], "trunk retry") &&
-                    mesh.router.routeTaskOrFail(retries[1], "branch retry") &&
+        std::vector<Task> moving_retries;
+        const auto result = mesh.router.routeRepairRestarts("Moving Trunks", 5, true, nullptr, moving_retries);
+        require(!result.failed && result.completed == 2 && mesh.router.repair_restart_todo.empty() &&
                     mesh.router.routeTaskIsComplete(owner.task) && mesh.router.routeTaskIsComplete(*sibling),
-                "ordinary tasks could not rebuild the unrouted net after the bypass opened");
+                "same-stage tasks could not rebuild the unrouted net after the bypass opened");
         expectPath(mesh.route(task), proposed);
     }
 
