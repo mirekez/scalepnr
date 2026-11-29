@@ -26,6 +26,5 @@ Together the two cases tie reuse to the electrical source rather than pin equali
 
 ## History
 
-Updated to keep the foreign-source control on the production Repair entry.
-
+Updated with the same Repair entry as the positive reuse check.
 The fixture records leases for each disputed routing node.

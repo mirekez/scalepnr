@@ -27,4 +27,4 @@ The foreign-source case uses the same fabric and a different driver identity.
 
 ## History
 
-Updated to exercise Repair after same-input reuse moved into its entry point.
+Updated for the Repair entry that handles reuse before a separate placed search.
