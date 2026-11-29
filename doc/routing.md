@@ -1097,6 +1097,8 @@ The append-aware net index resolves physical constant nets by
 This same incident collection drives old-lease invalidation and immediate
 constant rerouting after relocation. Unbound constant loads remain owned by
 Const-stage preparation, not the generic input-task collector.
+For tile-local Const routes, placement restoration retains the affected
+Crossbars and their Const peers.
 `pnr.moving_constant_alias` reproduces the erroneous unplaced-top task and
 requires exactly one physical task for an existing binding, for both values.
 `pnr.constants` verifies that both values actually route to completion across
