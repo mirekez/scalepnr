@@ -176,6 +176,8 @@ void checkDeadlineOnNestedOutput()
     const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
             "the parent move reported completion after its output expired: " + reason);
+    require(reason.contains("recursive output") && reason.contains(output_task.net_name),
+            "the cancelled placed probe did not return the actual output connection to the scheduler");
     require(sink.coord == selected, "deadline discarded the published destination move");
     expectPath(mesh.route(trigger_task), grounded);
     require(!router.routeTaskIsComplete(output_task), "the expired output was marked complete");
@@ -187,7 +189,7 @@ void checkDeadlineOnNestedOutput()
     }), "the deadline report omitted the active output connection");
     mesh.audit();
 }
-// Expire the output's placed Repair probe and check cancellation, ownership, and net attribution.
+// Expire the output's placed Repair probe and check both the live trace and the returned failure.
 // Called by case713() after checking cancellation inside recursive Moving Trunks.
 
 // Expire Moving destinations between selecting a forward anchor and entering its Crossbar.
