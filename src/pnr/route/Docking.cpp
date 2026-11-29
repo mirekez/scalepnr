@@ -1149,7 +1149,7 @@ std::span<const BackwardResolveSource> indexedReverseLandings(
 } // namespace
 
 // Visit each reachable typed node once inside the current Moving Crossbar.
-// Called by RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
+// Called by traceMovingConnection(), RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
 bool Docking::visitLocalEndpoint(
     fpga::Tile &tile, int local, LocalSearchDirection direction,
     absl::FunctionRef<bool(const BackwardTerminalNode &)> available,
@@ -1202,7 +1202,7 @@ std::optional<LocalPath> Docking::compactEndpointPath(const TypedGroundingPath &
 }
 
 // Emit the exact internal arcs in physical route order.
-// Called by RouteDesign::sinkMoving(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
+// Called by traceMovingConnection(), RouteDesign::sinkMoving(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
 void Docking::appendLocalEndpointEdges(const TypedGroundingPath &path,
                                         LocalSearchDirection direction,
                                         std::vector<fpga::Wire> &edges)

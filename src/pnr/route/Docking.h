@@ -424,7 +424,7 @@ struct BackwardTerminalIngress
 struct Docking
 {
     // Visit a mapped LOCAL's typed paths inside the current Moving Crossbar.
-    // Called by RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
+    // Called by traceMovingConnection(), RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
     static bool visitLocalEndpoint(
         fpga::Tile &tile, int local, LocalSearchDirection direction,
         absl::FunctionRef<bool(const BackwardTerminalNode &)> available,
@@ -433,7 +433,7 @@ struct Docking
     // Called by RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
     static std::optional<LocalPath> compactEndpointPath(const TypedGroundingPath &path);
     // Emit the exact internal arcs in physical route order.
-    // Called by RouteDesign::sinkMoving(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
+    // Called by traceMovingConnection(), RouteDesign::sinkMoving(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
     static void appendLocalEndpointEdges(const TypedGroundingPath &path,
                                          LocalSearchDirection direction,
                                          std::vector<fpga::Wire> &edges);

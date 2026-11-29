@@ -8,10 +8,23 @@ namespace routing_engines
 namespace
 {
 
-// Ground a Fanout at a later retained landing before expanding an earlier landing's disconnected corridor.
-// Called by case714() for placed and relocated sinks with Grounding in the same Crossbar or one hop away.
-// Each corridor hop needs two distinct physical successors to expose repeated forward exploration.
-void checkLaterGrounding(bool direct, bool relocate)
+constexpr std::array grounding_joints{15, 16, 17, 18, 19};
+
+void addTypedGrounding(Mesh &mesh, Route &expected, Coord target, int dst)
+{
+    using namespace fpga;
+    mesh.arc(target, CB_NODE_DST, dst, CB_NODE_JOINT, grounding_joints.front());
+    for (size_t i = 1; i < grounding_joints.size(); ++i)
+        mesh.arc(target, CB_NODE_JOINT, grounding_joints[i - 1],
+                 CB_NODE_JOINT, grounding_joints[i]);
+    mesh.arc(target, CB_NODE_JOINT, grounding_joints.back(), CB_NODE_LOCAL, input_local);
+    expected.push_back(mesh.pin(target, input_local, false));
+}
+// Give the reached DST one typed Grounding into the mapped input LOCAL.
+// Called by checkLaterGrounding() and checkNearbySourceExit() for the typed variants.
+// The loop adds consecutive directed arcs. A mask alone cannot specify their order.
+
+void checkLaterGrounding(bool direct, bool relocate, bool typed = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -43,7 +56,10 @@ void checkLaterGrounding(bool direct, bool relocate)
     constexpr int nearby_landing = 34;
     if (!direct)
         expected.push_back(mesh.jump(relay, target, landing_node, nearby_landing, 1));
-    mesh.ground(expected, target, direct ? later_landing : nearby_landing);
+    if (typed)
+        addTypedGrounding(mesh, expected, target, later_landing);
+    else
+        mesh.ground(expected, target, direct ? later_landing : nearby_landing);
 
     mesh.jump(target, corridor.front(), landing_node, landing_node, 0);
     mesh.jump(target, corridor.front(), landing_node, later_landing, 1);
@@ -69,13 +85,16 @@ void checkLaterGrounding(bool direct, bool relocate)
             "the reachable Grounding entry took " + std::to_string(expanded) + " forward expansions");
     expectPath(mesh.route(pending), expected);
     expectPath(mesh.route(retained), trunk);
+    if (typed)
+        for (int joint : grounding_joints)
+            require(mesh.tile(target).cb.joint_busy.jump.testBit(joint),
+                    "the new Fanout branch must lease every typed Grounding JOINT");
     mesh.audit();
 }
+// Ground a Fanout at a later retained landing before tracing the earlier landing's disconnected corridor.
+// Called by case714() for placed and relocated sinks with compact or typed Grounding.
 
-// Check the physical exits of a mapped driver before following a disconnected corridor.
-// Called by case714() for Moving's Generic source-exit fallback.
-// Each corridor hop has two distinct physical successors to expose repeated exploration.
-void checkNearbySourceExit()
+void checkNearbySourceExit(bool typed)
 {
     Mesh mesh;
     const Coord source{4, 4}, target{8, 4};
@@ -85,7 +104,14 @@ void checkNearbySourceExit()
     constexpr int alternate_landing = 33;
     auto task = connection(mesh, source, target);
     task.from->outline.fixed = task.to->outline.fixed = true;
-    const Route expected = mesh.line({source, target});
+    Route expected;
+    if (typed)
+    {
+        expected.push_back(mesh.jump(source, target, output_local, landing_node, 0, true));
+        addTypedGrounding(mesh, expected, target, landing_node);
+    }
+    else
+        expected = mesh.line({source, target});
     mesh.jump(source, corridor.front(), output_local, landing_node, 0, true);
     mesh.jump(source, corridor.front(), output_local, alternate_landing, 1, true);
     for (size_t i = 0; i + 1 < corridor.size(); ++i)
@@ -106,18 +132,22 @@ void checkNearbySourceExit()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
+// Check physical exits of a mapped driver before following a disconnected corridor.
+// Called by case714() for compact and typed Grounding from Moving's Generic source-exit fallback.
 
 } // namespace
 
-// Prefer direct or one-hop Grounding ahead of a disconnected retained branch.
-// Called by runRoutingEngineRegression() for 7.14_moving_checks_later_grounding_before_detour.
 void case714()
 {
     checkLaterGrounding(true, false);
     checkLaterGrounding(false, false);
     checkLaterGrounding(true, true);
     checkLaterGrounding(false, true);
-    checkNearbySourceExit();
+    checkLaterGrounding(true, false, true);
+    checkNearbySourceExit(false);
+    checkNearbySourceExit(true);
 }
+// Prefer direct or one-hop Grounding ahead of a disconnected retained branch.
+// Called by runRoutingEngineRegression() for 7.14_moving_checks_later_grounding_before_detour.
 
 } // namespace routing_engines

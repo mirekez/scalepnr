@@ -1881,7 +1881,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         return false;
                     const auto reserved =
                         fpga::packedInputJointReservations(tile, task.to, task.to_port);
-                    return localSearch(*tile.cb_type, LocalSearchDirection::input,
+                    if (localSearch(*tile.cb_type, LocalSearchDirection::input,
                         pin, dst, reserved, [&](LocalPath entry)
                         {
                             if (!canUseLocalInput(tile.cb, dst, pin, entry, owned))
@@ -1900,9 +1900,47 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                             wire.owns_dst = !owned;
                             terminal = {wire, endpoint(tile, pin)};
                             return true;
+                        }))
+                        return true;
+
+                    terminal.clear();
+                    if (!canUseLocalInput(tile.cb, dst, pin, {}, owned))
+                        return false;
+                    const bool grounded = Docking::visitLocalEndpoint(
+                        tile, pin, LocalSearchDirection::input,
+                        [&](const BackwardTerminalNode &node)
+                        {
+                            switch (node.type)
+                            {
+                            case fpga::CB_NODE_DST:
+                                return node.node == dst;
+                            case fpga::CB_NODE_JOINT:
+                                return !reserved.testBit(node.node) &&
+                                       !tile.cb.joint_busy.jump.testBit(node.node);
+                            case fpga::CB_NODE_LOCAL:
+                                return !tile.isPinNodeLeased(node.node) &&
+                                       !tile.cb.local_busy.local.testBit(node.node) &&
+                                       !inputLocalReserved(tile, node.node);
+                            case fpga::CB_NODE_SRC:
+                                return !tile.cb.src_busy.jump.testBit(node.node);
+                            default:
+                                return false;
+                            }
+                        },
+                        [&](const TypedGroundingPath &path)
+                        {
+                            Docking::appendLocalEndpointEdges(path, LocalSearchDirection::input,
+                                                             terminal);
+                            terminal.push_back(endpoint(tile, pin));
+                            return SearchStep::done;
                         });
+                    if (!grounded)
+                        terminal.clear();
+                    return !terminal.empty();
                 });
     };
+    // Ground the reached DST to a mapped input in the same Crossbar, including typed arcs.
+    // Called by Moving's direct anchor checks, first physical exits and forward DST probe.
 
     const auto dock_from = [&](Tile &tile, int node, bool owned,
                                bool driver_local, std::vector<Wire> &terminal)
