@@ -1,6 +1,5 @@
 #include "Mesh.h"
 
-#include <absl/cleanup/cleanup.h>
 #include <array>
 #include <cstdlib>
 
@@ -29,14 +28,24 @@ void case55()
     mesh.finalize();
 
     const char *profile = std::getenv("SCALEPNR_PROFILE_REPAIR");
-    const std::string saved_profile = profile ? profile : "";
-    const bool restore_profile = profile != nullptr;
-    const absl::Cleanup restore([&] {
-        if (restore_profile)
-            setenv("SCALEPNR_PROFILE_REPAIR", saved_profile.c_str(), 1);
-        else
-            unsetenv("SCALEPNR_PROFILE_REPAIR");
-    });
+    struct RestoreRepairProfile
+    {
+        bool present;
+        std::string value;
+
+        // Restore the original Repair profiling setting.
+        // Called when case55() exits.
+        ~RestoreRepairProfile()
+        {
+            if (present)
+                setenv("SCALEPNR_PROFILE_REPAIR", value.c_str(), 1);
+            else
+                unsetenv("SCALEPNR_PROFILE_REPAIR");
+        }
+
+    };
+
+    const RestoreRepairProfile restore{profile != nullptr, profile ? profile : ""};
     setenv("SCALEPNR_PROFILE_REPAIR", "1", 1);
     fpga::resetRepairStatistics();
     require(fpga::repairNetRouteGaps(*task.net, binding), "long GAP detour failed");
