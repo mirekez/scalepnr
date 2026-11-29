@@ -6646,9 +6646,12 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                     auto index = router.backwardDockingIndex(target->coord, fpga::GROUNDING_RADIUS);
                     BackwardTakeoffRoute result;
                     bool stopped = false;
+                    const NodeMask reserved = fpga::packedInputJointReservations(
+                        *target, task.to, task.to_port);
                     Docking::prepareBackwardTrace(index);
                     Docking{}.visitBackwardTerminals(*target, pins, task.from->coord,
                         index, nullptr, result, stopped, typed_grounding_budget,
+                        reserved,
                         [&](const BackwardTerminalIngress &)
                         {
                             has_grounding = result.success = true;
@@ -7524,6 +7527,8 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
 
             auto backward_index = backwardDockingIndex(
                 task.to->tile->coord, reverse_radius);
+            const NodeMask reserved = fpga::packedInputJointReservations(
+                *target_tile, task.to, task.to_port);
             constexpr size_t expansion_limit = trunk_trace_budget;
             const auto run_backward = [&](size_t limit, BackwardBlockedTakeoffProbe blocked = {},
                                           const BackwardTerminalIngress *grounding = nullptr)
@@ -7548,7 +7553,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                     limit, [&](Tile &tile)
                     { return !candidate_positions(tile).empty(); },
                     RouteSearchEngine::moving_trunk, std::move(blocked), fixed_takeoffs,
-                    std::move(fixed_preemption), grounding);
+                    std::move(fixed_preemption), grounding, reserved);
                 reverse_expanded += route.expanded;
                 reverse_incoming_edges += route.incoming_edges;
                 reverse_near_source_edges += route.source_neighborhood_edges;

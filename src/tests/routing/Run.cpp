@@ -41,6 +41,7 @@ void case81();
 void case82();
 void case83();
 void case84();
+void case85();
 void case91();
 void case101();
 
@@ -94,6 +95,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
         Test{"8.4_moving_trunks_keep_unbound_output", case84},
+        Test{"8.5_moving_trunks_respect_grounding_reservations", case85},
         Test{"9.1_const_repair_during_preemption", case91},
         Test{"10.1_const_competing_local_paths", case101},
     };

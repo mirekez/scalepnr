@@ -448,6 +448,7 @@ struct Docking
         const std::function<bool(const BackwardTerminalIngress &)> &visitor;
         size_t &remaining_expansions;
         size_t remaining_ingress_expansions;
+        const NodeMask &reserved_terminal_joints;
 
         // Sort one call's free predecessors by direction and hop length.
         struct Candidate
@@ -584,13 +585,13 @@ struct Docking
         const BackwardTerminalIngress &ingress, fpga::Tile &target,
         const std::function<bool(const BackwardTerminalIngress &)> &visitor)
         const;
-    // Enumerate bounded terminal ingress paths before handing one to the hop trace.
+    // Enumerate bounded terminal ingress paths that preserve other packed inputs.
     // Called by TraceRouteBackward::run() and moveTrunkSink().
     void visitBackwardTerminals(
         fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
         BackwardResolveIndex &index, std::ostream *decisions,
         BackwardTakeoffRoute &result, bool &stopped,
-        size_t &remaining_expansions,
+        size_t &remaining_expansions, const NodeMask &reserved_terminal_joints,
         const std::function<bool(const BackwardTerminalIngress &)> &visitor)
         const;
 

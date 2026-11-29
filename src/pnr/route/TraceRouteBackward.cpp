@@ -553,13 +553,14 @@ bool TraceRouteBackward::IngressVisitor::operator()(
                       result, stopped, ingress, 0);
 }
 
-// Establish one attempt context; all search cursors live in recursive calls.
+// Establish one attempt context with the sink's packing reservations.
 // Called by traceBackwardToTakeoff().
 BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
                                              fpga::Coord source_hint,
                                              BackwardResolveIndex &index,
                                              std::ostream *decisions,
-                                             const BackwardTerminalIngress *grounding)
+                                             const BackwardTerminalIngress *grounding,
+                                             const NodeMask &reserved_terminal_joints)
 {
     BackwardTakeoffRoute result;
     bool stopped = false;
@@ -574,12 +575,13 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         docking->visitLeasedIngress(*grounding, target, visit);
     else
         docking->visitBackwardTerminals(target, pins, source_hint, index, decisions,
-                                      result, stopped, remaining_expansions, visit);
+                                       result, stopped, remaining_expansions,
+                                       reserved_terminal_joints, visit);
     result.expansions_used = max_expansions - remaining_expansions;
     return result;
 }
 
-// Trace back from a sink to a fixed output or a legal driver placement.
+// Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
 // Called by RouteDesign::moveUnfinishedTrunkImpl(), with calls in 1.1_start_from_local_also_preemption.cpp,
 // 1.2_trace_backward.cpp, 1.4_trace_docking_5x5.cpp, 4.1_fixed_driver_takeoff.cpp, backwards_resolve.cpp,
 // fanout_gap_replay.cpp, source_boundary_restarts.cpp and source_local_output.cpp.
@@ -592,7 +594,8 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     RouteSearchEngine engine, BackwardBlockedTakeoffProbe blocked_driver_probe,
     std::span<const FixedDriverTakeoff> fixed_driver_tiles,
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption,
-    const BackwardTerminalIngress *grounding)
+    const BackwardTerminalIngress *grounding,
+    const NodeMask &reserved_terminal_joints)
 {
     Docking docking;
     docking.placement_allowed = placement_allowed;
@@ -606,7 +609,8 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     trace.fixed_driver_tiles = fixed_driver_tiles;
     trace.engine = engine;
     trace.max_expansions = max_expansions;
-    return trace.run(target, pins, source_hint, index, decisions, grounding);
+    return trace.run(target, pins, source_hint, index, decisions, grounding,
+                     reserved_terminal_joints);
 }
 
 } // namespace pnr

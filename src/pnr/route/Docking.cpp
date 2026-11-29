@@ -2701,7 +2701,7 @@ bool Docking::TerminalSearch::tried_compact_path(
     });
 }
 
-// Rank one unleased predecessor for a typed sink ingress.
+// Rank one unleased predecessor for a typed sink ingress while protecting packed input JOINTs.
 // Called by Docking::TerminalSearch::PhysicalSourceVisitor::operator() and Docking::TerminalSearch::trace().
 void Docking::TerminalSearch::consider(
     const Frame &current, fpga::Tile *tile, fpga::CBNodeNameType type, int node,
@@ -2711,6 +2711,11 @@ void Docking::TerminalSearch::consider(
 {
     if (!tile || !tile->cb_type || node < 0)
         return;
+    if (type == fpga::CB_NODE_JOINT &&
+        (tile == &target ? reserved_terminal_joints.testBit(node)
+                         : fpga::packedInputJointReservations(*tile).testBit(node)))
+        return;
+
     const BackwardTerminalNode predecessor{tile, type, node};
     // Resolved LOCAL connections can leave the nominal Grounding square.
     if ((tile != current.node.tile &&
@@ -2972,12 +2977,13 @@ BackwardTerminalIngress Docking::compactIngress(
     return ingress;
 }
 
-// Enumerate bounded terminal ingress paths before handing one to the hop trace.
+// Enumerate bounded terminal ingress paths that preserve other packed inputs.
 // Called by TraceRouteBackward::run() and moveTrunkSink().
 void Docking::visitBackwardTerminals(
     fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
     BackwardResolveIndex &index, std::ostream *decisions,
     BackwardTakeoffRoute &result, bool &stopped, size_t &remaining_expansions,
+    const NodeMask &reserved_terminal_joints,
     const std::function<bool(const BackwardTerminalIngress &)> &visitor) const
 {
     const auto &trace = index.shared_cache ? index.shared_cache->trace : index.trace;
@@ -2992,7 +2998,9 @@ void Docking::visitBackwardTerminals(
         NodeMask available;
         const auto &state = driverState(target);
         for (const auto &entry : entries)
-            if (canUseLocalInput(state, entry.dst, pin, {entry.joint, entry.joint2}))
+            if (terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
+                                                  reserved_terminal_joints) &&
+                canUseLocalInput(state, entry.dst, pin, {entry.joint, entry.joint2}))
                 available.setBit(entry.dst);
 
         // A numerically low ingress DST may send the trace away from the driver.
@@ -3012,6 +3020,9 @@ void Docking::visitBackwardTerminals(
                 &fpga::CBType::TerminalEntry::dst);
             for (auto entry = first; entry != end; ++entry)
             {
+                if (!terminalEntryAvoidsReservedJoints(entry->joint, entry->joint2,
+                                                       reserved_terminal_joints))
+                    continue;
                 auto ingress = compactIngress(target, pin, *entry);
                 if (visitLeasedIngress(ingress, target, visitor))
                     return true;
@@ -3029,7 +3040,8 @@ void Docking::visitBackwardTerminals(
     // search enumerates longer ingress chains and leaves budget for the next
     // backward or preemption attempt when no chain can finish the trunk.
     TerminalSearch typed_walk{this, visitor, remaining_expansions,
-        route_detail::fixed_trace_budget * dockingHopLimit(fpga::GROUNDING_RADIUS)};
+        route_detail::fixed_trace_budget * dockingHopLimit(fpga::GROUNDING_RADIUS),
+        reserved_terminal_joints};
     fullSearch(pins, 0, CB_MAX_NODES, [&](int pin)
     {
         return typed_walk.run(target, source_hint, index, decisions, result,

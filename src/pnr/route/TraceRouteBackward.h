@@ -220,16 +220,17 @@ struct TraceRouteBackward
         bool operator()(const BackwardTerminalIngress &ingress) const;
     };
 
-    // Establish one attempt context; all search cursors live in recursive calls.
+    // Establish one attempt context with the sink's packing reservations.
     // Called by traceBackwardToTakeoff().
     BackwardTakeoffRoute run(fpga::Tile &target, NodeMask pins,
                              fpga::Coord source_hint,
                              BackwardResolveIndex &index,
                              std::ostream *decisions,
-                             const BackwardTerminalIngress *grounding = nullptr);
+                             const BackwardTerminalIngress *grounding,
+                             const NodeMask &reserved_terminal_joints);
 };
 
-// Direction-guided relocation trace: keep the first free prioritized hop.
+// Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
 // Called by RouteDesign::moveUnfinishedTrunkImpl(), with calls in 1.1_start_from_local_also_preemption.cpp,
 // 1.2_trace_backward.cpp, 1.4_trace_docking_5x5.cpp, 4.1_fixed_driver_takeoff.cpp, backwards_resolve.cpp,
 // fanout_gap_replay.cpp, source_boundary_restarts.cpp and source_local_output.cpp.
@@ -246,6 +247,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     BackwardBlockedTakeoffProbe blocked_driver_probe = {},
     std::span<const FixedDriverTakeoff> fixed_driver_tiles = {},
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption = {},
-    const BackwardTerminalIngress *grounding = nullptr);
+    const BackwardTerminalIngress *grounding = nullptr,
+    const NodeMask &reserved_terminal_joints = {});
 
 } // namespace pnr
