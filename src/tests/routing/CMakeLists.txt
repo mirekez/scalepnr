@@ -14,6 +14,7 @@ set(routing_engine_cases
     4.2_docking_driver_preemption
     4.3_docking_driver_io
     4.4_secondary_register_takeoff
+    4.5_prepared_takeoff_local_ownership
     5.1_repair_after_cut
     5.2_join_retained_fragment
     6.1_close_nearby_gap

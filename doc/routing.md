@@ -44,6 +44,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      The Moving placement probe calls `routeOutTry()`, which uses `localSearch()`
      to connect the mapped output LOCAL to that exact SRC. Success completes the
      trunk by joining this Takeoff to the suffix already traced from the sink.
+     Use the Takeoff's registered output endpoint to check driver LOCAL ownership.
      If the Takeoff fails, the trace can continue through the Crossbar.
    1.4. trace_backwards_docking_5x5: **Occupied Takeoff.** Moving Trunks can
      test an occupied Takeoff at the driver's current placement after its

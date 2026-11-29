@@ -1108,10 +1108,11 @@ void fillTilePinEndpoint(Wire &wire, rtl::Inst &inst, const std::string &port,
 // RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection() and traceMovingConnection().
 void prependSourceEndpoint(std::vector<Wire> &route, rtl::Inst &from,
                            const std::string &from_port);
-// Check whether a different physical endpoint owns this source LOCAL.
+// Find a different driver for this LOCAL in the Tile's live route bindings.
 // Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::preemptTakeoff(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(), RouteDesign::routePlacedConnection(),
-// anyFreeRoutableOutputCandidate(), traceMovingConnection() and tryDirectResourceRoute().
+// anyFreeRoutableOutputCandidate(), traceMovingConnection() and tryDirectResourceRoute(),
+// with a call in 4.5_prepared_takeoff_local_ownership.cpp.
 bool sourceLocalOwnedByDifferentEndpoint(Tile &route_tile, int local,
                                          rtl::Inst &from,
                                          const std::string &from_port,
@@ -3482,10 +3483,11 @@ void collectInstsWithRoutes(rtl::Inst &inst, std::vector<rtl::Inst *> &insts)
 
 }
 
-// Check whether a different physical endpoint owns this source LOCAL.
+// Find a different driver for this LOCAL in the Tile's live route bindings.
 // Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::preemptTakeoff(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(), RouteDesign::routePlacedConnection(),
-// anyFreeRoutableOutputCandidate(), traceMovingConnection() and tryDirectResourceRoute().
+// anyFreeRoutableOutputCandidate(), traceMovingConnection() and tryDirectResourceRoute(),
+// with a call in 4.5_prepared_takeoff_local_ownership.cpp.
 bool sourceLocalOwnedByDifferentEndpoint(Tile &route_tile, int local,
                                          rtl::Inst &from,
                                          const std::string &from_port,
@@ -3496,14 +3498,8 @@ bool sourceLocalOwnedByDifferentEndpoint(Tile &route_tile, int local,
         return false;
     }
 
-    // A clear numeric local lease proves that no routed endpoint owns this
-    // node. Avoid walking every route binding for the common first-use case.
-    if ((route_tile.cb.local_busy.local & (NodeMask{0, 1} << local)) == NodeMask{})
-    {
-        return false;
-    }
-
-    if (std::getenv("SCALEPNR_ENDPOINT_DEBUG"))
+    const bool debug_endpoint = std::getenv("SCALEPNR_ENDPOINT_DEBUG") != nullptr;
+    if (debug_endpoint)
     {
         NodeMask source_nodes = from.tile->getOutputPinNodes(
             from.cell_ref->type, from_port, from.pos);
@@ -3518,73 +3514,59 @@ bool sourceLocalOwnedByDifferentEndpoint(Tile &route_tile, int local,
             source_nodes.str());
     }
 
-    // Source endpoint conflicts are tile-local, so inspect only nets registered
-    // on this tile.
-    for (const Ref<rtl::Net> &routed_net_ref : route_tile.routedNets)
+    // A prepared Takeoff records its driver in the published output endpoint.
+    // The general LOCAL busy mask describes Grounding and relay occupancy.
+    const auto conflicts = [&](rtl::NetRouteBinding &binding)
     {
-        rtl::Net *routed_net = routed_net_ref.peer;
-        if (!routed_net)
+        const auto *route = fpga::routeBindingStorage(binding);
+        if (!route || route->empty())
+            return false;
+
+        const Wire &existing = route->front();
+        const auto &endpoint = existing.endpoint();
+        if (existing.type != Wire::WIRE_TILE_PIN ||
+            endpoint.pin_dir != fpga::TILE_PIN_OUTPUT ||
+            existing.local != local || existing.from != route_tile.coord ||
+            samePhysicalSource(binding.from, binding.from_port, &from, from_port) ||
+            sameSourceEndpoint(existing, from, from_port, local))
+            return false;
+
+        static int source_conflict_logs = 0;
+        if (debug_endpoint && source_conflict_logs < 64)
         {
-            continue;
+            ++source_conflict_logs;
+            PNR_LOG1(
+                "ROUT",
+                "source local conflict: net='{}', tile='{}' ({},{}), "
+                "local={}, new={}/{} pos={} resource=({},{}), existing_net='{}', "
+                "existing={}/{} pos={} resource=({},{}), owner='{}'",
+                net ? net->makeName(FULL_NAME_LIMIT) : std::string{},
+                route_tile.makeName(), route_tile.coord.x, route_tile.coord.y,
+                local, from.cell_ref->type, from_port, from.pos,
+                from.tile->coord.x, from.tile->coord.y,
+                binding.route_name, endpoint.cell_type, endpoint.port,
+                existing.pos, endpoint.resource.x, endpoint.resource.y,
+                binding.owner->makeName());
         }
+        return true;
+    };
 
-        for (rtl::NetRouteBinding &binding : routed_net->routes)
+    if (route_tile.routed_bindings_authoritative)
+    {
+        return std::ranges::any_of(route_tile.routed_bindings, [&](const auto &ref)
         {
-            if (!binding.owner ||
-                binding.route_index >= binding.owner->wires.size())
-            {
-                continue;
-            }
-
-            const std::vector<Wire> &route =
-                binding.owner->wires[binding.route_index];
-            if (route.empty())
-            {
-                continue;
-            }
-
-            const Wire &existing = route.front();
-            const auto &endpoint = existing.endpoint();
-            if (existing.type != Wire::WIRE_TILE_PIN ||
-                endpoint.pin_dir != fpga::TILE_PIN_OUTPUT ||
-                existing.local != local ||
-                existing.from.x != route_tile.coord.x ||
-                existing.from.y != route_tile.coord.y)
-            {
-                continue;
-            }
-
-            if (sameSourceEndpoint(existing, from, from_port, local))
-            {
-                continue;
-            }
-
-            static int source_conflict_logs = 0;
-            if (std::getenv("SCALEPNR_ENDPOINT_DEBUG") &&
-                source_conflict_logs < 64)
-            {
-                ++source_conflict_logs;
-                PNR_LOG1(
-                    "ROUT",
-                    "source local conflict: net='{}', tile='{}' ({},{}), "
-                    "local={}, "
-                    "new={}/{} pos={} resource=({},{}), existing_net='{}', "
-                    "existing={}/{} pos={} resource=({},{}), owner='{}'",
-                    net ? net->makeName(FULL_NAME_LIMIT) : std::string{},
-                    route_tile.makeName(), route_tile.coord.x,
-                    route_tile.coord.y, local, from.cell_ref->type, from_port,
-                    from.pos, from.tile->coord.x, from.tile->coord.y,
-                    binding.route_name, endpoint.cell_type, endpoint.port,
-                    existing.pos, endpoint.resource.x, endpoint.resource.y,
-                    binding.owner->makeName());
-            }
-
-            return true;
-        }
-
+            if (!ref.net)
+                return false;
+            const size_t index = ref.net->findRouteBindingById(ref.route_id);
+            return index < ref.net->routes.size() && conflicts(ref.net->routes[index]);
+        });
     }
 
-    return false;
+    // Older callers can register a net without its individual bindings.
+    return std::ranges::any_of(route_tile.routedNets, [&](const Ref<rtl::Net> &ref)
+    {
+        return ref.peer && std::ranges::any_of(ref.peer->routes, conflicts);
+    });
 }
 
 // Read the net filter used by route-tree diagnostics.
