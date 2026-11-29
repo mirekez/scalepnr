@@ -1,8 +1,7 @@
 # basic_grounding_detour_budget
 
 Complete the captured Basic Grounding approach using an explicit caller limit.
-The connection runs from (41,8)/LOCAL146 to (37,36)/LOCAL83.
-The free prefix reaches the sink's Grounding window.
+The free prefix from (41,8)/LOCAL146 reaches (37,36)/LOCAL83's Grounding window.
 A registered foreign transit occupies the required terminal approach.
 
 ## Required checks
@@ -15,7 +14,7 @@ Allow only the exact Grounding cut whose resources belong to the victim.
 Count one accepted cut and one complete physical requester binding.
 Verify both fixed endpoints and the 17-hop route bound.
 The displaced route must retain a GAP and its unaffected fragments.
-Repair the victim through its private bypass and recheck the requester.
+Reject the victim’s occupied GAP origin and route the released victim through its private bypass.
 Audit all leases and registrations before and after requester teardown.
 
 ## Controls

@@ -5674,7 +5674,9 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
         return false;
     }
 
-    if (traceMovingConnection(*this, task, true, probe))
+    const auto fallback_probe = probe == MovingForwardProbe::before_endpoint_relocation
+        ? MovingForwardProbe::after_placed_driver_probe : probe;
+    if (traceMovingConnection(*this, task, true, fallback_probe))
         return true;
 
     if ((task.attempt & 63U) == 0U)

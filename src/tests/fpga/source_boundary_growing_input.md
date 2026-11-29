@@ -1,6 +1,6 @@
 # source_boundary_growing_input
 
-Verify blocking repair during Moving Trunks with a growing control frontier.
+Verify same-stage routing of a released transit while the control frontier grows.
 The data route must finish at the CE-compatible source location.
 
 ## Fixture
@@ -20,10 +20,11 @@ Complete its data path and its control connection.
 Require a real preemption instead of inferring one from placement.
 Find repaired victims by their distinct bypass SRCs.
 Check that every victim route is complete when the task returns.
-Verify the released transit SRC is free and the retained Takeoff still owned.
+Verify the old transit SRC is free and the new route leases its original Takeoff.
 Audit the moved route against its physical source and sink.
 Audit all remaining lease and binding registrations.
 
 ## History
 
-Check completed bypasses once repair became blocking.
+Check the released owner after ordinary Moving Trunks follows its bypass.
+Require the queue to contain only the displaced transit nets.

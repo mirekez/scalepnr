@@ -12,8 +12,8 @@ The bypass reaches a different DST in the next Tile.
 Both routes can then continue to their original sinks.
 
 Moving must complete the requesting route after the cut.
-It must repair the displaced binding before the call returns.
-The victim's original Takeoff remains leased.
+It queues the displaced net when the requester holds its GAP origin.
+Ordinary Moving destinations leases the victim’s original Takeoff again.
 Its repaired route must own the bypass resources.
 The pending work list stays empty.
 

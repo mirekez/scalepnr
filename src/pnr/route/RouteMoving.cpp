@@ -1615,6 +1615,8 @@ static int movingBranchLandingDst(const Wire &wire)
     return fpga::routeLandingDst(wire);
 }
 
+// Finish a placed Moving connection from a retained branch or the mapped driver LOCAL.
+// Called by RouteDesign::routeNetTaskImpl(), RouteDesign::routeFanoutConnection() and moveUnfinishedCellImpl().
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim, MovingForwardProbe forward_probe)
 {
@@ -1716,6 +1718,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (source.binding && source.net != task.net)
                 append_route(*source.binding);
     }
+    // The fixed-position trace has already searched from the driver LOCAL.
+    // Only a source-connected branch supplies a different start before Moving.
+    if (forward_probe == MovingForwardProbe::after_placed_driver_probe && anchors.empty())
+        return false;
+
     // A completed local-only sibling has no fabric branch point. Like a removed
     // seed, it must allow this task to establish the first physical takeoff.
     if (task.fanout && anchors.empty())
@@ -1976,7 +1983,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Leave search work for the endpoint relocation that follows this probe.
     const bool has_relocation_fallback =
         (router.moving_trunks_stage && !isIOBEndpoint(*task.from)) ||
-        forward_probe == MovingForwardProbe::before_endpoint_relocation;
+        forward_probe != MovingForwardProbe::normal;
     const size_t forward_expansion_limit = has_relocation_fallback ? moving_trace_budget : 0;
     size_t forward_expansions_left = forward_expansion_limit;
     const auto charge_forward_work = [&](size_t expanded)
@@ -3111,22 +3118,39 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 // second time. Keep the binding normalized too, so post-move
                 // invalidation cannot requeue it.
                 bool retargeted = false;
-                for (rtl::NetRouteBinding &binding : net->routes)
+                for (size_t index = 0; index < net->routes.size();)
                 {
-                    if (!moved_endpoint(binding.from) &&
-                        !moved_endpoint(binding.to))
-                        continue;
-                    RouteTask current;
-                    current.from = binding.from;
-                    current.from_port = binding.from_port;
-                    if (canonicalizeRouteTaskSource(current))
+                    auto &binding = net->routes[index];
+                    if (moved_endpoint(binding.from) || moved_endpoint(binding.to))
                     {
-                        binding.from = current.from;
-                        binding.from_port = current.from_port;
-                        indexSourceRoute(net, current.from, current.from_port);
-                        retargeted = true;
+                        RouteTask current;
+                        current.from = binding.from;
+                        current.from_port = binding.from_port;
+                        if (canonicalizeRouteTaskSource(current))
+                        {
+                            const auto *stored = fpga::routeBindingStorage(binding);
+                            // An empty stale source binding would become a duplicate
+                            // of the canonical binding for the same physical input.
+                            if ((!stored || stored->empty()) &&
+                                std::ranges::any_of(net->routes, [&](const auto &other)
+                                {
+                                    return other.from == current.from &&
+                                           other.from_port == current.from_port &&
+                                           other.to == binding.to &&
+                                           other.to_port == binding.to_port &&
+                                           other.route_name == binding.route_name;
+                                }))
+                            {
+                                net->eraseRouteBinding(index);
+                                continue;
+                            }
+                            binding.from = current.from;
+                            binding.from_port = current.from_port;
+                            indexSourceRoute(net, current.from, current.from_port);
+                            retargeted = true;
+                        }
                     }
-
+                    ++index;
                 }
 
                 if (retargeted)
@@ -3929,11 +3953,8 @@ bool RouteDesign::moveUnfinishedCellImpl(
                                   cut.type == fpga::CB_NODE_JOINT && cut.node == joint;
                        }));
             };
-            // Check the Grounding JOINT against the live leases and the selected Takeoff cut.
-            // Used by the terminal localSearch callback in accept_move_placement.
-            // Each release has a Tile and node type, so the node number alone is insufficient.
-            // Keep the exact ingress selected for this packing probe.
             std::vector<Wire> borrowed_terminal;
+            std::vector<Wire> typed_terminal;
             int terminal_pin = -1;
             LocalPath terminal_path;
             const bool trigger_possible = pins.for_each_set_bit(
@@ -3945,64 +3966,53 @@ bool RouteDesign::moveUnfinishedCellImpl(
                             route_task, *reached_tile, reached_dst, pin, moved_endpoint);
                         if (!borrowed_terminal.empty())
                             return true;
-                        packing_note(
-                            [&]
-                            {
-                                return std::format(
-                                    "GROUNDING_REJECT pin={} reason=leased-pin", pin);
-                            });
+                        packing_note([&]
+                        {
+                            return std::format("GROUNDING_REJECT pin={} reason=leased-pin", pin);
+                        });
                         return false;
                     }
 
-                    bool matching = false;
-                    const bool accepted = localSearch(
-                        *reached_tile->cb_type, LocalSearchDirection::input,
-                        pin, reached_dst, {}, [&](LocalPath entry)
+                    if (!canUseLocalInput(reached_tile->cb, reached_dst, pin, {}, reached_owned))
+                        return false;
+                    Docking::visitLocalEndpoint(*reached_tile, pin, LocalSearchDirection::input,
+                        netSearchBudget(),
+                        [&](const BackwardTerminalNode &node)
                         {
-                            matching = true;
-                            if (!terminalEntryAvoidsReservedJoints(
-                                    entry.joint, entry.joint2, reserved))
+                            switch (node.type)
                             {
-                                packing_note(
-                                    [&]
-                                    {
-                                        return std::format(
-                                            "GROUNDING_REJECT pin={} dst={} joint={} "
-                                            "joint2={} reason=packed-input-reservation",
-                                            pin, reached_dst, entry.joint, entry.joint2);
-                                    });
+                            case CB_NODE_DST:
+                                return node.node == reached_dst;
+                            case CB_NODE_JOINT:
+                                return !reserved.testBit(node.node) && joint_available(node.node);
+                            case CB_NODE_LOCAL:
+                                return !reached_tile->isPinNodeLeased(node.node) &&
+                                       !reached_tile->cb.local_busy.local.testBit(node.node) &&
+                                       !inputLocalReserved(*reached_tile, node.node);
+                            case CB_NODE_SRC:
+                                return !reached_tile->cb.src_busy.jump.testBit(node.node);
+                            default:
                                 return false;
                             }
-
-                            if (!canUseLocalInput(reached_tile->cb, reached_dst,
-                                                  pin, {}, reached_owned) ||
-                                !joint_available(entry.joint) || !joint_available(entry.joint2))
-                            {
-                                packing_note(
-                                    [&]
-                                    {
-                                        return std::format(
-                                            "GROUNDING_REJECT pin={} dst={} joint={} "
-                                            "joint2={} reason=terminal-occupied",
-                                            pin, reached_dst, entry.joint, entry.joint2);
-                                    });
-                                return false;
-                            }
-
+                        },
+                        [&](const TypedGroundingPath &path)
+                        {
                             terminal_pin = pin;
-                            terminal_path = entry;
-                            return true;
+                            if (auto compact = Docking::compactEndpointPath(path))
+                                terminal_path = *compact;
+                            else
+                                Docking::appendLocalEndpointEdges(path, LocalSearchDirection::input,
+                                                                  typed_terminal);
+                            return SearchStep::done;
                         });
-                    if (!matching)
-                        packing_note(
-                            [&]
-                            {
-                                return std::format(
-                                    "GROUNDING_REJECT pin={} dst={} "
-                                    "reason=no-terminal-entry-from-reached-dst",
-                                    pin, reached_dst);
-                            });
-                    return accepted;
+                    if (terminal_pin < 0)
+                        packing_note([&]
+                        {
+                            return std::format(
+                                "GROUNDING_REJECT pin={} dst={} reason=no-free-path-from-reached-dst",
+                                pin, reached_dst);
+                        });
+                    return terminal_pin >= 0;
                 });
             if (!trigger_possible)
             {
@@ -4058,7 +4068,13 @@ bool RouteDesign::moveUnfinishedCellImpl(
             endpoint.local = terminal_pin;
             fillTilePinEndpoint(endpoint, *route_task.to, route_task.to_port,
                                 fpga::TILE_PIN_INPUT);
-            selected_terminal = {terminal, endpoint};
+            if (typed_terminal.empty())
+                selected_terminal = {terminal, endpoint};
+            else
+            {
+                typed_terminal.push_back(endpoint);
+                selected_terminal = std::move(typed_terminal);
+            }
             return true;
         };
         // Prove Grounding and a usable output LOCAL for the packed Moving candidate.
@@ -4613,6 +4629,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
                             forward.fragments = {takeoff};
                             forward.fragments.insert(forward.fragments.end(),
                                                      terminal.begin(), terminal.end());
+                            markGraphArrivals(forward.fragments);
                             selected_takeoff_releases = std::move(released);
                             return true;
                         }))
@@ -5972,6 +5989,77 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                         return false;
                     }
 
+                    const bool required = output.name == required_port;
+                    const auto use_full_takeoff = [&]
+                    {
+                        bool found = false;
+                        CBState state = states.contains(route_tile)
+                                            ? states[route_tile] : initial_state(route_tile);
+                        const NodeMask reserved_joints = fpga::packedInputJointReservations(*route_tile);
+                        Docking::visitLocalEndpoint(*route_tile, local, LocalSearchDirection::output,
+                            netSearchBudget(),
+                            [&](const BackwardTerminalNode &node)
+                            {
+                                switch (node.type)
+                                {
+                                case CB_NODE_LOCAL:
+                                    return !state.local_busy.local.testBit(node.node) &&
+                                           !route_tile->isPinNodeLeased(node.node) &&
+                                           !inputLocalReserved(*route_tile, node.node) &&
+                                           !reserved_locals[route_tile].testBit(node.node);
+                                case CB_NODE_JOINT:
+                                    return !state.joint_busy.jump.testBit(node.node) &&
+                                           !reserved_joints.testBit(node.node);
+                                case CB_NODE_SRC:
+                                    return !state.src_busy.jump.testBit(node.node);
+                                default:
+                                    return false;
+                                }
+                            },
+                            [&](const TypedGroundingPath &path)
+                            {
+                                const int src = path.node.node;
+                                if ((required && src != required_src) ||
+                                    route_tile->cb_type->dst_by_src.get(src).empty() ||
+                                    (!required && pnr::TraceRouteForward::isDeadend(
+                                        *route_tile, src, output.target)))
+                                    return SearchStep::full;
+
+                                if (required)
+                                {
+                                    required_topology_candidate = true;
+                                    takeoff = BackwardTakeoffChoice{local};
+                                    if (const auto compact = Docking::compactEndpointPath(path))
+                                    {
+                                        takeoff.joint = compact->joint;
+                                        takeoff.joint2 = compact->joint2;
+                                    }
+
+                                    else
+                                        Docking::appendLocalEndpointEdges(path,
+                                            LocalSearchDirection::output, takeoff.local_edges);
+                                    required_selected = true;
+                                }
+
+                                for (auto *step = &path; step->parent; step = step->parent)
+                                    Docking::terminalMask(state, step->node.type).setBit(step->node.node);
+                                states[route_tile] = state;
+                                reserved_locals[route_tile].setBit(local);
+                                found = true;
+                                return SearchStep::done;
+                            });
+                        return found;
+                    };
+                    if (required && !allow_busy_takeoff)
+                    {
+                        const bool found = use_full_takeoff();
+                        if (!found)
+                            required_topology_candidate |=
+                                localSearch(*route_tile->cb_type, LocalSearchDirection::output,
+                                            local, required_src).has_value();
+                        return found;
+                    }
+
                     const std::vector<uint16_t> *available =
                         localSearchOutputs(*route_tile->cb_type, local);
                     if (!available)
@@ -5988,7 +6076,7 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                                                 fpga::CB_NODE_LOCAL, local));
                         }
 
-                        return false;
+                        return !required && use_full_takeoff();
                     }
 
                     NodeMask available_mask;
@@ -6139,7 +6227,7 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                         return true;
                     }
 
-                    return false;
+                    return !required && use_full_takeoff();
                 });
             if (selected)
             {
@@ -6938,12 +7026,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                     continue;
                 const NodeMask pins = routeTileInputNodes(*target, *task.to, task.to_port);
                 bool has_grounding = false;
-                visitTrunkGrounding(router, task, *target, pins, false, [&](TrunkGrounding &)
-                {
-                    has_grounding = true;
-                    return true;
-                });
-                if (!has_grounding && pins != NodeMask{} && typed_grounding_budget &&
+                if (pins != NodeMask{} && typed_grounding_budget &&
                     !router.routeStageSearchCancelled())
                 {
                     auto index = router.backwardDockingIndex(target->coord, fpga::GROUNDING_RADIUS);
@@ -6963,6 +7046,13 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                             return true;
                         });
                 }
+
+                if (!has_grounding)
+                    visitTrunkGrounding(router, task, *target, pins, true, [&](TrunkGrounding &)
+                    {
+                        has_grounding = true;
+                        return true;
+                    });
 
                 if (!has_grounding)
                     continue;

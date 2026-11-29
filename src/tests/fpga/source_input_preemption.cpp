@@ -23,7 +23,8 @@ void source_input_preemption_regression(int mode) {
       f.edge({6,0},{1,0},1503,900,700),
       f.edge({1,0},{5,2},700,1501,1502),
       f.terminal({5,2},1502,87),SourceInputFixture::pin({5,2},87,false)};
-  f.edge({6,0},{5,2},1503,1504,1505);f.terminal({5,2},1505,87);
+  // Rejoin the retained Grounding at the exact DST held by the victim.
+  f.edge({6,0},{5,2},1503,1504,1502);
   if(control_only)f.edge({6,0},{1,0},169,901,700,true);
   if(mode==2)f.tile({6,0}).cb_type->local_src[169].jump.clearBit(900);
   for(auto&cb:f.device.cb_types)cb.rebuildOutgoingSrcs();
@@ -84,6 +85,16 @@ void source_input_preemption_regression(int mode) {
     };
     require(complete(*f.signal,f.source,f.sink,"I0"),"moved register output stayed unfinished");
     require(complete(*f.enable,f.control,f.source,"CE"),"moved register CE stayed unfinished");
+  }
+  if (control_only) {
+    require(router.repair_restart_todo.size()==1 &&
+        router.repair_restart_todo.front().net==victim,
+        "foreign boundary did not schedule the released transit binding");
+    std::vector<pnr::RouteDesign::RouteTask> retries;
+    const auto resumed = router.routeRepairRestarts("control grounding reference",200,
+                                                   false,nullptr,retries);
+    require(!resumed.failed && retries.empty(),
+        "ordinary Grounding could not route the released transit");
   }
   require(router.route_stats.preempt_success>0,"reference did not actually preempt CE transit");
   require(fpga::isRouteComplete(receiver->wires[victim->routes[0].route_index]),

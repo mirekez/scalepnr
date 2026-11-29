@@ -2320,7 +2320,7 @@ int main(int argc, char **argv)
             moving_source_candidate_input_work_regression(true);
             return 0;
         }
-        if (argc > 1 && std::string(argv[1]) == "gap_owner_source") {
+        if (argc > 1 && std::string(argv[1]) == "gap_owner_local_relay") {
             fanout_gap_owner_scan_regression(true);
             return 0;
         }

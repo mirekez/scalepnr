@@ -8,7 +8,7 @@ Moving candidate replay and grounding support.
 - Preserve the unresolved input binding after a nested support failure.
 - Keep the attempt's failure at the current input with no deferred work.
 - Replay every failed candidate for diagnostics.
-- Check original-position exclusion and no-resource explanations.
+- Check positions already tried, missing resources, and unavailable Grounding.
 - Require reports to include candidate coordinates and packing decisions.
 - Blocked resources must identify their actual net and binding.
 - Generate valid PNGs for the recorded candidate positions.
@@ -22,8 +22,9 @@ Moving candidate replay and grounding support.
 History
 
 - Revised the existing regression for recursive routing and immediate deadends.
-- Aligned input failure checks with blocking route completion.
+- Updated the replay to inspect leases after the failed suffix is released.
 
 - Uses production entry points and explicit ownership assertions.
 
 Fixture connectivity and node names are vendor-agnostic.
+Audit the unchanged physical owners before leaving the fixture.

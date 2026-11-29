@@ -2,6 +2,7 @@
 #include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <tuple>
@@ -92,10 +93,16 @@ bool traceAffected(pnr::RouteDesign& router,pnr::RouteDesign::RouteTask& task) {
 // the trigger, tries placed Repair for the output and then tries moving its sink.
 // The open control adds one bridge out of that same island. Textual names are
 // synthetic throughout. Both cases exercise production Destination Moving.
-void destination_output_island_regression(int mode) {
-  const bool open=mode!=0;
+// Exercise a closed island, an open bridge, a moved load, or one of two displaced GAPs.
+// Called by destination_output_island_regression().
+static void checkDestinationOutputIsland(int mode) {
+  const bool move_load = mode == 3;
+  const bool open = mode != 0;
+  const bool preempt = mode == 2 || mode == 4;
+  const bool exact_victim_gap = mode == 4;
   SourceInputFixture f(false,0,16,70,25);
   const C old{52,17},old_cb{53,17},candidate{38,1},cb{37,1},load{64,17},load_cb{63,17};
+  const C alternate_load{65,18};
   slots(f,old,old_cb,6);slots(f,candidate,cb,4);slots(f,load,load_cb,0);
   slots(f,{42,1},{41,1},0);init(f,{58,12});
   auto input=[&](C at,const char* type,const char* port,int pos,int pin) {
@@ -109,6 +116,10 @@ void destination_output_island_regression(int mode) {
   };
   input(old,"LUT5","I4",139,89);input(candidate,"LUT5","I4",131,89);
   input(load,"LUT5","I0",3,87);input({42,1},"LUT5","I0",3,3900);
+  if (move_load) {
+    slots(f, alternate_load, alternate_load, 0);
+    input(alternate_load, "LUT5", "I0", 3, 87);
+  }
   output(old,"MUXF7",137,157);output(candidate,"MUXF7",129,157);
   auto* moving=f.cell("FILL_MOVING_31402","LUT5",{{"I4",false},{"O",true}},old,139);
   auto* sink=f.cell("FILL_LOAD_31403","LUT5",{{"I0",false}},load,3);
@@ -151,11 +162,15 @@ void destination_output_island_regression(int mode) {
   arc(f,{37,1,4,3074},{37,1,1,62});arc(f,{37,1,1,62},{37,1,1,47});arc(f,{37,1,1,47},{37,1,0,89});
   install(f,*signal,endpoint,"O",sink,"I0",{f.pin(old_cb,157,true),
       f.edge(old_cb,load_cb,157,3902,3902,true),f.terminal(load_cb,3902,87),f.pin(load_cb,87,false)});
-  if(open) {f.edge({58,7},load_cb,818,3903,3903);f.terminal(load_cb,3903,87);}
+  if (open) {
+    const auto output_arrival = move_load ? alternate_load : load_cb;
+    f.edge({58,7},output_arrival,818,3903,3903);
+    f.terminal(output_arrival,3903,87);
+  }
   rtl::Net* victim=nullptr;
-  if(mode==2) {
-    // The output bridge needs Grounding preemption. The transit owner's
-    // bypass reaches another landing, so the scheduler must restart it.
+  if(preempt) {
+    // The bridge needs Grounding preemption. Compare a bypass that reaches
+    // the retained DST with one that requires ordinary same-stage routing.
     const C va{62,16},vb{65,18};slots(f,va,va,0);slots(f,vb,vb,0);
     output(va,"LUT5",3,201);input(vb,"LUT5","I0",3,202);
     auto* a=f.cell("FILL_TRANSIT_DRIVER","LUT5",{{"O",true}},va,3);
@@ -169,8 +184,10 @@ void destination_output_island_regression(int mode) {
     arc(f,{63,17,4,3903},{63,17,1,3904});
     arc(f,{63,17,1,3904},{63,17,0,87});
     fabric.joint_src[3904].jump.setBit(3911);
-    f.edge(load_cb, vb, 3910, 3912, 3912);
-    f.terminal(vb, 3912, 202);
+    const int bypass_dst = exact_victim_gap ? 3911 : 3912;
+    f.edge(load_cb, vb, 3910, 3912, bypass_dst);
+    if (!exact_victim_gap)
+      f.terminal(vb, bypass_dst, 202);
     install(f,*victim,a,"O",b,"I0",{f.pin(va,201,true),
         f.edge(va,load_cb,201,3910,3910,true),transit,
         f.terminal(vb,3911,202),f.pin(vb,202,false)});
@@ -179,7 +196,7 @@ void destination_output_island_regression(int mode) {
   f.device.rebuildIncomingDstMasks();
   auto& router=f.tech.route;router.moving_stage=router.complete_routes_only=router.preserve_routes=true;
   router.moving_focus_inst=moving;
-  router.route_preemption_enabled=mode==2;
+  router.route_preemption_enabled=preempt;
   router.iteration_limit=router.route_recursion_budget=router.route_suffix_depth_limit=200;
   router.indexSourceRoute(trigger,f.control,"O");router.indexSourceRoute(signal,endpoint,"O");
   f.auditAll();
@@ -208,6 +225,8 @@ void destination_output_island_regression(int mode) {
         "Moving rejected the completed trigger: " + reason);
     require(router.pending_route_todo.empty(),
         "the repaired output was queued again");
+    if (move_load)
+      require(!f.tile(load_cb).isPinNodeLeased(87), "Moving retained the old Grounding lease");
   } else {
     const auto &binding = signal->routes.at(0);
     require(binding.owner && binding.owner->wires.at(binding.route_index).empty() &&
@@ -220,7 +239,15 @@ void destination_output_island_regression(int mode) {
     require(router.pending_route_todo.empty() && router.repair_restart_todo.empty(),
         "Moving requeued the exhausted output");
   }
-  if (victim) {
+  if (victim && exact_victim_gap) {
+    auto &binding = victim->routes.front();
+    const auto *repaired = fpga::routeBindingStorage(binding);
+    require(router.route_stats.preempt_success && repaired &&
+            fpga::isRouteComplete(*repaired) && router.repair_restart_todo.empty() &&
+            std::ranges::any_of(*repaired, [&](const W &wire) {
+              return wire.from == load_cb && wire.jump == 3912 && wire.dst == 3911;
+            }), "exact GAP did not rejoin the retained victim Grounding");
+  } else if (victim) {
     const auto &binding = victim->routes.front();
     require(router.route_stats.preempt_success && binding.owner &&
                 binding.owner->wires.at(binding.route_index).empty() &&
@@ -246,11 +273,19 @@ void destination_output_island_regression(int mode) {
   require(moving->tile.peer==&f.tile(candidate),"unexpected selected placement");
   require(endpoint->tile.peer==moving->tile.peer && endpoint->pos==129,
       "generated endpoint was not rehomed/restored with its driver");
-  require(sink->tile.peer==&f.tile(load),"output proof moved the unchanged load");
+  require(sink->tile.peer==&f.tile(move_load ? alternate_load : load),
+      "the affected output did not select the expected sink placement");
   f.auditAll();
 }
 // Check output Repair and sink Moving after the triggering input completes.
 // Called by the three destination_output_island cases in grounding_preemption().
+void destination_output_island_regression(int mode) {
+  checkDestinationOutputIsland(mode);
+  if (mode == 0)
+    checkDestinationOutputIsland(3);
+  if (mode == 2)
+    checkDestinationOutputIsland(4);
+}
 
 // Example 060: a moved LUT6 at (35,3)/7 has a 20-hop free route from
 // LOCAL162 to the unchanged load (80,6)/15. Its other output LOCAL154 and

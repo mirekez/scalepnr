@@ -16,7 +16,7 @@ Verify the trigger grounds at the packed replacement position.
 
 Attempt the reset input before returning from the move.
 Report the actual unresolved reset in the failure reason.
-Preserve the newly grounded trigger, placement and leases.
+Preserve the new placement and shared prefix. Release the unworkable trigger suffix.
 Preserve the reset binding and keep its route unfinished.
 Check that the reset never becomes deferred routing work.
 Check that failure diagnostics identify the accepted packing candidate.
@@ -26,4 +26,5 @@ Run the replay variant separately to check its exported reports.
 
 ## History
 
-Update the reset failure assertion for blocking recursive routing.
+Verify the Reset leases and diagnostic trace after the failed suffix is released.
+Audit the unchanged physical owners before leaving the fixture.

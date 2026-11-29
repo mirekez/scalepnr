@@ -21,7 +21,7 @@ Deadline diagnostics preserve routing semantics.
 
 History:
 
-- Aligned the victim fixture with blocking repair and its diagnostic output.
+- Check deadline diagnostics and reroute the victim through ordinary Moving.
 
 Coverage:
 

@@ -183,6 +183,33 @@ void TraceRouteBackward::retain_failure(
 
 }
 
+// Prepend the exact typed Takeoff arcs and physical first jump to a traced suffix.
+// Called by TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
+void TraceRouteBackward::prependTakeoff(std::vector<fpga::Wire> &path, const EdgeBuilder &edge,
+                                      const BackwardTakeoffChoice &takeoff)
+{
+    auto jump = edge(takeoff.local, takeoff.joint, takeoff.joint2, true);
+    if (!takeoff.local_edges.empty())
+    {
+        jump.type = fpga::Wire::WIRE_ROUTE_EDGE;
+        jump.pos = ROUTE_POS_TRANSIT;
+        jump.from_node_type = fpga::CB_NODE_SRC;
+        jump.from_node = edge.source.src;
+        jump.to_node_type = fpga::CB_NODE_DST;
+        jump.to_node = edge.arrival_dst;
+    }
+
+    path.insert(path.begin(), std::move(jump));
+    if (!takeoff.local_edges.empty())
+    {
+        path.insert(path.begin(), takeoff.local_edges.begin(), takeoff.local_edges.end());
+        path.front().local = takeoff.local;
+        path.front().pos = 0;
+    }
+
+    markGraphArrivals(path);
+}
+
 // Complete the known suffix at a packable driver with an exact first jump.
 // Called by TraceRouteBackward::next().
 // Each occupied Takeoff candidate needs an independent physical proof and cancellation check.
@@ -208,10 +235,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
                                           arrival_dst, takeoff))
             continue;
         writeSuffix(result.fragments, reverse_edges, ingress);
-        result.fragments.insert(result.fragments.begin(),
-            EdgeBuilder{arrival_tile, arrival_dst, *source}(
-                takeoff.local, takeoff.joint, takeoff.joint2, true));
-        markGraphArrivals(result.fragments);
+        prependTakeoff(result.fragments, {arrival_tile, arrival_dst, *source}, takeoff);
         result.source_tile = &tile;
         result.source_src = source->src;
         result.takeoff = takeoff;
@@ -430,11 +454,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                                    takeoff.joint, takeoff.joint2, true))
             {
                 writeSuffix(result.fragments, reverse_edges, ingress);
-                result.fragments.insert(
-                    result.fragments.begin(),
-                    EdgeBuilder{arrival_tile, arrival_dst, *source}(
-                        takeoff.local, takeoff.joint, takeoff.joint2, true));
-                markGraphArrivals(result.fragments);
+                prependTakeoff(result.fragments, {arrival_tile, arrival_dst, *source}, takeoff);
                 result.source_tile = &tile;
                 result.source_src = source->src;
                 result.takeoff = takeoff;

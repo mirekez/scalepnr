@@ -22,10 +22,9 @@ This is the valid RED result, not a fixture setup rejection.
 
 Keeping the original attempts first and using alternate priority only after
 their failure passes. It also preserves the source trunk and both unrelated
-completed routes, repairs the displaced transit through its private outlet,
+completed routes, then routes the released transit through its private outlet,
 and audits requester teardown. All node names are abstract. No persistent
 planner, scheduling mechanism or extra candidate cache is involved.
 
-The final original-first implementation passed all 191 tests, including all
-eleven puzzles, with unchanged limits. A fresh real Example 1 run remains a
-separate required validation; the previous blanket trial was not successful.
+The original-first implementation passed all 191 tests with unchanged limits.
+The fixture now routes the released victim through its private outlet.

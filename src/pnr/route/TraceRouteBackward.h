@@ -167,6 +167,11 @@ struct TraceRouteBackward
 
     };
 
+    // Prepend the exact typed Takeoff arcs and physical first jump to a traced suffix.
+    // Called by TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
+    static void prependTakeoff(std::vector<fpga::Wire> &path, const EdgeBuilder &edge,
+                               const BackwardTakeoffChoice &takeoff);
+
     // Read the immutable direction views prepared for a reverse hop.
     // Called by TraceRouteBackward::next().
     static const DirectionMasks *backwardDirections(
