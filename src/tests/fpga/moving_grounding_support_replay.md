@@ -15,7 +15,7 @@ Moving candidate replay and grounding support.
 - Each anchor has a separate forward trace invocation.
 - Sum expanded and visited counters across those invocations.
 - The complete log must account for every expected frame.
-- No replay trace may be cancelled or leak its diagnostic scope.
+- Replay uses its recorded-state limit even if drawing a PNG outlasts the live attempt.
 - Compare live leases and preserved fragments after replay.
 - Audit the real resource owners throughout the fixture.
 

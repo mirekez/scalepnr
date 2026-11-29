@@ -2773,6 +2773,12 @@ bool RouteDesign::moveUnfinishedCellImpl(
     std::optional<fpga::CongestionAuditIndex> replay_ownership_index;
     std::function<void(const std::string &)> replay_picture =
         [](const auto &) {};
+    const auto move_search_budget = [&]()
+    {
+        return replaying ? nullptr : netSearchBudget();
+    };
+    // Use the real net timer only for a live relocation search.
+    // Called by the candidate Grounding and forward trace in moveUnfinishedCellImpl().
     const std::function<bool()> move_search_cancelled = [&]()
     {
         // Bound diagnostic replay independently of the potentially huge real
@@ -2783,6 +2789,8 @@ bool RouteDesign::moveUnfinishedCellImpl(
         replay_truncated |= replay_states > replay_state_limit;
         return replay_truncated;
     };
+    // Stop live placement on routing cancellation and bound replay by its recorded state allowance.
+    // Called by the packing probes, candidate enumeration and forward trace in moveUnfinishedCellImpl().
 
     // Full candidate dumps can exhaust a tmpfs; disabling them leaves search
     // and the ordinary per-net congestion diagnostics unchanged.
@@ -3652,7 +3660,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
         auto add_anchor =
             [&](const std::vector<Wire> &route, size_t count, bool trigger)
         {
-            if (routeStageSearchCancelled())
+            if (move_search_cancelled())
                 return;
             const Wire &last = route[count - 1];
             const int dst = movingBranchLandingDst(last);
@@ -3985,7 +3993,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
                         return false;
                     std::array<NodeMask, fpga::CB_NODE_DST + 1> checked_nodes;
                     Docking::visitLocalEndpoint(*reached_tile, pin, LocalSearchDirection::input,
-                        netSearchBudget(),
+                        move_search_budget(),
                         [&](const BackwardTerminalNode &node)
                         {
                             // This probe has one exact DST and fixed leases. Reconverging
@@ -4501,7 +4509,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
             };
 
             Docking docking{probe};
-            docking.net_budget = netSearchBudget();
+            docking.net_budget = move_search_budget();
             docking.search_cancel = &move_search_cancelled;
             docking.inspect_ineligible_arrivals = true;
             auto placement_resource = [&](const Tile &resource)
