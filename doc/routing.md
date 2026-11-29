@@ -176,8 +176,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      available, backward `fullSearch()` can follow incoming physical jumps
      from the retained DST to the forward anchor or meet an exact segment
      carrying the same signal. Index up to three free forward hops within the
-     shared GAP allowance, then try exact joins to those DSTs before following
-     angle-ranked reverse predecessors. When the anchor is the sole join, the
+     shared GAP allowance. At each reverse landing, check every incoming jump
+     for an exact join to those DSTs before following angle-ranked predecessors.
+     When the anchor is the sole join, the
      last reverse hop checks its exact Tile and DST. The forward engine checks
      each jump and its ownership before Repair inserts the replacement.
      New forward branches of full search stay within the five-Tile square.

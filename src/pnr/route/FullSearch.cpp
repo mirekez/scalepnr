@@ -180,8 +180,21 @@ bool fullSearch(Tile &tile, int dst, const CrossbarSearchLimits &limits,
     });
 }
 
-// Visit incoming hops and every usable direct or bridged connection to their SRCs.
-// Called by fullSearch() and recursively by visitReverseRoute().
+static NodeMask reversePredecessors(Tile &tile, int src)
+{
+    auto &type = *tile.cb_type;
+    type.ensureDerivedMasks();
+    NodeMask predecessors = type.dsts_reaching_src.get(src).jump;
+    for (const auto &[local, exits] : type.local_src.values)
+        if (exits.jump.testBit(src) && !tile.cb.local_busy.local.testBit(local) &&
+            !tile.isPinNodeLeased(local) && !inputLocalReserved(tile, local))
+            predecessors |= type.dsts_reaching_local.get(local).jump;
+    return predecessors;
+}
+// Find the DSTs that can reach a reverse physical departure through this Crossbar.
+// Called by the exact join and recursive predecessor probes in visitReverseRoute().
+// Inspect each LOCAL relay because its pin lease and packed-input reservation are separate checks.
+
 static bool visitReverseRoute(
     const ReverseRouteSearch &search, Tile &landing, int dst, int hops,
     const SearchJump *suffix,
@@ -204,23 +217,49 @@ static bool visitReverseRoute(
 
     active.insert(key);
     bool joined = false;
-    search.incoming(landing.coord, CB_NODE_DST, dst, [&](Coord at, CBNodeNameType kind, int src)
+    const auto visit_incoming = [&](auto &&visit)
     {
-        if (joined || search.stopped() || kind != CB_NODE_SRC || src < 0)
-            return;
-        auto *tile = Device::current().getTile(at.x, at.y);
-        if (!tile || !tile->cb_type || tile->cb.src_busy.jump.testBit(src))
-            return;
+        search.incoming(landing.coord, CB_NODE_DST, dst, [&](Coord at, CBNodeNameType kind, int src)
+        {
+            if (joined || search.stopped() || kind != CB_NODE_SRC || src < 0)
+                return;
+            auto *tile = Device::current().getTile(at.x, at.y);
+            if (tile && tile->cb_type && !tile->cb.src_busy.jump.testBit(src))
+                visit(*tile, src);
+        });
+    };
+    // Visit the free physical sources that can supply this exact landing.
+    // Called for the immediate joins and recursive predecessors in visitReverseRoute().
+
+    if (search.forward_arrivals)
+        visit_incoming([&](Tile &tile, int src)
+        {
+            const auto *arrivals = (*search.forward_arrivals)(tile);
+            if (!arrivals)
+                return;
+            const NodeMask matches = reversePredecessors(tile, src) & *arrivals;
+            joined = fullSearch(matches, 0, CB_MAX_NODES, [&](int previous)
+            {
+                return fullSearch(tile, previous, {}, [&](CrossbarExit exit)
+                {
+                    const SearchJump hop{exit, landing, dst, suffix};
+                    return search.join(tile, previous, &hop);
+                }, src);
+            });
+        });
+
+    const auto follow_predecessors = [&](Tile &tile, int src)
+    {
         const auto visit_previous = [&](int previous)
         {
             if (search.stopped())
                 return true;
-            return fullSearch(*tile, previous, {}, [&](CrossbarExit exit)
+            return fullSearch(tile, previous, {}, [&](CrossbarExit exit)
             {
                 const SearchJump hop{exit, landing, dst, suffix};
-                joined = tile->cb.dst_busy.jump.testBit(previous)
-                    ? search.join(*tile, previous, &hop)
-                    : visitReverseRoute(search, *tile, previous, hops - 1, &hop, active);
+                joined = tile.cb.dst_busy.jump.testBit(previous)
+                    ? search.join(tile, previous, &hop)
+                    : visitReverseRoute(search, tile, previous, hops - 1, &hop, active);
                 return joined;
             }, src);
         };
@@ -228,45 +267,23 @@ static bool visitReverseRoute(
         // Crossbars and try the exact DST without walking their LOCAL rows.
         if (hops == 1 && search.sole_join_tile)
         {
-            if (tile == search.sole_join_tile)
+            if (&tile == search.sole_join_tile)
                 visit_previous(search.sole_join_dst);
             return;
         }
 
-        auto &type = *tile->cb_type;
-        type.ensureDerivedMasks();
-        NodeMask predecessors = type.dsts_reaching_src.get(src).jump;
-        for (const auto &[local, exits] : type.local_src.values)
-            if (exits.jump.testBit(src) && !tile->cb.local_busy.local.testBit(local) &&
-                !tile->isPinNodeLeased(local) && !inputLocalReserved(*tile, local))
-                predecessors |= type.dsts_reaching_local.get(local).jump;
-
-        if (const auto *arrivals = search.forward_arrivals(*tile))
-        {
-            const NodeMask matches = predecessors & *arrivals;
-            joined = fullSearch(matches, 0, CB_MAX_NODES, [&](int previous)
-            {
-                return fullSearch(*tile, previous, {}, [&](CrossbarExit exit)
-                {
-                    const SearchJump hop{exit, landing, dst, suffix};
-                    return search.join(*tile, previous, &hop);
-                }, src);
-            });
-            if (joined)
-                return;
-        }
-
+        const NodeMask predecessors = reversePredecessors(tile, src);
         const DirectionMasks *directions = nullptr;
         if (search.prepared_trace)
         {
             const auto &by_tile = search.prepared_trace->dst_directions;
-            const auto found = by_tile.find(tile);
+            const auto found = by_tile.find(&tile);
             if (found != by_tile.end())
                 directions = &found->second;
         }
         if (directions)
         {
-            const Coord angle = search.anchor - tile->coord;
+            const Coord angle = search.anchor - tile.coord;
             BackwardDstCursor order;
             for (int previous; (previous = fastSearch(directions, angle, order, predecessors)) >= 0;)
                 if (visit_previous(previous))
@@ -274,11 +291,16 @@ static bool visitReverseRoute(
         }
         else
             fullSearch(predecessors, 0, CB_MAX_NODES, visit_previous);
-    });
+    };
+    // Follow the angle-ranked predecessors after the exact joins have been checked.
+    // Passed to visit_incoming() for the recursive phase of visitReverseRoute().
+    // Each DST has a separate ordered path and its own active Tile visits.
+    if (!joined)
+        visit_incoming(follow_predecessors);
     active.erase(key);
     return joined;
 }
-// Try exact forward arrivals before descending through angle-ranked reverse predecessors.
+// Check exact forward arrivals across every incoming jump before descending into any predecessor.
 // Called by fullSearch() and recursively by visitReverseRoute().
 
 bool fullSearch(const ReverseRouteSearch &search, Tile &tile, int dst, int max_hops)

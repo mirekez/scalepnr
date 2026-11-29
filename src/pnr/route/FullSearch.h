@@ -142,7 +142,7 @@ struct ReverseRouteSearch
     absl::FunctionRef<bool()> stopped;
     fpga::Coord anchor;
     const BackwardTraceIndex *prepared_trace;
-    absl::FunctionRef<const NodeMask *(fpga::Tile &)> forward_arrivals;
+    std::optional<absl::FunctionRef<const NodeMask *(fpga::Tile &)>> forward_arrivals;
     const fpga::Tile *sole_join_tile = nullptr;
     int sole_join_dst = -1;
 };
