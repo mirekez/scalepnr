@@ -3,6 +3,7 @@
 #include "RouteTaskTiming.h"
 #include "on_return.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -178,8 +179,16 @@ void checkDeadlineOnNestedOutput()
     require(sink.coord == selected, "deadline discarded the published destination move");
     expectPath(mesh.route(trigger_task), grounded);
     require(!router.routeTaskIsComplete(output_task), "the expired output was marked complete");
+    require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
+    {
+        return event.contains("DEADLINE_TASK") &&
+               event.contains("operation='traceMovingOutput'") &&
+               event.contains(output_task.net_name);
+    }), "the deadline report omitted the active output connection");
     mesh.audit();
 }
+// Expire the output trace and check cancellation, placement, ownership, and net attribution.
+// Called by case713() after checking cancellation inside recursive Moving Trunks.
 
 // Expire Moving destinations between selecting a forward anchor and entering its Crossbar.
 // Called by case713() to check forward transit cancellation.

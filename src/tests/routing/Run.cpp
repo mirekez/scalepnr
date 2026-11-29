@@ -27,6 +27,7 @@ void case52();
 void case53();
 void case54();
 void case55();
+void case56();
 void case61();
 void case62();
 void case62LastPhysicalHop();
@@ -55,6 +56,11 @@ void case713();
 void case714();
 void case715();
 void case716();
+void case717();
+void case718();
+void case719();
+void case720();
+void case721();
 void case81();
 void case82();
 void case83();
@@ -103,6 +109,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.3_failed_repair_preserves_other_bus_drivers", case53},
         Test{"5.4_repair_deadline_identifies_cut_connection", case54},
         Test{"5.5_gap_indexes_active_tile_claims", case55},
+        Test{"5.6_source_repair_aims_past_detached_tail", case56},
         Test{"6.1_close_nearby_gap", case61},
         Test{"6.2_finish_source_restart_preemption", case62},
         Test{"6.2_repair_last_physical_hop", case62LastPhysicalHop},
@@ -131,6 +138,11 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.14_moving_checks_later_grounding_before_detour", case714},
         Test{"7.15_moving_branches_from_intra_crossbar_jump", case715},
         Test{"7.16_start_fanouts_from_retained_trunks", case716},
+        Test{"7.17_moving_checks_single_anchor_exits", case717},
+        Test{"7.18_moving_rechecks_takeoff_after_packing", case718},
+        Test{"7.19_moving_bounds_output_probe_before_relocation", case719},
+        Test{"7.20_moving_validates_retained_prefix_once", case720},
+        Test{"7.21_moving_keeps_driver_probe_after_retained_limit", case721},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
@@ -147,5 +159,5 @@ void runRoutingEngineRegression(std::string_view name)
     require(entry != cases.end(), "unknown routing engine regression");
     entry->run();
 }
-// Dispatch exactly one numbered routing regression.
-// Used by the grounding_preemption test executable.
+// Dispatch exactly one numbered routing regression by matching its CTest name.
+// Called by the grounding_preemption executable's routing_engine mode.

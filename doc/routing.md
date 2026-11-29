@@ -206,7 +206,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      private input from its leased landing. Otherwise `RouteRepair::repairFromSource()` restarts at the cut binding's
      driver LOCAL. It ranks SRC exits by angle outside the repair window and
      enumerates eligible successors inside it to join a retained suffix or
-     reach the sink LOCAL. It can call `preemptGroundingTerminal()` for the
+     reach the sink LOCAL. The tail guides the search when its first node
+     is at least as close to the sink as the driver. Otherwise the sink
+     guides the search and the tail remains available to join.
+     It can call `preemptGroundingTerminal()` for the
      exact reached sink entry. If both searches fail, Repair can Dock from
      a source-connected landing before the first GAP to the private DST at the
      start of the sink-connected island, or to the binding's private input.
@@ -248,7 +251,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      can host and Ground the sink. The cut and repair follow items 7.2 and 5.1.
    7.1. moving_destination_find_place: **Trace a Fanout to a new sink placement.**
      `routeForwardToPlacement()` traces from the selected branch point and
-     probes packing at reached Crossbars. At each candidate,
+     probes packing at reached Crossbars. Check Grounding at each start and
+     its first physical landings before tracing a longer detour. This also
+     applies to a single retained DST or a mapped driver LOCAL. At each candidate,
      `localSearch()` must connect the reached DST to its input LOCAL, or
      `borrow_complete_terminal` must supply an existing connection.
      `anyRoutableOutputCandidate()` checks
@@ -257,7 +262,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    7.2. moving_destination_preempt_place: **Occupied Takeoff for a move.** If free branches fail,
      `visitTakeoffJumps()` can supply a first jump whose exact landing can host
      the sink. The same sink probe must prove Grounding from that DST before
-     `preemptTakeoff()` cuts the occupied jump. A Grounding JOINT can be used
+     `preemptTakeoff()` cuts the occupied jump. Check cut eligibility at the
+     packed placement because a victim's transit Tile can become an endpoint.
+     If the cut is ineligible there, continue the placement search. A Grounding JOINT can be used
      when the same cut will release its lease at that landing. Packed input
      reservations, other transit leases and JOINTs used by the requesting
      Takeoff in the landing Crossbar still constrain the Grounding path.
@@ -287,11 +294,18 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      moves an input driver during Moving destinations, its former outputs
      resume as deferred branches of the current stage. Their replacement
      paths must use the driver's new Takeoff.
+     An output cut by a destination move gets a bounded forward probe when
+     its sink can move. Exhausting that probe lets Moving try another sink
+     placement while the driver's new connections stay live.
    7.11. **Nearby branches for placed inputs.** The forward Moving trace
      tries retained branch points in distance order from the sink Crossbar.
      Equal distances favor the shorter retained prefix.
+     The task Net supplies its retained paths and the seed index adds
+     completed branches on other Nets from the same physical driver.
      After the retained landings fail, a Fanout can try a second Takeoff from
      the driver LOCAL that roots the retained trunk.
+     A spent retained-tree allowance still permits an immediate free driver
+     jump and Grounding. A cancelled routing stage ends both probes.
    7.14. **Ground directly from retained landings before tracing a detour.**
      The fixed-position probe tries the mapped sink Crossbar's retained DSTs
      for a free Grounding path, then checks the landings one hop from each
@@ -699,6 +713,8 @@ more tasks from Repair or relocation. The stage deadline continues to apply.
 Fixed-endpoint Moving forward traces must poll the stage deadline during transit, including after their Grounding allowance is exhausted. Stop all remaining anchors on stage cancellation so diagnostics identify the active connection.
 Forward placement traces also poll during Crossbar transit, including on paths that never reach a Tile eligible for a placement probe.
 The stage scheduler reports deadline or watchdog cancellation, including when it interrupts recursive input or output routing after a placement has been published.
+Report the active output connection and its enclosing Moving request when the
+deadline interrupts a fixed-endpoint trace of a relocated cell's cut output.
 Automatic congestion tracing starts within the 100 ms window before the deadline. Once the deadline has passed, the scheduler records the active connection stack and cancels the search.
 
 Each diagnostic attempt includes the synchronous repairs of its cut bindings.

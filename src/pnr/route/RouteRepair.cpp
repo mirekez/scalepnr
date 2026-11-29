@@ -1429,8 +1429,6 @@ bool RouteRepair::RetainedSourceTrace::connect(std::span<const RepairNode> suffi
 // Called by repairFromSource() when an exact GAP cannot be closed and the predecessor index is available.
 // Each suffix arc has its own live ownership and crossing cost, which a node mask cannot express.
 
-// Search from the real driver to complete a partially routed binding.
-// Used by run(), repairTaskGapsImpl(), auditRouteCompletion(), completeNetRouteFromSource(), previewUnboundNetRoute(), and routeUnboundWithPolicies().
 bool RouteRepair::repairFromSource(
     rtl::Net &net, size_t index, const std::function<bool()> &cancel,
     size_t max_states, int max_hops,
@@ -1897,10 +1895,15 @@ bool RouteRepair::repairFromSource(
                     : pnr::RouteSearchEngine::repair_fast);
     };
 
-    // A retained tail provides a routing target closer to the missing part.
-    // Its first node guides the trace while the sink still validates completion.
+    // Aim at the tail when it makes progress toward the sink. A tail heading
+    // back away from the sink remains available to join if the trace reaches it.
     if (!suffix.empty())
-        node_search.aim = repairCoord(suffix.front());
+    {
+        const Coord tail = repairCoord(suffix.front());
+        const Coord target = repairCoord(sink);
+        if (pnr::routeDistance(tail, target) <= pnr::routeDistance(repairCoord(source), target))
+            node_search.aim = tail;
+    }
 
     const RepairNode *retained_exit =
         !unbound && suffix.size() >= 2 && std::get<2>(suffix[1]) == CB_NODE_SRC &&
@@ -2758,6 +2761,9 @@ bool RouteRepair::repairFromSource(
     timer.success = true;
     return true;
 }
+// Search from the real driver to complete a partially routed binding, joining a usable retained tail.
+// Called by RouteDesign::repairTaskGapsImpl(), RouteRepair::run(), auditRouteCompletion(),
+// completeNetRouteFromSource(), previewUnboundNetRoute() and routeUnboundWithPolicies().
 
 // Read-only replay at the ACTUAL failure snapshot, without a net-name filter.
 // Called by RouteDesign::failRouting(), with calls in basic_detour.cpp, fanout_gap_replay.cpp and source_candidate_inputs.cpp.

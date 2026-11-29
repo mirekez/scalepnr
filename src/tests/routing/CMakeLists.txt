@@ -21,6 +21,7 @@ set(routing_engine_cases
     5.3_failed_repair_preserves_other_bus_drivers
     5.4_repair_deadline_identifies_cut_connection
     5.5_gap_indexes_active_tile_claims
+    5.6_source_repair_aims_past_detached_tail
     6.1_close_nearby_gap
     6.2_finish_source_restart_preemption
     6.2_repair_last_physical_hop
@@ -49,6 +50,11 @@ set(routing_engine_cases
     7.14_moving_checks_later_grounding_before_detour
     7.15_moving_branches_from_intra_crossbar_jump
     7.16_start_fanouts_from_retained_trunks
+    7.17_moving_checks_single_anchor_exits
+    7.18_moving_rechecks_takeoff_after_packing
+    7.19_moving_bounds_output_probe_before_relocation
+    7.20_moving_validates_retained_prefix_once
+    7.21_moving_keeps_driver_probe_after_retained_limit
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -71,3 +77,5 @@ foreach(case IN LISTS routing_engine_cases)
         ENVIRONMENT "SCALEPNR_FAILURE_ARTIFACT_DIR=${CMAKE_CURRENT_BINARY_DIR}/${case}"
     )
 endforeach()
+set_property(TEST 7.20_moving_validates_retained_prefix_once APPEND PROPERTY
+    ENVIRONMENT "SCALEPNR_ROUTE_HISTORY_NODE=0,4,LOCAL,10" "SCALEPNR_ROUTE_HISTORY_LOG=-")

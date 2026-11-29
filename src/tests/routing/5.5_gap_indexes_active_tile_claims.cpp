@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "on_return.h"
 
 #include <array>
 #include <cstdlib>
@@ -6,9 +7,6 @@
 namespace routing_engines
 {
 
-// Verify GAP Repair follows a long detour while examining only the active visits to each Tile.
-// Called by runRoutingEngineRegression() for 5.5_gap_indexes_active_tile_claims.
-// Each pair of adjacent fixture coordinates needs its own directed jump.
 void case55()
 {
     Mesh mesh;
@@ -28,24 +26,14 @@ void case55()
     mesh.finalize();
 
     const char *profile = std::getenv("SCALEPNR_PROFILE_REPAIR");
-    struct RestoreRepairProfile
-    {
-        bool present;
-        std::string value;
-
-        // Restore the original Repair profiling setting.
-        // Called when case55() exits.
-        ~RestoreRepairProfile()
-        {
-            if (present)
-                setenv("SCALEPNR_PROFILE_REPAIR", value.c_str(), 1);
-            else
-                unsetenv("SCALEPNR_PROFILE_REPAIR");
-        }
-
-    };
-
-    const RestoreRepairProfile restore{profile != nullptr, profile ? profile : ""};
+    const std::string saved_profile = profile ? profile : "";
+    const bool restore_profile = profile != nullptr;
+    on_return restore([&] {
+        if (restore_profile)
+            setenv("SCALEPNR_PROFILE_REPAIR", saved_profile.c_str(), 1);
+        else
+            unsetenv("SCALEPNR_PROFILE_REPAIR");
+    });
     setenv("SCALEPNR_PROFILE_REPAIR", "1", 1);
     fpga::resetRepairStatistics();
     require(fpga::repairNetRouteGaps(*task.net, binding), "long GAP detour failed");
@@ -59,5 +47,8 @@ void case55()
             stats[Counter::gap_tile_path_steps] <= stats[Counter::gap_expanded],
             "GAP repair inspected path steps in other Tiles");
 }
+// Verify GAP Repair follows a detour and examines only active visits to each Tile.
+// Called by runRoutingEngineRegression() for 5.5_gap_indexes_active_tile_claims.
+// Each pair of adjacent fixture coordinates needs its own directed jump.
 
 } // namespace routing_engines
