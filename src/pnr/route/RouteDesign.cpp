@@ -282,13 +282,13 @@ class RouteSearchStageReport
         last_report_time = now;
     }
 
-    // Sample all search counters when the stage detects low progress.
+    // Sample all search counters when a progress window stalls or the watchdog expires.
     // Called by RouteDesign::routeStageSearchCancelled().
-    void reportWatchdog()
+    void reportWatchdog(std::string_view event = "watchdog")
     {
         std::lock_guard lock(mutex);
         if (!stage.empty())
-            print("watchdog", routeSearchCounts(), Clock::now());
+            print(event, routeSearchCounts(), Clock::now());
     }
 
     // Stop the reporting thread and close the last stage interval.
@@ -5789,7 +5789,7 @@ bool RouteDesign::enqueueRouteTask(const RouteTask &task,
     return true;
 }
 
-// Check the routing deadline and report the active work when the watchdog latches.
+// Check the routing deadline and report the active work in stalled Moving windows.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCellImpl(),
 // RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::moveUnfinishedTrunk(),
 // RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::noteRouteTaskRetired(),
@@ -5864,6 +5864,13 @@ bool RouteDesign::routeStageSearchCancelled()
                  route_progress_stage_name, sample.start_tasks,
                  sample.remaining_tasks, sample.completed_tasks,
                  sample.required_tasks, sample.low_progress_windows);
+        if (sample.low_progress_windows != 0 && !sample.watchdog_expired &&
+            (moving_stage || moving_trunks_stage) && TaskCongestionDiagnostic::current)
+        {
+            TaskCongestionDiagnostic::reportActiveTasks("LOW_PROGRESS");
+            if (auto *reporter = RouteSearchStageReport::current)
+                reporter->reportWatchdog("low-progress");
+        }
     }
 
     if (sample.watchdog_expired)
