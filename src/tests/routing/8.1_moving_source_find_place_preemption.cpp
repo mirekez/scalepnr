@@ -1,4 +1,9 @@
 #include "Mesh.h"
+#include "on_return.h"
+
+#include <cstdlib>
+#include <iostream>
+#include <sstream>
 
 namespace routing_engines
 {
@@ -243,6 +248,74 @@ void checkConstTakeoff(bool alternate)
 // Keep the driver when its occupied Takeoff JOINT can be freed by a local Const bypass.
 // Used by case81() for the Const Takeoff acceptance and rejection cases.
 
+void checkDistributedConstMoveScope()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord old{2, 4}, selected{2, 5}, sink{8, 4}, distant{8, 2};
+    constexpr int root = 100, bridge = 101, peer_pos = 11;
+    auto &driver = mesh.cell(old, "moving_const_load", {{"I0", false}, {"O", true}}, true);
+    auto &load = mesh.cell(sink, "output_load", {{"I0", false}});
+    load.outline.fixed = true;
+    mesh.packable(selected);
+    auto &literal = mesh.cell(old, "distributed_literal", {{"O", true}});
+    auto &neighbor = mesh.cell(old, "same_crossbar_const", {{"I0", false}}, false, "LUT6", peer_pos);
+    auto &remote = mesh.cell(distant, "other_crossbar_const", {{"I0", false}});
+    auto &constant = mesh.net(literal, "O", driver, "I0", "distributed_const");
+    mesh.net(literal, "O", neighbor, "I0", "neighbor_const");
+    mesh.net(literal, "O", remote, "I0", "remote_const");
+    constant.distributed_source = constant.distributed_one = constant.route_protected = true;
+    const auto add_const_path = [&](Coord at, int pin)
+    {
+        mesh.tile(at).cb_type->constant_one_nodes.setBit(root);
+        mesh.arc(at, CB_NODE_LOCAL, root, CB_NODE_JOINT, bridge);
+        mesh.arc(at, CB_NODE_JOINT, bridge, CB_NODE_LOCAL, pin);
+    };
+    // Install each independent Const root and its mapped input arc.
+    // Called by checkDistributedConstMoveScope() for the initial and moved loads.
+    add_const_path(old, input_local);
+    add_const_path(old, secondary_local);
+    add_const_path(selected, input_local);
+    add_const_path(distant, input_local);
+    auto &old_tile = mesh.tile(old);
+    old_tile.tile_type->pin_map.input_nodes[old_tile.getNodeNum("LUT6", "I0", peer_pos)]
+        .setBit(secondary_local);
+
+    auto input = mesh.task(constant, literal, driver);
+    auto sibling = mesh.task(constant, literal, neighbor);
+    auto independent = mesh.task(constant, literal, remote);
+    auto &output_net = mesh.net(driver, "O", load, "I0", "move_output");
+    auto output = mesh.task(output_net, driver, load);
+    const auto proposed = mesh.line({selected, {5, 5}, sink});
+    mesh.finalize();
+    require(mesh.router.routeDistributedLocalTask(input) &&
+            mesh.router.routeDistributedLocalTask(sibling) &&
+            mesh.router.routeDistributedLocalTask(independent), "could not install the Const fixture");
+
+    std::ostringstream trace;
+    std::string reason;
+    {
+        setenv("SCALEPNR_PROFILE_TASK_NET", output.net_name.c_str(), 1);
+        auto *previous = std::cout.rdbuf(trace.rdbuf());
+        const on_return restore([&]
+        {
+            std::cout.rdbuf(previous);
+            unsetenv("SCALEPNR_PROFILE_TASK_NET");
+        });
+        require(mesh.router.moveUnfinishedTrunk(output, nullptr, &reason), reason);
+    }
+    require(driver.coord == selected && mesh.route(input).front().from == selected,
+            "the moved driver did not rebuild its Const input at the new Crossbar");
+    require(trace.str().find("bindings=2 tiles=1") != std::string::npos,
+            "Moving copied a remote Const binding or omitted its same-Crossbar peer");
+    require(mesh.router.routeTaskIsComplete(sibling) && mesh.router.routeTaskIsComplete(independent),
+            "the movable driver disturbed another Const load");
+    expectPath(mesh.route(output), proposed);
+    mesh.audit();
+}
+// Move a driver with a Const input and measure which physical roots are snapshotted.
+// Called by case81() for neighboring and remote Const loads on one logical net.
+
 } // namespace
 
 // Check Takeoff from alternate lanes, movable clusters and preemptible endpoints.
@@ -256,6 +329,7 @@ void case81()
     checkRetryAfterTakeoffCut(true);
     checkConstTakeoff(true);
     checkConstTakeoff(false);
+    checkDistributedConstMoveScope();
 }
 
 } // namespace routing_engines

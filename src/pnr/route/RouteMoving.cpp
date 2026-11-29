@@ -8698,14 +8698,62 @@ bool RouteDesign::driverMoving(
 
         }
 
-        auto binding_is_affected = [&](const rtl::NetRouteBinding &binding)
+        auto *source_module = parentModule(*source);
+        std::vector<Coord> constant_crossbars;
+        const auto remember_const_crossbar = [&](Coord at)
         {
-            return endpoints.contains(binding.from) ||
-                   endpoints.contains(binding.to) ||
-                   (binding.from && !binding.from_port.empty() &&
-                    affected_source_keys.contains(
-                        sourceRouteKey(binding.from, binding.from_port)));
+            if (std::ranges::find(constant_crossbars, at) == constant_crossbars.end())
+                constant_crossbars.push_back(at);
         };
+        // Keep one coordinate for each Const Crossbar whose leases the move can change.
+        // Called for invalidated inputs and the selected Takeoff and Grounding cuts.
+        for (const auto &input : input_routes)
+        {
+            if (!input.net->distributed_source)
+                continue;
+            const auto *route = fpga::routeBindingStorage(input.net->routes[input.binding_index]);
+            if (route && !route->empty())
+                remember_const_crossbar(route->front().from);
+        }
+        if (!constant_crossbars.empty())
+        {
+            if (backward_route.takeoff_needs_preemption)
+                remember_const_crossbar(backward_route.fragments.front().from);
+            if (occupied_grounding)
+                remember_const_crossbar(occupied_grounding->ingress.tile->coord);
+        }
+
+        // Const normally shares leases only within one Crossbar. Keep the broader
+        // scope for stored routes with a different shape or a moved Const source.
+        const bool scope_constants_by_crossbar = source_module && !constant_crossbars.empty() &&
+            std::ranges::none_of(source_ports, [](const auto &entry) { return entry.first->distributed_source; }) &&
+            std::ranges::all_of(source_module->nets, [](auto &net)
+            {
+                return !net.distributed_source || std::ranges::all_of(net.routes, [](auto &binding)
+                {
+                    const auto *route = fpga::routeBindingStorage(binding);
+                    return !route || route->empty() || std::ranges::all_of(*route, [&](const Wire &wire)
+                    {
+                        return wire.from == route->front().from && wire.to == route->front().from;
+                    });
+                });
+            });
+        const auto binding_is_affected = [&](const rtl::Net &net, rtl::NetRouteBinding &binding)
+        {
+            if (endpoints.contains(binding.from) || endpoints.contains(binding.to))
+                return true;
+            if (scope_constants_by_crossbar && net.distributed_source)
+            {
+                const auto *route = fpga::routeBindingStorage(binding);
+                if (!route || route->empty() ||
+                    std::ranges::find(constant_crossbars, route->front().from) == constant_crossbars.end())
+                    return false;
+            }
+            return binding.from && !binding.from_port.empty() &&
+                   affected_source_keys.contains(sourceRouteKey(binding.from, binding.from_port));
+        };
+        // Select moved bindings and sources, including Const peers on the affected Crossbars.
+        // Called when retaining and restoring the affected bindings in moveUnfinishedTrunkImpl().
 
         struct BindingSnapshot
         {
@@ -8752,15 +8800,15 @@ bool RouteDesign::driverMoving(
 
         };
 
-        if (rtl::Module *module = parentModule(*source))
+        if (source_module)
         {
-            for (auto &net_ref : module->nets)
+            for (auto &net_ref : source_module->nets)
             {
                 rtl::Net &net = net_ref;
                 for (size_t index = 0; index < net.routes.size(); ++index)
                 {
                     rtl::NetRouteBinding &binding = net.routes[index];
-                    if (!binding_is_affected(binding))
+                    if (!binding_is_affected(net, binding))
                     {
                         continue;
                     }
@@ -8806,6 +8854,9 @@ bool RouteDesign::driverMoving(
 
         affected_nets.insert(task.net);
         net_route_counts.try_emplace(task.net, task.net->routes.size());
+        if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+            std::cout << std::format("SOURCE_MOVE_SNAPSHOT net=\"{}\" bindings={} tiles={}\n",
+                task.net_name, binding_snapshots.size(), tile_route_snapshots.size());
         const size_t pending_queue_size = pending_route_todo.size();
         const size_t fanout_queue_size = fanout_route_todo.size();
         auto rollback_route_first_move = [&]()
@@ -8821,7 +8872,7 @@ bool RouteDesign::driverMoving(
                 for (size_t index = 0; index < net->routes.size(); ++index)
                 {
                     rtl::NetRouteBinding &binding = net->routes[index];
-                    if (!binding_is_affected(binding))
+                    if (!binding_is_affected(*net, binding))
                     {
                         continue;
                     }
