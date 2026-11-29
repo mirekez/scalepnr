@@ -6763,7 +6763,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
     return true;
 }
 
-// Trace backward to a legal driver placement and finish its trunk and inputs.
+// Trace backward to a legal driver placement, reporting any rejection when leasing the trunk.
 // Called by RouteDesign::moveUnfinishedTrunk().
 bool RouteDesign::moveUnfinishedTrunkImpl(
     RouteTask &task, std::vector<RouteTask> *moved_tasks,
@@ -7790,13 +7790,47 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                                    choice.inst->pos == choice.pos;
                         });
 
+        // Identify the rejected proof or exact numeric fragment before placement is restored.
+        // Called by lease_trunk().
+        const auto log_trunk_lease_rejection = [&](std::string_view phase,
+                                                   size_t failed_fragment)
+        {
+            std::string detail;
+            if (failed_fragment < backward_route.fragments.size())
+            {
+                const Wire &wire = backward_route.fragments[failed_fragment];
+                detail = std::format(
+                    " fragment={} type={} from=({},{}) to=({},{}) local={} src={} dst={}"
+                    " joint={} joint2={} typed_from={}:{} typed_to={}:{}",
+                    failed_fragment, static_cast<int>(wire.type), wire.from.x, wire.from.y,
+                    wire.to.x, wire.to.y, wire.local, wire.jump, wire.dst, wire.joint,
+                    wire.joint2, wire.from_node_type, wire.from_node,
+                    wire.to_node_type, wire.to_node);
+            }
+            const auto message = std::format(
+                "TRUNK_LEASE_REJECT phase={} net=\"{}\" resource=({},{})/{}"
+                " occupied_grounding={} occupied_takeoff={}{}",
+                phase, task.net_name, selected_resource->coord.x, selected_resource->coord.y,
+                selected_pos, occupied_grounding.has_value(),
+                backward_route.takeoff_needs_preemption, detail);
+            PNR_LOG1("ROUT", "{}", message);
+            rememberFailureDecision(message);
+            if (debug_source())
+                dumpRouteFragmentDiagnostics(task, 0, backward_route.fragments);
+            return false;
+        };
+
+        // Lease the selected backward trunk, after proving any required endpoint cuts.
+        // Called by the fixed-placement and relocated-driver branches of moveUnfinishedTrunkImpl().
         const auto lease_trunk = [&]
         {
             if (backward_route.fragments.front().type == Wire::WIRE_ROUTE_EDGE &&
                 backward_route.fragments.front().from_node_type == fpga::CB_NODE_LOCAL)
                 prependSourceEndpoint(backward_route.fragments, *task.from, task.from_port);
+            size_t failed_fragment = backward_route.fragments.size();
             if (!occupied_grounding && !backward_route.takeoff_needs_preemption)
-                return commitPreparedRoute(backward_route.fragments);
+                return commitPreparedRoute(backward_route.fragments, &failed_fragment) ||
+                       log_trunk_lease_rejection("lease", failed_fragment);
 
             const auto &takeoff = backward_route.fragments.front();
             const auto cut_takeoff = [&](std::vector<fpga::RouteCutNode> *releases)
@@ -7821,11 +7855,16 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                     task, grounding.path, releases, true, backward_route.fragments).dst >= 0;
             };
             std::vector<fpga::RouteCutNode> released, ground_releases;
-            if (!cut_takeoff(&released) || !cut_grounding(&ground_releases))
-                return false;
+            if (!cut_takeoff(&released))
+                return log_trunk_lease_rejection("takeoff_preview", failed_fragment);
+            if (!cut_grounding(&ground_releases))
+                return log_trunk_lease_rejection("grounding_preview", failed_fragment);
             released.insert(released.end(), ground_releases.begin(), ground_releases.end());
+            std::string_view phase = "lease_with_cuts";
             return commitPreparedRouteWithPreemption(backward_route.fragments, released, [&]
             {
+                failed_fragment = backward_route.fragments.size();
+                phase = "grounding_cut";
                 if (!cut_grounding(nullptr))
                     return false;
                 if (occupied_grounding && backward_route.takeoff_needs_preemption)
@@ -7840,12 +7879,13 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                         return true;
                 }
 
+                phase = "takeoff_cut";
                 if (cut_takeoff(nullptr))
                     return true;
                 if (occupied_grounding)
                     failRouting(&task, "proved Takeoff failed after the Grounding cut");
                 return false;
-            });
+            }, &failed_fragment) || log_trunk_lease_rejection(phase, failed_fragment);
         };
 
         // Keeping placement still requires synchronous input routing; the
