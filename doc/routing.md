@@ -151,6 +151,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `RouteRepair::next()` at the GAP's starting DST. More than five Tiles
      away on either axis, `fastSearch()` ranks exits toward the retained
      boundary. The same recursion uses item 6.1 within five Tiles on both axes.
+     Active DSTs are indexed by Tile. Each frame checks SRC and JOINT claims
+     from earlier departures through that same Tile.
 6. RouteRepair.cpp forward full 5x5
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
      `RouteRepair::next()` enumerates departures with `FullSearch::srcNodes()`
