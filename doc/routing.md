@@ -205,7 +205,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      window, try the angle-ranked reverse walk first.
      If it spends the short probe allowance, expand the smaller free frontier
      from either boundary and try a bridge through their exact meeting DST.
-     Replay its hops with live leases and Tile visits. Use the remaining search
+     Skip entrances already at the retained path's Tile-visit limit. Replay
+     the bridge with live leases and Tile visits. Use the remaining search
      allowance for the recursive reverse walk and normal forward search.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
