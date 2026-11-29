@@ -142,7 +142,7 @@ struct ReverseRouteSearch
     absl::FunctionRef<bool()> stopped;
     fpga::Coord anchor;
     const BackwardTraceIndex *prepared_trace;
-    absl::FunctionRef<const NodeMask *(fpga::Tile &)> forward_arrivals;
+    std::optional<absl::FunctionRef<const NodeMask *(fpga::Tile &)>> forward_arrivals;
     const fpga::Tile *sole_join_tile = nullptr;
     int sole_join_dst = -1;
 };
@@ -248,6 +248,9 @@ bool fullSearch(const NodeMask &mask, int begin, int end,
 // Called by fastSearch() for a forward full-search step and by fullSearch() in reverse.
 bool fullSearch(fpga::Tile &tile, int dst, const CrossbarSearchLimits &limits,
                 absl::FunctionRef<bool(CrossbarExit)> visit, int exact_src = -1);
+// Gather the DST candidates for one SRC, accounting for unavailable LOCAL relays.
+// Called by visitReverseRoute() and RouteRepair::run() before testing exact paths.
+NodeMask candidateDstsForSrc(fpga::Tile &tile, int src);
 // Follow physical predecessors from a target DST toward a caller-defined join.
 // Called by RouteRepair::joinGapBackward().
 bool fullSearch(const ReverseRouteSearch &search, fpga::Tile &tile, int dst, int max_hops);

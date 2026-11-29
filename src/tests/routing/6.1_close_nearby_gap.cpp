@@ -212,22 +212,63 @@ void checkSoleReverseJoin()
     };
     const auto expand = [](fpga::Tile &, int) { return true; };
     const auto stopped = [] { return false; };
-    const auto no_forward_arrivals = [](fpga::Tile &) -> const NodeMask * { return nullptr; };
     const pnr::ReverseRouteSearch open{
         .incoming = incoming, .expand = expand, .join = join, .stopped = stopped,
-        .anchor = anchor, .prepared_trace = nullptr, .forward_arrivals = no_forward_arrivals};
+        .anchor = anchor, .prepared_trace = nullptr};
     require(pnr::fullSearch(open, finish_tile, landing_node, 1) && rejected == 1,
             "the decoy did not exercise the unrestricted join");
     rejected = 0;
     const pnr::ReverseRouteSearch exact{
         .incoming = incoming, .expand = expand, .join = join, .stopped = stopped,
-        .anchor = anchor, .prepared_trace = nullptr, .forward_arrivals = no_forward_arrivals,
+        .anchor = anchor, .prepared_trace = nullptr,
         .sole_join_tile = &anchor_tile, .sole_join_dst = landing_node};
     require(pnr::fullSearch(exact, finish_tile, landing_node, 1) && rejected == 0,
             "the final reverse hop tried a predecessor outside the exact join");
 }
 // Check that a final reverse hop only tests the exact known join.
 // Called by case61() for the single-anchor GAP path.
+
+void checkLaterIncomingForwardJoin()
+{
+    Mesh mesh;
+    const Coord anchor{2, 4}, prefix{3, 4}, decoy{5, 3}, finish{5, 4};
+    constexpr int decoy_dst = 40;
+    mesh.jump(anchor, prefix, landing_node);
+    const auto wrong = mesh.jump(decoy, finish, decoy_dst);
+    const auto right = mesh.jump(prefix, finish, landing_node);
+    mesh.finalize();
+    auto &prefix_tile = mesh.tile(prefix);
+    auto &finish_tile = mesh.tile(finish);
+    const pnr::IncomingSources incoming = [&](Coord at, fpga::CBNodeNameType type,
+        int node, const pnr::VisitIncomingSource &visit)
+    {
+        if (at != finish || type != fpga::CB_NODE_DST || node != landing_node)
+            return;
+        visit(decoy, fpga::CB_NODE_SRC, wrong.jump);
+        visit(prefix, fpga::CB_NODE_SRC, right.jump);
+    };
+    size_t expanded = 0;
+    const auto expand = [&](fpga::Tile &, int) { ++expanded; return true; };
+    const auto stopped = [&] { return expanded >= 2; };
+    const auto join = [&](fpga::Tile &tile, int dst, const pnr::SearchJump *suffix)
+    {
+        return &tile == &prefix_tile && dst == landing_node && suffix &&
+               suffix->exit.src == right.jump && &suffix->landing == &finish_tile;
+    };
+    NodeMask known_arrival;
+    known_arrival.setBit(landing_node);
+    const auto forward_arrivals = [&](fpga::Tile &tile) -> const NodeMask *
+    {
+        return &tile == &prefix_tile ? &known_arrival : nullptr;
+    };
+    const pnr::ReverseRouteSearch reverse{
+        .incoming = incoming, .expand = expand, .join = join, .stopped = stopped,
+        .anchor = anchor, .prepared_trace = nullptr, .forward_arrivals = forward_arrivals};
+    require(pnr::fullSearch(reverse, finish_tile, landing_node, 2) && expanded == 1,
+            "an early physical predecessor exhausted reverse work before a later exact join");
+}
+// Join a known forward prefix on a later incoming physical source before descending the first.
+// Called by case61() for exact GAP joins across multiple incoming sources.
 
 } // namespace
 
@@ -256,6 +297,7 @@ void case61()
     checkRetainedDstDetour(true);
     checkRetainedDstDetour(false, true);
     checkSoleReverseJoin();
+    checkLaterIncomingForwardJoin();
 }
 // Close nearby GAPs with exact joins and audit the surviving route and sibling leases.
 // Called by runRoutingEngineRegression() for 6.1_close_nearby_gap.

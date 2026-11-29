@@ -2756,16 +2756,7 @@ bool RouteRepair::run(pnr::RouteNetBudget *net_budget,
             };
             const auto has_approach = [&](Tile &tile, int src)
             {
-                auto &cb = *tile.cb_type;
-                cb.ensureDerivedMasks();
-                NodeMask predecessors = cb.dsts_reaching_src.get(src).jump;
-                pnr::FullSearch::predecessors(cb, CB_NODE_SRC, src,
-                    [&](CBNodeNameType kind, int node)
-                    {
-                        if (kind == CB_NODE_LOCAL)
-                            predecessors |= cb.dsts_reaching_local.get(node).jump;
-                        return false;
-                    });
+                const NodeMask predecessors = pnr::candidateDstsForSrc(tile, src);
                 return pnr::fullSearch(predecessors, 0, CB_MAX_NODES, [&](int dst)
                 {
                     if (!pnr::fullSearch(tile, dst, {}, [](pnr::CrossbarExit) { return true; }, src))
@@ -3406,9 +3397,12 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
     // Borrow the exact DST mask for this Tile's short forward prefixes.
     // Called by visitReverseRoute() before descending into other predecessors.
     const bool sole_join = shared_prefixes.empty() && prefix_by_arrival.empty();
-    const pnr::ReverseRouteSearch reverse{incoming_sources, expand, join, stopped,
-                                         anchor.tile.coord, prepared_trace, matching_arrivals,
-                                         sole_join ? &start : nullptr, anchor.dst};
+    pnr::ReverseRouteSearch reverse{
+        .incoming = incoming_sources, .expand = expand, .join = join, .stopped = stopped,
+        .anchor = anchor.tile.coord, .prepared_trace = prepared_trace,
+        .sole_join_tile = sole_join ? &start : nullptr, .sole_join_dst = anchor.dst};
+    if (!forward_arrivals.empty())
+        reverse.forward_arrivals.emplace(matching_arrivals);
     const int hops = std::min(max_hops - anchor.depth, pnr::dockingHopLimit(GROUNDING_RADIUS));
     return pnr::fullSearch(reverse, search.finish, search.gap.to_node, hops);
 }
