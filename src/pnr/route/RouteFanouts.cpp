@@ -900,6 +900,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         rtl::Inst *prefix_owner = nullptr;
         size_t prefix_route_index = std::numeric_limits<size_t>::max();
         size_t prefix_size = 0;
+        int free_exits = -1;
     };
 
     route_iteration_budget = iteration_limit;
@@ -1228,7 +1229,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             routeDistance(target_tile->coord, task.to->tile->coord),
             indexed_branch.owner,
             indexed_branch.route_index,
-            indexed_branch.prefix_size};
+            indexed_branch.prefix_size,
+            free_exits};
         if (at_destination || pnr::fanoutBranchIsPreferred(free_exits))
         {
             branches.push_back(std::move(candidate));
@@ -1471,6 +1473,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     }
 
     // Ground from a live arrival on the target Tile before tracing remote branches.
+    bool same_tile_grounding = false;
     for (auto target = to_route_tiles.begin(); target != to_route_tiles.end(); ++target)
     {
         Tile *tile = *target;
@@ -1507,7 +1510,65 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         else
             std::rotate(branches.begin(), branch, std::next(branch));
         std::rotate(to_route_tiles.begin(), target, std::next(target));
+        same_tile_grounding = true;
         break;
+    }
+
+    // When the only sink Crossbar has no free compact Grounding entry, check
+    // a saturated retained branch for an exact cuttable jump into that Crossbar.
+    Tile *sink_crossbar = to_route_tiles.size() == 1 ? to_route_tiles.front() : nullptr;
+    if (!same_tile_grounding && fanout_stage && complete_routes_only &&
+        sink_crossbar && sink_crossbar->cb_type &&
+        route_preemption_enabled && fanout_preemption_enabled && !isIOBEndpoint(*task.to))
+    {
+        Tile &tile = *sink_crossbar;
+        const auto unavailable = tile.cb.joint_busy.jump |
+            fpga::packedInputJointReservations(tile, task.to, task.to_port);
+        const NodeMask pins = routeTileInputNodes(tile, *task.to, task.to_port) &
+            ~(tile.pin_state.leased_nodes | tile.cb.local_busy.local);
+        NodeMask occupied_entries;
+        const bool free_entry = pins.for_each_set_bit([&](int pin)
+        {
+            for (const auto &entry : localSearchEntries(*tile.cb_type, pin))
+            {
+                if (unavailable.testBit(entry.joint) || unavailable.testBit(entry.joint2))
+                    continue;
+                if (!tile.cb.dst_busy.jump.testBit(entry.dst))
+                    return true;
+                occupied_entries.setBit(entry.dst);
+            }
+            return false;
+        });
+
+        if (!free_entry && occupied_entries != NodeMask{})
+        {
+            const auto exact = std::ranges::find_if(branches, [&](const BranchPoint &branch)
+            {
+                if (branch.free_exits != 0 || branch.tile == &tile ||
+                    !withinSearchWindow(branch.tile->coord, tile.coord, fpga::GROUNDING_RADIUS))
+                    return false;
+                return visitTakeoffJumps(*this, *branch.tile, branch.local, fpga::CB_NODE_DST,
+                    tile.coord, [&](const Wire &takeoff, Tile &landing)
+                    {
+                        if (&landing != &tile || !occupied_entries.testBit(takeoff.dst))
+                            return false;
+                        std::vector<fpga::RouteCutNode> released;
+                        if (!preemptTakeoff(this, takeoff, task, true, &released))
+                            return false;
+                        if (debug_fanout_net ||
+                            routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+                            PNR_LOG1("ROUT",
+                                     "Fanout tries occupied Takeoff first: net='{}' "
+                                     "from=({},{}):DST{} via SRC{} to=({},{}):DST{}",
+                                     task.net_name, takeoff.from.x, takeoff.from.y,
+                                     takeoff.local, takeoff.jump, takeoff.to.x,
+                                     takeoff.to.y, takeoff.dst);
+                        return true;
+                    });
+            });
+            if (exact != branches.end())
+                std::rotate(branches.begin(), exact, std::next(exact));
+        }
     }
 
     ++route_stats.new_attempts;
@@ -1799,7 +1860,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     --route_recursion_budget;
     return false;
 }
-// Route a Fanout from its connected tree, including immediate Grounding from a target Tile arrival.
+// Route a Fanout from its connected tree and check exact nearby Grounding before remote traces.
 // Called by RouteDesign::routeFanoutTask().
 
 // Index a net under its physical driver and port for later branch lookup.
