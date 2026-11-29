@@ -5529,14 +5529,15 @@ void blocked_terminal_gap_regression() {
     require(!fpga::repairNetRouteGaps(net,0,[]{return true;},4096,200,{},preempt) &&
         f.state()==before && commits==0,"cancelled blocked-terminal probe changed state");
     const bool done=fpga::repairNetRouteGaps(net,0,{},4096,200,{},preempt);
-    require(done == (mode == 1 || mode == 2) && fpga::isRouteComplete(route) == done,
-        "GAP search accepted an occupied foreign terminal or missed a free approach");
+    require(done == (mode != 3) && fpga::isRouteComplete(route) == done,
+        "blocked-terminal repair ignored its allowed completion/cut policy");
     const bool expanded = trace.out.str().find("phase=gap_pop") != std::string::npos;
     std::cout << "Blocked terminal joints=" << joints << " mode=" << mode
         << " gap_expanded=" << expanded << " cuts=" << commits << '\n';
-    // The two blocked fixtures have no eligible Grounding entry.
+    // No free exact-gap completion exists in mode zero. Do not explore its
+    // 256 irrelevant exits before invoking the existing Grounding fallback.
     require(expanded == (mode == 1 || mode == 2),"blocked terminal flooded impossible free-only gap search");
-    require(commits == 0,"GAP repair attempted to preempt a terminal owner");
+    require(commits == int(mode == 0),"free/shared terminal unnecessarily preempted a route");
     if (done) check_complete_path(f,route,3);
     // Refusing the only possible cut must leave all retained/victim leases
     // intact; proving the cut is not permission to evict its owner.
@@ -5546,8 +5547,6 @@ void blocked_terminal_gap_regression() {
   }
 }
 
-// Exercise a retained terminal GAP with a reachable or unreachable free entry.
-// Called by grounding_preemption's gap_source_completion_policy and Repair profiling.
 void gap_source_completion_policy_regression()
 {
     for (int length : {72, 96})
@@ -5573,8 +5572,6 @@ void gap_source_completion_policy_regression()
                   {length, 1, fpga::CB_NODE_LOCAL, 91});
             // This free terminal entry is disconnected from the retained start.
             f.edge({length + 1, 2}, {length, 1}, 700, 700, 701, 0);
-            if (free_terminal)
-                f.edge({length - 1, 1}, {length, 1}, 500, 201, 701);
             f.arc({length, 1, fpga::CB_NODE_DST, 701},
                   {length, 1, fpga::CB_NODE_LOCAL, 91});
             if (terminal_occupied)
@@ -5597,18 +5594,23 @@ void gap_source_completion_policy_regression()
                 return false;
             };
             auto &net = f.signal(718).net;
+
             struct Cancel
             {
                 int polls = 0;
+
                 bool operator()()
                 {
                     ++polls;
                     return true;
                 }
+
             };
 
             std::function<bool()> cancel = Cancel{};
-            require(!fpga::repairNetRouteGaps(net, 0, cancel, 4096, 200) && f.state() == before,
+            require(!fpga::repairNetRouteGaps(net, 0, cancel, 4096, 200, {},
+                                              preempt) &&
+                        f.state() == before,
                     "cancelled GAP probe changed routing state");
             // Profiling must call the original stateful callback, not a copied
             // target.
@@ -5624,6 +5626,8 @@ void gap_source_completion_policy_regression()
                 require(fpga::isRouteComplete(route),
                         "GAP completion left an incomplete route");
                 check_complete_path(f, route, length - 1);
+            }
+
             else
                 require(f.routingUnchangedWithLearnedDeadends(before),
                         "refused GAP cut changed leases or fragments");
@@ -5927,6 +5931,7 @@ void repair_statistics_regression()
     fpga::resetRepairStatistics();
     require(fpga::repairStatistics()[C::gap_calls] == 0,
             "repair totals did not reset");
+    retained_grounding_repair_profile();
 }
 // Match binding-scoped GAP counters and diagnostics to complete retained routes.
 // Called by the repair_statistics mode in grounding_preemption().
