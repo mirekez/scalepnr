@@ -4299,20 +4299,15 @@ void RouteDesign::BlockingRouteRepair::constRepair()
     const_cuts.clear();
 }
 
-// Resolve all cuts before returning the requester's completion or budget failure.
-// Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
-// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedDestination(),
-// RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::repairCutRoute(),
-// RouteDesign::repairTaskGaps(), RouteDesign::routeFanoutTask(), RouteDesign::routeNetTask(),
-// RouteDesign::routeTaskBatch() and RouteDesign::routeTaskOrFail(), with calls in 5.1_repair_after_cut.cpp and
-// partial_preemption.cpp.
-// Each cut identifies a separate live binding whose Repair may release other cuts from the same driver.
 bool RouteDesign::BlockingRouteRepair::finish(bool completed)
 {
     if (cuts.empty() && const_cuts.empty())
         return completed && !router.route_stage_failed && !RouteNetBudget::timedOut(net_budget);
 
     const bool request_routed = completed && router.routeTaskIsComplete(request);
+    const bool completed_trunk_can_retire = router.moving_trunks_stage && !previous &&
+                                            !RouteNetBudget::timedOut(net_budget);
+    bool cuts_finished_or_queued = true;
     constRepair();
     for (const auto &cut : cuts)
     {
@@ -4331,14 +4326,28 @@ bool RouteDesign::BlockingRouteRepair::finish(bool completed)
         if (router.routeTaskIsComplete(task) || router.repairRestartQueued(task))
             continue;
         if (!router.route_stage_failed)
-            router.repairCutRoute(task, index, hard_failure);
+        {
+            if (!router.repairCutRoute(task, index, hard_failure) &&
+                !router.repairRestartQueued(task) && !router.routeTaskIsComplete(task))
+                cuts_finished_or_queued = false;
+        }
         else
             router.queueRepairRestart(task);
     }
     cuts.clear();
-    return request_routed && !router.route_stage_failed && !RouteNetBudget::timedOut(net_budget) &&
+    // The top-level Moving Trunks dispatcher can retire its completed route
+    // once it owns every victim's fresh attempt.
+    const bool repairs_handed_off = completed_trunk_can_retire && cuts_finished_or_queued &&
+        !router.route_stage_deadline_expired && !router.route_stage_watchdog_expired;
+    return request_routed && !router.route_stage_failed &&
+           (!RouteNetBudget::timedOut(net_budget) || repairs_handed_off) &&
            router.routeTaskIsComplete(request);
 }
+// Repair cuts or enqueue their victims before returning the requester's completion.
+// Called by RouteDesign::moveInputSources(), moveUnfinishedCell(), moveUnfinishedCellImpl(), moveUnfinishedDestination(),
+// moveUnfinishedTrunk(), moveUnfinishedTrunkImpl(), repairCutRoute(), repairTaskGaps(), routeFanoutTask(), routeNetTask(),
+// routeTaskBatch() and routeTaskOrFail(), with calls in 5.1_repair_after_cut.cpp, 5.7_repair_restarts_after_success.cpp and partial_preemption.cpp.
+// Each cut identifies a live binding whose Repair may release other cuts from the same driver.
 
 namespace
 {

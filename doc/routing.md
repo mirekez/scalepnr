@@ -159,7 +159,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      GAPs. When a cut binding cannot be repaired, release the affected
      physical driver's Takeoff, retained islands, Grounding and sibling
      branches across its logical aliases. The stage queue takes those loads
-     as ordinary routing tasks. An RTL bus can hold independent drivers,
+     as ordinary routing tasks. In top-level Moving Trunks, a completed
+     requester can retire after cut Repair times out once every victim is
+     repaired or queued. The stage deadline and watchdog still govern the queue.
+     An RTL bus can hold independent drivers,
      each with its own routes and outstanding cuts. Const uses its distributed
      local repair path.
    5.2. **Trace toward the retained boundary.** `RouteRepair::run()` starts
