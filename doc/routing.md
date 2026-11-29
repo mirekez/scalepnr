@@ -224,6 +224,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      free Takeoff, the same dispatcher runs the trunk search after trying the
      current endpoints. It can recover an occupied Takeoff at the driver or
      move the driver after verifying Grounding.
+     While a focus is active, a released trunk can use the same backward search
+     when its physical driver, including the owner of an adapter, is the focus.
    7.7. **Displaced outputs after Fanouts.** If a recursive Moving Trunks call
      moves an input driver during Moving destinations, its former outputs
      resume as deferred branches of the current stage. Their replacement

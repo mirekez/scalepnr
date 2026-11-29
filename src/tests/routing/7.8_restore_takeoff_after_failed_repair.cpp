@@ -43,8 +43,8 @@ static void restoreTakeoff(bool deferred)
 }
 
 // Restore a released trunk when the old driver's free exit only reaches a dead end.
-// Called by case78() for both Moving destination queues.
-static void restoreTrunkWithFreeExit(bool deferred)
+// Called by case78() for both Moving destination queues and for a focused driver.
+static void restoreTrunkWithFreeExit(bool deferred, bool focused = false)
 {
     Mesh mesh;
     const Coord source{1, 4}, sink{8, 4}, dead_end{3, 3}, selected{2, 5};
@@ -74,6 +74,8 @@ static void restoreTrunkWithFreeExit(bool deferred)
     router.performMovingRelocation(moving, low_progress, reports, [](const char *) {});
     require(router.route_todo.size() == 1 && task.to->coord == sink,
             "Moving tried sink placements before dispatching the released trunk");
+    if (focused)
+        router.moving_focus_inst = task.from;
     require(router.routeTaskOrFail(router.route_todo.front(), "Moving destinations", 80, true, true),
             "the released trunk could not reach a driver placement from its original sink");
     require(task.from->coord == selected && task.to->coord == sink,
@@ -90,6 +92,7 @@ void case78()
     restoreTakeoff(true);
     restoreTrunkWithFreeExit(false);
     restoreTrunkWithFreeExit(true);
+    restoreTrunkWithFreeExit(false, true);
 }
 
 } // namespace routing_engines

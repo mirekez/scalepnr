@@ -6442,9 +6442,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         return true;
     }
 
-    const bool released_trunk = allow_source_move && hard_failure && moving_stage &&
-                                !moving_trunks_stage && !moving_focus_inst &&
-                                movingTrunkWasReleased(task);
+    bool released_trunk = allow_source_move && hard_failure && moving_stage &&
+                          !moving_trunks_stage && movingTrunkWasReleased(task);
     BlockingRouteRepair repair(*this, task, hard_failure);
 
     struct FlagScope
@@ -6546,7 +6545,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         frozen_destination = target && target->tile.peer &&
                              (target->outline.fixed || target->pnr_completed ||
                               isIoBuffer(*target, Tech::current().buffers_ports));
-        if (frozen_destination && moving_focus_inst)
+        if ((frozen_destination || released_trunk) && moving_focus_inst)
         {
             rtl::Inst *source = pnr::movingSourcePlacementTarget(
                 task.from,
@@ -6559,7 +6558,9 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                                ? owner
                                : nullptr;
                 });
-            frozen_destination = moving_focus_inst == source;
+            const bool focused_driver = moving_focus_inst == source;
+            frozen_destination &= focused_driver;
+            released_trunk &= focused_driver;
         }
 
     }
