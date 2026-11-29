@@ -74,7 +74,7 @@ size_t expansions(const std::string& trace) {
 // candidate; a disconnected input must fail without reviving preflight search.
 // Every resource/node name is a synthetic pattern, and every busy node has
 // a committed, registered route owner. No real-device node names are used.
-// Check that a moved endpoint completes its incident routes or stops on a cut failure.
+// Check incident routing when a triangle endpoint can or cannot finish Moving.
 // Used by the source and destination triangle cases for each packing family.
 void run_moving_triangle(int family,bool open,bool source_moving) {
   SourceInputFixture f(false,0,32,55,55);
@@ -243,10 +243,8 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
 
     catch (const std::runtime_error &error)
     {
-        const bool expected_failure = source_moving
-            ? reason.starts_with("recursive input ") && error.what() == "routing failed: " + reason
-            : std::string_view(error.what()) == "routing failed: requesting connection failed after a routing cut";
-        if (open || !expected_failure)
+        if (open || !source_moving || !reason.starts_with("recursive input ") ||
+            error.what() != "routing failed: " + reason)
             throw;
         failed_after_cut = true;
     }
@@ -256,8 +254,14 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   std::cout<<(source_moving?"source":"destination")<<" triangle kind="<<kind<<" open="<<open<<" complete="<<done
       <<" input_expansions="<<work<<" reason="<<reason<<'\n';
   require(done==open,"triangle gave the wrong reachability result: "+reason);
-  require(open || (failed_after_cut && router.route_stage_failed),
-          "closed triangle did not stop after incident cut repair failed");
+  if (!open) {
+    if (source_moving)
+      require(failed_after_cut && router.route_stage_failed,
+              "closed source triangle did not end Moving Trunks");
+    else
+      require(!router.route_stage_failed && reason.starts_with("recursive input "),
+              "closed destination triangle did not reject the current move: "+reason);
+  }
   if(source_moving)require(moved,"source triangle did not attempt the reachable candidate");
   require(reg->tile.peer==&f.tile(reg_at) && first->tile.peer==&f.tile(original),
       "triangle Moving changed a stationary endpoint");
@@ -294,8 +298,7 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   for(auto& net:f.parent->nets)for(const auto& b:net.routes)
     if(b.owner && b.route_index<b.owner->wires.size() && !b.owner->wires[b.route_index].empty() &&
         !fpga::isRouteComplete(b.owner->wires[b.route_index])) {
-      require(failed_after_cut,
-          "successful triangle left an incomplete routing binding");
+      require(!open, "successful triangle left an incomplete routing binding");
     }
   f.auditAll();
   // Neither successful nor failed recursive moves may invoke the removed

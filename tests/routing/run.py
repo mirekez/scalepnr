@@ -52,7 +52,8 @@ def routing_results(log, clocks, expected_sinks, input_cells):
     stages, runs = [], []
     sinks = 0
     final = None
-    with log.open(errors="replace") as stream:
+    opener = gzip.open if log.suffix == ".gz" else open
+    with opener(log, "rt", errors="replace") as stream:
         for line in stream:
             if "routeDesign stage report:" in line or "clock routing clocks=" in line:
                 stages.append(line)
@@ -106,7 +107,11 @@ def run_case(args):
     tier = source.parent.parent if two_clocks else source.parent
     if spec["target"] != int(tier.name.removesuffix("k")) * 1000:
         raise ValueError("manifest target differs from size tier")
-    if two_clocks:
+    if two_clocks and args.layout:
+        timing = {"clocks": spec["clocks"], "max_delays": []}
+        if set(timing["clocks"]) != {"clk_a", "clk_b"}:
+            raise ValueError("two-clock spider design requires clk_a and clk_b")
+    elif two_clocks:
         timing = json.loads(source.with_suffix(".json").read_text())
         if (timing != spec["constraints"] or len(timing["clocks"]) != 2 or
                 constraint_tcl(timing) != source.with_suffix(".tcl").read_text()):
@@ -132,7 +137,7 @@ def run_case(args):
     if not registers or not any(kind.startswith("LUT") for kind in mix):
         raise ValueError(f"expected mapped LUTs and registers, got {mix}")
     with (XRAY / "db/package_pins.csv").open() as stream:
-        constraints = clock_constraints(design, "top", timing["clocks"], list(csv.DictReader(stream)))
+        constraints = clock_constraints(design, "top", timing["clocks"], list(csv.DictReader(stream)), args.layout)
     for line in constraint_tcl(timing).splitlines():
         if line.startswith("set_max_delay "):
             constraints += line + "\n"
@@ -148,43 +153,64 @@ def run_case(args):
                SCALEPNR_QUIET_ROUTES="1", SCALEPNR_SKIP_WRITE_DESIGN="1",
                SCALEPNR_FAILURE_ARTIFACT_DIR=str(work),
                SCALEPNR_PNR_RUN_CELLS=env.get("SCALEPNR_PNR_RUN_CELLS", "1000"))
-    log = work / "routing.log"
+    log = work / "routing.log.gz"
     routed = time.monotonic()
     run_logged([args.scalepnr, str(XRAY / "test.tcl")], log, env)
     input_cells = sum(n for kind, n in mix.items() if kind not in ("VCC", "GND"))
     runs, sinks = routing_results(log, loads, expected_sinks, input_cells)
     metrics = dict(source=source.name, sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
-                   generic_cells=spec["cells"], device_cells=dict(sorted(mix.items())),
+                   generic_target=spec["target"], device_cells=dict(sorted(mix.items())),
                    constraints=timing, registers_by_clock=loads, routed_clock_sinks=sinks,
                    runs=runs, pnr_seconds=time.monotonic()-routed,
                    synthesis_seconds=routed-started)
-    # The full matrix produces large netlists and routing traces.
-    for artifact in [work / "netlist.json", work / "synthesis.log", log,
+    if "cells" in spec:
+        metrics["generic_cells"] = spec["cells"]
+    if args.layout:
+        metrics["io_layout"] = args.layout
+    # The routing log is already compressed. Archive the other artifacts.
+    for artifact in [work / "netlist.json", work / "synthesis.log",
                      *work.glob("routing_*.txt")]:
         with artifact.open("rb") as src, gzip.open(f"{artifact}.gz", "wb", compresslevel=1) as dst:
             shutil.copyfileobj(src, dst)
         artifact.unlink()
     metrics_path.write_text(json.dumps(metrics, indent=2) + "\n")
-    print(f"{source.name}: {input_cells} cells, {len(runs)} runs, {sinks} clock sinks ({log}.gz)")
+    print(f"{source.name}: {input_cells} cells, {len(runs)} runs, {sinks} clock sinks ({log})")
 # Run the real design through Yosys and incremental ScalePNR and check routing completion.
 # Called by the CTest command-line entry point.
 
 
 def run_logged(command, log, env=None):
-    with log.open("w") as stream:
-        result = subprocess.run(command, cwd=log.parent, env=env,
-                                stdout=stream, stderr=subprocess.STDOUT)
-    if result.returncode:
-        with log.open(errors="replace") as stream:
+    compressed = log.suffix == ".gz"
+    capture = gzip.open(log, "wb", compresslevel=1) if compressed else log.open("wb")
+    with capture as stream, subprocess.Popen(
+            command, cwd=log.parent, env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT) as process:
+        next_flush = time.monotonic() + 1.0
+        try:
+            while data := process.stdout.read1(65536):
+                stream.write(data)
+                now = time.monotonic()
+                if now >= next_flush:
+                    stream.flush()
+                    next_flush = now + 1.0
+        except OSError:
+            process.terminate()
+            raise
+        returncode = process.wait()
+    if returncode:
+        opener = gzip.open if compressed else open
+        with opener(log, "rt", errors="replace") as stream:
             tail = "".join(deque(stream, maxlen=16))
-        raise RuntimeError(f"{command[0]} exited {result.returncode}. See {log}\n{tail}")
+        raise RuntimeError(f"{command[0]} exited {returncode}. See {log}\n{tail}")
 # Keep tool output in the case directory and surface the last diagnostic on failure.
 # Called by run_case for synthesis and routing.
+# Stream in bounded chunks so verbose routing output never needs a plaintext copy.
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--layout", choices=("tight", "bangle", "split", "shared", "random"))
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--yosys", required=True)
     parser.add_argument("--scalepnr", required=True)

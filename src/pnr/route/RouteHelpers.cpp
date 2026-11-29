@@ -2,6 +2,7 @@
 
 #include "Device.h"
 #include "Docking.h"
+#include "FullSearch.h"
 #include "LocalSearch.h"
 #include "NetDesignatorIndex.h"
 #include "RouteMoving.h"
@@ -9,6 +10,7 @@
 #include "Tile.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -17,6 +19,14 @@
 
 using namespace fpga;
 
+// Select the occupancy mask for the requested Crossbar node namespace.
+// Called by RouteCongestionTrace::blocked(), RouteCongestionTrace::sameSnapshot(),
+// RouteCongestionTrace::~RouteCongestionTrace(), RouteDesign::failRouting(),
+// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::preemptTakeoff(), attachSharedDestinationLocalFanout(), auditTileCongestionImpl(),
+// dumpBackwardTerminalReport(), dumpNetRouteHistory(), groundingTerminalCuts(), printMovingCandidateState(),
+// printMovingTerminalAlternatives(), traceHistoryOwnerLookup() and watchedLease(), with calls in
+// moving_test.cpp, partial_preemption.cpp and route_region_replay.cpp.
 NodeMask fpga::congestionNodeMask(const CBState &state, CBNodeNameType type)
 {
     switch (type)
@@ -42,6 +52,8 @@ namespace
 
 std::unordered_map<rtl::Module *, rtl::NetDesignatorIndex> module_net_designators;
 
+// Test whether any ingress DST can reach this LOCAL.
+// Called by supportsLocalNodes().
 bool anyDstCanReachLocal(const fpga::CBType &cb_type, int local)
 {
     if (local < 0 || local >= CB_MAX_NODES)
@@ -52,7 +64,36 @@ bool anyDstCanReachLocal(const fpga::CBType &cb_type, int local)
     return cb_type.dsts_reaching_local.get(local).jump != NodeMask{};
 }
 
+// Find a DST-to-LOCAL path whose typed arcs exceed the compact terminal table.
+// Called by routeTileHasIncomingForLocalNodes() and supportsLocalNodes().
+// Each predecessor changes the typed node to visit next and may lead back to a node already seen.
+bool hasTypedDstInputEntry(const CBType &cb, int local, const NodeMask *incoming)
+{
+    if (cb.local_reachable_joints.get(local).joint == NodeMask{} ||
+        (incoming && *incoming == NodeMask{}))
+        return false;
+
+    std::array<NodeMask, CB_NODE_DST> visited{};
+    const auto walk = [&](const auto &self, CBNodeNameType type, int node) -> bool
+    {
+        if (type == CB_NODE_DST)
+            return !incoming || incoming->testBit(node);
+        if (visited[type].testBit(node))
+            return false;
+        visited[type].setBit(node);
+        return FullSearch::predecessors(cb, type, node,
+            [&](CBNodeNameType predecessor, int previous)
+            {
+                return self(self, predecessor, previous);
+            });
+    };
+    return walk(walk, CB_NODE_LOCAL, local);
+}
+
 // Dedicated input relays need not have an incoming DST in the endpoint CB.
+// Called by routeTileHasIncomingForLocalNodes() and supportsLocalNodes().
+// Each sparse LOCAL adjacency row has its own reachable ingress or JOINT nodes.
+//
 // Only recognize an actual LOCAL entry here; an isolated JOINT is insufficient.
 bool hasLocalInputEntry(const fpga::CBType &cb, int pin)
 {
@@ -76,12 +117,16 @@ bool hasLocalInputEntry(const fpga::CBType &cb, int pin)
     return false;
 }
 
+// Sign-extend a four-bit routing offset for diagnostics.
+// Called by debugJumpDeltaX() and debugJumpDeltaY().
 int debugDecodeSigned4(int value)
 {
     value &= 0xf;
     return (value & 0x8) ? value - 16 : value;
 }
 
+// Match a physical pin's direction to the requested endpoint direction.
+// Called by matchingPins().
 bool pinDirectionMatches(const fpga::Pin &pin, fpga::TilePinNameType direction)
 {
     return pin.direction == fpga::Pin::PIN_INOUT ||
@@ -91,6 +136,9 @@ bool pinDirectionMatches(const fpga::Pin &pin, fpga::TilePinNameType direction)
             pin.direction == fpga::Pin::PIN_OUTPUT);
 }
 
+// Strip a port's trailing digits to obtain its unnumbered stem.
+// Called by compatiblePort().
+// The length of the numeric suffix depends on the trailing characters in this port name.
 std::string portStem(std::string name)
 {
     while (!name.empty() &&
@@ -102,6 +150,8 @@ std::string portStem(std::string name)
     return name;
 }
 
+// Match physical and logical pins by name or by unnumbered stem.
+// Called by matchingPins().
 bool compatiblePort(const std::string &logical, const std::string &physical)
 {
     return logical == physical ||
@@ -111,6 +161,10 @@ bool compatiblePort(const std::string &logical, const std::string &physical)
 } // namespace
 
 // Net, binding and instance lookups.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::movingSourceNeedsRelocation(), allIncidentRoutesComplete(),
+// collectIncompleteIncidentRouteTasks(), completeFanoutSeedBindings(), completeSourceBindings(),
+// hasCompleteSourceExitBinding() and incompleteMovingSourceBindings().
 rtl::Module *parentModule(rtl::Inst &inst)
 {
     if (!inst.cell_ref.peer || !inst.cell_ref->module_ref.peer)
@@ -121,12 +175,16 @@ rtl::Module *parentModule(rtl::Inst &inst)
     return inst.cell_ref->module_ref->parent_ref.peer;
 }
 
+// Resolve the module referenced by the top instance's cell.
+// Called by RouteVCC::prepareConstantDesign().
 rtl::Module *topModule(const rtl::Inst &top)
 {
     return top.cell_ref.peer ? top.cell_ref.peer->module_ref.peer : nullptr;
 }
 
 // Resolve a placed instance port to a stable net endpoint reference.
+// Called by attachNetRoute().
+// Each connection references a port whose name must be compared.
 Referable<rtl::Port> *findInstPort(rtl::Inst *inst,
                                    const std::string &port_name)
 {
@@ -148,6 +206,11 @@ Referable<rtl::Port> *findInstPort(rtl::Inst *inst,
 }
 
 // Resolve a numeric connection designator through an append-aware module index.
+// Called by RouteDesign::collectRouteTasks(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::movingInputTasks(), RouteDesign::prepareRouteTaskEndpoints(), RouteDesign::routeOutTry(),
+// TaskCongestionDiagnostic::definition(), generatedPassthroughNeighbors(), incidentRouteNets() and
+// movingFocusEndpointClosure().
+//
 // Adding one passthrough net must not rebuild the index of the whole design.
 rtl::Net *findNetByDesignator(rtl::Inst &inst, int designator)
 {
@@ -165,6 +228,9 @@ rtl::Net *findNetByDesignator(rtl::Inst &inst, int designator)
     return module_net_designators[parent].find(*parent, designator);
 }
 
+// Find the physical net with the given designator in the instance's parent module.
+// Called by RouteClocks::routeDesign().
+// Net designators are stored on individual net objects in the parent module.
 rtl::Net *findNetByDesignatorLinear(rtl::Inst &inst, int designator)
 {
     if (!inst.cell_ref.peer || !inst.cell_ref->module_ref.peer)
@@ -191,19 +257,23 @@ rtl::Net *findNetByDesignatorLinear(rtl::Inst &inst, int designator)
     return nullptr;
 }
 
-// Discard module indexes before a new routing transaction can edit existing
-// net identities; passthrough appends are indexed incrementally within a run.
+// Discard module indexes before a new routing transaction can edit existing net identities; passthrough appends are indexed incrementally within a run.
+// Called by RouteDesign::routeDesign().
 void resetModuleNetDesignatorIndex()
 {
     module_net_designators.clear();
 }
 
 // Look up the distributed net in the same append-aware module index.
+// Called by incidentRouteNets().
 rtl::Net *findIndexedDistributedConstantNet(rtl::Module &module, bool one)
 {
     return module_net_designators[&module].findDistributedConstant(module, one);
 }
 
+// Look up a module net by its exact name.
+// Called by RouteVCC::prepareConstantDesign().
+// Names must be compared against the module's individual net objects.
 rtl::Net *findModuleNetByName(rtl::Module &module, const std::string &name)
 {
     for (rtl::Net &net : module.nets)
@@ -218,6 +288,9 @@ rtl::Net *findModuleNetByName(rtl::Module &module, const std::string &name)
     return nullptr;
 }
 
+// Locate the generated constant source of the requested polarity in the instance tree.
+// Called by RouteVCC::prepareConstantDesign() and findConstantSource().
+// Each child may contain a source or a subtree with the requested constant polarity.
 rtl::Inst *findConstantSource(rtl::Inst &root, bool one)
 {
     for (rtl::Inst &child : root.insts)
@@ -246,6 +319,9 @@ rtl::Inst *findConstantSource(rtl::Inst &root, bool one)
     return nullptr;
 }
 
+// Choose a generated designator above the module's existing designators.
+// Called by RouteVCC::prepareConstantDesign().
+// The maximum depends on every numeric alias attached to each net.
 int nextGeneratedDesignator(const rtl::Module &module)
 {
     int next = 100000000;
@@ -261,6 +337,8 @@ int nextGeneratedDesignator(const rtl::Module &module)
     return next;
 }
 
+// Check whether any device Tile supplies the requested distributed constant.
+// Called by RouteVCC::prepareConstantDesign().
 bool hasDistributedSources(const fpga::Device &device, bool one)
 {
     return std::any_of(device.tile_grid.begin(), device.tile_grid.end(),
@@ -273,6 +351,9 @@ bool hasDistributedSources(const fpga::Device &device, bool one)
                        });
 }
 
+// Resolve a binding from its endpoint ports, instances and route name.
+// Called by RouteDesign::collectRouteTasks(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::routeDistributedLocalTask() and RouteDesign::routeFanoutConnection().
 rtl::NetRouteBinding *findNetRouteBinding(rtl::Net &net, const rtl::Inst &from,
                                           const rtl::Inst &to,
                                           const std::string &from_port,
@@ -289,6 +370,9 @@ rtl::NetRouteBinding *findNetRouteBinding(rtl::Net &net, const rtl::Inst &from,
     return nullptr;
 }
 
+// Locate a binding by its owning instance and wire-vector index.
+// Called by RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl() and rotateFanoutBranch().
+// The owner and storage index must match the same binding record.
 size_t findNetRouteBindingIndex(const rtl::Net &net, const rtl::Inst &owner,
                                 size_t owner_route_index)
 {
@@ -305,6 +389,15 @@ size_t findNetRouteBindingIndex(const rtl::Net &net, const rtl::Inst &owner,
     return std::numeric_limits<size_t>::max();
 }
 
+// Return mutable wire storage for the route matching these endpoints.
+// Called by RouteDesign::failRouting(), RouteDesign::logRouteTaskDecision(),
+// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::movingSourceNeedsRelocation(), RouteDesign::performMovingRelocation(),
+// RouteDesign::prepareFanoutBatchTask(), RouteDesign::repairCutRoute(), RouteDesign::routeDesign(),
+// RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskIsComplete(),
+// RouteDesign::routeTaskOrFail(), RouteDesign::tryCompleteMovingSourcePrefix(),
+// TaskCongestionDiagnostic::reportActiveTasks(), TaskCongestionDiagnostic::state(),
+// dumpBasicUnfinishedDiagnosticsLog(), dumpRouteTask(), dumpTaskLastHopOptions() and findBoundRoute().
 std::vector<Wire> *findBoundRoute(rtl::Net *net, rtl::Inst *from, rtl::Inst *to,
                                   const std::string &from_port,
                                   const std::string &to_port,
@@ -364,6 +457,8 @@ std::vector<Wire> *findBoundRoute(rtl::Net *net, rtl::Inst *from, rtl::Inst *to,
     return complete_match;
 }
 
+// Return read-only wire storage for the route matching these endpoints.
+// No in-tree callers.
 const std::vector<Wire> *
 findBoundRoute(const rtl::Net *net, const rtl::Inst *from, const rtl::Inst *to,
                const std::string &from_port, const std::string &to_port,
@@ -374,6 +469,9 @@ findBoundRoute(const rtl::Net *net, const rtl::Inst *from, const rtl::Inst *to,
         const_cast<rtl::Inst *>(to), from_port, to_port, route_name);
 }
 
+// Find the index of a wire vector owned by the instance.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl() and rotateFanoutBranch().
+// The requested address must be compared with the address of each owned wire vector.
 size_t findRouteIndex(const rtl::Inst &inst, const std::vector<Wire> *route)
 {
     for (size_t i = 0; i < inst.wires.size(); ++i)
@@ -388,6 +486,11 @@ size_t findRouteIndex(const rtl::Inst &inst, const std::vector<Wire> *route)
     return std::numeric_limits<size_t>::max();
 }
 
+// Check whether the net or the specified endpoint connection is marked void.
+// Called by RouteDesign::movingInputTasks(), RouteDesign::routeNetTaskImpl(),
+// RouteDesign::routeTaskIsComplete(), movingInputEndpointFailure(), netBindingIsVoid() and
+// tryDirectResourceRoute().
+// Only the connection for the requested port determines the endpoint's void status.
 bool netEndpointIsVoid(const rtl::Net &net, rtl::Inst *endpoint,
                        const std::string &port)
 {
@@ -413,12 +516,23 @@ bool netEndpointIsVoid(const rtl::Net &net, rtl::Inst *endpoint,
     return false;
 }
 
+// Check whether the binding's sink belongs to a void connection.
+// Called by RouteDesign::requeueNet(), allIncidentRoutesComplete(), collectIncompleteIncidentRouteTasks(),
+// collectIncompleteRouteTasks() and countIncompleteRouteBindings().
 bool netBindingIsVoid(const rtl::Net &net, const rtl::NetRouteBinding &binding)
 {
     return netEndpointIsVoid(net, binding.to, binding.to_port);
 }
 
 // Compare canonical physical driver pins rather than logical net aliases.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::movingSourceNeedsRelocation(), RouteDesign::sourceTreeHasCompleteExit(),
+// RouteDesign::sourceTreeRouteCount(), RouteDesign::sourceTreeTouchesFinishedInst(),
+// RouteDesign::unrouteSourceTree(), TaskCongestionDiagnostic::definition(),
+// attachSharedDestinationLocalFanout(), completeIndexedFanoutSeedBindings(), completeSourceBindings(),
+// hasCompleteSourceExitBinding(), incompleteMovingSourceBindings(), reuseCompletedDestinationInput() and
+// traceMovingConnection().
+//
 // Missing endpoints never form a valid shared source tree.
 bool samePhysicalSource(const rtl::Inst *left, const std::string &left_port,
                         const rtl::Inst *right, const std::string &right_port)
@@ -426,12 +540,17 @@ bool samePhysicalSource(const rtl::Inst *left, const std::string &left_port,
     return rtl::sameRouteSource(left, left_port, right, right_port);
 }
 
+// Return the full hierarchical instance name for stable identification.
+// Called by movingClusterKey() and strictMoveCluster().
 std::string stableInstName(rtl::Inst *inst)
 {
     return inst ? inst->makeName(std::numeric_limits<size_t>::max())
                 : std::string{};
 }
 
+// Collect black-box leaf instances from the design hierarchy.
+// Called by RouteClocks::routeDesign() and collectLeafInsts().
+// The leaves belong to separate branches of the instance hierarchy.
 void collectLeafInsts(rtl::Inst &inst, std::vector<rtl::Inst *> &out)
 {
     if (inst.cell_ref.peer && inst.cell_ref->module_ref.peer &&
@@ -448,6 +567,10 @@ void collectLeafInsts(rtl::Inst &inst, std::vector<rtl::Inst *> &out)
 
 }
 
+// Recognize an instance generated as a routing passthrough.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::movingSourceNeedsRelocation(), appendAttachedPassthroughs(), appendUniquePassthroughNeighbor(),
+// movingFocusEndpointClosure(), movingPlacementTarget() and passthroughMovesWithCluster().
 bool isGeneratedPassthroughInst(rtl::Inst *inst)
 {
     if (!inst || !inst->cell_ref.peer)
@@ -460,6 +583,9 @@ bool isGeneratedPassthroughInst(rtl::Inst *inst)
            (it->second == "source" || it->second == "target");
 }
 
+// Check for a complete sibling route while excluding the specified binding.
+// Called by RouteDesign::requeueNet().
+// Each sibling's stored route must be checked independently for completeness.
 bool netHasCompleteRouteExcept(rtl::Net &net, size_t skip_index)
 {
     for (size_t index = 0; index < net.routes.size(); ++index)
@@ -486,6 +612,9 @@ bool netHasCompleteRouteExcept(rtl::Net &net, size_t skip_index)
     return false;
 }
 
+// Test whether the binding contains a routed exit from its physical source.
+// Called by RouteDesign::sourceTreeHasCompleteExit(), completeFanoutSeedBindings(),
+// completeIndexedFanoutSeedBindings(), completeSourceBindings() and hasCompleteSourceExitBinding().
 bool bindingHasRoutedSourceExit(const rtl::NetRouteBinding &binding)
 {
     if (!binding.owner || binding.route_index >= binding.owner->wires.size())
@@ -497,6 +626,9 @@ bool bindingHasRoutedSourceExit(const rtl::NetRouteBinding &binding)
     return routeIsComplete(route) && routeHasFabricFragments(&route);
 }
 
+// Check whether this physical output already has a completed source-tree exit.
+// Called by RouteDesign::logRouteTaskDecision().
+// Bindings on different nets must be checked against the actual physical port and wire storage.
 bool hasCompleteSourceExitBinding(rtl::Inst &inst, const std::string &port)
 {
     rtl::Module *module = parentModule(inst);
@@ -527,16 +659,29 @@ bool hasCompleteSourceExitBinding(rtl::Inst &inst, const std::string &port)
 }
 
 // Tile, crossbar and endpoint checks.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::repairTaskGapsImpl(), RouteDesign::routeFanoutConnection(), RouteOwnerQueries::allMatch(),
+// RouteRepair::collectSharedRepairEdges(), RouteRepair::next(), RouteRepair::repairFromSource(),
+// attachNetRoute(), attachSharedDestinationLocalFanout(), auditRouteCompletion(), auditTileCongestionImpl(),
+// canPreemptNetRouteFromNodes(), commitPreparedRoute(), dumpContinuationOptionsLog(),
+// dumpRouteFragmentDiagnostics(), firstTakeoffEnd(), logDockingBackwardState(), movingConnectedPrefixSize(),
+// netNodeBindingSummary(), preserveSurvivingSourcePrefix(), retainedRoutePrefixSize(),
+// reuseCompletedDestinationInput(), routeNodeCut(), routeUsesNode(), samePhysicalFragment(),
+// srcOwnerBindingForDump() and traceHistoryOwnerLookup().
 bool sameCoord(const Coord &a, const Coord &b)
 {
     return a.x == b.x && a.y == b.y;
 }
 
+// Calculate Manhattan distance between two Tile coordinates.
+// Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::routeFanoutConnection() and RouteDesign::tryCompleteMovingSourcePrefix().
 int routeDistance(const Coord &a, const Coord &b)
 {
     return std::abs(a.x - b.x) + std::abs(a.y - b.y);
 }
 
+// Recover the owning instance from its embedded Tile reference.
+// Called by RouteDesign::moveUnfinishedCellImpl(), TaskCongestionDiagnostic::definition(), dumpFailureTileContents() and siteOccupied().
 rtl::Inst *instFromTileRef(RefBase<Referable<fpga::Tile>> *tile_ref)
 {
     if (!tile_ref)
@@ -549,6 +694,9 @@ rtl::Inst *instFromTileRef(RefBase<Referable<fpga::Tile>> *tile_ref)
                                          offsetof(rtl::Inst, tile));
 }
 
+// Check whether another placed instance occupies the requested site.
+// Called by placeClockBuffer().
+// Each incoming Tile reference identifies a different placed instance and site.
 bool siteOccupied(fpga::Tile &tile, int site_index)
 {
     for (RefBase<Referable<fpga::Tile>> *peer :
@@ -565,6 +713,8 @@ bool siteOccupied(fpga::Tile &tile, int site_index)
     return false;
 }
 
+// Match the cell type to a compatible physical site type.
+// Called by endpointNodes() and placeClockBuffer().
 bool compatibleSiteType(const rtl::Inst &inst, const fpga::SiteModel &site)
 {
     if (!inst.cell_ref.peer || inst.cell_ref.peer->type.empty() ||
@@ -578,6 +728,9 @@ bool compatibleSiteType(const rtl::Inst &inst, const fpga::SiteModel &site)
            cell_type.starts_with(site.type);
 }
 
+// Collect direction-compatible site pins, preferring exact port names.
+// Called by endpointNodes() and placeClockBuffer().
+// Site pins have distinct directions, names and relative match priorities.
 std::vector<const fpga::Pin *> matchingPins(const fpga::SiteModel &site,
                                             const std::string &logical_port,
                                             fpga::TilePinNameType direction)
@@ -607,18 +760,27 @@ std::vector<const fpga::Pin *> matchingPins(const fpga::SiteModel &site,
     return exact;
 }
 
+// Recognize an input or output package buffer by cell type.
+// Called by RouteDesign::routeFanoutConnection(), traceFixedConnection() and traceMovingConnection().
 bool isIOBEndpoint(const rtl::Inst &inst)
 {
     return inst.cell_ref.peer && (inst.cell_ref.peer->type == "IBUF" ||
                                   inst.cell_ref.peer->type == "OBUF");
 }
 
+// Look up the cell type in the technology's I/O buffer-port table.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::performMovingRelocation(), RouteDesign::routeTaskOrFail(), makeEndpointWire(), moveTrunkSink()
+// and routeTileEndpointNodes().
 bool isIoBuffer(const rtl::Inst &inst,
                 const std::multimap<std::string, std::string> &buffer_ports)
 {
     return buffer_ports.find(inst.cell_ref.peer->type) != buffer_ports.end();
 }
 
+// Compare the physical source pin of an existing fragment with the placed output port.
+// Called by sourceLocalOwnedByDifferentEndpoint().
 bool sameSourceEndpoint(const Wire &existing, rtl::Inst &from,
                         const std::string &from_port, int local)
 {
@@ -639,11 +801,15 @@ bool sameSourceEndpoint(const Wire &existing, rtl::Inst &from,
            endpoint.port == from_port && resource_node_matches;
 }
 
+// Test whether the Tile has a physical Crossbar type.
+// Called by routeTileCandidates(), supportsLocalNodes() and supportsOutputLocalNodes().
 bool isConcreteRouteTile(const Tile &tile)
 {
     return tile.cb_type != nullptr;
 }
 
+// Check whether the Crossbar supports any of the requested endpoint LOCALs.
+// Called by routeTileCandidates() and routeTileEndpointNodes().
 bool supportsLocalNodes(const Tile &tile, NodeMask nodes)
 {
     if (!isConcreteRouteTile(tile))
@@ -662,10 +828,14 @@ bool supportsLocalNodes(const Tile &tile, NodeMask nodes)
             tile.cb_type->ensureDerivedMasks();
             if (anyDstCanReachLocal(*tile.cb_type, local))
                 return true;
-            return hasLocalInputEntry(*tile.cb_type, local);
+            return hasLocalInputEntry(*tile.cb_type, local) ||
+                   hasTypedDstInputEntry(*tile.cb_type, local, nullptr);
         });
 }
 
+// Check whether a requested output LOCAL can drive an exit on this Crossbar.
+// Called by RouteDesign::routePlacedConnection(), anyFreeRoutableOutputCandidate(),
+// anyRoutableOutputCandidate(), routeTileCandidates() and routeTileEndpointNodes().
 bool supportsOutputLocalNodes(const Tile &tile, NodeMask nodes)
 {
     if (!isConcreteRouteTile(tile))
@@ -682,6 +852,10 @@ bool supportsOutputLocalNodes(const Tile &tile, NodeMask nodes)
         [&](int local) { return isRoutableOutputLocal(tile, local); });
 }
 
+// Resolve the physical routing Tile and return its incoming DST mask.
+// Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::repairTaskGapsImpl(), routeTileCandidates(),
+// routeTileHasIncomingForLocalNodes(), traceFixedConnection(), traceMovingConnection() and
+// visitTrunkGrounding().
 NodeMask incomingDstMaskForRouteTile(Tile &tile)
 {
     fpga::Device &device = fpga::Device::current();
@@ -689,6 +863,8 @@ NodeMask incomingDstMaskForRouteTile(Tile &tile)
     return route_tile ? route_tile->incoming_dst_nodes : NodeMask{};
 }
 
+// Test whether a physical arrival or LOCAL relay can reach a requested input.
+// Called by routeTileCandidates().
 bool routeTileHasIncomingForLocalNodes(Tile &tile, NodeMask local_nodes)
 {
     if (!tile.cb_type || local_nodes == NodeMask{})
@@ -709,7 +885,8 @@ bool routeTileHasIncomingForLocalNodes(Tile &tile, NodeMask local_nodes)
                 return true;
             }
 
-            if (hasLocalInputEntry(*tile.cb_type, local))
+            if (hasLocalInputEntry(*tile.cb_type, local) ||
+                hasTypedDstInputEntry(*tile.cb_type, local, &incoming_dsts))
             {
                 reachable = true;
                 return true;
@@ -720,6 +897,8 @@ bool routeTileHasIncomingForLocalNodes(Tile &tile, NodeMask local_nodes)
     return reachable;
 }
 
+// Check whether this Tile serves the binding's placed driver.
+// Called by RouteDesign::preemptTakeoff().
 bool bindingFromTile(const rtl::NetRouteBinding &binding, const Tile &tile)
 {
     return binding.from && binding.from->tile.peer &&
@@ -728,6 +907,8 @@ bool bindingFromTile(const rtl::NetRouteBinding &binding, const Tile &tile)
                                          tile.coord);
 }
 
+// Check whether this Tile serves the binding's placed sink.
+// Called by RouteDesign::preemptTakeoff() and bindingGroundsInTile().
 bool bindingToTile(const rtl::NetRouteBinding &binding, const Tile &tile)
 {
     return binding.to && binding.to->tile.peer &&
@@ -735,6 +916,8 @@ bool bindingToTile(const rtl::NetRouteBinding &binding, const Tile &tile)
                binding.to->tile->coord, binding.to->tile->cb_coord, tile.coord);
 }
 
+// Check whether the binding's final Grounding protects an endpoint on this Tile.
+// Called by RouteDesign::preemptGroundingTerminal().
 bool bindingGroundsInTile(rtl::NetRouteBinding &binding, const Tile &tile)
 {
     std::vector<Wire> *route = fpga::routeBindingStorage(binding);
@@ -743,6 +926,7 @@ bool bindingGroundsInTile(rtl::NetRouteBinding &binding, const Tile &tile)
 }
 
 // A resource Tile and its mapped routing CB identify the same destination.
+// Called by TraceRouteForward::canFinishJump(), TraceRouteForward::isDeadend() and TraceRouteForward::next().
 bool isDestinationRouteTile(const fpga::Tile &landing, fpga::Coord destination)
 {
     if (landing.coord == destination)
@@ -752,6 +936,8 @@ bool isDestinationRouteTile(const fpga::Tile &landing, fpga::Coord destination)
     return resource && resource->cb_coord == landing.coord;
 }
 
+// Map a signed coordinate delta to a routing direction index.
+// Called by offsetMatchesDirection() and routeTileCandidates().
 int directionIndexForDelta(int dx, int dy)
 {
     int sx = (dx > 0) - (dx < 0);
@@ -799,6 +985,8 @@ int directionIndexForDelta(int dx, int dy)
     return -1;
 }
 
+// Check whether a physical offset points in the requested direction.
+// Called by routeTileCandidates().
 bool offsetMatchesDirection(int dx, int dy, int direction)
 {
     if (dx == 0 && dy == 0)
@@ -809,6 +997,8 @@ bool offsetMatchesDirection(int dx, int dy, int direction)
     return directionIndexForDelta(dx, dy) == direction;
 }
 
+// Test whether a candidate coordinate lies inside the square Docking window.
+// No in-tree callers.
 bool inDockWindow(const fpga::Coord &coord, const fpga::Coord &target,
                   int radius)
 {
@@ -816,6 +1006,8 @@ bool inDockWindow(const fpga::Coord &coord, const fpga::Coord &target,
            std::abs(coord.y - target.y) <= radius;
 }
 
+// Verify the typed wire edge against the physical device connectivity.
+// Called by RouteDesign::moveUnfinishedCellImpl(), commitPreparedRoute(), movingConnectedPrefixSize() and takeoffArcsExist().
 bool numericRouteEdgeExists(const Wire &wire)
 {
     auto &device = fpga::Device::current();
@@ -886,11 +1078,27 @@ bool numericRouteEdgeExists(const Wire &wire)
 }
 
 // Route fragments and retained boundaries.
+// Called by RouteDesign::collectRouteTasks(), RouteDesign::logRouteTaskDecision(),
+// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::performMovingRelocation(),
+// RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptTakeoff(),
+// RouteDesign::prepareFanoutBatchTask(), RouteDesign::routeDesign(), RouteDesign::routeDistributedLocalTask(),
+// RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch(),
+// RouteDesign::routeTaskIsComplete(), RouteDesign::routeTaskOrFail(),
+// RouteDesign::tryCompleteMovingSourcePrefix(), TaskCongestionDiagnostic::reportActiveTasks(),
+// TaskCongestionDiagnostic::state(), allIncidentRoutesComplete(), bindingGroundsInTile(),
+// bindingHasRoutedSourceExit(), collectIncompleteIncidentRouteTasks(), collectIncompleteRouteTasks(),
+// countIncompleteRouteBindings(), dumpBasicUnfinishedDiagnosticsLog(), dumpFullRoutingState(), dumpRouteTask(),
+// findBoundRoute(), incompleteMovingSourceBindings(), logMalformedRouteTrees(), netHasCompleteRouteExcept(),
+// proveConstCanUseOtherWay() and reuseCompletedDestinationInput().
 bool routeIsComplete(const std::vector<Wire> &route)
 {
     return fpga::isRouteComplete(route);
 }
 
+// Count Crossbar fragments in a stored route.
+// Called by RouteDesign::logRouteTaskDecision(), RouteDesign::routeDesign(),
+// RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch(),
+// dumpBasicUnfinishedDiagnosticsLog(), dumpFullRoutingState(), dumpRouteTask() and traceFixedConnection().
 size_t routeCrossbarFragments(const std::vector<Wire> *route)
 {
     if (!route)
@@ -902,6 +1110,8 @@ size_t routeCrossbarFragments(const std::vector<Wire> *route)
                          { return wire.type == Wire::WIRE_CROSSBAR; });
 }
 
+// Count privately owned Crossbar fragments in a stored route.
+// Called by RouteDesign::routeFanoutConnection().
 size_t routeUnsharedCrossbarFragments(const std::vector<Wire> *route)
 {
     if (!route)
@@ -914,9 +1124,11 @@ size_t routeUnsharedCrossbarFragments(const std::vector<Wire> *route)
         { return wire.type == Wire::WIRE_CROSSBAR && !wire.shared; });
 }
 
-// Numeric repair may encode the whole completed path as ROUTE_EDGEs (for
-// example a local path through three JOINTs). Routing existence is not the
-// same thing as the number of legacy CROSSBAR fragments or Tile jumps.
+// Numeric repair may encode the whole completed path as ROUTE_EDGEs (for example a local path through three JOINTs).
+// Called by RouteDesign::movingSourceNeedsRelocation(), RouteDesign::routeFanoutConnection(),
+// attachSharedDestinationLocalFanout() and bindingHasRoutedSourceExit().
+//
+// Routing existence is not the same thing as the number of legacy CROSSBAR fragments or Tile jumps.
 bool routeHasFabricFragments(const std::vector<Wire> *route)
 {
     return route && std::any_of(route->begin(), route->end(),
@@ -927,9 +1139,11 @@ bool routeHasFabricFragments(const std::vector<Wire> *route)
                                 });
 }
 
-// Compare only routed resource identity; ownership and annotation fields may
-// differ. FORK and TRANSIT both consume a DST at the same physical hop;
-// their distinct pos values describe ownership, not different connectivity.
+// Compare only routed resource identity; ownership and annotation fields may differ.
+// Called by attachNetRoute(), liveSharedPrefixLength() and preserveSurvivingSourcePrefix().
+//
+// FORK and TRANSIT both consume a DST at the same physical hop; their distinct pos values describe ownership,
+// not different connectivity.
 bool samePhysicalFragment(const Wire &left, const Wire &right)
 {
     return left.type == right.type && sameCoord(left.from, right.from) &&
@@ -947,6 +1161,8 @@ bool samePhysicalFragment(const Wire &left, const Wire &right)
 }
 
 // Query surviving geometry once per Tile, preserving shared and landing leases.
+// Called by afterTileVisit() and firstTileFragment().
+//
 // A Tile visit consists of its own routing fragments and any endpoint pin.
 bool beginsTileVisit(const Wire &previous, const Wire &current)
 {
@@ -954,6 +1170,8 @@ bool beginsTileVisit(const Wire &previous, const Wire &current)
            previous.from != current.from || previous.to != current.from;
 }
 
+// Find the first fragment of the Tile visit containing the specified index.
+// Called by eraseRouteSuffix(), firstCutTileFragment() and retainedRoutePrefixSize().
 size_t firstTileFragment(std::span<const Wire> route, size_t fragment)
 {
     if (fragment >= route.size())
@@ -966,6 +1184,8 @@ size_t firstTileFragment(std::span<const Wire> route, size_t fragment)
     return fragment - boundary;
 }
 
+// Find the first fragment after the current Tile visit.
+// Called by transitCutEnd().
 size_t afterTileVisit(std::span<const Wire> route, size_t fragment)
 {
     if (fragment >= route.size())
@@ -976,6 +1196,8 @@ size_t afterTileVisit(std::span<const Wire> route, size_t fragment)
     });
 }
 
+// Find the boundary immediately after the route's first Takeoff.
+// Called by trimNetRouteToTakeoff().
 size_t firstTakeoffEnd(const std::vector<Wire> &route)
 {
     const size_t first = firstRouteMatch(0, route.size(), [&](size_t index)
@@ -987,6 +1209,8 @@ size_t firstTakeoffEnd(const std::vector<Wire> &route)
     return first == route.size() ? first : first + 1;
 }
 
+// Find the end of a route after excluding trailing Tile pin fragments.
+// Called by retainedRoutePrefixSize() and unrouteLastRouteStep().
 size_t endWithoutTilePins(const std::vector<Wire> &route)
 {
     const size_t pins = firstRouteMatch(0, route.size(), [&](size_t offset)
@@ -996,6 +1220,8 @@ size_t endWithoutTilePins(const std::vector<Wire> &route)
     return route.size() - pins;
 }
 
+// Recover the open Tile and node from the tail of a partial route.
+// Called by RouteDesign::routeDesign(), dumpContinuationOptionsLog(), dumpTaskLastHopOptions() and extendPartialRoute().
 bool partialRouteEndpoint(const std::vector<Wire> &route, Tile *&tile,
                           int &local, std::string &dst_wire)
 {
@@ -1061,17 +1287,24 @@ bool partialRouteEndpoint(const std::vector<Wire> &route, Tile *&tile,
     return false;
 }
 
+// Check whether the binding's stored route begins on a shared prefix.
+// No in-tree callers.
 bool routeHasSharedPrefix(rtl::NetRouteBinding &binding)
 {
     std::vector<Wire> *route = fpga::routeBindingStorage(binding);
     return route && !route->empty() && route->front().shared;
 }
 
+// Test whether the leading fragment of this route is shared.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection(), routeHasSharedBranchSuffix() and routeNeedsFanoutRepair().
 bool routeStartsWithSharedPrefix(const std::vector<Wire> *route)
 {
     return route && !route->empty() && route->front().shared;
 }
 
+// Detect the transition from a shared trunk to private branch fragments.
+// No in-tree callers.
+// The first private fragment after the shared prefix identifies a branch suffix.
 bool routeHasSharedBranchSuffix(const std::vector<Wire> *route)
 {
     if (!routeStartsWithSharedPrefix(route))
@@ -1091,6 +1324,8 @@ bool routeHasSharedBranchSuffix(const std::vector<Wire> *route)
     return false;
 }
 
+// Test whether a route includes any shared fragments.
+// Called by RouteDesign::checkSharedRoutePrefixOwners().
 bool routeHasSharedFragments(const std::vector<Wire> *route)
 {
     return route && std::any_of(route->begin(), route->end(),
@@ -1098,6 +1333,12 @@ bool routeHasSharedFragments(const std::vector<Wire> *route)
 }
 
 // Diagnostic names and counts.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::performMovingRelocation(),
+// RouteDesign::preemptTakeoff(), RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(),
+// RouteDesign::routePlacedConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskDebugMatches(),
+// RouteDesign::unrouteSourceTree(), auditMovingInputFailure(), extendPartialRoute(), routeTileCandidates(),
+// traceFixedConnection() and traceMovingConnection().
+// Filters are variable-length strings with separators and independent matches.
 bool routeDebugMatches(const char *env_name, const std::string &text)
 {
     const char *value = std::getenv(env_name);
@@ -1132,6 +1373,13 @@ bool routeDebugMatches(const char *env_name, const std::string &text)
     return false;
 }
 
+// Resolve a typed Crossbar node's physical name for diagnostics.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::routeFanoutConnection(), brutalLocalExitFailure(), dockingAttemptPath(),
+// dumpContinuationOptionsLog(), dumpFullRoutingState(), dumpRouteFragmentDiagnostics(),
+// dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), extendPartialRoute(), logDockingAttemptPaths(),
+// logDockingBackwardState(), logMovedSuffixLeaseAudit(), logTargetTileEntryTable(), srcCandidateOwnersForDump()
+// and visualizationNodeName().
 std::string nodeDebugName(const Tile &tile, fpga::CBNodeNameType type, int node)
 {
     if (!tile.cb_type || node < 0)
@@ -1143,23 +1391,31 @@ std::string nodeDebugName(const Tile &tile, fpga::CBNodeNameType type, int node)
     return name ? *name : std::string{};
 }
 
+// Reuse the stored annotation of an ingress DST while building Docking hops.
+// Called by dockGroundingFromSink(), routeBackwardToTakeoff(), terminalWires() and visitTypedGroundingEntries().
 fpga::InternedString dstName(const fpga::Tile &tile, int dst)
 {
-    if (const auto *name = tile.cb_type->nodeName(fpga::CB_NODE_DST, dst))
+    if (const auto *name = tile.cb_type->internedNodeName(fpga::CB_NODE_DST, dst))
         return *name;
     return {};
 }
 
+// Decode the signed horizontal offset in a packed jump.
+// No in-tree callers.
 int debugJumpDeltaX(int jump)
 {
     return debugDecodeSigned4((jump >> 8) & 0xf);
 }
 
+// Decode the signed vertical offset in a packed jump.
+// No in-tree callers.
 int debugJumpDeltaY(int jump)
 {
     return debugDecodeSigned4((jump >> 4) & 0xf);
 }
 
+// Count the populated node positions in a mask.
+// Called by countDeadendBits().
 size_t countSetBits(NodeMask value)
 {
     size_t count = 0;
@@ -1172,6 +1428,9 @@ size_t countSetBits(NodeMask value)
     return count;
 }
 
+// Count marked SRC dead ends across the device.
+// Called by RouteDesign::routeDesign().
+// Each Tile has its own dead-end mask whose population contributes to the total.
 size_t countDeadendBits()
 {
     size_t count = 0;
@@ -1183,6 +1442,9 @@ size_t countDeadendBits()
     return count;
 }
 
+// Count Tiles containing at least one SRC marked as a dead end.
+// Called by RouteDesign::routeDesign().
+// Each Tile contributes once if any bit in its own dead-end mask is set.
 size_t countDeadendTiles()
 {
     size_t count = 0;

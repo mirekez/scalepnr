@@ -64,21 +64,6 @@ double calibratedWireDelay(const PlaceTimingCalibration& calibration,
     return delay;
 }
 
-// Incremental placement must account for the geometry of later runs before
-// freezing the current one. Pending cells have whole-design Outline targets,
-// but no physical resource yet. Ordinary unplaced cells retain the old model.
-fpga::Coord timingPosition(const PlaceTiming& owner, const rtl::Inst* inst)
-{
-    if (!inst) return {-1, -1};
-    if (inst->tile.peer) return inst->coord;
-    if (!inst->pnr_pending || !owner.tech || inst->outline.x < 0 || inst->outline.y < 0)
-        return {-1, -1};
-    const auto& place = owner.tech->place;
-    if (place.fpga_width <= 0 || place.fpga_height <= 0) return {-1, -1};
-    return {std::clamp(static_cast<int>(inst->outline.x*place.aspect_x), 0, place.fpga_width-1),
-            std::clamp(static_cast<int>(inst->outline.y*place.aspect_y), 0, place.fpga_height-1)};
-}
-
 struct AnalysisContext
 {
     PlaceTiming& owner;
@@ -90,12 +75,14 @@ struct AnalysisContext
     int outline_width = 0;
     int outline_height = 0;
 
+    // Resolve timing coordinates with the analysis's optional Outline grid.
+    // Called by wireDelay(), evaluateInput() and placement force accumulation.
     fpga::Coord positionOf(const rtl::Inst* inst) const
     {
         if (!inst) return {-1, -1};
         if (inst->tile.peer) return inst->coord;
         if (outline_width <= 0 || outline_height <= 0)
-            return timingPosition(owner, inst);
+            return owner.estimatedCellPosition(inst);
         if (inst->outline.x < 0 || inst->outline.y < 0) return {-1, -1};
         const float scale_x = static_cast<float>(outline_width)/OutlineDesign::mesh_width;
         const float scale_y = static_cast<float>(outline_height)/OutlineDesign::mesh_height;
@@ -372,13 +359,7 @@ PlaceTimingAnalysis PlaceTiming::prepareOutlinePlacementGuide(
     clk::Timings& timings, int width, int height, double strength)
 {
     auto started = std::chrono::steady_clock::now();
-    AnalysisContext context{*this};
-    context.outline_width = width;
-    context.outline_height = height;
-    for (auto& [clock, infos] : timings.clocked_inputs)
-        for (auto& info : infos)
-            if (info.constrained) context.addEndpoint(clock, info);
-    auto analysis = context.finish(started);
+    auto analysis = analyze(timings, width, height);
     preparePlacementGuide(timings);
     decltype(placement_net_weights) factors;
     for (const auto& endpoint : analysis.endpoint_details) {
@@ -403,6 +384,22 @@ PlaceTimingAnalysis PlaceTiming::prepareOutlinePlacementGuide(
         std::chrono::steady_clock::now()-started).count();
     return analysis;
 }
+// Rebuilds the placement guide from a projected Outline timing analysis.
+// Called by OutlineDesign::optimizeOutline() and timing regressions.
+
+// Resolve a placed Tile coordinate or the Outline target of a pending cell.
+// Called by AnalysisContext::positionOf(), PlaceTimingPrepared::Impl::wireDelay(), estimateWireDelay() and PlaceSorting::run().
+fpga::Coord PlaceTiming::estimatedCellPosition(const rtl::Inst* inst) const
+{
+    if (!inst) return {-1, -1};
+    if (inst->tile.peer) return inst->coord;
+    if (!inst->pnr_pending || !tech || inst->outline.x < 0 || inst->outline.y < 0)
+        return {-1, -1};
+    const auto& place = tech->place;
+    if (place.fpga_width <= 0 || place.fpga_height <= 0) return {-1, -1};
+    return {std::clamp(static_cast<int>(inst->outline.x*place.aspect_x), 0, place.fpga_width-1),
+            std::clamp(static_cast<int>(inst->outline.y*place.aspect_y), 0, place.fpga_height-1)};
+}
 
 double PlaceTiming::estimateWireDelay(const rtl::Conn& sink_input,
                                       const rtl::Conn& driver_output) const
@@ -412,12 +409,14 @@ double PlaceTiming::estimateWireDelay(const rtl::Conn& sink_input,
     return estimateWireDelay(sink_input, driver_output, fanout);
 }
 
+// Calibrate a connection's wire delay from its timing coordinates and fanout.
+// Called by estimateWireDelay() and PlaceTimingPrepared::Impl::wireDelay().
 double PlaceTiming::estimateWireDelay(const rtl::Conn& sink_input,
                                       const rtl::Conn& driver_output,
                                       size_t fanout) const
 {
-    const auto sink = timingPosition(*this, sink_input.inst_ref.peer);
-    const auto driver = timingPosition(*this, driver_output.inst_ref.peer);
+    const auto sink = estimatedCellPosition(sink_input.inst_ref.peer);
+    const auto driver = estimatedCellPosition(driver_output.inst_ref.peer);
     if (sink.x < 0 || driver.x < 0) {
         return 0;
     }
@@ -429,8 +428,18 @@ double PlaceTiming::estimateWireDelay(const rtl::Conn& sink_input,
 
 PlaceTimingAnalysis PlaceTiming::analyze(clk::Timings& timings)
 {
+    return analyze(timings, 0, 0);
+}
+// Evaluates setup timing with the current committed and pending geometry.
+// Called by placement stages and timing tests.
+
+PlaceTimingAnalysis PlaceTiming::analyze(clk::Timings& timings,
+                                         int outline_width, int outline_height)
+{
     auto started = std::chrono::steady_clock::now();
     AnalysisContext context{*this};
+    context.outline_width = outline_width;
+    context.outline_height = outline_height;
 
     for (auto& [clock, infos] : timings.clocked_inputs) {
         for (auto& info : infos) {
@@ -441,6 +450,9 @@ PlaceTimingAnalysis PlaceTiming::analyze(clk::Timings& timings)
 
     return context.finish(started);
 }
+// Evaluates setup timing from placed coordinates or projected Outline targets.
+// Called by placement stages, prepareOutlinePlacementGuide(), and timing tests.
+// Each constrained endpoint needs its own path and slack evaluation.
 
 void PlaceTiming::correctSetupTiming(PlaceTimingEndpoint& endpoint) const
 {
@@ -538,11 +550,13 @@ struct PlaceTimingPrepared::Impl
         return id;
     }
 
+    // Evaluate a prepared input wire with its cached fanout term.
+    // Called by evaluateInput().
     double wireDelay(const Input& input) const
     {
         if (!input.sink || !input.driver ||
-            timingPosition(owner, input.sink->inst_ref.peer).x < 0 ||
-            timingPosition(owner, input.driver->inst_ref.peer).x < 0) return 0;
+            owner.estimatedCellPosition(input.sink->inst_ref.peer).x < 0 ||
+            owner.estimatedCellPosition(input.driver->inst_ref.peer).x < 0) return 0;
         return owner.estimateWireDelay(*input.sink, *input.driver, 1) +
             input.fanout_log2 * owner.calibration.extra_fanout_ns;
     }

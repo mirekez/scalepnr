@@ -1,0 +1,358 @@
+#include "Mesh.h"
+#include "RegBunch.h"
+#include "RouteTaskTiming.h"
+#include "on_return.h"
+
+#include <array>
+#include <cstdlib>
+#include <iostream>
+#include <optional>
+#include <streambuf>
+
+namespace routing_engines
+{
+namespace
+{
+
+// Expire the routing stage on a selected Moving trace event.
+// Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput(),
+// checkDeadlineOnPlacementAnchor() and checkDeadlineBetweenQueuedTasks().
+class ExpireOnMovingTrace : public std::streambuf
+{
+public:
+    enum class Trigger { connection_begin, fanout_end, placement_anchor };
+
+private:
+    pnr::RouteDesign &router;
+    std::streambuf *previous;
+    std::string_view connection_name;
+    Trigger trigger;
+    bool expired = false;
+
+public:
+    bool transit_after_expiration = false;
+
+    // Observe the existing trace stream while the regression runs.
+    // Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput(),
+    // checkDeadlineOnPlacementAnchor() and checkDeadlineBetweenQueuedTasks().
+    explicit ExpireOnMovingTrace(pnr::RouteDesign &route,
+                                 std::string_view connection_name,
+                                 Trigger trigger = Trigger::connection_begin)
+        : router(route), previous(std::cout.rdbuf(this)),
+          connection_name(connection_name), trigger(trigger) {}
+
+    // Leave the current output stream in place for the rest of the runner.
+    // Called on scope exit in the connection-profile fixtures.
+    ~ExpireOnMovingTrace() override { std::cout.rdbuf(previous); }
+
+private:
+    // Trigger cancellation on the selected trace event and observe subsequent transit.
+    // Called by std::cout when Moving writes its connection or placement trace.
+    std::streamsize xsputn(const char *data, std::streamsize size) override
+    {
+        const std::string_view line(data, static_cast<size_t>(size));
+        transit_after_expiration |= expired && line.starts_with("FORWARD_STATE ");
+        const bool expire =
+            (trigger == Trigger::connection_begin && line.starts_with("CONNECTION_BEGIN ") &&
+                line.contains(connection_name)) ||
+            (trigger == Trigger::fanout_end && line.starts_with("CONNECTION_END ") &&
+                line.contains(connection_name) && line.contains("success=true") &&
+                router.moving_stage && !router.moving_trunks_stage) ||
+            (trigger == Trigger::placement_anchor && line.starts_with("FORWARD_ANCHOR "));
+        if (expire)
+        {
+            expired = true;
+            router.route_stage_deadline_enabled = true;
+            router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+        }
+        return previous->sputn(data, size);
+    }
+
+    // Forward a single profile character to the original output buffer.
+    // Called by std::cout when it terminates the profile line.
+    int_type overflow(int_type value) override
+    {
+        return traits_type::eq_int_type(value, traits_type::eof())
+            ? traits_type::not_eof(value) : previous->sputc(traits_type::to_char_type(value));
+    }
+};
+
+// Expire Moving destinations after the sink and one of its drivers publish new placements.
+// Called by case713() to check cancellation inside recursive Moving Trunks.
+void checkDeadlineAfterPublishedMove()
+{
+    Mesh mesh;
+    const Coord source{0, 3}, old{9, 3}, selected{4, 3};
+    const Coord upstream{0, 7}, driver_old{1, 6}, driver_new{4, 4};
+    auto &stationary = mesh.cell(source, "trigger_driver", {{"O", true}});
+    auto &sink = mesh.cell(old, "moving_sink", {{"I0", false}, {"I1", false}}, true);
+    auto &driver = mesh.cell(driver_old, "moving_input", {{"I0", false}, {"O", true}}, true);
+    auto &control = mesh.cell(upstream, "upstream_driver", {{"O", true}});
+    stationary.outline.fixed = control.outline.fixed = true;
+    mesh.packable(selected);
+    mesh.packable(driver_new);
+
+    auto &trigger = mesh.net(stationary, "O", sink, "I0", "trigger");
+    auto &input = mesh.net(driver, "O", sink, "I1", "other_input");
+    auto &deadline = mesh.net(control, "O", driver, "I0", "deadline_input");
+    const auto trigger_task = mesh.task(trigger, stationary, sink);
+    const auto driver_task = mesh.task(input, driver, sink, "I1");
+    const auto nested_task = mesh.task(deadline, control, driver);
+
+    const auto grounded = mesh.line({source, {2, 3}, selected});
+    mesh.jump(driver_old, {2, 6}, output_local, 40, 1, true);
+    Route other{mesh.pin(driver_new, output_local, true),
+                mesh.jump(driver_new, selected, output_local, 45, 1, true)};
+    mesh.ground(other, selected, 45, secondary_local);
+    mesh.line({{2, 7}, driver_new});
+    mesh.finalize();
+
+    constexpr const char *profile = "SCALEPNR_PROFILE_TASK_NET";
+    std::optional<std::string> previous;
+    if (const char *setting = std::getenv(profile))
+        previous = setting;
+    on_return restore_profile([&]
+    {
+        if (previous)
+            setenv(profile, previous->c_str(), 1);
+        else
+            unsetenv(profile);
+    });
+    setenv(profile, "deadline_input", 1);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    ExpireOnMovingTrace expire(router, "deadline_input");
+    std::string reason;
+    const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
+    require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
+            "a nested input reported a hard failure instead of returning the expired stage: " + reason);
+    require(sink.coord == selected && driver.coord == driver_new,
+            "deadline cancellation discarded a published endpoint placement");
+    expectPath(mesh.route(trigger_task), grounded);
+    expectPath(mesh.route(driver_task), other);
+    require(!router.routeTaskIsComplete(nested_task), "the expired input was marked complete");
+    mesh.audit();
+}
+
+// Stop the parent destination task when its published driver's output hits the deadline.
+// Called by case713() after cancellation inside recursive Moving Trunks.
+void checkDeadlineOnNestedOutput()
+{
+    Mesh mesh;
+    const Coord source{0, 3}, old{9, 3}, selected{4, 3}, output_sink{9, 8};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(old, "moving_sink", {{"I0", false}, {"O", true}}, true);
+    auto &load = mesh.cell(output_sink, "output_sink", {{"I0", false}}, true);
+    driver.outline.fixed = true;
+    mesh.packable(selected);
+    auto &trigger = mesh.net(driver, "O", sink, "I0", "trigger");
+    auto &output = mesh.net(sink, "O", load, "I0", "deadline_output");
+    const auto trigger_task = mesh.task(trigger, driver, sink);
+    const auto output_task = mesh.task(output, sink, load);
+    const auto grounded = mesh.line({source, {2, 3}, selected});
+    mesh.store(output_task, mesh.line({old, {9, 6}, output_sink}));
+    mesh.line({selected, {6, 5}, {7, 6}});
+    mesh.finalize();
+
+    constexpr const char *profile = "SCALEPNR_PROFILE_TASK_NET";
+    std::optional<std::string> previous;
+    if (const char *setting = std::getenv(profile))
+        previous = setting;
+    on_return restore_profile([&]
+    {
+        if (previous)
+            setenv(profile, previous->c_str(), 1);
+        else
+            unsetenv(profile);
+    });
+    setenv(profile, "deadline_output", 1);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    ExpireOnMovingTrace expire(router, "deadline_output");
+    std::string reason;
+    const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
+    require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
+            "the parent move reported completion after its output expired: " + reason);
+    require(sink.coord == selected, "deadline discarded the published destination move");
+    expectPath(mesh.route(trigger_task), grounded);
+    require(!router.routeTaskIsComplete(output_task), "the expired output was marked complete");
+    mesh.audit();
+}
+
+// Expire Moving destinations between selecting a forward anchor and entering its Crossbar.
+// Called by case713() to check forward transit cancellation.
+void checkDeadlineOnPlacementAnchor()
+{
+    Mesh mesh;
+    const Coord source{0, 3}, old{9, 3}, selected{4, 3};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(old, "sink", {{"I0", false}}, true);
+    driver.outline.fixed = true;
+    mesh.packable(selected);
+    auto &net = mesh.net(driver, "O", sink, "I0", "deadline_placement");
+    const auto task = mesh.task(net, driver, sink);
+    mesh.line({source, {2, 3}, selected});
+    mesh.finalize();
+
+    constexpr const char *debug = "SCALEPNR_DEBUG_FORWARD_NET";
+    std::optional<std::string> previous;
+    if (const char *setting = std::getenv(debug))
+        previous = setting;
+    on_return restore_debug([&]
+    {
+        if (previous)
+            setenv(debug, previous->c_str(), 1);
+        else
+            unsetenv(debug);
+    });
+    setenv(debug, "deadline_placement", 1);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    ExpireOnMovingTrace expire(router, "deadline_placement", ExpireOnMovingTrace::Trigger::placement_anchor);
+    std::string reason;
+    const bool complete = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
+            "the placement trace did not return the expired stage: " + reason);
+    require(!expire.transit_after_expiration,
+            "the placement trace still expanded Crossbar states after the stage deadline");
+    require(sink.coord == old && !router.routeTaskIsComplete(task),
+            "the expired placement trace moved the sink or completed its binding");
+    mesh.audit();
+}
+
+// Return an expired Moving destination attempt to the stage scheduler for its timeout report.
+// Called by case713() to check cancellation before publishing a placement.
+void checkDeadlineBeforePlacement()
+{
+    Mesh mesh;
+    const Coord source{0, 3}, old{9, 3}, selected{4, 3};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(old, "sink", {{"I0", false}}, true);
+    driver.outline.fixed = true;
+    mesh.packable(selected);
+    auto &net = mesh.net(driver, "O", sink, "I0", "data");
+    const auto task = mesh.task(net, driver, sink);
+    mesh.line({source, {2, 3}, selected});
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.preserve_routes = router.moving_stage = true;
+    router.moving_focus_inst = &sink;
+    router.route_todo.push_back(task);
+    router.route_stage_deadline_enabled = true;
+    router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    pnr::MovingStageState<Task> moving;
+    std::array<pnr::route_detail::RouteStageReport, 6> reports{};
+    int low_progress = 0;
+    bool ordinary_failure_reported = false;
+    const bool complete = router.performMovingRelocation(moving, low_progress, reports,
+        [&](const char *) { ordinary_failure_reported = true; });
+
+    require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed &&
+                !ordinary_failure_reported,
+            "Moving did not hand its expired search back for the stage timeout report");
+    require(!router.route_deadline_diagnostics,
+            "an already expired Moving stage enabled full congestion diagnostics");
+    require(sink.coord == old && !router.routeTaskIsComplete(task),
+            "deadline cancellation moved the sink or completed the outstanding task");
+    mesh.audit();
+}
+
+// Report a stage timeout when the heartbeat reaches another pending Fanout.
+// Called by case713() after the individual relocation cases.
+// Register each admitted sink and keep the scheduler's environment local to this fixture.
+void checkDeadlineBetweenQueuedTasks()
+{
+    Mesh mesh;
+    const Coord source{1, 4}, fork{4, 4}, existing{6, 4}, left{5, 5}, right{5, 3};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &trunk_sink = mesh.cell(existing, "trunk_sink", {{"I0", false}});
+    auto &first = mesh.cell(left, "first", {{"I0", false}});
+    auto &second = mesh.cell(right, "second", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", trunk_sink, "I0", "deadline_fanout");
+    mesh.net(driver, "O", first, "I0", "deadline_fanout");
+    mesh.net(driver, "O", second, "I0", "deadline_fanout");
+    const auto retained = mesh.task(net, driver, trunk_sink);
+    const auto left_task = mesh.task(net, driver, first);
+    const auto right_task = mesh.task(net, driver, second);
+    const Route trunk = mesh.line({source, fork, existing});
+    mesh.jump(fork, left, landing_node);
+    mesh.jump(fork, right, landing_node);
+    Route terminal;
+    mesh.ground(terminal, left, landing_node);
+    terminal.clear();
+    mesh.ground(terminal, right, landing_node);
+
+    auto &other = mesh.cell({0, 1}, "other_driver", {{"O", true}});
+    auto &other_sink = mesh.cell({1, 1}, "other_sink", {{"I0", false}});
+    mesh.net(other, "O", other_sink, "I0", "other");
+    mesh.line({{0, 1}, {1, 1}});
+    mesh.finalize();
+    mesh.store(retained, trunk);
+    std::list<Referable<pnr::RegBunch>> bunches;
+    for (auto *sink : {&trunk_sink, &first, &second, &other_sink})
+    {
+        auto &bunch = bunches.emplace_back();
+        bunch.reg = sink;
+        bunch.size = bunch.size_comb = 1;
+    }
+
+    constexpr std::array settings{
+        std::pair{"SCALEPNR_ROUTE_HEARTBEAT", "1"},
+        std::pair{"SCALEPNR_PROFILE_TASK_NET", "deadline_fanout"},
+        std::pair{"SCALEPNR_ROUTE_FANOUT_TIMEOUT", "0.000000001"},
+    };
+    std::array<std::optional<std::string>, settings.size()> previous;
+    for (size_t i = 0; i < settings.size(); ++i)
+    {
+        const auto [name, value] = settings[i];
+        if (const char *setting = std::getenv(name))
+            previous[i] = setting;
+        setenv(name, value, 1);
+    }
+    on_return restore_settings([&]
+    {
+        for (size_t i = 0; i < settings.size(); ++i)
+            if (previous[i])
+                setenv(settings[i].first, previous[i]->c_str(), 1);
+            else
+                unsetenv(settings[i].first);
+    });
+
+    auto &router = mesh.router;
+    router.preserve_routes = true;
+    ExpireOnMovingTrace expire(router, "deadline_fanout", ExpireOnMovingTrace::Trigger::fanout_end);
+    std::string failure;
+    try
+    {
+        router.routeDesign(bunches);
+    }
+    catch (const std::runtime_error &error)
+    {
+        failure = error.what();
+    }
+    require(router.route_stage_deadline_expired && failure.contains("Moving destinations timeout"),
+            "the heartbeat did not report the stage deadline: " + failure);
+    require(router.routeTaskIsComplete(left_task) != router.routeTaskIsComplete(right_task),
+            "exactly one Fanout must complete before the deadline");
+    expectPath(mesh.route(retained), trunk);
+    mesh.audit();
+}
+
+} // namespace
+
+// Keep Moving stage cancellation with the scheduler both before and after publishing placements.
+// Called by runRoutingEngineRegression() for 7.13_moving_preserves_deadline_cancellation.
+void case713()
+{
+    checkDeadlineBeforePlacement();
+    checkDeadlineAfterPublishedMove();
+    checkDeadlineOnNestedOutput();
+    checkDeadlineOnPlacementAnchor();
+    checkDeadlineBetweenQueuedTasks();
+}
+
+} // namespace routing_engines

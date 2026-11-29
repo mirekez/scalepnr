@@ -2,6 +2,7 @@
 #include "Tech.h"
 #include "Wire.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
@@ -84,8 +85,8 @@ struct Fixture {
       edge({1,1},{1,2},200,180,260);
       edge({1,2},{2,1},260,181,20);
     }
-    // This sibling must remain complete after the cut, just like the other
-    // completed branches in the real failure. It does not use JOINT33.
+    // This same-net sibling bypasses the contested JOINT. It survives a
+    // successful Repair and is released when Repair exhausts the bypass.
     edge({0,1},{4,2},300,102,222,true); terminal({4,2},222);
     edge({0,0},{1,0},300,110,210,true); terminal({1,0},210);
     edge({1,0},{1,1},210,111,201);
@@ -179,7 +180,7 @@ struct FanoutBudget {
 };
 }
 
-// Verify fixed connections finish in place or stop with their real blocked binding.
+// Verify fixed connections repair in place or release the exhausted net.
 // Used by fixed endpoint routing and its deadline and blocked controls.
 void fixed_endpoint_routing_regression(int mode) {
   debug_level=1;
@@ -200,17 +201,25 @@ void fixed_endpoint_routing_regression(int mode) {
   }
   require(f.complete(*f.request,*f.request_sink),
           "Basic Grounding did not complete its replacement before the handoff");
-  require(f.complete(*f.signal,*f.stable),
-          "preemption damaged the independent stable branch");
-  auto* owner=f.route(*f.signal,*f.owner);
-  require(owner && !owner->empty(),"retained owner route disappeared");
+  const auto *owner=f.route(*f.signal,*f.owner);
+  require(owner,"owner route binding disappeared");
   if (blocked) {
-    // The detached private island may be released before angle continuation.
-    // Failure must remain explicit and must never mark the binding complete.
-    require(!failure.empty() && f.tech.route.route_stage_failed &&
-            !fpga::isRouteComplete(*owner),
-            "blocked repair was silently accepted as a complete binding");
+    const auto *sibling=f.route(*f.signal,*f.stable);
+    require(failure.starts_with("routing failed: Moving Trunks failed:") &&
+            f.tech.route.route_stage_failed && f.tech.route.moving_trunks_stage,
+            "the requeued trunk did not reach its terminal Moving failure: "+failure);
+    require(owner->empty() && sibling && sibling->empty() &&
+            !f.device.getTile(3,1)->isPinNodeLeased(80) &&
+            !f.device.getTile(4,2)->isPinNodeLeased(80),
+            "exhausted Repair retained wires or Grounding on the released net");
+    const auto &suffixes=f.tech.route.fanout_route_todo;
+    require(std::any_of(suffixes.begin(), suffixes.end(), [&](const auto &task) {
+      return task.net==f.signal && task.from==f.source && task.to==f.stable &&
+             task.from_port=="O" && task.to_port=="I0" && task.fanout;
+    }), "released sibling did not wait for the replacement trunk");
   } else {
+    require(f.complete(*f.signal,*f.stable),
+            "successful Repair damaged the stable branch");
     require(failure.empty(),"fixed owner was rejected without wire-only routing: "+failure);
     require(f.complete(*f.signal,*f.owner),
             "free bypass did not repair the fixed owner's retained route");

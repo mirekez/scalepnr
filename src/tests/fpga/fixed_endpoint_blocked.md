@@ -1,11 +1,11 @@
 # fixed_endpoint_blocked
 
 Verify routing with two fixed endpoints when the requester needs occupied transit.
-Check that the original binding either completes in place or has an explicit stage failure.
+Check whole-net release when the fixed incumbent has no remaining route.
 
 ## Fixture
 
-- Route the incumbent and an independent stable sibling before adding the requester.
+- Route the incumbent and a stable sibling on the same net before adding the requester.
 - Use a real occupied JOINT on the incumbent's transit.
 - Remove the original owner's repair bypass.
 - Hold the original source and both original sinks fixed.
@@ -15,16 +15,16 @@ Check that the original binding either completes in place or has an explicit sta
 ## Checks
 
 - Complete the requesting connection through Basic Grounding.
-- Keep the stable sibling route complete.
-- Keep the displaced binding registered.
-- Report the blocked binding as unfinished.
-- Check terminal stage failure.
+- Empty both the displaced route and its same-net sibling.
+- Release both sink Grounding leases and keep the net bindings registered.
+- Requeue the blocked trunk and park the sibling as a Fanout.
+- Require terminal failure from Moving Trunks after that retry.
 - Keep all original cell coordinates.
 - Keep both requester endpoints at their fixed placements.
 - Verify pin and CB leases agree with the live routes.
-- Accept the stage handoff based on ownership and completion.
+- Preserve the new requester throughout that handoff.
 
 ## History
 
-Updated the fixture's stage checks for immediate post-cut repair.
+Updated the fixture when exhausted Repair began releasing every sink on its net.
 Run `ctest --test-dir build-release -R '^fpga.fixed_endpoint_blocked$'`.

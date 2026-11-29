@@ -9,6 +9,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -1395,6 +1396,115 @@ void connected_paths_are_not_sacrificed(bool newly_deficite)
               << " visited_new_endpoint=" << visited_new_endpoint << '\n';
 }
 
+// Check setup timing on an edge from a moved register to a later admission.
+// Called by main() in the pending_timing test for a tight and a relaxed capture.
+void pending_timing_is_checked_before_commit(bool tight)
+{
+    auto type = makeTileType();
+    resetDevice(type, 100, 100);
+    Fixture fixture;
+    auto* source = fixture.makeRegister("placed_source");
+    auto* moving = fixture.makeRegister("moving_register");
+    auto* pending = fixture.makeRegister("pending_capture");
+    fixture.connect(source, moving);
+    fixture.connect(moving, pending);
+    placeAt(source, {0, 20});
+    placeAt(moving, {40, 20});
+    source->outline.fixed = true;
+    pending->pnr_pending = true;
+    pending->outline.x = 95;
+    pending->outline.y = 20;
+
+    Referable<rtl::Clock> launch_clock(rtl::Clock{
+        .name="placed_clock", .period_ns=0.8, .duty=50});
+    Referable<rtl::Clock> capture_clock(rtl::Clock{
+        .name="pending_clock", .period_ns=tight ? 0.9 : 5.0, .duty=50});
+    clk::Timings timings;
+    addEndpoint(timings, launch_clock, fixture.conn(moving, "D"));
+    addEndpoint(timings, capture_clock, fixture.conn(pending, "D"));
+    technology::Tech::clocked_ports.clear();
+    technology::Tech::clocked_ports.emplace("FD", "C");
+    technology::Tech tech;
+    tech.place.aspect_x = tech.place.aspect_y = 1;
+    tech.place.fpga_width = tech.place.fpga_height = 100;
+    timings.tech = &tech;
+    pnr::PlaceTiming timing;
+    timing.tech = &tech;
+    timings.calculateTimings();
+    const auto before = timing.analyze(timings);
+    moving->coord.x = 25;
+    const auto candidate = timing.analyze(timings);
+    moving->coord.x = 40;
+    require(tight ? candidate.worst_slack_ns < before.worst_slack_ns - 0.2
+                  : candidate.worst_slack_ns > before.worst_slack_ns,
+            "fixture did not distinguish the capture's timing constraints");
+
+    pnr::PlaceSorting sorting;
+    sorting.tech = &tech;
+    const auto result = sorting.run(timings, {source, moving, pending});
+    require(result.after.worst_slack_ns >= before.worst_slack_ns - 1e-9,
+            "Sorting regressed setup timing on the pending capture");
+    require(!pending->tile.peer, "Sorting admitted the pending capture");
+    if (!tight)
+        require(result.accepted_moves > 0 && moving->coord.x < 40,
+                "Sorting rejected an improvement with slack at the pending capture");
+}
+
+// Preserve progress on a more critical tie when a neighboring endpoint improves.
+// Called by main() in the tie_convergence fixture.
+// The tied endpoint needs both launch paths to exercise the real predictor.
+void critical_tie_progress_survives_neighbor_move()
+{
+    auto type = makeTileType();
+    resetDevice(type, 40, 24);
+    Fixture fixture;
+    auto* moving = fixture.makeRegister("moving_launch");
+    auto* fixed = fixture.makeRegister("fixed_launch");
+    auto* logic = fixture.makeCombinational("tie_logic", 2);
+    auto* worse = fixture.makeRegister("worse_capture");
+    auto* neighbor = fixture.makeRegister("neighbor_capture");
+    auto* extra = fixture.makeRegister("extra_load");
+    fixture.connect(moving, logic);
+    fixture.connect(fixed, logic, "D1");
+    fixture.connect(logic, worse);
+    fixture.connect(moving, neighbor);
+    fixture.connect(fixed, extra);
+    placeAt(moving, {22, 9});
+    placeAt(fixed, {2, 9});
+    placeAt(logic, {12, 9});
+    placeAt(worse, {12, 9});
+    placeAt(neighbor, {26, 9});
+    fixed->outline.fixed = logic->outline.fixed = worse->outline.fixed = neighbor->outline.fixed = true;
+    Referable<rtl::Clock> critical_clock(rtl::Clock{
+        .name="critical_clock", .period_ns=0.3, .duty=50});
+    Referable<rtl::Clock> neighbor_clock(rtl::Clock{
+        .name="neighbor_clock", .period_ns=0.105, .duty=50});
+    clk::Timings timings;
+    addEndpoint(timings, critical_clock, fixture.conn(worse, "D"));
+    addEndpoint(timings, neighbor_clock, fixture.conn(neighbor, "D"));
+    auto& path = timings.clocked_inputs[&critical_clock].front().path;
+    for (const char* port : {"D", "D1"}) {
+        auto& branch = path.sub_paths.emplace_back();
+        branch.data_in = fixture.conn(logic, port);
+        branch.data_output = branch.data_in->follow();
+    }
+    technology::Tech::clocked_ports.clear();
+    technology::Tech::clocked_ports.emplace("FD", "C");
+    technology::Tech tech;
+    tech.place.aspect_x = tech.place.aspect_y = 1;
+    tech.comb_delays.map["LUT1"] = {2, {0.05, 0.05}};
+    timings.tech = &tech;
+    pnr::PlaceSorting sorting;
+    sorting.tech = &tech;
+    sorting.config.maximum_passes = 8;
+    const auto result = sorting.run(timings, {moving, fixed, logic, worse, neighbor});
+    require(result.moves.size() == 2 && moving->coord == fpga::Coord{21, 9},
+            "the healthier move restored a worse endpoint's critical tie");
+    require(std::abs(result.moves[0].slack_before_ns - result.moves[0].slack_after_ns) < 1e-9
+                && result.moves[1].slack_after_ns > result.moves[1].slack_before_ns,
+            "the fixture did not commit both kinds of timing progress");
+}
+
 void tied_launch_paths_are_repaired()
 {
     auto type=makeTileType(); resetDevice(type,24,24);
@@ -1431,9 +1541,21 @@ void tied_launch_paths_are_repaired()
 
 }
 
-int main()
+// Run the Sorting fixture suite or a focused timing regression.
+// Called by CTest for placing.sorting, placing.sorting_pending_timing and placing.sorting_tied_progress.
+// The full suite also checks each distinct fallback mode.
+int main(int argc, char** argv)
 {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "tie_convergence") {
+            critical_tie_progress_survives_neighbor_move();
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "pending_timing") {
+            pending_timing_is_checked_before_commit(true);
+            pending_timing_is_checked_before_commit(false);
+            return 0;
+        }
         tied_launch_paths_are_repaired();
         cascadeRepairsDirection(pnr::PlaceSortingDirection::north, true);
         competing_branch_is_checked_before_commit(false);

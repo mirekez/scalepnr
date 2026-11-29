@@ -99,8 +99,8 @@ measured before claiming a reduction in preemptions or successful completion.
   eligible connections. Report timing as well; a timing allowance must never
   hide an unplaced cell or incomplete route.
 - Freeze completed cells using their fixed flag. Later Outline, smearing,
-  timing refinement, Sorting, Swapping and routing-driven movement must not
-  change their coordinates or packing positions.
+  timing refinement, Sorting and Swapping preserve their placements. Moving
+  can reopen a completed logic placement under the routing rules above.
 - `pnr_preserved` is not preemption protection: validated
   Takeoff/Grounding may cut eligible transit from earlier runs and repair it
   within the current run. Infrastructure protection and endpoint protections

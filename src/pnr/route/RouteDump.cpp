@@ -21,10 +21,11 @@ using namespace fpga;
 namespace pnr
 {
 
-// Diagnostic only: exhaust focus positions using the same cluster orders and
-// preview legality as Moving. Original placements and all leases stay intact.
-// Check legal packing positions for one diagnostic candidate Tile.
-// Used by dumpFailurePlacementMap.
+// Diagnostic only: exhaust focus positions using the same cluster orders and preview legality as Moving.
+// Called by dumpFailurePlacementMap().
+//
+// Original placements and all leases stay intact. Check legal packing positions for one diagnostic candidate
+// Tile.
 static std::vector<int>
 failurePackingPositions(fpga::Tile &tile, rtl::Inst &focus,
                         const std::vector<std::vector<rtl::Inst *>> &orders,
@@ -45,6 +46,9 @@ failurePackingPositions(fpga::Tile &tile, rtl::Inst &focus,
     {
         std::vector<Saved> entries;
 
+        // Restore the saved Tile references, coordinates and positions of the inspected instances.
+        // Called on scope exit in failurePackingPositions().
+        // Each instance has its own saved Tile, coordinates and element position.
         ~Restore()
         {
             for (auto &old : entries)
@@ -117,10 +121,11 @@ failurePackingPositions(fpga::Tile &tile, rtl::Inst &focus,
     return result;
 }
 
-// Stream every tile, including empty/unvisited tiles, before any preview
-// detaches refs.
+// Stream every tile, including empty/unvisited tiles, before any preview detaches refs.
+// Called by RouteDesign::failRouting(), with calls in failure_placement_map.cpp.
+// The dump associates each occupied site with its Tile and placed instance.
+//
 // Report resource and crossbar contents across the live fabric.
-// Used by RouteDesign::failRouting.
 void dumpFailureTileContents(fpga::Device &device, std::ostream &out)
 {
     for (auto &tile : device.tile_grid)
@@ -171,10 +176,11 @@ void dumpFailureTileContents(fpga::Device &device, std::ostream &out)
 
 }
 
-// Packing is necessary, not sufficient: live positions include route-capacity
-// and mandatory-joint checks, but neither column proves all inputs can route.
+// Packing is necessary, not sufficient: live positions include route-capacity and mandatory-joint checks, but neither column proves all inputs can route.
+// Called by RouteDesign::failRouting(), with calls in failure_placement_map.cpp.
+// Candidate positions and placed elements must be mapped to their individual Tiles.
+//
 // Report packing and live placement candidates for the failed cell.
-// Used by RouteDesign::failRouting and failure_placement_map.cpp.
 std::vector<FailurePlacementCandidate>
 dumpFailurePlacementMap(fpga::Device &device, rtl::Inst &focus,
                         const std::vector<std::vector<rtl::Inst *>> &orders,
@@ -225,7 +231,7 @@ dumpFailurePlacementMap(fpga::Device &device, rtl::Inst &focus,
 }
 
 // Report live terminal options and reverse jump ownership.
-// Used by RouteDesign::failRouting and docking_test.cpp.
+// Called by RouteDesign::failRouting() and auditMovingInputFailure(), with calls in docking_test.cpp.
 void dumpBackwardTerminalReport(fpga::Tile &target, NodeMask pins,
                                 BackwardResolveIndex &index, int docking_radius,
                                 const std::vector<rtl::Net *> &design_nets,
@@ -361,7 +367,11 @@ void dumpBackwardTerminalReport(fpga::Tile &target, NodeMask pins,
 } // namespace pnr
 
 // Write the current bindings, fragments, and their live leases.
-// Used by RoutePreemption, RouteRepair, and routing fixtures.
+// Called by RouteHistoryScope::RouteHistoryScope(), RouteHistoryScope::~RouteHistoryScope(),
+// RouteRepair::repairFromSource() and auditRouteCompletion(), with calls in destination_output_island.cpp,
+// destination_prefix_output.cpp, fanout_complete_input.cpp, fanout_gap_replay.cpp,
+// fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp, fixed_endpoint_preemption.cpp, routing_test.cpp,
+// source_candidate_inputs.cpp and source_exhausted_retry.cpp.
 void fpga::dumpNetRouteHistory(rtl::Net &net, std::ostream &out)
 {
     auto name = [](rtl::Inst *inst)
@@ -431,7 +441,7 @@ namespace pnr::route_detail
 {
 
 // Keep failure artifacts together and overwrite the previous failed run.
-// Used by the routing scheduler and Moving failure reports.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(), auditMovingInputFailure() and clearFailureArtifacts().
 std::filesystem::path failureArtifactDirectory()
 {
     const char *configured = std::getenv("SCALEPNR_FAILURE_ARTIFACT_DIR");
@@ -467,7 +477,7 @@ namespace pnr::route_detail
 {
 
 // Return the diagnostic label for a route fragment.
-// Used by the fragment and full-state dumps.
+// Called by RouteDesign::moveUnfinishedCellImpl(), dumpFullRoutingState() and dumpRouteFragmentDiagnostics().
 std::string wireTypeForDump(const Wire &wire)
 {
     switch (wire.type)
@@ -486,7 +496,10 @@ std::string wireTypeForDump(const Wire &wire)
 }
 
 // Return the full name of a typed instance.
-// Used by the routing scheduler, Moving, and state dumps.
+// Called by RouteDesign::failRouting(), RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(), TaskCongestionDiagnostic::definition(),
+// TaskCongestionDiagnostic::reportActiveTasks(), dumpFullRoutingState(), dumpRouteTask(),
+// dumpTaskLastHopOptions(), movingInputEndpointFailure() and netRouteBindingSummary().
 std::string instNameForDump(const rtl::Inst *inst)
 {
     return inst && inst->cell_ref.peer
@@ -495,7 +508,7 @@ std::string instNameForDump(const rtl::Inst *inst)
 }
 
 // Return the cell type used in route reports.
-// Used by the task and last-hop dumps.
+// Called by TaskCongestionDiagnostic::definition(), dumpFullRoutingState(), dumpRouteTask() and dumpTaskLastHopOptions().
 std::string instTypeForDump(const rtl::Inst *inst)
 {
     return inst && inst->cell_ref.peer
@@ -504,7 +517,9 @@ std::string instTypeForDump(const rtl::Inst *inst)
 }
 
 // Return the Tile label used in routing reports.
-// Used by the routing scheduler and state dumps.
+// Called by dumpContinuationOptionsLog(), dumpFullRoutingState(), dumpRouteFragmentDiagnostics(),
+// dumpRouteTileCandidates(), dumpRouteTileStateLog(), dumpTargetCandidateSummaryLog(),
+// dumpTaskLastHopOptions(), logDockingBackwardState(), logTargetTileEntryTable() and routeTileCandidates().
 std::string tileNameForDump(const Tile *tile)
 {
     if (!tile)
@@ -521,16 +536,18 @@ std::string tileNameForDump(const Tile *tile)
 }
 
 // Format one Tile coordinate.
-// Used by the routing scheduler, Moving, and state dumps.
+// Called by RouteDesign::moveUnfinishedCellImpl(), TaskCongestionDiagnostic::definition(),
+// TaskCongestionDiagnostic::reportActiveTasks(), dumpFullRoutingState(), dumpRouteTileCandidates() and
+// dumpTaskLastHopOptions().
 std::string coordForDump(const Coord &coord)
 {
     return std::format("({}, {})", coord.x, coord.y);
 }
 
-// Write one route task in a stable text form so timeout dumps are
-// grep-friendly.
+// Write one route task in a stable text form so timeout dumps are grep-friendly.
+// Called by dumpFullRoutingState().
+//
 // Write one queued route task with its binding status.
-// Used by dumpFullRoutingState.
 void dumpRouteTask(std::ostream &out, const char *queue_name, size_t index,
                    const RouteDesign::RouteTask &task)
 {
@@ -551,10 +568,11 @@ void dumpRouteTask(std::ostream &out, const char *queue_name, size_t index,
         << " complete=" << (route && routeIsComplete(*route)) << '\n';
 }
 
-// Show endpoint route-tile candidates so blocked tasks can be checked against
-// placement-derived access points.
+// Show endpoint route-tile candidates so blocked tasks can be checked against placement-derived access points.
+// Called by TaskCongestionDiagnostic::definition(), auditMovingInputFailure(), dumpBasicUnfinishedDiagnosticsLog() and dumpTaskLastHopOptions().
+// Each candidate has a distinct Tile and position in the diagnostic list.
+//
 // Write the candidate Tiles for one endpoint.
-// Used by the last-hop and unfinished-task dumps.
 void dumpRouteTileCandidates(std::ostream &out, rtl::Inst *inst,
                              const std::string &port, bool output)
 {
@@ -586,10 +604,10 @@ void dumpRouteTileCandidates(std::ostream &out, rtl::Inst *inst,
 
 }
 
-// Print candidate route tiles and entry masks for the destination pin, separate
-// from the current partial endpoint.
+// Print candidate route tiles and entry masks for the destination pin, separate from the current partial endpoint.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl() and dumpBasicUnfinishedDiagnosticsLog().
+//
 // Log target candidates and their terminal ownership.
-// Used by the routing scheduler, Moving, and unfinished-task dumps.
 void dumpTargetCandidateSummaryLog(const RouteDesign::RouteTask &task,
                                    size_t task_index)
 {
@@ -729,10 +747,10 @@ void dumpTargetCandidateSummaryLog(const RouteDesign::RouteTask &task,
 
 }
 
-// Record the possible final-tile choices for unfinished routes plus current
-// state masks.
+// Record the possible final-tile choices for unfinished routes plus current state masks.
+// Called by dumpFullRoutingState().
+//
 // Write routing choices at the last hop of a task.
-// Used by dumpFullRoutingState.
 void dumpTaskLastHopOptions(std::ostream &out, const char *queue_name,
                             size_t index, const RouteDesign::RouteTask &task)
 {
@@ -840,7 +858,7 @@ void dumpTaskLastHopOptions(std::ostream &out, const char *queue_name,
 }
 
 // List set bits in a bounded diagnostic string.
-// Used by the routing scheduler and state dumps.
+// Called by RouteDesign::failRouting(), dumpContinuationOptionsLog(), dumpRouteTileStateLog(), dumpTargetCandidateSummaryLog() and logDockingBackwardState().
 std::string maskBitsForDump(NodeMask value, size_t limit)
 {
     std::ostringstream out;
@@ -876,7 +894,8 @@ std::string maskBitsForDump(NodeMask value, size_t limit)
 }
 
 // Look up a live node owner for a report.
-// Used by routing decision logs and state dumps.
+// Called by dumpContinuationOptionsLog(), dumpRouteFragmentDiagnostics(), dumpTargetCandidateSummaryLog(),
+// logDockingBackwardState(), logMovedSuffixLeaseAudit() and srcCandidateOwnersForDump().
 std::string nodeOwnerForDump(Tile *tile, fpga::CBNodeNameType type, int node,
                              bool transit_only)
 {
@@ -890,7 +909,7 @@ std::string nodeOwnerForDump(Tile *tile, fpga::CBNodeNameType type, int node,
 }
 
 // Report the route binding that owns a SRC.
-// Used by the SRC-owner and continuation dumps.
+// Called by dumpContinuationOptionsLog().
 std::string srcOwnerBindingForDump(Tile *tile, int src_node)
 {
     if (!tile || src_node < 0)
@@ -945,7 +964,7 @@ std::string srcOwnerBindingForDump(Tile *tile, int src_node)
 }
 
 // Report which routes own a set of candidate SRCs.
-// Used by diagnostics that need a bounded SRC owner list.
+// No in-tree callers.
 // Iterate the supplied order because the mask cannot provide ownership or names.
 std::string srcCandidateOwnersForDump(Tile *tile,
                                       const std::vector<uint16_t> *src_nodes,
@@ -992,7 +1011,7 @@ std::string srcCandidateOwnersForDump(Tile *tile,
 
 
 // Log a Tile’s live crossbar masks.
-// Used by the fragment and continuation dumps.
+// Called by dumpContinuationOptionsLog() and dumpRouteFragmentDiagnostics().
 void dumpRouteTileStateLog(const char *prefix, Tile *tile)
 {
     if (!tile)
@@ -1014,7 +1033,7 @@ void dumpRouteTileStateLog(const char *prefix, Tile *tile)
 }
 
 // Log the nodes and ownership of route fragments.
-// Used by the routing scheduler, Moving, and unfinished-task dumps.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedTrunkImpl() and dumpBasicUnfinishedDiagnosticsLog().
 void dumpRouteFragmentDiagnostics(const RouteDesign::RouteTask &task,
                                   size_t task_index,
                                   const std::vector<Wire> &route)
@@ -1108,7 +1127,7 @@ void dumpRouteFragmentDiagnostics(const RouteDesign::RouteTask &task,
 }
 
 // Log candidate continuations at a retained route frontier.
-// Used by the unfinished-task dump.
+// Called by dumpBasicUnfinishedDiagnosticsLog().
 void dumpContinuationOptionsLog(const RouteDesign::RouteTask &task,
                                 size_t task_index,
                                 const std::vector<Wire> &route)
@@ -1231,7 +1250,7 @@ void dumpContinuationOptionsLog(const RouteDesign::RouteTask &task,
 }
 
 // Log a bounded sample of unfinished tasks and their frontiers.
-// Used by the routing scheduler and the timeout queue dump.
+// Called by RouteDesign::routeDesign() and dumpTimeoutQueue().
 void dumpBasicUnfinishedDiagnosticsLog(
     const std::vector<RouteDesign::RouteTask> &route_todo, int stage_pass,
     const char *reason, bool detailed)
@@ -1357,7 +1376,8 @@ void dumpBasicUnfinishedDiagnosticsLog(
 }
 
 // Collect hierarchical instances for the state report.
-// Used by dumpFullRoutingState.
+// Called by TaskCongestionDiagnostic::refresh(), collectInstsForDump() and dumpFullRoutingState().
+// The instance hierarchy must be followed through each child.
 void collectInstsForDump(rtl::Inst &inst, std::vector<rtl::Inst *> &insts)
 {
     insts.push_back(&inst);
@@ -1368,10 +1388,10 @@ void collectInstsForDump(rtl::Inst &inst, std::vector<rtl::Inst *> &insts)
 
 }
 
-// Dump all routable state needed to trace a timeout without rerunning the
-// placer.
+// Dump all routable state needed to trace a timeout without rerunning the placer.
+// Called by RouteDesign::routeDesign().
+//
 // Write placements, live routing and the scheduler queues.
-// Used by the routing scheduler.
 void dumpFullRoutingState(
     const std::string &filename,
     const std::vector<RouteDesign::RouteTask> &route_todo,
@@ -1591,7 +1611,7 @@ void dumpFullRoutingState(
 }
 
 // Log the unfinished tasks in one scheduler queue at stage timeout.
-// Used by RouteDesign::routeDesign.
+// Called by RouteDesign::routeDesign().
 void dumpTimeoutQueue(const std::vector<RouteDesign::RouteTask> &tasks,
                       const char *queue_name, const char *stage_name,
                       const char *failure_kind, int stage_pass)
@@ -1606,10 +1626,12 @@ void dumpTimeoutQueue(const std::vector<RouteDesign::RouteTask> &tasks,
 
 } // namespace pnr::route_detail
 
-// Emit chronological retained decisions, identifying any deliberately dropped
-// history. Failure output uses this same data in stdout and the existing report
-// file.
-// Used by RouteDesign::failRouting.
+// Emit chronological retained decisions, identifying any deliberately dropped history.
+// Called by RouteDesign::failRouting(), with calls in moving_input_crossbar_replay.cpp, moving_test.cpp,
+// recursive_moving.cpp and source_input_branch_preemption.cpp.
+// The ring's records must be emitted in sequence-number order.
+//
+// Failure output uses this same data in stdout and the existing report file.
 void pnr::RouteDesign::dumpFailureDecisions(std::ostream &out) const
 {
     const uint64_t count =

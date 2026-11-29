@@ -7,16 +7,16 @@ Check ownership of shared route prefixes when branches are removed or replaced.
 ## Fixture
 
 Small grids hold numeric routes for several independent source trees.
-Each tree can have a private trunk, shared branches, or an unplaced endpoint.
+One owner has a Gap that shifts a shared island relative to a complete Fanout.
 The tests inject a cross-source shared prefix and two conflicting private owners.
 
 ## Checks
 
 - A surviving branch keeps the leases it shares with the old owner.
+- A retained island transfers its SRC and fork DST even at a different offset.
 - A valid incomplete trunk can supply a completed sibling.
 - Metadata on a same-source shared prefix can recover its independent owner.
 - A cross-source conflict calls `failRouting` without changing either tree.
-- The protected tree and unrelated control retain their bindings and leases.
 
 ## Failure signal
 
@@ -26,5 +26,5 @@ The tests check both binding storage and the original numeric lease masks.
 
 ## History
 
-The audit used to clear conflicting source trees and attempt to reroute them.
-It now reports the ownership conflict without cutting existing routes.
+The ownership audit reports conflicting source trees and keeps their routes.
+The island regression covers a lease lost when transfer stopped at the common prefix.

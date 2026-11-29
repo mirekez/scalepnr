@@ -308,7 +308,7 @@ void moving_source_local_input_regression() {
   pnr::RouteDesign::RouteTask failed{disconnected.source,disconnected.sink,disconnected.signal,
       "Q","I0",SourceInputFixture::port(*disconnected.sink,"I0").makeNetName()};
   failed.endpoints_prepared=true;bool parent_moved=false;std::string failure;
-  bool failed_after_cut = false;
+  bool stopped_on_ce = false;
   bool completed = false;
   try
   {
@@ -316,12 +316,13 @@ void moving_source_local_input_regression() {
   }
   catch (const std::runtime_error &error)
   {
-    if (std::string_view(error.what()) !=
-        "routing failed: requesting connection failed after a routing cut")
+    const auto ce_name = SourceInputFixture::port(*disconnected.source, "CE").makeNetName();
+    if (!failure.starts_with("recursive input '" + ce_name + "'") ||
+        error.what() != "routing failed: " + failure)
       throw;
-    failed_after_cut = true;
+    stopped_on_ce = true;
   }
-  require(!completed && (failed_after_cut == rejected.route_stage_failed),
+  require(!completed && parent_moved && stopped_on_ce && rejected.route_stage_failed,
       "disconnected recursive input was accepted: "+failure);
   // Placement is committed before recursively routing inputs. Failure must
   // retain unfinished work, not restore a stale pre-move design snapshot.
@@ -336,3 +337,5 @@ void moving_source_local_input_regression() {
   require(rejected.route_stats.preempt_success==0,"disconnected recursive input cut an unrelated route");
   disconnected.auditAll();
 }
+// Verify the relocated register keeps its committed Q, CE and D routes or reports its disconnected CE.
+// Used by the source_local_input case in grounding_preemption.

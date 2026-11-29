@@ -2,21 +2,70 @@
 
 namespace routing_engines
 {
-
-// Prove Grounding at the occupied first jump's physical landing before cutting.
-// Used by 7.2_moving_destination_preempt_place.
-void case72()
+namespace
 {
+
+enum class Grounding
+{
+    free,
+    released_joint,
+    alternate_joint,
+};
+
+// Prove Grounding from the occupied Takeoff through a free, released or alternative JOINT path.
+// Called by case72() for each landing topology.
+void checkTakeoffGrounding(Grounding grounding)
+{
+    using namespace fpga;
     Mesh m;
-    const Coord source{3, 3}, selected{4, 3}, old{9, 3};
-    auto &driver = m.cell(source, "driver", {{"O", true}});
+    const bool same_crossbar = grounding == Grounding::alternate_joint;
+    const Coord source{3, 3}, selected = same_crossbar ? source : Coord{4, 3}, old{9, 3};
+    const int driver_pos = same_crossbar ? 11 : 3;
+    auto &driver = m.cell(source, "driver", {{"O", true}}, false, "LUT6", driver_pos);
+    auto &source_tile = m.tile(source);
+    source_tile.tile_type->pin_map.output_nodes[
+        source_tile.getNodeNum("LUT6", "O", driver_pos)].setBit(output_local);
     auto &sink = m.cell(old, "sink", {{"I0", false}}, true);
     auto &net = m.net(driver, "O", sink, "I0", "moving_sink");
     auto task = m.task(net, driver, sink);
     m.packable(selected);
-    const auto proposed = m.line({source, selected});
-    const auto owner = occupyJump(m, proposed[1]);
+    constexpr int shared_joint = 50, alternate_joint = 51;
+    Route proposed{m.pin(source, output_local, true),
+                   m.jump(source, selected, output_local, landing_node, 0, true,
+                          same_crossbar ? shared_joint : -1)};
+    Transit owner = occupyJump(m, proposed[1]);
+    if (grounding != Grounding::free)
+    {
+        Route alternate;
+        m.ground(proposed, selected, landing_node, input_local,
+                 same_crossbar ? alternate_joint : shared_joint);
+        if (same_crossbar)
+        {
+            // The preferred Grounding JOINT is already needed by this Takeoff.
+            m.ground(alternate, selected, landing_node, input_local, shared_joint);
+        }
+        else
+        {
+            // Packing has input capacity through another arrival that the
+            // requesting connection cannot reach.
+            constexpr int alternate_dst = 53;
+            m.jump({3, 4}, selected, background_dst + 10, alternate_dst, 11);
+            m.ground(alternate, selected, alternate_dst);
+        }
+        auto &contested = owner.original[same_crossbar ? 3 : 4];
+        m.arc(selected, CB_NODE_DST, contested.local, CB_NODE_JOINT, shared_joint);
+        m.arc(selected, CB_NODE_JOINT, shared_joint, CB_NODE_SRC, contested.jump);
+        contested.joint = shared_joint;
+    }
+    else
+        m.ground(proposed, selected, landing_node);
     m.finalize();
+    if (grounding != Grounding::free)
+    {
+        require(fpga::discardNetBranch(*owner.task.net, owner.binding),
+                "could not install the victim's JOINT at the Takeoff landing");
+        m.store(owner.task, owner.original);
+    }
     m.router.moving_stage = true;
     m.router.route_preemption_enabled = true;
     std::string reason;
@@ -25,9 +74,22 @@ void case72()
     require(sink.coord == selected && m.router.route_stats.preempt_success == 1,
             "occupied Takeoff did not lead to the proposed placement");
     expectPath(m.route(task), proposed);
+    require(m.route(task).at(proposed.size() - 2).joint == proposed[proposed.size() - 2].joint,
+            "the moved sink did not lease the expected Grounding JOINT");
     expectPath(m.route(owner.task), owner.bypass);
     require(m.router.pending_route_todo.empty(), "Destination Moving deferred a Takeoff victim");
     m.audit();
+}
+
+} // namespace
+
+// Prove local Grounding at a first physical landing before cutting its transit owner.
+// Called by runRoutingEngineRegression() for 7.2_moving_destination_preempt_place.
+void case72()
+{
+    checkTakeoffGrounding(Grounding::free);
+    checkTakeoffGrounding(Grounding::released_joint);
+    checkTakeoffGrounding(Grounding::alternate_joint);
 }
 
 } // namespace routing_engines

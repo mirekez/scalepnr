@@ -1,10 +1,7 @@
 #include "EstimateDesign.h"
+#include "DepthFirstTask.h"
 #include "Tech.h"
 #include "on_return.h"
-
-#include <coroutine>
-#include <exception>
-#include <utility>
 
 using namespace pnr;
 
@@ -136,7 +133,9 @@ void EstimateDesign::sortBunches(std::list<Referable<RegBunch>>* bunch_list, int
 }
 
 
-int EstimateDesign::aggregateRegs(Referable<RegBunch>* bunch, int depth, int count_empty)
+namespace {
+
+DepthFirstTask<int> aggregateBunch(Referable<RegBunch>* bunch, int depth, int count_empty)
 {
     if (bunch->size_comb_own == 0 && bunch->sub_bunches.size() == 1) {
         ++count_empty;
@@ -146,7 +145,7 @@ int EstimateDesign::aggregateRegs(Referable<RegBunch>* bunch, int depth, int cou
     }
     int aggr_count = 0;
     for (auto& subbunch : bunch->sub_bunches) {
-        int ret = aggregateRegs(&subbunch, depth + 1, count_empty);
+        int ret = co_await aggregateBunch(&subbunch, depth + 1, count_empty);
         bunch->size += subbunch.size;
         if (ret > 0) {
             aggr_count = aggr_count==0?ret:(aggr_count<ret?aggr_count:ret);
@@ -184,63 +183,19 @@ int EstimateDesign::aggregateRegs(Referable<RegBunch>* bunch, int depth, int cou
     bunch->size += 1;
     bunch->size_regs_own += 1;
     if (count_empty > 4) {
-        return 4;
+        co_return 4;
     }
     PNR_LOG2_("ESTM", depth, "aggregateRegs, reg: {} ({}), count_empty: {}, ret: {}, size: {}, size_comb: {}, size_comb_own: {}, subbunches: {}", bunch->reg->makeName(), bunch->reg->cell_ref->type,
         count_empty, aggr_count>0?aggr_count-1:0, bunch->size_regs, bunch->size_comb, bunch->size_comb_own, bunch->sub_bunches.size());
-    return aggr_count>0?aggr_count-1:0;
+    co_return aggr_count>0?aggr_count-1:0;
 }
+// Aggregates empty register chains and subtree counts in post-order.
+// Called by EstimateDesign::aggregateRegs() and suspended for each child.
 
-namespace {
+DepthFirstTask<bool> estimateReg(EstimateDesign&, Referable<RegBunch>*, rtl::Inst*, int, int);
+DepthFirstTask<bool> estimateComb(EstimateDesign&, Referable<RegBunch>*, rtl::Inst*, rtl::Conn*, int, int, double, bool);
 
-// Preserve the recursive DFS order and its post-order timing calculations,
-// but keep suspended frames on the heap. Stencil feedback graphs can have
-// tens of thousands of register/COMB visits on one DFS path even though each
-// register-to-register combinational path is short. Resuming children from
-// this explicit work stack avoids dependence on the process stack limit.
-class EstimationTask {
-public:
-    struct promise_type;
-    using Handle = std::coroutine_handle<promise_type>;
-    struct promise_type {
-        Handle child{};
-        bool result = false;
-        std::exception_ptr error;
-        EstimationTask get_return_object() { return EstimationTask{Handle::from_promise(*this)}; }
-        std::suspend_always initial_suspend() noexcept { return {}; }
-        std::suspend_always final_suspend() noexcept { return {}; }
-        void return_value(bool value) noexcept { result = value; }
-        void unhandled_exception() noexcept { error = std::current_exception(); }
-    };
-    explicit EstimationTask(Handle handle) : handle_(handle) {}
-    EstimationTask(const EstimationTask&) = delete;
-    EstimationTask(EstimationTask&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
-    ~EstimationTask() { if (handle_) handle_.destroy(); }
-    bool await_ready() const noexcept { return false; }
-    void await_suspend(Handle parent) noexcept { parent.promise().child = handle_; }
-    bool await_resume() const {
-        if (handle_.promise().error) std::rethrow_exception(handle_.promise().error);
-        return handle_.promise().result;
-    }
-    bool run() {
-        std::vector<Handle> pending{handle_};
-        while (!pending.empty()) {
-            Handle current = pending.back();
-            if (current.done()) { pending.pop_back(); continue; }
-            current.promise().child = {};
-            current.resume();
-            if (auto child = current.promise().child) pending.push_back(child);
-        }
-        return await_resume();
-    }
-private:
-    Handle handle_;
-};
-
-EstimationTask estimateReg(EstimateDesign&, Referable<RegBunch>*, rtl::Inst*, int, int);
-EstimationTask estimateComb(EstimateDesign&, Referable<RegBunch>*, rtl::Inst*, rtl::Conn*, int, int, double, bool);
-
-EstimationTask estimateComb(EstimateDesign& owner, Referable<RegBunch>* bunch, rtl::Inst* comb, rtl::Conn* from /*need to calculate delay*/, int depth, int depth_comb, double bottom_delay, bool grab)
+DepthFirstTask<bool> estimateComb(EstimateDesign& owner, Referable<RegBunch>* bunch, rtl::Inst* comb, rtl::Conn* from /*need to calculate delay*/, int depth, int depth_comb, double bottom_delay, bool grab)
 {
     auto* tech = owner.tech;
     if (comb->bunch_ref.peer == nullptr) {
@@ -359,7 +314,7 @@ EstimationTask estimateComb(EstimateDesign& owner, Referable<RegBunch>* bunch, r
     co_return true;
 }
 
-EstimationTask estimateReg(EstimateDesign& owner, Referable<RegBunch>* bunch, rtl::Inst* reg, int depth, int depth_comb)
+DepthFirstTask<bool> estimateReg(EstimateDesign& owner, Referable<RegBunch>* bunch, rtl::Inst* reg, int depth, int depth_comb)
 {
     auto* tech = owner.tech;
     auto* clocks = owner.clocks;
@@ -488,6 +443,13 @@ EstimationTask estimateReg(EstimateDesign& owner, Referable<RegBunch>* bunch, rt
 }
 
 } // namespace
+
+int EstimateDesign::aggregateRegs(Referable<RegBunch>* bunch, int depth, int count_empty)
+{
+    return aggregateBunch(bunch, depth, count_empty).run();
+}
+// Runs register aggregation without consuming the native call stack per bunch.
+// Called by estimateDesign() and the deep bunch regression.
 
 void EstimateDesign::recurseComb(Referable<RegBunch>* bunch, rtl::Inst* comb,
                                 rtl::Conn* from, int depth, int depth_comb,

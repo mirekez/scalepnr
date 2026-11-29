@@ -35,8 +35,8 @@ static void checkRegisterCluster(bool mandatory)
 }
 
 // Move a blocked sink to the first packable Grounding and repair its transit victim.
-// Used by case83() to check sink relocation before backward tracing.
-void checkSinkRelocation(bool free_old_ingress)
+// Called by case83() with newly admitted and previously completed sinks.
+void checkSinkRelocation(bool free_old_ingress, bool previously_completed = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -45,6 +45,7 @@ void checkSinkRelocation(bool free_old_ingress)
     const Coord new_sink{7, 5}, farther_sink{9, 4};
     auto &driver = mesh.cell(old_driver, "driver", {{"O", true}}, true);
     auto &sink = mesh.cell(old_sink, "sink", {{"I0", false}, {"I1", false}}, true);
+    sink.outline.fixed = sink.pnr_completed = previously_completed;
     mesh.packable(new_driver);
     mesh.packable(bad_sink);
     mesh.packable(disconnected_sink);
@@ -107,6 +108,7 @@ void checkSinkRelocation(bool free_old_ingress)
     require(complete, reason);
     require(sink.coord == new_sink && driver.coord == new_driver,
             "the trunk did not continue past the disconnected Grounding");
+    require(!sink.pnr_completed, "the committed sink move left its old admission complete");
     require(work(Engine::moving_trunk) > before,
             "no backward trace ran from the selected Grounding");
     expectPath(mesh.route(task), proposed);
@@ -122,14 +124,15 @@ void checkSinkRelocation(bool free_old_ingress)
 }
 
 // Retry the sink when its second input or its feedback to the driver cannot connect.
-// Used by case83() to exercise the complete sink relocation loop.
-void checkSinkRetryAfterInputFailure(bool feedback)
+// Called by case83() with newly admitted and previously completed sinks.
+void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = false)
 {
     Mesh mesh;
     const Coord source{3, 4}, control{3, 6}, old{7, 4}, first{8, 4}, selected{8, 5};
     auto &driver = mesh.cell(source, "driver", {{"O", true}, {"I0", false}});
     auto &other = mesh.cell(control, "other_driver", {{"O", true}});
     auto &sink = mesh.cell(old, "sink", {{"I0", false}, {"I1", false}, {"O", true}}, true);
+    sink.outline.fixed = sink.pnr_completed = previously_completed;
     auto &consumer = feedback ? driver : mesh.cell({9, 7}, "receiver", {{"I0", false}});
     consumer.outline.fixed = driver.outline.fixed = true;
     mesh.packable(first);
@@ -159,6 +162,55 @@ void checkSinkRetryAfterInputFailure(bool feedback)
     expectPath(mesh.route(input_task), secondary);
     expectPath(mesh.route(output_task), selected_output);
     require(mesh.router.pending_route_todo.empty(), "sink retry left unresolved work");
+    mesh.audit();
+}
+
+// Reopen Grounding in a later trunk request after moving a previously admitted driver.
+// Used by case83() to exercise placement eligibility after the first request returns.
+void checkPreviouslyAdmittedCellCanMoveAgain()
+{
+    Mesh mesh;
+    const Coord old{1, 4}, first{4, 4}, second{4, 5}, load{8, 4}, control{0, 1};
+    auto &cell = mesh.cell(old, "admitted_cell", {{"I0", false}, {"O", true}}, true);
+    auto &driver = mesh.cell(control, "input_driver", {{"O", true}});
+    auto &receiver = mesh.cell(load, "output_sink", {{"I0", false}});
+    cell.outline.fixed = cell.pnr_completed = true;
+    driver.outline.fixed = receiver.outline.fixed = true;
+    mesh.packable(first);
+    mesh.packable(second);
+
+    auto &output = mesh.net(cell, "O", receiver, "I0", "output");
+    auto out_task = mesh.task(output, cell, receiver);
+    auto &input = mesh.net(driver, "O", cell, "I0", "input");
+    auto in_task = mesh.task(input, driver, cell);
+    const auto first_out = mesh.line({first, {6, 4}, load});
+    const auto first_in = mesh.line({control, {2, 2}, first});
+    const auto second_out = mesh.line({second, {6, 5}, load}, output_local, input_local, 2);
+    const auto second_in = mesh.line({control, {2, 3}, second}, output_local, input_local, 2);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.route_preemption_enabled = false;
+    std::string reason;
+    require(router.moveUnfinishedTrunk(out_task, nullptr, &reason), reason);
+    require(cell.coord == first && !cell.pnr_completed,
+            "the first trunk did not reopen the previously admitted placement");
+    expectPath(mesh.route(out_task), first_out);
+    expectPath(mesh.route(in_task), first_in);
+
+    const auto binding = input.findRouteBinding(&driver, &cell, "O", "I0", in_task.net_name);
+    require(fpga::discardNetBranch(input, binding.index), "could not release the reopened input");
+    const auto transit = occupyJump(mesh, first_in[2]);
+    mesh.finalize();
+
+    const bool complete = router.moveUnfinishedTrunk(in_task, nullptr, &reason);
+    require(complete && cell.coord == second,
+            "the reopened cell was unavailable to a later Grounding request: " + reason);
+    require(cell.outline.fixed && cell.pnr_reopened && !cell.pnr_completed,
+            "reopening routing lost the admitted placement freeze");
+    expectPath(mesh.route(in_task), second_in);
+    expectPath(mesh.route(out_task), second_out);
+    expectPath(mesh.route(transit.task), transit.original);
     mesh.audit();
 }
 
@@ -224,8 +276,11 @@ void case83()
     checkRegisterCluster(true);
     checkSinkRelocation(false);
     checkSinkRelocation(true);
+    checkSinkRelocation(false, true);
     checkSinkRetryAfterInputFailure(false);
     checkSinkRetryAfterInputFailure(true);
+    checkSinkRetryAfterInputFailure(false, true);
+    checkPreviouslyAdmittedCellCanMoveAgain();
     checkOccupiedGroundingWithFreeIngress(false);
     checkOccupiedGroundingWithFreeIngress(true);
 }

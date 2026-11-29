@@ -73,6 +73,8 @@ struct RouteDiagnostic
         fpga::CBNodeNameType type;
         int node;
 
+        // Match path entries by Tile, node type and node number.
+        // Used by the diagnostic path comparisons and hash tables keyed by RouteDiagnostic::Key.
         bool operator==(const Key &other) const
         {
             return tile == other.tile && type == other.type &&
@@ -83,6 +85,8 @@ struct RouteDiagnostic
 
     struct KeyHash
     {
+        // Hash the typed Tile node used in the diagnostic path index.
+        // Used by the seen and learned node tables in RouteDiagnostic.
         size_t operator()(const Key &key) const
         {
             size_t value = std::hash<fpga::Tile *>{}(key.tile);
@@ -121,6 +125,8 @@ struct RouteDiagnostic
     {
         RouteDiagnostic *diagnostic;
 
+        // Push the current path entry while diagnostics are active.
+        // Called by TraceRouteForward::next().
         PathScope(RouteDiagnostic *diagnostic, fpga::Tile &tile,
                   fpga::CBNodeNameType type, int node, size_t cursor)
             : diagnostic(diagnostic && diagnostic->audit ? diagnostic : nullptr)
@@ -130,6 +136,8 @@ struct RouteDiagnostic
                                                     cursor);
         }
 
+        // Pop the diagnostic path entry when the trace returns.
+        // Called on scope exit in TraceRouteForward::next().
         ~PathScope()
         {
             if (diagnostic)
@@ -144,6 +152,8 @@ struct RouteDiagnostic
         fpga::Tile &tile;
         const fpga::CBState &state;
 
+        // Restore the saved Tile leases after observing the probe.
+        // Called on scope exit in RouteDiagnostic::blocker().
         ~RestoreState()
         {
             tile.cb.restoreLeases(state);
@@ -166,62 +176,125 @@ struct RouteDiagnostic
     bool tile_chain_printed = false;
 
     // Report one visited node and any resulting terminal decision.
+    // Called by TraceRouteForward::next().
     void attach_deadline_stream();
+    // Log the index of the anchor being tried by the forward trace.
+    // Called by routeForwardToPlacement().
     void attempt(size_t index);
+    // Reset path-local diagnostic state before searching from a new anchor.
+    // Called by TraceRouteForward::run().
     void begin_anchor(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
                       size_t prefix_size);
+    // Report the forward search outcome and counters for the completed anchor.
+    // Called by TraceRouteForward::run().
     void finish_anchor(size_t queued, const TraceRouteForward &trace);
+    // Emit decisions only when a log was requested.
+    // No in-tree callers.
     void reject(size_t cursor);
+    // Describe a forward search state and its parent in the decision log.
+    // Called by TraceRouteForward::next().
     void state(size_t cursor, long long parent, fpga::Tile &tile,
                fpga::CBNodeNameType type, int node);
+    // Record the search state at which Grounding succeeded.
+    // Called by TraceRouteForward::finishApproach(), TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
     void grounded(size_t cursor, bool local);
+    // Log the number of available SRC choices for the current state.
+    // No in-tree callers.
     void source_count(size_t cursor, size_t count);
+    // Log the physical target reached by a candidate SRC.
+    // Called by TraceRouteForward::next().
     void target(size_t cursor, int src, const fpga::TileJumpTarget &target);
+    // Record the parent and child indices of a forward descent.
+    // Called by TraceRouteForward::next().
     void descend(size_t parent, size_t child);
+    // Describe the SRC and bridge JOINTs of a candidate forward edge.
+    // Called by RouteDiagnostic::busy_exits() and TraceRouteForward::next().
     void edge(size_t cursor, fpga::Tile &tile, int src, int joint, int joint2,
               bool free);
+    // Log the number of physical targets resolved from this SRC.
+    // No in-tree callers.
     void target_count(size_t cursor, int src, size_t count);
+    // Describe a candidate intra-Tile terminal in the forward decision log.
+    // No in-tree callers.
     void local_target(size_t cursor, const fpga::TileLocalTarget &target,
                       bool busy);
+    // Record a forward trace visit to a LOCAL node.
+    // No in-tree callers.
     void local(size_t cursor, fpga::Tile &tile, int node);
+    // Save the Tile's original Crossbar state on its first visit by this diagnostic scope.
+    // Called by TraceRouteForward::LeaseScope::LeaseScope().
     bool remember(fpga::Tile &tile, TraceRouteForward &trace);
+    // Remove the Tile snapshot that this scope added.
+    // Called by TraceRouteForward::LeaseScope::~LeaseScope().
     void forget(fpga::Tile &tile, bool added);
+    // Expose saved Tile states to the observer before a terminal probe.
+    // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
     void before_probe(fpga::CBNodeNameType type, bool has_local_probe);
     // Report occupied exits removed by the fast selector's occupancy mask.
+    // Called by TraceRouteForward::next().
     void busy_exits(size_t cursor, fpga::Tile &tile,
                     const NodeMask &connected, int joint,
                     TraceRouteForward &trace);
 
     // Track opt-in audit observations without changing search state.
+    // Called by TraceRouteForward::next().
     void enter(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
                fpga::Coord aim, size_t cursor, long long parent, size_t depth,
                size_t same_tile_depth, const TraceRouteForward &trace);
+    // Record a physical jump in the forward trace.
+    // Called by TraceRouteForward::next().
     void jump(fpga::Coord aim, fpga::Tile &from, fpga::Tile &to, size_t cursor,
               int src, size_t source_choice, size_t depth);
+    // Start an audit entry for the current forward SRC choice.
+    // No in-tree callers.
     void source_start(Step &step, int src);
+    // Record rejection of a SRC already marked as a dead end.
+    // No in-tree callers.
     void preexisting_deadend(Step &step);
+    // Count blocked physical targets for the current audited SRC.
+    // No in-tree callers.
     void blocked_target(Step &step);
+    // Count descents from the current audited SRC.
+    // No in-tree callers.
     void target_descent(Step &step);
+    // Record the number of physical targets resolved for the current audited SRC.
+    // No in-tree callers.
     void source_targets(Step &step, size_t count);
+    // Record the selected JOINTs, missing topology and busy leases for the audited exit.
+    // No in-tree callers.
     void source_choice(Step &step, fpga::Tile &tile, fpga::CBNodeNameType type,
                        int dst, int src, int joint, int joint2, bool free,
                        bool root);
+    // Summarize the outcomes of the forward SRC candidates.
+    // No in-tree callers.
     void source_outcomes(Step &step, fpga::Tile &tile,
                          fpga::CBNodeNameType type, int dst, fpga::Coord aim,
                          size_t cursor, size_t depth, size_t source_count);
+    // Count and sample SRCs skipped because of speculative dead-end marks.
+    // No in-tree callers.
     void speculative_skip(fpga::Tile &tile, int src, size_t depth,
                           size_t cursor);
+    // Cross-check the shared fast selector against the loaded angle order.
+    // Called by TraceRouteForward::candidates().
+    // Candidate SRCs have separate ranks, availability and rejection reasons to report.
     static void audit_candidates(fpga::CBType &type,
                                  fpga::CBNodeNameType from_type, int from_node,
                                  fpga::Coord angle, const NodeMask &allowed,
                                  const std::vector<uint16_t> &active,
                                  const std::vector<uint16_t> &unresolved);
+    // Report the occupied node against the saved and current Crossbar states.
+    // Called by RouteDiagnostic::busy_exits() and TraceRouteForward::blocked().
     void
     blocker(fpga::Tile &tile, const char *reason,
             std::initializer_list<std::pair<fpga::CBNodeNameType, int>> nodes,
             TraceRouteForward &trace);
 
+    // Return the Manhattan distance to the diagnostic aim, or a sentinel for an unset aim.
+    // Called by RouteDiagnostic::enter(), RouteDiagnostic::jump() and RouteDiagnostic::source_outcomes().
     static int distance(fpga::Coord aim, fpga::Coord point);
+    // Print a typed node's Tile, number and physical name.
+    // Called by RouteDiagnostic::begin_anchor(), RouteDiagnostic::edge(), RouteDiagnostic::local(),
+    // RouteDiagnostic::local_target(), RouteDiagnostic::state() and RouteDiagnostic::target().
     static void describe(std::ostream *out, fpga::Tile &tile,
                          fpga::CBNodeNameType type, int id);
 };
@@ -235,16 +308,22 @@ namespace pnr
 class PackingTrace
 {
   public:
+    // Bind the packing diagnostic to its output file or replay stream.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), with calls in packing_perf.cpp and routing_test.cpp.
     PackingTrace(std::FILE *file, std::ofstream &replay)
         : file(file), replay(replay)
     {
     }
 
+    // Test whether packing diagnostics have an active destination.
+    // Called by PackingTrace::operator().
     bool enabled() const
     {
         return file || replay.is_open();
     }
 
+    // Write one packing diagnostic line to the selected destination.
+    // Called by the formatter overload and the packing probes in RouteDesign::moveUnfinishedCellImpl().
     void operator()(std::string_view message) const
     {
         if (file)
@@ -257,6 +336,8 @@ class PackingTrace
             replay << message << '\n';
     }
 
+    // Format a packing diagnostic lazily when a destination is active.
+    // Called by the packing probes in RouteDesign::moveUnfinishedCellImpl().
     template <std::invocable Formatter>
     void operator()(Formatter &&format) const
     {
@@ -278,6 +359,8 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
   public:
     inline static thread_local RouteCongestionTrace *current = nullptr;
 
+    // Check whether the net matches the configured congestion trace selector.
+    // Called by TaskCongestionDiagnostic::refresh().
     static bool matches(std::string_view route)
     {
         static const std::string selected = []
@@ -288,6 +371,11 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
         return !selected.empty() && route == selected;
     }
 
+    // Open a scoped congestion trace with the current design and attempt identifier.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), with calls in destination_input_order.cpp,
+    // destination_input_preemption.cpp, destination_triangle.cpp, docking_test.cpp, moving_test.cpp,
+    // packing_perf.cpp, repair_trace_placement.cpp, repair_trace_snapshots.cpp, source_boundary_restarts.cpp
+    // and source_candidate_inputs.cpp.
     RouteCongestionTrace(std::string_view route, std::string_view stage,
                          std::vector<rtl::Net *> nets,
                          std::ostream *output = nullptr,
@@ -302,6 +390,12 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
             << " route=" << std::quoted(std::string(route)) << '\n';
     }
 
+    // Finish deferred ownership diagnostics and restore the enclosing trace.
+    // Called on scope exit in RouteDesign::moveUnfinishedCellImpl(), with calls in destination_input_order.cpp,
+    // destination_input_preemption.cpp, destination_triangle.cpp, docking_test.cpp, moving_test.cpp,
+    // packing_perf.cpp, repair_trace_placement.cpp, repair_trace_snapshots.cpp, source_boundary_restarts.cpp
+    // and source_candidate_inputs.cpp.
+    // Each deferred Tile has its own leases, and active trace scopes form a linked chain.
     ~RouteCongestionTrace()
     {
         // Deadline windows capture decisions first; full-design owner
@@ -348,9 +442,15 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
             *link = previous;
     }
 
+    // Prevent copying the active RouteCongestionTrace scope.
+    // A deleted overload has no call sites.
     RouteCongestionTrace(const RouteCongestionTrace &) = delete;
+    // Prevent assignment of the active RouteCongestionTrace scope.
+    // A deleted overload has no call sites.
     RouteCongestionTrace &operator=(const RouteCongestionTrace &) = delete;
 
+    // Start a search record with fresh Tile snapshots and ownership information.
+    // Used in packing_perf.cpp.
     void search(fpga::Tile &from, fpga::Tile &to, int node, int depth)
     {
         snapshots.clear();
@@ -360,6 +460,10 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
             << to.coord.y << ") depth=" << depth << '\n';
     }
 
+    // Record a blocked resource and resolve its owner for the congestion trace.
+    // Called by RouteCongestionTrace::snapshot(), RouteDesign::moveUnfinishedCellImpl(),
+    // RouteDesign::repairTaskGapsImpl(), RouteDesign::routeFanoutConnection(), RouteDiagnostic::blocker(),
+    // TaskCongestionDiagnostic::refresh() and routeBackwardToTakeoff(), with calls in packing_perf.cpp.
     void
     blocked(fpga::Tile &tile, std::string_view reason,
             std::initializer_list<std::pair<fpga::CBNodeNameType, int>> nodes,
@@ -454,24 +558,34 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
     }
 
     // Call after mutations even if a released lease is immediately reused.
+    // Called by RouteCongestionTrace::blocked(), RouteDesign::enqueueRouteTask(),
+    // collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks(), with calls in
+    // repair_trace_placement.cpp.
     void changed()
     {
         snapshots.clear();
         ownership_index.reset();
     }
 
-    // Count registry/peer examinations so diagnostic work has a regression
-    // bound.
+    // Count registry/peer examinations so diagnostic work has a regression bound.
+    // Used in repair_trace_placement.cpp.
     size_t placementChecks() const
     {
         return placement_checks;
     }
 
+    // Return the output stream for the active congestion trace.
+    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDiagnostic::attach_deadline_stream(),
+    // SearchReport::~SearchReport(), TaskCongestionDiagnostic::definition(),
+    // TaskCongestionDiagnostic::refresh(), TaskCongestionDiagnostic::state(), routeBackwardToTakeoff(),
+    // traceFixedConnection() and traceMovingConnection(), with calls in moving_test.cpp.
     std::ostream &stream() override
     {
         return out;
     }
 
+    // Record the Tile state when it differs from the previous snapshot.
+    // Called directly in repair_trace_placement.cpp and repair_trace_snapshots.cpp and through RouteSearchTrace::snapshot() in RouteRepair::traceRepairDecision().
     void snapshot(fpga::Tile &tile) override
     {
         // The edge already prints both coordinates. Avoid flushing duplicate
@@ -493,8 +607,10 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
     };
 
     // Equal masks can belong to a new owner after a cut and replacement route.
-    // Include the publication revision even when ownership auditing is
-    // deferred.
+    // Called by RouteCongestionTrace::blocked() and RouteCongestionTrace::snapshot().
+    // Each node namespace has separate busy masks to compare between snapshots.
+    //
+    // Include the publication revision even when ownership auditing is deferred.
     static bool sameSnapshot(const fpga::Tile &tile, const Snapshot &saved)
     {
         if (saved.revision != fpga::routeMutationRevision() ||
@@ -530,6 +646,7 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
     inline static size_t sequence = 0;
 
     // List physical occupants and all element columns alongside the CB leases.
+    // Called by RouteCongestionTrace::blocked() and movingInputEndpointFailure().
     void placement(fpga::Tile &tile)
     {
         out << "PLACEMENT_TILE coord=(" << tile.coord.x << ',' << tile.coord.y
@@ -648,6 +765,8 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
 
     }
 
+    // Select the configured stream for congestion diagnostics.
+    // Called by RouteCongestionTrace::RouteCongestionTrace().
     static std::ostream &log()
     {
         // A dash keeps opt-in ownership diagnostics in the caller's stdout log.
@@ -697,7 +816,11 @@ inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
     route_search_expansions{};
 
 // Count each expansion in the corresponding routing engine.
-// Used by both traces, Docking, and RouteRepair.
+// Called by Docking::TerminalSearch::trace(), DriverDockingSearch::next(),
+// DriverDockingSearch::visitBlockedJumps(), RouteRepair::next(), RouteRepair::repairFromSource(),
+// RouteRepair::traceNearbyGapBackward(), TraceRouteBackward::next(), TraceRouteForward::next(),
+// dockGroundingFromSink(), dockPrivateInputInTile(), repairThroughContinuedTakeoff(), routeBackwardToTakeoff()
+// and visitTypedGroundingEntries().
 inline void countRouteSearchExpansion(RouteSearchEngine engine)
 {
     route_search_expansions[static_cast<std::size_t>(engine)].fetch_add(
@@ -705,7 +828,9 @@ inline void countRouteSearchExpansion(RouteSearchEngine engine)
 }
 
 // Read every engine counter for the current routing-stage report.
-// Used by RouteDesign.cpp.
+// Called by RouteSearchStageReport::enter(), RouteSearchStageReport::monitor() and
+// RouteSearchStageReport::reportWatchdog(), with calls in Mesh.cpp and moving_input_crossbar_replay.cpp.
+// Each engine has an independent counter to sample.
 inline RouteSearchCounts routeSearchCounts()
 {
     RouteSearchCounts snapshot;
@@ -715,7 +840,8 @@ inline RouteSearchCounts routeSearchCounts()
 }
 
 // Warn when a stored path is published above 500 fragments or crosses that size.
-// Used by route registration and by the paths that store unbound routes.
+// Called by RouteDesign::routeNetTaskImpl(), Tech::basic_string::char_traits::allocator::readDesignState(),
+// registerNetRouteTilesFrom(), routeTaskTree() and routeTaskTreeBatch().
 inline void warnLongRoute(std::string_view name,
                           const std::vector<fpga::Wire> &route,
                           size_t first_fragment = 0)
@@ -740,9 +866,22 @@ inline void warnLongRoute(std::string_view name,
 namespace pnr::route_detail
 {
 
+// Read a boolean environment switch, treating an empty value or zero as disabled.
+// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(),
+// RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection(), RouteDesign::routeTaskBatch(),
+// TaskCongestionDiagnostic::refresh() and traceMovingConnection().
 bool envFlagEnabled(const char *name);
+// Check whether the named routing diagnostic variable is set and nonempty.
+// Called by RouteDesign::performMovingRelocation(), RouteDesign::routeTaskDebugMatches() and routeTileCandidates().
 bool routeDebugEnabled(const char *env_name);
+// Format a node mask for routing diagnostics.
+// Called by RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(),
+// RouteDesign::routePlacedConnection(), dumpFullRoutingState(), dumpRouteTileCandidates(),
+// dumpTaskLastHopOptions(), logTargetTileEntryTable() and routeTileCandidates().
 std::string maskString(NodeMask value);
+// Return a printable hierarchical name for a diagnostic net.
+// Called by brutalLocalExitFailure().
 std::string netDebugName(rtl::Net *net);
 
 } // namespace pnr::route_detail

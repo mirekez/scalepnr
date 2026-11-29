@@ -1,6 +1,6 @@
 #include "Mesh.h"
 
-#include <stdexcept>
+#include <optional>
 
 namespace routing_engines
 {
@@ -72,8 +72,20 @@ void checkDriverPreemption(TakeoffBlocker blocker)
         ? occupyTakeoffJoint(mesh, source, joint)
         : occupyJump(mesh, proposed[1]);
     owner.task.net->route_protected = blocker == TakeoffBlocker::protected_src;
+    std::optional<Task> sibling;
     if (blocker == TakeoffBlocker::no_repair)
     {
+        const Coord fork{1, 0}, peer_sink{2, 1};
+        auto &load = mesh.cell(peer_sink, "transit_peer", {{"I0", false}});
+        mesh.net(*owner.task.from, "O", load, "I0", "transit_owner");
+        sibling = mesh.task(*owner.task.net, *owner.task.from, load);
+        sibling->fanout = true;
+        Route branch{mesh.jump(fork, peer_sink, 70, 76, 10)};
+        mesh.ground(branch, peer_sink, 76);
+        mesh.finalize();
+        mesh.router.fanout_stage = true;
+        require(mesh.router.routeFanoutTask(*sibling), "cannot seed the sibling at the upstream fork");
+        mesh.router.fanout_stage = false;
         const auto &bypass = owner.bypass[2];
         mesh.tile(bypass.from).cb_type->dst_src[bypass.local].jump.clearBit(bypass.jump);
     }
@@ -85,34 +97,29 @@ void checkDriverPreemption(TakeoffBlocker blocker)
                     !mesh.tile(anchor).cb.dst_busy.jump.testBit(landing_node),
                 "the JOINT fixture also blocked the requested physical jump");
     mesh.router.route_preemption_enabled = true;
-    // Keep the hard-failure witness in process for the ownership assertions.
-    mesh.router.preserve_routes = blocker == TakeoffBlocker::no_repair;
     std::string reason;
     const auto before = work(Engine::docking_forward);
-    bool routed = false;
-    bool repair_failed = false;
-    try
-    {
-        routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
-    }
-
-    catch (const std::runtime_error &error)
-    {
-        if (blocker != TakeoffBlocker::no_repair ||
-            !std::string_view(error.what()).starts_with("routing failed:"))
-            throw;
-        repair_failed = true;
-    }
-
+    const bool routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(work(Engine::docking_forward) > before, "Moving Trunks skipped driver Docking");
     if (blocker == TakeoffBlocker::no_repair)
     {
-        require(repair_failed && mesh.router.route_stage_failed &&
-                    mesh.router.routeTaskIsComplete(task) &&
-                    !mesh.router.routeTaskIsComplete(owner.task) &&
-                    mesh.router.route_stats.preempt_success == 1 &&
-                    mesh.router.pending_route_todo.empty(),
-                "failed transit repair did not stop the requesting call");
+        const auto &queued = mesh.router.pending_route_todo;
+        require(routed && !mesh.router.route_stage_failed && mesh.router.routeTaskIsComplete(task) &&
+                    mesh.route(owner.task).empty() && mesh.route(*sibling).empty() &&
+                    mesh.router.route_stats.preempt_success == 1 && queued.size() == 2,
+                "failed Repair did not release both branches and keep the requester routed");
+        require(queued[0].net == owner.task.net && queued[0].to == owner.task.to && !queued[0].fanout &&
+                    queued[1].net == sibling->net && queued[1].to == sibling->to && queued[1].fanout,
+                "the retry needs one trunk followed by the other sink's Fanout");
+        mesh.audit();
+        const auto &bypass = owner.bypass[2];
+        mesh.arc(bypass.from, CB_NODE_DST, bypass.local, CB_NODE_SRC, bypass.jump);
+        mesh.finalize();
+        auto retries = std::move(mesh.router.pending_route_todo);
+        require(mesh.router.routeTaskOrFail(retries[0], "trunk retry") &&
+                    mesh.router.routeTaskOrFail(retries[1], "branch retry") &&
+                    mesh.router.routeTaskIsComplete(owner.task) && mesh.router.routeTaskIsComplete(*sibling),
+                "ordinary tasks could not rebuild the unrouted net after the bypass opened");
         expectPath(mesh.route(task), proposed);
     }
 

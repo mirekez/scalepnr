@@ -101,12 +101,16 @@ struct PlaceTiming
     double placementNetWeight(const rtl::Inst& inst,
                               const rtl::Inst& peer) const;
     PlaceTimingAnalysis analyze(clk::Timings& timings);
+    PlaceTimingAnalysis analyze(clk::Timings& timings, int outline_width, int outline_height);
     // Fast local correction for an already selected critical path. This only
     // updates its placed wire delays, arrival, and setup slack; it does not
     // traverse the timing forest or search for a different critical path.
     void correctSetupTiming(PlaceTimingEndpoint& endpoint) const;
     void evaluateSetupTiming(const std::vector<PlaceTimingEndpoint*>& endpoints);
     std::vector<rtl::Inst*> setupDependencies(const PlaceTimingEndpoint& endpoint) const;
+    // Resolve a placed Tile coordinate or the Outline target of a pending cell.
+    // Called by timing analysis, the prepared evaluator, estimateWireDelay() and PlaceSorting::run().
+    fpga::Coord estimatedCellPosition(const rtl::Inst* inst) const;
     double estimateWireDelay(const rtl::Conn& sink_input,
                              const rtl::Conn& driver_output) const;
     double estimateWireDelay(const rtl::Conn& sink_input,

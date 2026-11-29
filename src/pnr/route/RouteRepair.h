@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string_view>
 
@@ -35,7 +36,7 @@ enum class RepairCounter : unsigned
     source_seen,
     gap_limit,
     source_limit,
-    gap_parent_steps,
+    gap_tile_path_steps,
     source_parent_steps,
     shared_edge_checks,
     owner_checks,
@@ -75,7 +76,7 @@ inline constexpr std::array<std::string_view, unsigned(RepairCounter::count)>
                        "source_seen",
                        "gap_limit",
                        "source_limit",
-                       "gap_parent_steps",
+                       "gap_tile_path_steps",
                        "source_parent_steps",
                        "shared_edge_checks",
                        "owner_checks",
@@ -105,6 +106,10 @@ struct RepairStatistics
     std::array<uint64_t, unsigned(RepairCounter::count)> counters{};
     std::array<double, repairPhaseNames.size()> seconds{};
 
+    // Read the count for a particular repair statistic.
+    // Used in basic_grounding_detour.cpp, destination_direct_move.cpp, fanout_complete_input.cpp,
+    // fanout_gap_replay.cpp, moving_local_gap_routing.cpp, moving_test.cpp, recursive_moving.cpp and
+    // route_region_replay.cpp.
     uint64_t operator[](RepairCounter counter) const
     {
         return counters[unsigned(counter)];
@@ -112,8 +117,19 @@ struct RepairStatistics
 
 };
 
+// Return the accumulated repair counters and phase timings.
+// Used in basic_grounding_detour.cpp, destination_direct_move.cpp, fanout_complete_input.cpp,
+// fanout_gap_replay.cpp, moving_local_gap_routing.cpp, moving_test.cpp, recursive_moving.cpp and
+// route_region_replay.cpp.
 const RepairStatistics &repairStatistics();
+// Reset accumulated route-repair counters and phase timings.
+// Used in basic_grounding_detour.cpp, destination_direct_move.cpp, fanout_complete_input.cpp,
+// fanout_gap_replay.cpp, moving_local_gap_routing.cpp, moving_test.cpp, recursive_moving.cpp and
+// route_region_replay.cpp.
 void resetRepairStatistics(); // Only between searches, chiefly for regressions.
+// Print accumulated repair statistics when repair profiling is enabled.
+// Called by RouteDesign::failRouting(), RouteDesign::resetRouteProgressWatchdog() and RouteDesign::routeDesign(), with calls in fanout_gap_replay.cpp.
+// Each counter and phase duration has a distinct label and numeric value to print.
 void printRepairStatistics(std::ostream &out, std::string_view context);
 } // namespace fpga
 
@@ -144,6 +160,9 @@ struct RepairTakeoff
 // Repair one physical binding while preserving its retained route and leases.
 struct RouteRepair
 {
+    // Bind a repair search to its net, binding, cancellation callback and search limits.
+    // Called by repairNetRouteGaps().
+    //
     // The caller keeps the callbacks alive for the duration of run().
     RouteRepair(rtl::Net &net, size_t binding_index,
                 const std::function<bool()> &cancel, size_t max_states,
@@ -151,9 +170,13 @@ struct RouteRepair
                 const RepairGroundingPreemption &grounding_preemption,
                 const RepairIncomingSources &incoming_sources);
 
+    // Close retained gaps and publish the replacement to each affected binding.
+    // Called by repairNetRouteGaps().
     bool run();
 
     // Shared source-tree search for GAP fallback, initial routing, and audits.
+    // Called by RouteDesign::repairTaskGapsImpl(), RouteRepair::run(), auditRouteCompletion(),
+    // completeNetRouteFromSource(), previewUnboundNetRoute() and routeUnboundWithPolicies().
     static bool repairFromSource(
         rtl::Net &net, size_t index, const std::function<bool()> &cancel,
         size_t max_states, int max_hops,
@@ -173,6 +196,9 @@ struct RouteRepair
 
     struct RepairNodeHash
     {
+        // Hash the exact CB node during source repair.
+        // Used by the repair frontier, local-exit cache and expansion counters keyed by RepairNode.
+        // Each hash step mixes the preceding value with the next coordinate or typed-node field.
         size_t operator()(const RepairNode &node) const noexcept;
     };
 
@@ -187,16 +213,29 @@ struct RouteRepair
         std::ostream *diagnostic = nullptr;
         bool repairing = false;
 
+        // Visit numeric local arcs and physical jump landings until accepted.
+        // Called by RouteRepair::RepairSuccessorSearch::collectLocalExits(),
+        // RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors() and RouteRepair::repairFromSource().
+        // Physical SRC landings are separate device records visited through a cursor.
         bool visitSuccessors(
             const RepairNode &node,
             absl::FunctionRef<bool(const RepairNode &)> visit,
             bool landings_first = false) const;
+        // Stream candidates in terminal, angle, and physical fallback order.
+        // Called by RouteRepair::repairFromSource().
         bool visitOrderedSuccessors(
             const RepairNode &node, int selected_src,
             absl::FunctionRef<bool(const RepairNode &, int)> visit);
 
+        // Check live occupancy and persistent deadends for one source-repair goal.
+        // Called by RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors().
         bool sourceAvailable(Tile &tile, int src) const;
+        // Read or build the topology-only SRC mask for a successor in this Tile.
+        // Called by RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors().
         const NodeMask &localExits(const RepairNode &node, Coord origin);
+        // Accumulate reachable SRCs through arcs inside one Tile/CB.
+        // Called by RouteRepair::RepairSuccessorSearch::collectLocalExits() and RouteRepair::RepairSuccessorSearch::localExits().
+        // A reachable exit can lie several typed arcs away, and each successor has its own connectivity.
         void collectLocalExits(
             const RepairNode &node, Coord origin,
             std::array<NodeMask, CB_NODE_DST + 1> &visited,
@@ -212,6 +251,8 @@ struct RouteRepair
         RepairNode node;
         int parent, hops, cost, goal;
 
+        // Identify this repair step by its node and goal.
+        // Called by RouteRepair::repairFromSource().
         std::pair<RepairNode, int> label() const
         {
             return {node, goal};
@@ -225,12 +266,22 @@ struct RouteRepair
         bool was_leased;
         std::set<RepairNode> *reusable_nodes;
         std::set<RepairNode>::node_type reusable_node;
+        // Select the mutable lease mask corresponding to a typed repair node.
+        // Called by RouteRepair::RepairNodeLease::RepairNodeLease().
         static NodeMask &nodeMask(CBState &state, int kind);
+        // Reserve a typed repair node for the current search branch.
+        // Called by RouteRepair::repairFromSource().
         RepairNodeLease(Tile &tile, const RepairNode &at,
                         std::set<RepairNode> &protected_nodes,
                         std::set<RepairNode> &detached);
+        // Prevent copying the active RepairNodeLease scope.
+        // A deleted overload has no call sites.
         RepairNodeLease(const RepairNodeLease &) = delete;
+        // Prevent assignment of the active RepairNodeLease scope.
+        // A deleted overload has no call sites.
         RepairNodeLease &operator=(const RepairNodeLease &) = delete;
+        // Restore the node's prior lease and return its detached reuse entry.
+        // Called on scope exit in RouteRepair::repairFromSource().
         ~RepairNodeLease();
     };
 
@@ -266,13 +317,28 @@ struct RouteRepair
         std::unordered_map<RepairNode, uint8_t, RepairNodeHash> expanded_nodes;
         std::chrono::steady_clock::time_point start, began;
 
+        // Start timing a repair phase and select the binding for profiling.
+        // Called by RouteRepair::repairFromSource() and RouteRepair::run().
         RepairPhaseTimer(const rtl::Net &net, size_t binding, const char *phase,
                          const rtl::NetRouteBinding *unbound = nullptr,
                          bool observe = true);
+        // Finish phase accounting and record the final repair outcome.
+        // Called on scope exit in RouteRepair::repairFromSource() and RouteRepair::run().
+        // Per-phase and per-counter differences must be accumulated under their respective indices.
         ~RepairPhaseTimer();
+        // Add a count to the selected repair statistic when profiling is active.
+        // Called by RouteRepair::RepairPhaseTimer::RepairPhaseTimer(), RouteRepair::RepairPhaseTimer::expand(),
+        // RouteRepair::RepairPhaseTimer::~RepairPhaseTimer(), RouteRepair::collectSharedRepairEdges(),
+        // RouteRepair::next(), RouteRepair::repairFromSource() and RouteRepair::run().
         void add(RepairCounter counter, uint64_t amount = 1);
+        // Record a search expansion and track which repair nodes were expanded.
+        // Called by RouteRepair::next(), RouteRepair::repairFromSource() and RouteRepair::traceNearbyGapBackward().
         void expand(const RepairNode &node);
+        // Accumulate elapsed time for the active repair phase.
+        // Called by RouteRepair::RepairPhaseTimer::RepairPhaseTimer(), RouteRepair::RepairPhaseTimer::next() and RouteRepair::RepairPhaseTimer::~RepairPhaseTimer().
         void pause(std::chrono::steady_clock::time_point now);
+        // End the previous profiling interval and start the named repair phase.
+        // Called by RouteRepair::repairFromSource() and RouteRepair::run().
         void next(const char *phase);
     };
 
@@ -281,6 +347,7 @@ struct RouteRepair
         Tile *tile;
         int dst, parent, depth;
         Wire edge;
+        int local_relay = -1;
     };
 
     struct GapEdit
@@ -308,7 +375,9 @@ struct RouteRepair
         bool debug_repair;
         size_t label_limit;
         std::vector<GapStep> steps;
-        std::set<std::tuple<int, int, int>> path_dsts;
+        // Active DSTs grouped by Tile. A nonzero value identifies the
+        // child label that records this DST's outgoing hop.
+        std::map<std::tuple<int, int, int>, size_t> path_departures;
         int reached = -1;
         Wire grounding;
 
@@ -319,25 +388,44 @@ struct RouteRepair
         int shared_dst = -1;
     };
 
-    // One physical jump in the chain traced back from the retained DST.
+    // One physical jump and its optional LOCAL bridge in a retained-DST proof.
     struct GapHop
     {
         int src;
         Tile &landing;
         int dst;
         const GapHop *suffix;
+        int local_relay = -1;
     };
 
-    void traceNearbyGapBackward(GapSearch &search, Tile &start);
+    // Trace from the retained DST to the landing where the forward path entered its repair window.
+    // Called by RouteRepair::next().
+    void traceNearbyGapBackward(GapSearch &search, size_t anchor_index);
+    // Search forward from the current repair DST to the retained boundary.
+    // Called by RouteRepair::next(), RouteRepair::run() and RouteRepair::traceNearbyGapBackward().
     bool next(GapSearch &search, size_t i, const GapHop *hop = nullptr);
 
+    // Build a typed repair-node key from Tile coordinates and a node number.
+    // Called by RouteRepair::RepairSuccessorSearch::sourceAvailable(), RouteRepair::next(),
+    // RouteRepair::repairFromSource(), RouteRepair::run() and RouteRepair::traceNearbyGapBackward().
     static RepairNode repairNode(Coord at, int type, int node);
+    // Extract the Tile coordinates from a repair-node key.
+    // Called by RouteRepair::RepairSuccessorSearch::localExits(),
+    // RouteRepair::RepairSuccessorSearch::sourceAvailable(),
+    // RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors() and RouteRepair::repairFromSource().
     static Coord repairCoord(const RepairNode &node);
+    // Numeric expansion needs one lease bit, not a copy of the 4096-bit mask.
+    // Called by RouteRepair::repairFromSource() and RouteRepair::run().
     static bool repairNodeLeased(const CBState &state, int kind, int id);
+    // Read the active trace at each decision so a deadline window can start Write selected repair decisions and their live Tile snapshots.
+    // Called by RouteRepair::next(), RouteRepair::repairFromSource() and RouteRepair::run().
+    // Each reported endpoint has its own typed node and coordinate.
     static void traceRepairDecision(std::string_view phase,
                                     const RepairNode &from,
                                     const RepairNode &to,
                                     std::string_view result);
+    // Find the exact departures already carried by the physical source at this DST.
+    // Called by RouteRepair::next().
     static void collectSharedRepairEdges(Tile &tile, int dst,
                                          const rtl::NetRouteBinding &source,
                                          NodeMask &found, SharedRepairEdges &edges);
@@ -352,8 +440,19 @@ struct RouteRepair
     const RepairIncomingSources &incoming_sources;
 
     static thread_local RepairStatistics statistics;
+    // Return the accumulated repair counters and phase timings.
+    // Used in basic_grounding_detour.cpp, destination_direct_move.cpp, fanout_complete_input.cpp,
+    // fanout_gap_replay.cpp, moving_local_gap_routing.cpp, moving_test.cpp, recursive_moving.cpp and
+    // route_region_replay.cpp.
     friend const RepairStatistics &repairStatistics();
+    // Reset accumulated route-repair counters and phase timings.
+    // Used in basic_grounding_detour.cpp, destination_direct_move.cpp, fanout_complete_input.cpp,
+    // fanout_gap_replay.cpp, moving_local_gap_routing.cpp, moving_test.cpp, recursive_moving.cpp and
+    // route_region_replay.cpp.
     friend void resetRepairStatistics();
+    // Print accumulated repair statistics when repair profiling is enabled.
+    // Called by RouteDesign::failRouting(), RouteDesign::resetRouteProgressWatchdog() and RouteDesign::routeDesign(), with calls in fanout_gap_replay.cpp.
+    // Each counter and phase duration has a distinct label and numeric value to print.
     friend void printRepairStatistics(std::ostream &out, std::string_view context);
 };
 
@@ -363,6 +462,11 @@ struct RouteRepair
 // predecessors, allowing a proven foreign-owned DST ingress cut to bypass an
 // impossible free gap search.
 inline constexpr size_t DEFAULT_ROUTE_REPAIR_STATES = 262144;
+// Run gap repair for the requested binding under the caller's limits and preemption policy.
+// Called by RouteDesign::repairTaskGapsImpl(), with calls in 5.2_join_retained_fragment.cpp,
+// 6.1_close_nearby_gap.cpp, 6.2_finish_source_restart_preemption.cpp, basic_grounding_detour.cpp,
+// fanout_complete_input.cpp, fanout_docking_owner.cpp, fanout_gap_replay.cpp, fanout_shared_terminal_gap.cpp,
+// fanout_source_priority.cpp, moving_test.cpp, partial_preemption.cpp and source_fallback_precedence.cpp.
 bool repairNetRouteGaps(
     rtl::Net &net, size_t binding_index,
     const std::function<bool()> &cancelled = {},
@@ -371,32 +475,43 @@ bool repairNetRouteGaps(
     const RepairGroundingPreemption &grounding_preemption = {},
     const RepairIncomingSources &incoming_sources = {});
 // Preliminary Moving completion from the actual source of a retained GAP.
-// Free angle-led tracing precedes validated terminal preemption; failed tracing
-// preserves leases and bindings but may mark exhausted SRCs as deadends.
-// Physical predecessor information must not select a different fabric engine.
-// Only bounded Grounding/Takeoff completion may use combinatorial search.
+// Called by RouteDesign::repairTaskGapsImpl(), with calls in 6.2_finish_source_restart_preemption.cpp, fanout_gap_replay.cpp and moving_test.cpp.
+//
+// Free angle-led tracing precedes validated terminal preemption; failed tracing preserves leases and bindings
+// but may mark exhausted SRCs as deadends. Physical predecessor information must not select a different fabric
+// engine. Only bounded Grounding/Takeoff completion may use combinatorial search.
 bool completeNetRouteFromSource(
     rtl::Net &net, size_t binding_index, const std::function<bool()> &cancelled,
     size_t max_states, int max_hops,
     const RepairGroundingPreemption &preemption,
     const RepairIncomingSources &incoming_sources = {});
-// Read-only whole-source diagnostic. Reports paths to retained gap ends and
-// the sink using loaded topology; never preempts foreign owners. When true,
-// preserve_inputs forbids a second input into any retained same-source node.
-// Returns whether the sink is reached, not whether a route was committed.
+// Read-only whole-source diagnostic.
+// Called by RouteDesign::failRouting() and RouteRepair::run(), with calls in fanout_gap_replay.cpp,
+// fanout_shared_input_repair.cpp, fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp,
+// moving_local_gap_routing.cpp and source_boundary_restarts.cpp.
+//
+// Reports paths to retained gap ends and the sink using loaded topology; never preempts foreign owners. When
+// true, preserve_inputs forbids a second input into any retained same-source node. Returns whether the sink is
+// reached, not whether a route was committed.
 bool auditNetRouteReachability(rtl::Net &net, size_t binding_index,
                                std::ostream &out, bool preserve_inputs = true,
                                size_t max_states = 1000000);
-// Same read-only search for a task which has no stored route yet. The two
-// WIRE_TILE_PIN endpoints and source identity are inspected, never registered.
+// Same read-only search for a task which has no stored route yet.
+// Called by RouteDesign::failRouting() and auditMovingInputFailure(), with calls in basic_detour.cpp,
+// basic_free_detour.cpp, basic_grounding_detour.cpp, basic_local_templates.cpp, basic_search_budget.cpp,
+// basic_transit_local.cpp, fanout_gap_replay.cpp, fanout_search_budget.cpp, fanout_transit_local.cpp,
+// moving_test.cpp, moving_tile_reentry.cpp and source_candidate_inputs.cpp.
+//
+// The two WIRE_TILE_PIN endpoints and source identity are inspected, never registered.
 bool auditUnroutedReachability(rtl::Net &net,
                                const rtl::NetRouteBinding &endpoints,
                                const Wire &source, const Wire &sink,
                                std::ostream &out, size_t max_states = 1000000);
 // Read-only replay at the ACTUAL failure snapshot, without a net-name filter.
-// Records a bounded frontier and, if needed, a larger preview-only completion.
-// A true result is a witness, never a committed route or victim cut.
-// Existing bindings retain their private-tail ownership and gap context.
+// Called by RouteDesign::failRouting(), with calls in basic_detour.cpp, fanout_gap_replay.cpp and source_candidate_inputs.cpp.
+//
+// Records a bounded frontier and, if needed, a larger preview-only completion. A true result is a witness,
+// never a committed route or victim cut. Existing bindings retain their private-tail ownership and gap context.
 bool auditRouteCompletion(rtl::Net &net, const rtl::NetRouteBinding &endpoints,
                           const Wire &source, const Wire &sink,
                           std::ostream &out,
@@ -411,12 +526,16 @@ bool auditRouteCompletion(rtl::Net &net, const rtl::NetRouteBinding &endpoints,
 // placeholder binding.
 inline constexpr std::array<size_t, 4> UNBOUND_ROUTE_STATE_BUDGETS{
     32768, 65536, 131072, 524288};
-// Supplying incoming_sources does not change angle priority or start a second
-// reverse frontier. Combinatorial tracing is restricted to endpoint docking.
-// Optional budget_limited reports whether any production frontier rejected a
-// state for lack of space. A non-cancelled false result without that flag is
-// exhausted at this topology/occupancy, persistent deadends and hop limit,
-// not a reason to raise budgets.
+// Route an unbound sink from its physical source under the selected search policies.
+// Used in basic_detour.cpp, basic_free_detour.cpp, basic_grounding_detour.cpp, basic_local_templates.cpp,
+// basic_search_budget.cpp, fanout_gap_replay.cpp, fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp,
+// fanout_search_budget.cpp, fanout_transit_local.cpp, moving_test.cpp, moving_tile_reentry.cpp,
+// repair_trace_snapshots.cpp, source_candidate_inputs.cpp and source_fallback_precedence.cpp.
+//
+// Supplying incoming_sources does not change angle priority or start a second reverse frontier. Combinatorial
+// tracing is restricted to endpoint docking. Optional budget_limited reports whether any production frontier
+// rejected a state for lack of space. A non-cancelled false result without that flag is exhausted at this
+// topology/occupancy, persistent deadends and hop limit, not a reason to raise budgets.
 bool routeUnboundNetFromSource(
     rtl::Net &net, const rtl::NetRouteBinding &endpoints, const Wire &source,
     const Wire &sink, const std::function<bool()> &cancelled = {},
@@ -425,11 +544,11 @@ bool routeUnboundNetFromSource(
     const RepairIncomingSources &incoming_sources = {},
     bool *budget_limited = nullptr);
 
-// Read-only complete-path probe for a proposed SOURCE relocation, whose old
-// source tree will be invalidated on commit. Its same-source owned nodes may
-// be reused/repointed. No leases, bindings or victims are changed. A limited
-// negative is unknown, not proof that the placement is impossible. Preemption
-// callbacks are preview-only.
+// Read-only complete-path probe for a proposed SOURCE relocation, whose old source tree will be invalidated on commit.
+// Used in destination_output_island.cpp.
+//
+// Its same-source owned nodes may be reused/repointed. No leases, bindings or victims are changed. A limited
+// negative is unknown, not proof that the placement is impossible. Preemption callbacks are preview-only.
 bool previewUnboundNetRoute(rtl::Net &net,
                             const rtl::NetRouteBinding &endpoints,
                             const Wire &source, const Wire &sink,
@@ -443,6 +562,8 @@ namespace pnr
 {
 
 // Numeric route nodes used by the scheduler's routing diagnostics.
+// Called by RouteDesign::routeTaskBatch(), RouteDesign::unrouteSourceTree() and logMalformedRouteTrees().
+// Node order comes from the sequence of route fragments.
 std::vector<std::string> routeTreeNodes(const std::vector<fpga::Wire> &route);
 
 } // namespace pnr

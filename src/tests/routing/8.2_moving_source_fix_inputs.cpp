@@ -114,6 +114,76 @@ void checkDisplacedDriverOutput()
     mesh.audit();
 }
 
+// Keep a driver's placement while a parent request owns a complete route from it.
+// Used by case82() to exercise a recursive sibling trunk under a published request.
+void checkPublishedSourceRemainsPlaced(bool at_current_placement)
+{
+    Mesh mesh;
+    const Coord old{1, 3}, selected{3, 5}, parent{5, 2}, child{8, 5};
+    auto &driver = mesh.cell(old, "driver", {{"O", true}}, true);
+    auto &parent_sink = mesh.cell(parent, "parent_sink", {{"I0", false}});
+    auto &child_sink = mesh.cell(child, "child_sink", {{"I0", false}});
+    child_sink.outline.fixed = true;
+    mesh.packable(selected);
+    auto &net = mesh.net(driver, "O", parent_sink, "I0", "shared_driver");
+    mesh.net(driver, "O", child_sink, "I0", "shared_driver");
+    const auto enclosing = mesh.task(net, driver, parent_sink);
+    auto nested = mesh.task(net, driver, child_sink);
+    const auto published = mesh.line({old, {3, 3}, parent});
+    mesh.store(enclosing, published);
+    const auto nested_path = mesh.line({at_current_placement ? old : selected, {5, 5}, child});
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    pnr::RouteDesign::BlockingRouteRepair parent_request(router, enclosing, true);
+    std::string reason;
+    const bool complete = router.moveUnfinishedTrunk(nested, nullptr, &reason);
+    require(complete == at_current_placement && driver.coord == old &&
+                router.routeTaskIsComplete(nested) == at_current_placement,
+            "a nested trunk moved the driver of its enclosing route: " + reason);
+    if (complete)
+        expectPath(mesh.route(nested), nested_path);
+    expectPath(mesh.route(enclosing), published);
+    require(router.routeTaskIsComplete(enclosing) && router.fanout_route_todo.empty(),
+            "the published parent route must remain complete during recursive routing");
+    mesh.audit();
+}
+
+// Keep an enclosing route's driver placed when a nested input cannot Ground there.
+// Used by case82() for both Moving destinations and the Moving Trunks sink fallback.
+void checkPublishedDriverAsSink(bool backward)
+{
+    Mesh mesh;
+    const Coord upstream{0, 4}, old{9, 3}, selected{4, 4}, parent{9, 8};
+    auto &source = mesh.cell(upstream, "upstream", {{"O", true}});
+    auto &driver = mesh.cell(old, "driver", {{"I0", false}, {"O", true}}, true);
+    auto &load = mesh.cell(parent, "parent_sink", {{"I0", false}});
+    source.outline.fixed = true;
+    mesh.packable(selected);
+    auto &net = mesh.net(driver, "O", load, "I0", "published_output");
+    const auto enclosing = mesh.task(net, driver, load);
+    auto &input = mesh.net(source, "O", driver, "I0", "nested_input");
+    auto nested = mesh.task(input, source, driver);
+    const auto published = mesh.line({old, {9, 6}, parent});
+    mesh.store(enclosing, published);
+    mesh.line({upstream, {2, 4}, selected});
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    pnr::RouteDesign::BlockingRouteRepair parent_request(router, enclosing, true);
+    std::string reason;
+    const bool complete = backward
+        ? router.moveUnfinishedTrunk(nested, nullptr, &reason)
+        : router.moveUnfinishedCell(nested, nullptr, &nested, &reason);
+    require(!complete && driver.coord == old && !router.routeTaskIsComplete(nested),
+            "a nested input moved the driver of its enclosing route: " + reason);
+    expectPath(mesh.route(enclosing), published);
+    require(router.routeTaskIsComplete(enclosing) && router.pending_route_todo.empty(),
+            "the nested input disturbed the enclosing route");
+    mesh.audit();
+}
+
 // Resolve a saved logical driver to its current physical source before Moving.
 // Used by case82() to cover a task retained across source legalization.
 void checkRetargetedSource()
@@ -150,6 +220,10 @@ void case82()
     checkActiveFeedbackDriver(false);
     checkRetargetedSource();
     checkDisplacedDriverOutput();
+    checkPublishedSourceRemainsPlaced(false);
+    checkPublishedSourceRemainsPlaced(true);
+    checkPublishedDriverAsSink(false);
+    checkPublishedDriverAsSink(true);
 }
 
 } // namespace routing_engines

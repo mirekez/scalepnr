@@ -1,0 +1,30 @@
+# routing.synth.10k.spider.wide_pipeline.tight
+
+## Workload
+
+[wide_pipeline.sv](../../../placing/spider/10k/wide_pipeline.sv) supplies the 10k workload.
+The 52-stage pipeline carries a 96-bit word.
+Each stage mixes four rotations of the preceding word.
+The stage registers share a 5 ns clock.
+The last stage drives the entire output bus.
+
+## I/O layout
+
+The clock and inputs use west IOBs and all outputs use east IOBs.
+The clock uses a bonded MRCC input on the Artix-7 package.
+The 96 input bits and 96 output bits each have a distinct package pin.
+The generated constraints.tcl records every pin assignment.
+
+## Routing checks
+
+Clock connects the mapped register loads and Const serves local constant pins.
+Basic and Moving Trunks establish ordinary driver paths.
+Fanouts and Moving destinations must finish the outstanding sink branches.
+The test checks routed clock loads and the final admitted cell count.
+
+## Reproduction
+
+`ctest --test-dir build -R '^routing\.synth\.10k\.spider\.wide_pipeline\.tight$' --output-on-failure`
+
+## History
+Added to the long routing evaluation with the placement spider workloads.

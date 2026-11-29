@@ -1,0 +1,10 @@
+{
+  "mesh": {
+    "target": 10000,
+    "period_ns": 6.0
+  },
+  "wide_pipeline": {
+    "target": 10000,
+    "period_ns": 5.0
+  }
+}

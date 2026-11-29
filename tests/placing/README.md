@@ -1,5 +1,8 @@
 # Synthesized placement acceptance tests
 
+The [spider suite](spider/README.md) compares physical Outline and placement
+for meshes and wide pipelines under three fixed I/O layouts.
+
 ## Two-clock variants
 
 Each size also contains a `2clk/` directory with the ten original families and

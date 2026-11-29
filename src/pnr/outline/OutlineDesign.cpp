@@ -1,4 +1,5 @@
 #include "OutlineDesign.h"
+#include "DepthFirstTask.h"
 #include "OutlineGrid.h"
 #include "Device.h"
 #include "Tech.h"
@@ -311,12 +312,21 @@ void OutlineDesign::preparePackageLookup()
     }
 }
 
-void OutlineDesign::placeIOBs(std::list<Referable<RegBunch>>& bunch_list, std::map<std::string,std::string>& assignments, int depth)
+void OutlineDesign::placeIOBs(std::list<Referable<RegBunch>>& bunch_list, std::map<std::string,std::string>& assignments, int first_depth)
 {
-    if (depth == 0) {
+    if (first_depth == 0) {
         preparePackageLookup();
     }
-    for (auto& bunch : bunch_list) {
+    using Iterator = std::list<Referable<RegBunch>>::iterator;
+    std::vector<std::pair<Iterator, Iterator>> pending{{bunch_list.begin(), bunch_list.end()}};
+    while (!pending.empty()) {
+        auto& [next, end] = pending.back();
+        if (next == end) {
+            pending.pop_back();
+            continue;
+        }
+        const int depth = first_depth + static_cast<int>(pending.size()) - 1;
+        auto& bunch = *next++;
         PNR_LOG3_("OUTL", depth, "placeIOBs, bunch: {} ({})", bunch.reg->makeName(), bunch.reg->cell_ref->type);
 
         if (bunch.reg->cell_ref->type == "IBUF" || bunch.reg->cell_ref->type == "OBUF") {
@@ -357,9 +367,12 @@ void OutlineDesign::placeIOBs(std::list<Referable<RegBunch>>& bunch_list, std::m
             fixOutlineAtAssignedTile(*bunch.reg, &bunch);
         }
 
-        placeIOBs(bunch.sub_bunches, assignments, depth + 1);
+        if (!bunch.sub_bunches.empty())
+            pending.emplace_back(bunch.sub_bunches.begin(), bunch.sub_bunches.end());
     }
 }
+// Fixes package pins while visiting bunches in the same depth-first order.
+// Called by Tech::outlineDesign() and package/placement regressions.
 
 void OutlineDesign::placeInstIOBs(rtl::Inst& inst, std::map<std::string,std::string>& assignments, int depth)
 {
@@ -389,57 +402,59 @@ void OutlineDesign::placeInstIOBs(rtl::Inst& inst, std::map<std::string,std::str
 void OutlineDesign::attractBunch(RegBunch& bunch, int x, int y, int depth,
                                  RegBunch* exclude, bool propagate)
 {
-    if (bunch.reg && (bunch.reg->pnr_pending || bunch.reg->pnr_completed)) return;
-    PNR_LOG3_("OUTL", depth, "attractBunch, bunch: {} ({}), bunch.x: {}, bunch.y: {}, x: {}, y: {}", bunch.reg->makeName(), bunch.reg->cell_ref->type, bunch.x, bunch.y, x, y);
+    auto walk = [&](auto&& self, RegBunch& bunch, int depth, RegBunch* exclude) -> DepthFirstTask<bool> {
+        if (bunch.reg && (bunch.reg->pnr_pending || bunch.reg->pnr_completed)) co_return false;
+        PNR_LOG3_("OUTL", depth, "attractBunch, bunch: {} ({}), bunch.x: {}, bunch.y: {}, x: {}, y: {}", bunch.reg->makeName(), bunch.reg->cell_ref->type, bunch.x, bunch.y, x, y);
 
-    if (propagate) {
-        if (bunch.parent && bunch.parent != exclude && ((int)round(bunch.parent->x) != (int)round(bunch.x) || (int)round(bunch.parent->y) != (int)round(bunch.y))) {
-            attractBunch(*bunch.parent, x, y, depth+1, &bunch);
-        }
-
-        for (auto& subbunch : bunch.sub_bunches) {
-//    for (auto& link : bunch.uplinks) {
-//        auto& subbunch = *link.conn->inst_ref->bunch_ref.peer;
-            if (&subbunch != exclude && ((int)round(subbunch.x) != (int)round(bunch.x) || (int)round(subbunch.y) != (int)round(bunch.y))) {
-                attractBunch(subbunch, x, y, depth+1, &bunch);
+        if (propagate) {
+            if (bunch.parent && bunch.parent != exclude && ((int)round(bunch.parent->x) != (int)round(bunch.x) || (int)round(bunch.parent->y) != (int)round(bunch.y))) {
+                co_await self(self, *bunch.parent, depth + 1, &bunch);
             }
-//    }
+
+            for (auto& subbunch : bunch.sub_bunches) {
+                if (&subbunch != exclude && ((int)round(subbunch.x) != (int)round(bunch.x) || (int)round(subbunch.y) != (int)round(bunch.y))) {
+                    co_await self(self, subbunch, depth + 1, &bunch);
+                }
+            }
         }
-    }
 
-    if (bunch.fixed) {
-        return;
-    }
+        if (bunch.fixed) {
+            co_return false;
+        }
 
-    float step = travers_mark == 0 ? 0.1 : ( bunch.mark != travers_mark ? 0.05 : 0 );
-    if (avg_comb_in_bunch != 0) step = 0.01;
+        float step = travers_mark == 0 ? 0.1 : ( bunch.mark != travers_mark ? 0.05 : 0 );
+        if (avg_comb_in_bunch != 0) step = 0.01;
 
-    int rx = round(x);
-    int ry = round(y);
-    int rbx = round(bunch.x);
-    int rby = round(bunch.y);
+        int rx = round(x);
+        int ry = round(y);
+        int rbx = round(bunch.x);
+        int rby = round(bunch.y);
 
-    if (rbx < rx - 1 || rbx > rx + 1 ) {
-        bunch.x += (x > bunch.x ? step : -step);
-        PNR_LOG3("OUTL", " bunch => x: {}", bunch.x);
-    }
+        if (rbx < rx - 1 || rbx > rx + 1 ) {
+            bunch.x += (x > bunch.x ? step : -step);
+            PNR_LOG3("OUTL", " bunch => x: {}", bunch.x);
+        }
 
-    if (rby < ry - 1 || rby > ry + 1 ) {
-        bunch.y += (y > bunch.y ? step : -step);
-        PNR_LOG3("OUTL", " bunch => y: {}", bunch.y);
-    }
+        if (rby < ry - 1 || rby > ry + 1 ) {
+            bunch.y += (y > bunch.y ? step : -step);
+            PNR_LOG3("OUTL", " bunch => y: {}", bunch.y);
+        }
 
-    bunch.mark = travers_mark;
+        bunch.mark = travers_mark;
+        co_return true;
+    };
+    walk(walk, bunch, depth, exclude).run();
 }
+// Propagates a pull across different Outline regions before moving each bunch.
+// Called by secondary links and coarse capacity spreading.
 
 size_t OutlineDesign::prepareSharedCombLinks(std::list<Referable<RegBunch>>& bunch_list)
 {
     shared_comb_links.clear();
     std::unordered_set<rtl::Inst*> visited;
     size_t count = 0;
-    auto visit = [&](auto&& self, rtl::Inst& inst) -> void {
-        if (inst.pnr_pending) return;
-        if (!visited.insert(&inst).second) return;
+    auto visit = [&](auto&& self, rtl::Inst& inst) -> DepthFirstTask<bool> {
+        if (inst.pnr_pending || !visited.insert(&inst).second) co_return false;
         for (auto& input : inst.conns) {
             if (!input.port_ref.peer || input.port_ref->type != rtl::Port::PORT_IN
                 || input.port_ref->is_global
@@ -464,84 +479,93 @@ size_t OutlineDesign::prepareSharedCombLinks(std::list<Referable<RegBunch>>& bun
                     ++count;
                 }
             }
-            self(self, *driver);
+            co_await self(self, *driver);
         }
+        co_return true;
     };
-    auto visit_bunch = [&](auto&& self, RegBunch& bunch) -> void {
-        if (bunch.reg) visit(visit, *bunch.reg);
-        for (auto& child : bunch.sub_bunches) self(self, child);
+    auto visit_bunch = [&](auto&& self, RegBunch& bunch) -> DepthFirstTask<bool> {
+        if (bunch.reg) co_await visit(visit, *bunch.reg);
+        for (auto& child : bunch.sub_bunches) co_await self(self, child);
+        co_return true;
     };
-    for (auto& bunch : bunch_list) visit_bunch(visit_bunch, bunch);
+    for (auto& bunch : bunch_list) visit_bunch(visit_bunch, bunch).run();
     return count;
 }
+// Collects cross-bunch shared logic connections for Outline attraction.
+// Called by optimizeOutline() and shared logic regressions.
 
 uint64_t OutlineDesign::recurseSecondaryLinks(RegBunch& bunch, int depth)
 {
-    uint64_t diffs = 0;
-    int timing_uplinks = 0;
-    int timing_uplinks_placed = 0;
-    uint64_t sum_distance = 0;
+    auto walk = [&](auto&& self, RegBunch& bunch, int depth) -> DepthFirstTask<uint64_t> {
+        uint64_t diffs = 0;
+        int timing_uplinks = 0;
+        int timing_uplinks_placed = 0;
+        uint64_t sum_distance = 0;
 
-    for (auto& subbunch : bunch.sub_bunches) {
-        sum_distance += recurseSecondaryLinks(subbunch, depth + 1);
-    }
+        for (auto& subbunch : bunch.sub_bunches) {
+            sum_distance += co_await self(self, subbunch, depth + 1);
+        }
 
-    if (avg_comb_in_bunch != 0 && bunch.size_comb_own > avg_comb_in_bunch/2) {
-        attractBunch(bunch, mesh_width/2, mesh_height/2, 0, &bunch);
-    }
+        if (avg_comb_in_bunch != 0 && bunch.size_comb_own > avg_comb_in_bunch/2) {
+            attractBunch(bunch, mesh_width/2, mesh_height/2, 0, &bunch);
+        }
 
-    for (auto& link : bunch.uplinks) {
-        if (link.conn && link.conn->inst_ref.peer && !link.conn->inst_ref->pnr_pending
-            && link.conn->inst_ref->bunch_ref.peer) {
-            ++timing_uplinks;
-            RegBunch& linked = *link.conn->inst_ref->bunch_ref.peer;
-            if (linked.x != -1) {
-                ++timing_uplinks_placed;
-                int x_dist = bunch.x - link.conn->inst_ref->bunch_ref->x;
-                int y_dist = bunch.y - link.conn->inst_ref->bunch_ref->y;
-                if ((x_dist >= 0 ? x_dist : -x_dist) + (y_dist >= 0 ? y_dist : -y_dist) > 1) {
-                    int strength = 1;
-                    if (bunch.clk_ref.peer && bunch.clk_ref->period_ns > 0) {
-                        double ratio = link.delay/bunch.clk_ref->period_ns;
-                        if (ratio >= 0.75) ++strength;
-                        if (ratio >= 0.95 || link.deficit >= 0) ++strength;
+        for (auto& link : bunch.uplinks) {
+            if (link.conn && link.conn->inst_ref.peer && !link.conn->inst_ref->pnr_pending
+                && link.conn->inst_ref->bunch_ref.peer) {
+                ++timing_uplinks;
+                RegBunch& linked = *link.conn->inst_ref->bunch_ref.peer;
+                if (linked.x != -1) {
+                    ++timing_uplinks_placed;
+                    int x_dist = bunch.x - link.conn->inst_ref->bunch_ref->x;
+                    int y_dist = bunch.y - link.conn->inst_ref->bunch_ref->y;
+                    if ((x_dist >= 0 ? x_dist : -x_dist) + (y_dist >= 0 ? y_dist : -y_dist) > 1) {
+                        int strength = 1;
+                        if (bunch.clk_ref.peer && bunch.clk_ref->period_ns > 0) {
+                            double ratio = link.delay/bunch.clk_ref->period_ns;
+                            if (ratio >= 0.75) ++strength;
+                            if (ratio >= 0.95 || link.deficit >= 0) ++strength;
+                        }
+                        for (int pull = 0; pull < strength; ++pull) {
+                            bool propagate = link.secondary;
+                            attractBunch(linked, bunch.x, bunch.y, 0, &bunch,
+                                         propagate);
+                            attractBunch(bunch, linked.x, linked.y, 0, &linked,
+                                         propagate);
+                            ++diffs;
+                        }
                     }
-                    for (int pull = 0; pull < strength; ++pull) {
-                        bool propagate = link.secondary;
-                        attractBunch(linked, bunch.x, bunch.y, 0, &bunch,
-                                     propagate);
-                        attractBunch(bunch, linked.x, linked.y, 0, &linked,
-                                     propagate);
-                        ++diffs;
-                    }
+
+                    x_dist = bunch.x - linked.x;
+                    y_dist = bunch.y - linked.y;
+                    uint64_t distance = (x_dist>=0?x_dist:-x_dist)+(y_dist>=0?y_dist:-y_dist);
+                    sum_distance += distance > 1 ? distance : 0;
                 }
-
-                x_dist = bunch.x - linked.x;
-                y_dist = bunch.y - linked.y;
-                uint64_t distance = (x_dist>=0?x_dist:-x_dist)+(y_dist>=0?y_dist:-y_dist);
-                sum_distance += distance > 1 ? distance : 0;
             }
         }
-    }
 
-    if (auto found = shared_comb_links.find(&bunch); found != shared_comb_links.end()) {
-        for (auto* linked : found->second) {
-            // A shared LUT has one owner but every consumer needs proximity
-            // to it. Repair the planning graph, not Estimate's ownership tree.
-            // This direct connection does not pull an entire register subtree.
-            attractBunch(*linked, bunch.x, bunch.y, 0, &bunch, false);
-            attractBunch(bunch, linked->x, linked->y, 0, linked, false);
-            int distance = std::abs(static_cast<int>(bunch.x-linked->x))
-                + std::abs(static_cast<int>(bunch.y-linked->y));
-            if (distance > 1) sum_distance += distance;
+        if (auto found = shared_comb_links.find(&bunch); found != shared_comb_links.end()) {
+            for (auto* linked : found->second) {
+                // A shared LUT has one owner but every consumer needs proximity
+                // to it. Repair the planning graph, not Estimate's ownership tree.
+                // This direct connection does not pull an entire register subtree.
+                attractBunch(*linked, bunch.x, bunch.y, 0, &bunch, false);
+                attractBunch(bunch, linked->x, linked->y, 0, linked, false);
+                int distance = std::abs(static_cast<int>(bunch.x-linked->x))
+                    + std::abs(static_cast<int>(bunch.y-linked->y));
+                if (distance > 1) sum_distance += distance;
+            }
         }
-    }
 
-    PNR_LOG2_("OUTL", depth, "recurseSecondaryLinks, bunch: {} ({}), sum_distance: {}, uplinks: {}, timing: {}, placed: {}", bunch.reg->makeName(), bunch.reg->cell_ref->type,
-        sum_distance, bunch.uplinks.size(), timing_uplinks, timing_uplinks_placed);
-    return sum_distance;
+        PNR_LOG2_("OUTL", depth, "recurseSecondaryLinks, bunch: {} ({}), sum_distance: {}, uplinks: {}, timing: {}, placed: {}", bunch.reg->makeName(), bunch.reg->cell_ref->type,
+            sum_distance, bunch.uplinks.size(), timing_uplinks, timing_uplinks_placed);
+        co_return sum_distance;
+    };
+    return walk(walk, bunch, depth).run();
 }
 
+// Relaxes secondary links after visiting the child bunches.
+// Called by optimizeOutline() during coarse spreading.
 RadialAnchorGuide OutlineDesign::prepareRadialAnchorGuides(RegBunch& bunch)
 {
     RadialAnchorGuide guide;
@@ -564,108 +588,114 @@ RadialAnchorGuide OutlineDesign::prepareRadialAnchorGuides(RegBunch& bunch)
 void OutlineDesign::recurseRadialAllocation(
     RegBunch& bunch, float x, float y, int depth)
 {
-    PNR_LOG2_("OUTL", depth, "recurseRadialAllocation, bunch: {} ({}), x: {}, y: {}, size: {}", bunch.reg->makeName(), bunch.reg->cell_ref->type, x, y, bunch.size_comb);
+    auto walk = [&](auto&& self, RegBunch& bunch, float x, float y, int depth) -> DepthFirstTask<bool> {
+        PNR_LOG2_("OUTL", depth, "recurseRadialAllocation, bunch: {} ({}), x: {}, y: {}, size: {}", bunch.reg->makeName(), bunch.reg->cell_ref->type, x, y, bunch.size_comb);
 
-    float child_x = x;
-    float child_y = y;
-    if (bunch.fixed) {
-        // A fixed root already owns the correct package-edge position. Seed
-        // its descendants from that position; using the top-level caller's
-        // (0, 0) made every right/bottom anchored tree begin at top-left.
-        child_x = bunch.x;
-        child_y = bunch.y;
-    }
-    else if (uniform_unanchored_allocation) {
-        constexpr size_t region_count = mesh_width*mesh_height;
-        size_t selected = allocation_cursor%region_count;
-        bool found = false;
-        for (size_t offset = 0; offset < region_count; ++offset) {
-            size_t candidate = (allocation_cursor + offset)%region_count;
-            if (allocated_registers[candidate] + bunch.size_regs_own
-                    <= allocation_register_target
-                && allocated_combs[candidate] + bunch.size_comb_own
-                    <= allocation_comb_target) {
-                selected = candidate;
-                found = true;
-                break;
-            }
+        float child_x = x;
+        float child_y = y;
+        if (bunch.fixed) {
+            // A fixed root already owns the correct package-edge position. Seed
+            // its descendants from that position; using the top-level caller's
+            // (0, 0) made every right/bottom anchored tree begin at top-left.
+            child_x = bunch.x;
+            child_y = bunch.y;
         }
-        if (!found) {
-            auto overflow = [&](size_t candidate) {
-                return std::max(0,
-                    allocated_registers[candidate] + bunch.size_regs_own
-                        - allocation_register_target)
-                    + std::max(0,
-                        allocated_combs[candidate] + bunch.size_comb_own
-                            - allocation_comb_target);
-            };
-            for (size_t candidate = 0; candidate < region_count; ++candidate) {
-                if (overflow(candidate) < overflow(selected)) {
+        else if (uniform_unanchored_allocation) {
+            constexpr size_t region_count = mesh_width*mesh_height;
+            size_t selected = allocation_cursor%region_count;
+            bool found = false;
+            for (size_t offset = 0; offset < region_count; ++offset) {
+                size_t candidate = (allocation_cursor + offset)%region_count;
+                if (allocated_registers[candidate] + bunch.size_regs_own
+                        <= allocation_register_target
+                    && allocated_combs[candidate] + bunch.size_comb_own
+                        <= allocation_comb_target) {
                     selected = candidate;
+                    found = true;
+                    break;
                 }
             }
-        }
-        int row = static_cast<int>(selected/mesh_width);
-        int column = static_cast<int>(selected%mesh_width);
-        if (row%2 != 0) {
-            column = mesh_width - 1 - column;
-        }
-        bunch.x = static_cast<float>(column) + 0.5F;
-        bunch.y = static_cast<float>(row) + 0.5F;
-        allocated_registers[selected] += bunch.size_regs_own;
-        allocated_combs[selected] += bunch.size_comb_own;
-        allocation_cursor = selected;
-        if (allocated_registers[selected] >= allocation_register_target
-            || allocated_combs[selected] >= allocation_comb_target) {
-            allocation_cursor = (selected + 1)%region_count;
-        }
-        child_x = bunch.x;
-        child_y = bunch.y;
-    }
-    else {
-        auto fixed_targets = radial_anchor_guides.find(&bunch);
-        if (fixed_targets != radial_anchor_guides.end()
-            && fixed_targets->second.count != 0) {
-            const RadialAnchorGuide& guide = fixed_targets->second;
-            double target_x = guide.x_sum/guide.count;
-            double target_y = guide.y_sum/guide.count;
-            double remaining_edges = 1.0 + guide.depth_sum/guide.count;
-            bunch.x = x + static_cast<float>((target_x - x)/remaining_edges);
-            bunch.y = y + static_cast<float>((target_y - y)/remaining_edges);
+            if (!found) {
+                auto overflow = [&](size_t candidate) {
+                    return std::max(0,
+                        allocated_registers[candidate] + bunch.size_regs_own
+                            - allocation_register_target)
+                        + std::max(0,
+                            allocated_combs[candidate] + bunch.size_comb_own
+                                - allocation_comb_target);
+                };
+                for (size_t candidate = 0; candidate < region_count; ++candidate) {
+                    if (overflow(candidate) < overflow(selected)) {
+                        selected = candidate;
+                    }
+                }
+            }
+            int row = static_cast<int>(selected/mesh_width);
+            int column = static_cast<int>(selected%mesh_width);
+            if (row%2 != 0) {
+                column = mesh_width - 1 - column;
+            }
+            bunch.x = static_cast<float>(column) + 0.5F;
+            bunch.y = static_cast<float>(row) + 0.5F;
+            allocated_registers[selected] += bunch.size_regs_own;
+            allocated_combs[selected] += bunch.size_comb_own;
+            allocation_cursor = selected;
+            if (allocated_registers[selected] >= allocation_register_target
+                || allocated_combs[selected] >= allocation_comb_target) {
+                allocation_cursor = (selected + 1)%region_count;
+            }
             child_x = bunch.x;
             child_y = bunch.y;
         }
         else {
-            int perimeter_x = std::clamp(
-                static_cast<int>(std::floor(x)), 0, mesh_width - 1);
-            int perimeter_y = std::clamp(
-                static_cast<int>(std::floor(y)), 0, mesh_height - 1);
-            bunch.x = static_cast<float>(perimeter_x) + 0.5F;
-            bunch.y = static_cast<float>(perimeter_y) + 0.5F;
+            auto fixed_targets = radial_anchor_guides.find(&bunch);
+            if (fixed_targets != radial_anchor_guides.end()
+                && fixed_targets->second.count != 0) {
+                const RadialAnchorGuide& guide = fixed_targets->second;
+                double target_x = guide.x_sum/guide.count;
+                double target_y = guide.y_sum/guide.count;
+                double remaining_edges = 1.0 + guide.depth_sum/guide.count;
+                bunch.x = x + static_cast<float>((target_x - x)/remaining_edges);
+                bunch.y = y + static_cast<float>((target_y - y)/remaining_edges);
+                child_x = bunch.x;
+                child_y = bunch.y;
+            }
+            else {
+                int perimeter_x = std::clamp(
+                    static_cast<int>(std::floor(x)), 0, mesh_width - 1);
+                int perimeter_y = std::clamp(
+                    static_cast<int>(std::floor(y)), 0, mesh_height - 1);
+                bunch.x = static_cast<float>(perimeter_x) + 0.5F;
+                bunch.y = static_cast<float>(perimeter_y) + 0.5F;
 
-            if (perimeter_x == 0 && perimeter_y != mesh_height - 1) {
-                ++perimeter_y;
+                if (perimeter_x == 0 && perimeter_y != mesh_height - 1) {
+                    ++perimeter_y;
+                }
+                else if (perimeter_y == mesh_height - 1
+                         && perimeter_x != mesh_width - 1) {
+                    ++perimeter_x;
+                }
+                else if (perimeter_x == mesh_width - 1 && perimeter_y != 0) {
+                    --perimeter_y;
+                }
+                else if (perimeter_y == 0 && perimeter_x != 0) {
+                    --perimeter_x;
+                }
+                child_x = static_cast<float>(perimeter_x);
+                child_y = static_cast<float>(perimeter_y);
             }
-            else if (perimeter_y == mesh_height - 1
-                     && perimeter_x != mesh_width - 1) {
-                ++perimeter_x;
-            }
-            else if (perimeter_x == mesh_width - 1 && perimeter_y != 0) {
-                --perimeter_y;
-            }
-            else if (perimeter_y == 0 && perimeter_x != 0) {
-                --perimeter_x;
-            }
-            child_x = static_cast<float>(perimeter_x);
-            child_y = static_cast<float>(perimeter_y);
         }
-    }
 
-    for (auto& subbunch : bunch.sub_bunches) {
-        recurseRadialAllocation(subbunch, child_x, child_y, depth + 1);
-    }
+        for (auto& subbunch : bunch.sub_bunches) {
+            co_await self(self, subbunch, child_x, child_y, depth + 1);
+        }
+        co_return true;
+    };
+    walk(walk, bunch, x, y, depth).run();
 }
 
+// Allocates regions in tree order and passes the seed to each child.
+// Called by optimizeOutline() and the allocation regressions.
 void OutlineDesign::recurseStatsDesign(RegBunch& bunch, int depth)
 {
     int box_y = outlineMeshIndex(bunch.y, mesh_height);
@@ -1248,6 +1278,12 @@ void OutlineDesign::legalizeOutlineCapacity()
 
     std::unordered_map<rtl::Inst*, Coord> assigned;
     assigned.reserve(cells.size());
+    auto peerPosition = [&](rtl::Inst* peer) -> std::optional<Coord> {
+        if (peer->outline.fixed && peer->tile.peer) return peer->coord;
+        auto found = assigned.find(peer);
+        if (found != assigned.end()) return found->second;
+        return std::nullopt;
+    };
     auto reserve = [&](rtl::Inst& inst, Coord coord,
                        fpga::ElementType type) {
         size_t index = static_cast<size_t>(coord.y*width + coord.x);
@@ -1301,7 +1337,7 @@ void OutlineDesign::legalizeOutlineCapacity()
     float physical_aspect_x = static_cast<float>(width)/mesh_width;
     float physical_aspect_y = static_cast<float>(height)/mesh_height;
 
-    std::vector<TypeCounts> requested_occupancy(tile_count);
+    auto requested_occupancy = occupancy;
     for (rtl::Inst* inst : cells) {
         if (!inst || inst->outline.fixed) continue;
         std::optional<fpga::ElementType> type = fpga::elementTypeForInst(*inst);
@@ -1344,11 +1380,10 @@ void OutlineDesign::legalizeOutlineCapacity()
         int preferred_assigned_peers = 0;
         if (peers != optimization_peers.end()) {
             for (rtl::Inst* peer : peers->second) {
-                auto placed_peer = assigned.find(peer);
-                if (placed_peer == assigned.end()) continue;
-                preferred_peer_distance_sum += std::abs(
-                    preferred.x - placed_peer->second.x)
-                    + std::abs(preferred.y - placed_peer->second.y);
+                auto position = peerPosition(peer);
+                if (!position) continue;
+                preferred_peer_distance_sum += std::abs(preferred.x - position->x)
+                    + std::abs(preferred.y - position->y);
                 ++preferred_assigned_peers;
             }
         }
@@ -1381,12 +1416,10 @@ void OutlineDesign::legalizeOutlineCapacity()
             int assigned_peers = 0;
             if (peers != optimization_peers.end()) {
                 for (rtl::Inst* peer : peers->second) {
-                    auto placed_peer = assigned.find(peer);
-                    if (placed_peer == assigned.end()) continue;
-                    peer_distance += std::abs(
-                        candidate.x - placed_peer->second.x)
-                        + std::abs(
-                            candidate.y - placed_peer->second.y);
+                    auto position = peerPosition(peer);
+                    if (!position) continue;
+                    peer_distance += std::abs(candidate.x - position->x)
+                        + std::abs(candidate.y - position->y);
                     ++assigned_peers;
                 }
             }
@@ -1450,7 +1483,9 @@ void OutlineDesign::legalizeOutlineCapacity()
 
     size_t relaxation_passes = 0;
     size_t relaxation_moves = 0;
-    if (uniform_unanchored_allocation) {
+    // Spreading an overfull target can stretch data connections in an anchored
+    // graph. Reuse legal free sites to reduce that displacement cost.
+    if (uniform_unanchored_allocation || overflow_cells != 0) {
         constexpr size_t max_relaxation_passes = 50;
         for (size_t pass = 0; pass < max_relaxation_passes; ++pass) {
             size_t pass_moves = 0;
@@ -1464,32 +1499,27 @@ void OutlineDesign::legalizeOutlineCapacity()
                     || peers_it == optimization_peers.end() || !type) {
                     return;
                 }
-                std::vector<int> peer_x;
-                std::vector<int> peer_y;
-                peer_x.reserve(peers_it->second.size());
-                peer_y.reserve(peers_it->second.size());
+                std::vector<Coord> peer_positions;
+                peer_positions.reserve(peers_it->second.size());
                 int current_cost = 0;
                 int peer_x_sum = 0;
                 int peer_y_sum = 0;
                 for (rtl::Inst* peer : peers_it->second) {
-                    auto peer_it = assigned.find(peer);
-                    if (peer_it == assigned.end()) continue;
-                    peer_x.push_back(peer_it->second.x);
-                    peer_y.push_back(peer_it->second.y);
-                    peer_x_sum += peer_it->second.x;
-                    peer_y_sum += peer_it->second.y;
-                    int distance = std::abs(
-                        current_it->second.x - peer_it->second.x)
-                        + std::abs(
-                            current_it->second.y - peer_it->second.y);
+                    auto position = peerPosition(peer);
+                    if (!position) continue;
+                    peer_positions.push_back(*position);
+                    peer_x_sum += position->x;
+                    peer_y_sum += position->y;
+                    int distance = std::abs(current_it->second.x - position->x)
+                        + std::abs(current_it->second.y - position->y);
                     current_cost += distance*distance;
                 }
-                if (peer_x.empty()) return;
+                if (peer_positions.empty()) return;
                 Coord center{
                     static_cast<int>(std::lround(
-                        static_cast<double>(peer_x_sum)/peer_x.size())),
+                        static_cast<double>(peer_x_sum)/peer_positions.size())),
                     static_cast<int>(std::lround(
-                        static_cast<double>(peer_y_sum)/peer_y.size())),
+                        static_cast<double>(peer_y_sum)/peer_positions.size())),
                 };
 
                 Coord current = current_it->second;
@@ -1518,10 +1548,10 @@ void OutlineDesign::legalizeOutlineCapacity()
                                 continue;
                             }
                             int cost = 0;
-                            for (size_t peer = 0; peer < peer_x.size(); ++peer) {
+                            for (const Coord& peer : peer_positions) {
                                 int distance = std::abs(
-                                    candidate.x - peer_x[peer])
-                                    + std::abs(candidate.y - peer_y[peer]);
+                                    candidate.x - peer.x)
+                                    + std::abs(candidate.y - peer.y);
                                 cost += distance*distance;
                             }
                             if (!found || cost < selected_cost) {
@@ -1558,120 +1588,134 @@ void OutlineDesign::legalizeOutlineCapacity()
         assigned.size(), overflow_cells, moved_cells, maximum_move,
         relaxation_passes, relaxation_moves, tile_count);
 }
+// Spreads virtual Outline targets over available physical resource sites.
+// Called by optimizeOutline() and the anchored capacity regressions.
 
 void OutlineDesign::recurseInstAllocation(rtl::Inst& inst, RegBunch* bunch, int depth)
 {
-    if (inst.pnr_pending || inst.pnr_completed) return;
-    if (inst.mark == travers_mark /*&& bunch == nullptr*/) {
-        return;
-    }
-    inst.mark = travers_mark;
+    auto walk = [&](auto&& self, rtl::Inst& inst, RegBunch* bunch, int depth) -> DepthFirstTask<bool> {
+        if (inst.pnr_pending || inst.pnr_completed) co_return false;
+        if (inst.mark == travers_mark /*&& bunch == nullptr*/) {
+            co_return false;
+        }
+        inst.mark = travers_mark;
 
-    PNR_LOG3_("OUTL", depth, "recurseInstAllocation, inst: {} ({}), x: {}, y: {}", inst.makeName(), inst.cell_ref->type, inst.bunch_ref->x + 0.5, inst.bunch_ref->y + 0.5);
-    if (!inst.outline.fixed) {
-        // Bunch coordinates already denote the center of an Outline region.
-        // Rounding and adding another half-step shifted every member into the
-        // next region and outside the spreading window around its own bunch.
-        inst.outline.x = inst.bunch_ref->x;
-        inst.outline.y = inst.bunch_ref->y;
-    }
+        PNR_LOG3_("OUTL", depth, "recurseInstAllocation, inst: {} ({}), x: {}, y: {}", inst.makeName(), inst.cell_ref->type, inst.bunch_ref->x + 0.5, inst.bunch_ref->y + 0.5);
+        if (!inst.outline.fixed) {
+            // Bunch coordinates already denote the center of an Outline region.
+            // Rounding and adding another half-step shifted every member into the
+            // next region and outside the spreading window around its own bunch.
+            inst.outline.x = inst.bunch_ref->x;
+            inst.outline.y = inst.bunch_ref->y;
+        }
 
-    for (auto& conn : std::ranges::views::reverse(inst.conns)) {
-        rtl::Conn* curr = &conn;
-        if (curr->port_ref->type == rtl::Port::PORT_IN) {
-            if (tech->check_clocked(curr->inst_ref->cell_ref->type, curr->port_ref->name)) {  // excluding clock ports
-                continue;
-            }
+        for (auto& conn : std::ranges::views::reverse(inst.conns)) {
+            rtl::Conn* curr = &conn;
+            if (curr->port_ref->type == rtl::Port::PORT_IN) {
+                if (tech->check_clocked(curr->inst_ref->cell_ref->type, curr->port_ref->name)) {  // excluding clock ports
+                    continue;
+                }
 
-            curr = curr->follow();
-            if (!curr || curr->port_ref->is_global || !curr->inst_ref.peer || curr->inst_ref->pnr_pending
-                || !curr->inst_ref->cell_ref->module_ref->is_blackbox) {  // after BUFs (can be something?)
-                continue;
-            }
+                curr = curr->follow();
+                if (!curr || curr->port_ref->is_global || !curr->inst_ref.peer || curr->inst_ref->pnr_pending
+                    || !curr->inst_ref->cell_ref->module_ref->is_blackbox) {  // after BUFs (can be something?)
+                    continue;
+                }
 
-            rtl::Inst* peer = curr->inst_ref.peer;
-            // A bunch root must be entered with its explicit subtree, even
-            // when a shared COMB happens to belong to that root's bunch.
-            if (peer->bunch_ref.peer && peer->bunch_ref->reg != peer) {
-                if (peer->mark != travers_mark) {
-                    recurseInstAllocation(*curr->inst_ref.peer, nullptr, depth + 1);
+                rtl::Inst* peer = curr->inst_ref.peer;
+                // A bunch root must be entered with its explicit subtree, even
+                // when a shared COMB happens to belong to that root's bunch.
+                if (peer->bunch_ref.peer && peer->bunch_ref->reg != peer) {
+                    if (peer->mark != travers_mark) {
+                        co_await self(self, *curr->inst_ref.peer, nullptr, depth + 1);
+                    }
                 }
             }
         }
-    }
 
-    if (bunch) {
-        for (auto& subbunch : bunch->sub_bunches) {
-            recurseInstAllocation(*subbunch.reg, &subbunch, depth + 1);
+        if (bunch) {
+            for (auto& subbunch : bunch->sub_bunches) {
+                co_await self(self, *subbunch.reg, &subbunch, depth + 1);
+            }
         }
-    }
+        co_return true;
+    };
+    walk(walk, inst, bunch, depth).run();
 }
 
+// Seeds the cells from their owning bunch before visiting child bunches.
+// Called by optimizeOutline() when it initializes cell targets.
 void OutlineDesign::recurseInstPrepare(rtl::Inst& inst, RegBunch* bunch, int depth)
 {
-    if (inst.pnr_pending) return;
-    if (inst.mark == travers_mark /*&& bunch == nullptr*/) {
-        return;
-    }
-    inst.mark = travers_mark;
+    auto walk = [&](auto&& self, rtl::Inst& inst, RegBunch* bunch, int depth) -> DepthFirstTask<bool> {
+        if (inst.pnr_pending) co_return false;
+        if (inst.mark == travers_mark /*&& bunch == nullptr*/) {
+            co_return false;
+        }
+        inst.mark = travers_mark;
 
-    for (auto& conn : std::ranges::views::reverse(inst.conns)) {
-        rtl::Conn* curr = &conn;
-        if (curr->port_ref->type == rtl::Port::PORT_IN) {
-            if (tech->check_clocked(curr->inst_ref->cell_ref->type, curr->port_ref->name)) {  // excluding clock ports
-                continue;
-            }
+        for (auto& conn : std::ranges::views::reverse(inst.conns)) {
+            rtl::Conn* curr = &conn;
+            if (curr->port_ref->type == rtl::Port::PORT_IN) {
+                if (tech->check_clocked(curr->inst_ref->cell_ref->type, curr->port_ref->name)) {  // excluding clock ports
+                    continue;
+                }
 
-            curr = curr->follow();
-            if (!curr || curr->port_ref->is_global || !curr->inst_ref.peer || curr->inst_ref->pnr_pending
-                || !curr->inst_ref->cell_ref->module_ref->is_blackbox) {  // after BUFs (can be something?)
-                continue;
-            }
+                curr = curr->follow();
+                if (!curr || curr->port_ref->is_global || !curr->inst_ref.peer || curr->inst_ref->pnr_pending
+                    || !curr->inst_ref->cell_ref->module_ref->is_blackbox) {  // after BUFs (can be something?)
+                    continue;
+                }
 
-            rtl::Inst* peer = curr->inst_ref.peer;
-            auto add_peer = [&](rtl::Inst* owner, rtl::Inst* linked) {
-                auto [found, inserted] = optimization_peers.try_emplace(owner);
-                if (inserted) optimization_order.push_back(owner);
-                found->second.push_back(linked);
-            };
-            add_peer(&inst, peer);
-            add_peer(peer, &inst);
-            optimization_sinks[peer].push_back(&inst);
-            optimization_drivers[&inst].push_back(peer);
-            optimization_edges.emplace_back(peer, &inst);
-            if (peer->bunch_ref.peer != inst.bunch_ref.peer) {
-                // Cross-bunch traversal belongs to the explicit bunch tree.
-                // A fixed sink must not enter a register without its bunch:
-                // that marks it visited and silently skips its descendants.
-                if (!inst.outline.fixed) {
-                    if (peer->outline.x > inst.outline.x + 0.5)
-                        inst.outline.x += 0.49;
-                    else if (peer->outline.x < inst.outline.x - 0.5)
-                        inst.outline.x -= 0.49;
-                    if (peer->outline.y > inst.outline.y + 0.5)
-                        inst.outline.y += 0.49;
-                    else if (peer->outline.y < inst.outline.y - 0.5)
-                        inst.outline.y -= 0.49;
-                    PNR_LOG3_("OUTL", depth, "recurseInstPrepare, inst: {} ({}), x: {}, y: {}", inst.makeName(), inst.cell_ref->type, inst.outline.x, inst.outline.y);
+                rtl::Inst* peer = curr->inst_ref.peer;
+                auto add_peer = [&](rtl::Inst* owner, rtl::Inst* linked) {
+                    auto [found, inserted] = optimization_peers.try_emplace(owner);
+                    if (inserted) optimization_order.push_back(owner);
+                    found->second.push_back(linked);
+                };
+                add_peer(&inst, peer);
+                add_peer(peer, &inst);
+                optimization_sinks[peer].push_back(&inst);
+                optimization_drivers[&inst].push_back(peer);
+                optimization_edges.emplace_back(peer, &inst);
+                if (peer->bunch_ref.peer != inst.bunch_ref.peer) {
+                    // Cross-bunch traversal belongs to the explicit bunch tree.
+                    // A fixed sink must not enter a register without its bunch:
+                    // that marks it visited and silently skips its descendants.
+                    if (!inst.outline.fixed) {
+                        if (peer->outline.x > inst.outline.x + 0.5)
+                            inst.outline.x += 0.49;
+                        else if (peer->outline.x < inst.outline.x - 0.5)
+                            inst.outline.x -= 0.49;
+                        if (peer->outline.y > inst.outline.y + 0.5)
+                            inst.outline.y += 0.49;
+                        else if (peer->outline.y < inst.outline.y - 0.5)
+                            inst.outline.y -= 0.49;
+                        PNR_LOG3_("OUTL", depth, "recurseInstPrepare, inst: {} ({}), x: {}, y: {}", inst.makeName(), inst.cell_ref->type, inst.outline.x, inst.outline.y);
+                    }
+                }
+                // Shared ownership is not a graph boundary. Only roots must wait
+                // for their explicit bunch entry; entering one with nullptr would
+                // mark it visited and silently skip its descendants later.
+                if (peer->bunch_ref.peer && peer->bunch_ref->reg != peer
+                    && peer->mark != travers_mark) {
+                    co_await self(self, *peer, nullptr, depth + 1);
                 }
             }
-            // Shared ownership is not a graph boundary. Only roots must wait
-            // for their explicit bunch entry; entering one with nullptr would
-            // mark it visited and silently skip its descendants later.
-            if (peer->bunch_ref.peer && peer->bunch_ref->reg != peer
-                && peer->mark != travers_mark) {
-                recurseInstPrepare(*peer, nullptr, depth + 1);
+        }
+
+        if (bunch) {
+            for (auto& subbunch : bunch->sub_bunches) {
+                co_await self(self, *subbunch.reg, &subbunch, depth + 1);
             }
         }
-    }
-
-    if (bunch) {
-        for (auto& subbunch : bunch->sub_bunches) {
-            recurseInstPrepare(*subbunch.reg, &subbunch, depth + 1);
-        }
-    }
+        co_return true;
+    };
+    walk(walk, inst, bunch, depth).run();
 }
 
+// Builds the cell-level attraction graph in the original depth-first order.
+// Called by optimizeOutline() after the initial cell targets are available.
 uint32_t eee = 0;
 
 void OutlineDesign::recurseOptimizeInsts(rtl::Inst& inst, RegBunch* bunch, int i, int depth)

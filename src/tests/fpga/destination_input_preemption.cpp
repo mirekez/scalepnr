@@ -175,23 +175,10 @@ void destination_input_preemption_regression(int mode) {
   task.fanout=task.endpoints_prepared=true;std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;
   std::ostringstream decisions;
   bool moved = false;
-  bool failed_after_cut = false;
   {
     pnr::RouteCongestionTrace trace(task.net_name, "preemption_preview",
                                    {other, trigger, onward, victim}, &decisions);
-    try
-    {
-        moved = r.moveUnfinishedCell(task, &affected, &task, &reason);
-    }
-
-    catch (const std::runtime_error &error)
-    {
-        if (!disconnected || std::string_view(error.what()) !=
-                                 "routing failed: requesting connection failed after a routing cut")
-            throw;
-        failed_after_cut = true;
-    }
-
+    moved = r.moveUnfinishedCell(task, &affected, &task, &reason);
   }
   size_t expanded=0;std::istringstream lines(decisions.str());
   for(std::string line;std::getline(lines,line);) {
@@ -206,8 +193,8 @@ void destination_input_preemption_regression(int mode) {
   // even when a large unrelated reverse component exists beside the input.
   require(expanded==0,"Moving used speculative input reachability search");
   if(disconnected) {
-    require(!moved && failed_after_cut && r.route_stage_failed,
-            "disconnected recursive input did not end the stage");
+    require(!moved && !r.route_stage_failed && reason.starts_with("recursive input "),
+            "disconnected recursive input did not reject the current move: "+reason);
     require(!complete(*other,sink),"disconnected input acquired a complete route");
     require(r.route_stats.preempt_success == 0 && complete(*victim,vs),
             "Takeoff cut the transit owner without a path from its landing to the input LOCAL");

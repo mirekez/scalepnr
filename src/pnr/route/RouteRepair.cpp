@@ -48,16 +48,27 @@ using pnr::sameCoord;
 
 thread_local RepairStatistics RouteRepair::statistics;
 
+// Return the accumulated repair counters and phase timings.
+// Used in basic_grounding_detour.cpp, destination_direct_move.cpp, fanout_complete_input.cpp,
+// fanout_gap_replay.cpp, moving_local_gap_routing.cpp, moving_test.cpp, recursive_moving.cpp and
+// route_region_replay.cpp.
 const RepairStatistics &fpga::repairStatistics()
 {
     return RouteRepair::statistics;
 }
 
+// Reset accumulated route-repair counters and phase timings.
+// Used in basic_grounding_detour.cpp, destination_direct_move.cpp, fanout_complete_input.cpp,
+// fanout_gap_replay.cpp, moving_local_gap_routing.cpp, moving_test.cpp, recursive_moving.cpp and
+// route_region_replay.cpp.
 void fpga::resetRepairStatistics()
 {
     RouteRepair::statistics = {};
 }
 
+// Print accumulated repair statistics when repair profiling is enabled.
+// Called by RouteDesign::failRouting(), RouteDesign::resetRouteProgressWatchdog() and RouteDesign::routeDesign(), with calls in fanout_gap_replay.cpp.
+// Each counter and phase duration has a distinct label and numeric value to print.
 void fpga::printRepairStatistics(std::ostream &out, std::string_view context)
 {
     if (!std::getenv("SCALEPNR_PROFILE_REPAIR"))
@@ -74,9 +85,10 @@ void fpga::printRepairStatistics(std::ostream &out, std::string_view context)
 
 namespace
 {
-// Check whether any other binding references this exclusively owned terminal.
-// Used by source repair and reachability diagnostics after checking lease owners.
-bool terminalInputIsUnshared(
+// Check whether another binding uses this terminal or retained island entry.
+// Called by RouteRepair::repairFromSource(), auditRouteReachability(), groundFromSiblingLanding(), privateGroundingJoints() and repairFromRetainedFork().
+// Each registered binding can refer to the same node through different wire fragments.
+bool repairBoundaryIsUnshared(
     rtl::Net &net, size_t index, Tile &tile, fpga::CBNodeNameType kind, int node)
 {
     std::unordered_set<rtl::Net *> nets{&net};
@@ -101,6 +113,8 @@ bool terminalInputIsUnshared(
 
 } // namespace
 
+// Check physical reachability from the route's source pin to its sink pin.
+// Called by auditNetRouteReachability() and auditUnroutedReachability().
 static bool auditRouteReachability(rtl::Net &net, size_t binding_index,
                                    const rtl::NetRouteBinding &binding,
                                    const std::vector<Wire> *route,
@@ -250,7 +264,7 @@ static bool auditRouteReachability(rtl::Net &net, size_t binding_index,
                 [&](const auto &ref)
                 {
                     return ref.net == &net && ref.binding_index == binding_index;
-                }) && terminalInputIsUnshared(
+                }) && repairBoundaryIsUnshared(
                 net, binding_index, *tile, static_cast<CBNodeNameType>(kind),
                 id);
         return l;
@@ -480,6 +494,10 @@ static bool auditRouteReachability(rtl::Net &net, size_t binding_index,
     return false;
 }
 
+// Read-only whole-source diagnostic.
+// Called by RouteDesign::failRouting() and RouteRepair::run(), with calls in fanout_gap_replay.cpp,
+// fanout_shared_input_repair.cpp, fanout_shared_terminal_gap.cpp, fanout_source_priority.cpp,
+// moving_local_gap_routing.cpp and source_boundary_restarts.cpp.
 bool fpga::auditNetRouteReachability(rtl::Net &net, size_t binding_index,
                                      std::ostream &out, bool preserve_inputs,
                                      size_t max_states)
@@ -492,6 +510,11 @@ bool fpga::auditNetRouteReachability(rtl::Net &net, size_t binding_index,
                                   preserve_inputs, max_states);
 }
 
+// Same read-only search for a task which has no stored route yet.
+// Called by RouteDesign::failRouting() and auditMovingInputFailure(), with calls in basic_detour.cpp,
+// basic_free_detour.cpp, basic_grounding_detour.cpp, basic_local_templates.cpp, basic_search_budget.cpp,
+// basic_transit_local.cpp, fanout_gap_replay.cpp, fanout_search_budget.cpp, fanout_transit_local.cpp,
+// moving_test.cpp, moving_tile_reentry.cpp and source_candidate_inputs.cpp.
 bool fpga::auditUnroutedReachability(rtl::Net &net,
                                      const rtl::NetRouteBinding &endpoints,
                                      const Wire &source, const Wire &sink,
@@ -505,6 +528,8 @@ bool fpga::auditUnroutedReachability(rtl::Net &net,
 }
 
 // Hash the exact CB node during source repair.
+// Used by the repair frontier, local-exit cache and expansion counters keyed by RepairNode.
+// Each hash step mixes the preceding value with the next coordinate or typed-node field.
 size_t RouteRepair::RepairNodeHash::operator()(const RepairNode &node) const noexcept
 {
     const auto [x, y, kind, id] = node;
@@ -516,6 +541,10 @@ size_t RouteRepair::RepairNodeHash::operator()(const RepairNode &node) const noe
 }
 
 // Visit numeric local arcs and physical jump landings until accepted.
+// Called by RouteRepair::RepairSuccessorSearch::collectLocalExits(),
+// RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors() and RouteRepair::repairFromSource().
+// Physical SRC landings are separate device records visited through a cursor.
+//
 // Used for ordered source repair, local SRC reachability, and suffix checks.
 bool RouteRepair::RepairSuccessorSearch::visitSuccessors(
     const RepairNode &node,
@@ -554,7 +583,7 @@ bool RouteRepair::RepairSuccessorSearch::visitSuccessors(
 }
 
 // Check live occupancy and persistent deadends for one source-repair goal.
-// Used by visitOrderedSuccessors for inherited and newly selected SRCs.
+// Called by RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors().
 bool RouteRepair::RepairSuccessorSearch::sourceAvailable(
     Tile &tile, int src) const
 {
@@ -572,14 +601,15 @@ bool RouteRepair::RepairSuccessorSearch::sourceAvailable(
 }
 
 // Test whether the next repair expansion belongs inside the full-search window.
-// Used by source-repair ordering and counters, and by gap repair.
+// Called by RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(), RouteRepair::next(), RouteRepair::repairFromSource() and repairFromRetainedFork().
 static bool withinRepairFullSearch(Coord from, Coord aim)
 {
     return pnr::withinSearchWindow(from, aim, GROUNDING_RADIUS);
 }
 
 // Accumulate reachable SRCs through arcs inside one Tile/CB.
-// Used by localExits. Typed masks visit each node once even in cyclic topology.
+// Called by RouteRepair::RepairSuccessorSearch::collectLocalExits() and RouteRepair::RepairSuccessorSearch::localExits().
+// A reachable exit can lie several typed arcs away, and each successor has its own connectivity.
 void RouteRepair::RepairSuccessorSearch::collectLocalExits(
     const RepairNode &node, Coord origin,
     std::array<NodeMask, CB_NODE_DST + 1> &visited, NodeMask &exits) const
@@ -604,7 +634,7 @@ void RouteRepair::RepairSuccessorSearch::collectLocalExits(
 }
 
 // Read or build the topology-only SRC mask for a successor in this Tile.
-// Used by visitOrderedSuccessors when ranking internal arcs by exit angle.
+// Called by RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors().
 const NodeMask &RouteRepair::RepairSuccessorSearch::localExits(
     const RepairNode &node, Coord origin)
 {
@@ -627,7 +657,7 @@ const NodeMask &RouteRepair::RepairSuccessorSearch::localExits(
 }
 
 // Stream candidates in terminal, angle, and physical fallback order.
-// Used by repairFromSource at each recursive source-repair node.
+// Called by RouteRepair::repairFromSource().
 bool RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(
     const RepairNode &node, int selected_src,
     absl::FunctionRef<bool(const RepairNode &, int)> visit)
@@ -728,8 +758,9 @@ bool RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(
         });
 }
 
-// Read the active trace at each decision so a deadline window can start
-// Write selected repair decisions and their live Tile snapshots.
+// Read the active trace at each decision so a deadline window can start Write selected repair decisions and their live Tile snapshots.
+// Called by RouteRepair::next(), RouteRepair::repairFromSource() and RouteRepair::run().
+// Each reported endpoint has its own typed node and coordinate.
 void RouteRepair::traceRepairDecision(std::string_view phase,
                                       const RepairNode &from,
                                       const RepairNode &to,
@@ -759,6 +790,8 @@ void RouteRepair::traceRepairDecision(std::string_view phase,
 
 }
 
+// Start timing a repair phase and select the binding for profiling.
+// Called by RouteRepair::repairFromSource() and RouteRepair::run().
 RouteRepair::RepairPhaseTimer::RepairPhaseTimer(
     const rtl::Net &n, size_t b, const char *p,
     const rtl::NetRouteBinding *unbound, bool observe)
@@ -797,12 +830,18 @@ RouteRepair::RepairPhaseTimer::RepairPhaseTimer(
     add(gap ? RepairCounter::gap_calls : RepairCounter::source_calls);
 }
 
+// Add a count to the selected repair statistic when profiling is active.
+// Called by RouteRepair::RepairPhaseTimer::RepairPhaseTimer(), RouteRepair::RepairPhaseTimer::expand(),
+// RouteRepair::RepairPhaseTimer::~RepairPhaseTimer(), RouteRepair::collectSharedRepairEdges(),
+// RouteRepair::next(), RouteRepair::repairFromSource() and RouteRepair::run().
 void RouteRepair::RepairPhaseTimer::add(RepairCounter counter, uint64_t amount)
 {
     if (enabled)
         stats.counters[unsigned(counter)] += amount;
 }
 
+// Record a search expansion and track which repair nodes were expanded.
+// Called by RouteRepair::next(), RouteRepair::repairFromSource() and RouteRepair::traceNearbyGapBackward().
 void RouteRepair::RepairPhaseTimer::expand(const RepairNode &node)
 {
     if (!enabled)
@@ -830,6 +869,8 @@ void RouteRepair::RepairPhaseTimer::expand(const RepairNode &node)
 
 }
 
+// Accumulate elapsed time for the active repair phase.
+// Called by RouteRepair::RepairPhaseTimer::RepairPhaseTimer(), RouteRepair::RepairPhaseTimer::next() and RouteRepair::RepairPhaseTimer::~RepairPhaseTimer().
 void RouteRepair::RepairPhaseTimer::pause(std::chrono::steady_clock::time_point now)
 {
     const auto found =
@@ -839,6 +880,8 @@ void RouteRepair::RepairPhaseTimer::pause(std::chrono::steady_clock::time_point 
             std::chrono::duration<double>(now - start).count();
 }
 
+// End the previous profiling interval and start the named repair phase.
+// Called by RouteRepair::repairFromSource() and RouteRepair::run().
 void RouteRepair::RepairPhaseTimer::next(const char *p)
 {
     if (enabled)
@@ -851,6 +894,9 @@ void RouteRepair::RepairPhaseTimer::next(const char *p)
     phase = p;
 }
 
+// Finish phase accounting and record the final repair outcome.
+// Called on scope exit in RouteRepair::repairFromSource() and RouteRepair::run().
+// Per-phase and per-counter differences must be accumulated under their respective indices.
 RouteRepair::RepairPhaseTimer::~RepairPhaseTimer()
 {
     if (!enabled)
@@ -895,17 +941,25 @@ RouteRepair::RepairPhaseTimer::~RepairPhaseTimer()
 thread_local RouteRepair::RepairPhaseTimer *RouteRepair::RepairPhaseTimer::current = nullptr;
 thread_local uint64_t RouteRepair::RepairPhaseTimer::sequence = 0;
 
+// Build a typed repair-node key from Tile coordinates and a node number.
+// Called by RouteRepair::RepairSuccessorSearch::sourceAvailable(), RouteRepair::next(),
+// RouteRepair::repairFromSource(), RouteRepair::run() and RouteRepair::traceNearbyGapBackward().
 RouteRepair::RepairNode RouteRepair::repairNode(Coord at, int type, int node)
 {
     return {at.x, at.y, type, node};
 }
 
+// Extract the Tile coordinates from a repair-node key.
+// Called by RouteRepair::RepairSuccessorSearch::localExits(),
+// RouteRepair::RepairSuccessorSearch::sourceAvailable(),
+// RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors() and RouteRepair::repairFromSource().
 Coord RouteRepair::repairCoord(const RepairNode &node)
 {
     return {std::get<0>(node), std::get<1>(node)};
 }
 
 // Numeric expansion needs one lease bit, not a copy of the 4096-bit mask.
+// Called by RouteRepair::repairFromSource() and RouteRepair::run().
 bool RouteRepair::repairNodeLeased(const CBState &state, int kind, int id)
 {
     switch (kind)
@@ -924,6 +978,8 @@ bool RouteRepair::repairNodeLeased(const CBState &state, int kind, int id)
 
 }
 
+// Select the mutable lease mask corresponding to a typed repair node.
+// Called by RouteRepair::RepairNodeLease::RepairNodeLease().
 NodeMask &RouteRepair::RepairNodeLease::nodeMask(CBState &state, int kind)
 {
     switch (kind)
@@ -942,6 +998,8 @@ NodeMask &RouteRepair::RepairNodeLease::nodeMask(CBState &state, int kind)
 
 }
 
+// Reserve a typed repair node for the current search branch.
+// Called by RouteRepair::repairFromSource().
 RouteRepair::RepairNodeLease::RepairNodeLease(
     Tile &tile, const RepairNode &at, std::set<RepairNode> &protected_nodes,
     std::set<RepairNode> &detached)
@@ -958,6 +1016,8 @@ RouteRepair::RepairNodeLease::RepairNodeLease(
     mask.setBit(node);
 }
 
+// Restore the node's prior lease and return its detached reuse entry.
+// Called on scope exit in RouteRepair::repairFromSource().
 RouteRepair::RepairNodeLease::~RepairNodeLease()
 {
     if (!was_leased)
@@ -967,7 +1027,7 @@ RouteRepair::RepairNodeLease::~RepairNodeLease()
 }
 
 // Visit the live bindings passing through a Tile, including branches that borrow their incoming DST.
-// Used by collectSharedRepairEdges() and traceNearbyGapBackward() to find matching source paths.
+// Called by RouteRepair::collectSharedRepairEdges(), RouteRepair::traceNearbyGapBackward() and canDriveRetainedIsland().
 // Registrations identify individual bindings and older Tiles list the nets whose bindings must be checked.
 static void visitRepairTileBindings(Tile &tile, absl::FunctionRef<void(rtl::Net &, size_t)> inspect)
 {
@@ -988,7 +1048,7 @@ static void visitRepairTileBindings(Tile &tile, absl::FunctionRef<void(rtl::Net 
 }
 
 // Find the exact departures already carried by the physical source at this DST.
-// Used by next() to validate reuse of an occupied jump during GAP repair.
+// Called by RouteRepair::next().
 void RouteRepair::collectSharedRepairEdges(
     Tile &tile, int dst, const rtl::NetRouteBinding &source,
     NodeMask &found, SharedRepairEdges &edges)
@@ -1086,8 +1146,8 @@ void RouteRepair::collectSharedRepairEdges(
     visitRepairTileBindings(tile, inspect);
 }
 
-// The configured cap bounds fast free probes, not a later explicit-budget
-// retry.
+// The configured cap bounds fast free probes, not a later explicit-budget retry.
+// Called by RouteRepair::repairFromSource() and routeUnboundWithPolicies().
 static size_t sourceFreeStateLimit(size_t max_states)
 {
     if (const char *value = std::getenv("SCALEPNR_FREE_SEARCH_STATES"))
@@ -1133,8 +1193,7 @@ static bool hasLastRepairHop(const Tile &from, const Tile &sink)
 }
 
 // Search from the real driver to complete a partially routed binding.
-// Used by run(), repairTaskGapsImpl(), auditRouteCompletion(), previewUnboundNetRoute(),
-// routeUnboundWithPolicies(), and completeNetRouteFromSource().
+// Used by run(), repairTaskGapsImpl(), auditRouteCompletion(), completeNetRouteFromSource(), previewUnboundNetRoute(), and routeUnboundWithPolicies().
 bool RouteRepair::repairFromSource(
     rtl::Net &net, size_t index, const std::function<bool()> &cancel,
     size_t max_states, int max_hops,
@@ -1493,7 +1552,7 @@ bool RouteRepair::repairFromSource(
                 // path is valid.
                 if (!detached.contains(to) &&
                     (unbound || !private_terminal ||
-                     !terminalInputIsUnshared(
+                     !repairBoundaryIsUnshared(
                          net, index, *tile, static_cast<CBNodeNameType>(kind),
                          id)))
                     return decision(false, "different_incoming_arc");
@@ -2425,6 +2484,8 @@ bool RouteRepair::repairFromSource(
     return true;
 }
 
+// Read-only replay at the ACTUAL failure snapshot, without a net-name filter.
+// Called by RouteDesign::failRouting(), with calls in basic_detour.cpp, fanout_gap_replay.cpp and source_candidate_inputs.cpp.
 bool fpga::auditRouteCompletion(rtl::Net &net,
                                 const rtl::NetRouteBinding &binding,
                                 const Wire &source, const Wire &sink,
@@ -2486,6 +2547,8 @@ bool fpga::auditRouteCompletion(rtl::Net &net,
            probe(probe_states, capture_probe_frontier);
 }
 
+// Read-only complete-path probe for a proposed SOURCE relocation, whose old source tree will be invalidated on commit.
+// Used in destination_output_island.cpp.
 bool fpga::previewUnboundNetRoute(rtl::Net &net,
                                   const rtl::NetRouteBinding &binding,
                                   const Wire &source, const Wire &sink,
@@ -2505,6 +2568,8 @@ bool fpga::previewUnboundNetRoute(rtl::Net &net,
 
 namespace
 {
+// Attempt an unbound connection with the supplied repair policies and search limits.
+// Called by routeUnboundNetFromSource().
 bool routeUnboundWithPolicies(
     rtl::Net &net, const rtl::NetRouteBinding &binding, const Wire &source,
     const Wire &sink, const std::function<bool()> &cancelled, size_t max_states,
@@ -2556,6 +2621,11 @@ bool routeUnboundWithPolicies(
 
 } // namespace
 
+// Route an unbound sink from its physical source under the selected search policies.
+// Used in basic_detour.cpp, basic_free_detour.cpp, basic_grounding_detour.cpp, basic_local_templates.cpp,
+// basic_search_budget.cpp, fanout_gap_replay.cpp, fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp,
+// fanout_search_budget.cpp, fanout_transit_local.cpp, moving_test.cpp, moving_tile_reentry.cpp,
+// repair_trace_snapshots.cpp, source_candidate_inputs.cpp and source_fallback_precedence.cpp.
 bool fpga::routeUnboundNetFromSource(
     rtl::Net &net, const rtl::NetRouteBinding &binding, const Wire &source,
     const Wire &sink, const std::function<bool()> &cancelled, size_t max_states,
@@ -2567,6 +2637,8 @@ bool fpga::routeUnboundNetFromSource(
                                     incoming_sources, budget_limited);
 }
 
+// Preliminary Moving completion from the actual source of a retained GAP.
+// Called by RouteDesign::repairTaskGapsImpl(), with calls in 6.2_finish_source_restart_preemption.cpp, fanout_gap_replay.cpp and moving_test.cpp.
 bool fpga::completeNetRouteFromSource(
     rtl::Net &net, size_t binding_index, const std::function<bool()> &cancelled,
     size_t max_states, int max_hops,
@@ -2587,6 +2659,11 @@ bool fpga::completeNetRouteFromSource(
         incoming_sources);
 }
 
+// Run gap repair for the requested binding under the caller's limits and preemption policy.
+// Called by RouteDesign::repairTaskGapsImpl(), with calls in 5.2_join_retained_fragment.cpp,
+// 6.1_close_nearby_gap.cpp, 6.2_finish_source_restart_preemption.cpp, basic_grounding_detour.cpp,
+// fanout_complete_input.cpp, fanout_docking_owner.cpp, fanout_gap_replay.cpp, fanout_shared_terminal_gap.cpp,
+// fanout_source_priority.cpp, moving_test.cpp, partial_preemption.cpp and source_fallback_precedence.cpp.
 bool fpga::repairNetRouteGaps(
     rtl::Net &net, size_t binding_index, const std::function<bool()> &cancel,
     size_t max_states, int max_hops,
@@ -2599,6 +2676,8 @@ bool fpga::repairNetRouteGaps(
     return repair.run();
 }
 
+// Bind a repair search to its net, binding, cancellation callback and search limits.
+// Called by repairNetRouteGaps().
 RouteRepair::RouteRepair(
     rtl::Net &net, size_t binding_index, const std::function<bool()> &cancel,
     size_t max_states, int max_hops,
@@ -2613,7 +2692,7 @@ RouteRepair::RouteRepair(
 }
 
 // Ground a cut binding from a completed sibling already passing through its sink Tile.
-// Used by RouteRepair::run() when the retained GAP boundaries cannot connect.
+// Called by RouteRepair::run().
 static bool groundFromSiblingLanding(rtl::Net &net, size_t index, std::vector<Wire> &route)
 {
     const auto &binding = net.routes[index];
@@ -2652,7 +2731,7 @@ static bool groundFromSiblingLanding(rtl::Net &net, size_t index, std::vector<Wi
             if (arrival == base->end())
                 continue;
             // Repointing an input shared by another binding requires a group replacement.
-            if (!terminalInputIsUnshared(net, index, *tile, CB_NODE_LOCAL, pin.local))
+            if (!repairBoundaryIsUnshared(net, index, *tile, CB_NODE_LOCAL, pin.local))
                 return false;
 
             preserveSurvivingSourcePrefix(net, index);
@@ -2684,8 +2763,8 @@ static bool groundFromSiblingLanding(rtl::Net &net, size_t index, std::vector<Wi
     return false;
 }
 
-// Close retained gaps and publish the replacement to each affected binding.
-// Used by repairNetRouteGaps().
+// Close retained gaps from the first active DST and publish the replacement to each affected binding.
+// Called by repairNetRouteGaps().
 bool RouteRepair::run()
 {
     RouteHistoryScope history(&net, "repairNetRouteGaps");
@@ -2905,16 +2984,10 @@ bool RouteRepair::run()
                          .debug_repair = debug_repair,
                          .label_limit = max_states,
                          .steps = {{start, gap.from_node, -1, 0, {}}},
-                         .path_dsts = {{gap.from.x, gap.from.y, gap.from_node}}};
+                         .path_departures = {{{gap.from.x, gap.from.y, gap.from_node}, 0}}};
         timer.add(RepairCounter::gap_labels);
         if (!foreign_terminal_cut)
-        {
-            if (incoming_sources && !terminal_tail && distance <= GROUNDING_RADIUS &&
-                (start != finish || gap.from_node != gap.to_node))
-                traceNearbyGapBackward(search, *start);
-            if (search.reached < 0)
-                next(search, 0);
-        }
+            next(search, 0);
 
         if (search.reached < 0)
         {
@@ -3027,9 +3100,8 @@ bool RouteRepair::run()
             if (debug_repair)
                 std::fprintf(stderr, "REPAIR failed states=%zu limit=%zu\n",
                              search.steps.size(), max_states);
-            // LOCAL bridges require typed tracing from the connected source
-            // tree. Make one angle-led attempt; only endpoint Grounding may
-            // search locally.
+            // A source restart can also reach LOCAL bridges outside the
+            // nearby retained-boundary search.
             if (reroute_from_source())
                 return true;
 
@@ -3093,11 +3165,47 @@ bool RouteRepair::run()
             return false;
         }
 
-        std::vector<Wire> replacement;
         timer.next("exact_gap_commit");
-        for (int i = search.reached; search.steps[i].parent >= 0;
-             i = search.steps[i].parent)
-            replacement.push_back(search.steps[i].edge);
+        const auto typed = [](Coord from, CBNodeNameType from_type, int from_node,
+                              Coord to, CBNodeNameType to_type, int to_node)
+        {
+            Wire wire;
+            wire.type = Wire::WIRE_ROUTE_EDGE;
+            wire.from = from;
+            wire.to = to;
+            wire.from_node_type = from_type;
+            wire.from_node = from_node;
+            wire.to_node_type = to_type;
+            wire.to_node = to_node;
+            return wire;
+        };
+        std::vector<Wire> replacement;
+        for (int i = search.reached; search.steps[i].parent >= 0; i = search.steps[i].parent)
+        {
+            const auto &step = search.steps[i];
+            auto edge = step.edge;
+            if (step.local_relay < 0)
+            {
+                if (!replacement.empty() && replacement.back().type == Wire::WIRE_ROUTE_EDGE)
+                {
+                    edge.owns_landing = true;
+                    replacement.back().owns_from = false;
+                }
+                replacement.push_back(edge);
+                continue;
+            }
+
+            auto landing = typed(edge.from, CB_NODE_SRC, edge.jump, edge.to, CB_NODE_DST, edge.dst);
+            // The following transit or retained fragment owns the landing.
+            landing.owns_dst = false;
+            replacement.push_back(landing);
+            replacement.push_back(typed(edge.from, CB_NODE_LOCAL, step.local_relay,
+                                        edge.from, CB_NODE_SRC, edge.jump));
+            auto entry = typed(edge.from, CB_NODE_DST, edge.local,
+                               edge.from, CB_NODE_LOCAL, step.local_relay);
+            entry.owns_from = edge.owns_dst;
+            replacement.push_back(entry);
+        }
         std::reverse(replacement.begin(), replacement.end());
         if (terminal_tail)
             replacement.push_back(search.grounding);
@@ -3139,7 +3247,12 @@ bool RouteRepair::run()
                 std::vector<Wire> next(wires->begin(), found);
                 if (!next.empty() && routeLandingDst(next.back()) == gap.from_node &&
                     next.back().to == gap.from)
+                {
                     next.back().landing_unrouted = false;
+                    if (new_start && replacement.front().type == Wire::WIRE_ROUTE_EDGE &&
+                        next.back().type == Wire::WIRE_CROSSBAR)
+                        next.back().owns_landing = true;
+                }
                 for (auto w : replacement)
                 {
                     // A donor or another repaired replica can have a different
@@ -3149,6 +3262,11 @@ bool RouteRepair::run()
                     // repaired segment therefore keeps independent lease
                     // claims.
                     w.shared = false;
+                    if (!next.empty() && next.back().type == Wire::WIRE_CROSSBAR &&
+                        next.back().owns_landing && w.type == Wire::WIRE_ROUTE_EDGE &&
+                        w.from_node_type == CB_NODE_DST && w.from == next.back().to &&
+                        w.from_node == next.back().dst)
+                        w.owns_from = false;
                     next.push_back(std::move(w));
                 }
 
@@ -3161,8 +3279,20 @@ bool RouteRepair::run()
         for (const auto &w : replacement)
         {
             auto *tile = Device::current().getTile(w.from.x, w.from.y);
+            if (w.type == Wire::WIRE_ROUTE_EDGE)
+            {
+                if (w.owns_from)
+                    tile->cb.dst_busy.jump.setBit(w.from_node);
+                if (w.to_node_type == CB_NODE_LOCAL)
+                    tile->cb.local_busy.local.setBit(w.to_node);
+                else if (w.to_node_type == CB_NODE_SRC)
+                    tile->cb.src_busy.jump.setBit(w.to_node);
+                continue;
+            }
             if (w.jump >= 0)
                 tile->cb.src_busy.jump.setBit(w.jump);
+            if (w.owns_landing)
+                Device::current().getTile(w.to.x, w.to.y)->cb.dst_busy.jump.setBit(w.dst);
             if (w.owns_dst)
                 tile->cb.dst_busy.jump.setBit(w.local);
             if (w.joint >= 0)
@@ -3185,10 +3315,12 @@ bool RouteRepair::run()
     return true;
 }
 
-// Trace back from a retained DST to its GAP start or to a connected sibling prefix.
-// Used by run() when the physical predecessor index is available for a nearby internal GAP.
-void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
+// Trace compact hops or free LOCAL relays from the retained DST to the forward repair anchor.
+// Called by RouteRepair::next().
+void RouteRepair::traceNearbyGapBackward(GapSearch &search, size_t anchor_index)
 {
+    const auto anchor = search.steps[anchor_index];
+    auto &start = *anchor.tile;
     // Each reverse expansion spends one label from the existing GAP allowance.
     // Reserve the rest for forward search, including same-source shared wires.
     const size_t forward_reserve = max_states - max_states / 4;
@@ -3198,10 +3330,12 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
                search.steps.size() >= search.label_limit || pnr::InputRepairBudget::stopped() ||
                (search.cancelled && search.cancelled());
     };
+    if (stopped())
+        return;
     // A sibling can already carry the signal out of a congested start. Keep views
     // of those connected hops so the reverse search can meet them at a leased DST.
     absl::flat_hash_map<std::tuple<int, int, int>, std::span<const Wire>> shared_prefixes;
-    if (start.cb.dst_busy.jump.testBit(search.gap.from_node))
+    if (start.cb.dst_busy.jump.testBit(anchor.dst))
     {
         visitRepairTileBindings(start, [&](rtl::Net &candidate, size_t index)
         {
@@ -3224,7 +3358,7 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
                     first = route->size();
                     continue;
                 }
-                if (wire.from == start.coord && wire.local == search.gap.from_node)
+                if (wire.from == start.coord && wire.local == anchor.dst)
                     first = i;
                 else if (first < i && ((*route)[i - 1].to != wire.from || (*route)[i - 1].dst != wire.local))
                     first = route->size();
@@ -3242,7 +3376,7 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
     {
         if (prefix.empty())
         {
-            next(search, 0, suffix);
+            next(search, anchor_index, suffix);
             return;
         }
         const auto &wire = prefix.back();
@@ -3259,11 +3393,11 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
     {
         if (stopped())
             return;
-        if (&landing == &start && dst == search.gap.from_node)
+        if (&landing == &start && dst == anchor.dst)
         {
             // Recheck every physical jump, including repeated-Tile resource usage,
             // through the forward repair's lease and ancestry checks.
-            next(search, 0, suffix);
+            next(search, anchor_index, suffix);
             return;
         }
         if (!hops_left)
@@ -3289,8 +3423,8 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
                 tile->cb_type->ensureDerivedMasks();
                 NodeMask entries = tile->cb_type->dsts_reaching_src.get(src).jump;
                 NodeMask free = entries & ~tile->cb.dst_busy.jump;
-                if (tile == &start && entries.testBit(search.gap.from_node))
-                    free.setBit(search.gap.from_node);
+                if (tile == &start && entries.testBit(anchor.dst))
+                    free.setBit(anchor.dst);
                 const GapHop hop{src, landing, dst, suffix};
                 if (!shared_prefixes.empty())
                 {
@@ -3318,15 +3452,37 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, Tile &start)
                         self(self, *tile, previous, hops_left - 1, &hop);
                     return stopped();
                 });
+                if (stopped())
+                    return;
+                const auto &type = *tile->cb_type;
+                for (const auto &[local, exits] : type.local_src.values)
+                {
+                    if (!exits.jump.testBit(src) || tile->cb.local_busy.local.testBit(local) ||
+                        tile->isPinNodeLeased(local) || pnr::inputLocalReserved(*tile, local))
+                        continue;
+                    NodeMask relay_dsts = type.dsts_reaching_local.get(local).jump &
+                                          ~tile->cb.dst_busy.jump;
+                    if (tile == &start)
+                        relay_dsts.setBit(anchor.dst);
+                    const GapHop relay{src, landing, dst, suffix, local};
+                    relay_dsts.for_each_set_bit([&](int previous)
+                    {
+                        if (type.dst_local.get(previous).local.testBit(local))
+                            self(self, *tile, previous, hops_left - 1, &relay);
+                        return stopped();
+                    });
+                    if (stopped())
+                        return;
+                }
             });
     };
-    const int hop_limit = std::min(max_hops, pnr::dockingHopLimit(GROUNDING_RADIUS));
+    const int hop_limit = std::min(max_hops - anchor.depth, pnr::dockingHopLimit(GROUNDING_RADIUS));
     for (int hops = 1; hops <= hop_limit && !stopped(); ++hops)
         visit(visit, search.finish, search.gap.to_node, hops, nullptr);
 }
 
-// Search forward from the current repair DST to the retained boundary.
-// Used by run(), traceNearbyGapBackward(), and recursively for each accepted hop.
+// Search from the current repair DST to the retained boundary using active path claims in its Tile.
+// Called by RouteRepair::next(), RouteRepair::run() and RouteRepair::traceNearbyGapBackward().
 bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
 {
     auto &timer = search.timer;
@@ -3375,18 +3531,23 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
 
     auto &type = *step.tile->cb_type;
     type.ensureDerivedMasks();
-    // Reconstruct temporary resource claims once for this recursion
-    // frame, not for every candidate SRC. A different node in the same
-    // Tile is legal.
+    // Only departures from this Tile can use its SRCs and JOINTs.
+    // A return through a different DST can use its remaining resources.
+    const auto [x, y] = step.tile->coord;
     NodeMask occupied = step.tile->cb.joint_busy.jump, path_sources;
-    for (int p = static_cast<int>(label_index); p >= 0; p = search.steps[p].parent)
+    const int local_relay = hop ? hop->local_relay : -1;
+    bool relay_on_path = false;
+    for (auto visit = search.path_departures.lower_bound({x, y, -1});
+         visit != search.path_departures.end() &&
+         std::get<0>(visit->first) == x && std::get<1>(visit->first) == y;
+         ++visit)
     {
-        timer.add(RepairCounter::gap_parent_steps);
-        const auto &ancestor = search.steps[p];
-        if (ancestor.parent < 0 ||
-            !sameCoord(ancestor.edge.from, step.tile->coord))
+        timer.add(RepairCounter::gap_tile_path_steps);
+        if (visit->second == 0)
             continue;
-        const auto &w = ancestor.edge;
+        const auto &previous = search.steps[visit->second];
+        const auto &w = previous.edge;
+        relay_on_path |= local_relay >= 0 && local_relay == previous.local_relay;
         if (w.jump >= 0)
             path_sources.setBit(w.jump);
         if (w.joint >= 0)
@@ -3426,6 +3587,14 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
     if (step.depth >= max_hops || search.steps.size() >= search.label_limit)
         return false;
 
+    if (!hop && local_search && !terminal_tail && incoming_sources &&
+        (step.parent < 0 || !withinRepairFullSearch(search.steps[step.parent].tile->coord, gap.to)))
+    {
+        traceNearbyGapBackward(search, label_index);
+        if (search.reached >= 0)
+            return true;
+    }
+
     const auto *full_sources =
         local_search
             ? pnr::FullSearch::srcNodes(type, CB_NODE_DST, step.dst)
@@ -3452,6 +3621,8 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
             });
     }
 
+    // Descendant steps keep this entry alive while recording their own departures.
+    auto &departure = search.path_departures.at({x, y, step.dst});
     // Both modes share the lease checks and recursive hop below.
     bool route_found = false;
     const auto try_exit = [&](int src)
@@ -3538,7 +3709,22 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
         }
 
         int joint = -1, joint2 = -1;
-        if (shared_edge)
+        if (local_relay >= 0)
+        {
+            if (shared_edge || relay_on_path ||
+                step.tile->cb.local_busy.local.testBit(local_relay) ||
+                step.tile->isPinNodeLeased(local_relay) ||
+                pnr::inputLocalReserved(*step.tile, local_relay) ||
+                !type.dst_local.get(step.dst).local.testBit(local_relay) ||
+                !type.local_src.get(local_relay).jump.testBit(src))
+            {
+                reject("local_relay_blocked");
+                return false;
+            }
+            traceRepairDecision("gap_relay", trace_from,
+                                repairNode(step.tile->coord, CB_NODE_LOCAL, local_relay), "eligible");
+        }
+        else if (shared_edge)
         {
             joint = shared_edge->joint;
             joint2 = shared_edge->joint2;
@@ -3618,7 +3804,8 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
             const auto key =
                 std::tuple{target.tile->coord.x, target.tile->coord.y,
                            target.dst_node};
-            if (!search.path_dsts.insert(key).second)
+            const auto [landing, inserted] = search.path_departures.try_emplace(key, 0);
+            if (!inserted)
             {
                 timer.add(RepairCounter::gap_seen);
                 traceRepairDecision("gap_jump", trace_src, trace_dst,
@@ -3644,12 +3831,14 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
                 w.src_wire_name = *name;
             w.dst_wire_name = target.dst_wire;
             search.steps.push_back({target.tile, target.dst_node,
-                                    static_cast<int>(label_index), step.depth + 1, w});
+                                    static_cast<int>(label_index), step.depth + 1, w, local_relay});
+            departure = search.steps.size() - 1;
             timer.add(RepairCounter::gap_labels);
             traceRepairDecision("gap_jump", trace_src, trace_dst,
                                 "descend");
-            route_found = next(search, search.steps.size() - 1, hop ? hop->suffix : nullptr);
-            search.path_dsts.erase(key);
+            route_found = next(search, departure, hop ? hop->suffix : nullptr);
+            departure = 0;
+            search.path_departures.erase(landing);
             if (route_found)
                 return true;
         }
@@ -3689,6 +3878,8 @@ namespace
 constexpr int ROUTE_POS_SOURCE = 0;
 }
 
+// Format a route node identifier using its physical name or typed numeric fallback.
+// Called by appendRouteFragmentNodes(), routeOwnedLeaseNodes() and routeSharedLeaseNodes().
 static std::string routeNodeId(const Coord &coord, const std::string &wire_name,
                         const char *fallback_type, int fallback_node)
 {
@@ -3701,6 +3892,8 @@ static std::string routeNodeId(const Coord &coord, const std::string &wire_name,
                        fallback_node);
 }
 
+// Append the ordered diagnostic node identifiers represented by a route fragment.
+// Called by routeTreeNodes().
 static void appendRouteFragmentNodes(std::vector<std::string> &nodes,
                               const Wire &fragment)
 {
@@ -3739,6 +3932,9 @@ static void appendRouteFragmentNodes(std::vector<std::string> &nodes,
                             fragment.dst >= 0 ? fragment.dst : fragment.local));
 }
 
+// Numeric route nodes used by the scheduler's routing diagnostics.
+// Called by RouteDesign::routeTaskBatch(), RouteDesign::unrouteSourceTree() and logMalformedRouteTrees().
+// Node order comes from the sequence of route fragments.
 std::vector<std::string> routeTreeNodes(const std::vector<Wire> &route)
 {
     std::vector<std::string> nodes;
@@ -3758,6 +3954,8 @@ std::vector<std::string> routeTreeNodes(const std::vector<Wire> &route)
 
 namespace pnr
 {
+// Enumerate node identifiers for leases owned by this route.
+// Called by RouteDesign::checkSharedRoutePrefixOwners().
 static std::vector<std::string> routeOwnedLeaseNodes(const std::vector<Wire> &route)
 {
     std::vector<std::string> nodes;
@@ -3811,6 +4009,9 @@ static std::vector<std::string> routeOwnedLeaseNodes(const std::vector<Wire> &ro
     return nodes;
 }
 
+// Enumerate node identifiers for shared leases referenced by this route.
+// Called by RouteDesign::checkSharedRoutePrefixOwners().
+// Each shared fragment contributes the node identities it leases at its coordinates.
 static std::vector<std::string> routeSharedLeaseNodes(const std::vector<Wire> &route)
 {
     std::vector<std::string> nodes;
@@ -3861,7 +4062,7 @@ constexpr size_t FULL_NAME_LIMIT = std::numeric_limits<size_t>::max();
 }
 
 // Check shared-prefix owners and report conflicted source trees.
-// Used by the routing stage completion check and the ownership regressions.
+// Called by RouteDesign::routeDesign(), with calls in repair_prefixes.cpp.
 void RouteDesign::checkSharedRoutePrefixOwners(rtl::Design &design)
 {
     std::unordered_map<std::string, std::unordered_set<std::string>>
@@ -4103,7 +4304,7 @@ void RouteDesign::checkSharedRoutePrefixOwners(rtl::Design &design)
 }
 
 // Repair a binding and synchronously finish any eligible endpoint cuts.
-// Used by the focused gap-repair regressions.
+// Used in 6.2_finish_source_restart_preemption.cpp, fanout_complete_input.cpp, fanout_gap_replay.cpp and route_region_replay.cpp.
 bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
                                  size_t max_states, bool source_probe,
                                  bool allow_complete_victim)
@@ -4114,8 +4315,332 @@ bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
         allow_complete_victim));
 }
 
+// Find the JOINTs in the binding's final Grounding that can accept a new incoming arc.
+// Called by repairFromRetainedFork().
+// Each compact or typed wire records its own arc and each JOINT can have other live consumers.
+static NodeMask privateGroundingJoints(rtl::Net &net, size_t binding, std::span<const Wire> route, Tile &tile)
+{
+    NodeMask joints;
+    size_t begin = route.size() - 1;
+    int kind = CB_NODE_LOCAL, node = route.back().local;
+    while (begin)
+    {
+        const auto &wire = route[begin - 1];
+        if (wire.shared || wire.from != tile.coord || wire.to != tile.coord)
+            break;
+        if (wire.type == Wire::WIRE_CROSSBAR && wire.jump < 0 && begin + 1 == route.size())
+        {
+            if (wire.joint >= 0) joints.setBit(wire.joint);
+            if (wire.joint2 >= 0) joints.setBit(wire.joint2);
+            --begin;
+            break;
+        }
+        if (wire.type != Wire::WIRE_ROUTE_EDGE || !wire.owns_dst ||
+            wire.to_node_type != kind || wire.to_node != node)
+            break;
+        if (kind == CB_NODE_JOINT) joints.setBit(node);
+        --begin;
+        kind = wire.from_node_type;
+        node = wire.from_node;
+        if (kind != CB_NODE_JOINT)
+            break;
+    }
+    NodeMask reusable;
+    (joints & tile.cb.joint_busy.jump).for_each_set_bit([&](int joint)
+    {
+        if (!routeUsesNode(route.first(begin), tile, CB_NODE_JOINT, joint, false, false) &&
+            repairBoundaryIsUnshared(net, binding, tile, CB_NODE_JOINT, joint))
+            reusable.setBit(joint);
+        return false;
+    });
+    return reusable;
+}
+
+// Insert the proved bridge between the retained prefix and the original island or input pin.
+// Called by repairFromRetainedFork() and repairThroughContinuedTakeoff().
+static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &branch,
+                                size_t binding_index, std::vector<Wire> &route, size_t end,
+                                size_t resume, std::vector<Wire> &bridge, const NodeMask &private_joints,
+                                bool occupied, bool allow_complete_victim, size_t departure_index = 0)
+{
+    const Wire pin = route.back();
+    if (bridge.empty() || router.routeStageSearchCancelled())
+        return false;
+    const bool joins_island = resume < route.size();
+    if (joins_island)
+    {
+        const auto &gap = route[resume - 1];
+        if (bridge.back().to != gap.to || routeLandingDst(bridge.back()) != gap.to_node)
+            return false;
+    }
+    else if (bridge.back().type != Wire::WIRE_TILE_PIN || bridge.back().local != pin.local ||
+             bridge.back().from != pin.from)
+        return false;
+    auto &first = bridge.front();
+    const auto &arrival = route[end - 1];
+    const int dst = routeLandingDst(arrival);
+    if (first.from != arrival.to)
+        return false;
+    if (first.type == Wire::WIRE_CROSSBAR && first.local == dst)
+    {
+        first.pos = route_detail::ROUTE_POS_FORK;
+        first.owns_dst = false;
+    }
+    else if (!occupied && first.type == Wire::WIRE_ROUTE_EDGE &&
+             first.from_node_type == CB_NODE_DST && first.from_node == dst)
+        first.owns_from = false;
+    else
+        return false;
+    std::vector<RouteCutNode> available;
+    const auto cut_takeoff = [&](std::vector<RouteCutNode> *preview)
+    {
+        return RouteDesign::preemptTakeoff(&router, bridge[departure_index], branch, allow_complete_victim,
+                                           preview, false, false, bridge);
+    };
+    if (occupied && !cut_takeoff(&available))
+        return false;
+    if (!joins_island)
+    {
+        bridge.back() = pin;
+        available.push_back({pin.from, CB_NODE_LOCAL, pin.local});
+        private_joints.for_each_set_bit([&](int joint)
+        {
+            if (routeUsesNode(bridge, *Device::current().getTile(pin.from.x, pin.from.y),
+                              CB_NODE_JOINT, joint, false, false))
+                available.push_back({pin.from, CB_NODE_JOINT, joint});
+            return false;
+        });
+    }
+    if (!commitPreparedRouteWithPreemption(bridge, available, [&]
+        { return !occupied || cut_takeoff(nullptr); }))
+        return false;
+    preserveSurvivingSourcePrefix(*branch.net, binding_index, nullptr, end, resume);
+    // The first discarded transit fragment may have owned the fork DST.
+    if (first.type == Wire::WIRE_CROSSBAR)
+        first.owns_dst = true;
+    else
+        first.owns_from = true;
+    std::vector<std::vector<Wire>> removed(1);
+    removed.front().assign(std::make_move_iterator(route.begin() + end),
+                           std::make_move_iterator(route.begin() + resume));
+    const Coord fork = arrival.to;
+    auto position = route.erase(route.begin() + end, route.begin() + resume);
+    route.insert(position, std::make_move_iterator(bridge.begin()), std::make_move_iterator(bridge.end()));
+    registerNetRouteTiles(*branch.net, route, binding_index);
+    releaseRouteLeases(removed.front());
+    refreshNetRouteTiles(*branch.net, removed);
+    PNR_LOG1("ROUT", "Repair grounded from retained fork: net='{}' tile=({},{}) dst={} takeoff_cut={} retained_island={} intra_tile_continuations={}",
+             branch.net_name, fork.x, fork.y, dst, occupied, joins_island, departure_index);
+    return true;
+}
+
+// Prove an occupied branch departure reached through free continuations inside its own Crossbar.
+// Called by repairFromRetainedFork().
+static bool repairThroughContinuedTakeoff(RouteDesign &router, const RouteDesign::RouteTask &branch,
+                                         size_t binding, std::vector<Wire> &route, size_t end, Tile &fork,
+                                         Tile &sink, int pin, const NodeMask &reserved,
+                                         const NodeMask &private_joints, bool allow_complete_victim, size_t &budget)
+{
+    struct Continuation
+    {
+        Wire wire;
+        const Continuation *previous;
+    };
+    const auto append = [](const auto &self, const Continuation &link, std::vector<Wire> &path) -> void
+    {
+        if (link.previous)
+            self(self, *link.previous, path);
+        path.push_back(link.wire);
+    };
+    const int root = routeLandingDst(route[end - 1]);
+    const NodeMask unavailable = reserved | (sink.cb.joint_busy.jump & ~private_joints);
+    NodeMask visited;
+    visited.setBit(root);
+    const auto search = [&](const auto &self, int node, const Continuation *prefix) -> bool
+    {
+        return RouteDesign::visitTakeoffJumps(router, fork, node, CB_NODE_DST, sink.coord,
+            [&](const Wire &jump, Tile &landing)
+        {
+            if (!budget || !InputRepairBudget::expand())
+                return false;
+            --budget;
+            countRouteSearchExpansion(RouteSearchEngine::docking_forward);
+            if (fork.cb.src_deadend.jump.testBit(jump.jump))
+                return false;
+            Wire edge = jump;
+            edge.pos = prefix ? route_detail::ROUTE_POS_TRANSIT : route_detail::ROUTE_POS_FORK;
+            edge.owns_dst = prefix != nullptr;
+            if (&landing == &fork)
+            {
+                if (visited.testBit(edge.dst) || fork.cb.dst_busy.jump.testBit(edge.dst) ||
+                    fork.cb.src_busy.jump.testBit(edge.jump) || fork.cb.joint_busy.jump.testBit(edge.joint) ||
+                    fork.cb.joint_busy.jump.testBit(edge.joint2))
+                    return false;
+                visited.setBit(edge.dst);
+                const Continuation local{edge, prefix};
+                const bool success = self(self, edge.dst, &local);
+                visited.clearBit(edge.dst);
+                return success;
+            }
+            if (!prefix || &landing != &sink ||
+                (!fork.cb.src_busy.jump.testBit(edge.jump) && !sink.cb.dst_busy.jump.testBit(edge.dst) &&
+                 !fork.cb.joint_busy.jump.testBit(edge.joint) && !fork.cb.joint_busy.jump.testBit(edge.joint2)))
+                return false;
+            return localSearch(*sink.cb_type, LocalSearchDirection::input, pin, edge.dst, unavailable,
+                [&](LocalPath path)
+            {
+                std::vector<Wire> bridge;
+                append(append, *prefix, bridge);
+                const size_t departure = bridge.size();
+                bridge.push_back(edge);
+                Wire terminal;
+                terminal.from = terminal.to = sink.coord;
+                terminal.local = edge.dst;
+                terminal.joint = path.joint;
+                terminal.joint2 = path.joint2;
+                terminal.pos = route_detail::ROUTE_POS_TRANSIT;
+                bridge.push_back(terminal);
+                bridge.push_back(route.back());
+                return installRetainedFork(router, branch, binding, route, end, route.size(), bridge,
+                                           private_joints, true, allow_complete_victim, departure);
+            });
+        });
+    };
+    return search(search, root, nullptr);
+}
+
+// Check that every binding on the retained DST enters through a GAP from the same driver.
+// Called by repairFromRetainedFork() before connecting a new physical arrival.
+// The individual bindings distinguish a disconnected island from a DST with a live incoming wire.
+static bool canDriveRetainedIsland(const RouteDesign::RouteTask &task, size_t binding_index,
+                                   Tile &tile, int dst)
+{
+    bool open = true;
+    visitRepairTileBindings(tile, [&](rtl::Net &net, size_t index)
+    {
+        if (!open || index >= net.routes.size() || (&net == task.net && index == binding_index))
+            return;
+        auto &binding = net.routes[index];
+        const auto *route = routeBindingStorage(binding);
+        if (!route)
+            return;
+        bool starts_at_gap = false, uses_entry = false;
+        for (const Wire &wire : *route)
+        {
+            if (wire.to == tile.coord)
+            {
+                if (!wire.landing_unrouted &&
+                    ((wire.type == Wire::WIRE_CROSSBAR && wire.jump >= 0 && wire.dst == dst) ||
+                     (wire.type == Wire::WIRE_ROUTE_EDGE && wire.to_node_type == CB_NODE_DST && wire.to_node == dst)))
+                {
+                    open = false;
+                    return;
+                }
+                starts_at_gap |= wire.type == Wire::WIRE_GAP && wire.to_node_type == CB_NODE_DST && wire.to_node == dst;
+            }
+            if (wire.from == tile.coord)
+                uses_entry |= (wire.type == Wire::WIRE_CROSSBAR && wire.pos != 0 && wire.local == dst) ||
+                              (wire.type == Wire::WIRE_ROUTE_EDGE && wire.from_node_type == CB_NODE_DST && wire.from_node == dst);
+        }
+        open = !uses_entry || (starts_at_gap &&
+            rtl::sameRouteSource(task.from, task.from_port, binding.from, binding.from_port));
+    });
+    return open;
+}
+
+// Dock from a live prefix landing to the beginning of the sink-connected island or its private pin.
+// Called by RouteDesign::repairTaskGapsImpl().
+//
+// Each landing has its own physical jump mappings and transit owners.
+static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &task,
+                                   size_t binding_index, std::vector<Wire> &route,
+                                   BackwardResolveIndex &index, bool allow_cut, bool allow_complete_victim,
+                                   size_t &budget, size_t resume)
+{
+    if (route.size() < 3 || route.front().type != Wire::WIRE_TILE_PIN ||
+        route.back().type != Wire::WIRE_TILE_PIN || (resume == route.size() && route.back().shared))
+        return false;
+    const auto gap = std::ranges::find(route, Wire::WIRE_GAP, &Wire::type);
+    if (gap == route.end())
+        return false;
+    const Wire pin = route.back();
+    auto &device = Device::current();
+    const bool joins_island = resume < route.size();
+    const auto kind = joins_island ? CB_NODE_DST : CB_NODE_LOCAL;
+    const auto &boundary = joins_island ? route[resume - 1] : pin;
+    const Coord target_coord = joins_island ? boundary.to : pin.from;
+    const int node = joins_island ? boundary.to_node : pin.local;
+    auto *target = device.getTile(target_coord.x, target_coord.y);
+    if (!target || !target->cb_type || node < 0 ||
+        !(joins_island ? canDriveRetainedIsland(task, binding_index, *target, node)
+                       : repairBoundaryIsUnshared(*task.net, binding_index, *target, kind, node)))
+        return false;
+    if (joins_island)
+    {
+        const auto &next = route[resume];
+        const bool owns_entry = next.type == Wire::WIRE_CROSSBAR
+            ? next.pos != 0 && next.local == node && next.owns_dst
+            : next.type == Wire::WIRE_ROUTE_EDGE && next.from_node_type == CB_NODE_DST &&
+              next.from_node == node && next.owns_from;
+        if (boundary.to_node_type != CB_NODE_DST || !owns_entry || next.shared ||
+            next.from != target_coord || !target->cb.dst_busy.jump.testBit(node))
+            return false;
+    }
+    else if (!target->isPinNodeLeased(node))
+        return false;
+    const auto reserved = joins_island ? NodeMask{} : packedInputJointReservations(*target, task.to, task.to_port);
+    const auto private_joints = joins_island ? NodeMask{} : privateGroundingJoints(*task.net, binding_index, route, *target);
+    RouteDesign::RouteTask branch{.from = task.from, .to = task.to, .net = task.net,
+        .from_port = task.from_port, .to_port = task.to_port, .net_name = task.net_name, .fanout = true};
+    for (size_t end = gap - route.begin(); end > 1 && budget; --end)
+    {
+        if (router.routeStageSearchCancelled())
+            return false;
+        const auto &arrival = route[end - 1];
+        const int dst = routeLandingDst(arrival);
+        if (dst < 0 || arrival.landing_unrouted ||
+            !withinRepairFullSearch(arrival.to, target->coord))
+            continue;
+        auto *fork = device.getTile(arrival.to.x, arrival.to.y);
+        if (!fork || !fork->cb.dst_busy.jump.testBit(dst) ||
+            !allNetOwnersMatch(*fork, CB_NODE_DST, dst, [&](const NetRouteRef &owner)
+            {
+                const auto &other = owner.net->routes[owner.binding_index];
+                return rtl::sameRouteSource(task.from, task.from_port, other.from, other.from_port);
+            }))
+            continue;
+
+        // Leave search work for earlier live landings on long retained trunks.
+        const size_t allowance = std::max<size_t>(1, budget / end);
+        size_t remaining = allowance;
+        if (allow_cut && !joins_island && fork != target)
+        {
+            size_t continuity_budget = remaining / 2;
+            const size_t initial_budget = continuity_budget;
+            const bool repaired = repairThroughContinuedTakeoff(router, branch, binding_index, route, end,
+                *fork, *target, node, reserved, private_joints, allow_complete_victim, continuity_budget);
+            remaining -= initial_budget - continuity_budget;
+            if (repaired)
+                return true;
+        }
+        auto result = dockRetainedBoundary(*fork, dst, *target, kind, node, reserved, private_joints, index,
+                                         allow_cut, remaining);
+        budget -= allowance - remaining;
+        if (result.success && installRetainedFork(router, branch, binding_index, route, end, resume,
+                                                  result.fragments, private_joints, false, allow_complete_victim))
+            return true;
+        for (auto &proof : result.blocked_bridges)
+            if (allow_cut && proof.valid && proof.joins_frontiers && !proof.blocked_terminal &&
+                proof.forward_prefix.empty() && proof.tile == fork->coord && proof.dst == dst &&
+                installRetainedFork(router, branch, binding_index, route, end, resume,
+                                    proof.backward_suffix, private_joints, true, allow_complete_victim))
+                return true;
+    }
+    return false;
+}
+
 // Repair existing gaps and consider authorized endpoint preemption when needed.
-// Used by the task-level gap entry point and blocking victim repair.
+// Called by RouteDesign::repairCutRoute() and RouteDesign::repairTaskGaps().
 bool RouteDesign::repairTaskGapsImpl(
     RouteTask &task, size_t binding_index, size_t max_states, bool source_probe,
     bool allow_complete_victim,
@@ -4140,6 +4665,8 @@ bool RouteDesign::repairTaskGapsImpl(
         rtl::Inst *&value;
         rtl::Inst *saved;
 
+        // Restore the enclosing repair focus on scope exit.
+        // Called on scope exit in RouteDesign::repairTaskGapsImpl().
         ~FocusScope()
         {
             value = saved;
@@ -4268,35 +4795,81 @@ bool RouteDesign::repairTaskGapsImpl(
                 preemption);
         if (complete)
             return true;
-        if (!route_preemption_enabled || cancelled() ||
-            retained->front().type != Wire::WIRE_TILE_PIN ||
+        if (cancelled() || retained->front().type != Wire::WIRE_TILE_PIN ||
             retained->back().type != Wire::WIRE_TILE_PIN)
             return false;
+
+        size_t free_docking = max_states / 4;
+        size_t occupied_docking = max_states / 4;
+        const auto dock_from_prefix = [&](bool allow_cut, size_t &budget)
+        {
+            auto last_gap = std::ranges::find(*retained | std::views::reverse, Wire::WIRE_GAP, &Wire::type);
+            if (last_gap != retained->rend() && last_gap->to_node_type == CB_NODE_DST)
+            {
+                size_t island_budget = budget / 2;
+                const size_t resume = last_gap.base() - retained->begin();
+                if (resume < retained->size() &&
+                    repairFromRetainedFork(*this, task, binding_index, *retained, index,
+                                           allow_cut, allow_complete_victim, island_budget, resume))
+                    return true;
+                budget -= budget / 2 - island_budget;
+            }
+            return repairFromRetainedFork(*this, task, binding_index, *retained, index,
+                                          allow_cut, allow_complete_victim, budget, retained->size());
+        };
+        if (incoming && dock_from_prefix(false, free_docking))
+            return true;
+        if (!route_preemption_enabled)
+            return false;
+        if (incoming && dock_from_prefix(true, occupied_docking))
+            return true;
 
         const Wire &output = retained->front();
         auto *departure = Device::current().getTile(output.from.x, output.from.y);
         if (!departure)
             return false;
         const Coord sink = retained->back().from;
-        size_t takeoff_states = max_states;
+        size_t takeoff_states = max_states - 2 * (max_states / 4) + free_docking + occupied_docking;
+        if (takeoff_states < 3)
+            return false;
+        // Count only authorized jumps so a lone eligible Takeoff keeps the whole allowance.
+        // Rebuild one release list at a time when its turn comes.
+        const auto eligible = [&](const Wire &first, std::vector<fpga::RouteCutNode> &released)
+        {
+            return !TraceRouteForward::isDeadend(*departure, first.jump, sink) &&
+                   preemptTakeoff(this, first, task, allow_complete_victim, &released);
+        };
+        size_t candidates = 0;
+        visitTakeoffJumps(*this, *departure, output.local, CB_NODE_LOCAL, sink,
+            [&](const Wire &first, Tile &)
+            {
+                std::vector<fpga::RouteCutNode> released;
+                if (eligible(first, released))
+                    ++candidates;
+                return false;
+            });
+        if (!candidates)
+            return false;
         return visitTakeoffJumps(*this, *departure, output.local, CB_NODE_LOCAL, sink,
             [&](const Wire &first, Tile &)
             {
-                if (takeoff_states < 3 ||
-                    TraceRouteForward::isDeadend(*departure, first.jump, sink))
-                    return false;
                 std::vector<fpga::RouteCutNode> released;
-                if (!preemptTakeoff(this, first, task, allow_complete_victim, &released))
+                if (takeoff_states < 3 || !candidates || !eligible(first, released))
                     return false;
+                const size_t allowance = std::max<size_t>(3, takeoff_states / candidates);
+                --candidates;
+                size_t left = allowance;
                 const std::function<bool()> cut = [&]
                 {
                     return preemptTakeoff(this, first, task, allow_complete_victim);
                 };
-                const fpga::RepairTakeoff takeoff{first, released, cut, takeoff_states};
-                return fpga::RouteRepair::repairFromSource(
+                const fpga::RepairTakeoff takeoff{first, released, cut, left};
+                const bool done = fpga::RouteRepair::repairFromSource(
                     *task.net, binding_index, cancelled, max_states, 200, {},
                     nullptr, nullptr, false, false, 1, nullptr, false, false,
                     {}, nullptr, false, &takeoff);
+                takeoff_states -= allowance - left;
+                return done;
             });
     }();
     fanout_branch_indexes.clear();
@@ -4345,7 +4918,8 @@ bool RouteDesign::repairTaskGapsImpl(
 }
 
 // Reconnect one invalidated binding while the requesting route stays leased.
-// Used by BlockingRouteRepair after the requesting connection is complete.
+// Called by RouteDesign::BlockingRouteRepair::finish(), with calls in 6.2_finish_source_restart_preemption.cpp,
+// 5.4_repair_deadline_identifies_cut_connection.cpp, and 6.3_repair_shared_input_from_fork.cpp.
 bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
                                  bool hard_failure)
 {
@@ -4362,6 +4936,8 @@ bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
         bool complete_only;
         int recursion_budget;
 
+        // Restore the caller's route completeness mode and recursion budget.
+        // Called on scope exit in RouteDesign::repairCutRoute().
         ~RepairScope()
         {
             router.complete_routes_only = complete_only;
@@ -4380,9 +4956,11 @@ bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
     const auto *retained = fpga::routeBindingStorage(task.net->routes[binding_index]);
     if (retained && fpga::hasRouteGaps(*retained))
     {
+        // A retained GAP has its own search without a routeNetTask scope.
+        route_detail::TaskCongestionDiagnostic diagnostic(*this, task, __func__);
         completed = repairTaskGapsImpl(task, binding_index,
                                       fpga::DEFAULT_ROUTE_REPAIR_STATES,
-                                      false, false, true);
+                                      false, true, true);
     }
 
     else

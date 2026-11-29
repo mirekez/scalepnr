@@ -89,9 +89,11 @@ bool traceAffected(pnr::RouteDesign& router,pnr::RouteDesign::RouteTask& task) {
 // resource/CB split, trigger arrival and output pin. Unrelated occupied exits
 // are omitted, rather than represented by ownerless busy bits. This isolates
 // a legal local Takeoff with a disconnected downstream route. The move
-// completes the trigger and then repairs the output or fails in that call.
+// completes the trigger and then repairs the output or queues its released net.
 // The open control adds one bridge out of that same island. Textual names are
 // synthetic throughout. Both cases exercise production Destination Moving.
+// Check the moved input, output binding and ordinary task queue for the captured island.
+// Used by the three destination_output_island cases in grounding_preemption.
 void destination_output_island_regression(int mode) {
   const bool open=mode!=0;
   SourceInputFixture f(false,0,16,70,25);
@@ -187,13 +189,7 @@ void destination_output_island_regression(int mode) {
   pnr::RouteDesign::RouteTask task{f.control,moving,trigger,"O","I4",SourceInputFixture::port(*moving,"I4").makeNetName()};
   task.fanout=task.endpoints_prepared=true;
   std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;
-  std::string failure;
-  bool moved = false;
-  try {
-    moved = router.moveUnfinishedCell(task, &affected, &task, &reason);
-  } catch (const std::runtime_error &error) {
-    failure = error.what();
-  }
+  const bool moved = router.moveUnfinishedCell(task, &affected, &task, &reason);
   pnr::RouteDesign::RouteTask output_task{
       endpoint, sink, signal, "O", "I0",
       SourceInputFixture::port(*sink, "I0").makeNetName()};
@@ -201,17 +197,26 @@ void destination_output_island_regression(int mode) {
       "Moving did not finish the trigger before repairing its output");
   require(router.routeTaskIsComplete(output_task) == open,
       "blocking output repair confused a disconnected island with its open bridge");
-  require(router.pending_route_todo.empty() &&
-      std::none_of(affected.begin(), affected.end(), [&](const auto &next) {
+  require(moved && !router.route_stage_failed,
+      "Moving rejected the completed trigger: " + reason);
+  require(std::none_of(affected.begin(), affected.end(), [&](const auto &next) {
         return next.net == signal && next.from == endpoint && next.to == sink;
-      }), "Moving deferred an invalidated output");
+      }), "Moving duplicated the output in its list of affected tasks");
   if (open) {
-    require(moved && failure.empty(),
-        "Moving failed despite a repairable output: " + failure + reason);
+    require(router.pending_route_todo.empty(),
+        "the repaired output was queued again");
   } else {
-    require(!moved && router.route_stage_failed &&
-        failure.find("could not repair a cut routing binding") != std::string::npos,
-        "Moving did not stop on the disconnected output: " + failure);
+    const auto &binding = signal->routes.at(0);
+    require(binding.owner && binding.owner->wires.at(binding.route_index).empty() &&
+            !f.tile(load_cb).isPinNodeLeased(87),
+        "closed output island retained a route or its Grounding");
+    require(router.pending_route_todo.size() == 1,
+        "closed output island did not produce one ordinary routing task");
+    const auto &pending = router.pending_route_todo.front();
+    require(pending.net == signal && pending.from == endpoint && pending.to == sink &&
+            pending.from_port == "O" && pending.to_port == "I0" &&
+            pending.net_name == binding.route_name && !pending.fanout,
+        "queued output task does not identify the released trunk");
   }
   if (victim) {
     require(router.route_stats.preempt_success &&

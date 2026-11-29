@@ -6,14 +6,15 @@ namespace routing_engines
 namespace
 {
 
-// Reconnect an eight-jump detour through repeated Tiles while preserving the cut endpoints.
+// Reconnect a detour through repeated Tiles from inside or outside the local repair window.
 // Used by case61() for the captured Moving Trunks gap geometry.
 // Each decoy DST has distinct physical successors which must be loaded into the fixture.
-void checkRetainedDstDetour(bool shared_start)
+void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
 {
     Mesh m;
+    const Coord start = distant_start ? Coord{1, 1} : Coord{4, 1};
     auto task = connection(m, {2, 1}, {9, 1});
-    const auto original = m.line({{2, 1}, {3, 1}, {4, 1}, {8, 1}, {9, 1}});
+    const auto original = m.line({{2, 1}, {3, 1}, start, {8, 1}, {9, 1}});
     const size_t binding = m.store(task, original);
     m.jump({4, 1}, {4, 2}, landing_node, 100);
     for (int lane = 0; lane < 9; ++lane)
@@ -29,6 +30,8 @@ void checkRetainedDstDetour(bool shared_start)
         m.jump({8, 5}, {0, 5}, 45, 46),
         m.jump({0, 5}, {4, 1}, 46, 47),
         m.jump({4, 1}, {8, 1}, 47, landing_node)};
+    if (distant_start)
+        expected.insert(expected.begin() + 3, m.jump(start, {4, 1}, landing_node));
     expected.insert(expected.end(), original.end() - 3, original.end());
     std::optional<Task> sibling, keeper;
     Route branch;
@@ -56,7 +59,7 @@ void checkRetainedDstDetour(bool shared_start)
         m.router.fanout_stage = false;
         expectPath(m.route(*sibling), branch);
     }
-    m.cut(task, binding, {4, 1}, original[3].jump);
+    m.cut(task, binding, start, original[3].jump);
     if (sibling)
     {
         const auto sibling_index = task.net->findRouteBinding(
@@ -73,7 +76,7 @@ void checkRetainedDstDetour(bool shared_start)
                 "the through branch must borrow the landing from its sibling");
         m.audit();
     }
-    m.tile({4, 1}).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    m.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
     m.finalize();
     auto index = m.router.backwardDockingIndex({5, 5}, 10);
     const fpga::RepairIncomingSources incoming = [&](Coord at, fpga::CBNodeNameType type,
@@ -118,6 +121,7 @@ void case61()
     m.audit();
     checkRetainedDstDetour(false);
     checkRetainedDstDetour(true);
+    checkRetainedDstDetour(false, true);
 }
 
 } // namespace routing_engines

@@ -389,6 +389,36 @@ void deep_estimation_preserves_postorder_results()
     require(owned == depth, "deep fixture did not exercise the requested depth");
 }
 
+void deep_bunch_aggregation()
+{
+    constexpr int depth = 60000;
+    Fixture fixture({}, {});
+    auto* reg = fixture.makeRegister("register", fixture.insts.front().get());
+    pnr::EstimateDesign estimate;
+    auto& root = estimate.data_outs.emplace_back(pnr::RegBunch{reg});
+    auto* leaf = &root;
+    for (int level = 1; level < depth; ++level) {
+        leaf->size_comb_own = 1;
+        auto* parent = leaf;
+        leaf = &parent->sub_bunches.emplace_back(pnr::RegBunch{reg});
+        leaf->parent = parent;
+    }
+    leaf->size_comb_own = 1;
+    estimate.aggregateRegs(&root);
+    require(root.size == depth && root.size_regs_own == 1 && leaf->size == 1,
+            "deep register hierarchy lost bunches during post-order aggregation");
+
+    // Remove each list node without recursing through the whole ownership tree.
+    while (leaf != &root) {
+        auto* parent = static_cast<Referable<pnr::RegBunch>*>(leaf->parent);
+        parent->sub_bunches.pop_back();
+        leaf = parent;
+    }
+}
+// Reproduces the deep register-bunch traversal seen in the 100k spider mesh.
+// Called by CTest for the deep_bunches regression.
+// Each nested list node must be built and removed along the hierarchy.
+
 }
 
 int main(int argc, char** argv)
@@ -396,6 +426,8 @@ int main(int argc, char** argv)
     try {
         if (argc == 2 && std::string(argv[1]) == "deep")
             deep_estimation_preserves_postorder_results();
+        else if (argc == 2 && std::string(argv[1]) == "deep_bunches")
+            deep_bunch_aggregation();
         else {
             require(argc == 1, "unknown estimate regression");
             randomized_trees_are_sorted_and_aggregated_deterministically();
@@ -408,3 +440,5 @@ int main(int argc, char** argv)
     std::cout << "estimate_design_test passed\n";
     return 0;
 }
+// Selects the estimation regression requested by CTest.
+// Called by the estimate_design_test executable.

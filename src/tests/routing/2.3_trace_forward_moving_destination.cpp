@@ -6,10 +6,98 @@
 namespace routing_engines
 {
 
+// Reach an alternate mapped Grounding Tile through a terminal-only jump.
+// Used by case23() for a fixed sink with multiple mapped Crossbars.
+static void checkMarkedJumpToAlternateGrounding()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{1, 4}, preferred{7, 4}, alternate{6, 6};
+    constexpr int arrival = 43;
+    Route expected{mesh.jump(source, alternate, output_local, arrival, 0, true)};
+    mesh.ground(expected, alternate, arrival);
+    mesh.finalize();
+    auto &driver = mesh.tile(source);
+    driver.cb.src_deadend.jump.setBit(expected.front().jump);
+
+    Tile *mapped[] = {&mesh.tile(preferred), &mesh.tile(alternate)};
+    pnr::Docking docking{[&](Tile &tile, int dst, bool owns_dst, Route &terminal)
+    {
+        if (&tile != mapped[1] || dst != arrival ||
+            !pnr::targetDstCanEnterPin(tile, dst, NodeMask{0, 1} << input_local, owns_dst))
+            return false;
+        terminal.assign(expected.end() - 2, expected.end());
+        return true;
+    }};
+    docking.terminal_tiles = mapped;
+    const auto traced = pnr::routeForwardToPlacement(
+        {{&driver, output_local, CB_NODE_LOCAL}}, docking, 0, nullptr, {},
+        preferred, nullptr, nullptr, {}, Engine::moving_destination);
+    require(traced.success, "learned transit mark blocked Grounding on the alternate mapped Crossbar");
+    expectPath(traced.fragments, expected);
+    require(driver.cb.src_deadend.jump.testBit(expected.front().jump),
+            "Grounding changed the learned transit mark");
+    mesh.audit();
+}
+
+// Expire the stage during forward transit and keep its active net available to deadline reporting.
+// Used by case23() for the fixed-endpoint Moving trace.
+// Each physical pair of lanes must be registered independently at its departure Tile.
+static void checkForwardDeadline()
+{
+    Mesh mesh;
+    const Coord source{0, 4}, sink{0, 5};
+    auto task = connection(mesh, source, sink);
+    for (int x = 0; x < 9; ++x)
+        for (int lane : {0, 1})
+            mesh.jump({x, 4}, {x + 1, 4}, x ? landing_node : output_local,
+                      landing_node, lane, x == 0);
+    mesh.jump(source, sink, secondary_local, 44, 2, true);
+    Route grounding;
+    mesh.ground(grounding, sink, 44);
+    mesh.finalize();
+
+    size_t arrivals = 0;
+    pnr::Docking docking{[&](fpga::Tile &tile, int, bool, Route &terminal)
+    {
+        if (++arrivals == 1)
+        {
+            mesh.router.route_stage_deadline_enabled = true;
+            mesh.router.route_stage_deadline = std::chrono::steady_clock::now();
+        }
+        if (tile.coord != sink)
+            return false;
+        terminal = grounding;
+        return true;
+    }};
+    const std::function<bool()> stop = [&] { return mesh.router.routeStageSearchCancelled(); };
+    docking.search_cancel = &stop;
+    const pnr::RouteStartNodes starts{
+        {&mesh.tile(source), output_local, fpga::CB_NODE_LOCAL},
+        {&mesh.tile(source), secondary_local, fpga::CB_NODE_LOCAL}};
+    pnr::route_detail::TaskCongestionDiagnostic active(mesh.router, task, "fixed input trace");
+    const auto result = pnr::routeForwardToPlacement(starts, docking, 4096, nullptr, {}, sink,
+        nullptr, nullptr, {}, Engine::moving_destination, 200, true);
+    require(mesh.router.route_stage_deadline_expired && result.cancelled && !result.success,
+            "the stage deadline was missed inside forward transit");
+    require(result.anchor == 0 && result.expanded < 512 && result.fragments.empty(),
+            "cancellation continued into another source or left a partial path");
+    std::ostringstream history;
+    mesh.router.dumpFailureDecisions(history);
+    const auto report = history.str();
+    require(report.find("DEADLINE_TASK") != std::string::npos &&
+                report.find("operation='fixed input trace'") != std::string::npos &&
+                report.find("process_cpu_ms=") != std::string::npos,
+            "failure history lost the active connection and CPU time at cancellation");
+    mesh.audit();
+}
+
 // Try the best angle first, then resume the parent branch after an exhausted candidate.
 // Used by 2.3_trace_forward_moving_destination.
 void case23()
 {
+    checkMarkedJumpToAlternateGrounding();
+    checkForwardDeadline();
     Mesh m;
     const Coord branch{3, 3}, rejected{6, 3}, detour{5, 5}, selected{7, 5}, old{9, 3};
     auto trunk = connection(m, {0, 3}, {3, 6});

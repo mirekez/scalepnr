@@ -163,6 +163,8 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(clk::Timings& timings)
     return run(timings, cells);
 }
 
+// Improve setup timing with legal cascades and publish each accepted placement.
+// Called by PlaceSorting::run(), with calls in multi_clock.cpp, sorting_placing.cpp and placing_puzzle.cpp.
 pnr::PlaceSortingResult pnr::PlaceSorting::run(
     clk::Timings& timings, const std::vector<rtl::Inst*>& cells)
 {
@@ -589,9 +591,18 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
                 + dy*timing.calibration.vertical_ns_per_tile
                 + (dx && dy ? timing.calibration.bend_ns : 0.0);
         };
-        auto coord = [&](rtl::Inst* inst) {
-            auto found = proposed_coords.find(inst);
-            return found == proposed_coords.end() ? inst->coord : found->second;
+        // Use the same pending Outline coordinates as the committed timing update.
+        auto wireDelta = [&](rtl::Inst* driver, rtl::Inst* sink) {
+            auto driver_move = proposed_coords.find(driver);
+            auto sink_move = proposed_coords.find(sink);
+            if (driver_move == proposed_coords.end() && sink_move == proposed_coords.end())
+                return 0.0;
+            Coord from = timing.estimatedCellPosition(driver);
+            Coord to = timing.estimatedCellPosition(sink);
+            if (from.x < 0 || to.x < 0) return 0.0;
+            return geometry(driver_move == proposed_coords.end() ? from : driver_move->second,
+                            sink_move == proposed_coords.end() ? to : sink_move->second)
+                - geometry(from, to);
         };
         auto canShift = [&](rtl::Inst* inst, Coord boundary) {
             if (!inst || !inst->tile.peer || proposed_coords.contains(inst)
@@ -631,10 +642,7 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
             }
             double wire = input.placement.input_ready ? input.placement.wire_ns
                 : timing.estimateWireDelay(*input.data_in, *driver);
-            auto* a = driver->inst_ref.peer;
-            auto* b = input.data_in->inst_ref.peer;
-            if (a && b && a->tile.peer && b->tile.peer)
-                wire += geometry(coord(a), coord(b)) - geometry(a->coord, b->coord);
+            wire += wireDelta(driver->inst_ref.peer, input.data_in->inst_ref.peer);
             return wire + (std::isfinite(longest) ? longest : output.launch_offset_ns);
         };
         // A max-delay cone can have several equally critical launch paths.
@@ -666,10 +674,8 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
                 }
                 double wire=input.placement.input_ready ? input.placement.wire_ns
                     : timing.estimateWireDelay(*input.data_in,*driver);
-                auto* a=driver->inst_ref.peer;
-                auto* b=input.data_in->inst_ref.peer;
-                if (projected && a && b && a->tile.peer && b->tile.peer)
-                    wire+=geometry(coord(a),coord(b))-geometry(a->coord,b->coord);
+                if (projected)
+                    wire += wireDelta(driver->inst_ref.peer, input.data_in->inst_ref.peer);
                 return {wire+found->second.arrival,found->second.paths};
             };
             return predict(predict,*endpoint.timing_path).paths;
@@ -703,9 +709,9 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
                 // strictly better than the selected path was before the move.
                 // Equality would merely transfer the violation back and forth.
                 double after = slack(endpoint);
-                // At the same or worse slack, a neutral repair must not
-                // transfer the unresolved tie to another endpoint.
-                if (plateau && endpoint.slack_ns<=selected_endpoint.slack_ns+epsilon
+                // Preserve progress on equally or more critical paths even
+                // when the selected endpoint's own slack strictly improves.
+                if (endpoint.slack_ns<=selected_endpoint.slack_ns+epsilon
                     && std::abs(after-endpoint.slack_ns)<=epsilon
                     && criticalPathCount(endpoint,true)>criticalPathCount(endpoint,false))
                     return false;
@@ -752,11 +758,10 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
             // for each edge must improve the selected path, otherwise no
             // farther vacancy is worth scanning. This is a safe bound, not a
             // radius/candidate limit.
-            auto choices = [&](rtl::Inst* inst) {
+            auto choices = [&](rtl::Inst* inst, Coord from) {
                 auto found = proposed_coords.find(inst);
                 if (found != proposed_coords.end())
                     return std::array<Coord, 2>{found->second, found->second};
-                Coord from = inst->coord;
                 Coord to = from + step;
                 // Capacity-only scanning can precede materializing the plan.
                 // Cells already crossed by this scan must shift; cells still
@@ -771,13 +776,14 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
             };
             double best_delta = 0;
             for (const auto& edge : current.endpoint_details[selected].critical_edges) {
-                if (!edge.driver || !edge.sink || !edge.driver->tile.peer
-                    || !edge.sink->tile.peer) continue;
+                Coord from = timing.estimatedCellPosition(edge.driver);
+                Coord to = timing.estimatedCellPosition(edge.sink);
+                if (from.x < 0 || to.x < 0) continue;
                 double best = std::numeric_limits<double>::infinity();
-                for (Coord a : choices(edge.driver))
-                    for (Coord b : choices(edge.sink))
+                for (Coord a : choices(edge.driver, from))
+                    for (Coord b : choices(edge.sink, to))
                         best = std::min(best, geometry(a, b));
-                best_delta += best - geometry(edge.driver->coord, edge.sink->coord);
+                best_delta += best - geometry(from, to);
             }
             return best_delta < -epsilon;
         };

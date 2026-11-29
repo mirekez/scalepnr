@@ -10,6 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -175,9 +176,61 @@ struct Fixture {
 };
 }
 
+// Exercise Basic deferral, later trunk completion, and Moving Trunks in order.
+// Used by fanout_search_budget_regression() for both scheduler dispatch modes.
+// Each Crossbar owns its derived outgoing table, so rebuild the tables individually.
+static void basic_soft_failure_scheduler_regression()
+{
+    Fixture fixture(10, true);
+    auto &source_cb = *fixture.source->tile->cb_type;
+    source_cb.local_src[Fixture::output].jump.clearBit(Fixture::trunk_exit);
+    source_cb.dst_by_src[Fixture::trunk_exit].clear();
+
+    auto *driver = fixture.cell("independent_driver", {0, 2});
+    auto *sink = fixture.cell("independent_sink", {1, 2});
+    auto &net = fixture.parent->nets.emplace_back();
+    net.name = "independent_trunk";
+    net.designators.push_back(2);
+    driver->conns[1].port_ref->designator = 2;
+    sink->conns[0].port_ref->designator = 2;
+    sink->conns[0].set(&driver->conns[1]);
+    auto &bunch = fixture.bunches.emplace_back();
+    bunch.reg = sink;
+    bunch.size = bunch.size_comb = 1;
+    fixture.edge({0, 2}, {1, 2}, Fixture::output, 121, true);
+    fixture.terminal({1, 2});
+    for (auto &cb : fixture.device.cb_types)
+        cb.rebuildOutgoingSrcs();
+    fixture.device.rebuildIncomingDstMasks();
+
+    auto &router = fixture.tech.route;
+    bool failed = false;
+    try
+    {
+        router.routeDesign(fixture.bunches);
+    }
+    catch (const std::runtime_error &error)
+    {
+        failed = std::string_view(error.what()).starts_with("routing failed:");
+        if (!failed)
+            throw;
+    }
+    require(failed && router.moving_trunks_stage &&
+                !router.route_stage_deadline_expired && !router.route_stage_watchdog_expired,
+            "the disconnected Basic trunk did not reach Moving Trunks");
+    require(!sink->wires.empty() && fpga::isRouteComplete(sink->wires.front()),
+            "Moving started before Basic completed the independent trunk");
+    require(!fixture.complete(fixture.first) && !fixture.complete(fixture.last),
+            "the disconnected trunk or its deferred suffix was reported complete");
+}
+
+// Check the Fanout search budget and stage handoffs through the real scheduler.
+// Used by grounding_preemption.cpp for the Fanout budget and scheduler regressions.
 void fanout_search_budget_regression(int mode)
 {
     debug_level = 1;
+    if (mode == 4)
+        basic_soft_failure_scheduler_regression();
     // Controls: 1 removes only the misleading source exit; 2 shortens its dead
     // end. Both still run the same complete production Basic/Fanouts sequence.
     Fixture f(mode == 2 ? 20 : 210, mode == 1);
@@ -193,12 +246,9 @@ void fanout_search_budget_regression(int mode)
     rtl::Inst *later = nullptr;
     if (mode == 4)
     {
-        // A soft failure must end Fanouts immediately, not route this later
-        // load and postpone the disconnected load until the stage budget
-        // expires. Its direct free connection is independent of the impossible
-        // first sink; the destination Tile has no logic Elements to host a
-        // moved first sink.
-        later = f.cell("later_must_wait", {1, 14});
+        // This direct suffix is independent of the failed first suffix.
+        // The first sink has no legal destination placement in Moving.
+        later = f.cell("later_routable_load", {1, 14});
         later->conns[0].port_ref->designator = 1;
         later->conns[0].set(&f.source->conns[1]);
         auto &b = f.bunches.emplace_back();
@@ -273,14 +323,13 @@ void fanout_search_budget_regression(int mode)
     {
         require(!failure.empty(),
                 "unreachable connection was counted as success");
-        require(!f.complete(later) && later->wires.empty(),
-                "Fanouts continued with a later connection after soft failure");
+        require(f.complete(later),
+                "Moving destinations started before Fanouts completed the independent suffix");
         require(f.tech.route.moving_stage && !f.tech.route.moving_trunks_stage,
-                "soft failure did not immediately enter destination routing");
+                "the disconnected suffix did not enter Moving destinations");
         require(!f.tech.route.route_stage_deadline_expired &&
                     !f.tech.route.route_stage_watchdog_expired,
-                "handoff waited for a deadline/watchdog instead of the first "
-                "failed connection");
+                "handoff waited for a deadline or watchdog");
     }
 
     require(f.complete(f.first), "Basic did not finish the reference trunk");

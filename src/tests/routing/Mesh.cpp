@@ -260,6 +260,10 @@ void Mesh::arc(Coord at, fpga::CBNodeNameType from_type, int from,
         else if (to_type == CB_NODE_JOINT) cb.joint_joint[from].joint.setBit(to);
         else require(false, "unsupported JOINT arc");
         break;
+    case CB_NODE_SRC:
+        require(to_type == CB_NODE_JOINT, "unsupported intra-Crossbar SRC arc");
+        cb.src_joint[from].joint.setBit(to);
+        break;
     default:
         require(false, "unsupported Crossbar arc");
     }

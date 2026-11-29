@@ -1,30 +1,30 @@
 # moving_wire_first_takeoff_protected
 
 Exercise wire repair after Grounding displaces a transit binding.
-The competing driver and unrelated branches use explicit routed owners.
+The competing driver owns a real protected Takeoff on a separate net.
 
 ## Fixture
 
 - Start with a registered route, a sibling and a foreign transit owner.
 - Route a requester that intersects the incumbent path.
 - Make the receiver movable while protecting the conflicting Takeoff.
-- Give an eligible transit owner a separate bypass.
+- Give the victim a single alternate approach through that Takeoff.
 - Use numeric nodes and explicit source and sink port maps.
 - Keep any fixed pin on its original Tile and CB.
 
 ## Checks
 
-- Complete the requesting route and keep the stable sibling complete.
-- Verify the real transit owner is repaired.
-- Keep the protected Takeoff unchanged.
-- Require explicit stage failure for the protected case.
+- Complete and keep the requesting route.
+- Release the exhausted trunk and its same-net sibling.
+- Release their Grounding leases and park the sibling behind the new trunk.
+- Require explicit failure from Moving Trunks when the retry cannot route.
 - Keep the originally placed endpoints at their coordinates.
 - Ensure Moving does not retain a placement focus.
-- Verify there are no deferred repairs for a successful run.
+- Keep the protected foreign route complete and its route history identical.
 - Confirm route entries and owner indexes stay consistent.
 - Audit every occupied CB node in the fixture.
 
 ## History
 
-Updated the fixture for blocking repair and the current stage handoff.
+Updated the fixture when exhausted Repair began releasing every sink on its net.
 Run `ctest --test-dir build-release -R '^fpga.moving_wire_first_takeoff_protected$'`.

@@ -33,42 +33,55 @@ struct LocalPath
 };
 
 // Visit short LOCAL-to-SRC or DST-to-LOCAL paths until one is accepted.
-// Used by Local Search, fixed and Moving terminal probes, Fanouts and Repair.
+// Called by DriverDockingSearch::blockedStart(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteRepair::repairFromSource(), attachSharedDestinationLocalFanout(), localInputPaths(), localSearch(),
+// localSearchEntries() and traceMovingConnection().
 bool localSearch(fpga::CBType &type, LocalSearchDirection direction,
                  int local, int jump, const NodeMask &blocked_joints,
                  absl::FunctionRef<bool(LocalPath)> visit,
                  LocalPathOrder order = LocalPathOrder::shortest_first);
 
 // Return the first eligible path between a LOCAL and an exact SRC or DST.
-// Used by Takeoff, Repair, diagnostics and the Crossbar compatibility methods.
+// Called by CBType::canIn(), CBType::canOut(), RouteDesign::routeOutTry(), RouteRepair::next(),
+// dumpTaskLastHopOptions(), selectJointToSrc(), targetDstCanEnterPin() and traceFixedConnection(), with calls
+// in 7.1_moving_destination_find_place.cpp.
 std::optional<LocalPath> localSearch(
     fpga::CBType &type, LocalSearchDirection direction, int local, int jump,
     const NodeMask &blocked_joints = {});
 
 // Find whether an output LOCAL can reach any free SRC with a resolved jump.
-// Used by the placement Takeoff check and CBState::hasFreeOut().
+// Called by CBState::hasFreeOut() and anyFreeRoutableOutputCandidate().
 bool localSearch(const fpga::CBState &state, int local);
 
 // Read the loaded SRC candidates reachable from the output LOCAL.
-// Used by Moving and topology checks during endpoint mapping.
+// Called by DriverDockingSearch::blockedStart(), FullSearch::srcNodes(), RouteDesign::routeOutTry(),
+// RouteDesign::visitTakeoffJumps() and isRoutableOutputLocal().
 const std::vector<uint16_t> *localSearchOutputs(const fpga::CBType &type,
                                                int local);
 
 // Check whether a LOCAL has an output path in the loaded route Tile.
-// Used by endpoint mapping, placement and Moving.
+// Called by RouteDesign::routePlacedConnection(), anyRoutableOutputCandidate() and supportsOutputLocalNodes().
 bool isRoutableOutputLocal(const fpga::Tile &tile, int local);
 
 // Return the derived input paths grouped by LOCAL and then ordered by DST.
-// Used by reverse ingress, Docking, packing, preemption and diagnostics.
+// Called by Docking::TerminalSearch::tried_compact_path(), Docking::visitBackwardTerminals(),
+// RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// dockGroundingFromSink(), dumpBackwardTerminalReport(), fixedInputHasUsablePredecessor(),
+// groundFromSiblingLanding(), groundingPreemptionPath(), printMovingTerminalAlternatives(),
+// routeBackwardToTakeoff(), targetPinsMayHaveUnreservedEntry() and visitTrunkGrounding(), with calls in
+// backwards_resolve.cpp, cb_sharing_test.cpp, docking_test.cpp, incremental_constant_packing.cpp,
+// incremental_grounding_packing.cpp and source_input_frontier.cpp.
 const std::vector<fpga::CBType::TerminalEntry> &
 localSearchEntries(fpga::CBType &type, int local);
 
 // Materialize short paths to one input for diagnostic enumeration.
-// Used by the RouteDesign and RouteDump detailed entry tables.
+// Called by dumpTargetCandidateSummaryLog(), logDockingBackwardState() and logTargetTileEntryTable().
 std::vector<LocalPath> localInputPaths(fpga::CBType &type, int local, int dst);
 
 // Check both JOINTs against the mask of unavailable resources.
-// Used by local leases, Moving placement, fixed terminal checks and packing tests.
+// Called by RouteDesign::moveUnfinishedCellImpl(), canUseLocalInput(), dockGroundingFromSink(),
+// groundFromSiblingLanding(), leaseLocalOutput() and targetPinsMayHaveUnreservedEntry(), with calls in
+// packing_test.cpp.
 inline bool terminalEntryAvoidsReservedJoints(int joint, int joint2,
                                               const NodeMask &reserved)
 {
@@ -76,27 +89,35 @@ inline bool terminalEntryAvoidsReservedJoints(int joint, int joint2,
 }
 
 // Check the occupancy of the exact input path selected by local search.
-// Used by Docking, endpoint validation, diagnostics and leaseLocalInput().
+// Called by Docking::visitBackwardTerminals(), RouteDesign::moveUnfinishedCellImpl(),
+// dumpBackwardTerminalReport(), dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), leaseLocalInput(),
+// logDockingBackwardState(), logTargetTileEntryTable(), routeBackwardToTakeoff(), traceFixedConnection(),
+// traceMovingConnection() and visitTrunkGrounding(), with calls in 7.1_moving_destination_find_place.cpp.
 bool canUseLocalInput(const fpga::CBState &state, int dst, int local,
                       LocalPath path, bool reuse_dst = false);
 
 // Lease all resources of a selected DST-to-LOCAL path.
-// Used by route commit and CBState::leaseIn().
+// Called by CBState::leaseIn() and commitPreparedRoute().
 bool leaseLocalInput(fpga::CBState &state, int dst, int local,
                      LocalPath path, bool reuse_dst = false);
 
 // Check and lease the SRC and JOINTs of a selected output path.
-// Used by Moving's output packing check.
+// Called by RouteDesign::routeOutTry().
 bool leaseLocalOutput(fpga::CBState &state, int src, LocalPath path);
 
 // Check whether a reached DST can enter any mapped, available pin.
-// Used by RouteDump's tests of physical landing resources.
+// Called by dumpContinuationOptionsLog(), with calls in 2.3_trace_forward_moving_destination.cpp.
 bool targetDstCanEnterPin(const fpga::Tile &tile, int dst, NodeMask pins,
                           bool reuse_dst = false);
 
 // Check whether a compact entry or an unreserved longer JOINT chain may reach a mapped input.
-// Used by traceFixedConnection() before starting a fixed-endpoint trace.
+// Called by traceFixedConnection().
+// Each input and each predecessor JOINT has a different connectivity mask.
 bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
                                        const NodeMask &reserved_joints);
+
+// Test whether an intermediate LOCAL has a directed arc to the input.
+// Called by targetPinsMayHaveUnreservedEntry() and dockGroundingFromSink().
+bool hasLocalGroundingPredecessor(const fpga::CBType &type, int pin);
 
 } // namespace pnr

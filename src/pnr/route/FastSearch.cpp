@@ -10,7 +10,7 @@ namespace
 {
 
 // Seed or narrow a hop's cursor while recording which mask words can be read.
-// Used by the forward SRC and backward DST selectors.
+// Called by fastSearch() and startForwardExits().
 // Walk only the words that can contain candidates from the previous call.
 template <typename Cursor, typename AvailableWord>
 void keepAvailable(Cursor &cursor, AvailableWord available)
@@ -43,7 +43,7 @@ void keepAvailable(Cursor &cursor, AvailableWord available)
 }
 
 // Consume one node and remove its word if this was the last bit in it.
-// Used by the forward SRC and backward DST selectors.
+// Called by nextDestination() and nextSource().
 template <typename Cursor>
 int consume(Cursor &cursor, int node)
 {
@@ -55,7 +55,7 @@ int consume(Cursor &cursor, int node)
 }
 
 // Find the first remaining node, optionally intersecting a direction mask.
-// Used by backward DST selection.
+// Called by nextDestination().
 // Searching active words in order preserves the lowest numeric node.
 template <typename Cursor>
 int firstRemaining(const Cursor &cursor, const NodeMask *direction = nullptr)
@@ -74,7 +74,7 @@ int firstRemaining(const Cursor &cursor, const NodeMask *direction = nullptr)
 }
 
 // Read SRC priority ranks indexed by the encoded offset bits of a node ID.
-// Used by nextSource. Fill each rank table once from the existing angle order.
+// Called by nextSource().
 // Building the inverse requires one write per offset at its distinct rank.
 const std::array<uint8_t, 256> &encodedOffsetRanks(fpga::Coord angle)
 {
@@ -99,7 +99,7 @@ const std::array<uint8_t, 256> &encodedOffsetRanks(fpga::Coord angle)
 }
 
 // Pick the SRC with the best encoded offset, breaking ties by lane and ID.
-// Used by the direct SRC selector and the forward trace's intra-CB selector.
+// Called by fastSearch().
 // Each live offset has an independent rank, so compare its lowest live lane once.
 int nextSource(fpga::Coord angle, FastSearchCursor &cursor)
 {
@@ -139,7 +139,9 @@ int nextSource(fpga::Coord angle, FastSearchCursor &cursor)
 } // namespace
 
 // Select one available SRC in angle order from the caller's live mask.
-// Used by Docking, Takeoff, RouteRepair, and the angle-priority tests.
+// Called by FullSearch::orderedSrcNodes(), RouteDesign::routeOutTry(), RouteDesign::visitTakeoffJumps(),
+// RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(), RouteRepair::next(),
+// TraceRouteForward::candidates() and fastSearch(), with calls in angle_priority.cpp.
 int fastSearch(const fpga::CBType &, fpga::Coord angle,
                FastSearchCursor &cursor, const NodeMask &allowed)
 {
@@ -148,6 +150,7 @@ int fastSearch(const fpga::CBType &, fpga::Coord angle,
 }
 
 // Read one backward rank from the same physical angle ordering.
+// Called by fastSearch() and nextDestination().
 static uint16_t backwardDirection(fpga::Coord angle, uint16_t rank)
 {
     constexpr uint16_t zero_direction = 7 * 15 + 7;
@@ -165,6 +168,8 @@ static uint16_t backwardDirection(fpga::Coord angle, uint16_t rank)
     return static_cast<uint16_t>((bucket.dx + 7) * 15 + bucket.dy + 7);
 }
 
+// Find the next angle-ranked exit reachable from the specified typed Crossbar node.
+// Used in angle_priority.cpp and fanout_gap_replay.cpp.
 int fastSearch(fpga::CBType &type, fpga::Coord angle, FastSearchCursor &cursor,
                fpga::CBNodeNameType from_type, int from_node)
 {
@@ -173,7 +178,7 @@ int fastSearch(fpga::CBType &type, fpga::Coord angle, FastSearchCursor &cursor,
 }
 
 // Select a DST from the current direction before advancing the reverse rank.
-// Used by the two reverse DST selector entry points.
+// Called by fastSearch().
 // Occupancy can empty a direction, so advance until a live DST is found.
 static int nextDestination(const DirectionMasks *directions, fpga::Coord angle,
                            BackwardDstCursor &cursor)
@@ -213,7 +218,7 @@ static int nextDestination(const DirectionMasks *directions, fpga::Coord angle,
 }
 
 // Select a reverse DST using an already filtered mask.
-// Used by callers that supply their own availability policy.
+// Called by Docking::visitBackwardTerminals().
 int fastSearch(const DirectionMasks *directions, fpga::Coord angle,
                BackwardDstCursor &cursor, const NodeMask &allowed)
 {
@@ -222,7 +227,7 @@ int fastSearch(const DirectionMasks *directions, fpga::Coord angle,
 }
 
 // Select a reverse DST by applying the live occupancy to its direct mask.
-// Used by TraceRouteBackward when the child hop has unwound.
+// Called by TraceRouteBackward::next().
 int fastSearch(const DirectionMasks *directions, fpga::Coord angle,
                BackwardDstCursor &cursor, const NodeMask &connected,
                const NodeMask &occupied)
@@ -234,6 +239,9 @@ int fastSearch(const DirectionMasks *directions, fpga::Coord angle,
     return nextDestination(directions, angle, cursor);
 }
 
+// Read the next reverse physical source from the current angle bucket.
+// Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
+// Empty angle buckets must be skipped before reading the next incoming link.
 const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
                                         fpga::Coord angle)
 {
@@ -255,7 +263,7 @@ const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
 }
 
 // Scan live words starting at the bridge cursor without building a mask.
-// Used by the forward selector for LOCAL and JOINT availability.
+// Called by fastSearch() and startForwardExits().
 // A bridge can occupy any word, so stop at the first word with a free bit.
 template <typename AvailableWord>
 static int nextBridgeBit(int start, AvailableWord available)
@@ -270,7 +278,7 @@ static int nextBridgeBit(int start, AvailableWord available)
 }
 
 // Consume one LOCAL before considering a JOINT.
-// Used by both traces with their respective bridge availability rules.
+// Called by fastSearch() and forwardBridgeToSource().
 template <typename FindLocal, typename FindJoint>
 static CrossbarBridge nextBridge(CrossbarBridgeCursor &cursor,
                                  FindLocal find_local, FindJoint find_joint)
@@ -293,7 +301,7 @@ static CrossbarBridge nextBridge(CrossbarBridgeCursor &cursor,
 }
 
 // Continue through caller-filtered LOCAL and JOINT masks.
-// Used by TraceRouteBackward for a physical predecessor SRC.
+// Called by TraceRouteBackward::next().
 CrossbarBridge fastSearch(CrossbarBridgeCursor &cursor, const NodeMask &locals,
                           const NodeMask &joints)
 {
@@ -302,7 +310,7 @@ CrossbarBridge fastSearch(CrossbarBridgeCursor &cursor, const NodeMask &locals,
 }
 
 // Borrow the three direct-connectivity masks for this arrival node.
-// Used by TraceRouteForward at the start of each CB visit.
+// Called by TraceRouteForward::next(), with calls in angle_priority.cpp.
 ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
                                       fpga::CBNodeNameType arrival, int node)
 {
@@ -325,7 +333,8 @@ ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
 }
 
 // Prepare the SRC cursor and the first eligible bridge positions for one CB.
-// Used by the forward selector before ranking its first transit SRC.
+// Called by fastSearch().
+//
 // Each eligible LOCAL has a distinct outgoing mask to add to the SRC mask.
 static void startForwardExits(const fpga::CBType &type,
                               const ForwardSearchMasks &masks,
@@ -370,7 +379,7 @@ static void startForwardExits(const fpga::CBType &type,
 }
 
 // Find the next unoccupied bridge to the SRC currently ranked first.
-// Used by the forward selector to resume alternatives to that SRC.
+// Called by fastSearch().
 // The inverse JOINT mask also describes reverse arcs, so verify the forward edge.
 static CrossbarBridge forwardBridgeToSource(const fpga::CBType &type,
                                              const ForwardSearchMasks &masks,
@@ -407,7 +416,7 @@ static CrossbarBridge forwardBridgeToSource(const fpga::CBType &type,
 }
 
 // Rank all one-bridge and direct SRC exits on the same angle table.
-// Used by TraceRouteForward, which checks reservations, leases and landings.
+// Called by TraceRouteForward::next(), with calls in angle_priority.cpp.
 ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
                             fpga::CBNodeNameType arrival_type, int arrival,
                             const ForwardSearchMasks &masks,

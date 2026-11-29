@@ -5,6 +5,9 @@ Retained GAP prefix resource checks.
 - Bound ancestry work on a large converging numeric fabric.
 - Keep every occupied node backed by an installed route.
 - The disconnected large case must stop at its label budget.
+- The eastbound fabric never revisits a Tile within a path.
+- Claim inspection must stay within one entry per expansion there.
+- Keep the original expansion budget and candidate-edge work.
 - Failure must preserve retained fragments and live leases.
 - Proved deadends remain separate from ownership state.
 - Use a smaller control that returns to an earlier Tile.

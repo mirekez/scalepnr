@@ -30,6 +30,7 @@ constexpr int ROUTE_POS_TRANSIT = 1;
 constexpr size_t backward_stack_hop_limit = 512;
 
 // Identify persistent reverse marks in focused routing failure reproductions.
+// Called by TraceRouteBackward::markDeadend().
 void logBackwardDeadend(const fpga::Tile &tile, int dst)
 {
     if (std::getenv("SCALEPNR_DEBUG_BACKWARD_DEADEND"))
@@ -39,6 +40,8 @@ void logBackwardDeadend(const fpga::Tile &tile, int dst)
 
 } // namespace
 
+// Read the immutable direction views prepared for a reverse hop.
+// Called by TraceRouteBackward::next().
 const DirectionMasks *TraceRouteBackward::backwardDirections(
     const BackwardResolveIndex &index, const fpga::Tile &tile)
 {
@@ -49,6 +52,7 @@ const DirectionMasks *TraceRouteBackward::backwardDirections(
 }
 
 // Borrow a direction-group view; this lookup neither copies nor enumerates it.
+// Called by TraceRouteBackward::isDeadend(), TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
 BackwardIncomingCursor
 TraceRouteBackward::incomingCursor(const BackwardResolveIndex &index,
                         BackwardResolveKey key)
@@ -60,6 +64,7 @@ TraceRouteBackward::incomingCursor(const BackwardResolveIndex &index,
 }
 
 // Read direct inverse masks already prepared for this immutable CB type.
+// Called by TraceRouteBackward::next().
 const BackwardCrossbarMasks *
 TraceRouteBackward::reverseMasks(const BackwardResolveIndex &index,
                       const fpga::CBType &type)
@@ -71,6 +76,8 @@ TraceRouteBackward::reverseMasks(const BackwardResolveIndex &index,
 }
 
 // Reverse jumps may terminate in the source Tile without another DST.
+// Used in fanout_gap_replay.cpp.
+// Dead-end status depends on the independently resolved predecessor links.
 bool TraceRouteBackward::isDeadend(fpga::Tile &tile, int dst,
                                    fpga::Coord destination,
                                    BackwardResolveIndex &index)
@@ -90,7 +97,7 @@ bool TraceRouteBackward::isDeadend(fpga::Tile &tile, int dst,
 }
 
 // Propagate only persistent reverse DST marks; occupancy may later change.
-// Used by next() when its incoming jumps are exhausted and by deadend tests.
+// Called by TraceRouteBackward::next(), with calls in fanout_gap_replay.cpp.
 // Every physical predecessor has its own Crossbar and persistent DST mask.
 bool TraceRouteBackward::markDeadend(fpga::Tile &tile, int dst,
                                      const BackwardResolveIndex &index)
@@ -125,6 +132,8 @@ bool TraceRouteBackward::markDeadend(fpga::Tile &tile, int dst,
     return true;
 }
 
+// Log the backward trace Tile, DST and target coordinates.
+// Called by TraceRouteBackward::next().
 void TraceRouteBackward::debug_trace(std::ostream *out, fpga::Tile &tile,
                                      int dst, fpga::Coord source_hint)
 {
@@ -134,6 +143,8 @@ void TraceRouteBackward::debug_trace(std::ostream *out, fpga::Tile &tile,
              << source_hint.y << ")\n";
 }
 
+// Log the result of probing a candidate Takeoff SRC.
+// Called by TraceRouteBackward::next().
 void TraceRouteBackward::debug_probe(std::ostream *out, fpga::Tile &tile,
                                      int src, bool accepted)
 {
@@ -144,7 +155,7 @@ void TraceRouteBackward::debug_probe(std::ostream *out, fpga::Tile &tile,
 }
 
 // Report the exact DST where the branch reached the stack limit.
-// Used by next() before returning to its parent's remaining choices.
+// Called by TraceRouteBackward::next().
 void TraceRouteBackward::debug_depth_limit(std::ostream *out, fpga::Tile &tile,
                                            int dst, size_t depth)
 {
@@ -154,6 +165,7 @@ void TraceRouteBackward::debug_depth_limit(std::ostream *out, fpga::Tile &tile,
 }
 
 // Preserve the deepest failed route suffix without affecting search.
+// Called by TraceRouteBackward::next().
 void TraceRouteBackward::retain_failure(
     BackwardTakeoffRoute &result, fpga::Tile &tile, int dst,
     const std::vector<fpga::Wire> &reverse_edges,
@@ -170,7 +182,8 @@ void TraceRouteBackward::retain_failure(
 }
 
 // Complete the known suffix at a packable driver with an exact first jump.
-// Used only by the endpoint-only second pass of Moving Trunks.
+// Called by TraceRouteBackward::next().
+// Each occupied Takeoff candidate needs an independent physical proof and cancellation check.
 bool TraceRouteBackward::tryBlockedTakeoff(
     fpga::Tile &arrival_tile, int arrival_dst, fpga::Coord source_hint,
     BackwardResolveIndex &index, BackwardTakeoffRoute &result,
@@ -181,7 +194,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
     auto incoming = incomingCursor(
         index, {arrival_tile.coord.x, arrival_tile.coord.y, arrival_dst});
     auto source = known_source ? known_source : fastSearch(incoming, source_hint - arrival_tile.coord);
-    for (; source && !docking->driverStopped();
+    for (; source && !docking->searchStopped();
          source = known_source ? nullptr : fastSearch(incoming, source_hint - arrival_tile.coord))
     {
         auto &tile = *source->tile;
@@ -207,7 +220,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
 }
 
 // Recognize DSTs that can be the last backward hop before fixed-driver Docking.
-// Used by next() when it checks a marked reverse landing.
+// Called by TraceRouteBackward::next().
 // A fixed resource can expose its output on more than one routing Tile.
 bool TraceRouteBackward::nearFixedDriver(const fpga::Tile &anchor) const
 {
@@ -219,7 +232,8 @@ bool TraceRouteBackward::nearFixedDriver(const fpga::Tile &anchor) const
 }
 
 // Complete a fully traced suffix from a fixed driver's mapped output LOCAL.
-// Used by next() on arrival before it explores another reverse hop.
+// Called by TraceRouteBackward::next().
+//
 // Each physical mapping names a different Tile, and the selected path identifies its first SRC.
 bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
                                                BackwardTakeoffRoute &result,
@@ -238,7 +252,7 @@ bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
             size_t docking_left = allowance;
             const bool joined = dockTakeoffFromDriver(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,
-                docking_left, docking->driver_cancel, preempt);
+                docking_left, docking->search_cancel, preempt);
             remaining_expansions -= allowance - docking_left;
             return joined;
         };
@@ -285,7 +299,7 @@ bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
 }
 
 // Trace one reverse physical hop through a direct arc or a single LOCAL or JOINT.
-// Used by IngressVisitor::operator() and recursively by the preceding hop.
+// Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               fpga::Coord source_hint,
                               BackwardResolveIndex &index,
@@ -293,7 +307,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               BackwardTakeoffRoute &result, bool &stopped,
                               const TerminalIngress &ingress, size_t depth)
 {
-    if (docking->driverStopped() || remaining_expansions == 0)
+    if (docking->searchStopped() || remaining_expansions == 0)
     {
         result.expansion_limit_reached = remaining_expansions == 0;
         stopped = true;
@@ -311,7 +325,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     {
         if (tryFixedDriverDocking(arrival_tile, arrival_dst, result, ingress))
             return true;
-        if (remaining_expansions == 0 || docking->driverStopped())
+        if (remaining_expansions == 0 || docking->searchStopped())
         {
             result.expansion_limit_reached = remaining_expansions == 0;
             stopped = true;
@@ -530,7 +544,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 }
 
 // Docking leases terminal ingress; each visitor starts one Tile-hop trace.
-// Used by Docking::visitBackwardTerminals() through TraceRouteBackward::run().
+// Passed by TraceRouteBackward::run() to Docking::visitBackwardTerminals().
 bool TraceRouteBackward::IngressVisitor::operator()(
     const BackwardTerminalIngress &ingress) const
 {
@@ -539,13 +553,14 @@ bool TraceRouteBackward::IngressVisitor::operator()(
                       result, stopped, ingress, 0);
 }
 
-// Establish one attempt context; all search cursors live in recursive calls.
-// Used by traceBackwardToTakeoff().
+// Establish one attempt context with the sink's packing reservations.
+// Called by traceBackwardToTakeoff().
 BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
                                              fpga::Coord source_hint,
                                              BackwardResolveIndex &index,
                                              std::ostream *decisions,
-                                             const BackwardTerminalIngress *grounding)
+                                             const BackwardTerminalIngress *grounding,
+                                             const NodeMask &reserved_terminal_joints)
 {
     BackwardTakeoffRoute result;
     bool stopped = false;
@@ -560,13 +575,16 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         docking->visitLeasedIngress(*grounding, target, visit);
     else
         docking->visitBackwardTerminals(target, pins, source_hint, index, decisions,
-                                      result, stopped, remaining_expansions, visit);
+                                       result, stopped, remaining_expansions,
+                                       reserved_terminal_joints, visit);
     result.expansions_used = max_expansions - remaining_expansions;
     return result;
 }
 
-// Trace back from a sink to a fixed output or a legal driver placement.
-// Used by Moving Trunks and the backward trace and driver Docking fixtures.
+// Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
+// Called by RouteDesign::moveUnfinishedTrunkImpl(), with calls in 1.1_start_from_local_also_preemption.cpp,
+// 1.2_trace_backward.cpp, 1.4_trace_docking_5x5.cpp, 4.1_fixed_driver_takeoff.cpp, backwards_resolve.cpp,
+// fanout_gap_replay.cpp, source_boundary_restarts.cpp and source_local_output.cpp.
 BackwardTakeoffRoute traceBackwardToTakeoff(
     fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
     BackwardResolveIndex &index, const BackwardTakeoffProbe &probe,
@@ -576,21 +594,23 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     RouteSearchEngine engine, BackwardBlockedTakeoffProbe blocked_driver_probe,
     std::span<const FixedDriverTakeoff> fixed_driver_tiles,
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption,
-    const BackwardTerminalIngress *grounding)
+    const BackwardTerminalIngress *grounding,
+    const NodeMask &reserved_terminal_joints)
 {
     Docking docking;
     docking.placement_allowed = placement_allowed;
     docking.driver_probe = &probe;
     docking.blocked_driver_probe = std::move(blocked_driver_probe);
     docking.fixed_takeoff_preemption = std::move(fixed_takeoff_preemption);
-    docking.driver_cancel = &cancel;
+    docking.search_cancel = &cancel;
     docking.driver_state = state_view;
     TraceRouteBackward trace;
     trace.docking = &docking;
     trace.fixed_driver_tiles = fixed_driver_tiles;
     trace.engine = engine;
     trace.max_expansions = max_expansions;
-    return trace.run(target, pins, source_hint, index, decisions, grounding);
+    return trace.run(target, pins, source_hint, index, decisions, grounding,
+                     reserved_terminal_joints);
 }
 
 } // namespace pnr

@@ -46,6 +46,8 @@ class RouteClocks
         uint8_t node_type = 0;
         int node = -1;
 
+        // Test whether the clock router recorded a failed net.
+        // Called by RouteClocks::routeDesign(), routeTaskTree() and routeTaskTreeBatch().
         explicit operator bool() const
         {
             return !net_name.empty();
@@ -53,14 +55,26 @@ class RouteClocks
 
     };
 
+    // Bind the dedicated clock router to the technology design and device.
+    // Called by RouteDesign::routeDesign() and Tech::routeClocks(), with calls in multi_clock.cpp and src/tests/pnr/pnr.cpp.
     RouteClocks(technology::Tech &tech, fpga::Device &device);
+    // Route the design's clock networks and collect clock routing failures and statistics.
+    // Called by RouteDesign::routeDesign() and Tech::routeClocks(), with calls in multi_clock.cpp and src/tests/pnr/pnr.cpp.
     bool routeDesign(clk::Clocks &clocks);
 
+    // Release protected clock branches before rebuilding a moved admission.
+    // Called by RouteDesign::routeDesign(), with calls in 11.1_clock_repair_batches_released_branches.cpp.
+    void releaseDirtyRoutes(bool preserve_routes);
+
+    // Return the statistics from the dedicated clock routing pass.
+    // Called by RouteDesign::routeDesign(), with calls in multi_clock.cpp and src/tests/pnr/pnr.cpp.
     const Stats &stats() const
     {
         return stats_;
     }
 
+    // Return the failure details from the dedicated clock routing pass.
+    // Called by RouteDesign::routeDesign().
     const Failure &failure() const
     {
         return failure_;

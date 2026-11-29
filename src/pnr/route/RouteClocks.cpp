@@ -48,11 +48,15 @@ struct RouteNodeKey
     uint8_t type = 0;
     uint16_t value = 0;
 
+    // Compare the Tile coordinates and typed node of two clock-tree keys.
+    // Used by clock-tree node sets, parent maps and the root comparison in treePath().
     bool operator==(const RouteNodeKey &) const = default;
 };
 
 struct RouteNodeKeyHash
 {
+    // Hash a clock-tree node by Tile coordinates, namespace and node number.
+    // Used by the clock router's visited-node sets and parent maps.
     size_t operator()(const RouteNodeKey &key) const
     {
         size_t value = static_cast<size_t>(static_cast<uint32_t>(key.x));
@@ -63,6 +67,8 @@ struct RouteNodeKeyHash
 
 };
 
+// Convert a clock routing node into its coordinate-based lookup key.
+// Called by extendTree(), routeTaskTree(), routeTaskTreeBatch(), seedExistingClockTree() and treePath().
 RouteNodeKey nodeKey(const RouteNode &node)
 {
     return RouteNodeKey{node.tile ? node.tile->coord.x : -1,
@@ -71,6 +77,8 @@ RouteNodeKey nodeKey(const RouteNode &node)
                         static_cast<uint16_t>(std::max(node.value, 0))};
 }
 
+// Format a clock node with its Crossbar, Tile coordinates and physical name.
+// Called by extendTree() and routeTaskTree().
 std::string describeNode(const RouteNode &node)
 {
     std::string name = "#" + std::to_string(node.value);
@@ -122,7 +130,7 @@ class CombinatorialTileVisits
 
   public:
     // Size the visit history for the current device.
-    // Used by ClockTree.
+    // Constructed as the tile_visits member of each clock routing tree.
     CombinatorialTileVisits()
         : width(std::max(1, fpga::Device::current().size_width)),
           tile_count(std::max(
@@ -131,15 +139,16 @@ class CombinatorialTileVisits
     }
 
     // Append one tile to a candidate path and reject its third occurrence.
+    // Called by extendTree(), routeTaskTree(), routeTaskTreeBatch() and seedExistingClockTree().
+    //
     // Record a Tile visit when the search has a valid Tile.
-    // Used by Clock routing.
     bool append(int root, const fpga::Tile *tile, int &next_root)
     {
         return tile && append(root, tile->coord, next_root);
     }
 
     // Record a coordinate visit within the configured limit.
-    // Used by the Tile overload.
+    // Called by CombinatorialTileVisits::append().
     bool append(int root, fpga::Coord coord, int &next_root)
     {
         int key = tileKey(coord);
@@ -154,7 +163,7 @@ class CombinatorialTileVisits
     }
 
     // Read the count for one coordinate.
-    // Used by the visit-history interface.
+    // No in-tree callers.
     unsigned count(int root, fpga::Coord coord) const
     {
         int key = tileKey(coord);
@@ -163,15 +172,16 @@ class CombinatorialTileVisits
     }
 
     // Scratch joins can inspect a history without keeping their new nodes.
+    // No in-tree callers.
+    //
     // Read the position from which to rewind the visit history.
-    // Used by the visit-history interface.
     size_t checkpoint() const
     {
         return entries.size();
     }
 
     // Truncate the visit history to an earlier position.
-    // Used by the visit-history interface.
+    // No in-tree callers.
     void rewind(size_t checkpoint)
     {
         entries.resize(checkpoint);
@@ -179,7 +189,7 @@ class CombinatorialTileVisits
 
   private:
     // Convert a grid coordinate to the visit-tree index.
-    // Used by append and count.
+    // Called by CombinatorialTileVisits::append() and CombinatorialTileVisits::count().
     int tileKey(fpga::Coord coord) const
     {
         if (coord.x < 0 || coord.x >= width || coord.y < 0)
@@ -192,7 +202,8 @@ class CombinatorialTileVisits
     }
 
     // Read one visit-tree leaf recursively.
-    // Used by append and count.
+    // Called by CombinatorialTileVisits::append(), CombinatorialTileVisits::count() and CombinatorialTileVisits::value().
+    // Each branch selects a different child in the stored visit-count tree.
     uint8_t value(int root, int low, int high, int key) const
     {
         if (root < 0)
@@ -213,7 +224,8 @@ class CombinatorialTileVisits
     }
 
     // Increment one visit-tree leaf recursively.
-    // Used by append.
+    // Called by CombinatorialTileVisits::append() and CombinatorialTileVisits::increment().
+    // Updating one leaf creates the sequence of updated nodes along its particular branch.
     int increment(int root, int low, int high, int key)
     {
         int copy = static_cast<int>(entries.size());
@@ -257,6 +269,8 @@ struct ClockTree
     std::unordered_set<RouteNodeKey, RouteNodeKeyHash> nodes;
 };
 
+// Resolve the candidate physical pin and Crossbar endpoints for a clock port.
+// Called by placeClockBuffer(), routeTaskTree() and routeTaskTreeBatch().
 std::vector<Endpoint> endpointNodes(fpga::Device &device, rtl::Inst &inst,
                                     const std::string &logical_port,
                                     fpga::TilePinNameType direction)
@@ -429,6 +443,8 @@ std::vector<Endpoint> endpointNodes(fpga::Device &device, rtl::Inst &inst,
     return result;
 }
 
+// Check the relevant Crossbar lease for a typed clock node.
+// Called by extendTree(), routeTaskTree() and routeTaskTreeBatch().
 bool nodeBusy(const RouteNode &node)
 {
     if (!node.tile || node.value < 0)
@@ -453,6 +469,8 @@ bool nodeBusy(const RouteNode &node)
 
 }
 
+// Set the resource lease for a clock-tree node.
+// Called by extendTree(), routeTaskTree() and routeTaskTreeBatch().
 void leaseNode(const RouteNode &node)
 {
     NodeMask bit = NodeMask{0, 1} << node.value;
@@ -476,6 +494,8 @@ void leaseNode(const RouteNode &node)
 
 }
 
+// Clear the resource lease for a clock-tree node.
+// Called by routeTaskTree() and routeTaskTreeBatch().
 void releaseNode(const RouteNode &node)
 {
     NodeMask keep = ~(NodeMask{0, 1} << node.value);
@@ -499,6 +519,8 @@ void releaseNode(const RouteNode &node)
 
 }
 
+// Pass each set node number in a connectivity mask to the visitor.
+// Called by outgoing().
 template <typename State, typename Append>
 void appendMask(const State &state, Append append)
 {
@@ -510,6 +532,8 @@ void appendMask(const State &state, Append append)
         });
 }
 
+// Enumerate legal outgoing clock connections from a typed node.
+// Called by extendTree(), routeTaskTree() and routeTaskTreeBatch().
 std::vector<RouteNode> outgoing(fpga::Device &device, const RouteNode &node)
 {
     std::vector<RouteNode> result;
@@ -576,6 +600,8 @@ std::vector<RouteNode> outgoing(fpga::Device &device, const RouteNode &node)
     return result;
 }
 
+// Extend the existing clock tree to a reachable target and record its parent edges.
+// Called by routeTaskTree().
 std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
                                     const std::vector<Endpoint> &targets,
                                     size_t &visited_count,
@@ -953,6 +979,9 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
     return std::nullopt;
 }
 
+// Reconstruct the clock branch by following parent links from the sink to the root.
+// Called by materializePath().
+// Each parent lookup identifies the preceding node in the branch.
 std::vector<RouteNode> treePath(const ClockTree &tree, RouteNode sink)
 {
     std::vector<RouteNode> path{sink};
@@ -971,6 +1000,8 @@ std::vector<RouteNode> treePath(const ClockTree &tree, RouteNode sink)
     return path;
 }
 
+// Make the Tile pin fragment for a selected clock endpoint.
+// Called by materializePath().
 fpga::Wire endpointWire(const Endpoint &endpoint, rtl::Inst &inst,
                         const std::string &port,
                         fpga::TilePinNameType direction)
@@ -991,6 +1022,9 @@ fpga::Wire endpointWire(const Endpoint &endpoint, rtl::Inst &inst,
     return wire;
 }
 
+// Materialize a clock-tree path as wire fragments between the selected pins.
+// Called by routeTaskTree() and routeTaskTreeBatch().
+// Successive node pairs determine the individual wires and their physical order.
 std::vector<fpga::Wire>
 materializePath(const ClockTree &tree, const Endpoint &sink_endpoint,
                 rtl::Inst &source, const std::string &source_port,
@@ -1025,6 +1059,8 @@ materializePath(const ClockTree &tree, const Endpoint &sink_endpoint,
     return route;
 }
 
+// Find the mapped clock endpoint at the selected Tile and LOCAL.
+// Called by routeTaskTree().
 const Endpoint *selectedEndpoint(const std::vector<Endpoint> &endpoints,
                                  const RouteNode &node)
 {
@@ -1047,6 +1083,8 @@ struct ClockTask
     std::string net_name;
 };
 
+// Find a compatible free site for an unplaced clock buffer.
+// Called by RouteClocks::routeDesign().
 bool placeClockBuffer(fpga::Device &device, rtl::Inst &buffer,
                       const std::vector<ClockTask> &fanout,
                       pnr::RouteClocks::Stats &stats)
@@ -1229,12 +1267,14 @@ bool placeClockBuffer(fpga::Device &device, rtl::Inst &buffer,
 }
 
 // Route a large clock fanout from one shared numeric reachability search.
+// Called by routeTaskTree() and routeTaskTreeBatch().
+//
 // This avoids restarting a full fabric traversal for every clock sink.
 bool seedExistingClockTree(fpga::Device &device, const ClockTask &task,
                            const std::vector<Endpoint> &roots, ClockTree &tree);
 
 // Build a shared clock tree and publish the paths to its sinks.
-// Used by routeTaskTree for batched sink routing.
+// Called by routeTaskTree().
 bool routeTaskTreeBatch(fpga::Device &device,
                         const std::vector<ClockTask> &tasks,
                         pnr::RouteClocks::Stats &stats,
@@ -1578,6 +1618,8 @@ bool routeTaskTreeBatch(fpga::Device &device,
     return all_routed;
 }
 
+// Route a large clock fanout from one shared numeric reachability search.
+// Called by routeTaskTree() and routeTaskTreeBatch().
 bool seedExistingClockTree(fpga::Device &device, const ClockTask &task,
                            const std::vector<Endpoint> &roots, ClockTree &tree)
 {
@@ -1645,7 +1687,7 @@ bool seedExistingClockTree(fpga::Device &device, const ClockTask &task,
 }
 
 // Connect clock sinks to a single driver's tree and publish their paths.
-// Used by RouteClocks::routeDesign for individual sink routing.
+// Called by RouteClocks::routeDesign().
 bool routeTaskTree(fpga::Device &device, const std::vector<ClockTask> &tasks,
                    pnr::RouteClocks::Stats &stats,
                    pnr::RouteClocks::Failure &failure)
@@ -1901,11 +1943,51 @@ bool routeTaskTree(fpga::Device &device, const std::vector<ClockTask> &tasks,
 
 } // namespace
 
+// Bind the dedicated clock router to the technology design and device.
+// Called by RouteDesign::routeDesign() and Tech::routeClocks(), with calls in multi_clock.cpp and src/tests/pnr/pnr.cpp.
 pnr::RouteClocks::RouteClocks(technology::Tech &tech, fpga::Device &device)
     : tech_(tech), device_(device)
 {
 }
 
+// Release protected clock branches before rebuilding a moved admission.
+// Called by RouteDesign::routeDesign(), with calls in 11.1_clock_repair_batches_released_branches.cpp.
+// Each binding has a different placed sink and can share leases with other live bindings.
+void pnr::RouteClocks::releaseDirtyRoutes(bool preserve_routes)
+{
+    auto &nets = tech_.design.top.cell_ref->module_ref->nets;
+    if (preserve_routes)
+    {
+        std::vector<size_t> released;
+        for (rtl::Net &net : nets)
+        {
+            if (!net.route_protected || net.distributed_source)
+                continue;
+            released.clear();
+            for (size_t index = 0; index < net.routes.size(); ++index)
+                if (!net.routes[index].to || !net.routes[index].to->pnr_completed)
+                    released.push_back(index);
+            if (!released.empty())
+                fpga::unrouteNetRouteTree(net, released);
+        }
+        return;
+    }
+
+    // Branches can span multiple logical nets. Clear their complete
+    // physical trees together before dropping the bindings.
+    std::vector<fpga::NetRouteRef> protected_routes;
+    for (rtl::Net &net : nets)
+        if (net.route_protected && !net.distributed_source)
+            for (size_t index = 0; index < net.routes.size(); ++index)
+                protected_routes.push_back({&net, index});
+    fpga::unrouteSourceRouteTree(protected_routes);
+    for (rtl::Net &net : nets)
+        if (net.route_protected && !net.distributed_source)
+            net.clearRouteBindings();
+}
+
+// Route the design's clock networks and collect clock routing failures and statistics.
+// Called by RouteDesign::routeDesign() and Tech::routeClocks(), with calls in multi_clock.cpp and src/tests/pnr/pnr.cpp.
 bool pnr::RouteClocks::routeDesign(clk::Clocks &clocks)
 {
     stats_ = {};
