@@ -6637,11 +6637,39 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             continue;
         }
 
+        const auto fail_input = [&](std::string_view detail,
+                                    MovingConnectionFailure nested = {})
+        {
+            std::string input_reason = std::format(
+                "recursive input '{}' ({}/{} -> {}/{}): {}", input.net_name,
+                instNameForDump(input.from), input.from_port,
+                instNameForDump(input.to), input.to_port, detail);
+            if (!nested.task)
+            {
+                nested.task = RouteTask{
+                    .from = input.from, .to = input.to, .net = input.net,
+                    .from_port = input.from_port, .to_port = input.to_port,
+                    .net_name = input.net_name, .fanout = input.fanout,
+                    .failure_coord = input.failure_coord,
+                    .failure_sequence = input.failure_sequence,
+                    .failure_node_type = input.failure_node_type,
+                    .failure_node = input.failure_node};
+                nested.reason = input_reason;
+            }
+            nested.published_move |= failure.published_move;
+            failure = std::move(nested);
+            if (reason)
+                *reason = std::move(input_reason);
+            return false;
+        };
+        // Preserve the deepest unfinished input for the enclosing Moving attempt.
+        // Called on cancellation of placed Repair and after unsuccessful source relocation.
+
         BlockingRouteRepair repair(*this, input, true);
         if (routeStageSearchCancelled())
         {
             repair.finish(false);
-            return false;
+            return fail_input("routing cancelled before the placed Repair probe");
         }
 
         if (repairMovedConnection(input, MovingForwardProbe::before_endpoint_relocation))
@@ -6655,7 +6683,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         if (routeStageSearchCancelled())
         {
             repair.finish(false);
-            return false;
+            return fail_input("routing cancelled during the placed Repair probe");
         }
 
         std::vector<RouteTask> affected;
@@ -6671,29 +6699,8 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         if (!complete)
         {
             auditMovingInputFailure(*this, input);
-            // Keep the actual failed input for the enclosing placement's report.
-            std::string input_reason = std::format(
-                "recursive input '{}' ({}/{} -> {}/{}): {}", input.net_name,
-                instNameForDump(input.from), input.from_port,
-                instNameForDump(input.to), input.to_port,
-                relocation_reason.empty() ? "relocation failed" : relocation_reason);
-            if (!nested_failure.task)
-            {
-                nested_failure.task = RouteTask{
-                    .from = input.from, .to = input.to, .net = input.net,
-                    .from_port = input.from_port, .to_port = input.to_port,
-                    .net_name = input.net_name, .fanout = input.fanout,
-                    .failure_coord = input.failure_coord,
-                    .failure_sequence = input.failure_sequence,
-                    .failure_node_type = input.failure_node_type,
-                    .failure_node = input.failure_node};
-                nested_failure.reason = input_reason;
-            }
-            nested_failure.published_move |= failure.published_move;
-            failure = std::move(nested_failure);
-            if (reason)
-                *reason = std::move(input_reason);
-            return false;
+            return fail_input(relocation_reason.empty() ? "relocation failed" : relocation_reason,
+                              std::move(nested_failure));
         }
 
         // A nested move may invalidate an earlier input. Finish it
