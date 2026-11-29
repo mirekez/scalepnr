@@ -244,7 +244,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      resume as deferred branches of the current stage. Their replacement
      paths must use the driver's new Takeoff.
      An output cut by a destination move gets a bounded forward probe when
-     its sink can move. Exhausting that probe lets Moving try another sink
+     its sink can move. This includes logic admitted in an earlier run that
+     Moving can reopen. Exhausting the probe lets Moving try another sink
      placement while the driver's new connections stay live.
    7.11. **Nearby branches for placed inputs.** The forward Moving trace
      tries retained branch points in distance order from the sink Crossbar.

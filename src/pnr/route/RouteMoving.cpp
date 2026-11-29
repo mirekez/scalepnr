@@ -6607,7 +6607,8 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
         if (routeStageSearchCancelled())
             return fail_output("routing cancelled before the placed Repair probe");
         auto *sink = movingPlacementTarget(output.to);
-        const bool can_move_sink = sink && sink->tile.peer && !sink->outline.fixed &&
+        const bool can_move_sink = sink && sink->tile.peer &&
+            (!sink->outline.fixed || sink->pnr_completed || sink->pnr_reopened) &&
             !moving_input_cells.contains(sink) && !isIoBuffer(*sink, Tech::current().buffers_ports);
         const auto probe = can_move_sink ? MovingForwardProbe::before_endpoint_relocation
                                          : MovingForwardProbe::normal;
@@ -6633,7 +6634,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
     return true;
 }
-// Repair each output from the published driver position and report the exact unfinished output.
+// Repair each output from the new driver position, reserving time for eligible sink relocation.
 // Called by RouteDesign::driverMoving() and RouteDesign::moveUnfinishedCellImpl().
 
 struct RouteDesign::TrunkSinkMove
