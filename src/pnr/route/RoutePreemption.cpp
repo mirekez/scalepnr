@@ -3968,7 +3968,7 @@ bool RouteDesign::BlockingRouteRepair::constRepair()
     return true;
 }
 
-// Repair cuts synchronously and send exhausted soft repairs to the stage's Moving queue.
+// Repair cuts synchronously and restart an exhausted victim's source tree in this stage.
 // Used by the task dispatchers, Moving, Fanouts, and nested endpoint repairs.
 bool RouteDesign::BlockingRouteRepair::finish(bool completed)
 {
@@ -4006,15 +4006,13 @@ bool RouteDesign::BlockingRouteRepair::finish(bool completed)
                        .net_name = binding.route_name,
                        .fanout = routeNeedsFanoutRepair(fpga::routeBindingStorage(binding)),
                        .endpoints_prepared = true};
-        if (router.routeTaskIsComplete(task))
+        if (router.routeTaskIsComplete(task) || router.repairRestartQueued(task))
             continue;
 
         if (request_routed && !failed && !router.route_stage_failed)
         {
-            if (router.repairCutRoute(task, index, hard_failure))
-                continue;
-            if (!router.route_stage_failed && deferred &&
-                router.deferFailedRouteTask(task, "could not repair a cut routing binding", *deferred))
+            if (router.repairCutRoute(task, index, hard_failure) ||
+                router.queueRepairRestart(task, deferred))
                 continue;
             failed = std::move(task);
             if (hard_failure)

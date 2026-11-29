@@ -315,6 +315,8 @@ struct RouteDesign
     void rememberCutRoute(rtl::Net &net, size_t index);
     bool repairCutRoute(RouteTask &task, size_t binding_index, bool hard_failure);
     void prioritizeFailedRepair(std::vector<RouteTask> &tasks);
+    bool queueRepairRestart(const RouteTask &task, std::vector<RouteTask> *deferred);
+    bool repairRestartQueued(const RouteTask &task) const;
 
     struct RouteBatchResult
     {
@@ -333,6 +335,10 @@ struct RouteDesign
         std::vector<std::string> attempted_names;
     };
 
+    RouteBatchResult routeRepairRestarts(std::string_view stage, int attempt_budget,
+                                         bool moving, std::vector<RouteTask> *deferred,
+                                         std::vector<RouteTask> &moving_source_retries);
+
     struct DebugRouteWatch
     {
         RouteTask task;
@@ -346,6 +352,8 @@ struct RouteDesign
                                          std::vector<RouteTask> &fanout_tasks);
     std::vector<RouteTask> route_todo;
     std::vector<RouteTask> pending_route_todo;
+    std::vector<RouteTask> repair_restart_todo;
+    std::unordered_set<std::string> repair_restarted_sources;
     std::vector<RouteTask> fanout_route_todo;
     // Sink-routing tasks stay parked until Fanout routing has finished.
     std::vector<RouteTask> moving_destination_todo;

@@ -21,6 +21,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
 ### Routing engines
 
 1. TraceRouteBackward.cpp fast trace
+
    1.1. start_from_local_also_preemption: **Local search from the sink's input LOCAL.** Moving Trunks calls
      `traceBackwardToTakeoff()` to enter `TraceRouteBackward::run()`.
      `Docking::visitBackwardTerminals()` uses `localSearchEntries()` to find
@@ -52,7 +53,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `preemptTakeoff()` cuts eligible transit or a proved local Const branch.
      `BlockingRouteRepair::finish()` handles the cut routes after the requester
      takes ownership.
+
 2. TraceRouteForward.cpp fast trace
+
    2.1. finish_to_local_also_preemption: **Trunk Takeoff at current placements.** Basic and ordinary trunk tasks
      dispatched during Moving can reach `routePlacedConnection()`. It first
      checks the direct resource path with `tryDirectResourceRoute()`. For a
@@ -82,7 +85,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      five Tiles of the sink's Tile. This is a square window with
      `max(abs(dx), abs(dy)) <= 5`. `traceMovingConnection()` uses the same
      window for ordinary fixed sinks. The I/O window is described in item 3.4.
+
 3. Docking.cpp forward Grounding from a placed sink back to the forward trace
+
    3.1. docking_sink: **Ground to the exact trace anchor.** Given a driver LOCAL or reached
      DST within the window in item 2.4, `dockGroundingFromSink()` starts at the
      terminal DSTs of the placed sink's mapped input LOCAL. It checks direct
@@ -101,7 +106,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      before reaching the Grounding window in item 2.4, that start fails.
    3.4. docking_sink_io: **I/O Grounding.** `dockIOB()` calls the same sink-originated search
      with a radius of 12 Tiles.
+
 4. Docking.cpp backward Driver-originated Docking for a backward trace
+
    4.1. docking_driver: **Only for a fixed driver: Takeoff within five Tiles.** On arrival at a
      DST with `max(abs(dx), abs(dy)) <= 5` from the fixed driver’s routing Tile,
      `TraceRouteBackward::next()` calls `dockTakeoffFromDriver()`. It starts at
@@ -125,14 +132,15 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Packing must leave that pin available when the secondary register or its
      neighboring LUT needs it for an external net.
 5. RouteRepair.cpp angle-guided Repair
+
    5.1. **Entry from endpoint preemption.** `preemptTakeoff()` or
      `preemptGroundingTerminal()` cuts proven transit and calls
      `rememberCutRoute()`. After the requester owns its route,
      `BlockingRouteRepair::finish()` calls `repairCutRoute()` for each cut
      binding. For a retained GAP, that calls `repairTaskGapsImpl()` and
      `fpga::repairNetRouteGaps()`. A binding without a retained GAP goes
-     through `routeNetTask()`. A failed repair ends the stage through
-     `failRouting()`. List each new preemption path under its routing engine
+     through `routeNetTask()`. An exhausted Repair follows the same-stage
+     restart rule below. List each new preemption path under its routing engine
      with the calls that prove the endpoint, cut the transit, and start Repair.
    5.2. **Trace toward the retained boundary.** `RouteRepair::run()` starts
      `RouteRepair::next()` at the GAP's starting DST. More than five Tiles
@@ -155,7 +163,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      retained DST and keeps the original path to the mapped input LOCAL.
      Near the driver, a direct connected DST with a valid Takeoff completes
      Repair before it explores another SRC through the driver Tile.
+
 6. RouteRepair.cpp forward full 5x5
+
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
      `RouteRepair::next()` enumerates departures with `FullSearch::srcNodes()`
      and `fullSearch()`. At an internal boundary it rejoins the retained DST.
@@ -186,8 +196,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      displaced by the first jump before returning. If these attempts fail,
      `repairTaskGapsImpl()` can try a first jump from `visitTakeoffJumps()`
      and call `preemptTakeoff()` after `repairFromSource()` proves its suffix.
-     Share the remaining source label allowance among eligible occupied exits.
-     Leave unused labels available to subsequent exits.
+     Retained landings, Docking, and eligible occupied exits use the same state
+     allowance for the continuation search. Each search spends only visited states.
      Any cuts follow the blocking repair in item 5.1. On a source restart,
      a jump using the final allowed Tile crossing must land in the sink Tile
      to receive a search label (6.2_repair_last_physical_hop).
@@ -202,7 +212,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      it. Repair can angle-trace from that DST straight to the private input
      and claim the landing when it installs the connection. A different
      route owning the landing prevents this start.
+
 7. RouteMoving.cpp moving Destination forward fast trace
+
    7.0. moving_destination_find_branch: **Select a Fanout branch point.**
      `moveUnfinishedCell()` tries the indexed source-connected branches first.
      If they are exhausted, it looks for another branch point in the live
@@ -241,6 +253,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      moves an input driver during Moving destinations, its former outputs
      resume as deferred branches of the current stage. Their replacement
      paths must use the driver's new Takeoff.
+
 8. RouteMoving.cpp Moving Trunks backward fast trace
    8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
      calls `traceBackwardToTakeoff()` to start with local search and trace
@@ -273,6 +286,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      trunk and finish affected routes in the requesting call.
 
 9. Preemption calls
+
    9.1. preempt_sink: **Preempt the exact Grounding entry.**
      `routePlacedConnection()`, `extendPartialRoute()`, and
      `routeFanoutConnection()` call `traceFixedConnection()`. Its Grounding
@@ -336,16 +350,34 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      callback to `RouteRepair::repairFromSource()`. It cuts only after that
      search proves the suffix. Any resulting cuts follow item 5.1.
 
-The routing searches use 3 shared algo primitives:
-A. fastSearch() FastSearch.cpp forward and backwards
-B. fullSearch() FullSearch.cpp forward and backwards
-C. localSearch() LocalSearch.cpp forward and backwards
-D. legacy routeNetTask() - similar to fastSearch() but can have more functions
-
 10. Const routing inside the Crossbar
+
    10.1. **Competing local paths.** Search compact paths from the available
      constant roots before taking a longer detour. A JOINT on the detour may
      be the only connection between the opposite root and one of its loads.
+
+
+The routing searches use 3 shared algo primitives:
+
+    1. fastSearch() FastSearch.cpp forward and backwards
+    2. fullSearch() FullSearch.cpp forward and backwards
+    3. localSearch() LocalSearch.cpp forward and backwards
+    4. legacy routeNetTask() - similar to fastSearch() but can have more functions
+
+#### Routing failures
+
+1. A Basic or Fanouts trace failure is soft. Queue the failed connection for
+   Moving Trunks or Moving destinations, respectively, and keep routing the
+   current stage.
+2. A trace failure in Moving Trunks or Moving destinations is hard. Report
+   `routing failed`, write the full diagnostics and picture, and exit.
+3. If angle-guided or full Repair exhausts its search, unroute the entire
+   physical net and queue it in the current stage for one attempt from scratch.
+   This is the only exception to finishing the current task in its call. A
+   failed fresh trace follows rule 1 or 2 according to the stage.
+
+Use bounded search budgets to keep attempts short in highly congested Tiles.
+All retained continuation choices in one Repair search share its state budget.
 
 ### Tracing (angle-guided) and routing (full search)
 
@@ -443,7 +475,7 @@ Moving a driver invalidates its output trees; moving a sink invalidates its priv
 Ordinary Grounding uses a radius-five square and I/O docking uses radius twelve. Each recursive call holds one active hop and returns to its caller for the next candidate.
 
 **Transit / preemption:** transit passes through fabric without using that segment as its protected start or finish. Only Takeoff and Grounding may preempt eligible foreign transit.
-Try free alternatives first. Protect Takeoff, Grounding and the current source tree, and check all dependent owners before cutting. The requesting connection routes and takes ownership of its nodes first. Its routing call then repairs each cut binding before returning. A repair that needs its own preemption follows the same order and protects the active requesters. A failed repair calls `failRouting` for the broken binding and ends the stage.
+Try free alternatives first. Protect Takeoff, Grounding and the current source tree, and check all dependent owners before cutting. The requesting connection routes and takes ownership of its nodes first. Its routing call then attempts Repair for each cut binding before returning. A Repair that needs its own preemption follows the same order and protects the active requesters. An exhausted Repair releases the victim's physical source tree and queues one fresh attempt in the same stage.
 
 **Takeoff preemption:** verify the path to the mapped sink input before cutting the exact occupied resources of the first jump. The first jump starts at a driver LOCAL or a live, source-connected Fanout branch DST. It can use its departure SRC and JOINTs and the DST where that jump lands.
 
@@ -566,6 +598,8 @@ Fixed-endpoint Moving forward traces must poll the stage deadline during transit
 
 Each diagnostic attempt includes the synchronous repairs of its cut bindings.
 Charge that attempt after the requester and those repairs leave the stack.
+If a Repair exhausts its search, release that physical net and allow one
+fresh attempt in the same stage under the routing-engine failure rules.
 Warn when a stored path exceeds 500 fragments.
 
 Search alternatives, backtracking, Docking, and candidate placement previews
@@ -690,8 +724,8 @@ Basic routing is direction-driven with immediate combinatorial Docking attempts.
 performs an initial, brief allocation of routing resources for
 every net. For a multi-fanout net, it must select and route only one initial
 trunk to completion; the not-yet-attempted sink branches are deferred to Fanout
-routing. An incomplete trunk is fatal at its task boundary, not successful
-Takeoff allocation and not work to hand to Moving Trunks.
+routing. A failed trunk trace queues that connection for Moving Trunks while
+Basic continues with the remaining trunks.
 
 Every forward routing search reads `CBState::src_deadend`; every reverse
 search reads `CBState::dst_deadend`. Docking and repair use the same directional
@@ -726,9 +760,10 @@ leaves leases unchanged and allows the normal forward search to continue.
 Grounding and Takeoff may preempt foreign transit on the exact endpoint
 paths defined above. A cut removes
 whole CB visits and preserves any valid prefix or island. After the requesting
-connection holds its leases, repair each affected binding before the request
-returns. A cut binding whose Repair fails softly follows the current stage's
-Moving handoff. An unfinished requesting connection after a cut ends the stage.
+connection holds its leases, attempt Repair on each affected binding before
+the request returns. If Repair exhausts its search, release the victim's
+whole source tree and queue one fresh attempt in the same stage. An unfinished
+requesting connection after a cut ends the stage.
 
 Basic throughput must be measured separately from device loading and later
 stages. `SCALEPNR_ROUTE_PROFILE=1` with `SCALEPNR_ROUTE_PASS_DETAIL=1` prints
@@ -841,9 +876,8 @@ A reached destination Tile must be
 tested for Grounding even when it has no free outgoing SRC: completing at its
 input does not require leaving that Tile. Existing same-signal prefixes remain
 shared; new extensions must not steal resources from other signals.
-Failure to complete the selected
-suffix calls `failRouting()` immediately; it must not leave a leased partial
-suffix for Moving. A trunk invalidated by
+Failure to complete the selected suffix reports a soft failure immediately
+and queues the connection for Moving destinations. A trunk invalidated by
 Fanout preemption is
 repaired as Generic work inside the Fanouts stage without re-entering Basic or
 changing the shared-mask policy.
@@ -1020,8 +1054,10 @@ Takeoff can cut a transit route through the Tile or the single Const branch
 described in item 9.2. The requesting output LOCAL must already be usable.
 
 The starting route claims the freed exit and reaches its sink. Repair then
-uses the live ownership state to reconnect each displaced binding. If the
-requesting connection or a repair fails, end the stage through `failRouting`.
+uses the live ownership state to reconnect each displaced binding. If Repair
+exhausts its search, release and requeue its physical net under the same-stage
+restart rule. If the requesting connection fails after the cut, end the stage
+through `failRouting`.
 
 ### Grounding Docking
 

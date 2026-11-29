@@ -4632,10 +4632,8 @@ static bool canDriveRetainedIsland(const RouteDesign::RouteTask &task, size_t bi
     });
     return open;
 }
-// Check that every binding on the retained DST enters through a GAP from the same driver.
-// Called by repairFromRetainedFork() before connecting a new physical arrival.
-// The individual bindings distinguish a disconnected island from a DST with a live incoming wire.
-
+// Reconnect a retained landing to the island or input using the shared state allowance.
+// Used by repairTaskGapsImpl() for free and occupied endpoint repair.
 static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::RouteTask &task,
                                    size_t binding_index, std::vector<Wire> &route,
                                    fpga::RouteRepair &repair, BackwardResolveIndex &index,
@@ -4706,52 +4704,31 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
                  }))
             continue;
 
-        // Leave search work for earlier live landings on long retained trunks.
-        const size_t allowance = std::max<size_t>(1, budget / end);
-        size_t remaining = allowance;
-        if (allow_cut && !joins_island && fork != target)
-        {
-            size_t continuity_budget = remaining / 2;
-            const size_t initial_budget = continuity_budget;
-            const bool repaired = repairThroughContinuedTakeoff(router, branch, binding_index, route, end,
-                *fork, *target, node, reserved, private_joints, allow_complete_victim, continuity_budget);
-            remaining -= initial_budget - continuity_budget;
-            if (repaired)
-                return true;
-        }
+        if (allow_cut && !joins_island && fork != target &&
+            repairThroughContinuedTakeoff(router, branch, binding_index, route, end,
+                *fork, *target, node, reserved, private_joints, allow_complete_victim, budget))
+            return true;
+
         if (!allow_cut)
         {
-            // In range, Docking can use the rest of this fork's allowance for longer internal chains.
-            const size_t angle_allowance = in_docking_range && !open_landing ? remaining / 2 : remaining;
-            size_t angle_left = angle_allowance;
             std::vector<Wire> bridge;
-            const bool joined = repair.traceFromPrefixLanding(*fork, dst, *target, kind, node,
-                                                                reserved, angle_left, bridge);
-            remaining -= angle_allowance - angle_left;
-            if (joined)
+            if (repair.traceFromPrefixLanding(*fork, dst, *target, kind, node,
+                                             reserved, budget, bridge))
             {
                 if (!joins_island)
                     bridge.push_back(pin);
                 if (installRetainedFork(router, branch, binding_index, route, end, resume,
                                         bridge, private_joints, false, allow_complete_victim))
-                {
-                    budget -= allowance - remaining;
                     return true;
-                }
-
             }
 
         }
 
-        if (open_landing || !in_docking_range || !remaining)
-        {
-            budget -= allowance - remaining;
+        if (open_landing || !in_docking_range || !budget)
             continue;
-        }
 
-        auto result = dockRetainedBoundary(*fork, dst, *target, kind, node, reserved, private_joints, index,
-                                         allow_cut, remaining);
-        budget -= allowance - remaining;
+        auto result = dockRetainedBoundary(*fork, dst, *target, kind, node, reserved,
+                                          private_joints, index, allow_cut, budget);
         if (result.success && installRetainedFork(router, branch, binding_index, route, end, resume,
                                                   result.fragments, private_joints, false, allow_complete_victim))
             return true;
@@ -4765,11 +4742,8 @@ static bool repairFromRetainedFork(RouteDesign &router, const RouteDesign::Route
     return false;
 }
 
-// Connect a prefix DST to a retained island or private input by angle search at any distance or nearby Docking.
-// Used by repairTaskGapsImpl() after the GAP and driver searches exhaust their choices.
-
-// Repair existing gaps and consider authorized endpoint preemption when needed.
-// Used by the task-level gap entry point and blocking victim repair.
+// Repair gaps and try retained landings and endpoint Takeoffs with one continuation allowance.
+// Used by repairTaskGaps() and repairCutRoute().
 bool RouteDesign::repairTaskGapsImpl(
     RouteTask &task, size_t binding_index, size_t max_states, bool source_probe,
     bool allow_complete_victim,
@@ -4925,77 +4899,51 @@ bool RouteDesign::repairTaskGapsImpl(
             retained->back().type != Wire::WIRE_TILE_PIN)
             return false;
 
-        size_t free_bridge_states = max_states / 4;
-        size_t occupied_docking = max_states / 4;
-        const auto repair_from_prefix = [&](bool allow_cut, size_t &budget)
+        size_t remaining_states = max_states;
+        const auto repair_from_prefix = [&](bool allow_cut)
         {
-            auto last_gap = std::ranges::find(*retained | std::views::reverse, Wire::WIRE_GAP, &Wire::type);
+            const auto last_gap = std::ranges::find(*retained | std::views::reverse, Wire::WIRE_GAP, &Wire::type);
             if (last_gap != retained->rend() && last_gap->to_node_type == CB_NODE_DST)
             {
-                size_t island_budget = budget / 2;
                 const size_t resume = last_gap.base() - retained->begin();
                 if (resume < retained->size() &&
                     repairFromRetainedFork(*this, task, binding_index, *retained, fork_repair, index,
-                                           allow_cut, allow_complete_victim, island_budget, resume))
+                                           allow_cut, allow_complete_victim, remaining_states, resume))
                     return true;
-                budget -= budget / 2 - island_budget;
             }
+
             return repairFromRetainedFork(*this, task, binding_index, *retained, fork_repair, index,
-                                          allow_cut, allow_complete_victim, budget, retained->size());
+                                          allow_cut, allow_complete_victim, remaining_states, retained->size());
         };
-        if (incoming && repair_from_prefix(false, free_bridge_states))
+        if (incoming && repair_from_prefix(false))
             return true;
-        if (!route_preemption_enabled)
+        if (!route_preemption_enabled || remaining_states < 3)
             return false;
-        if (incoming && repair_from_prefix(true, occupied_docking))
+        if (incoming && repair_from_prefix(true))
             return true;
 
         const Wire &output = retained->front();
         auto *departure = Device::current().getTile(output.from.x, output.from.y);
-        if (!departure)
+        if (!departure || remaining_states < 3)
             return false;
         const Coord sink = retained->back().from;
-        size_t takeoff_states = max_states - 2 * (max_states / 4) + free_bridge_states + occupied_docking;
-        if (takeoff_states < 3)
-            return false;
-        // Count only authorized jumps so a lone eligible Takeoff keeps the whole allowance.
-        // Rebuild one release list at a time when its turn comes.
-        const auto eligible = [&](const Wire &first, std::vector<fpga::RouteCutNode> &released)
-        {
-            return !TraceRouteForward::isDeadend(*departure, first.jump, sink) &&
-                   preemptTakeoff(this, first, task, allow_complete_victim, &released);
-        };
-        size_t candidates = 0;
-        visitTakeoffJumps(*this, *departure, output.local, CB_NODE_LOCAL, sink,
-            [&](const Wire &first, Tile &)
-            {
-                std::vector<fpga::RouteCutNode> released;
-                if (eligible(first, released))
-                    ++candidates;
-                return false;
-            });
-        if (!candidates)
-            return false;
         return visitTakeoffJumps(*this, *departure, output.local, CB_NODE_LOCAL, sink,
             [&](const Wire &first, Tile &)
             {
                 std::vector<fpga::RouteCutNode> released;
-                if (takeoff_states < 3 || !candidates || !eligible(first, released))
+                if (remaining_states < 3 ||
+                    TraceRouteForward::isDeadend(*departure, first.jump, sink) ||
+                    !preemptTakeoff(this, first, task, allow_complete_victim, &released))
                     return false;
-                const size_t allowance = std::max<size_t>(3, takeoff_states / candidates);
-                --candidates;
-                size_t left = allowance;
                 const std::function<bool()> cut = [&]
                 {
                     return preemptTakeoff(this, first, task, allow_complete_victim);
                 };
-                const fpga::RepairTakeoff takeoff{first, released, cut, left};
-                const bool done = fpga::RouteRepair::repairFromSource(
+                const fpga::RepairTakeoff takeoff{first, released, cut, remaining_states};
+                return fpga::RouteRepair::repairFromSource(
                     *task.net, binding_index, cancelled, max_states, 200, {},
                     nullptr, nullptr, false, false, 1, nullptr, false, false,
                     {}, nullptr, false, &takeoff);
-                takeoff_states -= allowance - left;
-                return done;
             });
     }();
     fanout_branch_indexes.clear();
@@ -5101,6 +5049,49 @@ bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
             findBoundRoute(task.net, task.from, task.to, task.from_port,
                            task.to_port, task.net_name));
     return repair.finish(completed);
+}
+
+// Release the failed physical source tree and schedule one fresh attempt in this stage.
+// Used by BlockingRouteRepair::finish() after a cut binding exhausts Repair.
+// A next-stage handoff keeps each binding's own endpoints and fanout role.
+bool RouteDesign::queueRepairRestart(const RouteTask &task, std::vector<RouteTask> *deferred)
+{
+    if (!task.net || !task.from || task.net->distributed_source)
+        return false;
+    if (routeStageSearchCancelled() &&
+        (!InputRepairBudget::stopped() || route_stage_failed || route_stage_watchdog_expired ||
+         (route_stage_deadline_enabled && std::chrono::steady_clock::now() >= route_stage_deadline)))
+        return false;
+    if (repairRestartQueued(task))
+        return true;
+
+    const auto key = sourceRouteKey(task.from, task.from_port);
+    const bool restarted = repair_restarted_sources.contains(key);
+    if (restarted && !deferred)
+        return false;
+
+    std::vector<RouteTask> routes;
+    if (!unrouteSourceTree(*task.net, task.from, task.from_port, &routes, false, true, false))
+        return false;
+
+    fanout_branch_indexes.clear();
+    route_changed = route_progress = true;
+    if (restarted)
+    {
+        if (!deferFailedRouteTask(task, "repair restart already used in this stage", *deferred))
+            return false;
+        for (const auto &route : routes)
+            appendUniqueRouteTask(*deferred, route);
+        return true;
+    }
+
+    repair_restarted_sources.insert(key);
+    PNR_LOG("ROUT", "Repair exhausted: restarting source tree in stage='{}', net='{}', bindings={}",
+            route_progress_stage_name, task.net_name, routes.size());
+    repair_restart_todo.insert(repair_restart_todo.end(),
+                               std::make_move_iterator(routes.begin()), std::make_move_iterator(routes.end()));
+    route_progress_remaining_tasks += routes.size();
+    return true;
 }
 
 } // namespace pnr

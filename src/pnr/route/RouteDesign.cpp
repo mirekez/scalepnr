@@ -5602,8 +5602,8 @@ bool RouteDesign::routeStageSearchCancelled()
     return false;
 }
 
-// A stage transition starts a fresh watchdog; re-entering the same stage
-// keeps its existing deficient-window history.
+// Start the stage watchdog and reset same-stage Repair restart history on a stage change.
+// Used by routeDesign() when starting its stage progress reports and by watchdog tests.
 void RouteDesign::resetRouteProgressWatchdog(size_t stage,
                                              std::string stage_name,
                                              size_t remaining_tasks,
@@ -5616,6 +5616,7 @@ void RouteDesign::resetRouteProgressWatchdog(size_t stage,
     {
         route_stage_failed = false;
         failed_repair_task.reset();
+        repair_restarted_sources.clear();
     }
 
 
@@ -6093,7 +6094,7 @@ void RouteDesign::collectRouteTasks(rtl::Inst &inst, RegBunch *bunch)
 }
 
 // Finish one connection or send its soft failure to the next Moving stage.
-// Used by routeTaskBatch(), routeInstTask(), routeDesign(), and whole-task tests.
+// Used by routeTaskBatch(), routeRepairRestarts(), routeInstTask(), and routeDesign().
 bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                                   int attempt_budget, bool hard_failure,
                                   bool allow_source_move, std::vector<RouteTask> *deferred)
@@ -6374,6 +6375,56 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     return true;
 }
 
+// Keep a stale scheduler copy from running while its fresh Repair restart is queued.
+// Used by both stage dispatchers, queueRepairRestart(), and BlockingRouteRepair::finish().
+bool RouteDesign::repairRestartQueued(const RouteTask &task) const
+{
+    return std::any_of(repair_restart_todo.begin(), repair_restart_todo.end(),
+                       [&](const RouteTask &queued) { return sameRouteTask(task, queued); });
+}
+
+// Dispatch unrouted Repair victims at the current stage's safe pass boundary.
+// Used by routeDesign() and the routing-engine restart regression.
+// Each physical binding needs a separate trace, which can enqueue further bindings.
+RouteDesign::RouteBatchResult RouteDesign::routeRepairRestarts(
+    std::string_view stage, int attempt_budget, bool moving, std::vector<RouteTask> *deferred,
+    std::vector<RouteTask> &moving_source_retries)
+{
+    RouteBatchResult result;
+    for (size_t index = 0; index < repair_restart_todo.size(); ++index)
+    {
+        // Routing this task can append another victim to the queue.
+        RouteTask task = std::exchange(repair_restart_todo[index], {});
+        canonicalizeRouteTaskSource(task);
+        const auto stale = [&](const RouteTask &other) { return sameRouteTask(task, other); };
+        for (auto *queue : {&route_todo, &pending_route_todo, &fanout_route_todo,
+                            &moving_destination_todo, &moving_deferred_todo, &moving_source_retries})
+            std::erase_if(*queue, stale);
+
+        task.fanout = task.from && sourceTreeHasCompleteExit(*task.from, task.from_port);
+        ++result.attempted;
+        if (routeTaskOrFail(task, stage, attempt_budget, moving, moving, deferred))
+        {
+            ++result.completed;
+            noteRouteTaskRetired();
+        }
+        else if (!task.remove_after_pass || route_stage_failed)
+        {
+            result.failed = true;
+            // Preserve the current connection and any remaining work for the
+            // scheduler's stage failure or handoff.
+            route_todo.insert(route_todo.begin(), std::move(task));
+            route_todo.insert(route_todo.end(), std::make_move_iterator(repair_restart_todo.begin() + index + 1),
+                              std::make_move_iterator(repair_restart_todo.end()));
+            break;
+        }
+
+    }
+
+    repair_restart_todo.clear();
+    return result;
+}
+
 // Dispatch a batch of connections and keep routing after deferring an ordinary soft failure.
 // Used by routeDesign(), Moving, and routing regression tests.
 RouteDesign::RouteBatchResult
@@ -6459,15 +6510,22 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
                               mode == RouteTaskMode::Constant || moving_stage ||
                               moving_trunks_stage || moving_focus_inst;
     std::vector<RouteTask> *deferred = nullptr;
-    if (!hard_failure && mode == RouteTaskMode::Fanout)
+    if (!hard_failure && (mode == RouteTaskMode::Fanout || route_progress_stage == FANOUT_STAGE_INDEX))
         deferred = &moving_destination_todo;
-    else if (!hard_failure && mode == RouteTaskMode::Generic && !fanout_stage &&
-             route_progress_stage != FANOUT_STAGE_INDEX)
+    else if (!hard_failure && mode == RouteTaskMode::Generic && !fanout_stage)
         deferred = &moving_deferred_todo;
 
     for (auto it = tasks.begin(); it != tasks.end();)
     {
         canonicalizeRouteTaskSource(*it);
+        if (repairRestartQueued(*it))
+        {
+            it->remove_after_pass = true;
+            noteRouteTaskRetired();
+            ++it;
+            continue;
+        }
+
         // Inspect live state before deferral, source-tree reset, or any
         // relocation. Retirement costs no routing attempt and must not skip
         // incomplete siblings.
@@ -6896,7 +6954,7 @@ void RouteDesign::rememberFailureDecision(std::string decision)
 }
 
 // Report a failed connection and enqueue it for Moving while the current stage can continue.
-// Used by routeTaskOrFail() and BlockingRouteRepair::finish().
+// Used by routeTaskOrFail() and queueRepairRestart().
 bool RouteDesign::deferFailedRouteTask(const RouteTask &task, std::string_view reason,
                                       std::vector<RouteTask> &deferred)
 {
@@ -8027,15 +8085,19 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
     std::exit(EXIT_FAILURE);
 }
 
+// Find the newest failure among all queues with unfinished routing work.
+// Used by routeDesign() and Moving when selecting a failure to report.
 const RouteDesign::RouteTask *
 RouteDesign::firstUnfinishedTask(const MovingStageState<RouteTask> &moving) const
 {
     return pnr::latestUnfinishedRouteTask<RouteTask>(
         {&route_todo, &moving_deferred_todo, &moving.source_retry_todo,
-         &moving_destination_todo, &fanout_route_todo, &pending_route_todo},
+         &moving_destination_todo, &fanout_route_todo, &pending_route_todo, &repair_restart_todo},
         [&](const RouteTask &task) { return routeTaskIsComplete(task); });
 }
 
+// Count live queued tasks belonging to the active routing stage.
+// Used by routeDesign() to update its watchdog and stage reports.
 size_t RouteDesign::stageRemainingTasks(const MovingStageState<RouteTask> &moving,
                                         size_t stage_index) const
 {
@@ -8047,7 +8109,7 @@ size_t RouteDesign::stageRemainingTasks(const MovingStageState<RouteTask> &movin
     };
 
     size_t remaining =
-        live_tasks(route_todo) + live_tasks(pending_route_todo);
+        live_tasks(route_todo) + live_tasks(pending_route_todo) + live_tasks(repair_restart_todo);
     if (stage_index == FANOUT_STAGE_INDEX)
     {
         remaining += live_tasks(fanout_route_todo);
@@ -8075,6 +8137,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 {
     route_stage_failed = false;
     failed_repair_task.reset();
+    repair_restart_todo.clear();
+    repair_restarted_sources.clear();
     failure_decisions = {};
     failure_decision_sequence = failure_attempt_sequence =
         active_failure_attempt = 0;
@@ -8742,7 +8806,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
     for (int pass = 0;
          pass < max_route_passes &&
-         pnr::routeSchedulerHasWork(!route_todo.empty(), moving_stage,
+         pnr::routeSchedulerHasWork(!route_todo.empty() || !repair_restart_todo.empty(), moving_stage,
                                     !moving_deferred_todo.empty() ||
                                         !moving.source_retry_todo.empty());
          ++pass)
@@ -8850,7 +8914,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                     moving.relocate_next, !route_todo.empty(),
                     !moving_deferred_todo.empty() ||
                         !moving.source_retry_todo.empty(),
-                    !pending_route_todo.empty()))
+                    !pending_route_todo.empty() || !repair_restart_todo.empty()))
             {
                 continue;
             }
@@ -9015,6 +9079,14 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             for (auto it = route_todo.begin(); it != route_todo.end();)
             {
                 canonicalizeRouteTaskSource(*it);
+                if (repairRestartQueued(*it))
+                {
+                    it->remove_after_pass = true;
+                    noteRouteTaskRetired();
+                    ++it;
+                    continue;
+                }
+
                 // The heartbeat loop obeys the same live-completion gate as
                 // batches.
                 if (routeTaskIsComplete(*it))
@@ -9202,7 +9274,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 }
 
                 std::vector<RouteTask> *deferred = nullptr;
-                if (!moving_stage && fanout_stage)
+                if (pass_stage_index == FANOUT_STAGE_INDEX)
                     deferred = &moving_destination_todo;
                 else if (pass_stage_index == BASIC_STAGE_INDEX)
                     deferred = &moving_deferred_todo;
@@ -9491,6 +9563,22 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
         std::erase_if(route_todo, [](const RouteTask &task)
                       { return task.remove_after_pass; });
+        if (!task_failed_this_pass && !repair_restart_todo.empty())
+        {
+            std::vector<RouteTask> *deferred = nullptr;
+            if (pass_stage_index == BASIC_STAGE_INDEX)
+                deferred = &moving_deferred_todo;
+            else if (pass_stage_index == FANOUT_STAGE_INDEX)
+                deferred = &moving_destination_todo;
+            const auto restarted = routeRepairRestarts(
+                routeStageName(pass_stage_index), route_recursion_limit, moving_stage,
+                deferred, moving.source_retry_todo);
+            attempted_this_pass += restarted.attempted;
+            completed_this_pass += restarted.completed;
+            active_this_pass += restarted.completed;
+            task_failed_this_pass = restarted.failed;
+        }
+
         updateRouteProgressRemaining(stageRemainingTasks(moving, pass_stage_index));
         if (pnr::routeStageWatchdogRequiresFailure(route_stage_watchdog_expired,
                                                    moving_stage))

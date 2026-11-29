@@ -85,35 +85,37 @@ void checkDriverPreemption(TakeoffBlocker blocker)
                     !mesh.tile(anchor).cb.dst_busy.jump.testBit(landing_node),
                 "the JOINT fixture also blocked the requested physical jump");
     mesh.router.route_preemption_enabled = true;
-    // Keep the hard-failure witness in process for the ownership assertions.
+    // Keep the hard failure of the fresh Moving trace in process for the audit.
     mesh.router.preserve_routes = blocker == TakeoffBlocker::no_repair;
     std::string reason;
     const auto before = work(Engine::docking_forward);
-    bool routed = false;
-    bool repair_failed = false;
-    try
-    {
-        routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
-    }
-
-    catch (const std::runtime_error &error)
-    {
-        if (blocker != TakeoffBlocker::no_repair ||
-            !std::string_view(error.what()).starts_with("routing failed:"))
-            throw;
-        repair_failed = true;
-    }
+    const bool routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
 
     require(work(Engine::docking_forward) > before, "Moving Trunks skipped driver Docking");
     if (blocker == TakeoffBlocker::no_repair)
     {
-        require(repair_failed && mesh.router.route_stage_failed &&
-                    mesh.router.routeTaskIsComplete(task) &&
-                    !mesh.router.routeTaskIsComplete(owner.task) &&
+        require(routed && !mesh.router.route_stage_failed &&
+                    mesh.route(owner.task).empty() &&
                     mesh.router.route_stats.preempt_success == 1 &&
-                    mesh.router.pending_route_todo.empty(),
-                "failed transit repair did not stop the requesting call");
+                    mesh.router.repair_restart_todo.size() == 1 &&
+                    mesh.router.repairRestartQueued(owner.task),
+                "failed transit repair did not release and queue the owner");
         expectPath(mesh.route(task), proposed);
+        std::vector<Task> moving_retries;
+        bool hard_failed = false;
+        try
+        {
+            mesh.router.routeRepairRestarts("Moving Trunks", 5, true, nullptr, moving_retries);
+        }
+        catch (const std::runtime_error &error)
+        {
+            if (!std::string_view(error.what()).starts_with("routing failed:"))
+                throw;
+            hard_failed = true;
+        }
+
+        require(hard_failed && mesh.router.route_stage_failed,
+                "the failed fresh Moving trace did not end the stage");
     }
 
     else if (blocker == TakeoffBlocker::protected_src || blocker == TakeoffBlocker::disconnected)

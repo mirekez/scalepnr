@@ -195,10 +195,10 @@ void checkContinuedForkTakeoff()
     mesh.audit();
 }
 
-// Keep a second occupied driver Takeoff reachable when the first leads into a large dead end.
-// Used by case62() to check that source restart shares its label allowance across candidate jumps.
+// Check whether the first occupied Takeoff leaves any shared allowance for the second.
+// Used by case62() for under-allowance and exhausting dead ends.
 // Each arc in the dead end joins a different pair of physical JOINTs.
-void checkCompetingDriverTakeoffs()
+void checkCompetingDriverTakeoffs(bool exhausts_allowance)
 {
     using namespace fpga;
     Mesh mesh;
@@ -225,17 +225,28 @@ void checkCompetingDriverTakeoffs()
     mesh.store(first_owner, transit);
     const auto second_owner = occupyJump(mesh, second);
     mesh.arc(landing, CB_NODE_DST, first.dst, CB_NODE_JOINT, 600);
-    for (int joint = 600; joint < 950; ++joint)
+    const int dead_end_edges = exhausts_allowance ? 350 : 120;
+    for (int joint = 600; joint < 600 + dead_end_edges; ++joint)
         mesh.arc(landing, CB_NODE_JOINT, joint, CB_NODE_JOINT, joint + 1);
     Route expected{old.front(), second, mesh.jump(landing, sink, second.dst, 48, 4)};
     mesh.ground(expected, sink, 48);
     mesh.finalize();
     mesh.router.route_preemption_enabled = true;
-    require(mesh.router.repairTaskGaps(task, binding, 192, true),
-            "the first occupied driver exit consumed the second exit's search budget");
-    expectPath(mesh.route(task), expected);
+    const Route cut_route = mesh.route(task);
+    const bool repaired = mesh.router.repairTaskGaps(task, binding, 192, true);
+    if (exhausts_allowance)
+    {
+        require(!repaired, "a later Takeoff received states after the shared allowance was exhausted");
+        expectPath(mesh.route(task), cut_route);
+        expectPath(mesh.route(second_owner.task), second_owner.original);
+    }
+    else
+    {
+        require(repaired, "the second occupied Takeoff did not use the remaining shared allowance");
+        expectPath(mesh.route(task), expected);
+        expectPath(mesh.route(second_owner.task), second_owner.bypass);
+    }
     expectPath(mesh.route(first_owner), transit);
-    expectPath(mesh.route(second_owner.task), second_owner.bypass);
     mesh.audit();
 }
 
@@ -301,7 +312,7 @@ void checkPrivateGroundingJoints()
 
 } // namespace
 
-// Exercise source restart, sibling Grounding, and blocking repair of an occupied endpoint.
+// Exercise source restart, shared Takeoff allowance, sibling Grounding, and blocking endpoint Repair.
 // Used by runRoutingEngineRegression() for 6.2_finish_source_restart_preemption.
 void case62()
 {
@@ -313,7 +324,8 @@ void case62()
     checkRetainedForkTakeoff(true);
     checkPrivateGroundingJoints();
     checkContinuedForkTakeoff();
-    checkCompetingDriverTakeoffs();
+    checkCompetingDriverTakeoffs(false);
+    checkCompetingDriverTakeoffs(true);
 }
 
 } // namespace routing_engines
