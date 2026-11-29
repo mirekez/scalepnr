@@ -15,10 +15,10 @@ Check whole-net release when the fixed incumbent has no remaining route.
 ## Checks
 
 - Complete the requesting connection through Basic Grounding.
-- Empty both the displaced route and its same-net sibling.
-- Release both sink Grounding leases and keep the net bindings registered.
-- Requeue the blocked trunk and park the sibling as a Fanout.
-- Require terminal failure from Moving Trunks after that retry.
+- Rebuild the stable sibling as part of the whole-net restart.
+- Release the blocked owner’s Takeoff, transit and Grounding leases.
+- Keep the blocked binding unfinished after its fresh Basic trace.
+- Check the hard failure in Moving Trunks.
 - Keep all original cell coordinates.
 - Keep both requester endpoints at their fixed placements.
 - Verify pin and CB leases agree with the live routes.
@@ -26,5 +26,5 @@ Check whole-net release when the fixed incumbent has no remaining route.
 
 ## History
 
-Updated the fixture when exhausted Repair began releasing every sink on its net.
+Updated the fixture to check whole-net restart after Repair exhaustion.
 Run `ctest --test-dir build-release -R '^fpga.fixed_endpoint_blocked$'`.

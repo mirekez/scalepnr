@@ -9519,6 +9519,9 @@ bool RouteDesign::performMovingRelocation(
             RouteTask &task = pending_sources[task_index];
             canonicalizeRouteTaskSource(task);
             update_batch_progress(task_index);
+            if (repairRestartQueued(task))
+                continue;
+
             if (!batch_deadline_reached && routeStageSearchCancelled())
             {
                 batch_deadline_reached = true;

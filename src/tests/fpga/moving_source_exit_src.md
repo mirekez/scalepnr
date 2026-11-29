@@ -13,18 +13,18 @@ The closed control omits that departure and keeps the same occupied exit.
 
 ## Checks
 
-- The requester reaches its moved sink through exactly one authorized cut.
-- With a detour, the victim keeps its original Takeoff through SRC310.
-- Its detour completes before Moving returns, with an empty pending queue.
-- Without a detour, the victim releases its wires, Takeoff and Grounding.
-- Its sole sink is queued once as an ordinary trunk from the original driver.
-- The requester remains complete and the stage stays active in both cases.
+- The route through the released exit reaches the requester's sink first.
+- A synchronous detour preserves Takeoff SRC310 and reaches the owner sink via SRC305.
+- With no detour, release the owner Takeoff, transit, and Grounding leases.
+- Queue one fresh attempt in Moving. If it fails, end the stage with the requester still routed.
+- A protected owner prevents a cut. No case leaves a pending victim repair.
+- The final audit checks physical leases against registered ownership.
 
 ## Failure signal
 
-Retained victim wires or leases would obstruct later routing of that net.
-The final audit checks the physical leases against registered owners.
+A victim that reclaims the contested node can prevent the requester from
+finishing. Lease checks expose partial owner release, and the queue checks
+expose a missing, repeated, or deferred fresh attempt.
 
 ## History
-
-Added ordinary trunk handoff checks for a Repair that exhausts its detour.
+Updated the exhaustion check when Moving began restarting the whole source tree.

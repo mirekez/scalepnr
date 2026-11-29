@@ -209,9 +209,8 @@ struct Fixture {
 };
 } // namespace
 
-// Check shared Fanouts wait for the original or replacement trunk.
-// Called by grounding_preemption for shared_input_repair, shared_input_repair_control and shared_input_repair_blocked.
-// Each dependent Fanout must appear exactly once while the replacement trunk is blocked.
+// Verify a sibling only shares an input after the owner has a complete route.
+// Used by the shared-input repair cases and their blocked control.
 void fanout_shared_input_repair_regression(bool repair_control, bool blocked_control)
 {
   debug_level=1;
@@ -235,28 +234,29 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
     auto *owner=f.route(*f.signal,*f.owner);
     if (blocked_control)
     {
-      const auto &router=f.tech.route;
-      const auto *stable=f.route(*f.signal,*f.stable);
-      require(owner && owner->empty() && stable && stable->empty() &&
-              !f.device.getTile(3,1)->isPinNodeLeased(80) &&
-              !f.device.getTile(4,2)->isPinNodeLeased(80),
-              "exhausted Repair retained wires or Grounding on its released net");
-      require(router.route_stage_failed && router.moving_stage &&
-              !router.moving_trunks_stage && !router.route_todo.empty() &&
-              router.route_todo.front().to==f.owner &&
-              !router.route_todo.front().fanout,
-              "the replacement trunk did not reach Moving ahead of its Fanouts");
-      for (auto *sink : {f.stable, f.sibling}) {
-        require(std::count_if(router.route_todo.begin(), router.route_todo.end(),
-            [&](const auto &task) {
-              return task.net==f.signal && task.from==f.source && task.to==sink &&
-                     task.from_port=="O" && task.to_port=="I0" && task.fanout;
-            })==1, "same-net Fanout did not wait for the replacement trunk");
-      }
-      require(f.complete(*f.request,*f.request_trunk) &&
-              f.complete(*f.request,*f.request_sink) &&
+      require(!f.complete(*f.signal,*f.owner) &&
+              f.tech.route.route_stage_failed && f.tech.route.moving_stage &&
+              !f.tech.route.moving_trunks_stage,
+              "blocked owner did not end the Moving destinations stage");
+      require(f.complete(*f.request,*f.request_sink) &&
+              f.complete(*f.signal,*f.stable) &&
               !f.complete(*f.signal,*f.sibling),
-              "blocked owner changed the requesting net or completed a dependent Fanout");
+              "blocked owner changed the requester, stable branch or later sibling");
+      const auto owners=fpga::findNetOwnersByNode(
+          *f.device.getTile(3,1), fpga::CB_NODE_LOCAL, 80);
+      require(!f.device.getTile(3,1)->isPinNodeLeased(80) &&
+              !f.device.getTile(3,1)->cb.dst_busy.jump.testBit(220) && owners.empty() &&
+              f.tech.route.repair_restart_todo.empty(),
+              "failed fresh trace retained the displaced Grounding or another same-stage attempt");
+      require(f.source->tile.peer==f.device.getTile(0,1) &&
+              f.owner->tile.peer==f.device.getTile(3,1) &&
+              f.stable->tile.peer==f.device.getTile(4,2) &&
+              f.sibling->tile.peer==f.device.getTile(3,1) &&
+              f.request_source->tile.peer==f.device.getTile(0,0) &&
+              f.request_trunk->tile.peer==f.device.getTile(1,0) &&
+              f.request_sink->tile.peer==f.device.getTile(1,1) &&
+              f.owner->pos==0 && f.sibling->pos==1,
+              "the blocked restart moved a fixed endpoint or overlapped the input cells");
       f.audit();
       return;
     }

@@ -4329,8 +4329,11 @@ bool RouteDesign::BlockingRouteRepair::finish(bool completed)
                        .net_name = binding.route_name,
                        .fanout = routeNeedsFanoutRepair(fpga::routeBindingStorage(binding)),
                        .endpoints_prepared = true};
-        if (!router.routeTaskIsComplete(task) &&
-            (router.route_stage_failed || !router.repairCutRoute(task, index, hard_failure)))
+        if (router.routeTaskIsComplete(task) || router.repairRestartQueued(task))
+            continue;
+        if (!router.route_stage_failed && router.repairCutRoute(task, index, hard_failure))
+            continue;
+        if (!router.queueRepairRestart(task, hard_failure))
             router.unrouteFailedRepair(net, task.from, task.from_port);
     }
     cuts.clear();
