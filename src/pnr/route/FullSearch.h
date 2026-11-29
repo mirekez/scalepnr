@@ -19,6 +19,7 @@ namespace pnr
 
 constexpr uint8_t COMBINATORIAL_TILE_VISIT_LIMIT = 2;
 struct RouteNetBudget;
+struct BackwardResolveIndex;
 
 struct BackwardResolveSource
 {
@@ -142,6 +143,38 @@ struct ReverseRouteSearch
     int sole_join_dst = -1;
 };
 
+// One typed node and its path toward the mapped input, owned by the active call.
+struct BackwardTerminalNode
+{
+    fpga::Tile *tile;
+    fpga::CBNodeNameType type;
+    int node;
+};
+
+struct TypedGroundingPath
+{
+    BackwardTerminalNode node;
+    const TypedGroundingPath *parent;
+    size_t size = parent ? parent->size + 1 : 1;
+
+    // Exclude reuse of the same typed node along this Grounding path.
+    // Called by fullSearch() and recursively by contains().
+    bool contains(const BackwardTerminalNode &candidate) const;
+};
+
+// Docking supplies the endpoint, lease and budget rules for the typed reverse search.
+struct TypedGroundingSearch
+{
+    fpga::Coord target;
+    int radius;
+    const BackwardResolveIndex *incoming;
+    absl::FunctionRef<SearchStep(const TypedGroundingPath &)> enter;
+    absl::FunctionRef<bool(const TypedGroundingPath &, const BackwardTerminalNode &)> available;
+    absl::FunctionRef<void(const TypedGroundingPath &)> exhausted;
+    bool count_root = true;
+    bool forward = false;
+};
+
 // Vector enumeration belongs to bounded full search used by Docking and repair.
 // Crossbar loading retains ownership of the immutable connectivity tables.
 struct FullSearch
@@ -214,6 +247,9 @@ bool fullSearch(fpga::Tile &tile, int dst, const CrossbarSearchLimits &limits,
 // Follow physical predecessors from a target DST toward a caller-defined join.
 // Called by RouteRepair::joinGapBackward().
 bool fullSearch(const ReverseRouteSearch &search, fpga::Tile &tile, int dst, int max_hops);
+// Search every typed predecessor inside the Grounding window, including resolved LOCAL arcs.
+// Called by Docking and recursively by fullSearch().
+bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path);
 // Prepend an existing route's physical jumps to an exact reverse trace.
 // Called by RouteRepair::joinGapBackward() and fullSearch().
 bool fullSearch(std::span<const fpga::Wire> prefix, const SearchJump *suffix,

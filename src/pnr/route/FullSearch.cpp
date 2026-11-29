@@ -68,6 +68,65 @@ bool fullSearch(const NodeMask &mask, int begin, int end,
 }
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
+// Exclude reuse of the same typed node along this Grounding path.
+// Called by fullSearch() and recursively by contains().
+bool TypedGroundingPath::contains(const BackwardTerminalNode &candidate) const
+{
+    return (candidate.tile == node.tile && candidate.type == node.type &&
+            candidate.node == node.node) || (parent && parent->contains(candidate));
+}
+
+// Walk directed Crossbar arcs and resolved physical LOCAL arcs toward a Grounding join.
+// Called by Docking and recursively by fullSearch().
+bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path)
+{
+    const auto &current = path.node;
+    const RouteTileVisit entrance{
+        (path.parent ? current.tile != path.parent->node.tile : search.count_root)
+            ? current.tile : nullptr};
+    if (!entrance.accepted)
+        return false;
+    const SearchStep step = search.enter(path);
+    if (step == SearchStep::done)
+        return true;
+    if (step == SearchStep::stop)
+        return false;
+
+    const auto follow = [&](const BackwardTerminalNode &previous)
+    {
+        return previous.tile && previous.tile->cb_type &&
+               withinSearchWindow(previous.tile->coord, search.target, search.radius) &&
+               !path.contains(previous) && search.available(path, previous) &&
+               fullSearch(search, {previous, &path});
+    };
+    const auto visit = [&](CBNodeNameType kind, int id)
+    {
+        return follow({current.tile, kind, id});
+    };
+    const auto &crossbar = *current.tile->cb_type;
+    if (search.forward ? FullSearch::visitSuccessors(crossbar, current.type, current.node, visit)
+                       : FullSearch::predecessors(crossbar, current.type, current.node, visit))
+        return true;
+
+    if (search.incoming)
+    {
+        const auto &index = *search.incoming;
+        const auto &locals = index.shared_cache ? index.shared_cache->local_incoming
+                                                : index.local_incoming;
+        const auto at = current.tile->coord;
+        const auto incoming = locals.find({at.x, at.y, current.type, current.node});
+        if (incoming != locals.end() && fullSearch(0, incoming->second.size(), [&](size_t i)
+            {
+                const auto &source = incoming->second[i];
+                return follow({source.tile, CB_NODE_LOCAL, source.local});
+            }))
+            return true;
+    }
+
+    search.exhausted(path);
+    return false;
+}
+
 // Enumerate direct and bridged departures through the available nodes of one CB.
 // Called by fastSearch() and visitReverseRoute().
 bool fullSearch(Tile &tile, int dst, const CrossbarSearchLimits &limits,

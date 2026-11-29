@@ -22,18 +22,15 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
 
 1. TraceRouteBackward.cpp fast trace
 
-   1.1. start_from_local_also_preemption: **Local search from the sink's input LOCAL.** Moving Trunks calls
-     `traceBackwardToTakeoff()` to enter `TraceRouteBackward::run()`.
-     `Docking::visitBackwardTerminals()` uses `localSearchEntries()` to find
-     paths from the mapped input LOCAL to connected ingress DSTs. It ranks
-     free compact entries by the angle of their physical predecessor hop.
-     `TraceRouteBackward::next()` traces from that DST toward the driver. If
-     the compact entries yield no route and budget remains,
-     `Docking::TerminalSearch::trace()` supplies longer ingress paths.
-     A longer ingress can cross a directed SRC-to-JOINT arc inside the
-     sink Crossbar. Check the SRC lease before using that path.
-     An occupied Takeoff follows item 1.4, including blocking repair.
-     See item 3.1 for Basic's Grounding search from the sink.
+   1.1. start_from_local_also_preemption: **Ground the Moving Trunks sink.**
+     Moving Trunks calls `traceBackwardToTakeoff()` to enter
+     `TraceRouteBackward::run()`. Grounding connects the mapped input LOCAL
+     to a physically connected DST in the sink Crossbar. Compact entries
+     give the angle-guided trace its first starts. `Docking::TerminalSearch`
+     uses `fullSearch()` for longer LOCAL and JOINT paths in that Crossbar,
+     including directed SRC-to-JOINT arcs with a free SRC. The backward trace
+     continues from the selected DST toward the driver. See item 3.1 for
+     Basic's Grounding to an anchor outside the sink Crossbar.
    1.2. trace_backward: **Fast transit through a Crossbar.** `TraceRouteBackward::next()` uses
      `fastSearch()` to find a predecessor DST through a direct arc, one JOINT,
      or one LOCAL. On exhaustion it advances to the next physical predecessor
@@ -42,8 +39,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    1.3. trace_backward_moving_source: **Only for moving: Takeoff at the driver.** When the trace reaches an SRC
      at a Tile that can host the driver, `TraceRouteBackward::next()` calls
      `Docking::tryDriver()`.
-     The Moving placement probe calls `routeOutTry()`, which uses `localSearch()`
-     to connect the mapped output LOCAL to that exact SRC. Success completes the
+     The Moving placement probe calls `routeOutTry()`, which uses
+     `Docking::visitLocalEndpoint()` and `fullSearch()` to connect the mapped
+     output LOCAL to that exact SRC in the candidate Crossbar. Success completes the
      trunk by joining this Takeoff to the suffix already traced from the sink.
      Use the Takeoff's registered output endpoint to check driver LOCAL ownership.
      If the Takeoff fails, the trace can continue through the Crossbar.
@@ -101,10 +99,11 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      free physical landing DSTs by Tile. The reverse search intersects those
      DSTs with the first relay's arrivals that can reach its chosen SRC.
      Each expansion for this join uses the same Grounding budget as the
-     recursive search through longer paths to the exact anchor. Sink-side full search also
-     follows free intermediate LOCALs and longer JOINT chains to the mapped
-     input. Check every intermediate node against live occupancy and packed
-     input reservations under the same budget.
+     recursive search through longer paths to the exact anchor. Follow
+     resolved physical links only inside the Grounding window. `fullSearch()`
+     can follow any number of free intermediate LOCALs and JOINTs to the
+     mapped input within the search budget. Check live occupancy and
+     packed input reservations for each intermediate node.
    3.3. docking_sink_preemption: **Endpoint preemption proof.** If free routing fails,
      `traceFixedConnection()` can preempt only after bounded Grounding proves
      a complete path. The proof identifies the occupied first jump for
@@ -200,8 +199,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      probes packing at reached Crossbars. Check Grounding at each start and
      its first physical landings before tracing a longer detour. This also
      applies to a single retained DST or a mapped driver LOCAL. At each candidate,
-     `localSearch()` must connect the reached DST to its input LOCAL, or
-     `borrow_complete_terminal` must supply an existing connection.
+     `Docking::visitLocalEndpoint()` uses `fullSearch()` to connect the
+     reached DST to the mapped input LOCAL in the same Crossbar, or
+     `borrowCompleteRepairTerminal()` supplies an existing connection.
      `anyRoutableOutputCandidate()` checks
      local Takeoff for the candidate's connected outputs. A rejected candidate
      leaves the trace free to try another hop.
@@ -279,7 +279,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      toward the old driver position. At a reached SRC, `Docking::tryDriver()`
      invokes the Moving placement probe. A cluster's dedicated input drivers
      are packed before the members that consume them. `routeOutTry()` checks
-     the exact Takeoff for the triggering output and local access for the other outputs.
+     the exact Takeoff for the triggering output through `fullSearch()` in the
+     reached Crossbar, and verifies access for the other outputs.
      At the reached driver candidate, a proved first jump may preempt
      transit or a Const JOINT. The cut and repair follow items 5.1 and 9.2.
      Exhausting the backward trace returns a routing failure for the trunk.
@@ -309,10 +310,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      in a square spiral from the old sink Tile. The first packable position
      with usable Grounding is placed before the backward driver trace.
      The packing check includes live access for the sink's other inputs.
-     Endpoint selection also accepts a physically connected typed entry
-     when the compact terminal table has no path to its input LOCAL.
-     Both compact and typed backward Grounding preserve JOINT reservations
-     for packed inputs driven by a different signal.
+     Grounding uses the candidate's own Crossbar and may follow any free
+     LOCAL and JOINT chain that reaches a physical ingress DST. Check the
+     JOINT reservations of packed inputs driven by different signals.
      Moving the sink releases its old output tree. Reconnect the displaced
      bindings from the new Takeoff before accepting the placement. If an
      incident connection fails, continue the sink spiral from its original Tile.

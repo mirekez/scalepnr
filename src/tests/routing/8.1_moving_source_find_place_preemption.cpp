@@ -53,6 +53,14 @@ void checkDriverPlacement()
     auto &net = m.net(driver, "O", load, "I0", "source_move");
     auto task = m.task(net, driver, load);
     const auto proposed = m.line({selected, {4, 5}, transit, sink});
+    const auto &departure = proposed[1];
+    auto &tile = m.tile(selected);
+    tile.cb_type->local_src[output_local].jump.clearBit(departure.jump);
+    constexpr int first = 72, relay = 73, last = 74;
+    m.arc(selected, fpga::CB_NODE_LOCAL, output_local, fpga::CB_NODE_JOINT, first);
+    m.arc(selected, fpga::CB_NODE_JOINT, first, fpga::CB_NODE_LOCAL, relay);
+    m.arc(selected, fpga::CB_NODE_LOCAL, relay, fpga::CB_NODE_JOINT, last);
+    m.arc(selected, fpga::CB_NODE_JOINT, last, fpga::CB_NODE_SRC, departure.jump);
     m.finalize();
     const auto before = work(Engine::moving_trunk);
     std::string reason;
@@ -65,6 +73,11 @@ void checkDriverPlacement()
                 driver.pos == mux_position,
             "Moving Trunks failed to pack the mux's two dedicated input lanes");
     expectPath(m.route(task), proposed);
+    const auto &route = m.route(task);
+    require(route.size() >= 6 && route[1].to_node == first && route[2].to_node == relay &&
+                route[3].to_node == last && route[4].to_node == departure.jump &&
+                route[5].from_node == departure.jump,
+            "Moving Trunks omitted the typed driver LOCAL chain");
     m.audit();
 }
 
