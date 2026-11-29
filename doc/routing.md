@@ -956,6 +956,8 @@ Fanout search advances through downstream arrivals on the trunk and then
 completed sibling branches. Prefer Tiles with fewer existing private forks;
 reuse earlier Tiles when necessary, rather than clustering suffixes in one CB.
 Fork usage is recovered from completed routes when the branch index is rebuilt.
+First try a source-connected arrival on the sink Crossbar when local search
+can Ground to the mapped input using free resources.
 The source Tile is a last-resort fallback: the already connected driver output
 may drive another free Takeoff without removing its existing trunk, but must
 not consume a new Takeoff while an earlier downstream attempt can succeed.

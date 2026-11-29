@@ -71,15 +71,69 @@ void checkExhaustedTrace(bool fanout)
     mesh.audit();
 }
 
+void checkGroundingFromLaterSibling()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{0, 2}, fork{2, 2}, trunk_sink{4, 2}, target{8, 6};
+    constexpr int sibling_dst = 35, first_joint = 36, last_joint = 37;
+    auto trunk = connection(mesh, source, trunk_sink);
+    const auto trunk_path = mesh.line({source, fork, trunk_sink});
+    auto &sibling = mesh.cell(target, "completed_sibling", {{"I0", false}}, false, "LUT6", 7);
+    mesh.tile(target).tile_type->pin_map.nodes[{"LUT6", "I0", 7}].setBit(input_local);
+    auto &load = mesh.cell(target, "new_load", {{"I1", false}});
+    mesh.net(*trunk.from, "O", sibling, "I0", "request");
+    mesh.net(*trunk.from, "O", load, "I1", "request");
+    auto donor = mesh.task(*trunk.net, *trunk.from, sibling);
+    auto request = mesh.task(*trunk.net, *trunk.from, load, "I1");
+    donor.fanout = request.fanout = true;
+
+    Route sibling_path{trunk_path[0], trunk_path[1],
+                       mesh.jump(fork, target, landing_node, sibling_dst)};
+    sibling_path[0].shared = sibling_path[1].shared = true;
+    sibling_path[2].pos = pnr::route_detail::ROUTE_POS_FORK;
+    sibling_path[2].owns_dst = false;
+    Route expected = sibling_path;
+    mesh.ground(sibling_path, target, sibling_dst);
+    mesh.arc(target, CB_NODE_DST, sibling_dst, CB_NODE_JOINT, first_joint);
+    mesh.arc(target, CB_NODE_JOINT, first_joint, CB_NODE_JOINT, last_joint);
+    mesh.arc(target, CB_NODE_JOINT, last_joint, CB_NODE_LOCAL, secondary_local);
+    mesh.ground(expected, target, sibling_dst, secondary_local, last_joint);
+    mesh.tile(target).cb_type->dst_joint[sibling_dst].joint.clearBit(last_joint);
+
+    mesh.jump(trunk_sink, {5, 1}, landing_node);
+    mesh.jump(trunk_sink, {5, 2}, landing_node);
+    mesh.jump(trunk_sink, {5, 3}, landing_node);
+    mesh.finalize();
+    mesh.store(trunk, trunk_path);
+    mesh.router.fanout_stage = true;
+    require(mesh.router.routeFanoutTask(donor), "could not establish the completed sibling");
+    expectPath(mesh.route(donor), sibling_path);
+    const auto searches = mesh.router.route_stats.route_searches;
+    require(mesh.router.routeFanoutTask(request), "Fanout missed the sibling on the destination Tile");
+    require(mesh.router.route_stats.route_searches - searches == 1,
+            "Fanout traced remote branches before the available same-Tile Grounding");
+    expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(donor), sibling_path);
+    expectPath(mesh.route(trunk), trunk_path);
+    require(mesh.tile(target).cb.joint_busy.jump.testBit(first_joint) &&
+                mesh.tile(target).cb.joint_busy.jump.testBit(last_joint),
+            "Grounding omitted one of the two JOINT leases");
+    mesh.audit();
+}
+// Ground a new Fanout from a later sibling through two free JOINTs on the common Crossbar.
+// Called by case22().
+
 } // namespace
 
-// Exercise successful forward routing and stage failure on a remote blocked relay.
-// Used by runRoutingEngineRegression() for 2.2_trace_forward.
 void case22()
 {
     checkConnectedBranch();
     checkExhaustedTrace(false);
     checkExhaustedTrace(true);
+    checkGroundingFromLaterSibling();
 }
+// Exercise successful forward routing, remote trace exhaustion, and local Fanout Grounding.
+// Called by runRoutingEngineRegression() for 2.2_trace_forward.
 
 } // namespace routing_engines
