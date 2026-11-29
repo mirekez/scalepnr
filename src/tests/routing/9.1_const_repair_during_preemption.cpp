@@ -5,8 +5,6 @@ namespace routing_engines
 namespace
 {
 
-// Exercise Const preemption before and after a replacement Grounding has been proved.
-// Used by case91() for free, blocked, shared and subsequently occupied replacements.
 void checkConstGrounding(bool alternate, bool shared_joint = false, bool occupy_bypass = false)
 {
     using namespace fpga;
@@ -102,11 +100,26 @@ void checkConstGrounding(bool alternate, bool shared_joint = false, bool occupy_
         require(repair.finish(true) && mesh.router.routeTaskIsComplete(task) &&
                     mesh.router.routeTaskIsComplete(other) && !mesh.router.route_stage_failed,
                 "exhausted Const Repair damaged the requester or bypass owner");
-        const auto &queued = mesh.router.pending_route_todo;
-        require(mesh.route(victim).empty() && mesh.route(sibling).empty() && queued.size() == 2 &&
+        const auto &queued = mesh.router.constant_repair_todo;
+        require(mesh.router.pending_route_todo.empty() && mesh.router.repair_restart_todo.empty() &&
+                    mesh.route(victim).empty() && mesh.route(sibling).empty() && queued.size() == 2 &&
                     queued[0].to == &load && queued[1].to == &peer &&
                     !queued[0].fanout && !queued[1].fanout && queued[0].net == &net && queued[1].net == &net,
-                "both Const loads must return as independent local-root tasks");
+                "both Const loads must stay in the dedicated local retry queue");
+        mesh.audit();
+
+        constexpr int retry_joint = 108;
+        mesh.arc(sink, CB_NODE_LOCAL, root, CB_NODE_JOINT, retry_joint);
+        mesh.arc(sink, CB_NODE_JOINT, retry_joint, CB_NODE_LOCAL, secondary_local);
+        mesh.finalize();
+        mesh.router.retryConstantRepairs();
+        require(queued.empty() && mesh.router.pending_route_todo.empty() &&
+                    mesh.router.routeTaskIsComplete(victim) && mesh.router.routeTaskIsComplete(sibling) &&
+                    mesh.route(victim).front().to_node == retry_joint &&
+                    mesh.route(sibling).front().to_node == peer_joint,
+                "the Const retry did not rebuild both loads from their local root");
+        expectPath(mesh.route(task), path);
+        expectPath(mesh.route(other), crossing);
         mesh.audit();
         return;
     }
@@ -140,6 +153,8 @@ void checkConstGrounding(bool alternate, bool shared_joint = false, bool occupy_
             "unexpected count of Const cuts");
     mesh.audit();
 }
+// Exercise Const preemption and a local retry after a proved replacement becomes occupied.
+// Called by case91() for the free, blocked, shared and post-cut occupancy controls.
 
 } // namespace
 
