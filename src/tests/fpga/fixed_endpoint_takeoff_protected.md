@@ -16,7 +16,7 @@ The competing driver owns a real protected Takeoff on a separate net.
 
 - Complete and keep the requesting route.
 - Release the exhausted trunk and its same-net sibling.
-- Release their Grounding leases and park the sibling behind the new trunk.
+- Leave the failed trunk's Takeoff, transit, and Grounding free and rebuild the independent sibling in Basic.
 - Require explicit failure from Moving Trunks when the retry cannot route.
 - Keep the originally placed endpoints at their coordinates.
 - Ensure Moving does not retain a placement focus.
@@ -26,5 +26,5 @@ The competing driver owns a real protected Takeoff on a separate net.
 
 ## History
 
-Updated the fixture when exhausted Repair began releasing every sink on its net.
+Updated the fixture for whole-tree restart and Basic's continuation after a soft failure.
 Run `ctest --test-dir build-release -R '^fpga.fixed_endpoint_takeoff_protected$'`.

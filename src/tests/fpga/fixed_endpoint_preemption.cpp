@@ -227,8 +227,6 @@ struct FanoutBudget {
 
 } // namespace
 
-// Verify exhausted fixed and movable endpoint repair releases its net and preserves a foreign Takeoff.
-// Used by the two protected endpoint controls.
 void fixed_endpoint_preemption_regression(bool movable_owner) {
   debug_level=1;
   Fixture f(true,movable_owner);
@@ -295,15 +293,21 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
   require(failure.starts_with("routing failed: Moving Trunks failed:") &&
           f.tech.route.route_stage_failed && f.tech.route.moving_trunks_stage,
           "the requeued trunk did not reach its terminal Moving failure: "+failure);
-  require(owner && owner->empty() && sibling && sibling->empty() &&
-          !f.device.getTile(4,3)->isPinNodeLeased(94) &&
-          !f.device.getTile(5,4)->isPinNodeLeased(94),
-          "exhausted Repair retained wires or Grounding on the released net");
-  const auto &suffixes=f.tech.route.fanout_route_todo;
-  require(std::any_of(suffixes.begin(), suffixes.end(), [&](const auto &task) {
-    return task.net==f.signal && task.from==f.source && task.to==f.stable &&
-           task.from_port=="O" && task.to_port=="I0" && task.fanout;
-  }), "released sibling did not wait for the replacement trunk");
+  require(owner && owner->empty() &&
+          !f.device.getTile(0,0)->cb.src_busy.jump.testBit(17) &&
+          !f.device.getTile(0,1)->cb.dst_busy.jump.testBit(20) &&
+          !f.device.getTile(0,1)->cb.src_busy.jump.testBit(246) &&
+          !f.device.getTile(2,1)->cb.dst_busy.jump.testBit(120) &&
+          !f.device.getTile(2,1)->cb.src_busy.jump.testBit(140) &&
+          !f.device.getTile(4,3)->cb.dst_busy.jump.testBit(220) &&
+          !f.device.getTile(4,3)->isPinNodeLeased(94),
+          "exhausted Repair retained the displaced trunk's Takeoff, transit or Grounding");
+  require(sibling && fpga::isRouteComplete(*sibling) &&
+          f.device.getTile(0,0)->cb.src_busy.jump.testBit(102) &&
+          f.device.getTile(5,4)->cb.dst_busy.jump.testBit(223) &&
+          f.device.getTile(5,4)->isPinNodeLeased(94) &&
+          f.tech.route.repair_restart_todo.empty(),
+          "independent sibling did not rebuild after the Basic trunk was deferred");
   std::ostringstream after;
   fpga::dumpNetRouteHistory(*f.foreign,after);
   require(after.str()==protected_before.str(),"protected source route changed");
@@ -315,3 +319,5 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
   f.audit();
   std::puts("PROTECTED TAKEOFF CONTROL PASSED");
 }
+// Verify source restart releases the displaced trunk, rebuilds its sibling and preserves a foreign Takeoff.
+// Used by the fixed and movable protected endpoint controls.
