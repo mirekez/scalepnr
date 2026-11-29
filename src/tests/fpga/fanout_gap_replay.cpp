@@ -6897,12 +6897,74 @@ void gap_saturated_frontier_regression()
 
 }
 
+static void gapFrameOwnerProofRegression()
+{
+    using namespace fpga;
+    Fixture fixture(6, 6);
+    GapCostProfile profile;
+    const Coord source{0, 2}, start{1, 2}, child{2, 2}, finish{4, 2};
+    auto prefix = fixture.edge(source, start, 50, 50, 52, 0);
+    prefix.owns_landing = true;
+    Wire gap;
+    gap.type = Wire::WIRE_GAP;
+    gap.from = start;
+    gap.to = finish;
+    gap.from_node_type = gap.to_node_type = CB_NODE_DST;
+    gap.from_node = 52;
+    gap.to_node = 72;
+    Route requester{fixture.pin(source, 50, true), prefix, gap};
+    fixture.terminal(requester, finish, 72, 80);
+    auto &route = fixture.install(9786, std::move(requester));
+
+    Route sibling{fixture.pin(source, 50, true), prefix,
+                  fixture.edge(start, child, 52, 100, 60)};
+    sibling[0].shared = sibling[1].shared = true;
+    fixture.terminal(sibling, child, 60, 81);
+    fixture.install(9786, std::move(sibling));
+
+    Route root_owner{fixture.pin(start, 90, true),
+                     fixture.edge(start, {1, 3}, 90, 101, 61, 0)};
+    fixture.terminal(root_owner, {1, 3}, 61, 82);
+    fixture.install(9787, std::move(root_owner));
+    fixture.arc({1, 2, CB_NODE_DST, 52}, {1, 2, CB_NODE_SRC, 101});
+    Route child_owner{fixture.pin(child, 91, true),
+                      fixture.edge(child, {2, 3}, 91, 102, 62, 0)};
+    fixture.terminal(child_owner, {2, 3}, 62, 83);
+    fixture.install(9788, std::move(child_owner));
+    fixture.arc({2, 2, CB_NODE_DST, 60}, {2, 2, CB_NODE_SRC, 102});
+    fixture.rebuild();
+    fixture.device.rebuildIncomingDstMasks();
+
+    const auto *exits = pnr::FullSearch::srcNodes(
+        *fixture.tile(start).cb_type, CB_NODE_DST, 52);
+    require(exits && exits->size() == 2 && exits->front() == 100,
+            "the shared departure must precede the foreign SRC at the parent DST");
+    const auto before = fixture.state();
+    const size_t expected_visits = fixture.tile(start).routed_bindings.size() +
+                                   fixture.tile(child).routed_bindings.size();
+    resetRepairStatistics();
+    require(!repairNetRouteGaps(fixture.signal(9786).net, 0, {}, 32, 5) &&
+                hasRouteGaps(route) && fixture.routingUnchangedWithLearnedDeadends(before),
+            "the closed branches changed the GAP or its lease owners");
+    const auto stats = repairStatistics();
+    require(stats[RepairCounter::shared_edge_checks] == 3 &&
+                stats[RepairCounter::shared_binding_visits] == expected_visits,
+            std::format("resuming a GAP frame repeated its owner scan: {} visits, expected {}",
+                        stats[RepairCounter::shared_binding_visits], expected_visits).c_str());
+    fixture.state();
+    resetRepairStatistics();
+}
+// Keep the parent DST's owner proof after exploring a blocked child.
+// Called by busy_src_eligibility_work_regression().
+
 // The long failed Fanouts probes fill their source-label table, then keep
 // scanning outgoing arcs from queued states that cannot add another label.
 // Preserve those queued states: a sink or an intact retained tail may already
 // Vary both dimensions so a smaller search budget cannot hide that product.
 void busy_src_eligibility_work_regression(bool reproduce)
 {
+    if (!reproduce)
+        gapFrameOwnerProofRegression();
     using C = fpga::RepairCounter;
 
     struct Work

@@ -1099,9 +1099,8 @@ static void visitRepairTileBindings(Tile &tile, absl::FunctionRef<void(rtl::Net 
 // Called by RouteRepair::next().
 void RouteRepair::collectSharedRepairEdges(
     Tile &tile, int dst, const rtl::NetRouteBinding &source,
-    NodeMask &found, SharedRepairEdges &edges)
+    SharedRepairEdges &edges)
 {
-    found = {};
     auto *observations = RepairPhaseTimer::current;
     auto inspect = [&](rtl::Net &net, size_t index)
     {
@@ -1185,14 +1184,15 @@ void RouteRepair::collectSharedRepairEdges(
             if (src < 0 || src >= CB_MAX_NODES || edge.dst < 0 ||
                 !routeUsesNode(*route, tile, CB_NODE_SRC, src, false, true))
                 continue;
-            found.setBit(src);
-            edges[src] = edge;
+            edges.insert_or_assign(src, edge);
         }
 
     };
 
     visitRepairTileBindings(tile, inspect);
 }
+// Collect proven shared departures from the current DST into one recursive frame.
+// Called by RouteRepair::next() when its first busy SRC needs an owner proof.
 
 // The configured cap bounds fast free probes, not a later explicit-budget retry.
 // Called by RouteRepair::searchFromDriver() and routeUnboundWithPolicies().
@@ -3443,7 +3443,9 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, pnr::RouteNetBudge
 
     // Descendant steps keep this entry alive while recording their own departures.
     auto &departure = search.path_departures.at({x, y, step.dst});
-    // Both modes share the lease checks and recursive hop below.
+    // Both modes share the lease checks and recursive hop below. A child can
+    // inspect another Tile without discarding this frame's owner proof.
+    std::optional<SharedRepairEdges> shared_departures;
     bool route_found = false;
     const auto try_exit = [&](int src)
     {
@@ -3473,26 +3475,18 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, pnr::RouteNetBudge
         // fragment, never a foreign lease or another incoming
         // connection to this SRC.
         const SharedRepairEdge *shared_edge = nullptr;
-        SharedRepairEdge owned_edge;
         if (step.tile->cb.src_busy.jump.testBit(src))
         {
             // The retained fork already supplies the shared segment. New bridge jumps need free leases.
             if (search.angle_from_fork)
                 return false;
             timer.add(RepairCounter::shared_edge_checks);
-            if (search.shared_tile != step.tile || search.shared_dst != step.dst)
-            {
+            if (!shared_departures)
                 collectSharedRepairEdges(*step.tile, step.dst, binding,
-                                         search.shared_sources, search.shared_edges);
-                search.shared_tile = step.tile;
-                search.shared_dst = step.dst;
-            }
-
-            if (search.shared_sources.testBit(src))
-            {
-                owned_edge = search.shared_edges[src];
-                shared_edge = &owned_edge;
-            }
+                                         shared_departures.emplace());
+            const auto existing = shared_departures->find(src);
+            if (existing != shared_departures->end())
+                shared_edge = &existing->second;
 
             if (!shared_edge)
             {
@@ -3692,6 +3686,8 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, pnr::RouteNetBudge
             break;
     return route_found;
 }
+// Search a GAP from its current typed DST while preserving every live lease.
+// Called by RouteRepair::run(), RouteRepair::traceNearbyGapBackward() and earlier next() frames.
 
 
 namespace pnr
