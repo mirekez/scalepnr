@@ -1704,6 +1704,31 @@ bool RouteRepair::repairFromSource(
     };
 
     RouteOwnerQueries owner_queries;
+    const auto local_restriction = [&](Tile &tile, const RepairNode &node,
+                                       bool busy, bool preview_cut) -> std::string_view
+    {
+        const auto kind = std::get<2>(node);
+        const auto id = std::get<3>(node);
+        if (busy && !preview_cut && !protected_nodes.contains(node) && !detached.contains(node))
+            return "unavailable_lease";
+        if ((kind == CB_NODE_LOCAL || kind == CB_NODE_JOINT) && node != sink &&
+            node != source && terminal_branch(node))
+            return "terminal_leaf";
+        if (kind == CB_NODE_JOINT || (kind == CB_NODE_LOCAL && node != sink && node != source))
+        {
+            // A packed input can reserve a LOCAL or JOINT at any Tile on the path.
+            const bool terminal_tile = tile.coord == repairCoord(sink);
+            const auto reserved = packedInputJointReservations(
+                tile, terminal_tile ? binding.to : nullptr,
+                terminal_tile ? binding.to_port : std::string{});
+            if (kind == CB_NODE_JOINT ? reserved.testBit(id) : tile.input_local_reservations.count(id))
+                return "packed_reservation";
+        }
+        return {};
+    };
+    // Filter unavailable local resources before expensive ownership checks.
+    // Called by allowed() and the first Takeoff allocation in repairFromSource().
+
     // Validate connectivity usage and ownership, including completed paths.
     // Deadends restrict search expansion, not acceptance of an existing path.
     auto allowed = [&](const RepairNode &from, const RepairNode &to,
@@ -1724,45 +1749,11 @@ bool RouteRepair::repairFromSource(
         bool busy = repairNodeLeased(tile->cb, kind, id);
         if (kind == CB_NODE_LOCAL)
             busy |= tile->isPinNodeLeased(id);
-        // Reject occupied nodes unavailable for retained-route reuse, including
-        // the active trace. Cut previews still use the owner checks below.
-        if (busy && released.empty() && !protected_nodes.contains(to) &&
-            !detached.contains(to))
-            return decision(false, "unavailable_lease");
-        if ((kind == CB_NODE_LOCAL || kind == CB_NODE_JOINT) && to != sink &&
-            to != source)
+        if (const auto restriction = local_restriction(*tile, to, busy, !released.empty());
+            !restriction.empty())
         {
-            // An unrelated terminal pin with no outgoing physical arc cannot
-            // complete this connection. Do not let these leaves consume the
-            // bounded search frontier. Internal LOCAL bridges and dedicated
-            // cross-Tile LOCAL links must remain searchable; this is topology,
-            // not a congestion/deadend heuristic or an input-pin name check.
-            if (terminal_branch(to))
-            {
-                // CB templates may require a neighbour type absent at this
-                // Tile. Only a resolved physical continuation can make this
-                // leaf useful.
-                ++terminal_leaf_rejections;
-                return decision(false, "terminal_leaf");
-            }
-
-        }
-
-        if (kind == CB_NODE_JOINT ||
-            (kind == CB_NODE_LOCAL && to != sink && to != source))
-        {
-            const bool terminal_tile = sameCoord(
-                tile->coord, Coord{std::get<0>(sink), std::get<1>(sink)});
-            // This also initializes the placement-owned LOCAL reservations.
-            // Protect packed inputs on intermediate tiles, not only at the
-            // final sink.
-            const auto reserved = packedInputJointReservations(
-                *tile, terminal_tile ? binding.to : nullptr,
-                terminal_tile ? binding.to_port : std::string{});
-            if ((kind == CB_NODE_JOINT && reserved.testBit(id)) ||
-                (kind == CB_NODE_LOCAL &&
-                 tile->input_local_reservations.count(id)))
-                return decision(false, "packed_reservation");
+            terminal_leaf_rejections += restriction == "terminal_leaf";
+            return decision(false, restriction);
         }
 
         if (busy)
@@ -2103,7 +2094,13 @@ bool RouteRepair::repairFromSource(
             node_search.visitOrderedSuccessors(step.node, goal, retained_exit,
                 [&](const RepairNode &next, int)
                 {
-                    if (allowed(step.node, next))
+                    const auto [x, y, kind, id] = next;
+                    auto *target = device.getTile(x, y);
+                    if (!target || !target->cb_type || id < 0 || id >= CB_MAX_NODES)
+                        return false;
+                    const bool busy = repairNodeLeased(target->cb, kind, id) ||
+                        (kind == CB_NODE_LOCAL && target->isPinNodeLeased(id));
+                    if (local_restriction(*target, next, busy, false).empty())
                         ++remaining_takeoffs;
                     return false;
                 });
