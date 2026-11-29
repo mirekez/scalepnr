@@ -448,7 +448,11 @@ Partial-route completion, repair search, and repair diagnostics belong in
 **Run / stage / pass / task:** a run admits part of the design; stages execute in the order above; passes belong inside a stage; a task must complete one physical connection.
 Recursive work can complete queued tasks, so dispatch checks live completion rather than trusting an old queue entry.
 
-**Soft / hard failure:** exhausting one routing task immediately ends its stage. Basic and Fanouts hand unfinished work to their designated Moving stage; Clock, Const and Moving fail routing outright.
+**Routing failures.** A soft failure sends only the failed Basic trunk or Fanout
+suffix to its designated Moving stage. The current stage keeps trying its other
+tasks until each one completes or is queued for Moving. A stage deadline or
+watchdog cancellation sends the remaining work to the same queue. Terminal
+failures in Clock, Const and Moving are hard failures.
 Rejected choices inside a still-active task are not task failures. Failure reports preserve live state and show the failed path, node ownership and a highlighted routing PNG.
 
 The global execution contract is [run-based PnR](pnr.md). Routing must
