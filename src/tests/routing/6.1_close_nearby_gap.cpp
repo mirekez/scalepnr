@@ -150,6 +150,38 @@ void checkLocalSharedDepartureBeforeReverse()
 // Called by case61() for the shared first hop captured in the 5k Arithmetic Pipeline.
 // Each decoy lane supplies a distinct predecessor that the reverse search could expand.
 
+void checkDisconnectedFreeWindowEntry()
+{
+    Mesh mesh;
+    const Coord source{0, 3}, start{1, 3}, finish{8, 3}, sink{9, 3};
+    const Coord decoy{3, 3}, usable{3, 4};
+    auto task = connection(mesh, source, sink);
+    const auto original = mesh.line({source, start, finish, sink});
+    const auto binding = mesh.store(task, original);
+    mesh.jump(start, decoy, landing_node, 100);
+    for (int lane = 0; lane < 8; ++lane)
+        for (int arrival = 100; arrival < 108; ++arrival)
+            mesh.jump(decoy, decoy, arrival, 100 + lane, lane);
+    const auto first = mesh.jump(start, usable, landing_node, 61);
+    const auto last = mesh.jump(usable, finish, 61);
+    mesh.cut(task, binding, start, original[2].jump);
+    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    mesh.finalize();
+
+    auto index = mesh.router.backwardDockingIndex(finish, 10);
+    pnr::Docking::prepareBackwardTrace(index);
+    require(mesh.router.repairTaskGaps(task, binding, 96),
+            "a disconnected free window entry exhausted the GAP before the next entry");
+    Route expected(original.begin(), original.begin() + 2);
+    expected.insert(expected.end(), {first, last});
+    expected.insert(expected.end(), original.end() - 3, original.end());
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Skip a free combinational component that cannot reach the retained GAP end.
+// Called by case61() for a distant GAP with an earlier angle-ranked window entry.
+// Each decoy arrival connects to separately resolved physical departures in its Crossbar.
+
 void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
 {
     Mesh m;
@@ -365,6 +397,7 @@ void case61()
     checkReverseDepartureOrder(false);
     checkReverseDepartureOrder(true);
     checkLocalSharedDepartureBeforeReverse();
+    checkDisconnectedFreeWindowEntry();
     checkRetainedDstDetour(false);
     checkRetainedDstDetour(true);
     checkRetainedDstDetour(false, true);
