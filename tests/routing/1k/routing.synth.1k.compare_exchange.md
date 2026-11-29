@@ -26,5 +26,5 @@ ctest --test-dir build -R '^routing\.synth\.1k\.compare_exchange$' --output-on-f
 ```
 
 ## History
-
-Exposed premature relocation of unattempted Fanouts after the first failed branch. Later, two LUT inputs kept the same disconnected island after a Takeoff cut. Regression 6.3 exercises their shared Repair.
+Exposed premature Fanout relocation and a disconnected island shared by two LUT inputs. Regression 6.3 exercises their shared Repair.
+Later exposed a Takeoff cut that became ineligible at a packed destination. Regression 7.18 checks that Moving tries the next eligible Takeoff.

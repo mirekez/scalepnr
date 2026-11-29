@@ -3233,15 +3233,15 @@ bool RouteDesign::moveUnfinishedCellImpl(
 
         struct LandingTakeoff
         {
-            std::span<const fpga::RouteCutNode> released;
-            LocalPath joints;
+            const Wire &jump;
+            std::vector<fpga::RouteCutNode> &released;
         };
 
-        std::function<bool(const LandingTakeoff &)> accept_move_placement;
+        std::function<bool(const LandingTakeoff *)> accept_move_placement;
         auto place_move_cluster = [&](Tile &tile,
                                       std::vector<rtl::Inst *> *placed,
                                       bool require_endpoint_rehome,
-                                      const LandingTakeoff &takeoff)
+                                      const LandingTakeoff *takeoff)
         {
             if (placed)
             {
@@ -3681,7 +3681,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
         uint64_t move_scan_support_ns = 0;
         size_t move_scan_placed_candidates = 0;
         TraceRouteForward forward;
-        bool needs_takeoff_preemption = false;
+        std::vector<fpga::RouteCutNode> selected_takeoff_releases;
         Tile *reached_tile = nullptr;
         int reached_dst = -1;
         bool reached_owned = false;
@@ -3890,7 +3890,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
 
         };
 
-        accept_move_placement = [&](const LandingTakeoff &takeoff)
+        accept_move_placement = [&](const LandingTakeoff *takeoff)
         {
             selected_terminal.clear();
             selected_borrowed_terminal.clear();
@@ -3926,25 +3926,39 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 return false;
             }
 
+            // Packing can turn a victim's transit Tile into its endpoint Tile.
+            // Reject that candidate while the placement search can still continue.
+            if (takeoff && !preemptTakeoff(this, takeoff->jump, route_task, true,
+                                           &takeoff->released))
+            {
+                placement_reject_reason = "Takeoff cut ineligible at packed placement";
+                return false;
+            }
+
             const NodeMask pins = routeTileInputNodes(
                 *reached_tile, *route_task.to, route_task.to_port);
             const NodeMask reserved = fpga::packedInputJointReservations(
                 *reached_tile, route_task.to, route_task.to_port);
             // A cut can release JOINTs at this landing. JOINTs used by the
             // requesting Takeoff in the same Crossbar are still unavailable.
+            const bool uses_landing_joints = takeoff && takeoff->jump.from == reached_tile->coord;
             const auto joint_available = [&](int joint)
             {
                 if (joint < 0)
                     return true;
-                if (joint == takeoff.joints.joint || joint == takeoff.joints.joint2)
+                if (uses_landing_joints &&
+                    (joint == takeoff->jump.joint || joint == takeoff->jump.joint2))
                     return false;
                 return !reached_tile->cb.joint_busy.jump.testBit(joint) ||
-                       std::ranges::any_of(takeoff.released, [&](const auto &cut)
+                       (takeoff && std::ranges::any_of(takeoff->released, [&](const auto &cut)
                        {
                            return cut.tile == reached_tile->coord &&
                                   cut.type == fpga::CB_NODE_JOINT && cut.node == joint;
-                       });
+                       }));
             };
+            // Check the Grounding JOINT against the live leases and the selected Takeoff cut.
+            // Used by the terminal localSearch callback in accept_move_placement.
+            // Each release has a Tile and node type, so the node number alone is insufficient.
             // Keep the exact ingress selected for this packing probe.
             std::vector<Wire> borrowed_terminal;
             int terminal_pin = -1;
@@ -4074,6 +4088,8 @@ bool RouteDesign::moveUnfinishedCellImpl(
             selected_terminal = {terminal, endpoint};
             return true;
         };
+        // Prove Grounding and a usable output LOCAL for the packed Moving candidate.
+        // Called by place_move_cluster on each packed leaf.
 
         auto move_progress_time = std::chrono::steady_clock::now();
         auto can_pack_at_resource = [&](Tile &resource)
@@ -4096,7 +4112,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
             replay_deadends.replaying = replaying;
             auto probe = [&](Tile &tile, int dst, bool owned,
                              std::vector<Wire> &terminal,
-                             const LandingTakeoff &takeoff = {})
+                             const LandingTakeoff *takeoff = nullptr)
             {
                 audit_candidate = false;
                 reached_tile = &tile;
@@ -4602,11 +4618,10 @@ bool RouteDesign::moveUnfinishedCellImpl(
                             if (!preemptTakeoff(this, takeoff, route_task, true, &released))
                                 return false;
                             std::vector<Wire> terminal;
-                            const LocalPath landing_joints = takeoff.from == landing.coord
-                                ? LocalPath{takeoff.joint, takeoff.joint2} : LocalPath{};
+                            const LandingTakeoff proof{takeoff, released};
                             if (!probe(landing, takeoff.dst,
                                        landing.cb.dst_busy.jump.testBit(takeoff.dst), terminal,
-                                       {released, landing_joints}))
+                                       &proof))
                                 return false;
                             if (terminal.empty())
                             {
@@ -4622,13 +4637,13 @@ bool RouteDesign::moveUnfinishedCellImpl(
                             forward.fragments = {takeoff};
                             forward.fragments.insert(forward.fragments.end(),
                                                      terminal.begin(), terminal.end());
+                            selected_takeoff_releases = std::move(released);
                             return true;
                         }))
                         continue;
                     active_starts = &starts;
                     forward.anchor = anchor;
                     forward.success = true;
-                    needs_takeoff_preemption = true;
                     remember_scan("takeoff");
                     return;
                 }
@@ -5143,17 +5158,11 @@ bool RouteDesign::moveUnfinishedCellImpl(
         std::string_view failed_check = "route lease";
         const bool leased = [&]
         {
-            if (!needs_takeoff_preemption)
+            if (selected_takeoff_releases.empty())
                 return commitPreparedRoute(forward.fragments, &rejected_fragment);
 
             const Wire takeoff = forward.fragments.front();
-            std::vector<fpga::RouteCutNode> released;
-            if (!preemptTakeoff(this, takeoff, route_task, true, &released))
-            {
-                failed_check = "Takeoff cut preview";
-                return false;
-            }
-            return commitPreparedRouteWithPreemption(forward.fragments, released,
+            return commitPreparedRouteWithPreemption(forward.fragments, selected_takeoff_releases,
                 [&]
                 {
                     failed_check = "Takeoff cut";
