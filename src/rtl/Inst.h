@@ -97,6 +97,8 @@ struct Inst
     // Defaults preserve the standalone whole-design stage APIs.
     bool pnr_pending = false;
     bool pnr_completed = false;
+    // A completed cell moved during routing keeps its outline freeze until readmission.
+    bool pnr_reopened = false;
 
 //    fpga::BelType type;
     fpga::Coord coord;

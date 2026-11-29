@@ -202,6 +202,8 @@ void Pnr::plan() {
     std::print("\nPNR_PLAN cells={} groups={} runs={} target_cells={}", cells.size(), ordered.size(), runs.size(), run_cells);
 }
 
+// Place and route each admission, then freeze its completed placements.
+// Called by pnr_design_cmd() and the incremental PnR cases in src/tests/pnr/pnr.cpp.
 bool Pnr::run(bool placement_only) {
     const int previous_verbosity = debug_level;
     debug_level = std::max(debug_level, 1);
@@ -349,6 +351,7 @@ bool Pnr::run(bool placement_only) {
                     }
                 cell->outline.fixed = true;
                 cell->pnr_completed = true;
+                cell->pnr_reopened = false;
                 cell->outline.x = cell->coord.x/tech_.place.aspect_x;
                 cell->outline.y = cell->coord.y/tech_.place.aspect_y;
             }

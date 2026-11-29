@@ -511,9 +511,10 @@ remain constrained. Moving selects a packable location along angle-guided
 tracing, then routes the moved cell's inputs by recursively moving their
 sources. It does not prove input routability with a separate broad search
 before selecting the location.
-A committed move clears `pnr_completed`, updates the
-placement target, and repairs affected ordinary and protected clock routes
-before completing the run. Earlier routes retain their ownership by default, but
+A committed move clears `pnr_completed` and updates the placement target.
+A reopened cell retains its outline freeze and stays eligible for later Moving
+requests until the run repairs its ordinary and protected clock routes.
+Earlier routes retain their ownership by default, but
 `pnr_preserved` does not forbid validated transit preemption and repair by a
 later run. New fanouts may extend those trees. Infrastructure and endpoint
 protections still apply, and every affected connection must be complete

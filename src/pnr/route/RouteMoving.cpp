@@ -1016,6 +1016,19 @@ static void restoreInstPlacement(rtl::Inst &inst, Tile &tile, int pos)
     tile.elements_initialized = false;
 }
 
+// Publish a relocated logic cell and record when Moving reopens an earlier admission.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl() and moveTrunkSink().
+static void reopenMovedPlacement(const RouteDesign &router, rtl::Inst &inst)
+{
+    inst.coord = inst.tile->coord;
+    inst.pnr_reopened |= inst.pnr_completed;
+    inst.pnr_completed = false;
+    inst.outline.x = (inst.coord.x + 0.25f * static_cast<float>(inst.pos % 4)) /
+                     (router.aspect_x > 0 ? router.aspect_x : 1.0f);
+    inst.outline.y = (inst.coord.y + 0.25f * static_cast<float>(inst.pos / 4)) /
+                     (router.aspect_y > 0 ? router.aspect_y : 1.0f);
+}
+
 // Build the complete tile-local endpoint ownership set once when Moving selects a focus; large deferred queues can then test membership directly.
 // Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::movingFocusContainsEndpoint(),
 // RouteDesign::movingSourceTrunksComplete(), allIncidentRoutesComplete() and
@@ -5247,16 +5260,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 continue;
             }
 
-            member->coord = member->tile->coord;
-            // A moved older-run cell is admitted work again until all incident
-            // routing, including its protected clock input, has been repaired.
-            member->pnr_completed = false;
-            member->outline.x = (member->tile->coord.x +
-                                 0.25f * static_cast<float>(member->pos % 4)) /
-                                (aspect_x > 0 ? aspect_x : 1.0f);
-            member->outline.y = (member->tile->coord.y +
-                                 0.25f * static_cast<float>(member->pos / 4)) /
-                                (aspect_y > 0 ? aspect_y : 1.0f);
+            reopenMovedPlacement(*this, *member);
         }
 
         size_t unrouted = 1; // The triggering connection is already repaired.
@@ -6861,11 +6865,8 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
         !fpga::ElementPackingPreview::orderPack(cluster) ||
         std::ranges::any_of(cluster, [&](rtl::Inst *member)
         {
-            // A committed relocation clears pnr_completed. Keep those same
-            // members eligible if another input rejects the first placement.
-            const bool frozen_by_admission = member->pnr_completed ||
-                std::ranges::find(sink_move.members, member) != sink_move.members.end();
-            return member == task.from || (member->outline.fixed && !frozen_by_admission) ||
+            const bool admitted = member->pnr_completed || member->pnr_reopened;
+            return member == task.from || (member->outline.fixed && !admitted) ||
                    member->tile.peer != old || router.moving_input_cells.contains(member) ||
                    isIoBuffer(*member, Tech::current().buffers_ports);
         }))
@@ -6999,12 +7000,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
             return false;
         }
 
-        member.coord = selected->coord;
-        member.pnr_completed = false;
-        member.outline.x = (member.coord.x + 0.25f * (member.pos % 4)) /
-                           (router.aspect_x > 0 ? router.aspect_x : 1.0f);
-        member.outline.y = (member.coord.y + 0.25f * (member.pos / 4)) /
-                           (router.aspect_y > 0 ? router.aspect_y : 1.0f);
+        reopenMovedPlacement(router, member);
     }
 
     router.route_changed = router.route_progress = true;
@@ -8729,13 +8725,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
         {
             if (!member || !member->tile.peer)
                 continue;
-            member->pnr_completed = false;
-            member->outline.x = (member->coord.x +
-                                 0.25f * static_cast<float>(member->pos % 4)) /
-                                (aspect_x > 0 ? aspect_x : 1.0f);
-            member->outline.y = (member->coord.y +
-                                 0.25f * static_cast<float>(member->pos / 4)) /
-                                (aspect_y > 0 ? aspect_y : 1.0f);
+            reopenMovedPlacement(*this, *member);
         }
 
         route_changed = route_progress = true;

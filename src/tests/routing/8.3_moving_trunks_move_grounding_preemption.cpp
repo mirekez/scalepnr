@@ -165,6 +165,55 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
     mesh.audit();
 }
 
+// Reopen Grounding in a later trunk request after moving a previously admitted driver.
+// Used by case83() to exercise placement eligibility after the first request returns.
+void checkPreviouslyAdmittedCellCanMoveAgain()
+{
+    Mesh mesh;
+    const Coord old{1, 4}, first{4, 4}, second{4, 5}, load{8, 4}, control{0, 1};
+    auto &cell = mesh.cell(old, "admitted_cell", {{"I0", false}, {"O", true}}, true);
+    auto &driver = mesh.cell(control, "input_driver", {{"O", true}});
+    auto &receiver = mesh.cell(load, "output_sink", {{"I0", false}});
+    cell.outline.fixed = cell.pnr_completed = true;
+    driver.outline.fixed = receiver.outline.fixed = true;
+    mesh.packable(first);
+    mesh.packable(second);
+
+    auto &output = mesh.net(cell, "O", receiver, "I0", "output");
+    auto out_task = mesh.task(output, cell, receiver);
+    auto &input = mesh.net(driver, "O", cell, "I0", "input");
+    auto in_task = mesh.task(input, driver, cell);
+    const auto first_out = mesh.line({first, {6, 4}, load});
+    const auto first_in = mesh.line({control, {2, 2}, first});
+    const auto second_out = mesh.line({second, {6, 5}, load}, output_local, input_local, 2);
+    const auto second_in = mesh.line({control, {2, 3}, second}, output_local, input_local, 2);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.route_preemption_enabled = false;
+    std::string reason;
+    require(router.moveUnfinishedTrunk(out_task, nullptr, &reason), reason);
+    require(cell.coord == first && !cell.pnr_completed,
+            "the first trunk did not reopen the previously admitted placement");
+    expectPath(mesh.route(out_task), first_out);
+    expectPath(mesh.route(in_task), first_in);
+
+    const auto binding = input.findRouteBinding(&driver, &cell, "O", "I0", in_task.net_name);
+    require(fpga::discardNetBranch(input, binding.index), "could not release the reopened input");
+    const auto transit = occupyJump(mesh, first_in[2]);
+    mesh.finalize();
+
+    const bool complete = router.moveUnfinishedTrunk(in_task, nullptr, &reason);
+    require(complete && cell.coord == second,
+            "the reopened cell was unavailable to a later Grounding request: " + reason);
+    require(cell.outline.fixed && cell.pnr_reopened && !cell.pnr_completed,
+            "reopening routing lost the admitted placement freeze");
+    expectPath(mesh.route(in_task), second_in);
+    expectPath(mesh.route(out_task), second_out);
+    expectPath(mesh.route(transit.task), transit.original);
+    mesh.audit();
+}
+
 // Use an occupied Grounding when the available ingress cannot reach a driver.
 // Used by case83() to check that a free terminal does not hide another terminal.
 void checkOccupiedGroundingWithFreeIngress(bool typed_driver_approach)
@@ -231,6 +280,7 @@ void case83()
     checkSinkRetryAfterInputFailure(false);
     checkSinkRetryAfterInputFailure(true);
     checkSinkRetryAfterInputFailure(false, true);
+    checkPreviouslyAdmittedCellCanMoveAgain();
     checkOccupiedGroundingWithFreeIngress(false);
     checkOccupiedGroundingWithFreeIngress(true);
 }
