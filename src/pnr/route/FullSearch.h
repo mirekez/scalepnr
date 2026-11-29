@@ -141,6 +141,7 @@ struct ReverseRouteSearch
     absl::FunctionRef<bool()> stopped;
     fpga::Coord anchor;
     const BackwardTraceIndex *prepared_trace;
+    absl::FunctionRef<const NodeMask *(fpga::Tile &)> forward_arrivals;
 };
 
 // Vector enumeration belongs to bounded full search used by Docking and repair.

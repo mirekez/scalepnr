@@ -173,6 +173,21 @@ static bool visitReverseRoute(
                 return joined;
             }, src);
         };
+        if (const auto *arrivals = search.forward_arrivals(*tile))
+        {
+            const NodeMask matches = predecessors & *arrivals;
+            joined = fullSearch(matches, 0, CB_MAX_NODES, [&](int previous)
+            {
+                return fullSearch(*tile, previous, {}, [&](CrossbarExit exit)
+                {
+                    const SearchJump hop{exit, landing, dst, suffix};
+                    return search.join(*tile, previous, &hop);
+                }, src);
+            });
+            if (joined)
+                return;
+        }
+
         const DirectionMasks *directions = nullptr;
         if (search.prepared_trace)
         {
@@ -195,7 +210,7 @@ static bool visitReverseRoute(
     active.erase(key);
     return joined;
 }
-// Try predecessors toward the forward anchor first while preserving full reverse enumeration.
+// Try exact forward arrivals before descending through angle-ranked reverse predecessors.
 // Called by fullSearch() and recursively by visitReverseRoute().
 
 bool fullSearch(const ReverseRouteSearch &search, Tile &tile, int dst, int max_hops)

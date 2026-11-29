@@ -3233,6 +3233,70 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
     if (stopped())
         return false;
 
+    struct ForwardPrefixHop
+    {
+        Tile &departure;
+        pnr::CrossbarExit exit;
+        Tile &landing;
+        int dst;
+        int parent;
+    };
+    std::vector<ForwardPrefixHop> forward_prefixes;
+    absl::flat_hash_map<std::pair<Tile *, int>, int> prefix_by_arrival;
+    absl::flat_hash_map<Tile *, NodeMask> forward_arrivals;
+    const size_t prefix_limit = std::min<size_t>(512, max_states / 8);
+    constexpr int prefix_hops = 3;
+    const auto prefix_stopped = [&]
+    {
+        return forward_prefixes.size() >= prefix_limit || stopped();
+    };
+    // Keep the prefix walk inside the reverse search's shared GAP allowance.
+    // Called by collect_forward_prefixes() before traversing a physical landing.
+    const auto collect_forward_prefixes = [&](auto &collect, Tile &tile, int dst,
+                                               int parent, int hops_left) -> void
+    {
+        if (!tile.cb_type || prefix_stopped())
+            return;
+        pnr::fullSearch(tile, dst, {}, [&](pnr::CrossbarExit exit)
+        {
+            Device::JumpTargetCursor cursor;
+            TileJumpTarget target;
+            while (!prefix_stopped() &&
+                   Device::current().nextJumpTarget(tile, exit.src, cursor, target))
+            {
+                const bool retained = target.tile == &search.finish && target.dst_node == search.gap.to_node;
+                if (!retained && (!target.tile->cb_type ||
+                    target.tile->cb.dst_deadend.jump.testBit(target.dst_node) ||
+                    target.tile->cb.dst_busy.jump.testBit(target.dst_node) ||
+                    tile.cb.src_deadend.jump.testBit(exit.src)))
+                    continue;
+                const auto key = std::pair{target.tile, target.dst_node};
+                if (key == std::pair{&start, anchor.dst} || prefix_by_arrival.contains(key))
+                    continue;
+                const pnr::RouteTileVisit visit{target.tile == &tile ? nullptr : target.tile};
+                if (!visit.accepted)
+                    continue;
+                if (!pnr::InputRepairBudget::expand())
+                    return true;
+                --search.label_limit;
+                pnr::countRouteSearchExpansion(pnr::RouteSearchEngine::repair_full);
+                search.timer.expand(repairNode(target.tile->coord, CB_NODE_DST, target.dst_node));
+                const int label = static_cast<int>(forward_prefixes.size());
+                prefix_by_arrival.emplace(key, label);
+                forward_arrivals[target.tile].setBit(target.dst_node);
+                forward_prefixes.push_back({tile, exit, *target.tile, target.dst_node, parent});
+                if (!retained && hops_left > 1)
+                    collect(collect, *target.tile, target.dst_node, label, hops_left - 1);
+            }
+            return prefix_stopped();
+        });
+    };
+    // Index short free prefixes by exact physical arrival while leaving leases to the replay.
+    // Called by joinGapBackward() and recursively for each new physical arrival.
+    // Each SRC can have several physical landings, each with its own leases and child exits.
+    if (prepared_trace && max_hops - anchor.depth >= prefix_hops)
+        collect_forward_prefixes(collect_forward_prefixes, start, anchor.dst, -1, prefix_hops);
+
     absl::flat_hash_map<std::tuple<int, int, int>, std::span<const Wire>> shared_prefixes;
     if (start.cb.dst_busy.jump.testBit(anchor.dst))
     {
@@ -3276,16 +3340,39 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
     {
         return pnr::fastSearch(forward, anchor, suffix, true);
     };
+    // Replay an exact proof with the ordinary GAP ownership and route-assembly checks.
+    // Called by joinGapBackward() for both existing and new forward prefixes.
+    const auto replay_forward_prefix = [&](auto &replay_prefix, int label,
+                                            const pnr::SearchJump *suffix) -> bool
+    {
+        const auto &hop = forward_prefixes[label];
+        const auto *next = suffix ? &suffix->landing : &search.finish;
+        const pnr::RouteTileVisit visit{
+            next == &hop.landing || &hop.departure == &hop.landing ? nullptr : &hop.landing};
+        if (!visit.accepted)
+            return false;
+        const pnr::SearchJump proof{hop.exit, hop.landing, hop.dst, suffix};
+        return hop.parent < 0 ? replay(&proof) : replay_prefix(replay_prefix, hop.parent, &proof);
+    };
+    // Keep the prefix jumps and their Tile visits on the stack for the stitched proof.
+    // Called by join() and recursively until it reaches the original forward anchor.
     const auto join = [&](Tile &tile, int dst, const pnr::SearchJump *suffix)
     {
         if (&tile == &start && dst == anchor.dst)
             return replay(suffix);
         const auto known = shared_prefixes.find({tile.coord.x, tile.coord.y, dst});
-        if (known == shared_prefixes.end())
-            return false;
-        const pnr::RouteTileVisit visit{suffix && &suffix->landing == &tile ? nullptr : &tile};
-        return visit.accepted && pnr::fullSearch(known->second, suffix, replay);
+        if (known != shared_prefixes.end())
+        {
+            const pnr::RouteTileVisit visit{suffix && &suffix->landing == &tile ? nullptr : &tile};
+            if (visit.accepted && pnr::fullSearch(known->second, suffix, replay))
+                return true;
+        }
+        const auto prefix = prefix_by_arrival.find({&tile, dst});
+        return prefix != prefix_by_arrival.end() &&
+               replay_forward_prefix(replay_forward_prefix, prefix->second, suffix);
     };
+    // Prove the full bridge from the exact anchor, a retained prefix, or a free prefix.
+    // Called by visitReverseRoute() at each attempted join.
     const auto expand = [&](Tile &tile, int dst)
     {
         if (!pnr::InputRepairBudget::expand())
@@ -3295,12 +3382,19 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
         search.timer.expand(repairNode(tile.coord, CB_NODE_DST, dst));
         return true;
     };
+    const auto matching_arrivals = [&](Tile &tile) -> const NodeMask *
+    {
+        const auto found = forward_arrivals.find(&tile);
+        return found == forward_arrivals.end() ? nullptr : &found->second;
+    };
+    // Borrow the exact DST mask for this Tile's short forward prefixes.
+    // Called by visitReverseRoute() before descending into other predecessors.
     const pnr::ReverseRouteSearch reverse{incoming_sources, expand, join, stopped,
-                                         anchor.tile.coord, prepared_trace};
+                                         anchor.tile.coord, prepared_trace, matching_arrivals};
     const int hops = std::min(max_hops - anchor.depth, pnr::dockingHopLimit(GROUNDING_RADIUS));
     return pnr::fullSearch(reverse, search.finish, search.gap.to_node, hops);
 }
-// Search backward from the retained DST using the prepared direction order when available.
+// Join short forward prefixes with the reverse proof and keep the angle-guided search as a fallback.
 // Called by RouteRepair::searchGap().
 
 // Test the exact GAP end and collect additional claims from active visits to this Tile.

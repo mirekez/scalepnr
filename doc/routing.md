@@ -175,9 +175,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `localSearch()` to Ground at the mapped LOCAL. When the reverse index is
      available, backward `fullSearch()` can follow incoming physical jumps
      from the retained DST to the forward anchor or meet an exact segment
-     carrying the same signal. Use the prepared backward directions to try
-     predecessor DSTs facing the forward anchor first. The forward engine checks
-     each jump and its ownership before Repair inserts it into the route.
+     carrying the same signal. Index up to three free forward hops within the
+     shared GAP allowance, then try exact joins to those DSTs before following
+     angle-ranked reverse predecessors. The forward engine checks each jump
+     and its ownership before Repair inserts it into the route.
      New forward branches of full search stay within the five-Tile square.
      A bounded reverse proof may rejoin through a detour outside the square.
      Reverse expansions use at most a quarter of the GAP label allowance.
