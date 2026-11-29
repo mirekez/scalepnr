@@ -709,9 +709,9 @@ pnr::PlaceSortingResult pnr::PlaceSorting::run(
                 // strictly better than the selected path was before the move.
                 // Equality would merely transfer the violation back and forth.
                 double after = slack(endpoint);
-                // At the same or worse slack, a neutral repair must not
-                // transfer the unresolved tie to another endpoint.
-                if (plateau && endpoint.slack_ns<=selected_endpoint.slack_ns+epsilon
+                // Preserve progress on equally or more critical paths even
+                // when the selected endpoint's own slack strictly improves.
+                if (endpoint.slack_ns<=selected_endpoint.slack_ns+epsilon
                     && std::abs(after-endpoint.slack_ns)<=epsilon
                     && criticalPathCount(endpoint,true)>criticalPathCount(endpoint,false))
                     return false;
