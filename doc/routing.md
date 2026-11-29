@@ -1278,6 +1278,9 @@ must be cleared.
 Each authoritative binding registration records the first and last fragment
 positions touching the Tile. Update those positions as the route is published
 so the Tile's owner index reads only the relevant span.
+Emit owners in registration order while reading those fragments. A binding
+appears once per typed node and qualifies for transit if any of its fragments
+does. Shared replicas contribute only explicitly reserved compact landings.
 
 Each net also indexes physical route bindings by complete endpoint identity:
 source instance and pin, sink instance and pin, and route identity. Appending a

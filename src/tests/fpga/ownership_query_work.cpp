@@ -132,7 +132,7 @@ void ownership_query_work_regression() {
     require(work.queries == query_count, "ownership query counter lost work");
     // The legacy index visits each full route for this Tile. Authoritative
     // registrations bound those visits even when the Tile is revisited later.
-    const size_t fragment_limit = authoritative ? 2600 : 4529;
+    const size_t fragment_limit = authoritative ? 2450 : 4466;
     bounded_work &= work.binding_resolutions <= Fixture::branches &&
                     work.fragment_visits <= fragment_limit &&
                     work.tile_builds == 1;
@@ -198,11 +198,19 @@ void ownership_query_work_regression() {
   takeoff.pos = 0; takeoff.local = 113; takeoff.joint = 114;
   takeoff.jump = 115; takeoff.dst = 116; takeoff.owns_landing = true;
   route.push_back(takeoff);
+  fpga::Wire transit = terminal;
+  transit.to = f.device.tile_grid[65].coord;
+  transit.jump = 117; transit.dst = 118;
+  route.push_back(transit);
   tile.cb.dst_busy.jump.setBit(110); tile.cb.dst_busy.jump.setBit(116);
   tile.cb.joint_busy.jump.setBit(111); tile.cb.joint_busy.jump.setBit(114);
   tile.cb.local_busy.local.setBit(112); tile.cb.local_busy.local.setBit(113);
   tile.cb.src_busy.jump.setBit(115);
+  tile.cb.src_busy.jump.setBit(117);
   fpga::registerNetRouteTilesFrom(f.net, route, first, 2);
+  const auto transit_owners = fpga::findNetOwnersByNode(tile, fpga::CB_NODE_DST, 110, true);
+  require(transit_owners.size() == 1 && transit_owners.front().binding_index == 2,
+          "later transit fragment did not qualify the earlier terminal owner");
   for (bool transit : {false, true})
     for (auto kind : {fpga::CB_NODE_SRC, fpga::CB_NODE_DST,
                       fpga::CB_NODE_JOINT, fpga::CB_NODE_LOCAL})
