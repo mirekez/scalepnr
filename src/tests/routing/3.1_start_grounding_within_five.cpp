@@ -1,5 +1,7 @@
 #include "Mesh.h"
 
+#include <array>
+
 namespace routing_engines
 {
 
@@ -67,11 +69,47 @@ static void groundThroughThreeJoints()
 // Check a free bridged departure and direct Grounding through a three-JOINT chain.
 // Called by case31() for adjacent-Tile and same-Crossbar Grounding.
 
-// Check exact anchor joins, compact Grounding and longer sink Crossbar paths.
-// Used by 3.1_start_grounding_within_five.
+static void groundTypedAcrossTwoRelays()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{1, 4}, first_relay{2, 4}, second_relay{3, 4}, sink{4, 4};
+    const auto task = connection(mesh, source, sink);
+    const auto takeoff = mesh.jump(source, first_relay, output_local, landing_node, 0, true);
+    const auto first_hop = mesh.jump(first_relay, second_relay, landing_node);
+    const auto last_hop = mesh.jump(second_relay, sink, landing_node);
+    constexpr std::array joints{15, 16, 17, 18, 19};
+    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, joints.front());
+    for (size_t i = 1; i < joints.size(); ++i)
+        mesh.arc(sink, CB_NODE_JOINT, joints[i - 1], CB_NODE_JOINT, joints[i]);
+    mesh.arc(sink, CB_NODE_JOINT, joints.back(), CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+
+    NodeMask pins;
+    pins.setBit(input_local);
+    size_t allowance = 8;
+    const auto docked = pnr::dockGrounding(mesh.tile(source), output_local, {},
+        mesh.tile(sink), pins, 5, 5, false, {}, nullptr, true, false, &allowance);
+    require(docked.success && allowance > 0,
+            "the typed two-relay join exhausted the allowance");
+    expectPath(docked.fragments, {takeoff, first_hop, last_hop,
+                                  mesh.pin(sink, input_local, false)});
+    Route route{mesh.pin(source, output_local, true)};
+    route.insert(route.end(), docked.fragments.begin(), docked.fragments.end());
+    mesh.store(task, std::move(route));
+    for (int joint : joints)
+        require(mesh.tile(sink).cb.joint_busy.jump.testBit(joint),
+                "the two-relay route omitted a terminal JOINT lease");
+    mesh.audit();
+}
+// Join a source anchor through two relays to a typed Grounding.
+// Called by case31() before the compact Grounding cases.
+// The loops create ordered arcs and check the independent lease for each JOINT.
+
 void case31()
 {
     groundThroughThreeJoints();
+    groundTypedAcrossTwoRelays();
     Mesh m;
     const Coord start{0, 2}, outside{3, 2}, boundary{4, 2}, sink{9, 2};
     auto task = connection(m, start, sink);
