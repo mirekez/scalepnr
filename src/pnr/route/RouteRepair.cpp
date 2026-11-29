@@ -2728,7 +2728,7 @@ static bool groundFromSiblingLanding(rtl::Net &net, size_t index, std::vector<Wi
     return false;
 }
 
-// Close retained gaps and publish the replacement to each affected binding.
+// Close retained gaps from the first active DST and publish the replacement to each affected binding.
 // Called by repairNetRouteGaps().
 bool RouteRepair::run()
 {
@@ -2949,7 +2949,7 @@ bool RouteRepair::run()
                          .debug_repair = debug_repair,
                          .label_limit = max_states,
                          .steps = {{start, gap.from_node, -1, 0, {}}},
-                         .path_dsts = {{gap.from.x, gap.from.y, gap.from_node}}};
+                         .path_departures = {{{gap.from.x, gap.from.y, gap.from_node}, 0}}};
         timer.add(RepairCounter::gap_labels);
         if (!foreign_terminal_cut)
             next(search, 0);
@@ -3367,7 +3367,7 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, size_t anchor_index)
         visit(visit, search.finish, search.gap.to_node, hops, nullptr);
 }
 
-// Search forward from the current repair DST to the retained boundary.
+// Search from the current repair DST to the retained boundary using active path claims in its Tile.
 // Called by RouteRepair::next(), RouteRepair::run() and RouteRepair::traceNearbyGapBackward().
 bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
 {
@@ -3417,18 +3417,19 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
 
     auto &type = *step.tile->cb_type;
     type.ensureDerivedMasks();
-    // Reconstruct temporary resource claims once for this recursion
-    // frame, not for every candidate SRC. A different node in the same
-    // Tile is legal.
+    // Only departures from this Tile can use its SRCs and JOINTs.
+    // A return through a different DST can use its remaining resources.
+    const auto [x, y] = step.tile->coord;
     NodeMask occupied = step.tile->cb.joint_busy.jump, path_sources;
-    for (int p = static_cast<int>(label_index); p >= 0; p = search.steps[p].parent)
+    for (auto visit = search.path_departures.lower_bound({x, y, -1});
+         visit != search.path_departures.end() &&
+         std::get<0>(visit->first) == x && std::get<1>(visit->first) == y;
+         ++visit)
     {
-        timer.add(RepairCounter::gap_parent_steps);
-        const auto &ancestor = search.steps[p];
-        if (ancestor.parent < 0 ||
-            !sameCoord(ancestor.edge.from, step.tile->coord))
+        timer.add(RepairCounter::gap_tile_path_steps);
+        if (visit->second == 0)
             continue;
-        const auto &w = ancestor.edge;
+        const auto &w = search.steps[visit->second].edge;
         if (w.jump >= 0)
             path_sources.setBit(w.jump);
         if (w.joint >= 0)
@@ -3502,6 +3503,8 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
             });
     }
 
+    // Descendant steps keep this entry alive while recording their own departures.
+    auto &departure = search.path_departures.at({x, y, step.dst});
     // Both modes share the lease checks and recursive hop below.
     bool route_found = false;
     const auto try_exit = [&](int src)
@@ -3668,7 +3671,8 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
             const auto key =
                 std::tuple{target.tile->coord.x, target.tile->coord.y,
                            target.dst_node};
-            if (!search.path_dsts.insert(key).second)
+            const auto [landing, inserted] = search.path_departures.try_emplace(key, 0);
+            if (!inserted)
             {
                 timer.add(RepairCounter::gap_seen);
                 traceRepairDecision("gap_jump", trace_src, trace_dst,
@@ -3695,11 +3699,13 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
             w.dst_wire_name = target.dst_wire;
             search.steps.push_back({target.tile, target.dst_node,
                                     static_cast<int>(label_index), step.depth + 1, w});
+            departure = search.steps.size() - 1;
             timer.add(RepairCounter::gap_labels);
             traceRepairDecision("gap_jump", trace_src, trace_dst,
                                 "descend");
-            route_found = next(search, search.steps.size() - 1, hop ? hop->suffix : nullptr);
-            search.path_dsts.erase(key);
+            route_found = next(search, departure, hop ? hop->suffix : nullptr);
+            departure = 0;
+            search.path_departures.erase(landing);
             if (route_found)
                 return true;
         }

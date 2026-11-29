@@ -5861,6 +5861,8 @@ static Wire gapCostHole() {
   return gap;
 }
 
+// Bound path claim lookups and verify SRC and JOINT checks on a return to the same Tile.
+// Called by the grounding_preemption executable's gap_parent_work mode.
 void gap_parent_work_regression()
 {
     GapCostProfile profile;
@@ -5889,17 +5891,15 @@ void gap_parent_work_regression()
         require(stats[C::gap_expanded] == 262144 &&
                     stats[C::gap_edges] > 8000000,
                 "ancestry test did not reproduce the broad convergent search");
-        // At most one ancestry pass per expanded state, not one per
-        // SRC/landing.
-        require(stats[C::gap_parent_steps] <= stats[C::gap_expanded] * 101,
-                "gap search repeatedly walked ancestry per candidate exit");
+        // Each path moves east, so no frame has an earlier visit to its Tile.
+        require(stats[C::gap_tile_path_steps] <= stats[C::gap_expanded],
+                "gap search inspected path steps in other Tiles");
     }
 
     for (bool alternate : {false, true})
     {
-        // The optimized scratch masks must still reject a joint and SRC used in
-        // an earlier visit, while allowing a second visit through other
-        // resources.
+        // Reject a JOINT and SRC used in an earlier visit, and allow a return
+        // through the free resources in the same Tile.
         Fixture small(3, 5);
         auto takeoff = small.edge({0, 1}, {1, 1}, 144, 200, 500, 0);
         takeoff.owns_landing = true;
@@ -5991,8 +5991,8 @@ void gap_parent_work_regression()
 
 }
 
-// Count real repair work with profiling on and off.
-// Used by the repair_statistics regression.
+// Verify expansion, overlap and Tile path claim counters with profiling on and off.
+// Called by the grounding_preemption executable's repair_statistics mode.
 void repair_statistics_regression()
 {
     struct ProfileEnvironment
@@ -6058,7 +6058,7 @@ void repair_statistics_regression()
     require(stats[C::gap_source_overlap] > 0 &&
                 stats[C::gap_source_overlap] <= stats[C::gap_unique] &&
                 stats[C::gap_source_overlap] <= stats[C::source_unique] &&
-                stats[C::gap_parent_steps] > 0 &&
+                stats[C::gap_tile_path_steps] > 0 &&
                 stats[C::source_parent_steps] == 0,
             "repair overlap or recursive source lease accounting is incorrect");
     std::ostringstream out;
@@ -6868,8 +6868,9 @@ void unbound_deadline_frontier_regression()
 // no new label could fit. The captured stage made 19 million such capacity
 // rejections. This abstract fan-in fills 64 labels at the first expansion;
 // its 63 queued arrivals each expose 128 more exits. Keep those real free
-// arcs: failure must be read-only, and a goal already queued at saturation
-// must still succeed, including a two-JOINT terminal Grounding.
+// arcs: failure must preserve route ownership, and queued completion must
+// succeed at saturation, including a two-JOINT terminal Grounding.
+// Called by the grounding_preemption executable's gap_saturated_frontier mode.
 void gap_saturated_frontier_regression()
 {
     struct ProfileScope
@@ -6989,11 +6990,11 @@ void gap_saturated_frontier_regression()
                 "failed saturated gap search changed leases or registrations");
         std::printf(
             "Saturated gap: mode=%d complete=%d labels=%llu edges=%llu "
-            "parent_steps=%llu\n",
+            "tile_path_steps=%llu\n",
             mode, done,
             (unsigned long long)stats[fpga::RepairCounter::gap_labels],
             (unsigned long long)stats[fpga::RepairCounter::gap_edges],
-            (unsigned long long)stats[fpga::RepairCounter::gap_parent_steps]);
+            (unsigned long long)stats[fpga::RepairCounter::gap_tile_path_steps]);
         require(stats[fpga::RepairCounter::gap_labels] == 64,
                 "fixture did not reach the exact recursive label bound");
         require(stats[fpga::RepairCounter::gap_edges] <= 256,

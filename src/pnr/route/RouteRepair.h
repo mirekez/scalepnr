@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string_view>
 
@@ -35,7 +36,7 @@ enum class RepairCounter : unsigned
     source_seen,
     gap_limit,
     source_limit,
-    gap_parent_steps,
+    gap_tile_path_steps,
     source_parent_steps,
     shared_edge_checks,
     owner_checks,
@@ -75,7 +76,7 @@ inline constexpr std::array<std::string_view, unsigned(RepairCounter::count)>
                        "source_seen",
                        "gap_limit",
                        "source_limit",
-                       "gap_parent_steps",
+                       "gap_tile_path_steps",
                        "source_parent_steps",
                        "shared_edge_checks",
                        "owner_checks",
@@ -373,7 +374,9 @@ struct RouteRepair
         bool debug_repair;
         size_t label_limit;
         std::vector<GapStep> steps;
-        std::set<std::tuple<int, int, int>> path_dsts;
+        // Active DSTs grouped by Tile. A nonzero value identifies the
+        // child label that records this DST's outgoing hop.
+        std::map<std::tuple<int, int, int>, size_t> path_departures;
         int reached = -1;
         Wire grounding;
 
