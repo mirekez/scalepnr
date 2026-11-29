@@ -160,7 +160,7 @@ static bool visitReverseRoute(
                 !tile->isPinNodeLeased(local) && !inputLocalReserved(*tile, local))
                 predecessors |= type.dsts_reaching_local.get(local).jump;
 
-        fullSearch(predecessors, 0, CB_MAX_NODES, [&](int previous)
+        const auto visit_previous = [&](int previous)
         {
             if (search.stopped())
                 return true;
@@ -172,11 +172,31 @@ static bool visitReverseRoute(
                     : visitReverseRoute(search, *tile, previous, hops - 1, &hop, active);
                 return joined;
             }, src);
-        });
+        };
+        const DirectionMasks *directions = nullptr;
+        if (search.prepared_trace)
+        {
+            const auto &by_tile = search.prepared_trace->dst_directions;
+            const auto found = by_tile.find(tile);
+            if (found != by_tile.end())
+                directions = &found->second;
+        }
+        if (directions)
+        {
+            const Coord angle = search.anchor - tile->coord;
+            BackwardDstCursor order;
+            for (int previous; (previous = fastSearch(directions, angle, order, predecessors)) >= 0;)
+                if (visit_previous(previous))
+                    break;
+        }
+        else
+            fullSearch(predecessors, 0, CB_MAX_NODES, visit_previous);
     });
     active.erase(key);
     return joined;
 }
+// Try predecessors toward the forward anchor first while preserving full reverse enumeration.
+// Called by fullSearch() and recursively by visitReverseRoute().
 
 bool fullSearch(const ReverseRouteSearch &search, Tile &tile, int dst, int max_hops)
 {
