@@ -65,7 +65,7 @@ void RouteDiagnostic::finish_anchor(size_t queued,
                    << " cancelled=" << trace.cancelled
                    << " failed_states=" << trace.failed_states
                    << " failure_cache_hits=" << trace.failure_cache_hits
-                   << '\n';
+                   << " timed_out=" << trace.timed_out << '\n';
     if (audit)
         *audit << "FORWARD_AUDIT_END expanded=" << trace.expanded
                << " unique=" << seen.size()
@@ -73,7 +73,8 @@ void RouteDiagnostic::finish_anchor(size_t queued,
                << " physical_toward=" << toward << " physical_away=" << away
                << " physical_level=" << level
                << " speculative_deadend_skips=" << speculative_deadend_skips
-               << " cancelled=" << trace.cancelled << '\n';
+               << " cancelled=" << trace.cancelled
+               << " timed_out=" << trace.timed_out << '\n';
 }
 
 // Save the Tile's original Crossbar state on its first visit by this diagnostic scope.

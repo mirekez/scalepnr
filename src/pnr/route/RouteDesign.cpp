@@ -2532,12 +2532,12 @@ bool traceFixedConnection(
     {
         report->start_expanded |= trace.expanded != 0;
         report->start_accepted |= trace.success || trace.expanded > 1;
-        report->exhausted = !trace.success && !trace.budget_exhausted;
+        report->exhausted = !trace.success && !trace.budget_exhausted && !trace.timed_out;
         report->root_tried |= trace.root_tried;
     }
 
     // Use only endpoint paths already proved by bounded Grounding on arrival.
-    if (!trace.success && !trace.cancelled && !trace.budget_exhausted &&
+    if (!trace.success && !trace.cancelled && !trace.budget_exhausted && !trace.timed_out &&
         !blocked_paths.empty() && !router->routeStageSearchCancelled())
     {
         const NodeMask incoming = incomingDstMaskForRouteTile(to);

@@ -14,7 +14,7 @@ void case22AttemptBudget()
     using namespace fpga;
     using namespace std::chrono_literals;
     Mesh mesh;
-    const Coord source{1, 1}, relay{5, 3}, sink{9, 7};
+    const Coord source{1, 1}, relay{5, 3}, alternate{2, 8}, sink{9, 7};
     auto task = connection(mesh, source, sink);
     task.net_name = "trace_with_expired_budget";
     auto requester = connection(mesh, {1, 8}, {9, 8});
@@ -22,19 +22,25 @@ void case22AttemptBudget()
     Route expected{mesh.pin(source, output_local, true),
                    mesh.jump(source, relay, output_local, landing_node, 0, true),
                    mesh.jump(relay, sink, landing_node)};
+    Route alternate_path{mesh.jump(alternate, sink, output_local, landing_node, 0, true)};
     Route terminal;
     mesh.ground(terminal, sink, landing_node);
     expected.insert(expected.end(), terminal.begin(), terminal.end());
+    alternate_path.insert(alternate_path.end(), terminal.begin(), terminal.end());
     mesh.finalize();
 
     pnr::Docking docking;
     size_t sink_probes = 0;
     bool delay_relay = true, delay_grounding = false;
+    bool cancel_on_relay = false, stage_cancelled = false;
+    const std::function<bool()> cancelled = [&] { return stage_cancelled; };
+    docking.search_cancel = &cancelled;
     docking.sink = [&](Tile &tile, int dst, bool, Route &input)
     {
         if (tile.coord == relay && delay_relay)
         {
             std::this_thread::sleep_for(1100ms);
+            stage_cancelled = cancel_on_relay;
             return false;
         }
 
@@ -57,13 +63,13 @@ void case22AttemptBudget()
         require(!mesh.router.routeStageSearchCancelled(), "Moving inherited an elapsed-time budget");
         require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
                 "trace continued across the relay after the root deadline");
-        require(trace.cancelled && !trace.budget_exhausted && trace.expanded > 0,
+        require(trace.timed_out && !trace.cancelled && !trace.budget_exhausted && trace.expanded > 0,
                 "root expiration was lost or reported as state exhaustion");
         require(trace.fragments.empty() && sink_probes == 0,
                 "timed-out trace reached the terminal or retained a prefix");
         delay_relay = false;
         require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0) &&
-                    !trace.cancelled && sink_probes == 1,
+                    !trace.timed_out && !trace.cancelled && sink_probes == 1,
                 "a new search root inherited the previous timeout");
         const auto reports = [&](std::string_view route, std::string_view operation)
         {
@@ -82,8 +88,32 @@ void case22AttemptBudget()
     delay_grounding = true;
     require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
             "trace accepted Grounding after the root deadline");
-    require(trace.cancelled && trace.fragments.empty() && sink_probes == 2,
+    require(trace.timed_out && !trace.cancelled && trace.fragments.empty() && sink_probes == 2,
             "an expired Grounding retained fragments or failed to cancel");
+
+    delay_grounding = false;
+    delay_relay = true;
+    const pnr::RouteStartNodes starts{
+        {&mesh.tile(source), output_local, CB_NODE_LOCAL},
+        {&mesh.tile(alternate), output_local, CB_NODE_LOCAL}};
+    const auto scan = [&]
+    {
+        return pnr::routeForwardToPlacement(starts, docking, 64, nullptr, {}, sink,
+            nullptr, nullptr, {}, pnr::RouteSearchEngine::moving_destination, 8, true);
+    };
+    // Run ordered Moving anchors with one state allowance and separate elapsed timers.
+    // Called for the retry and the stage cancellation control.
+    const auto second = scan();
+    require(second.success && second.anchor == 1 && !second.cancelled && sink_probes == 3,
+            "Moving skipped the second anchor after the first root's elapsed timeout");
+    expectPath(second.fragments, alternate_path);
+    mesh.audit();
+
+    cancel_on_relay = true;
+    const auto stopped_scan = scan();
+    require(!stopped_scan.success && stopped_scan.cancelled && stopped_scan.anchor == 0 &&
+                sink_probes == 3,
+            "Moving tried another anchor after stage cancellation");
 
     auto &crossbar = *mesh.tile(sink).cb_type;
     const auto slow_local = [](pnr::LocalPath)
