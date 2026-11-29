@@ -301,6 +301,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Deeper tracing continues in distance order with the remaining allowance.
      Destination relocation checks each retained branch's arrival and first
      jump for legal packing and Grounding before extending any branch farther.
+     A typed Grounding that starts at a free retained DST acquires the DST in
+     its first arc. A new jump reaching typed Grounding owns its own landing.
    7.15. **Branch from a physical jump within one Crossbar.** A retained
      compact jump or typed SRC-to-DST jump can supply a Moving branch point
      when its arrival is in the same Crossbar as its departure.

@@ -1492,20 +1492,31 @@ bool Docking::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
 
     const size_t first = path.size();
     path.insert(path.end(), terminal.begin(), terminal.end());
-    if (first && !terminal.empty() && terminal.front().type == fpga::Wire::WIRE_ROUTE_EDGE)
+    if (!terminal.empty() && terminal.front().type == fpga::Wire::WIRE_ROUTE_EDGE)
     {
-        auto &previous = path[first - 1];
-        const auto &entry = path[first];
-        if (previous.type == fpga::Wire::WIRE_CROSSBAR && previous.jump >= 0 &&
-            entry.from_node_type == fpga::CB_NODE_DST && entry.from_node == previous.dst &&
-            entry.from == previous.to)
-            previous.owns_landing = true;
+        auto &entry = path[first];
+        if (first)
+        {
+            auto &previous = path[first - 1];
+            if (previous.type == fpga::Wire::WIRE_CROSSBAR && previous.jump >= 0 &&
+                entry.from_node_type == fpga::CB_NODE_DST && entry.from_node == previous.dst &&
+                entry.from == previous.to)
+                previous.owns_landing = true;
+        }
+        else if (type == fpga::CB_NODE_DST && !root_dst &&
+                 entry.from_node_type == fpga::CB_NODE_DST && entry.from_node == node &&
+                 entry.from == tile.coord)
+        {
+            // The retained jump's landing was opened by a cut. This first
+            // typed arc supplies its lease when the repaired route is claimed.
+            entry.owns_from = true;
+        }
     }
     return true;
 }
-// Append a proved terminal while its attempt still has time.
+// Append a proved terminal and assign ownership of its arrival.
 // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
-// Each terminal fragment carries its own coordinates and typed resources.
+// The terminal-only check needs each fragment's coordinates and resource type.
 
 // Preserve a blocked landing for the caller's later targeted cut attempt.
 // Called by TraceRouteForward::next().
