@@ -1,5 +1,6 @@
 #include "RoutePreemption.h"
 #include "RouteRepair.h"
+#include "RouteSource.h"
 #include "SourceInputFixture.h"
 #include <array>
 #include <filesystem>
@@ -566,25 +567,44 @@ void route_region_replay_regression()
     router.route_stage_deadline_enabled = router.route_stage_deadline_expired =
         false;
     fpga::resetRepairStatistics();
-    const auto before_repair = f.routingState();
+    auto before_repair = f.routingState();
+    const auto source = rtl::routeSourceEndpoint(f.task.from, f.task.from_port);
+    const auto trigger_name = b.route_name;
     const bool complete =
         router.repairTaskGaps(f.task, f.trigger_index, request_budget);
+    const auto after_repair = f.routingState();
     const auto work = fpga::repairStatistics();
     std::cout << "captured region repair complete=" << complete
-              << " expanded=" << work[fpga::RepairCounter::source_expanded]
+              << " expanded=" << work[fpga::RepairCounter::gap_expanded]
               << " cuts=" << router.route_stats.preempt_success
-              << " pending=" << router.pending_route_todo.size() << std::endl;
-    require(!complete && fpga::hasRouteGaps(route),
-            "repair crossed an occupied transit instead of preserving the gap");
-    require(f.routingState() == before_repair,
-            "failed repair changed a captured binding");
-    require(router.pending_route_todo.empty() &&
-                router.route_stats.preempt_success == 0,
-            "failed repair cut or deferred an existing route");
-    require(work[fpga::RepairCounter::source_expanded] > 0 &&
-                work[fpga::RepairCounter::source_expanded] <= request_budget,
+              << " restarts=" << router.repair_restart_todo.size() << std::endl;
+    require(!complete, "GAP search crossed an occupied transit");
+    require(!after_repair.contains(trigger_name) || after_repair.at(trigger_name).first.empty(),
+            "exhausted GAP retained the failed binding's leases");
+    const auto is_restarted_source = [&](const pnr::RouteDesign::RouteTask &restart)
+    {
+        return restart.net == f.task.net &&
+               rtl::routeSourceEndpoint(restart.from, restart.from_port) == source;
+    };
+    require(!router.repair_restart_todo.empty() &&
+                std::ranges::all_of(router.repair_restart_todo, is_restarted_source) &&
+                std::ranges::any_of(router.repair_restart_todo, [&](const auto &restart)
+                { return restart.to == f.task.to && restart.to_port == f.task.to_port; }),
+            "failed GAP did not requeue its exact source and sink");
+    for (const auto &restart : router.repair_restart_todo)
+        before_repair.erase(restart.net_name);
+    for (const auto &[name, state] : before_repair)
+        require(after_repair.contains(name) && after_repair.at(name) == state,
+                "failed GAP changed a binding outside its released source: " + name);
+    require(router.pending_route_todo.empty() && router.route_stats.preempt_success == 0,
+            "failed GAP cut transit or replaced the ordinary pending queue");
+    require(work[fpga::RepairCounter::gap_expanded] > 0 &&
+                work[fpga::RepairCounter::gap_expanded] <= request_budget &&
+                work[fpga::RepairCounter::source_expanded] == 0,
             "captured repair exceeded the requester work budget");
     require(f.task.from->coord == C{55, 6} && f.task.to->coord == C{38, 14},
             "wire repair moved a captured endpoint");
     f.audit();
 }
+// Replay a captured transit obstruction, then check stage cancellation and GAP release independently.
+// Called by the route_region_replay mode in grounding_preemption().

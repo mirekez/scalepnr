@@ -14,7 +14,7 @@ Report the starting DST of a GAP when the Fanouts stage deadline has expired.
 
 - The managed attempt reports an expired stage and returns failure.
 - The failure location names the starting DST of the unresolved GAP.
-- Release the affected physical source route.
+- Preserve the live GAP and affected route for terminal stage diagnostics.
 - The stopped stage receives no new ordinary routing tasks.
 - The foreign Takeoff retains its route and occupied nodes.
 - Audit the remaining leases and registrations.
@@ -25,6 +25,6 @@ Report the starting DST of a GAP when the Fanouts stage deadline has expired.
 
 ## History
 
-Documented the deadline control after aligning it with managed GAP release.
+Documented the deadline control and its preserved GAP for diagnostics.
 
 Connectivity and names are vendor-agnostic.

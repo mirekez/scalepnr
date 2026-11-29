@@ -282,14 +282,7 @@ struct RouteRepair
     };
 
 
-    struct SharedRepairEdge
-    {
-        Coord to;
-        int dst = -1;
-        int joint = -1;
-        int joint2 = -1;
-        int local = -1;
-    };
+    using SharedRepairEdge = pnr::SharedSearchJump;
 
     struct RepairPhaseTimer
     {
@@ -347,7 +340,7 @@ struct RouteRepair
         std::vector<Wire> next;
     };
 
-    using SharedRepairEdges = std::array<SharedRepairEdge, CB_MAX_NODES>;
+    using SharedRepairEdges = pnr::SharedSearchJumps;
 
     // One missing segment. The label history serves the search budget, path
     // reconstruction and diagnostics. A recursive call owns its own cursor.
@@ -374,12 +367,6 @@ struct RouteRepair
         // Read the selected jumps in driver-to-sink order.
         // Called by RouteRepair::run() once the search reaches the boundary.
         void buildBridge(std::vector<Wire> &bridge) const;
-
-        // Reused only for the last expanded incoming DST.
-        SharedRepairEdges shared_edges{};
-        NodeMask shared_sources;
-        Tile *shared_tile = nullptr;
-        int shared_dst = -1;
     };
 
     // Bind retained route boundaries and ownership checks to the shared engines.
@@ -396,10 +383,8 @@ struct RouteRepair
     // Validate a physical departure and record it for the GAP splice.
     // Called by RouteRepair::searchGap().
     std::optional<size_t> visitGapHop(GapSearch &search, const pnr::SearchPosition &position,
+                                     const pnr::CrossbarSearchLimits &limits,
                                      pnr::CrossbarExit exit, const TileJumpTarget &target);
-    // Find the exact currently leased departures of this GAP's source tree.
-    // Called by RouteRepair::enterGap() and RouteRepair::visitGapHop().
-    static const NodeMask &sharedGapExits(GapSearch &search, Tile &tile, int dst);
 
     // Build a typed repair-node key from Tile coordinates and a node number.
     // Called by RouteRepair::RepairSuccessorSearch::sourceAvailable(), RouteRepair::enterGap(),
@@ -421,10 +406,10 @@ struct RouteRepair
                                     const RepairNode &to,
                                     std::string_view result);
     // Find the exact departures already carried by the physical source at this DST.
-    // Called by RouteRepair::sharedGapExits().
+    // Called by RouteRepair::enterGap().
     static void collectSharedRepairEdges(Tile &tile, int dst,
                                          const rtl::NetRouteBinding &source,
-                                         NodeMask &found, SharedRepairEdges &edges);
+                                         SharedRepairEdges &edges);
 
     rtl::Net &net;
     size_t binding_index;

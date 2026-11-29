@@ -1,30 +1,30 @@
 # repair_statistics
-Verify Repair profiling and preserve the expected routed paths.
-Reuse the retained-GAP source completion policy fixture.
-Run the same four repairs with profiling disabled and enabled.
-Two corridor lengths exercise different amounts of routing work.
-Each length includes an allowed-cut and a refused-cut case.
-Disabled profiling must leave repair call counters at zero.
-An unrelated net filter must suppress both GAP and source counters.
-A binding-name filter must select the intended connection.
-Filtering must not depend only on the logical net name.
-Count eight GAP calls across the four selected cases.
-Count four immediately cancelled calls.
-Count four real free source searches.
-Do not report any reused cached frontiers.
-Count two successful GAP completions.
-Count two successful source completions.
-Success counts must agree with installed complete routes.
-The straight corridors must not require repeated node expansions.
-Count common nodes visited by GAP and source searches within their unique counts.
-The existing GAP walker reports its parent reconstruction work.
-Recursive source leasing must report zero parent-chain lease checks.
-Preserve completed paths, refused cuts, callback counts, and owner audits.
-Reconnect a retained Grounding across two reverse SRC expansions.
-Check the installed path and the numeric predecessor decision.
-Require reverse phase time in both binding records and stage totals.
-Print totals using the documented parseable repair record format.
-The record must identify its supplied context and GAP call count.
-Resetting profiling must clear accumulated counters.
-History tracked one uncached source search per repair and the profiling filters.
-The retained Grounding case added reverse timing and decision coverage.
+
+Check diagnostics for production Repair of retained GAPs.
+The corridor fixtures have two lengths and two terminal lease states.
+A stateful callback also cancels each case before search.
+The same expected routes apply with profiling enabled and disabled.
+
+Profiling disabled leaves the totals empty.
+A filter for another route suppresses all matching GAP records.
+A binding name selects the intended route on its underlying Net.
+The selected calls record four cancellations and four search attempts.
+Only the two open corridors report successful GAP repair.
+No retained GAP starts a separate driver trace.
+
+Straight corridors must finish without repeated node expansions.
+A complete branch records its Tile path reconstruction work.
+The printed totals identify the requested context and call count.
+Resetting profiling clears the accumulated counters.
+All cases audit Crossbar leases against the registered owners.
+
+A second fixture has a leased Takeoff and retained Grounding.
+It repairs the middle GAP over two physical jumps.
+The profile identifies the operation as a GAP repair.
+The trace records the exact final SRC and the retained landing DST.
+The resulting path keeps all three jumps and the original Grounding.
+
+## History
+
+This test originally measured source restart and overlap counts.
+It now checks the retained GAP search and numeric landing decisions.

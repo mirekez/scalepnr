@@ -8,7 +8,7 @@ Exercise destination Moving when a foreign transit binding occupies the SRC at (
 
 The foreign trunk starts at (3, 0) and grounds its sink at (1, 0).
 The requesting sink can move to a position reached through the released node.
-The open control adds an alternate departure from (7, 0) through SRC305.
+The open control uses SRC305 and reconnects the retained (5, 0) DST.
 The closed control omits that departure and keeps the same occupied exit.
 
 ## Checks
@@ -27,4 +27,4 @@ finishing. Lease checks expose partial owner release, and the queue checks
 expose a missing, repeated, or deferred fresh attempt.
 
 ## History
-Updated the exhaustion check when Moving began restarting the whole source tree.
+Updated the exhaustion check to validate the released trunk at the stage queue.

@@ -65,13 +65,15 @@ static void checkRetainedLimit(bool relocate)
                     pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
                 "the retained search limit hid the free second Takeoff");
     const auto expanded = work(Engine::moving_destination) - before;
-    require(expanded > 0 && expanded <= 32776,
-            "the placed probe spent " + std::to_string(expanded) + " states before reaching a legal fallback");
+    const size_t max_states = relocate ? 32776 : 16;
+    require(expanded > 0 && expanded <= max_states,
+            "the placed probe spent " + std::to_string(expanded) +
+                " states before reaching a legal fallback, limit " + std::to_string(max_states));
     expectPath(mesh.route(seed), trunk);
     expectPath(mesh.route(branch), expected);
     mesh.audit();
 }
-// Check the bounded retained search with a free driver exit or destination relocation.
+// Check an immediate driver Takeoff before deep tracing and the bounded probe before relocation.
 // Called by case721().
 // The corridor needs two wired departures per Tile to exceed the placed probe allowance.
 

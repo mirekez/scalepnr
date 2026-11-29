@@ -104,6 +104,9 @@ struct Transit
 
 Transit occupyJump(Mesh &mesh, const Wire &jump, bool landing_only = false);
 
+// Verify an exhausted cut's queued trunk and complete it through its stage dispatcher.
+void routeReleasedTransit(Mesh &mesh, const Task &task, const Route &expected, bool moving);
+
 // Run the fixed-endpoint forward search from a LOCAL or retained DST.
 // Used where a test must isolate the angle-guided engine from task dispatch.
 bool fixedTrace(Mesh &mesh, const Task &task, Coord start, int node, Route &route,

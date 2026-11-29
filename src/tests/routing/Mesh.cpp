@@ -512,11 +512,40 @@ Transit occupyJump(Mesh &mesh, const Wire &jump, bool landing_only)
                    mesh.jump(jump.to, continuation, jump.dst, 72, 7),
                    mesh.jump(continuation, sink, 72, 73, 7)};
     mesh.ground(original, sink, 73);
-    Route bypass{original[0], original[1], mesh.jump(departure, continuation, 70, 72, 8)};
+    Route bypass{original[0], original[1]};
+    if (landing_only)
+        bypass.push_back(mesh.jump(departure, continuation, 70, 72, 8));
+    else
+    {
+        bypass.push_back(original[2]);
+        bypass.push_back(mesh.jump(jump.from, continuation, 71, 72, 8));
+    }
     bypass.insert(bypass.end(), original.end() - 3, original.end());
     const size_t binding = mesh.store(task, original);
     return {std::move(task), std::move(original), std::move(bypass), binding};
 }
+// Lease a transit owner with a GAP bypass at its retained boundary or an ordinary restart path.
+// Called by the numbered occupied Takeoff, Grounding and Repair fixtures.
+
+void routeReleasedTransit(Mesh &mesh, const Task &task, const Route &expected, bool moving)
+{
+    auto &router = mesh.router;
+    const auto &restarts = router.repair_restart_todo;
+    require(restarts.size() == 1 && restarts.front().net == task.net &&
+                restarts.front().from == task.from && restarts.front().to == task.to &&
+                !restarts.front().fanout && mesh.route(task).empty(),
+            "failed GAP Repair did not release and queue the exact transit trunk");
+    std::vector<Task> deferred_sources;
+    const auto batch = router.routeRepairRestarts(
+        moving ? "Moving Trunks" : "Basic routing", 64, moving, nullptr, deferred_sources);
+    require(!batch.failed && batch.attempted == 1 && batch.completed == 1 &&
+                restarts.empty() && deferred_sources.empty(),
+            "the stage did not complete the queued transit trunk");
+    expectPath(mesh.route(task), expected);
+}
+// Verify the released owner and the exact ordinary route built by the restart queue.
+// Called by 2.1_finish_to_local_also_preemption.cpp, 7.18_moving_rechecks_takeoff_after_packing.cpp
+// and 8.3_moving_trunks_move_grounding_preemption.cpp.
 
 // Run the normal fixed-endpoint trace using a LOCAL or a retained DST.
 // Used by the forward exhaustion and Docking boundary regressions.

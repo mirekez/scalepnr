@@ -527,7 +527,7 @@ bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position
             const RouteTileVisit entrance{!replaying && target.tile != &tile ? target.tile : nullptr};
             if (!entrance.accepted)
                 continue;
-            const auto label = search.visit(position, exit, target);
+            const auto label = search.visit(position, limits, exit, target);
             if (!label)
                 continue;
             const SearchPosition child{*target.tile, target.dst_node, *label, position.depth + 1};

@@ -3,6 +3,7 @@
 #include "Crossbar.h"
 #include <absl/functional/function_ref.h>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 
@@ -75,12 +76,25 @@ struct SearchJump
     const SearchJump *suffix;
 };
 
+// Exact departures that this frame may borrow from the same physical signal.
+struct SharedSearchJump
+{
+    fpga::Coord to;
+    int dst = -1;
+    int joint = -1;
+    int joint2 = -1;
+    int local = -1;
+};
+
+using SharedSearchJumps = std::map<int, SharedSearchJump>;
+
 struct CrossbarSearchLimits
 {
     NodeMask used_sources;
     NodeMask used_locals;
     NodeMask used_joints;
     NodeMask shared_sources;
+    SharedSearchJumps shared_jumps;
 };
 
 struct SearchPosition
@@ -106,7 +120,8 @@ struct ForwardRouteSearch
     RouteNetBudget *net_budget;
     absl::FunctionRef<SearchStep(const ForwardRouteSearch &, const SearchPosition &,
                                  CrossbarSearchLimits &, bool)> enter;
-    absl::FunctionRef<std::optional<size_t>(const SearchPosition &, CrossbarExit, const fpga::TileJumpTarget &)> visit;
+    absl::FunctionRef<std::optional<size_t>(const SearchPosition &, const CrossbarSearchLimits &,
+                                            CrossbarExit, const fpga::TileJumpTarget &)> visit;
     absl::FunctionRef<void(const SearchPosition &, const fpga::TileJumpTarget &)> backtrack;
     absl::FunctionRef<bool()> stopped;
     absl::FunctionRef<bool()> has_capacity;

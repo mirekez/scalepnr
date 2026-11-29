@@ -46,7 +46,8 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
   }
   if (repairable) {
     f.edge({7, 0}, {6, 0}, 600, 305, 750);
-    f.edge({6, 0}, {1, 0}, 750, 405, 700);
+    f.edge({6, 0}, busy_src ? fpga::Coord{5, 0} : fpga::Coord{1, 0},
+           750, 405, busy_src ? owner_dst : 700);
   }
   for (auto &cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
   f.device.rebuildIncomingDstMasks();
@@ -110,7 +111,7 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
     require(router.pending_route_todo.empty(),
         "Moving left repair work in the ordinary pending queue");
 
-    if (repairable) {
+    if (repairable && busy_src) {
       const auto &victim = owner->routes.at(owner_binding);
       const auto &retained = victim.owner->wires.at(victim.route_index);
       require(router.repair_restart_todo.empty() &&
@@ -137,11 +138,27 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
       require(router.repair_restart_todo.size() == 1 &&
               router.repair_restart_todo.front().net == owner &&
               router.repair_restart_todo.front().from == owner_source &&
-              router.repair_restart_todo.front().to == owner_sink,
+              router.repair_restart_todo.front().to == owner_sink &&
+              !router.repair_restart_todo.front().fanout,
           "Moving did not queue exactly one fresh restart for the displaced owner");
       f.auditAll();
 
       std::vector<pnr::RouteDesign::RouteTask> moving_source_retries;
+      if (repairable) {
+        const auto completed = router.routeRepairRestarts("Moving destinations", 64, true, nullptr,
+                                                         moving_source_retries);
+        const auto &victim = owner->routes.at(owner_binding);
+        const auto &restored = victim.owner->wires.at(victim.route_index);
+        require(!completed.failed && completed.attempted == 1 && completed.completed == 1 &&
+                router.repair_restart_todo.empty() && fpga::isRouteComplete(restored) &&
+                std::any_of(restored.begin(), restored.end(), [](const auto &hop) {
+                  return hop.from == fpga::Coord{7, 0} && hop.jump == 305;
+                }) && fpga::isRouteComplete(binding.owner->wires[binding.route_index]),
+            "ordinary routing did not use the free bypass around the occupied GAP start");
+        f.auditAll();
+        return;
+      }
+
       std::string failure;
       try {
         router.routeRepairRestarts("Moving destinations", 64, true, nullptr,
@@ -163,6 +180,8 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
   }
   f.auditAll();
 }
+// Verify the requester and the protected, repaired, or requeued owner after the cut.
+// Called by moving_source_exit_preemption_regression() for SRC and DST controls.
 } // namespace
 
 // Exercise protected, repairable and unreachable transit owners at the selected exit.

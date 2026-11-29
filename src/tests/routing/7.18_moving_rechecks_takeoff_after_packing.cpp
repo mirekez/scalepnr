@@ -72,7 +72,8 @@ void case718()
     expectPath(mesh.route(trigger), expected);
     expectPath(mesh.route(sibling), new_sibling);
     expectPath(mesh.route(stable), trunk);
-    expectPath(mesh.route(unrelated), foreign_bypass);
+    routeReleasedTransit(mesh, unrelated, foreign_bypass, true);
+    expectPath(mesh.route(trigger), expected);
     require(router.route_stats.preempt_success == 1,
             "the rejected placement must leave its Takeoff owner intact");
     mesh.audit();

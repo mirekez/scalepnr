@@ -1097,12 +1097,11 @@ static void visitRepairTileBindings(Tile &tile, absl::FunctionRef<void(rtl::Net 
 }
 
 // Find the exact departures already carried by the physical source at this DST.
-// Called by RouteRepair::sharedGapExits().
+// Called by RouteRepair::enterGap().
 void RouteRepair::collectSharedRepairEdges(
     Tile &tile, int dst, const rtl::NetRouteBinding &source,
-    NodeMask &found, SharedRepairEdges &edges)
+    SharedRepairEdges &edges)
 {
-    found = {};
     auto *observations = RepairPhaseTimer::current;
     auto inspect = [&](rtl::Net &net, size_t index)
     {
@@ -1188,14 +1187,15 @@ void RouteRepair::collectSharedRepairEdges(
             if (src < 0 || src >= CB_MAX_NODES || edge.dst < 0 ||
                 !routeUsesNode(*route, tile, CB_NODE_SRC, src, false, true))
                 continue;
-            found.setBit(src);
-            edges[src] = edge;
+            edges.insert_or_assign(src, edge);
         }
 
     };
 
     visitRepairTileBindings(tile, inspect);
 }
+// Collect proven shared departures from the current DST into one recursive frame.
+// Called by RouteRepair::next() when its first busy SRC needs an owner proof.
 
 // The configured cap bounds fast free probes, not a later explicit-budget retry.
 // Called by RouteRepair::searchFromDriver() and routeUnboundWithPolicies().
@@ -3143,10 +3143,10 @@ void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget)
             return pnr::SearchStep::done;
         return step;
     };
-    const auto visit = [&](const pnr::SearchPosition &position, pnr::CrossbarExit exit,
-                           const TileJumpTarget &target)
+    const auto visit = [&](const pnr::SearchPosition &position, const pnr::CrossbarSearchLimits &limits,
+                           pnr::CrossbarExit exit, const TileJumpTarget &target)
     {
-        return visitGapHop(search, position, exit, target);
+        return visitGapHop(search, position, limits, exit, target);
     };
     const auto backtrack = [&](const pnr::SearchPosition &position, const TileJumpTarget &target)
     {
@@ -3358,41 +3358,27 @@ pnr::SearchStep RouteRepair::enterGap(GapSearch &search, const pnr::SearchPositi
 
     if (step.tile->cb.dst_busy.jump.testBit(step.dst) && step.tile->cb.src_busy.jump != NodeMask{})
     {
-        const auto candidates = sharedGapExits(search, *step.tile, step.dst) & step.tile->cb.src_busy.jump;
-        candidates.for_each_set_bit([&](int src)
+        collectSharedRepairEdges(*step.tile, step.dst, search.binding, limits.shared_jumps);
+        for (const auto &[src, edge] : limits.shared_jumps)
         {
-            const auto &edge = search.shared_edges[src];
-            if (!limits.used_joints.testBit(edge.joint) && !limits.used_joints.testBit(edge.joint2) &&
+            if (step.tile->cb.src_busy.jump.testBit(src) &&
+                !limits.used_joints.testBit(edge.joint) && !limits.used_joints.testBit(edge.joint2) &&
                 !limits.used_locals.testBit(edge.local))
                 limits.shared_sources.setBit(src);
-            return false;
-        });
+        }
     }
 
     return local_search ? SearchStep::full : SearchStep::fast;
 }
 
-// Identify the occupied exits that already carry the same physical route from this DST.
-// Called by RouteRepair::enterGap() and RouteRepair::visitGapHop().
-const NodeMask &RouteRepair::sharedGapExits(GapSearch &search, Tile &tile, int dst)
-{
-    if (search.shared_tile != &tile || search.shared_dst != dst)
-    {
-        collectSharedRepairEdges(tile, dst, search.binding, search.shared_sources, search.shared_edges);
-        search.shared_tile = &tile;
-        search.shared_dst = dst;
-    }
-
-    return search.shared_sources;
-}
-
 // Record an eligible physical hop while preserving the source tree's existing leases.
 // Called by RouteRepair::searchGap().
 std::optional<size_t> RouteRepair::visitGapHop(GapSearch &search, const pnr::SearchPosition &position,
+                                              const pnr::CrossbarSearchLimits &limits,
                                               pnr::CrossbarExit exit, const TileJumpTarget &target)
 {
     auto &tile = position.tile;
-    auto &type = *tile.cb_type;
+    const auto &type = *tile.cb_type;
     auto &timer = search.timer;
     const auto &binding = search.binding;
     const auto &gap = search.gap;
@@ -3405,7 +3391,7 @@ std::optional<size_t> RouteRepair::visitGapHop(GapSearch &search, const pnr::Sea
     };
     timer.add(RepairCounter::gap_edges);
 
-        if (search.debug_repair)
+    if (search.debug_repair)
         std::fprintf(stderr, "REPAIR src=%d busy=%d target=(%d,%d)/DST%d\n",
                      src, tile.cb.src_busy.jump.testBit(src), target.tile->coord.x,
                      target.tile->coord.y, target.dst_node);
@@ -3423,8 +3409,8 @@ std::optional<size_t> RouteRepair::visitGapHop(GapSearch &search, const pnr::Sea
     if (tile.cb.src_busy.jump.testBit(src))
     {
         timer.add(RepairCounter::shared_edge_checks);
-        if (sharedGapExits(search, tile, position.dst).testBit(src))
-            shared_edge = &search.shared_edges[src];
+        if (limits.shared_sources.testBit(src))
+            shared_edge = &limits.shared_jumps.at(src);
 
         if (!shared_edge)
         {
@@ -3433,7 +3419,7 @@ std::optional<size_t> RouteRepair::visitGapHop(GapSearch &search, const pnr::Sea
             return std::nullopt;
         }
 
-    if (search.debug_repair)
+        if (search.debug_repair)
             std::fprintf(
                 stderr, "REPAIR verify_shared_src=(%d,%d)/%d\n",
                 tile.coord.x, tile.coord.y, src);
@@ -3509,7 +3495,6 @@ std::optional<size_t> RouteRepair::visitGapHop(GapSearch &search, const pnr::Sea
     traceRepairDecision("gap_jump", trace_src, trace_dst, "descend");
     return child;
 }
-
 
 namespace pnr
 {
@@ -4500,10 +4485,14 @@ bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
 {
     BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
     const bool completed = repair.finish(repairTaskGapsImpl(task, binding_index, max_states));
-    if (!completed)
+    // A Moving caller can decline the standalone GAP search and keep routing
+    // its live prefix through the selected Moving engine.
+    if (!completed && !moving_stage && !moving_trunks_stage && moving_input_cells.empty())
         queueRepairRestart(task);
     return completed;
 }
+// Run standalone GAP Repair and release an exhausted source to the ordinary stage queue.
+// Called by retained GAP and Fanout replay fixtures, including 6.2_finish_retained_gap.cpp.
 
 // Close the binding’s recorded GAPs through their retained routing boundaries.
 // Used by repairTaskGaps() and repairCutRoute().
@@ -4692,6 +4681,7 @@ bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
         return false;
     if (routeTaskIsComplete(task))
     {
+        // Repairing a shared GAP can publish this sibling's bridge in the same call.
         task.search.clear();
         return true;
     }
@@ -4722,6 +4712,8 @@ bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
         queueRepairRestart(task);
     return completed;
 }
+// Repair the exact cut GAP or return a binding completed by its shared sibling.
+// Called by BlockingRouteRepair::finish(), RouteDesign::routeDesign() and the retained-GAP fixtures.
 
 // Release the failed physical net and queue its loads for ordinary routing in this stage.
 // Called by repairTaskGaps(), repairCutRoute() and BlockingRouteRepair::finish().
@@ -4730,14 +4722,17 @@ bool RouteDesign::queueRepairRestart(const RouteTask &task)
 {
     if (!task.net || !task.from || task.net->distributed_source)
         return false;
+    // A stage cancellation left an unresolved GAP for diagnostics. Only a
+    // stage that can process the restart should release the retained tree.
+    if (routeStageSearchCancelled(false) &&
+        (route_stage_deadline_expired || route_stage_watchdog_expired))
+        return false;
     if (repairRestartQueued(task))
         return true;
 
     std::vector<RouteTask> routes;
     unrouteFailedRepair(*task.net, task.from, task.from_port, &routes);
-    if (routes.empty() || route_stage_failed ||
-        (routeStageSearchCancelled(false) &&
-         (route_stage_deadline_expired || route_stage_watchdog_expired)))
+    if (routes.empty() || route_stage_failed)
         return false;
 
     route_progress = true;
@@ -4748,6 +4743,8 @@ bool RouteDesign::queueRepairRestart(const RouteTask &task)
     route_progress_remaining_tasks += routes.size();
     return true;
 }
+// Release a physical source tree and enqueue its loads while the routing stage is active.
+// Called by repairTaskGaps(), repairCutRoute() and BlockingRouteRepair::finish().
 
 } // namespace pnr
 #endif

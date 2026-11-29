@@ -31,11 +31,14 @@ Transit occupyTakeoffJoint(Mesh &mesh, Coord takeoff, int joint)
                    mesh.jump(takeoff, landing, 71, 72, 7, false, joint),
                    mesh.jump(landing, sink, 72, 73, 7)};
     mesh.ground(original, sink, 73);
-    Route bypass{original[0], original[1], mesh.jump(departure, landing, 70, 72, 8)};
+    Route bypass{original[0], original[1], original[2],
+                 mesh.jump(takeoff, landing, 71, 72, 8)};
     bypass.insert(bypass.end(), original.end() - 3, original.end());
     const auto binding = mesh.store(task, original);
     return {std::move(task), std::move(original), std::move(bypass), binding};
 }
+// Place a JOINT owner with a free bypass from its retained GAP boundary.
+// Called by checkDriverPreemption().
 
 // Run Moving Trunks through fixed-driver Docking with one blocked first Takeoff.
 // Used by case42() for cut, repair and failure checks.
@@ -86,7 +89,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
         mesh.router.fanout_stage = true;
         require(mesh.router.routeFanoutTask(*sibling), "cannot seed the sibling at the upstream fork");
         mesh.router.fanout_stage = false;
-        const auto &bypass = owner.bypass[2];
+        const auto &bypass = owner.bypass[owner.bypass.size() - 4];
         mesh.tile(bypass.from).cb_type->dst_src[bypass.local].jump.clearBit(bypass.jump);
     }
 
@@ -112,7 +115,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
                     queued[1].net == sibling->net && queued[1].to == sibling->to && queued[1].fanout,
                 "the retry needs one trunk followed by the other sink's Fanout");
         mesh.audit();
-        const auto &bypass = owner.bypass[2];
+        const auto &bypass = owner.bypass[owner.bypass.size() - 4];
         mesh.arc(bypass.from, CB_NODE_DST, bypass.local, CB_NODE_SRC, bypass.jump);
         mesh.finalize();
         std::vector<Task> moving_retries;
@@ -146,6 +149,8 @@ void checkDriverPreemption(TakeoffBlocker blocker)
 
     mesh.audit();
 }
+// Verify the exact Takeoff, its victim's GAP, and the ordinary restart queue.
+// Called by case42() for SRC, JOINT and protected controls.
 
 } // namespace
 
