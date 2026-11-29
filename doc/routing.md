@@ -204,6 +204,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `Docking::visitLocalEndpoint()` uses `fullSearch()` to connect the
      reached DST to the mapped input LOCAL in the same Crossbar, or
      `borrowCompleteRepairTerminal()` supplies an existing connection.
+     A fixed DST and pin pair checks each typed node once under the current leases.
      `anyRoutableOutputCandidate()` checks
      local Takeoff for the candidate's connected outputs. A rejected candidate
      leaves the trace free to try another hop.
