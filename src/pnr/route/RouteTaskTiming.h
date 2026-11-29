@@ -189,8 +189,9 @@ class RouteProgressWatchdog
         active = remaining_tasks != 0;
     }
 
-    // Sample queue reduction and latch a stalled routing stage.
-    // Called by RouteDesign::routeStageSearchCancelled(), with calls in routing_test.cpp.
+    // Measure queue reduction, resuming the observation window when work returns.
+    // Called by RouteDesign::routeStageSearchCancelled(), with calls in routing_test.cpp and
+    // 7.10_watchdog_after_moving_requeue.cpp.
     RouteProgressSample observe(size_t remaining_tasks, Clock::time_point now)
     {
         current_tasks = remaining_tasks;
@@ -201,6 +202,14 @@ class RouteProgressWatchdog
             sample.remaining_tasks = current_tasks;
             sample.low_progress_windows = low_progress_windows;
             return sample;
+        }
+
+        if (!active && current_tasks != 0)
+        {
+            baseline_tasks = current_tasks;
+            window_started = now;
+            low_progress_windows = 0;
+            active = true;
         }
 
         if (!active || now - window_started < window_duration)
@@ -244,7 +253,7 @@ class RouteProgressWatchdog
     }
 
     // Indicate whether queue work keeps the watchdog active.
-    // No in-tree callers.
+    // Used by 7.10_watchdog_after_moving_requeue.cpp.
     bool enabled() const
     {
         return active;

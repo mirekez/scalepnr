@@ -565,6 +565,8 @@ are not successful task completion.
 Moving gives each unfinished input one complete-only attempt at the current placement
 before trying a source move. Report the active connection and its enclosing
 tasks and engine counters when the watchdog first detects low progress.
+A drained queue starts a fresh observation window when the same stage receives
+more tasks from Repair or relocation. The stage deadline continues to apply.
 Fixed-endpoint Moving forward traces must poll the stage deadline during transit, including after their Grounding allowance is exhausted. Stop all remaining anchors on stage cancellation so diagnostics identify the active connection.
 
 Each diagnostic attempt includes the synchronous repairs of its cut bindings.
