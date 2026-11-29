@@ -52,11 +52,11 @@ private:
             line += character;
         return previous->sputc(character);
     }
-    // Exhaust the shared attempt once the cut binding starts its own Repair.
+    // Delay the caller before the cut binding enters its Repair search root.
     // Called by std::cout while the victim's timing scope writes its start event.
 };
 
-void checkTakeoffGrounding(Grounding grounding, bool expire_cut_repair = false)
+void checkTakeoffGrounding(Grounding grounding, bool delay_cut_repair = false)
 {
     using namespace fpga;
     Mesh m;
@@ -112,27 +112,13 @@ void checkTakeoffGrounding(Grounding grounding, bool expire_cut_repair = false)
     m.router.route_preemption_enabled = true;
     std::string reason;
     std::optional<CutRepairDelay> delay;
-    if (expire_cut_repair)
+    if (delay_cut_repair)
         delay.emplace();
     const bool completed = m.router.moveUnfinishedCell(task, nullptr, &task, &reason);
     if (delay)
     {
-        require(delay->delayed && !completed, "cut Repair did not exhaust the enclosing attempt");
-        require(m.router.routeTaskIsComplete(task), "cut Repair lost the triggering input");
-        require(m.router.repair_restart_todo.size() == 1 &&
-                    m.router.repair_restart_todo.front().net == owner.task.net,
-                "expired cut Repair did not queue the affected physical net");
-        require(reason.contains("one-second net routing attempt budget exhausted") &&
-                    reason.contains("blocking Repair"),
-                "a finished trigger lost the cut Repair timeout reason: " + reason);
-        require(std::ranges::any_of(m.router.failure_decisions, [&](const auto &decision)
-        {
-            return decision.contains("NET_BUDGET_TASK") &&
-                   decision.contains("Moving blocking Repair") && decision.contains(task.net_name);
-        }), "the timeout lost the enclosing request during cut Repair");
-        expectPath(m.route(task), proposed);
-        m.audit();
-        return;
+        require(delay->delayed && completed, "the wait before Repair expired a Moving request");
+        require(m.router.repair_restart_todo.empty(), "the wait queued a repairable victim");
     }
     require(completed, reason);
     require(sink.coord == selected && m.router.route_stats.preempt_success == 1,
@@ -145,7 +131,7 @@ void checkTakeoffGrounding(Grounding grounding, bool expire_cut_repair = false)
     m.audit();
 }
 // Prove Grounding from the occupied Takeoff and keep the victim's Repair outcome visible.
-// Called by case72() for each landing topology and the cut Repair timeout.
+// Called by case72() for each landing topology and the delay before cut Repair.
 
 } // namespace
 

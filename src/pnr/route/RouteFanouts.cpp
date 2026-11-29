@@ -167,7 +167,7 @@ completeFanoutSeedBindings(rtl::Inst &inst, const std::string &port,
 }
 
 // Check whether a sibling binding can supply a complete Fanout seed.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks().
 // A seed is usable only after comparing its binding identity with the excluded route.
 bool hasOtherCompleteSourceBinding(rtl::Inst &inst, const std::string &port,
@@ -196,7 +196,7 @@ bool hasCompleteFanoutSeedBinding(rtl::Inst &inst, const std::string &port)
 }
 
 // Find complete Fanout seeds through the router's physical source index.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and traceMovingConnection().
+// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection() and traceMovingConnection().
 std::vector<SourceRouteBinding> completeIndexedFanoutSeedBindings(
     RouteDesign &router, rtl::Inst &inst, const std::string &port,
     rtl::Inst **seed_inst, std::string *seed_port,
@@ -1565,7 +1565,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                 Docking grounding;
                 const std::function<bool()> cancelled = [&] { return routeStageSearchCancelled(); };
                 grounding.search_cancel = &cancelled;
-                grounding.net_budget = netSearchBudget();
                 BackwardTakeoffRoute proof;
                 bool stopped = false;
                 size_t remaining = fixed_trace_budget * dockingHopLimit(fpga::GROUNDING_RADIUS);
@@ -1885,7 +1884,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
 // Index a net under its physical driver and port for later branch lookup.
 // Called by RouteDesign::collectRouteTasks(), RouteDesign::enqueueRouteTask(),
-// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl() and
+// RouteDesign::sinkMoving(), RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl() and
 // RouteDesign::unrouteSourceTree(), with calls in Mesh.cpp, arena_test.cpp, destination_input_order.cpp,
 // destination_input_preemption.cpp, destination_output_island.cpp, destination_prefix_output.cpp,
 // destination_retained_shared_ce.cpp, destination_triangle.cpp, fanout_diagnostic_work.cpp,
@@ -1912,7 +1911,7 @@ void RouteDesign::indexSourceRoute(rtl::Net *net, rtl::Inst *from,
 
 // Check the indexed source tree for a completed exit on the requested port.
 // Called by RouteDesign::collectMovingSourceTasks(), RouteDesign::moveInputSources(),
-// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // RouteDesign::movingInputTasks(), RouteDesign::movingSourceTrunksComplete(),
 // RouteDesign::normalizeMovingQueue(), RouteDesign::performMovingRelocation(),
 // RouteDesign::prepareFanoutBatchTask(), RouteDesign::repairCutRoute(), RouteDesign::routeDesign() and

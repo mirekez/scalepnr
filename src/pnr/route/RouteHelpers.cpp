@@ -22,7 +22,7 @@ using namespace fpga;
 // Select the occupancy mask for the requested Crossbar node namespace.
 // Called by RouteCongestionTrace::blocked(), RouteCongestionTrace::sameSnapshot(),
 // RouteCongestionTrace::~RouteCongestionTrace(), RouteDesign::failRouting(),
-// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::sinkMoving(), RouteDesign::preemptGroundingTerminal(),
 // RouteDesign::preemptTakeoff(), attachSharedDestinationLocalFanout(), auditTileCongestionImpl(),
 // dumpBackwardTerminalReport(), dumpNetRouteHistory(), groundingTerminalCuts(), printMovingCandidateState(),
 // printMovingTerminalAlternatives(), traceHistoryOwnerLookup() and watchedLease(), with calls in
@@ -161,7 +161,7 @@ bool compatiblePort(const std::string &logical, const std::string &physical)
 } // namespace
 
 // Net, binding and instance lookups.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // RouteDesign::movingSourceNeedsRelocation(), allIncidentRoutesComplete(),
 // collectIncompleteIncidentRouteTasks(), completeFanoutSeedBindings(), completeSourceBindings(),
 // hasCompleteSourceExitBinding() and incompleteMovingSourceBindings().
@@ -206,7 +206,7 @@ Referable<rtl::Port> *findInstPort(rtl::Inst *inst,
 }
 
 // Resolve a numeric connection designator through an append-aware module index.
-// Called by RouteDesign::collectRouteTasks(), RouteDesign::moveUnfinishedTrunkImpl(),
+// Called by RouteDesign::collectRouteTasks(), RouteDesign::driverMoving(),
 // RouteDesign::movingInputTasks(), RouteDesign::prepareRouteTaskEndpoints(), RouteDesign::routeOutTry(),
 // TaskCongestionDiagnostic::definition(), generatedPassthroughNeighbors(), incidentRouteNets() and
 // movingFocusEndpointClosure().
@@ -352,7 +352,7 @@ bool hasDistributedSources(const fpga::Device &device, bool one)
 }
 
 // Resolve a binding from its endpoint ports, instances and route name.
-// Called by RouteDesign::collectRouteTasks(), RouteDesign::moveUnfinishedCellImpl(),
+// Called by RouteDesign::collectRouteTasks(), RouteDesign::sinkMoving(),
 // RouteDesign::routeDistributedLocalTask() and RouteDesign::routeFanoutConnection().
 rtl::NetRouteBinding *findNetRouteBinding(rtl::Net &net, const rtl::Inst &from,
                                           const rtl::Inst &to,
@@ -391,7 +391,7 @@ size_t findNetRouteBindingIndex(const rtl::Net &net, const rtl::Inst &owner,
 
 // Return mutable wire storage for the route matching these endpoints.
 // Called by RouteDesign::failRouting(), RouteDesign::logRouteTaskDecision(),
-// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // RouteDesign::movingSourceNeedsRelocation(), RouteDesign::performMovingRelocation(),
 // RouteDesign::prepareFanoutBatchTask(), RouteDesign::repairCutRoute(), RouteDesign::routeDesign(),
 // RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskIsComplete(),
@@ -470,7 +470,7 @@ findBoundRoute(const rtl::Net *net, const rtl::Inst *from, const rtl::Inst *to,
 }
 
 // Find the index of a wire vector owned by the instance.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl() and rotateFanoutBranch().
+// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl() and rotateFanoutBranch().
 // The requested address must be compared with the address of each owned wire vector.
 size_t findRouteIndex(const rtl::Inst &inst, const std::vector<Wire> *route)
 {
@@ -525,7 +525,7 @@ bool netBindingIsVoid(const rtl::Net &net, const rtl::NetRouteBinding &binding)
 }
 
 // Compare canonical physical driver pins rather than logical net aliases.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::movingSourceNeedsRelocation(), RouteDesign::sourceTreeHasCompleteExit(),
 // RouteDesign::sourceTreeRouteCount(), RouteDesign::sourceTreeTouchesFinishedInst(),
 // RouteDesign::unrouteSourceTree(), TaskCongestionDiagnostic::definition(),
@@ -568,7 +568,7 @@ void collectLeafInsts(rtl::Inst &inst, std::vector<rtl::Inst *> &out)
 }
 
 // Recognize an instance generated as a routing passthrough.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::movingSourceNeedsRelocation(), appendAttachedPassthroughs(), appendUniquePassthroughNeighbor(),
 // movingFocusEndpointClosure(), movingPlacementTarget() and passthroughMovesWithCluster().
 bool isGeneratedPassthroughInst(rtl::Inst *inst)
@@ -659,7 +659,7 @@ bool hasCompleteSourceExitBinding(rtl::Inst &inst, const std::string &port)
 }
 
 // Tile, crossbar and endpoint checks.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::repairTaskGapsImpl(), RouteDesign::routeFanoutConnection(), RouteOwnerQueries::allMatch(),
 // RouteRepair::collectSharedRepairEdges(), RouteRepair::repairFromSource(),
 // attachNetRoute(), attachSharedDestinationLocalFanout(), auditRouteCompletion(), auditTileCongestionImpl(),
@@ -674,14 +674,14 @@ bool sameCoord(const Coord &a, const Coord &b)
 }
 
 // Calculate Manhattan distance between two Tile coordinates.
-// Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::routeFanoutConnection() and RouteDesign::tryCompleteMovingSourcePrefix().
+// Called by RouteDesign::driverMoving(), RouteDesign::routeFanoutConnection() and RouteDesign::tryCompleteMovingSourcePrefix().
 int routeDistance(const Coord &a, const Coord &b)
 {
     return std::abs(a.x - b.x) + std::abs(a.y - b.y);
 }
 
 // Recover the owning instance from its embedded Tile reference.
-// Called by RouteDesign::moveUnfinishedCellImpl(), TaskCongestionDiagnostic::definition(), dumpFailureTileContents() and siteOccupied().
+// Called by RouteDesign::sinkMoving(), TaskCongestionDiagnostic::definition(), dumpFailureTileContents() and siteOccupied().
 rtl::Inst *instFromTileRef(RefBase<Referable<fpga::Tile>> *tile_ref)
 {
     if (!tile_ref)
@@ -769,8 +769,8 @@ bool isIOBEndpoint(const rtl::Inst &inst)
 }
 
 // Look up the cell type in the technology's I/O buffer-port table.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
-// RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
+// RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::driverMoving(),
 // RouteDesign::performMovingRelocation(), RouteDesign::routeTaskOrFail(), makeEndpointWire(), moveTrunkSink()
 // and routeTileEndpointNodes().
 bool isIoBuffer(const rtl::Inst &inst,
@@ -853,7 +853,7 @@ bool supportsOutputLocalNodes(const Tile &tile, NodeMask nodes)
 }
 
 // Resolve the physical routing Tile and return its incoming DST mask.
-// Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::repairTaskGapsImpl(), routeTileCandidates(),
+// Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), routeTileCandidates(),
 // routeTileHasIncomingForLocalNodes(), traceFixedConnection(), traceMovingConnection() and
 // visitTrunkGrounding().
 NodeMask incomingDstMaskForRouteTile(Tile &tile)
@@ -1007,7 +1007,7 @@ bool inDockWindow(const fpga::Coord &coord, const fpga::Coord &target,
 }
 
 // Verify the typed wire edge against the physical device connectivity.
-// Called by RouteDesign::moveUnfinishedCellImpl(), commitPreparedRoute(), movingConnectedPrefixSize() and takeoffArcsExist().
+// Called by RouteDesign::sinkMoving(), commitPreparedRoute(), movingConnectedPrefixSize() and takeoffArcsExist().
 bool numericRouteEdgeExists(const Wire &wire)
 {
     auto &device = fpga::Device::current();
@@ -1079,7 +1079,7 @@ bool numericRouteEdgeExists(const Wire &wire)
 
 // Route fragments and retained boundaries.
 // Called by RouteDesign::collectRouteTasks(), RouteDesign::logRouteTaskDecision(),
-// RouteDesign::moveUnfinishedCellImpl(), RouteDesign::performMovingRelocation(),
+// RouteDesign::sinkMoving(), RouteDesign::performMovingRelocation(),
 // RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptTakeoff(),
 // RouteDesign::prepareFanoutBatchTask(), RouteDesign::routeDesign(), RouteDesign::routeDistributedLocalTask(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch(),
@@ -1296,7 +1296,7 @@ bool routeHasSharedPrefix(rtl::NetRouteBinding &binding)
 }
 
 // Test whether the leading fragment of this route is shared.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection(), routeHasSharedBranchSuffix() and routeNeedsFanoutRepair().
+// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection(), routeHasSharedBranchSuffix() and routeNeedsFanoutRepair().
 bool routeStartsWithSharedPrefix(const std::vector<Wire> *route)
 {
     return route && !route->empty() && route->front().shared;
@@ -1333,7 +1333,7 @@ bool routeHasSharedFragments(const std::vector<Wire> *route)
 }
 
 // Diagnostic names and counts.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::performMovingRelocation(),
+// Called by RouteDesign::sinkMoving(), RouteDesign::performMovingRelocation(),
 // RouteDesign::preemptTakeoff(), RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(),
 // RouteDesign::routePlacedConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskDebugMatches(),
 // RouteDesign::unrouteSourceTree(), auditMovingInputFailure(), extendPartialRoute(), routeTileCandidates(),
@@ -1374,7 +1374,7 @@ bool routeDebugMatches(const char *env_name, const std::string &text)
 }
 
 // Resolve a typed Crossbar node's physical name for diagnostics.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
+// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::routeFanoutConnection(), brutalLocalExitFailure(), dockingAttemptPath(),
 // dumpContinuationOptionsLog(), dumpFullRoutingState(), dumpRouteFragmentDiagnostics(),
 // dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), extendPartialRoute(), logDockingAttemptPaths(),

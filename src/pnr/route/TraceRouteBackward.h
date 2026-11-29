@@ -14,6 +14,8 @@
 namespace pnr
 {
 
+struct RouteSearchBudget;
+
 struct FixedDriverTakeoff
 {
     fpga::Tile *tile;
@@ -201,7 +203,7 @@ struct TraceRouteBackward
               fpga::Coord source_hint, BackwardResolveIndex &index,
               std::ostream *decisions, BackwardTakeoffRoute &result,
               bool &stopped, const TerminalIngress &ingress, size_t depth,
-              bool entering_tile, RouteNetBudget *net_budget);
+              bool entering_tile, RouteSearchBudget *net_budget);
 
     // Finish only at the driver on an occupied first jump.
     // Called by TraceRouteBackward::next().
@@ -237,7 +239,7 @@ struct TraceRouteBackward
 };
 
 // Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
-// Called by RouteDesign::moveUnfinishedTrunkImpl(), with calls in 1.1_start_from_local_also_preemption.cpp,
+// Called by RouteDesign::driverMoving(), with calls in 1.1_start_from_local_also_preemption.cpp,
 // 1.2_trace_backward.cpp, 1.4_trace_docking_5x5.cpp, 4.1_fixed_driver_takeoff.cpp, backwards_resolve.cpp,
 // fanout_gap_replay.cpp, source_boundary_restarts.cpp and source_local_output.cpp.
 //
@@ -254,7 +256,6 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     std::span<const FixedDriverTakeoff> fixed_driver_tiles = {},
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption = {},
     const BackwardTerminalIngress *grounding = nullptr,
-    const NodeMask &reserved_terminal_joints = {},
-    RouteNetBudget *net_budget = nullptr);
+    const NodeMask &reserved_terminal_joints = {});
 
 } // namespace pnr

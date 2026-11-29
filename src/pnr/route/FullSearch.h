@@ -19,7 +19,6 @@ namespace pnr
 
 constexpr uint8_t COMBINATORIAL_TILE_VISIT_LIMIT = 2;
 struct BackwardTraceIndex;
-struct RouteNetBudget;
 struct BackwardResolveIndex;
 
 struct BackwardResolveSource
@@ -119,7 +118,6 @@ enum class SearchStep
 struct ForwardRouteSearch
 {
     fpga::Coord aim;
-    RouteNetBudget *net_budget;
     absl::FunctionRef<SearchStep(const ForwardRouteSearch &, const SearchPosition &,
                                  CrossbarSearchLimits &, bool)> enter;
     absl::FunctionRef<std::optional<size_t>(const SearchPosition &, const CrossbarSearchLimits &,

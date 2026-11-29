@@ -2,6 +2,8 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <string_view>
 #include <thread>
 
 #if (defined(__i386__) || defined(__x86_64__)) && (defined(__GNUC__) || defined(__clang__))
@@ -12,22 +14,23 @@
 namespace pnr
 {
 
-// Bound the elapsed search time of one routing attempt and its nested calls.
-struct RouteNetBudget
+// Bound one search root and the recursive calls that use its budget.
+struct RouteSearchBudget
 {
     using SteadyClock = std::chrono::steady_clock;
-    using TimeoutHandler = void (*)();
+    using TimeoutHandler = void (*)(std::string_view);
+    inline static thread_local TimeoutHandler report_active_task = nullptr;
 
-    explicit RouteNetBudget(TimeoutHandler report_timeout = nullptr)
-        : report_timeout(report_timeout)
+    explicit RouteSearchBudget(std::string_view engine)
+        : engine(engine)
     {
     }
-    // Set the attempt's optional expiration reporter without starting its clock.
-    // Called by BlockingRouteRepair and standalone routing tests.
+    // Name the search before its first expansion starts the clock.
+    // Called by fast, full and local search roots.
 
     // Start on the first recursive expansion and report whether search may continue.
     // Called by the fast traces, Docking and Repair.
-    static bool enterSearch(RouteNetBudget *budget)
+    static bool enterSearch(RouteSearchBudget *budget)
     {
         if (!budget)
             return true;
@@ -41,7 +44,7 @@ struct RouteNetBudget
         return !expired(budget);
     }
 
-    static bool expired(RouteNetBudget *budget)
+    static bool expired(RouteSearchBudget *budget)
     {
         if (!budget || !budget->started)
             return false;
@@ -50,18 +53,23 @@ struct RouteNetBudget
             const auto &configuration = clock();
             const auto now = ticks(configuration);
             budget->timed_out = now >= budget->start && now - budget->start >= configuration.ticks_per_second;
-            if (budget->timed_out && budget->report_timeout)
-                budget->report_timeout();
+            if (budget->timed_out)
+            {
+                std::fprintf(stderr, "ROUTE_SEARCH_TIMEOUT engine=%.*s limit_ms=1000\n",
+                             static_cast<int>(budget->engine.size()), budget->engine.data());
+                if (report_active_task)
+                    report_active_task("ROUTE_SEARCH_TIMEOUT");
+            }
         }
 
         return budget->timed_out;
     }
     // Observe and report the first expiration without starting an idle attempt.
-    // Called by recursive searches and RouteDesign::routeStageSearchCancelled().
+    // Called by the recursive engines and their root result checks.
 
     // Report a timeout already observed by the search before route cleanup.
-    // Called by forward tracing, BlockingRouteRepair::finish() and RouteDesign::failRouting().
-    static bool timedOut(const RouteNetBudget *budget)
+    // Called by TraceRouteForward::next() after an interrupted search.
+    static bool timedOut(const RouteSearchBudget *budget)
     {
         return budget && budget->timed_out;
     }
@@ -70,7 +78,7 @@ private:
     bool started = false;
     bool timed_out = false;
     uint64_t start = 0;
-    TimeoutHandler report_timeout;
+    std::string_view engine;
 
     struct Clock
     {
@@ -93,7 +101,7 @@ private:
     }
 
     // Convert one second to invariant TSC ticks, with a steady-clock fallback.
-    // Called the first time enterSearch() starts an attempt.
+    // Called the first time enterSearch() starts a search.
     static const Clock &clock()
     {
         static const Clock configuration = []

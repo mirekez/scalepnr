@@ -34,7 +34,7 @@ namespace pnr
 rtl::Inst *movingPlacementTarget(rtl::Inst *inst);
 
 // Store every completed cluster member directly so later endpoint checks are cheap; route-tree invalidation explicitly clears these marks when needed.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::performMovingRelocation(),
+// Called by RouteDesign::sinkMoving(), RouteDesign::performMovingRelocation(),
 // RouteDesign::preemptGroundingTerminal(), RouteDesign::preemptTakeoff() and
 // RouteDesign::sourceTreeTouchesFinishedInst().
 bool movingInstIsFinished(const std::unordered_set<uintptr_t> &finished,
@@ -65,7 +65,7 @@ struct MovingStageState
 };
 
 // Expand a Moving placement cluster through generated tile-local endpoint links.
-// Called by RouteDesign::moveUnfinishedCellImpl() and RouteDesign::performMovingRelocation(), with calls in routing_test.cpp.
+// Called by RouteDesign::sinkMoving() and RouteDesign::performMovingRelocation(), with calls in routing_test.cpp.
 // New neighbors extend the cluster and may in turn expose further dependent endpoints.
 //
 // The growing-index traversal includes complete chains without duplicating members.
@@ -101,7 +101,7 @@ void invalidateMovingEndpointCache(Focus *&cached_focus,
 }
 
 // Rehome generated endpoint chains in dependency order without sorting them.
-// Called by RouteDesign::moveUnfinishedCellImpl(), with calls in routing_test.cpp.
+// Called by RouteDesign::sinkMoving(), with calls in routing_test.cpp.
 // An endpoint can become placeable only after another endpoint succeeds on an earlier pass.
 //
 // A full pass with no successful placement proves the remaining chain blocked.
@@ -158,7 +158,7 @@ bool routeBindingTouchesKnownEndpoint(const Binding &binding,
 }
 
 // Decide whether the packing trace should record this placement candidate.
-// Called by RouteDesign::moveUnfinishedCellImpl(), with calls in routing_test.cpp.
+// Called by RouteDesign::sinkMoving(), with calls in routing_test.cpp.
 inline bool movingPackingTraceEnabled(bool detailed, long bytes)
 {
     // Keep every candidate decision, including those beyond the former 1 MiB
@@ -644,7 +644,7 @@ size_t removeCompletedMovingTasks(std::vector<Task> &tasks,
 }
 
 // Moving preserves ordinary protected trees for their dedicated owner.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl() and moveTrunkSink(), with calls in routing_test.cpp.
+// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and moveTrunkSink(), with calls in routing_test.cpp.
 //
 // A distributed constant branch is instead rebuilt synchronously in Const mode.
 inline bool movementDefersProtectedTree(bool route_protected,
@@ -678,7 +678,7 @@ bool mergeMovingDeferredTask(std::vector<Task> &deferred, const Task &task,
 }
 
 // Relocation schedules every affected incomplete binding immediately, including bindings that were already empty before the selected route was unrouted.
-// Called by RouteDesign::moveUnfinishedCellImpl(), with calls in routing_test.cpp.
+// Called by RouteDesign::sinkMoving(), with calls in routing_test.cpp.
 // Completion must be checked on each affected physical route before queuing it.
 template <typename Task, typename IsComplete, typename Enqueue>
 size_t enqueueIncompleteAffectedTasks(const std::vector<Task> &affected_tasks,
@@ -700,7 +700,7 @@ size_t enqueueIncompleteAffectedTasks(const std::vector<Task> &affected_tasks,
 }
 
 // A relocation exists to repair its triggering binding.
-// Called by RouteDesign::moveUnfinishedCellImpl(), with calls in routing_test.cpp.
+// Called by RouteDesign::sinkMoving(), with calls in routing_test.cpp.
 //
 // Put that binding first so an impossible candidate is rejected before rebuilding unrelated routes.
 template <typename Task, typename SameTask>
@@ -986,7 +986,7 @@ inline bool movingRelocationSatisfiesProgress(bool moving_stage,
 }
 
 // Resolve generated source adapters to the physical element whose placement owns them; a malformed ownership cycle leaves the last stable endpoint.
-// Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::performMovingRelocation() and
+// Called by RouteDesign::driverMoving(), RouteDesign::performMovingRelocation() and
 // RouteDesign::routeTaskOrFail(), with calls in moving_test.cpp and routing_test.cpp.
 // Each passthrough hop determines the next endpoint to follow.
 template <typename Endpoint, typename ResolveOwner>
@@ -1009,7 +1009,7 @@ Endpoint *movingSourcePlacementTarget(Endpoint *source,
 }
 
 // A route-first placement is usable only when its preview assigns every member of the physical source cluster, including generated route endpoints.
-// Called by RouteDesign::moveUnfinishedTrunkImpl(), with calls in moving_test.cpp.
+// Called by RouteDesign::driverMoving(), with calls in moving_test.cpp.
 template <typename Member, typename Choice, typename ChoiceMember>
 bool routeFirstClusterPlacementComplete(const std::vector<Member> &cluster,
                                         const std::vector<Choice> &choices,
@@ -1082,7 +1082,7 @@ inline bool relocateAfterIncidentRequeue(size_t requeued, size_t prior_retries)
 }
 
 // Candidate validation and commit must refer to the same still-placed resource position; repacking can silently select an unvalidated position.
-// Called by RouteDesign::moveUnfinishedCellImpl(), with calls in routing_test.cpp.
+// Called by RouteDesign::sinkMoving(), with calls in routing_test.cpp.
 inline bool acceptMovingPlacedCandidate(bool candidate_remains_placed,
                                         bool final_placement_was_tried)
 {
@@ -1231,7 +1231,7 @@ Endpoint *movingClusterOwner(const std::vector<Endpoint *> &cluster,
 }
 
 // A completed focus stays fixed while its incident routes remain complete.
-// Called by RouteDesign::moveUnfinishedCellImpl() and RouteDesign::performMovingRelocation(), with calls in moving_test.cpp and routing_test.cpp.
+// Called by RouteDesign::sinkMoving() and RouteDesign::performMovingRelocation(), with calls in moving_test.cpp and routing_test.cpp.
 //
 // Later route-tree invalidation makes the mark stale and permits relocation.
 inline bool movingFinishedMarkIsValid(bool marked,
@@ -1435,7 +1435,7 @@ sourceTimeoutDiagnosticWindow(bool moving_trunks, bool deadline_enabled,
 using MovingTerminalOwners = std::unordered_map<int, std::string>;
 
 // Read-only snapshots taken DURING the candidate probe, before rollback.
-// Called by RouteCongestionTrace::blocked(), RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl()
+// Called by RouteCongestionTrace::blocked(), RouteDesign::failRouting(), RouteDesign::sinkMoving()
 // and dumpFailureTileContents(), with calls in moving_test.cpp.
 // The report pairs each typed resource mask with its own name and state.
 //
@@ -1573,7 +1573,7 @@ bool resolveSourceRetarget(Endpoint &endpoint, const Retargets &retargets,
 }
 
 // Roll back work created by a rejected relocation but retain foreign victim tasks produced by transit preemption so no displaced route is forgotten.
-// Called by RouteDesign::moveUnfinishedTrunkImpl(), with calls in routing_test.cpp.
+// Called by RouteDesign::driverMoving(), with calls in routing_test.cpp.
 // Only individually displaced tasks beyond the recorded queue boundary must be preserved.
 template <typename Task, typename IsAffected>
 size_t preserveExternalPreemptionTasks(std::vector<Task> &tasks,
@@ -1608,18 +1608,18 @@ namespace pnr::route_detail
 {
 
 // Build distinct placement orders for the members of a Moving cluster.
-// Called by RouteDesign::failRouting() and RouteDesign::moveUnfinishedCellImpl().
+// Called by RouteDesign::failRouting() and RouteDesign::sinkMoving().
 // Each cluster member can start a different dependency-respecting packing order.
 std::vector<std::vector<rtl::Inst *>>
 clusterPlacementOrders(const std::vector<rtl::Inst *> &cluster);
 // Collect the placed cells and attached passthroughs that must move with this cell.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
-// RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::performMovingRelocation(), markMovingClusterFinished(),
+// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
+// RouteDesign::driverMoving(), RouteDesign::performMovingRelocation(), markMovingClusterFinished(),
 // moveTrunkSink(), movingClusterKey(), movingFocusEndpointClosure() and unmarkMovingClusterFinished(), with
 // calls in 8.3_moving_trunks_move_grounding_preemption.cpp.
 std::vector<rtl::Inst *> strictMoveCluster(rtl::Inst *seed);
 // Resolve the current canonical owner because passthrough insertion can change strict packing-cluster membership while Moving routing is active.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // RouteDesign::movingCooldownEpochs(), RouteDesign::performMovingRelocation(), RouteDesign::routeDesign() and
 // RouteDesign::tryCompleteMovingSourcePrefix().
 uintptr_t movingClusterKey(rtl::Inst *inst);
@@ -1629,7 +1629,7 @@ uintptr_t movingClusterKey(rtl::Inst *inst);
 void markMovingClusterFinished(std::unordered_set<uintptr_t> &finished,
                                rtl::Inst *inst);
 // Invalidate every member mark when later routing work breaks a completed cluster.
-// Called by RouteDesign::moveUnfinishedCellImpl() and RouteDesign::performMovingRelocation().
+// Called by RouteDesign::sinkMoving() and RouteDesign::performMovingRelocation().
 // Each cluster member's identity must be erased from the finished set.
 void unmarkMovingClusterFinished(std::unordered_set<uintptr_t> &finished,
                                  rtl::Inst *inst);
@@ -1637,19 +1637,19 @@ void unmarkMovingClusterFinished(std::unordered_set<uintptr_t> &finished,
 // No in-tree callers.
 int movePathDebugLineLimit();
 // Build the complete tile-local endpoint ownership set once when Moving selects a focus; large deferred queues can then test membership directly.
-// Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::movingFocusContainsEndpoint(),
+// Called by RouteDesign::driverMoving(), RouteDesign::movingFocusContainsEndpoint(),
 // RouteDesign::movingSourceTrunksComplete(), allIncidentRoutesComplete() and
 // collectIncompleteIncidentRouteTasks().
 std::unordered_set<rtl::Inst *> movingFocusEndpointClosure(rtl::Inst *focus);
 // Collect generated passthroughs attached to the moving endpoint.
-// Called by RouteDesign::moveUnfinishedCellImpl() and RouteDesign::performMovingRelocation().
+// Called by RouteDesign::sinkMoving() and RouteDesign::performMovingRelocation().
 // Each input or output reaches a different set of neighboring passthrough instances.
 std::vector<rtl::Inst *> generatedPassthroughNeighbors(rtl::Inst &inst);
 // Check completion of all route bindings incident on the instance and its endpoint chain.
-// Called by RouteDesign::moveUnfinishedCellImpl() and RouteDesign::movingFocusIsComplete().
+// Called by RouteDesign::sinkMoving() and RouteDesign::movingFocusIsComplete().
 bool allIncidentRoutesComplete(rtl::Inst &inst);
 // Return only the contiguous, live fabric starting at the stationary driver's actual output.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeNetTaskImpl() and traceMovingConnection().
+// Called by RouteDesign::sinkMoving(), RouteDesign::routeNetTaskImpl() and traceMovingConnection().
 size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding);
 // Derive the Moving attempt limit from the active cell count.
 // Called by RouteDesign::routeDesign().

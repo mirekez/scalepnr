@@ -33,7 +33,7 @@ struct LocalPath
 };
 
 // Visit short LOCAL-to-SRC or DST-to-LOCAL paths until one is accepted.
-// Called by DriverDockingSearch::blockedStart(), RouteDesign::moveUnfinishedCellImpl(),
+// Called by DriverDockingSearch::blockedStart(), RouteDesign::sinkMoving(),
 // RouteRepair::repairFromSource(), attachSharedDestinationLocalFanout(), localInputPaths(), localSearch(),
 // localSearchEntries() and traceMovingConnection().
 bool localSearch(fpga::CBType &type, LocalSearchDirection direction,
@@ -65,7 +65,7 @@ bool isRoutableOutputLocal(const fpga::Tile &tile, int local);
 
 // Return the derived input paths grouped by LOCAL and then ordered by DST.
 // Called by Docking::TerminalSearch::tried_compact_path(), Docking::visitBackwardTerminals(),
-// RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::failRouting(), RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // dockGroundingFromSink(), dumpBackwardTerminalReport(), fixedInputHasUsablePredecessor(),
 // groundFromSiblingLanding(), groundingPreemptionPath(), printMovingTerminalAlternatives(),
 // routeBackwardToTakeoff(), targetPinsMayHaveUnreservedEntry() and visitTrunkGrounding(), with calls in
@@ -79,7 +79,7 @@ localSearchEntries(fpga::CBType &type, int local);
 std::vector<LocalPath> localInputPaths(fpga::CBType &type, int local, int dst);
 
 // Check both JOINTs against the mask of unavailable resources.
-// Called by RouteDesign::moveUnfinishedCellImpl(), canUseLocalInput(), dockGroundingFromSink(),
+// Called by RouteDesign::sinkMoving(), canUseLocalInput(), dockGroundingFromSink(),
 // groundFromSiblingLanding(), leaseLocalOutput() and targetPinsMayHaveUnreservedEntry(), with calls in
 // packing_test.cpp.
 inline bool terminalEntryAvoidsReservedJoints(int joint, int joint2,
@@ -89,7 +89,7 @@ inline bool terminalEntryAvoidsReservedJoints(int joint, int joint2,
 }
 
 // Check the occupancy of the exact input path selected by local search.
-// Called by Docking::visitBackwardTerminals(), RouteDesign::moveUnfinishedCellImpl(),
+// Called by Docking::visitBackwardTerminals(), RouteDesign::sinkMoving(),
 // dumpBackwardTerminalReport(), dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), leaseLocalInput(),
 // logDockingBackwardState(), logTargetTileEntryTable(), routeBackwardToTakeoff(), traceFixedConnection(),
 // traceMovingConnection() and visitTrunkGrounding(), with calls in 7.1_moving_destination_find_place.cpp.

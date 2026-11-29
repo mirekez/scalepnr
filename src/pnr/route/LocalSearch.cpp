@@ -1,25 +1,20 @@
 #include "LocalSearch.h"
 
 #include "Tile.h"
+#include "RouteSearchBudget.h"
 
 namespace pnr
 {
 
-// Visit direct, one-JOINT and two-JOINT paths between exact local endpoints.
-// Called by DriverDockingSearch::blockedStart(), RouteDesign::moveUnfinishedCellImpl(),
-// RouteRepair::repairFromSource(), attachSharedDestinationLocalFanout(), localInputPaths(), localSearch(),
-// localSearchEntries() and traceMovingConnection().
-//
-// Visit individual JOINT pairs so the caller can validate their exact resources.
-bool localSearch(fpga::CBType &type, LocalSearchDirection direction,
-                 int local, int jump, const NodeMask &blocked_joints,
-                 absl::FunctionRef<bool(LocalPath)> visit, LocalPathOrder order)
+// Enumerate the compact paths for an exact LOCAL and SRC or DST.
+// Called by localSearch() and localSearchEntries().
+// Each JOINT pair can have different leases or a different caller decision.
+static bool visitCompactLocalPaths(fpga::CBType &type, LocalSearchDirection direction,
+                                   int local, int jump, const NodeMask &blocked_joints,
+                                   absl::FunctionRef<bool(LocalPath)> visit, LocalPathOrder order)
 {
-    if (local < 0 || local >= CB_MAX_NODES || jump < 0 || jump >= CB_MAX_NODES)
-        return false;
-
-    type.ensureDerivedMasks();
     const bool output = direction == LocalSearchDirection::output;
+    type.ensureDerivedMasks();
     const bool direct = output ? type.local_src.get(local).jump.testBit(jump)
                                : type.dst_local.get(jump).local.testBit(local);
     if (direct && visit({}))
@@ -46,6 +41,30 @@ bool localSearch(fpga::CBType &type, LocalSearchDirection direction,
         });
 }
 
+// Visit exact LOCAL paths under an independent elapsed-time budget.
+// Called by DriverDockingSearch::blockedStart(), sinkMoving(), localSearch(),
+// localInputPaths(), attachSharedDestinationLocalFanout() and traceMovingConnection().
+bool localSearch(fpga::CBType &type, LocalSearchDirection direction,
+                 int local, int jump, const NodeMask &blocked_joints,
+                 absl::FunctionRef<bool(LocalPath)> visit, LocalPathOrder order)
+{
+    if (local < 0 || local >= CB_MAX_NODES || jump < 0 || jump >= CB_MAX_NODES)
+        return false;
+
+    const bool output = direction == LocalSearchDirection::output;
+    RouteSearchBudget budget{output ? "localSearchOutput" : "localSearchInput"};
+    RouteSearchBudget::enterSearch(&budget);
+    bool matched = false;
+    visitCompactLocalPaths(type, direction, local, jump, blocked_joints, [&](LocalPath path)
+    {
+        if (RouteSearchBudget::expired(&budget))
+            return true;
+        matched = visit(path);
+        return matched || RouteSearchBudget::expired(&budget);
+    }, order);
+    return !RouteSearchBudget::expired(&budget) && matched;
+}
+
 // Select the first eligible short path between one LOCAL and one SRC or DST.
 // Called by CBType::canIn(), CBType::canOut(), RouteDesign::routeOutTry(), RouteRepair::enterGap(),
 // dumpTaskLastHopOptions(), selectJointToSrc(), targetDstCanEnterPin() and traceFixedConnection(), with calls
@@ -55,13 +74,13 @@ std::optional<LocalPath> localSearch(fpga::CBType &type,
                                     int jump, const NodeMask &blocked_joints)
 {
     std::optional<LocalPath> result;
-    localSearch(type, direction, local, jump, blocked_joints,
+    const bool found = localSearch(type, direction, local, jump, blocked_joints,
         [&](LocalPath path)
         {
             result = path;
             return true;
         });
-    return result;
+    return found ? result : std::nullopt;
 }
 
 // Test for any free, resolved Takeoff from the output LOCAL.
@@ -73,19 +92,24 @@ bool localSearch(const fpga::CBState &state, int local)
     if (!state.type || local < 0 || local >= CB_MAX_NODES)
         return false;
 
+    RouteSearchBudget budget{"localSearchFreeTakeoff"};
+    RouteSearchBudget::enterSearch(&budget);
     state.type->ensureDerivedMasks();
     const fpga::CBType &type = *state.type;
     const NodeMask unavailable = state.src_busy.jump | state.src_deadend.jump;
     const auto has_free_jump = [&](NodeMask sources)
     {
         return (sources & ~unavailable).for_each_set_bit(
-            [&](int src) { return !type.dst_by_src.get(src).empty(); });
+            [&](int src)
+            {
+                return RouteSearchBudget::expired(&budget) || !type.dst_by_src.get(src).empty();
+            });
     };
     if (has_free_jump(type.local_src.get(local).jump))
-        return true;
+        return !RouteSearchBudget::expired(&budget);
 
     const NodeMask free_joints = ~state.joint_busy.jump;
-    return (type.local_joint.get(local).joint & free_joints).for_each_set_bit(
+    const bool found = (type.local_joint.get(local).joint & free_joints).for_each_set_bit(
         [&](int first)
         {
             if (has_free_jump(type.joint_reachable_srcs.get(first).jump))
@@ -96,6 +120,7 @@ bool localSearch(const fpga::CBState &state, int local)
                     return has_free_jump(type.joint_reachable_srcs.get(second).jump);
                 });
         });
+    return !RouteSearchBudget::expired(&budget) && found;
 }
 
 // Read the derived LOCAL-to-SRC candidate list for a mapped output.
@@ -114,7 +139,7 @@ const std::vector<uint16_t> *localSearchOutputs(const fpga::CBType &type,
 
 // Populate the Crossbar's existing lazy table using the shared local search.
 // Called by Docking::TerminalSearch::tried_compact_path(), Docking::visitBackwardTerminals(),
-// RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// RouteDesign::failRouting(), RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // dockGroundingFromSink(), dumpBackwardTerminalReport(), fixedInputHasUsablePredecessor(),
 // groundFromSiblingLanding(), groundingPreemptionPath(), printMovingTerminalAlternatives(),
 // routeBackwardToTakeoff(), targetPinsMayHaveUnreservedEntry() and visitTrunkGrounding(), with calls in
@@ -138,14 +163,14 @@ localSearchEntries(fpga::CBType &type, int local)
     incoming.for_each_set_bit(
         [&](int dst)
         {
-            localSearch(type, LocalSearchDirection::input, local, dst, {},
+            visitCompactLocalPaths(type, LocalSearchDirection::input, local, dst, {},
                 [&](LocalPath path)
                 {
                     paths.push_back({static_cast<uint16_t>(dst),
                                      static_cast<int16_t>(path.joint),
                                      static_cast<int16_t>(path.joint2)});
                     return false;
-                });
+                }, LocalPathOrder::shortest_first);
             return false;
         });
     return paths;
@@ -166,7 +191,7 @@ std::vector<LocalPath> localInputPaths(fpga::CBType &type, int local, int dst)
 }
 
 // Validate occupancy on an already selected input path.
-// Called by Docking::visitBackwardTerminals(), RouteDesign::moveUnfinishedCellImpl(),
+// Called by Docking::visitBackwardTerminals(), RouteDesign::sinkMoving(),
 // dumpBackwardTerminalReport(), dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), leaseLocalInput(),
 // logDockingBackwardState(), logTargetTileEntryTable(), routeBackwardToTakeoff(), traceFixedConnection(),
 // traceMovingConnection() and visitTrunkGrounding(), with calls in 7.1_moving_destination_find_place.cpp.

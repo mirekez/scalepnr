@@ -15,6 +15,8 @@
 namespace pnr
 {
 
+struct RouteSearchBudget;
+
 using RouteStartNodes =
     std::vector<std::tuple<fpga::Tile *, int, fpga::CBNodeNameType>>;
 
@@ -218,24 +220,24 @@ struct TraceRouteForward
     // Called by TraceRouteForward::next().
     bool tryLocalTerminal(fpga::Tile &tile, fpga::CBNodeNameType arrival_type,
                           int arrival, int local, bool terminal_only,
-                          size_t cursor);
+                          size_t cursor, RouteSearchBudget *budget);
 
     // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
     // Called by TraceRouteForward::next().
     bool finishApproach(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
-                        bool terminal_only, size_t cursor);
+                        bool terminal_only, size_t cursor, RouteSearchBudget *budget);
 
     // Each call owns one Tile hop; LOCAL/JOINT bridges use fixed mask checks.
     // Called by TraceRouteForward::next() and TraceRouteForward::run().
     bool next(fpga::Coord aim, size_t &queued,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,
-              RouteNetBudget *net_budget, size_t expansion_end,
+              RouteSearchBudget *net_budget, size_t expansion_end,
               bool *limited_root_child, bool terminal_only = false);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.
-// Called by RouteDesign::moveUnfinishedCellImpl() and traceMovingConnection(), with calls in
+// Called by RouteDesign::sinkMoving() and traceMovingConnection(), with calls in
 // 2.3_trace_forward_moving_destination.cpp, 7.0_moving_destination_find_branch.cpp,
 // 7.1_moving_destination_find_place.cpp, backwards_resolve.cpp and moving_test.cpp.
 TraceRouteForward routeForwardToPlacement(

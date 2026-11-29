@@ -441,7 +441,7 @@ namespace pnr::route_detail
 {
 
 // Keep failure artifacts together and overwrite the previous failed run.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(), auditMovingInputFailure() and clearFailureArtifacts().
+// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(), auditMovingInputFailure() and clearFailureArtifacts().
 std::filesystem::path failureArtifactDirectory()
 {
     const char *configured = std::getenv("SCALEPNR_FAILURE_ARTIFACT_DIR");
@@ -477,7 +477,7 @@ namespace pnr::route_detail
 {
 
 // Return the diagnostic label for a route fragment.
-// Called by RouteDesign::moveUnfinishedCellImpl(), dumpFullRoutingState() and dumpRouteFragmentDiagnostics().
+// Called by RouteDesign::sinkMoving(), dumpFullRoutingState() and dumpRouteFragmentDiagnostics().
 std::string wireTypeForDump(const Wire &wire)
 {
     switch (wire.type)
@@ -496,7 +496,7 @@ std::string wireTypeForDump(const Wire &wire)
 }
 
 // Return the full name of a typed instance.
-// Called by RouteDesign::failRouting(), RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCellImpl(),
+// Called by RouteDesign::failRouting(), RouteDesign::moveInputSources(), RouteDesign::sinkMoving(),
 // RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(), TaskCongestionDiagnostic::definition(),
 // TaskCongestionDiagnostic::reportActiveTasks(), dumpFullRoutingState(), dumpRouteTask(),
 // dumpTaskLastHopOptions(), movingInputEndpointFailure() and netRouteBindingSummary().
@@ -536,7 +536,7 @@ std::string tileNameForDump(const Tile *tile)
 }
 
 // Format one Tile coordinate.
-// Called by RouteDesign::moveUnfinishedCellImpl(), TaskCongestionDiagnostic::definition(),
+// Called by RouteDesign::sinkMoving(), TaskCongestionDiagnostic::definition(),
 // TaskCongestionDiagnostic::reportActiveTasks(), dumpFullRoutingState(), dumpRouteTileCandidates() and
 // dumpTaskLastHopOptions().
 std::string coordForDump(const Coord &coord)
@@ -605,7 +605,7 @@ void dumpRouteTileCandidates(std::ostream &out, rtl::Inst *inst,
 }
 
 // Print candidate route tiles and entry masks for the destination pin, separate from the current partial endpoint.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl() and dumpBasicUnfinishedDiagnosticsLog().
+// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving() and dumpBasicUnfinishedDiagnosticsLog().
 //
 // Log target candidates and their terminal ownership.
 void dumpTargetCandidateSummaryLog(const RouteDesign::RouteTask &task,
@@ -1033,7 +1033,7 @@ void dumpRouteTileStateLog(const char *prefix, Tile *tile)
 }
 
 // Log the nodes and ownership of route fragments.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedTrunkImpl() and dumpBasicUnfinishedDiagnosticsLog().
+// Called by RouteDesign::failRouting(), RouteDesign::driverMoving() and dumpBasicUnfinishedDiagnosticsLog().
 void dumpRouteFragmentDiagnostics(const RouteDesign::RouteTask &task,
                                   size_t task_index,
                                   const std::vector<Wire> &route)

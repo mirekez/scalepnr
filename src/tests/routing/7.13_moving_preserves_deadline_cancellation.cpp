@@ -223,7 +223,7 @@ void checkDeadlineOnNestedOutput()
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
     {
         return event.contains("DEADLINE_TASK") &&
-               event.contains("operation='Moving forward placement'") &&
+               event.contains("operation='moveUnfinishedCell'") &&
                event.contains(trigger_task.net_name) &&
                event.contains("moving_destination_expanded=") &&
                !event.contains("moving_destination_expanded=0");

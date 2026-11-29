@@ -420,21 +420,20 @@ struct BackwardTerminalIngress
     std::vector<fpga::Wire> suffix;
 };
 
-struct RouteNetBudget;
 
 struct Docking
 {
     // Visit a mapped LOCAL's typed paths inside the current Moving Crossbar.
-    // Called by RouteDesign::moveUnfinishedCellImpl() and RouteDesign::routeOutTry().
+    // Called by RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
     static bool visitLocalEndpoint(
-        fpga::Tile &tile, int local, LocalSearchDirection direction, RouteNetBudget *budget,
+        fpga::Tile &tile, int local, LocalSearchDirection direction,
         absl::FunctionRef<bool(const BackwardTerminalNode &)> available,
         absl::FunctionRef<SearchStep(const TypedGroundingPath &)> visit);
     // Preserve the compact wire representation for paths through zero to two JOINTs.
-    // Called by RouteDesign::moveUnfinishedCellImpl() and RouteDesign::routeOutTry().
+    // Called by RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
     static std::optional<LocalPath> compactEndpointPath(const TypedGroundingPath &path);
     // Emit the exact internal arcs in physical route order.
-    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
+    // Called by RouteDesign::sinkMoving(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
     static void appendLocalEndpointEdges(const TypedGroundingPath &path,
                                          LocalSearchDirection direction,
                                          std::vector<fpga::Wire> &edges);
@@ -634,7 +633,6 @@ struct Docking
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption;
     // Forward and backward traces borrow the stage cancellation check from their caller.
     const std::function<bool()> *search_cancel = nullptr;
-    RouteNetBudget *net_budget = nullptr;
     const BackwardTakeoffStateView *driver_state = nullptr;
     // Fixed-endpoint callers borrow their mapped sink Tiles during tracing.
     // An empty view leaves placement selection unrestricted.
@@ -649,7 +647,7 @@ struct Docking
 
     // Moving may cross an ineligible Tile without attempting cell placement.
     // Called by Docking::canPlaceAtReverseLanding(), Docking::canProbeSink(),
-    // Docking::recordBackwardDstBlock(), Docking::tryDriver(), RouteDesign::moveUnfinishedCellImpl(),
+    // Docking::recordBackwardDstBlock(), Docking::tryDriver(), RouteDesign::sinkMoving(),
     // TraceRouteBackward::next(), TraceRouteBackward::tryBlockedTakeoff(), TraceRouteForward::canFinishJump()
     // and TraceRouteForward::next().
     bool canPlaceIn(fpga::Tile &tile) const;
@@ -779,7 +777,7 @@ DockingResult dockGrounding(
     NodeMask reserved_terminal_joints = {},
     BackwardResolveIndex *backward_index = nullptr, bool source_local = false,
     bool allow_takeoff_preemption = false,
-    size_t *expansions_left = nullptr, RouteNetBudget *net_budget = nullptr);
+    size_t *expansions_left = nullptr);
 
 // Search forward from a mapped driver LOCAL to the exact DST in a traced suffix.
 // Called by TraceRouteBackward::tryFixedDriverDocking(), with calls in backwards_resolve.cpp.
@@ -787,8 +785,7 @@ bool dockTakeoffFromDriver(fpga::Tile &driver_tile, const NodeMask &output_local
                            fpga::Tile &anchor_tile, int anchor_dst,
                            std::vector<fpga::Wire> &prefix, size_t &expansions_left,
                            const BackwardTakeoffCancel *cancel = nullptr,
-                           const FixedTakeoffPreemptionProbe &occupied_takeoff = {},
-                           RouteNetBudget *net_budget = nullptr);
+                           const FixedTakeoffPreemptionProbe &occupied_takeoff = {});
 
 // I/O endpoint docking uses the same bounded full search with a wider window.
 // Called by traceFixedConnection() and traceMovingConnection(), with calls in 3.4_io_grounding.cpp and docking_test.cpp.
@@ -797,7 +794,7 @@ DockingResult dockIOB(fpga::Tile &forward_tile, int forward_dst,
                       fpga::Tile &target_tile, NodeMask pin_nodes,
                       bool trace_backward_attempts = false,
                       NodeMask reserved_terminal_joints = {},
-                      size_t *expansions_left = nullptr, RouteNetBudget *net_budget = nullptr);
+                      size_t *expansions_left = nullptr);
 
 // Exact physical predecessors for the numeric reverse trace.
 // Called by Docking::TerminalSearch::enter() and RouteDesign::repairTaskGapsImpl(), with calls in
