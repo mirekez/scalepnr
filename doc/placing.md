@@ -112,6 +112,7 @@ Pack displaced Tile contents from the vacancy back toward the target, then place
 If the first compatible axis fails, try the other; never evacuate occupants in the selected cell's movement direction.
 
 Derive movement distance from half the endpoint's negative slack; accept only legal `Element` packing with predicted all-input timing improvement for that endpoint.
+For paths crossing admissions, the prediction uses the pending cells' Outline targets, as does the committed timing update.
 A worsened neighbor must remain better than the endpoint's original slack; TNS is not an acceptance constraint, and committed shifts are never rolled back.
 
 ### 5. Swapping

@@ -108,6 +108,9 @@ struct PlaceTiming
     void correctSetupTiming(PlaceTimingEndpoint& endpoint) const;
     void evaluateSetupTiming(const std::vector<PlaceTimingEndpoint*>& endpoints);
     std::vector<rtl::Inst*> setupDependencies(const PlaceTimingEndpoint& endpoint) const;
+    // Resolve a placed Tile coordinate or the Outline target of a pending cell.
+    // Called by timing analysis, the prepared evaluator, estimateWireDelay() and PlaceSorting::run().
+    fpga::Coord estimatedCellPosition(const rtl::Inst* inst) const;
     double estimateWireDelay(const rtl::Conn& sink_input,
                              const rtl::Conn& driver_output) const;
     double estimateWireDelay(const rtl::Conn& sink_input,

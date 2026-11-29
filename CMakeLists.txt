@@ -1825,6 +1825,7 @@ target_include_directories(sorting_placing_test
 )
 
 add_test(NAME placing.sorting COMMAND sorting_placing_test)
+add_test(NAME placing.sorting_pending_timing COMMAND sorting_placing_test pending_timing)
 target_link_libraries(sorting_placing_test PUBLIC PNG::PNG)
 
 add_executable(estimate_design_test
