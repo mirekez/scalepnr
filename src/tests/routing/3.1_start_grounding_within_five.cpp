@@ -11,7 +11,9 @@ static void groundThroughThreeJoints()
     Mesh mesh;
     const Coord source{2, 5}, anchor{3, 5}, sink{4, 5};
     const auto takeoff = mesh.jump(source, anchor, output_local, landing_node, 0, true);
-    const auto hop = mesh.jump(anchor, sink, landing_node);
+    constexpr int departure_joint = 48;
+    const auto hop = mesh.jump(anchor, sink, landing_node, landing_node, 0, false,
+                               departure_joint);
     const auto task = connection(mesh, source, sink);
     constexpr int first = 51, middle = 36, last = 14;
     mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, first);
@@ -42,6 +44,7 @@ static void groundThroughThreeJoints()
     require(route.success && route.fragments.size() == 6, "long Grounding chain was omitted");
     const auto &path = route.fragments;
     require(path[0].jump == hop.jump && path[0].dst == landing_node &&
+            path[0].joint == departure_joint &&
             path[1].from_node == landing_node && path[1].to_node == first &&
             path[2].from_node == first && path[2].to_node == middle &&
             path[3].from_node == middle && path[3].to_node == last &&
@@ -49,6 +52,9 @@ static void groundThroughThreeJoints()
             path.back().type == Wire::WIRE_TILE_PIN && path.back().local == input_local,
             "Grounding must return the exact physical jump and every sink Crossbar arc");
     require(target.cb.joint_busy.jump == before, "Grounding left a branch leased");
+    const auto same_crossbar = pnr::dockGrounding(target, landing_node, {}, target, pins);
+    require(same_crossbar.success && same_crossbar.fragments.size() == 5,
+            "a blocked departure hid typed Grounding on the anchor Crossbar");
     Route traced;
     require(fixedTrace(mesh, task, anchor, landing_node, traced, true),
             "forward trace failed to enter multi-JOINT full Grounding");
@@ -58,6 +64,8 @@ static void groundThroughThreeJoints()
     mesh.store(task, std::move(complete));
     mesh.audit();
 }
+// Check a free bridged departure and direct Grounding through a three-JOINT chain.
+// Called by case31() for adjacent-Tile and same-Crossbar Grounding.
 
 // Check exact anchor joins, compact Grounding and longer sink Crossbar paths.
 // Used by 3.1_start_grounding_within_five.
@@ -113,9 +121,11 @@ void case31()
 
     const auto before_wrong_dst = work(Engine::docking_backward);
     require(!fixedTrace(m, task, boundary, background_dst, route, true) &&
-                work(Engine::docking_backward) > before_wrong_dst,
-            "Grounding accepted a different DST on the anchor Tile");
+                work(Engine::docking_backward) == before_wrong_dst,
+            "a saturated anchor DST started an unproductive reverse search");
     m.audit();
 }
+// Check the Grounding window, exact anchor DST and occupied departures.
+// Called by runRoutingEngineRegression() for 3.1_start_grounding_within_five.
 
 } // namespace routing_engines
