@@ -5454,9 +5454,8 @@ void moving_fixed_local_cycle_regression() {
   std::cout << "Fixed Moving LOCAL cycle: all three complete; no cuts\n";
 }
 
-// A blocked terminal cannot be repaired by flooding an unrelated free area.
-// Keep free and same-signal terminal entries as reverse controls: these must
-// still use the ordinary free search, with no unnecessary transit eviction.
+// Check that GAP Repair only expands a route with a usable Grounding entry.
+// Called by the grounding_preemption executable's blocked_terminal_gap case.
 void blocked_terminal_gap_regression() {
   for (int joints : {0, 1, 2}) for (int mode : {0, 1, 2, 3}) {
     Fixture f(5, 6);
@@ -5502,21 +5501,11 @@ void blocked_terminal_gap_regression() {
     }
     f.rebuild(); f.device.rebuildIncomingDstMasks();
     const auto before = f.state(); // Every busy bit must have an installed owner.
-    int commits = 0;
-    auto preempt = [&](fpga::Tile &grounding_tile, int,
-                       const pnr::GroundingTerminalPath &entry, bool commit,
-                       std::vector<fpga::RouteCutNode> &released)
+    int preemption_requests = 0;
+    auto preempt = [&](auto &, int, const auto &, bool, auto &)
     {
-      const auto cuts = pnr::groundingTerminalCuts(grounding_tile, entry);
-      if (mode != 0 || cuts.empty()) return false;
-      for (const auto& cut : cuts)
-        if (!same(cut.tile,{4,1}) || cut.type != fpga::CB_NODE_DST || cut.node != 500)
-          return false;
-      auto victims = fpga::findNetRouteCutVictims(cuts);
-      released = fpga::previewNetRouteCuts(victims,cuts,true);
-      if (!commit) return !released.empty();
-      ++commits;
-      return fpga::unrouteNetRoutesFromNodes(victims,cuts,true);
+      ++preemption_requests;
+      return mode == 0;
     };
     struct Trace : fpga::RouteSearchTrace {
       std::ostringstream out;
@@ -5527,26 +5516,26 @@ void blocked_terminal_gap_regression() {
     // Cancellation must not preempt anything, release retained fragments, or
     // reinterpret the caller's search budget as permission to change leases.
     require(!fpga::repairNetRouteGaps(net,0,[]{return true;},4096,200,{},preempt) &&
-        f.state()==before && commits==0,"cancelled blocked-terminal probe changed state");
+        f.state()==before && preemption_requests == 0,"cancelled blocked-terminal probe changed state");
     const bool done=fpga::repairNetRouteGaps(net,0,{},4096,200,{},preempt);
-    require(done == (mode != 3) && fpga::isRouteComplete(route) == done,
-        "blocked-terminal repair ignored its allowed completion/cut policy");
+    require(done == (mode == 1 || mode == 2) && fpga::isRouteComplete(route) == done,
+        "GAP search accepted an occupied foreign terminal or missed a free approach");
     const bool expanded = trace.out.str().find("phase=gap_pop") != std::string::npos;
     std::cout << "Blocked terminal joints=" << joints << " mode=" << mode
-        << " gap_expanded=" << expanded << " cuts=" << commits << '\n';
-    // No free exact-gap completion exists in mode zero. Do not explore its
-    // 256 irrelevant exits before invoking the existing Grounding fallback.
+        << " gap_expanded=" << expanded << " preemption_requests=" << preemption_requests << '\n';
+    // The two blocked fixtures have no eligible Grounding entry.
     require(expanded == (mode == 1 || mode == 2),"blocked terminal flooded impossible free-only gap search");
-    require(commits == int(mode == 0),"free/shared terminal unnecessarily preempted a route");
+    require(preemption_requests == 0, "GAP repair requested terminal preemption");
     if (done) check_complete_path(f,route,3);
-    // Refusing the only possible cut must leave all retained/victim leases
-    // intact; proving the cut is not permission to evict its owner.
+    // Preserve the retained fragments and the foreign terminal owner on failure.
     else require(f.routingUnchangedWithLearnedDeadends(before),
                  "refused terminal cut changed routes or leases");
-    f.state(); // Check repaired and victim ownership after the committed cut.
+    f.state(); // Check leases against the complete and retained routes.
   }
 }
 
+// Exercise a retained terminal GAP with a reachable or unreachable free entry.
+// Called by grounding_preemption's gap_source_completion_policy and Repair profiling.
 void gap_source_completion_policy_regression()
 {
     for (int length : {72, 96})
@@ -6863,12 +6852,14 @@ void gap_saturated_frontier_regression()
 
 }
 
+// Keep the parent DST's owner proof while exploring two blocked children.
+// Called by busy_src_eligibility_work_regression().
 static void gapFrameOwnerProofRegression()
 {
     using namespace fpga;
     Fixture fixture(6, 6);
     GapCostProfile profile;
-    const Coord source{0, 2}, start{1, 2}, child{2, 2}, finish{4, 2};
+    const Coord source{0, 2}, start{1, 2}, child{2, 2}, another_child{2, 1}, finish{4, 2};
     auto prefix = fixture.edge(source, start, 50, 50, 52, 0);
     prefix.owns_landing = true;
     Wire gap;
@@ -6887,6 +6878,11 @@ static void gapFrameOwnerProofRegression()
     sibling[0].shared = sibling[1].shared = true;
     fixture.terminal(sibling, child, 60, 81);
     fixture.install(9786, std::move(sibling));
+    Route another_sibling{fixture.pin(source, 50, true), prefix,
+                          fixture.edge(start, another_child, 52, 103, 63)};
+    another_sibling[0].shared = another_sibling[1].shared = true;
+    fixture.terminal(another_sibling, another_child, 63, 84);
+    fixture.install(9786, std::move(another_sibling));
 
     Route root_owner{fixture.pin(start, 90, true),
                      fixture.edge(start, {1, 3}, 90, 101, 61, 0)};
@@ -6898,48 +6894,44 @@ static void gapFrameOwnerProofRegression()
     fixture.terminal(child_owner, {2, 3}, 62, 83);
     fixture.install(9788, std::move(child_owner));
     fixture.arc({2, 2, CB_NODE_DST, 60}, {2, 2, CB_NODE_SRC, 102});
+    Route other_owner{fixture.pin(another_child, 92, true),
+                      fixture.edge(another_child, {3, 1}, 92, 104, 64, 0)};
+    fixture.terminal(other_owner, {3, 1}, 64, 85);
+    fixture.install(9789, std::move(other_owner));
+    fixture.arc({2, 1, CB_NODE_DST, 63}, {2, 1, CB_NODE_SRC, 104});
     fixture.rebuild();
     fixture.device.rebuildIncomingDstMasks();
 
     const auto *exits = pnr::FullSearch::srcNodes(
         *fixture.tile(start).cb_type, CB_NODE_DST, 52);
-    require(exits && exits->size() == 2 && exits->front() == 100,
-            "the shared departure must precede the foreign SRC at the parent DST");
+    require(exits && exits->size() == 3 && exits->front() == 100 && exits->back() == 103,
+            "both shared departures and the foreign SRC must be available in the parent topology");
     const auto before = fixture.state();
     const size_t expected_visits = fixture.tile(start).routed_bindings.size() +
-                                   fixture.tile(child).routed_bindings.size();
+                                   fixture.tile(child).routed_bindings.size() +
+                                   fixture.tile(another_child).routed_bindings.size();
     resetRepairStatistics();
     require(!repairNetRouteGaps(fixture.signal(9786).net, 0, {}, 32, 5) &&
                 hasRouteGaps(route) && fixture.routingUnchangedWithLearnedDeadends(before),
             "the closed branches changed the GAP or its lease owners");
     const auto stats = repairStatistics();
-    require(stats[RepairCounter::shared_edge_checks] == 3 &&
+    require(stats[RepairCounter::gap_expanded] == 3 &&
+                stats[RepairCounter::shared_edge_checks] == 2 &&
                 stats[RepairCounter::shared_binding_visits] == expected_visits,
-            std::format("resuming a GAP frame repeated its owner scan: {} visits, expected {}",
+            std::format("GAP owner proof: {} expansions, {} edge checks, {} owner visits (expected {})",
+                        stats[RepairCounter::gap_expanded], stats[RepairCounter::shared_edge_checks],
                         stats[RepairCounter::shared_binding_visits], expected_visits).c_str());
     fixture.state();
     resetRepairStatistics();
 }
-// Keep the parent DST's owner proof after exploring a blocked child.
-// Called by busy_src_eligibility_work_regression().
-
-// The long failed Fanouts probes fill their source-label table, then keep
-// scanning outgoing arcs from queued states that cannot add another label.
-// Preserve those queued states: a sink or an intact retained tail may already
-// Vary both dimensions so a smaller search budget cannot hide that product.
+// Measure busy-SRC eligibility and owner scans at exact GAP boundaries and arrivals.
+// Called by the busy_src_work mode in grounding_preemption().
 void busy_src_eligibility_work_regression(bool reproduce)
 {
     if (!reproduce)
         gapFrameOwnerProofRegression();
     using C = fpga::RepairCounter;
 
-    struct Work
-    {
-        int arrivals, exits, mode;
-        uint64_t checks, bindings, sources, fragments;
-    };
-
-    std::vector<Work> measured;
     for (int scale = 0; scale < 3; ++scale)
         for (int mode = 0; mode < 4; ++mode)
         {
@@ -7063,44 +7055,24 @@ void busy_src_eligibility_work_regression(bool reproduce)
                         f.state() == before,
                     "cancelled busy-SRC search scanned bindings or modified "
                     "real owners");
+            const uint64_t expected_visits = shared
+                ? f.tile(start).routed_bindings.size() + f.tile(hub).routed_bindings.size()
+                : 0;
             fpga::resetRepairStatistics();
             const bool complete = fpga::repairNetRouteGaps(
                 f.signal(requester).net, 0, {}, 4096, 100);
             const auto stats = fpga::repairStatistics();
             require(complete == expected_complete,
                     "busy-SRC search changed routing feasibility");
-            // Nearby repair follows FullSearch's loaded connectivity order.
-            // Count how many candidates precede the shared arrival and exit.
-            int inspected_arrivals = mode == 0 ? 1 : arrivals;
-            int last_arrival_checks = exits;
-            if (shared)
-            {
-                auto position = [&](Coord coord, int dst, int src)
-                {
-                    const auto *nodes = pnr::FullSearch::srcNodes(
-                        *f.tile(coord).cb_type, fpga::CB_NODE_DST, dst);
-                    require(nodes != nullptr, "missing shared approach");
-                    const auto it = std::find(nodes->begin(), nodes->end(), src);
-                    require(it != nodes->end(), "missing shared exit");
-                    return static_cast<int>(it - nodes->begin()) + 1;
-                };
-                inspected_arrivals = position(start, 500, 200 + arrivals - 1);
-                last_arrival_checks = position(hub, 600, shared_src);
-            }
-
-            const uint64_t expected_checks =
-                uint64_t(inspected_arrivals - 1) * exits + last_arrival_checks +
-                unsigned(shared);
+            // Exact ownership keeps the retained branch eligible. Its root
+            // departure and hub departure are the two occupied SRCs visited.
+            // An unowned arrival never scans the hub bindings for foreign SRCs.
+            const uint64_t expected_checks = shared ? 2 : 0;
+            const uint64_t expected_expansions = shared ? 4 : mode == 0 ? 3 : arrivals + 1;
             require(stats[C::shared_edge_checks] == expected_checks &&
-                        stats[C::gap_expanded] ==
-                            uint64_t(inspected_arrivals + (shared      ? 3
-                                                           : mode == 0 ? 2
-                                                                       : 1)) &&
-                        stats[C::gap_limit] == 0 &&
-                        stats[C::gap_busy_src] ==
-                            expected_checks - (shared ? 2 : 0),
-                    "busy-SRC work was hidden by pruning arrivals, exits, or "
-                    "the state budget");
+                        stats[C::gap_expanded] == expected_expansions &&
+                        stats[C::gap_limit] == 0 && stats[C::gap_busy_src] == 0,
+                    "GAP Repair skipped a live arrival or inspected a masked foreign SRC");
             require(
                 other_history() == owners_before &&
                     (!sibling || route_signature(*sibling) == sibling_before),
@@ -7128,48 +7100,27 @@ void busy_src_eligibility_work_regression(bool reproduce)
                     f.routingUnchangedWithLearnedDeadends(before),
                     "failed busy-SRC search changed leases or registrations");
             f.state();
-            require(stats[C::shared_binding_visits] > 0 &&
-                        stats[C::shared_source_checks] <=
-                            stats[C::shared_binding_visits],
-                    "busy-SRC work counters did not observe real binding "
-                    "inspections");
-            measured.push_back({arrivals, exits, mode, expected_checks,
-                                stats[C::shared_binding_visits],
-                                stats[C::shared_source_checks],
-                                stats[C::shared_fragment_checks]});
             std::printf("BUSY_SRC_WORK arrivals=%d exits=%d owners=%d mode=%d "
                         "complete=%d "
                         "checks=%llu binding_visits=%llu source_checks=%llu "
-                        "fragment_checks=%llu limit=%llu\n",
+                        "fragment_checks=%llu expected_binding_visits=%llu\n",
                         arrivals, exits, 2 * exits, mode, complete,
-                        (unsigned long long)expected_checks,
+                        (unsigned long long)stats[C::shared_edge_checks],
                         (unsigned long long)stats[C::shared_binding_visits],
                         (unsigned long long)stats[C::shared_source_checks],
                         (unsigned long long)stats[C::shared_fragment_checks],
-                        (unsigned long long)(4 * expected_checks));
+                        (unsigned long long)expected_visits);
+            if (reproduce)
+                require(stats[C::shared_binding_visits] >=
+                            uint64_t(arrivals) * exits * (2 * exits),
+                        "busy-SRC fixture did not reproduce repeated full Tile-binding scans");
+            else
+                require(stats[C::shared_binding_visits] == expected_visits &&
+                            stats[C::shared_source_checks] <= expected_visits &&
+                            stats[C::shared_fragment_checks] <= uint64_t(16 * (arrivals + 3)),
+                        "GAP Repair repeated binding or fragment inspection");
         }
-
-    // Characterization must demonstrate the original owners-per-SRC product.
-    // The ordinary regression demands roughly 16/32/64 times fewer binding
-    // visits at the three scales, without changing any coverage/ownership
-    // checks.
-    for (const auto &w : measured)
-    {
-        if (reproduce)
-            require(w.bindings >=
-                        uint64_t(w.arrivals) * w.exits * (2 * w.exits),
-                    "busy-SRC fixture did not reproduce repeated full "
-                    "Tile-binding scans");
-        else
-            require(w.bindings <= 4 * w.checks && w.sources <= 4 * w.checks &&
-                        w.fragments <= uint64_t(16 * (w.arrivals + 3)),
-                    "busy-SRC eligibility exceeds its binding/source/fragment "
-                    "work bounds");
-    }
-
 }
-// Measure busy-SRC eligibility and scans at exact typed GAP starts and arrivals.
-// Called by the busy_src_work and related replay modes in grounding_preemption().
 
 void typed_shared_gap_reuse_regression() {
   using C = fpga::RepairCounter;

@@ -1,30 +1,30 @@
 # busy_src_eligibility_work
 
-Measure busy-SRC ownership scans during recursive GAP repair.
+Measure busy SRC ownership work during recursive exact GAP Repair.
+Use three scales of incoming DSTs and occupied SRCs.
 
-- Use eight, sixteen, and thirty-two distinct incoming DSTs.
-- Populate each hub with thirty-two, sixty-four, or 128 busy SRCs.
-- Every busy resource belongs to an installed physical route.
-- Also register unrelated foreign transit bindings in that Tile.
-- Check a free exit, closed exits, shared routing, and net aliases.
-- The free exit can finish at the first incoming DST.
-- A shared SRC is reusable only from its actual incoming arc.
-- The matching shared arrival is deliberately last.
-- Read the nearby full-search order to count checks before success.
-- The check covers all alternatives before the reusable shared route.
-- Count owner visits independently of wall-clock time.
-- Increasing arrivals and exits must not multiply whole-owner scans.
-- Keep all foreign routes and sibling fragments unchanged.
-- Check the exact successful physical hop count.
-- Immediate cancellation must leave ownership unchanged.
-- Audit all occupied resources and route registrations.
-- A blocked child and its parent each scan the bindings at their own DST.
-- Returning to a second busy SRC at the parent must reuse the parent proof.
-History:
+## Fixture
 
-- Revised the existing regression for recursive routing and immediate deadends.
+Use eight, sixteen, and thirty-two distinct incoming DSTs at the hub.
+Install thirty-two, sixty-four, or 128 real busy SRCs per scale.
+Give each busy resource a routed owner and register unrelated transits.
+Exercise a free exit, closed exits, shared routing, and a net alias.
+Connect the shared SRC only through its real incoming DST.
+Give a separate parent DST two shared departures and one foreign SRC.
+Place an occupied foreign exit in each child reached from that parent.
 
-Coverage:
+## Checks
 
-- Uses production entry points and explicit ownership assertions.
-- A later Systolic FIR timeout exposed repeated scans after recursion unwound.
+Require every eligible free arrival to be considered in the closed control.
+Check that foreign SRCs are filtered without individual owner queries.
+Count one ownership scan at each reached Tile with a reusable departure.
+Require two exact busy-SRC checks in the shared and alias controls.
+Require the parent to resume its second branch after the first child fails.
+Check owner scan counts exactly in the parent and both blocked children.
+Preserve sibling and foreign routes, including after immediate cancellation.
+Audit every installed node and registration after routing.
+
+## History
+
+Added to prevent full Tile-binding scans for each busy SRC.
+Updated for frame-local ownership and masks shared by GAP search engines.
