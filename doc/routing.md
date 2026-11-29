@@ -102,9 +102,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      DST within the window in item 2.4, `dockGroundingFromSink()` starts at the
      terminal DSTs of the placed sink's mapped input LOCAL. It checks direct
      and one-relay joins first. When every departure from an anchor DST is
-     leased, check local Grounding on that Crossbar and skip the reverse
-     approach unless the caller can prove an occupied Takeoff. For a
-     two-relay join, it groups the anchor's
+     leased, check Grounding on that Crossbar and through its resolved LOCAL
+     links. Skip the reverse SRC approach unless the caller can prove an
+     occupied Takeoff. For a two-relay join, it groups the anchor's
      free physical landing DSTs by Tile. The reverse search intersects those
      DSTs with the first relay's arrivals that can reach its chosen SRC.
      Each expansion for this join uses the same Grounding budget as the

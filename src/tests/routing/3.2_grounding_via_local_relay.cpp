@@ -66,16 +66,48 @@ void checkLocalRelayGrounding(bool owned_relay, size_t docking_budget)
     mesh.audit();
 }
 
+void checkResolvedLocalGrounding()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord anchor{4, 3}, sink{5, 4};
+    constexpr int relay = 150;
+    mesh.arc(anchor, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay);
+    CBType::ResolvedLocal link{};
+    link.delta = sink - anchor;
+    link.target_cb_type_id = mesh.tile(sink).cb_type->type_id;
+    link.target_nodes.setBit(input_local);
+    mesh.tile(anchor).cb_type->local_by_local[relay].push_back(link);
+    mesh.finalize();
+
+    NodeMask pins;
+    pins.setBit(input_local);
+    const auto proof = pnr::dockGrounding(mesh.tile(anchor), landing_node, {},
+                                         mesh.tile(sink), pins);
+    require(proof.success && proof.fragments.size() == 3,
+            "a DST without a free SRC lost its resolved LOCAL Grounding");
+    const auto &arc = proof.fragments[1];
+    require(arc.type == Wire::WIRE_ROUTE_EDGE && pnr::sameCoord(arc.from, anchor) &&
+                pnr::sameCoord(arc.to, sink) && arc.from_node_type == CB_NODE_LOCAL &&
+                arc.from_node == relay && arc.to_node_type == CB_NODE_LOCAL &&
+                arc.to_node == input_local,
+            "Grounding did not use the exact resolved LOCAL link to the sink");
+    mesh.audit();
+}
+// Prove Grounding on another Tile through a resolved LOCAL when the anchor has no free SRC.
+// Called by case32() for the cross-Tile typed path.
+
 } // namespace
 
-// Verify fixed Grounding can use a LOCAL relay with either Docking allowance and protects existing leases.
-// Called by runRoutingEngineRegression() for 3.2_grounding_via_local_relay.
 void case32()
 {
     checkLocalRelayGrounding(false, 64);
     checkLocalRelayGrounding(false, 0);
     checkLocalRelayGrounding(true, 64);
     checkLocalRelayGrounding(true, 0);
+    checkResolvedLocalGrounding();
 }
+// Verify local and resolved LOCAL Grounding and protect existing leases.
+// Called by runRoutingEngineRegression() for 3.2_grounding_via_local_relay.
 
 } // namespace routing_engines
