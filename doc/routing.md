@@ -27,10 +27,13 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `TraceRouteBackward::run()`. Grounding connects the mapped input LOCAL
      to a physically connected DST in the sink Crossbar. Compact entries
      give the angle-guided trace its first starts. `Docking::TerminalSearch`
-     uses `fullSearch()` for longer LOCAL and JOINT paths in that Crossbar,
-     including directed SRC-to-JOINT arcs with a free SRC. Follow only typed
-     nodes reachable from some DST. The backward trace
-     continues from the selected DST toward the driver. See item 3.1 for
+     uses `fullSearch()` for longer LOCAL and JOINT paths, including directed
+     SRC-to-JOINT arcs with a free SRC and resolved LOCAL links across Tiles.
+     The target Crossbar search follows nodes reachable from a DST or a
+     resolved LOCAL ingress. Dedicated links can extend beyond the ordinary
+     Grounding window within the shared expansion and Tile visit limits.
+     The backward trace continues from the selected DST toward the driver.
+     See item 3.1 for
      Basic's Grounding to an anchor outside the sink Crossbar.
    1.2. trace_backward: **Fast transit through a Crossbar.** `TraceRouteBackward::next()` uses
      `fastSearch()` to find a predecessor DST through a direct arc, one JOINT,

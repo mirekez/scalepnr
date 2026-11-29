@@ -26,5 +26,5 @@ The disconnected control checks failure before any foreign route is cut.
 
 ## History
 
-The disconnected test checks the reported CE, the hard stage stop, and live ownership at the committed placement.
+The replay protects resolved LOCAL Grounding after the shared full-search refactor.
 Run `ctest --test-dir build-release -R '^fpga.source_local_input$'`.

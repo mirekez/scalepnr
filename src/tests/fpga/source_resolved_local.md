@@ -26,5 +26,5 @@ History:
 
 Implementation:
 
-- Exercise the production routing entry points directly.
+- Moving Trunks must complete the same route at the original driver placement.
 Fixture connectivity and node names are vendor-agnostic.

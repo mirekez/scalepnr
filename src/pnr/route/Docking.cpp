@@ -2783,7 +2783,7 @@ bool Docking::TerminalSearch::run(
     };
     const auto can_follow = [&](const TypedGroundingPath &path, const BackwardTerminalNode &node)
     {
-        if (!reachable_from_dst[node.type].testBit(node.node))
+        if (node.tile == &target && !reachable_from_ingress[node.type].testBit(node.node))
             return false;
         if (node.type == fpga::CB_NODE_JOINT &&
             (node.tile == &target ? reserved_terminal_joints.testBit(node.node)
@@ -2801,11 +2801,14 @@ bool Docking::TerminalSearch::run(
     {
         retainTypedDiagnostic(path, nullptr, target, pin, result);
     };
+    // A resolved LOCAL link can leave the ordinary Grounding window.
+    const auto &device = fpga::Device::current();
+    const int device_radius = std::max(device.size_width, device.size_height);
     const TypedGroundingSearch search{
-        target.coord, 0, nullptr, enter_path, can_follow, exhausted};
+        target.coord, device_radius, &index, enter_path, can_follow, exhausted};
     return fullSearch(search, {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr});
 }
-// Trace alternate typed ingress paths while excluding components beyond any DST.
+// Trace alternate Grounding paths through Crossbar arcs and resolved LOCAL links.
 // Called by Docking::visitBackwardTerminals() after the compact entries.
 
 // Present the caller's explicit driver view only at the Docking boundary.
@@ -2915,9 +2918,11 @@ BackwardTerminalIngress Docking::compactIngress(
 }
 
 static std::array<NodeMask, fpga::CB_NODE_DST + 1>
-terminalNodesReachableFromDst(fpga::CBType &crossbar)
+terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
+                                  const BackwardResolveIndex &index)
 {
     using namespace fpga;
+    auto &crossbar = *target.cb_type;
     crossbar.ensureDerivedMasks();
     std::array<NodeMask, CB_NODE_DST + 1> reachable;
     const auto mark = [&](auto &visit, CBNodeNameType type, int node) -> void
@@ -2938,9 +2943,47 @@ terminalNodesReachableFromDst(fpga::CBType &crossbar)
         mark(mark, CB_NODE_DST, dst);
         return false;
     });
+    const auto &incoming = index.shared_cache ? index.shared_cache->local_incoming
+                                              : index.local_incoming;
+    if (!incoming.empty())
+    {
+        // Find dedicated arrivals on the mapped pins and their Crossbar predecessors.
+        std::array<NodeMask, CB_NODE_DST + 1> inspected;
+        const auto at = target.coord;
+        const auto inspect = [&](auto &visit, CBNodeNameType type, int node) -> void
+        {
+            auto &nodes = inspected[type];
+            if (nodes.testBit(node))
+                return;
+            nodes.setBit(node);
+            const auto sources = incoming.find({at.x, at.y, type, node});
+            if (sources != incoming.end())
+            {
+                mark(mark, type, node);
+                // A resolved LOCAL link can also connect two nodes in this Tile.
+                for (const auto &source : sources->second)
+                    if (source.tile == &target)
+                    {
+                        mark(mark, CB_NODE_LOCAL, source.local);
+                        visit(visit, CB_NODE_LOCAL, source.local);
+                    }
+            }
+            FullSearch::predecessors(crossbar, type, node,
+                [&](CBNodeNameType previous_type, int previous_node)
+                {
+                    visit(visit, previous_type, previous_node);
+                    return false;
+                });
+        };
+        pins.for_each_set_bit([&](int pin)
+        {
+            inspect(inspect, CB_NODE_LOCAL, pin);
+            return false;
+        });
+    }
     return reachable;
 }
-// Mark the typed Crossbar nodes any DST could reach before applying live lease checks.
+// Mark the target Crossbar nodes reachable from DSTs and resolved LOCAL ingress.
 // Called by Docking::visitBackwardTerminals() for noncompact ingress.
 
 void Docking::visitBackwardTerminals(
@@ -3000,8 +3043,7 @@ void Docking::visitBackwardTerminals(
     if (result.success || stopped)
         return;
 
-    // A node outside every DST's directed reach cannot be part of a Grounding path.
-    const auto reachable = terminalNodesReachableFromDst(*target.cb_type);
+    const auto reachable = terminalNodesReachableFromIngress(target, pins, index);
     TerminalSearch typed_walk{this, visitor, remaining_expansions, reserved_terminal_joints, reachable};
     fullSearch(pins, 0, CB_MAX_NODES, [&](int pin)
     {
