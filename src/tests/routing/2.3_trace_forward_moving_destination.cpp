@@ -6,6 +6,40 @@
 namespace routing_engines
 {
 
+// Reach an alternate mapped Grounding Tile through a terminal-only jump.
+// Used by case23() for a fixed sink with multiple mapped Crossbars.
+static void checkMarkedJumpToAlternateGrounding()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{1, 4}, preferred{7, 4}, alternate{6, 6};
+    constexpr int arrival = 43;
+    Route expected{mesh.jump(source, alternate, output_local, arrival, 0, true)};
+    mesh.ground(expected, alternate, arrival);
+    mesh.finalize();
+    auto &driver = mesh.tile(source);
+    driver.cb.src_deadend.jump.setBit(expected.front().jump);
+
+    Tile *mapped[] = {&mesh.tile(preferred), &mesh.tile(alternate)};
+    pnr::Docking docking{[&](Tile &tile, int dst, bool owns_dst, Route &terminal)
+    {
+        if (&tile != mapped[1] || dst != arrival ||
+            !pnr::targetDstCanEnterPin(tile, dst, NodeMask{0, 1} << input_local, owns_dst))
+            return false;
+        terminal.assign(expected.end() - 2, expected.end());
+        return true;
+    }};
+    docking.terminal_tiles = mapped;
+    const auto traced = pnr::routeForwardToPlacement(
+        {{&driver, output_local, CB_NODE_LOCAL}}, docking, 0, nullptr, {},
+        preferred, nullptr, nullptr, {}, Engine::moving_destination);
+    require(traced.success, "learned transit mark blocked Grounding on the alternate mapped Crossbar");
+    expectPath(traced.fragments, expected);
+    require(driver.cb.src_deadend.jump.testBit(expected.front().jump),
+            "Grounding changed the learned transit mark");
+    mesh.audit();
+}
+
 // Expire the stage during forward transit and keep its active net available to deadline reporting.
 // Used by case23() for the fixed-endpoint Moving trace.
 // Each physical pair of lanes must be registered independently at its departure Tile.
@@ -55,6 +89,7 @@ static void checkForwardDeadline()
 // Used by 2.3_trace_forward_moving_destination.
 void case23()
 {
+    checkMarkedJumpToAlternateGrounding();
     checkForwardDeadline();
     Mesh m;
     const Coord branch{3, 3}, rejected{6, 3}, detour{5, 5}, selected{7, 5}, old{9, 3};

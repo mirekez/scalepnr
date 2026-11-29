@@ -29,6 +29,19 @@ constexpr int ROUTE_POS_SOURCE = 0;
 constexpr int ROUTE_POS_TRANSIT = 1;
 constexpr int ROUTE_POS_FORK = 2;
 
+// Check whether a marked jump can finish at this mapped or placeable endpoint.
+// Called by TraceRouteForward::canFinishJump() and TraceRouteForward::next().
+bool canGroundMarkedLanding(const Docking &docking, fpga::Tile &tile,
+                            fpga::Coord aim)
+{
+    if (!docking.terminal_tiles.empty())
+        return std::ranges::find(docking.terminal_tiles, &tile) !=
+               docking.terminal_tiles.end();
+    if (docking.sink)
+        return docking.canPlaceIn(tile);
+    return isDestinationRouteTile(tile, aim);
+}
+
 } // namespace
 
 // Check a learned dead end while allowing a jump that reaches the destination Tile.
@@ -52,11 +65,9 @@ bool TraceRouteForward::isDeadend(fpga::Tile &tile, int src,
     return true;
 }
 
-// Moving checks the reached Tile's placement eligibility, not its angle hint.
+// Keep a marked jump when at least one physical landing can finish Grounding.
 // Called by TraceRouteForward::next().
 // A jump may reach different Tiles and only one may admit the requested terminal.
-//
-// Fixed-endpoint tracing keeps the mapped destination exception.
 bool TraceRouteForward::canFinishJump(fpga::Tile &tile, int src,
                                       fpga::Coord aim) const
 {
@@ -64,15 +75,7 @@ bool TraceRouteForward::canFinishJump(fpga::Tile &tile, int src,
     fpga::TileJumpTarget target;
     while (fpga::Device::current().nextJumpTarget(tile, src, cursor, target))
     {
-        if (!target.tile)
-            continue;
-        if (docking->sink && docking->terminal_tiles.empty())
-        {
-            if (docking->canPlaceIn(*target.tile))
-                return true;
-        }
-
-        else if (isDestinationRouteTile(*target.tile, aim))
+        if (target.tile && canGroundMarkedLanding(*docking, *target.tile, aim))
             return true;
     }
 
@@ -352,9 +355,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
 
         const bool marked = markedForTransit(tile, src);
         if ((terminal_only && target.tile != &tile) ||
-            (marked && (docking->sink && docking->terminal_tiles.empty()
-                            ? !docking->canPlaceIn(*target.tile)
-                            : !isDestinationRouteTile(*target.tile, aim))))
+            (marked && !canGroundMarkedLanding(*docking, *target.tile, aim)))
             continue;
         if (diagnostic)
             diagnostic->target(cursor, src, target);
