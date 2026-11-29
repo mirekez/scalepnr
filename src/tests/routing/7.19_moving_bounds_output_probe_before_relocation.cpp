@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-void case719()
+static void checkOutputProbeBeforeSinkRelocation(bool admitted)
 {
     Mesh mesh;
     constexpr Coord trigger_source{0, 3}, driver_old{9, 3}, driver_new{4, 3};
@@ -14,6 +14,8 @@ void case719()
     auto &driver = mesh.cell(driver_old, "moved_driver", {{"I0", false}, {"O", true}}, true);
     auto &sink = mesh.cell(sink_old, "output_sink", {{"I0", false}}, true);
     source.outline.fixed = true;
+    sink.outline.fixed = admitted;
+    sink.pnr_completed = admitted;
     mesh.packable(driver_new);
     mesh.packable(sink_new);
 
@@ -53,11 +55,22 @@ void case719()
             std::to_string(expanded) + " states before the movable sink could relocate");
     require(driver.coord == driver_new && sink.coord == sink_new,
             "the output relocation did not keep the restored driver placement");
+    require(sink.pnr_reopened == admitted && !sink.pnr_completed,
+            "the output relocation did not reopen the earlier sink admission");
     expectPath(mesh.route(trigger_task), trigger_path);
     expectPath(mesh.route(output_task), output_path);
     mesh.audit();
 }
-// Check that one cut output can relocate its sink after a bounded fixed-placement probe.
+// Check that a cut output can relocate an admitted or new sink after a bounded placed probe.
+// Called by case719().
+// The corridor needs separate jumps at each Tile and each landing DST to branch in the router.
+
+void case719()
+{
+    checkOutputProbeBeforeSinkRelocation(false);
+    checkOutputProbeBeforeSinkRelocation(true);
+}
+// Exercise the output probe before and after the sink is admitted to a routing run.
 // Called by runRoutingEngineRegression() for 7.19_moving_bounds_output_probe_before_relocation.
 
 } // namespace routing_engines

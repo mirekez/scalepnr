@@ -18,6 +18,7 @@ namespace pnr
 {
 
 constexpr uint8_t COMBINATORIAL_TILE_VISIT_LIMIT = 2;
+struct BackwardTraceIndex;
 struct RouteNetBudget;
 
 struct BackwardResolveSource
@@ -138,6 +139,8 @@ struct ReverseRouteSearch
     absl::FunctionRef<bool(fpga::Tile &, int)> expand;
     absl::FunctionRef<bool(fpga::Tile &, int, const SearchJump *)> join;
     absl::FunctionRef<bool()> stopped;
+    fpga::Coord anchor;
+    const BackwardTraceIndex *prepared_trace;
 };
 
 // Vector enumeration belongs to bounded full search used by Docking and repair.

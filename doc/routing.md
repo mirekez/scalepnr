@@ -175,8 +175,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `localSearch()` to Ground at the mapped LOCAL. When the reverse index is
      available, backward `fullSearch()` can follow incoming physical jumps
      from the retained DST to the forward anchor or meet an exact segment
-     carrying the same signal. The forward engine checks each jump and
-     its ownership before Repair inserts the replacement into the route.
+     carrying the same signal. Use the prepared backward directions to try
+     predecessor DSTs facing the forward anchor first. The forward engine checks
+     each jump and its ownership before Repair inserts it into the route.
      New forward branches of full search stay within the five-Tile square.
      A bounded reverse proof may rejoin through a detour outside the square.
      Reverse expansions use at most a quarter of the GAP label allowance.
@@ -243,7 +244,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      resume as deferred branches of the current stage. Their replacement
      paths must use the driver's new Takeoff.
      An output cut by a destination move gets a bounded forward probe when
-     its sink can move. Exhausting that probe lets Moving try another sink
+     its sink can move. This includes logic admitted in an earlier run that
+     Moving can reopen. Exhausting the probe lets Moving try another sink
      placement while the driver's new connections stay live.
    7.11. **Nearby branches for placed inputs.** The forward Moving trace
      tries retained branch points in distance order from the sink Crossbar.

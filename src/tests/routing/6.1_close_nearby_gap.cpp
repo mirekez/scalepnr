@@ -38,6 +38,44 @@ void checkNearbyGapStaysLocal()
 // Verify that an outbound decoy cannot turn local forward GAP Repair into an angle-guided detour.
 // Called by case61() alongside the reverse proof for an excursion outside the local window.
 
+void checkReverseDepartureOrder()
+{
+    Mesh mesh;
+    const Coord start{7, 7}, finish{8, 7};
+    auto task = connection(mesh, {7, 9}, {9, 7});
+    const auto original = mesh.line({{7, 9}, {7, 8}, start, finish, {9, 7}});
+    const size_t binding = mesh.store(task, original);
+    const Coord relay{1, 6};
+    Route expected{original[0], original[1], original[2],
+        mesh.jump(start, {5, 7}, landing_node, 61),
+        mesh.jump({5, 7}, {1, 7}, 61, 62),
+        mesh.jump({1, 7}, relay, 62, 63),
+        mesh.jump(relay, {8, 6}, 63, 64),
+        mesh.jump({8, 6}, finish, 64)};
+    expected.insert(expected.end(), original.end() - 3, original.end());
+
+    mesh.jump({1, 5}, relay, 70, 41);
+    mesh.arc(relay, fpga::CB_NODE_DST, 41, fpga::CB_NODE_SRC, expected[6].jump);
+    for (int lane = 0; lane < 8; ++lane)
+    {
+        mesh.jump({1, 4}, {1, 5}, 80 + lane, 70);
+        for (int arrival = 100; arrival < 108; ++arrival)
+            mesh.jump({1, 3}, {1, 4}, arrival, 80 + lane, lane);
+    }
+    mesh.cut(task, binding, start, original[3].jump);
+    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    mesh.finalize();
+    auto index = mesh.router.backwardDockingIndex(finish, 10);
+    pnr::Docking::prepareBackwardTrace(index);
+    require(mesh.router.repairTaskGaps(task, binding, 64),
+            "reverse Repair spent its allowance on the low-numbered arrival facing away from the anchor");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Follow the aided reverse ingress through a five-hop bypass across an exterior Tile.
+// Called by case61() for the captured Arithmetic Pipeline departure order.
+// Each decoy lane needs a physical landing, and each arrival needs a directed path into that lane.
+
 void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
 {
     Mesh m;
@@ -158,6 +196,7 @@ void case61()
     expectPath(m.route(task), proposed);
     m.audit();
     checkNearbyGapStaysLocal();
+    checkReverseDepartureOrder();
     checkRetainedDstDetour(false);
     checkRetainedDstDetour(true);
     checkRetainedDstDetour(false, true);

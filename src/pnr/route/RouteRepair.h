@@ -166,7 +166,8 @@ struct RouteRepair
 
     // Repair retained gaps within the routing attempt allowance.
     // Called by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().
-    bool run(pnr::RouteNetBudget *net_budget = nullptr);
+    bool run(pnr::RouteNetBudget *net_budget = nullptr,
+             const pnr::BackwardTraceIndex *prepared_trace = nullptr);
 
     // Trace a new unbound connection or inspect a retained binding read-only.
     // Called by auditRouteCompletion(), previewUnboundNetRoute() and routeUnboundWithPolicies().
@@ -371,11 +372,13 @@ struct RouteRepair
 
     // Bind retained route boundaries and ownership checks to the shared engines.
     // Called by RouteRepair::run().
-    void searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget);
+    void searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget,
+                   const pnr::BackwardTraceIndex *prepared_trace);
     // Validate reverse candidates against the forward lease and exact join rules.
     // Called by RouteRepair::searchGap().
     bool joinGapBackward(GapSearch &search, const pnr::SearchPosition &anchor,
-                         const pnr::ForwardRouteSearch &forward);
+                         const pnr::ForwardRouteSearch &forward,
+                         const pnr::BackwardTraceIndex *prepared_trace);
     // Prepare live path claims and test the exact retained boundary.
     // Called by RouteRepair::searchGap().
     pnr::SearchStep enterGap(GapSearch &search, const pnr::SearchPosition &position,
