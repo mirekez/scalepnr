@@ -2,7 +2,7 @@
 
 - Bound ancestry work on a large converging numeric fabric.
 - Keep every occupied node backed by an installed route.
-- The disconnected large case must stop at its label budget.
+- The disconnected case must reach its 32,768-label budget within one search root.
 - The 99-Tile corridor stays inside the GAP window and never revisits a Tile.
 - The eastbound angle-guided fabric stays outside the retained DST's local window.
 - Both fabrics have 65 convergent layers of 4,096 lanes after their initial stem.

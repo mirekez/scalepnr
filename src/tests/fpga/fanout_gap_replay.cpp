@@ -5684,6 +5684,7 @@ static Wire gapCostHole(Coord retained) {
 void gap_parent_work_regression()
 {
     GapCostProfile profile;
+    constexpr size_t state_limit = 32768;
     for (bool nearby : {false, true})
     {
         Fixture f(nearby ? 12 : 8, nearby ? 12 : 102);
@@ -5699,14 +5700,14 @@ void gap_parent_work_regression()
         const auto before = f.state();
         fpga::resetRepairStatistics();
         require(
-            !fpga::repairNetRouteGaps(f.signal(840).net, 0, {}, 262144, 200),
+            !fpga::repairNetRouteGaps(f.signal(840).net, 0, {}, state_limit, 200),
             "isolated gap endpoint unexpectedly reached");
         require(f.routingUnchangedWithLearnedDeadends(before),
                 "failed ancestry search changed retained leases");
         using C = fpga::RepairCounter;
         const auto stats = fpga::repairStatistics();
         fpga::printRepairStatistics(std::cout, nearby ? "local GAP ancestry" : "distant GAP ancestry");
-        require(stats[C::gap_expanded] == 262144 &&
+        require(stats[C::gap_expanded] == state_limit &&
                     stats[C::gap_reexpanded] > stats[C::gap_unique] &&
                     stats[C::gap_edges] >= stats[C::gap_expanded] - 1,
                 "ancestry test did not reproduce the broad convergent search");
