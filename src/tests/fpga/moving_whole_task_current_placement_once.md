@@ -21,7 +21,7 @@ Reject an unavailable current sink before searching free placements.
 - Check preemption counts against the fixture policy.
 - Preserve the caller's preemption setting after probing.
 - Validate affected bindings and their endpoint identities.
-- Retain ownership and lease audits after the operation.
+- Check one placed attempt before moveUnfinishedCell and audit leases after the move.
 
 History:
 
