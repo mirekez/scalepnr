@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-static void checkRetainedLimit(bool relocate)
+static void checkRetainedLimit(bool relocate, bool admitted = false)
 {
     Mesh mesh;
     constexpr Coord source{0, 4}, fork{3, 4}, stable_at{5, 4};
@@ -14,6 +14,8 @@ static void checkRetainedLimit(bool relocate)
     auto &stable = mesh.cell(stable_at, "stable", {{"I0", false}});
     auto &waiting = mesh.cell(waiting_at, "waiting", {{"I0", false}}, relocate);
     driver.outline.fixed = true;
+    waiting.outline.fixed = admitted;
+    waiting.pnr_completed = admitted;
     auto &net = mesh.net(driver, "O", stable, "I0", "input");
     mesh.net(driver, "O", waiting, "I0", "input");
     const auto seed = mesh.task(net, driver, stable);
@@ -59,6 +61,8 @@ static void checkRetainedLimit(bool relocate)
         require(router.routeTaskOrFail(branch, "Moving destinations", 80, true, true),
                 "the retained search kept the destination from relocating");
         require(waiting.coord == alternate, "Moving selected the wrong destination");
+        require(waiting.pnr_reopened == admitted && !waiting.pnr_completed,
+                "Moving did not reopen the admitted fanout sink");
     }
     else
         require(pnr::route_detail::traceMovingConnection(router, branch, true,
@@ -73,7 +77,7 @@ static void checkRetainedLimit(bool relocate)
     expectPath(mesh.route(branch), expected);
     mesh.audit();
 }
-// Check an immediate driver Takeoff before deep tracing and the bounded probe before relocation.
+// Check an immediate driver Takeoff and a bounded placed probe before sink relocation.
 // Called by case721().
 // The corridor needs two wired departures per Tile to exceed the placed probe allowance.
 
@@ -81,8 +85,9 @@ void case721()
 {
     checkRetainedLimit(false);
     checkRetainedLimit(true);
+    checkRetainedLimit(true, true);
 }
-// Check that a long placed probe leaves work for an immediate Takeoff and a movable destination.
+// Check that a long placed probe leaves work for Takeoff and for reopening an admitted sink.
 // Called by runRoutingEngineRegression() for 7.21_moving_keeps_driver_probe_after_retained_limit.
 
 } // namespace routing_engines
