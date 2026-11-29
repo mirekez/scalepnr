@@ -4255,7 +4255,7 @@ bool TaskCongestionDiagnostic::tracingSourceInput() const
     return trace && (timeout_trace || sampled_source_input);
 }
 
-// Identify the live connection and its enclosing work before cancellation unwinds it.
+// Log the live connection and its enclosing CPU time in the failure history before unwinding.
 // Called by RouteDesign::routeStageSearchCancelled().
 // Walk the task stack because each scope has its own endpoint identity and timing.
 void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
@@ -4272,10 +4272,10 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
                                            task.from_port, task.to_port,
                                            task.net_name);
         const bool has_fragments = route && !route->empty();
-        PNR_LOG("ROUT",
+        auto summary = std::format(
                 "{}_TASK attempt={} parent={} operation='{}' net='{}' "
                 "elapsed_ms={} process_cpu_ms={:.1f} from='{}'/'{}' to='{}'/'{}' fragments={} "
-                "landing={} complete={} searches={} pops={} cuts={}\n",
+                "landing={} complete={} searches={} pops={} cuts={}",
                 event, scope->attempt, scope->parent_attempt, scope->operation,
                 task.net_name,
                 std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -4292,6 +4292,8 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
                 scope->router.route_stats.route_searches - scope->searches_before,
                 scope->router.route_stats.search_pops - scope->pops_before,
                 scope->router.route_stats.preempt_success - scope->cuts_before);
+        PNR_LOG("ROUT", "{}\n", summary);
+        scope->router.rememberFailureDecision(std::move(summary));
     }
 
 }
@@ -7230,8 +7232,8 @@ bool RouteDesign::routeInstTask(rtl::Inst &inst, int depth)
 // Keep coarse decisions bounded independently of run length and verbosity.
 // Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
 // RouteDesign::moveUnfinishedTrunk(), RouteDesign::preemptTakeoff(),
-// TaskCongestionDiagnostic::TaskCongestionDiagnostic(), TaskCongestionDiagnostic::~TaskCongestionDiagnostic()
-// and traceMovingConnection(), with calls in arena_test.cpp.
+// TaskCongestionDiagnostic::TaskCongestionDiagnostic(), TaskCongestionDiagnostic::~TaskCongestionDiagnostic(),
+// TaskCongestionDiagnostic::reportActiveTasks() and traceMovingConnection(), with calls in arena_test.cpp.
 //
 // No node expansion, candidate enumeration, or ownership scan occurs here.
 void RouteDesign::rememberFailureDecision(std::string decision)

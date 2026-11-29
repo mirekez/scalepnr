@@ -82,6 +82,13 @@ static void checkForwardDeadline()
             "the stage deadline was missed inside forward transit");
     require(result.anchor == 0 && result.expanded < 512 && result.fragments.empty(),
             "cancellation continued into another source or left a partial path");
+    std::ostringstream history;
+    mesh.router.dumpFailureDecisions(history);
+    const auto report = history.str();
+    require(report.find("DEADLINE_TASK") != std::string::npos &&
+                report.find("operation='fixed input trace'") != std::string::npos &&
+                report.find("process_cpu_ms=") != std::string::npos,
+            "failure history lost the active connection and CPU time at cancellation");
     mesh.audit();
 }
 
