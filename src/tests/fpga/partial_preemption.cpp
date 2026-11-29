@@ -219,8 +219,6 @@ void shared_hole_preserves_and_repairs_fanouts(bool preserved = false,
   f.audit();
 }
 
-// Preserve an extended GAP after failure and reconnect it at its recorded DST.
-// Called by the aggregate Grounding regression.
 void repeated_cuts_and_failed_repair_are_safe() {
   Fixture f;
   f.cut(1,33);
@@ -262,8 +260,10 @@ void repeated_cuts_and_failed_repair_are_safe() {
   f.cb->dst_joint[200].joint=old_joints;
   f.cb->rebuildOutgoingSrcs();
 
-  // The original bypass reaches DST500 after the live gap boundary at DST220.
-  // Keep both that later landing and the cut's retained suffix intact.
+  // Give this negative case a bypass that lands after the retained DST220.
+  f.cb->dst_by_src[182].clear();
+  f.edge({1,1},{4,0},260,182,500);
+  f.cb->rebuildOutgoingSrcs();
   check(!fpga::repairNetRouteGaps(f.net,0),"repair skipped the exact retained boundary");
   check(f.sinks[0].wires[0].size()==before,"wrong-boundary repair changed retained storage");
   f.audit();

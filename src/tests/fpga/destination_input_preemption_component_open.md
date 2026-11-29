@@ -7,7 +7,7 @@ Fixture
 - Connect the far end of the converging reverse component to the input LOCAL.
 - Keep a completed trigger trunk from a stationary register.
 - Move the sink and output, giving the independent input a numeric Takeoff.
-- Give the foreign transit a bypass to its exact retained Grounding DST.
+- Give the foreign transit a bypass to a different DST on the same input.
 - Register the owning binding of every occupied node.
 
 Checks

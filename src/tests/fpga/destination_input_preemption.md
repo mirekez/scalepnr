@@ -8,7 +8,7 @@ Fixture
 - Keep a completed trigger trunk from a stationary register.
 - Move a sink with an independent input and an existing output.
 - Give its independent input a numeric Takeoff toward the new Tile.
-- Install a foreign transit whose bypass reaches its original Grounding DST.
+- Give the foreign transit a bypass to a different DST on the same input.
 - Register the owning binding of every occupied node.
 
 Checks
@@ -24,8 +24,7 @@ Checks
 - Preserve stationary endpoint placements in the open control.
 - Check the route and lease registries for orphan or conflicting owners.
 - Keep placement and routing checks within the same operation.
-- The bypass rejoins the preserved Grounding inside the original GAP.
+- The alternate DST is reachable only after ordinary routing releases the old suffix.
 
 History
-
-- Check release, same-stage queueing and ordinary restart of the cut binding.
+The fixture was updated to exercise the ordinary restart after a failed exact join.

@@ -84,8 +84,10 @@ void destination_input_preemption_regression(int mode) {
   Route crossing{f.pin(va,141,true),f.edge(va,old,141,3000,3001,true)};
   auto contested=f.edge(old,good,3001,1904,1905);
   auto continuation=f.edge(good,vb,1905,3002,3003);f.terminal(vb,3003,87);
-  auto bypass=f.edge(old,vb,3001,3004,3003);
-  if(free_control)crossing.insert(crossing.end(),{bypass,f.terminal(vb,3003,87)});
+  // An ordinary restart can Ground through this DST after releasing the old suffix.
+  constexpr int bypass_dst = 3005;
+  auto bypass=f.edge(old,vb,3001,3004,bypass_dst);f.terminal(vb,bypass_dst,87);
+  if(free_control)crossing.insert(crossing.end(),{bypass,f.terminal(vb,bypass_dst,87)});
   else crossing.insert(crossing.end(),{contested,continuation,f.terminal(vb,3003,87)});
   crossing.push_back(f.pin(vb,87,false));
   if(disconnected || repeated) {
