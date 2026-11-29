@@ -654,10 +654,11 @@ bool anyRoutableOutputCandidate(const std::vector<fpga::Tile *> &route_tiles,
 bool anyFreeRoutableOutputCandidate(const std::vector<fpga::Tile *> &route_tiles,
                                     rtl::Inst &inst, const std::string &port,
                                     NodeMask output_nodes, rtl::Net *net);
-// Check whether a different physical endpoint owns this source LOCAL.
+// Find a different driver for this LOCAL in the Tile's live route bindings.
 // Called by RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::preemptTakeoff(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(), RouteDesign::routePlacedConnection(),
-// anyFreeRoutableOutputCandidate(), traceMovingConnection() and tryDirectResourceRoute().
+// anyFreeRoutableOutputCandidate(), traceMovingConnection() and tryDirectResourceRoute(),
+// with a call in 4.5_prepared_takeoff_local_ownership.cpp.
 bool sourceLocalOwnedByDifferentEndpoint(fpga::Tile &route_tile, int local,
                                          rtl::Inst &from,
                                          const std::string &from_port,
