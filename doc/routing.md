@@ -569,6 +569,7 @@ for each deferred trunk or suffix. Capture each stage's first event with
 the live Tile state, ownership audit, backward report and failed-net PNG.
 Stage-wide cancellation records the active connection and enclosing task CPU
 times in the failure history. Hard failures capture the failed connection.
+The history also records the rejection that exhausted a Moving destination's placement search.
 Deferral does not count as a routed connection.
 
 Moving Trunks (Basic moving), Moving destinations (Fanouts moving), Clock,

@@ -33,6 +33,7 @@ set(routing_engine_cases
     7.9_pending_generic_before_sibling
     7.10_watchdog_after_moving_requeue
     7.11_moving_prefers_nearby_branch
+    7.12_moving_reports_rejected_destination
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

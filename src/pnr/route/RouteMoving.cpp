@@ -2584,20 +2584,17 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 instNameForDump(route_task.to), route_task.to_port);
         });
     std::string recursive_input_failure;
-    auto set_fail = [&](const std::string &reason)
+    auto set_fail = [&](std::string reason)
     {
         packing_note([&] { return "MOVING_FAILED " + reason; });
         failure_packing_trace = packing_trace;
         failure_packing_net = route_task.net_name;
+        if (!recursive_input_failure.empty())
+            reason = recursive_input_failure + "; no alternative parent placement; " + reason;
+        rememberFailureDecision(std::format(
+            "MOVING_DESTINATION_REJECT net=\"{}\" reason=\"{}\"", route_task.net_name, reason));
         if (fail_reason)
-        {
-            *fail_reason = recursive_input_failure.empty()
-                               ? reason
-                               : recursive_input_failure +
-                                     "; no alternative parent placement; " +
-                                     reason;
-        }
-
+            *fail_reason = std::move(reason);
     };
 
     rtl::Inst *inst = task.to;
