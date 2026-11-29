@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "RouteDump.h"
 
 #include <fstream>
 #include <iterator>
@@ -39,12 +40,13 @@ void case712()
         failed = router.route_stage_failed;
     }
     require(failed, "the occupied candidate did not fail whole-task routing");
-    std::ifstream packing("routing_failure_packing.txt");
+    const auto artifacts = pnr::route_detail::failureArtifactDirectory();
+    std::ifstream packing(artifacts / "routing_failure_packing.txt");
     const std::string packing_dump{std::istreambuf_iterator<char>(packing), {}};
     const std::string placement_rejection = "cannot place strict member 'moving_sink'";
     require(packing_dump.contains(placement_rejection),
             "the final branch did not exercise the expected packing rejection");
-    std::ifstream report("routing_failure.txt");
+    std::ifstream report(artifacts / "routing_failure.txt");
     const std::string dump{std::istreambuf_iterator<char>(report), {}};
     const std::string decision = "MOVING_DESTINATION_REJECT net=\"" + task.net_name +
         "\" reason=\"no candidate";
