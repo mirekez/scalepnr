@@ -2,6 +2,7 @@
 
 #include "Device.h"
 #include "Docking.h"
+#include "FullSearch.h"
 #include "LocalSearch.h"
 #include "NetDesignatorIndex.h"
 #include "RouteMoving.h"
@@ -9,6 +10,7 @@
 #include "Tile.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -60,6 +62,32 @@ bool anyDstCanReachLocal(const fpga::CBType &cb_type, int local)
     }
 
     return cb_type.dsts_reaching_local.get(local).jump != NodeMask{};
+}
+
+// Find a DST-to-LOCAL path whose typed arcs exceed the compact terminal table.
+// Called by routeTileHasIncomingForLocalNodes() and supportsLocalNodes().
+// Each predecessor changes the typed node to visit next and may lead back to a node already seen.
+bool hasTypedDstInputEntry(const CBType &cb, int local, const NodeMask *incoming)
+{
+    if (cb.local_reachable_joints.get(local).joint == NodeMask{} ||
+        (incoming && *incoming == NodeMask{}))
+        return false;
+
+    std::array<NodeMask, CB_NODE_DST> visited{};
+    const auto walk = [&](const auto &self, CBNodeNameType type, int node) -> bool
+    {
+        if (type == CB_NODE_DST)
+            return !incoming || incoming->testBit(node);
+        if (visited[type].testBit(node))
+            return false;
+        visited[type].setBit(node);
+        return FullSearch::predecessors(cb, type, node,
+            [&](CBNodeNameType predecessor, int previous)
+            {
+                return self(self, predecessor, previous);
+            });
+    };
+    return walk(walk, CB_NODE_LOCAL, local);
 }
 
 // Dedicated input relays need not have an incoming DST in the endpoint CB.
@@ -800,7 +828,8 @@ bool supportsLocalNodes(const Tile &tile, NodeMask nodes)
             tile.cb_type->ensureDerivedMasks();
             if (anyDstCanReachLocal(*tile.cb_type, local))
                 return true;
-            return hasLocalInputEntry(*tile.cb_type, local);
+            return hasLocalInputEntry(*tile.cb_type, local) ||
+                   hasTypedDstInputEntry(*tile.cb_type, local, nullptr);
         });
 }
 
@@ -834,7 +863,7 @@ NodeMask incomingDstMaskForRouteTile(Tile &tile)
     return route_tile ? route_tile->incoming_dst_nodes : NodeMask{};
 }
 
-// Test whether an incoming DST can reach any of the specified LOCALs.
+// Test whether a physical arrival or LOCAL relay can reach a requested input.
 // Called by routeTileCandidates().
 bool routeTileHasIncomingForLocalNodes(Tile &tile, NodeMask local_nodes)
 {
@@ -856,7 +885,8 @@ bool routeTileHasIncomingForLocalNodes(Tile &tile, NodeMask local_nodes)
                 return true;
             }
 
-            if (hasLocalInputEntry(*tile.cb_type, local))
+            if (hasLocalInputEntry(*tile.cb_type, local) ||
+                hasTypedDstInputEntry(*tile.cb_type, local, &incoming_dsts))
             {
                 reachable = true;
                 return true;

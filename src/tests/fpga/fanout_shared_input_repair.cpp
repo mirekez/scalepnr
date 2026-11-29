@@ -210,7 +210,8 @@ struct Fixture {
 } // namespace
 
 // Check shared Fanouts wait for the original or replacement trunk.
-// Used by the shared-input repair cases and their blocked control.
+// Called by grounding_preemption for shared_input_repair, shared_input_repair_control and shared_input_repair_blocked.
+// Each dependent Fanout must appear exactly once while the replacement trunk is blocked.
 void fanout_shared_input_repair_regression(bool repair_control, bool blocked_control)
 {
   debug_level=1;
@@ -227,7 +228,7 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
   catch(const std::runtime_error &e) { failure=e.what(); }
   if(!failure.empty()) {
     const bool expected=blocked_control
-        ? failure.starts_with("routing failed: Moving destinations failed: no candidate ")
+        ? failure=="routing failed: Moving destinations: current connection did not finish; no task/stage handoff"
         : failure=="routing failed: Fanouts routing: current connection did not finish; no task/stage handoff";
     require(expected,
             "unexpected fixture failure: "+failure);

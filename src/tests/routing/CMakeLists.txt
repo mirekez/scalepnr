@@ -36,6 +36,7 @@ set(routing_engine_cases
     8.3_moving_trunks_move_grounding_preemption
     8.4_moving_trunks_keep_unbound_output
     8.5_moving_trunks_respect_grounding_reservations
+    8.6_moving_trunks_find_typed_only_grounding
     9.1_const_repair_during_preemption
     10.1_const_competing_local_paths
 )

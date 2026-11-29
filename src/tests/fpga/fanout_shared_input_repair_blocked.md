@@ -18,13 +18,13 @@ releases its logical net during Fanouts.
 - Release the original trunk and stable sibling with their Grounding leases.
 - Keep the released route bindings registered with empty wires.
 - Carry the fresh trunk and both dependent Fanouts to Moving destinations.
-- Try the replacement trunk before either dependent Fanout.
+- Try restoring the replacement trunk backward from Grounding before either Fanout.
 - Report terminal failure because the replacement trunk is physically blocked.
 - Audit live routing, registrations, and physical leases after the failure.
 
 ## History
-
 The blocked control originally checked a retained Grounding lease after a cut.
 With whole-net release, the Fanout barrier must find the queued replacement
 trunk and send its siblings to Moving with it.
+The released trunk now reports failure after its backward search is exhausted.
 Run `ctest --test-dir build-release -R '^fpga.fanout_shared_input_repair_blocked$'`.
