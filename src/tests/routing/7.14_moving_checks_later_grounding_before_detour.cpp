@@ -1,0 +1,63 @@
+#include "Mesh.h"
+#include "RouteDesign.h"
+
+#include <array>
+
+namespace routing_engines
+{
+
+// Ground a Fanout at a later retained landing before expanding an earlier landing's disconnected corridor.
+// Called by runRoutingEngineRegression() for 7.14_moving_checks_later_grounding_before_detour.
+// Each corridor hop needs two distinct physical successors to expose repeated forward exploration.
+void case714()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{5, 5}, target{8, 8}, relay{8, 9}, stable{9, 9};
+    constexpr std::array<Coord, 17> corridor{{
+        {7, 8}, {6, 8}, {5, 8}, {4, 8}, {3, 8}, {2, 8}, {1, 8}, {0, 8},
+        {0, 7}, {1, 7}, {2, 7}, {3, 7}, {4, 7}, {5, 7}, {6, 7}, {7, 7}, {8, 7}}};
+    constexpr int later_landing = 33;
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &healthy = mesh.cell(stable, "healthy", {{"I0", false}});
+    auto &load = mesh.cell(target, "load", {{"I0", false}});
+    driver.outline.fixed = healthy.outline.fixed = load.outline.fixed = true;
+    auto &net = mesh.net(driver, "O", healthy, "I0", "signal");
+    mesh.net(driver, "O", load, "I0", "signal");
+    const auto retained = mesh.task(net, driver, healthy);
+    auto pending = mesh.task(net, driver, load);
+    pending.fanout = true;
+
+    Route trunk{mesh.pin(source, output_local, true),
+                mesh.jump(source, target, output_local, landing_node, 0, true),
+                mesh.jump(target, relay, landing_node),
+                mesh.jump(relay, target, landing_node, later_landing),
+                mesh.jump(target, stable, later_landing)};
+    mesh.ground(trunk, stable, landing_node);
+    Route expected(trunk.begin(), trunk.begin() + 4);
+    mesh.ground(expected, target, later_landing);
+
+    mesh.jump(target, corridor.front(), landing_node, landing_node, 0);
+    mesh.jump(target, corridor.front(), landing_node, later_landing, 1);
+    for (size_t i = 0; i + 1 < corridor.size(); ++i)
+        for (int arrival : {landing_node, later_landing})
+        {
+            mesh.jump(corridor[i], corridor[i + 1], arrival, landing_node, 0);
+            mesh.jump(corridor[i], corridor[i + 1], arrival, later_landing, 1);
+        }
+    mesh.finalize();
+    mesh.store(retained, trunk);
+
+    mesh.router.moving_stage = true;
+    const auto before = work(Engine::moving_destination);
+    require(pnr::route_detail::traceMovingConnection(mesh.router, pending),
+            "the retained tree already reaches the fixed input's Grounding entry");
+    const auto expanded = work(Engine::moving_destination) - before;
+    require(expanded <= 8,
+            "the reachable Grounding entry took " + std::to_string(expanded) + " forward expansions");
+    expectPath(mesh.route(pending), expected);
+    expectPath(mesh.route(retained), trunk);
+    mesh.audit();
+}
+
+} // namespace routing_engines

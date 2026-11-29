@@ -231,6 +231,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    7.11. **Nearby branches for placed inputs.** The forward Moving trace
      tries retained branch points in distance order from the sink Crossbar.
      Equal distances favor the shorter retained prefix.
+   7.14. **Ground directly from retained landings before tracing a detour.**
+     The fixed-position probe tries the mapped sink Crossbar's retained DSTs
+     for a free Grounding path before walking the branches in distance order.
 8. RouteMoving.cpp Moving Trunks backward fast trace
    8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
      calls `traceBackwardToTakeoff()` to start with local search and trace
@@ -244,9 +247,13 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    8.2. moving_source_fix_inputs: **Route other inputs after either move.** After the triggering route
      is established, `moveInputSources()` calls `routeConstantTasksImmediately()`
      for constants and tries `routeNetTask()` at the current position for each
-     unfinished ordinary input. It calls `moveUnfinishedTrunk()` recursively
+     unfinished ordinary input. It calls the Moving Trunk search recursively
      if that input still needs a route, repeating the Grounding and Takeoff
-     checks for its upstream driver.
+     checks for its upstream driver. If the input exhausts its positions, the
+     enclosing search can try another placement and recheck its connections.
+     Published endpoint moves remain live during the next attempt. If the
+     enclosing move also exhausts its positions, the failure identifies the
+     unresolved upstream connection.
      The placed forward probe shares a bounded expansion allowance across its
      candidate starts before the backward search. This also applies when
      Moving destinations calls `moveInputSources()` for a relocated sink.

@@ -309,6 +309,13 @@ struct RouteDesign
         RouteSearchStack search;
     };
 
+    struct MovingInputFailure
+    {
+        std::optional<RouteTask> task;
+        std::string reason;
+        bool published_move = false;
+    };
+
     // A requesting connection owns its cuts until it has published its route.
     // Nested connections finish their own repairs before returning.
     struct BlockingRouteRepair
@@ -654,12 +661,16 @@ struct RouteDesign
     // RouteDesign::moveUnfinishedTrunkImpl(), with calls in destination_input_order.cpp,
     // destination_triangle.cpp, source_local_input.cpp and src/tests/pnr/pnr.cpp.
     std::vector<RouteTask> movingInputTasks(rtl::Inst &inst);
-    // Finish each input at the parent placement or move its driver synchronously.
-    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunk() and
-    // RouteDesign::moveUnfinishedTrunkImpl(), with calls in 7.7_nested_trunk_displaced_fanout.cpp,
-    // 8.2_moving_source_fix_inputs.cpp, moving_input_peer_scope.cpp, moving_numeric_input_anchor.cpp and
-    // moving_test.cpp.
+    // Finish the requested inputs and report failure after an exhausted published move.
+    // Called in 7.7_nested_trunk_displaced_fanout.cpp,
+    // 8.2_moving_source_fix_inputs.cpp, 8.7_moving_trunks_bounds_fixed_forward_probe.cpp,
+    // moving_input_peer_scope.cpp, moving_numeric_input_anchor.cpp and moving_test.cpp.
     bool moveInputSources(std::vector<RouteTask> &inputs, std::string *reason);
+    // Finish each input at the parent placement and return failures to its placement search.
+    // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCellImpl(),
+    // RouteDesign::moveTrunkForRequest() and RouteDesign::moveUnfinishedTrunkImpl().
+    bool moveInputSources(std::vector<RouteTask> &inputs, std::string *reason,
+                          MovingInputFailure &failure);
     // Repair a binding and synchronously finish any eligible endpoint cuts.
     // Used in 6.2_finish_source_restart_preemption.cpp, fanout_complete_input.cpp, fanout_gap_replay.cpp and route_region_replay.cpp.
     bool repairTaskGaps(RouteTask &task, size_t binding_index,
@@ -832,12 +843,13 @@ struct RouteDesign
         RouteTask &task, rtl::Inst &source, size_t max_expansions,
         fpga::NetRouteRef *missed_prefix = nullptr, size_t *expanded = nullptr);
     // Route an unfinished trunk with Moving enabled and finish its displaced routes.
-    // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedDestinationImpl(),
+    // Called by RouteDesign::moveUnfinishedDestinationImpl(),
     // RouteDesign::performMovingRelocation() and RouteDesign::routeTaskOrFail(), with calls in
     // 1.1_start_from_local_also_preemption.cpp, 1.3_trace_backward_moving_source.cpp,
     // 1.4_trace_docking_5x5.cpp, 4.2_docking_driver_preemption.cpp, 4.3_docking_driver_io.cpp,
     // 8.1_moving_source_find_place_preemption.cpp, 8.2_moving_source_fix_inputs.cpp,
-    // 8.3_moving_trunks_move_grounding_preemption.cpp, 9.1_const_repair_during_preemption.cpp,
+    // 8.3_moving_trunks_move_grounding_preemption.cpp, 8.8_nested_trunk_allows_parent_retry.cpp,
+    // 9.1_const_repair_during_preemption.cpp,
     // destination_triangle.cpp, moving_fixed_cells.cpp, moving_test.cpp, recursive_moving.cpp,
     // source_candidate_inputs.cpp, source_exhausted_retry.cpp, source_input_branch_preemption.cpp,
     // source_input_frontier.cpp, source_input_path_reuse.cpp, source_input_preemption.cpp,
@@ -849,6 +861,12 @@ struct RouteDesign
                               size_t *released_prefixes = nullptr,
                               bool *source_moved = nullptr,
                               bool *candidate_retryable = nullptr);
+    // Finish a trunk and report exhausted published moves according to its caller's placement scope.
+    // Called by RouteDesign::moveUnfinishedTrunk() and RouteDesign::moveInputSources().
+    bool moveTrunkForRequest(RouteTask &task, std::vector<RouteTask> *moved_tasks,
+                             std::string *fail_reason, MovingInputFailure *parent_failure,
+                             size_t *released_prefixes = nullptr, bool *source_moved = nullptr,
+                             bool *candidate_retryable = nullptr);
     // Retain the most precise numeric frontier reached by an unsuccessful task.
     // Called by RouteDesign::repairCutRoute(), RouteDesign::repairTaskGapsImpl() and RouteDesign::routeNetTaskImpl().
     //
@@ -968,15 +986,17 @@ struct RouteDesign
     bool moveUnfinishedCellImpl(
         const RouteTask &task, std::vector<RouteTask> *moved_tasks,
         const RouteTask *trigger_task, std::string *fail_reason,
-        bool replay_failed_candidates, bool *already_complete);
+        bool replay_failed_candidates, bool *already_complete,
+        MovingInputFailure &input_failure);
 
     struct TrunkSinkMove;
     // Trace backward to a legal driver placement and finish its trunk and inputs.
-    // Called by RouteDesign::moveUnfinishedTrunk().
+    // Called by RouteDesign::moveTrunkForRequest().
     bool moveUnfinishedTrunkImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
-        bool *candidate_retryable, TrunkSinkMove &sink_move);
+        bool *candidate_retryable, TrunkSinkMove &sink_move,
+        MovingInputFailure &input_failure);
 
     // Dispatch sink relocation and handle upstream relocation for fixed endpoints.
     // Called by RouteDesign::moveUnfinishedDestination().
@@ -1119,7 +1139,8 @@ void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks);
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
-// moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp and
+// moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp,
+// 7.14_moving_checks_later_grounding_before_detour.cpp and
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim = true,

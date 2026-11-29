@@ -34,6 +34,7 @@ set(routing_engine_cases
     7.10_watchdog_after_moving_requeue
     7.11_moving_prefers_nearby_branch
     7.12_moving_reports_rejected_destination
+    7.14_moving_checks_later_grounding_before_detour
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -41,6 +42,7 @@ set(routing_engine_cases
     8.5_moving_trunks_respect_grounding_reservations
     8.6_moving_trunks_find_typed_only_grounding
     8.7_moving_trunks_bounds_fixed_forward_probe
+    8.8_nested_trunk_allows_parent_retry
     9.1_const_repair_during_preemption
     10.1_const_competing_local_paths
 )

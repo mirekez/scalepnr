@@ -40,6 +40,7 @@ void case79();
 void case710();
 void case711();
 void case712();
+void case714();
 void case81();
 void case82();
 void case83();
@@ -47,6 +48,7 @@ void case84();
 void case85();
 void case86();
 void case87();
+void case88();
 void case91();
 void case101();
 
@@ -99,6 +101,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.10_watchdog_after_moving_requeue", case710},
         Test{"7.11_moving_prefers_nearby_branch", case711},
         Test{"7.12_moving_reports_rejected_destination", case712},
+        Test{"7.14_moving_checks_later_grounding_before_detour", case714},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
@@ -106,6 +109,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.5_moving_trunks_respect_grounding_reservations", case85},
         Test{"8.6_moving_trunks_find_typed_only_grounding", case86},
         Test{"8.7_moving_trunks_bounds_fixed_forward_probe", case87},
+        Test{"8.8_nested_trunk_allows_parent_retry", case88},
         Test{"9.1_const_repair_during_preemption", case91},
         Test{"10.1_const_competing_local_paths", case101},
     };
