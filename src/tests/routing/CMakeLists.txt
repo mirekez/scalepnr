@@ -58,6 +58,7 @@ set(routing_engine_cases
     7.23_moving_checks_input_through_physical_net
     7.24_moving_retries_after_displaced_output
     7.25_moving_claims_typed_grounding_arrival
+    7.26_moving_recovers_placed_fanout
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

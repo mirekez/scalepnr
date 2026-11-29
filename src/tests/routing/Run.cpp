@@ -64,6 +64,7 @@ void case722();
 void case723();
 void case724();
 void case725();
+void case726();
 void case81();
 void case82();
 void case83();
@@ -149,6 +150,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.23_moving_checks_input_through_physical_net", case723},
         Test{"7.24_moving_retries_after_displaced_output", case724},
         Test{"7.25_moving_claims_typed_grounding_arrival", case725},
+        Test{"7.26_moving_recovers_placed_fanout", case726},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

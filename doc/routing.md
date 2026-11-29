@@ -275,6 +275,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      deferred branch with no previous attempt or binding through the ordinary
      Moving task dispatcher. It checks the current Grounding before moving
      the cell and changing its other connections.
+     If destination relocation exhausts its placements, the dispatcher can
+     finish a placed Fanout by proving an occupied Takeoff or Grounding.
+     Repair the resulting cuts through the requesting task.
      When blocking Repair releases a net and a queued task has no committed or
      free Takeoff, the same dispatcher bounds the placed forward probe before
      the backward trunk search, including for frozen sinks. It can recover an
