@@ -331,6 +331,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      If the input exhausts its positions, the enclosing search can try
      another placement and recheck its connections.
      While an enclosing repair owns a completed route, its driver stays placed.
+     Reconnect a displaced output into that driver with the full placed probe.
      A nested trunk may use that Takeoff, and a nested input can Ground at the current placement.
      Published endpoint moves remain live during the next attempt. If the
      enclosing move also exhausts its positions, the failure identifies the

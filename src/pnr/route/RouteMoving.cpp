@@ -49,15 +49,14 @@ using rtl::routeSourceEndpoint;
 
 constexpr size_t moving_trace_budget = 32768;
 
-// Keep the placement of any driver whose enclosing repair already published its route.
-// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and moveTrunkSink().
-// Each enclosing repair scope has its own live request and physical source.
 static bool enclosingRepairUsesDriverFrom(const RouteDesign &router,
-                                          const std::vector<rtl::Inst *> &cluster)
+                                          const std::vector<rtl::Inst *> &cluster,
+                                          bool include_active_repair = false)
 {
-    auto *current = router.active_route_repair;
-    for (auto *parent = current ? current->previous : nullptr; parent;
-         parent = parent->previous)
+    auto *parent = router.active_route_repair;
+    if (parent && !include_active_repair)
+        parent = parent->previous;
+    for (; parent; parent = parent->previous)
     {
         const auto &request = parent->request;
         if (!request.from || request.from_port.empty())
@@ -70,6 +69,9 @@ static bool enclosingRepairUsesDriverFrom(const RouteDesign &router,
     }
     return false;
 }
+// Find a completed enclosing request whose driver would move with the candidate cluster.
+// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(), rerouteMovedOutputs() and moveTrunkSink().
+// Each active repair has a different live request and physical source.
 
 // Enable source diagnostics within the configured window before the Moving Trunks deadline.
 // Called by RouteDesign::routeOutTry(), RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::refresh().
@@ -711,6 +713,19 @@ std::vector<rtl::Inst *> strictMoveCluster(rtl::Inst *seed)
               });
     return cluster;
 }
+
+static std::vector<rtl::Inst *> destinationMoveCluster(rtl::Inst &sink)
+{
+    auto cluster = strictMoveCluster(&sink);
+    // Generated endpoints are rehomed after moving the packed elements.
+    std::erase_if(cluster, [](rtl::Inst *member)
+                  { return isGeneratedPassthroughInst(member); });
+    if (cluster.empty())
+        cluster.push_back(&sink);
+    return cluster;
+}
+// Collect the packable members whose placements would change during sink relocation.
+// Called by RouteDesign::sinkMoving() and RouteDesign::rerouteMovedOutputs().
 
 // Resolve the current canonical owner because passthrough insertion can change strict packing-cluster membership while Moving routing is active.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
@@ -2917,15 +2932,7 @@ bool RouteDesign::sinkMoving(
         return false;
     }
 
-    std::vector<rtl::Inst *> move_cluster = strictMoveCluster(inst);
-    // Generated route endpoints are rehomed after the real packed elements;
-    // treating an unplaced endpoint as a strict member rejects a legal move.
-    std::erase_if(move_cluster, [](rtl::Inst *member)
-                  { return isGeneratedPassthroughInst(member); });
-    if (move_cluster.empty())
-    {
-        move_cluster.push_back(inst);
-    }
+    std::vector<rtl::Inst *> move_cluster = destinationMoveCluster(*inst);
     if (enclosingRepairUsesDriverFrom(*this, move_cluster))
     {
         set_fail("an enclosing repair already uses this driver's placement");
@@ -6793,13 +6800,20 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
         if (routeStageSearchCancelled())
             return fail_output("routing cancelled before reconnecting fixed placements");
+        if (repairMovedConnection(output))
+        {
+            ++index;
+            continue;
+        }
         auto *sink = movingPlacementTarget(output.to);
         const bool can_move_sink = sink && sink->tile.peer &&
             (!sink->outline.fixed || sink->pnr_completed || sink->pnr_reopened) &&
             !moving_input_cells.contains(sink) && !isIoBuffer(*sink, Tech::current().buffers_ports);
-        const auto probe = can_move_sink ? MovingForwardProbe::before_endpoint_relocation
-                                         : MovingForwardProbe::normal;
-        if (repairMovedConnection(output) || reconnectPlacedConnection(output, probe))
+        const bool protected_sink = active_route_repair && output.to && output.to->tile.peer &&
+            enclosingRepairUsesDriverFrom(*this, destinationMoveCluster(*output.to), true);
+        const auto probe = can_move_sink && !protected_sink
+            ? MovingForwardProbe::before_endpoint_relocation : MovingForwardProbe::normal;
+        if (reconnectPlacedConnection(output, probe))
         {
             ++index;
             continue;
@@ -6807,6 +6821,8 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
         if (routeStageSearchCancelled())
             return fail_output("routing cancelled while reconnecting fixed placements");
+        if (protected_sink)
+            return fail_output("placed reconnection failed with the sink held by an enclosing repair");
         std::string relocation_reason;
         logRouteTaskDecision("moving.output.sink.begin", output);
         if (routeWithSinkMoving(output, nullptr, &relocation_reason, false) && routeTaskIsComplete(output))
@@ -6821,7 +6837,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
     return true;
 }
-// Repair each output from the new driver position, reserving time for eligible sink relocation.
+// Reconnect each displaced output and reserve placement search only for a sink that can move.
 // Called by RouteDesign::routeWithDriverMoving() and RouteDesign::sinkMoving().
 
 struct RouteDesign::TrunkSinkMove
