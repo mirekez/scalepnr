@@ -761,6 +761,9 @@ struct RouteDesign
     // Each indexed net has distinct bindings and physical source exits to inspect.
     bool sourceTreeHasCompleteExit(rtl::Inst &from,
                                    const std::string &from_port) const;
+    // Recognize the empty binding of a Generic trunk whose source tree is gone.
+    // Called by performMovingRelocation() and routeTaskOrFail().
+    bool movingTrunkWasReleased(const RouteTask &task) const;
     // Check whether this driver has neither a committed nor a free Takeoff at its placement.
     // Called by performMovingRelocation() and routeTaskOrFail(), with calls in
     // 7.8_restore_takeoff_after_failed_repair.cpp, moving_test.cpp and source_candidate_inputs.cpp.

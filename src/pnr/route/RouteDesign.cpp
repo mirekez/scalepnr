@@ -6432,6 +6432,9 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         return true;
     }
 
+    const bool released_trunk = allow_source_move && hard_failure && moving_stage &&
+                                !moving_trunks_stage && !moving_focus_inst &&
+                                movingTrunkWasReleased(task);
     BlockingRouteRepair repair(*this, task, hard_failure);
 
     struct FlagScope
@@ -6521,9 +6524,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     }
 
-    // Moving destinations can inherit a frozen sink or a source that lost its
-    // Takeoff after Repair. Both can require the ordinary trunk search for this
-    // connection. Nested input batches have their own relocation rules.
+    // Search backward from Grounding for a released trunk or a blocked Takeoff.
+    // Frozen sinks also need this option. Nested inputs have their own moves.
     bool frozen_destination = false;
     bool blocked_takeoff = false;
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
@@ -6553,7 +6555,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     }
 
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
-        (moving_trunks_stage || frozen_destination || blocked_takeoff) &&
+        (moving_trunks_stage || frozen_destination || blocked_takeoff || released_trunk) &&
         !routeStageSearchCancelled())
     {
         bool retryable = false, source_moved = false;

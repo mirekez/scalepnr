@@ -2225,6 +2225,18 @@ size_t RouteDesign::retireCompletedMovingTasks(std::vector<RouteTask> &tasks)
     return dropped;
 }
 
+// Recognize the empty binding of a Generic trunk whose source tree is gone.
+// Called by performMovingRelocation() and routeTaskOrFail().
+bool RouteDesign::movingTrunkWasReleased(const RouteTask &task) const
+{
+    if (task.fanout || !task.from)
+        return false;
+    const auto *route = findBoundRoute(task.net, task.from, task.to, task.from_port,
+                                       task.to_port, task.net_name);
+    return route && route->empty() &&
+           !sourceTreeHasCompleteExit(*task.from, task.from_port);
+}
+
 // Check whether this driver has neither a committed nor a free Takeoff at its placement.
 // Called by performMovingRelocation() and routeTaskOrFail(), with calls in 7.8_restore_takeoff_after_failed_repair.cpp, moving_test.cpp and source_candidate_inputs.cpp.
 bool RouteDesign::movingSourceNeedsRelocation(const RouteTask &task) const
@@ -9458,9 +9470,10 @@ bool RouteDesign::performMovingRelocation(
             task.attempt == 0 && !candidate_route)
             return false;
 
-        // An exhausted Repair may return a task whose source tree was released.
-        // Let the whole-task dispatcher restore Takeoff before moving its sink.
-        if (!moving_trunks_stage && !moving_focus_inst && movingSourceNeedsRelocation(task))
+        // Dispatch a released trunk before moving its sink. A free Takeoff
+        // can still lead away from every usable Grounding at that placement.
+        if (!moving_trunks_stage && !moving_focus_inst &&
+            (movingTrunkWasReleased(task) || movingSourceNeedsRelocation(task)))
             return false;
 
         if (!can_move_task(task))

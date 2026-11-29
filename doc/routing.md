@@ -868,6 +868,8 @@ same persistent SRC deadend mask as other forward searches.
    anchor or unroute the trunk merely to create a new branch point.
    If Repair released the source tree, dispatch its queued replacement Generic
    trunk before relocating a dependent sibling from either Moving queue.
+   Try the released trunk at its existing endpoints first. When that route
+   fails, trace backward from Grounding before attempting to move the sink.
 2. Trace forward with angle priority toward the old destination and short-hop
    priority within that direction. At each reachable next hop crossbar, test packing and
    the triggering input's connection from the actual reached DST.
