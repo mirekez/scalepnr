@@ -132,7 +132,8 @@ struct TraceRouteForward
     // Run one angle-led trace from the start of a Tile/CB.
     // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
     bool run(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
-             fpga::Coord aim, size_t prefix_size = 0);
+             fpga::Coord aim, size_t prefix_size = 0,
+             bool resume_root_landings = false);
 
     // Record the deepest exhausted hop for failure reporting.
     // Called by TraceRouteForward::next().
@@ -229,7 +230,8 @@ struct TraceRouteForward
     bool next(fpga::Coord aim, size_t &queued,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,
-              RouteNetBudget *net_budget, bool terminal_only = false);
+              RouteNetBudget *net_budget, size_t expansion_end,
+              bool *limited_root_child, bool terminal_only = false);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.

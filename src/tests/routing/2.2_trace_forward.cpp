@@ -1,5 +1,7 @@
 #include "Mesh.h"
 
+#include <array>
+
 namespace routing_engines
 {
 namespace
@@ -124,6 +126,46 @@ void checkGroundingFromLaterSibling()
 // Ground a new Fanout from a later sibling through two free JOINTs on the common Crossbar.
 // Called by case22().
 
+void checkOtherLandingsAfterExpansionLimit()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{0, 0}, sink{9, 9};
+    constexpr int alternate_dst = 33;
+    const std::array<Coord, 11> decoy{{
+        {1, 0}, {2, 0}, {2, 1}, {1, 1}, {1, 2}, {2, 2},
+        {2, 3}, {1, 3}, {1, 4}, {2, 4}, {2, 5}}};
+    auto task = connection(mesh, source, sink);
+    auto takeoff = mesh.jump(source, decoy.front(), output_local, landing_node, 0, true);
+    for (size_t i = 1; i < decoy.size(); ++i)
+        for (int arrival : {landing_node, alternate_dst})
+        {
+            mesh.jump(decoy[i - 1], decoy[i], arrival, landing_node, 0);
+            mesh.jump(decoy[i - 1], decoy[i], arrival, alternate_dst, 1);
+        }
+
+    auto &landings = mesh.tile(source).cb_type->dst_by_src[takeoff.jump];
+    auto useful = landings.front();
+    useful.delta = sink - source;
+    useful.target_cb_type_id = mesh.tile(sink).cb_type->type_id;
+    landings.push_back(useful);
+    takeoff.to = sink;
+    Route expected{mesh.pin(source, output_local, true), takeoff};
+    mesh.ground(expected, sink, landing_node);
+    mesh.finalize();
+
+    const auto expanded = work(Engine::trace_forward);
+    const bool routed = mesh.router.routeNetTask(task);
+    require(work(Engine::trace_forward) - expanded > pnr::route_detail::fixed_trace_budget,
+            "the first physical landing did not consume the fixed trace allowance");
+    require(routed, "the fixed trace lost the second landing of the same Takeoff SRC");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Keep the next physical landing of one SRC when an earlier landing exhausts its search.
+// Called by case22().
+// Each decoy Tile needs both lanes to generate independent continuations.
+
 } // namespace
 
 void case22()
@@ -132,8 +174,9 @@ void case22()
     checkExhaustedTrace(false);
     checkExhaustedTrace(true);
     checkGroundingFromLaterSibling();
+    checkOtherLandingsAfterExpansionLimit();
 }
-// Exercise successful forward routing, remote trace exhaustion, and local Fanout Grounding.
+// Exercise continuation, local Fanout Grounding and budget-bounded physical landings.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward.
 
 } // namespace routing_engines
