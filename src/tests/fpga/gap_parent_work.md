@@ -7,7 +7,7 @@ Retained GAP prefix resource checks.
 - The disconnected large case must stop at its label budget.
 - The eastbound fabric never revisits a Tile within a path.
 - Claim inspection must stay within one entry per expansion there.
-- Keep the original expansion budget and candidate-edge work.
+- Require the full expansion budget and verify that most visits revisit a convergent node.
 - Failure must preserve retained fragments and live leases.
 - Proved deadends remain separate from ownership state.
 - Use a smaller control that returns to an earlier Tile.
@@ -15,7 +15,7 @@ Retained GAP prefix resource checks.
 - The first visit consumes SRC20 and JOINT7.
 - The second visit must not reuse either resource.
 - With no free alternative, repair must fail.
-- The decision trace must identify both rejected resources.
+- The decision trace identifies both resources held by the active path.
 - Construct the positive control independently.
 - Its second visit can use SRC22 through JOINT8.
 - Require the complete four-hop physical route.

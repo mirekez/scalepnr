@@ -1,30 +1,30 @@
 # fanout_gap_probe_budget
 
-Purpose: repair a GAP with wide gap and source frontiers.
-The complete replacement must find the free one-hop source bypass.
-Implementation: `fanout_gap_budget_regression(false, true)`.
-Run: `ctest --test-dir build -R '^fpga.fanout_gap_probe_budget$' --output-on-failure`.
+Close an exact GAP while preserving the work bound of the wide fixture.
 
-The fixture shares the retained route shape with `fanout_gap_budget`.
-A transit cut leaves a GAP and a disconnected sink-side island.
-A registered foreign Takeoff owner holds the cut resource.
-The gap frontier contains 2,000 additional physical exits.
-Those exits land on LOCAL branches without a sink continuation.
-The source additionally has 1,398 exits toward a separate Tile.
-SRC3500 provides the useful source-to-sink bypass.
-All node names and connectivity are abstract synthetic test data.
+## Fixture
 
-Success requires a complete one-hop route to the sink LOCAL.
-The sink pin must remain leased to the repaired binding.
-The foreign owner's route and history must remain unchanged.
-Owner audits reject leaked leases or missing route ownership.
-Immediate cancellation must leave the retained route unchanged.
-One-state and zero-hop controls must respect the caller's limits.
-A disconnected-sink control stops at its 2,500-poll cancellation bound.
-Success allows 8 * (2,000 + 1,398 + 16) = 27,312 polls.
-This allows branch traversal, backtracking and source fallback work.
-The observed successful call uses 4,011 cancellation polls.
+- Use the retained route and cut in the narrow GAP budget test.
+- Load 2,000 different resolved exits from the starting DST.
+- Each additional landing has a dead-end LOCAL with no exit.
+- A separate SRC from the same DST reaches the retained island.
+- Another signal holds the old cut SRC and the old landing.
 
-History: the name originally described an early source-probe size limit.
-The current repair traversal reaches source fallback after gap exploration.
-The test keeps its wide fixture and ownership checks with a matching budget.
+## Checks
+
+- Check immediate cancellation, the one-state limit, and the zero-hop limit.
+- Close the bypass and check cancellation after 2,500 polls.
+- Restore the bypass and give Repair time for the wide frontier.
+- The requested path crosses the one-hop bypass to the retained DST.
+- Keep the other signal and the original sink pin lease intact.
+- Audit each Tile before and after the bounded attempt.
+
+## Run
+
+`ctest --test-dir build -R '^fpga.fanout_gap_probe_budget$' --output-on-failure`
+
+## History
+
+Updated the bypass to exercise the wide GAP frontier directly.
+
+Connectivity and names are vendor-agnostic.

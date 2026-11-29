@@ -1,30 +1,30 @@
 # fanout_gap_grounding
 
-Verify Fanout repair can finish Grounding at a contested landing DST.
-Free, protected, disconnected and two-JOINT alternatives exercise that decision.
+Check Grounding at the end of retained GAPs and protect a foreign terminal owner.
 
 ## Fixture
 
-- Seed a numeric route with a detached sink LOCAL.
-- Use whole-CB cuts to create two upstream transit GAPs.
-- Load a source alternative that reaches the last hop to Grounding.
-- Register the two bindings that share the contested transit.
-- Give both bindings a bypass into their retained suffix.
-- Offer a free terminal lane in a separate control.
+- The captured route contains three GAPs and a mapped input LOCAL85.
+- Independent routes occupy the choices around the first GAP.
+- Two live siblings also share the disputed terminal transit.
+- The positive control adds free arcs at all three exact GAPs.
+- Its final hop reaches DST67 and the original input LOCAL.
 
 ## Checks
 
-- Show the original free-path search cannot reach the sink.
-- Keep leases intact when preemption is disabled.
-- Protect the final DST's owner when it is marked protected.
-- Reject a last mile with a missing arc or a reserved JOINT.
-- Prefer the free terminal lane when available.
-- Otherwise connect the requester through the eligible owner.
-- Repair both displaced bindings before returning.
-- Verify the selected sink LOCAL and every physical arc.
-- Audit the final route owners and leases.
+- The raw captured repair fails without losing any existing route.
+- With preemption enabled, a managed failure releases only its physical source.
+- The caller receives the released load in its ordinary stage queue.
+- The occupied terminal owners survive direct and two-JOINT controls.
+- The positive control uses the free terminal DST and completes all GAPs.
+- Audit the independent routes and all terminal leases.
+
+## Run
+
+`ctest --test-dir build -R '^fpga.fanout_gap_grounding$' --output-on-failure`
 
 ## History
 
-The fixture imports its terminal gap independently of the transit cuts.
-Run `ctest --test-dir build-release -R '^fpga.fanout_gap_grounding$'`.
+Replaced driver-restart expectations with free exact GAP completion.
+
+Connectivity and names are vendor-agnostic.

@@ -2,6 +2,15 @@
 #include "FastSearch.h"
 #include "Docking.h"
 #include "LocalSearch.h"
+
+#ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
+#include "Device.h"
+#include "RouteTileVisit.h"
+#include "TraceRouteCommon.h"
+#include "Wire.h"
+#include <absl/container/flat_hash_set.h>
+#endif
+
 #include <bit>
 #include <numeric>
 
@@ -25,7 +34,7 @@ bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius)
 
 // Exhaust numeric alternatives in order.
 // Called by Docking::TerminalSearch::trace(), Docking::TerminalSearch::tried_compact_path(),
-// DriverDockingSearch::blockedStart(), RouteRepair::next(), dockGroundingFromSink(), fullSearch(),
+// DriverDockingSearch::blockedStart(), dockGroundingFromSink(), fullSearch(),
 // routeBackwardToTakeoff() and visitBackwardPhysicalSources().
 // Each visitor result determines whether the remaining numeric interval must be searched.
 //
@@ -57,6 +66,152 @@ bool fullSearch(const NodeMask &mask, int begin, int end,
     return fullSearch(mask, first, middle, visit) ||
            fullSearch(mask, middle, end, visit);
 }
+
+#ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
+// Enumerate direct and bridged departures through the available nodes of one CB.
+// Called by fastSearch() and visitReverseRoute().
+bool fullSearch(Tile &tile, int dst, const CrossbarSearchLimits &limits,
+                absl::FunctionRef<bool(CrossbarExit)> visit, int exact_src)
+{
+    auto &type = *tile.cb_type;
+    type.ensureDerivedMasks();
+    const NodeMask blocked = tile.cb.src_busy.jump | limits.used_sources;
+    const auto offer = [&](NodeMask sources, CrossbarExit exit)
+    {
+        sources &= ~blocked;
+        if (exact_src >= 0)
+        {
+            exit.src = exact_src;
+            return sources.testBit(exact_src) && visit(exit);
+        }
+
+        return fullSearch(sources, 0, CB_MAX_NODES, [&](int src)
+        {
+            exit.src = src;
+            return visit(exit);
+        });
+    };
+    if (exact_src < 0 && fullSearch(limits.shared_sources & ~limits.used_sources,
+                                    0, CB_MAX_NODES, [&](int src) { return visit({src}); }))
+        return true;
+    if (offer(type.dst_src.get(dst).jump, {-1}))
+        return true;
+
+    const NodeMask free_joints = ~(tile.cb.joint_busy.jump | limits.used_joints);
+    const NodeMask entry_joints = type.dst_joint.get(dst).joint & free_joints;
+    if (fullSearch(entry_joints, 0, CB_MAX_NODES, [&](int first)
+        {
+            if (offer(type.joint_src.get(first).jump, {-1, -1, first}))
+                return true;
+            return fullSearch(type.joint_joint.get(first).joint & free_joints, 0,
+                CB_MAX_NODES, [&](int second)
+                {
+                    return second != first &&
+                           offer(type.joint_src.get(second).jump, {-1, -1, second, first});
+                });
+        }))
+        return true;
+
+    const NodeMask locals = type.dst_local.get(dst).local &
+        ~(tile.cb.local_busy.local | tile.pin_state.leased_nodes | limits.used_locals);
+    return fullSearch(locals, 0, CB_MAX_NODES, [&](int local)
+    {
+        return !inputLocalReserved(tile, local) &&
+               offer(type.local_src.get(local).jump, {-1, local});
+    });
+}
+
+// Visit incoming hops and every usable direct or bridged connection to their SRCs.
+// Called by fullSearch() and recursively by visitReverseRoute().
+static bool visitReverseRoute(
+    const ReverseRouteSearch &search, Tile &landing, int dst, int hops,
+    const SearchJump *suffix,
+    absl::flat_hash_set<std::tuple<int, int, int>> &active)
+{
+    if (search.stopped())
+        return false;
+    if (search.join(landing, dst, suffix))
+        return true;
+    if (hops == 0 || (suffix && landing.cb.dst_deadend.jump.testBit(dst)))
+        return false;
+    const RouteTileVisit entrance{suffix && &suffix->landing == &landing ? nullptr : &landing};
+    if (!entrance.accepted)
+        return false;
+    const auto key = std::tuple{landing.coord.x, landing.coord.y, dst};
+    if (active.contains(key))
+        return false;
+    if (!search.expand(landing, dst))
+        return false;
+
+    active.insert(key);
+    bool joined = false;
+    search.incoming(landing.coord, CB_NODE_DST, dst, [&](Coord at, CBNodeNameType kind, int src)
+    {
+        if (joined || search.stopped() || kind != CB_NODE_SRC || src < 0)
+            return;
+        auto *tile = Device::current().getTile(at.x, at.y);
+        if (!tile || !tile->cb_type || tile->cb.src_busy.jump.testBit(src))
+            return;
+        auto &type = *tile->cb_type;
+        type.ensureDerivedMasks();
+        NodeMask predecessors = type.dsts_reaching_src.get(src).jump;
+        for (const auto &[local, exits] : type.local_src.values)
+            if (exits.jump.testBit(src) && !tile->cb.local_busy.local.testBit(local) &&
+                !tile->isPinNodeLeased(local) && !inputLocalReserved(*tile, local))
+                predecessors |= type.dsts_reaching_local.get(local).jump;
+
+        fullSearch(predecessors, 0, CB_MAX_NODES, [&](int previous)
+        {
+            if (search.stopped())
+                return true;
+            return fullSearch(*tile, previous, {}, [&](CrossbarExit exit)
+            {
+                const SearchJump hop{exit, landing, dst, suffix};
+                joined = tile->cb.dst_busy.jump.testBit(previous)
+                    ? search.join(*tile, previous, &hop)
+                    : visitReverseRoute(search, *tile, previous, hops - 1, &hop, active);
+                return joined;
+            }, src);
+        });
+    });
+    active.erase(key);
+    return joined;
+}
+
+// Try progressively longer incoming paths to an exact join.
+// Called by RouteRepair::joinGapBackward().
+// A longer hop allowance admits new paths from each recursively visited DST.
+bool fullSearch(const ReverseRouteSearch &search, Tile &tile, int dst, int max_hops)
+{
+    absl::flat_hash_set<std::tuple<int, int, int>> active;
+    for (int hops = 1; hops <= max_hops && !search.stopped(); ++hops)
+    {
+        if (visitReverseRoute(search, tile, dst, hops, nullptr, active))
+            return true;
+    }
+
+    return false;
+}
+
+// Replay an already routed prefix in front of a reverse proof.
+// Called by RouteRepair::joinGapBackward() and recursively by fullSearch().
+bool fullSearch(std::span<const Wire> prefix, const SearchJump *suffix,
+                absl::FunctionRef<bool(const SearchJump *)> join)
+{
+    if (prefix.empty())
+        return join(suffix);
+    const auto &wire = prefix.back();
+    auto *landing = Device::current().getTile(wire.to.x, wire.to.y);
+    auto *from = Device::current().getTile(wire.from.x, wire.from.y);
+    if (!landing || !from)
+        return false;
+    const RouteTileVisit entrance{from == landing || prefix.size() == 1 ? nullptr : from};
+    if (!entrance.accepted)
+        return false;
+    const SearchJump hop{{wire.jump, -1, wire.joint, wire.joint2}, *landing, wire.dst, suffix};
+    return fullSearch(prefix.first(prefix.size() - 1), &hop, join);
+}
+#endif
 
 // Return the first alias for Docking's route fragments and route tests; delegates the lookup to FullSearch::connNames.
 // Called by Docking::connName().
@@ -94,7 +249,7 @@ FullSearch::connNames(const CBType &type, CBNodeNameType from_type,
 }
 
 // Read the loaded SRC candidates reachable from a typed Crossbar node.
-// Called by Docking::srcNodes(), FullSearch::orderedSrcNodes(), RouteRepair::next() and RouteRepair::run(), with calls in fanout_gap_replay.cpp.
+// Called by Docking::srcNodes(), FullSearch::orderedSrcNodes(), RouteRepair::run(), with calls in fanout_gap_replay.cpp.
 const std::vector<uint16_t> *FullSearch::srcNodes(const CBType &type,
                                                   CBNodeNameType from_type,
                                                   int from_value)

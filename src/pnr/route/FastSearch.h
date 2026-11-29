@@ -7,6 +7,9 @@ namespace pnr
 
 struct BackwardHopChoices;
 struct BackwardResolveSource;
+struct ForwardRouteSearch;
+struct SearchPosition;
+struct SearchJump;
 
 // Cursors are local to one recursive crossbar hop.
 struct FastSearchCursor
@@ -82,7 +85,7 @@ using DirectionMasks = fpga::CBType::StateTable<fpga::CBJumpState>;
 
 // Choose one angle-ranked exit, incoming link, or single intra-CB bridge.
 // Called by FullSearch::orderedSrcNodes(), RouteDesign::routeOutTry(), RouteDesign::visitTakeoffJumps(),
-// RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(), RouteRepair::next(),
+// RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(),
 // TraceRouteForward::candidates() and fastSearch(), with calls in angle_priority.cpp.
 int fastSearch(const fpga::CBType &type, fpga::Coord angle,
                FastSearchCursor &cursor, const NodeMask &allowed);
@@ -120,6 +123,10 @@ ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
 // Called by TraceRouteForward::next(), with calls in angle_priority.cpp.
 ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
                                       fpga::CBNodeNameType arrival, int node);
+// Follow angle-ranked physical hops and use full search when requested by the caller.
+// Called by RouteRepair::searchGap(), RouteRepair::joinGapBackward() and fastSearch().
+bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position,
+                const SearchJump *proof = nullptr, bool replaying = false);
 
 
 // Build an ordering-only state that can expose leased sources to preemption checks.

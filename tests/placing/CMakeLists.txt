@@ -21,6 +21,7 @@ target_sources(placing_synth_test PRIVATE
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteMoving.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteRepair.cpp")
 target_compile_definitions(placing_synth_test PRIVATE
+    SCALEPNR_DEVICE_ROUTE_SEARCH
     SCALEPNR_ROUTE_DESIGN_DUMP
     SCALEPNR_ROUTE_DESIGN_REPAIR
     SCALEPNR_ROUTE_DESIGN_PREEMPTION)
