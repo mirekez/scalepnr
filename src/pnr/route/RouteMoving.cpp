@@ -1876,10 +1876,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             auto docked =
                 io_endpoint
                     ? dockIOB(tile, dst, {}, *target, pins, false, joints,
-                              &docking_expansions)
+                              &docking_expansions, router.netSearchBudget())
                     : dockGrounding(tile, dst, {}, *target, pins, -1, radius,
                                     false, joints, &index, false,
-                                    false, &docking_expansions);
+                                    false, &docking_expansions, router.netSearchBudget());
             ++docking_calls;
             docking_forward += docked.forward_pop_count;
             docking_backward += docked.backward_pop_count;
@@ -1968,6 +1968,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             routeDebugMatches("SCALEPNR_DEBUG_ROUTE_NET", task.net_name) ||
             routeDebugMatches("SCALEPNR_DEBUG_FORWARD_NET", task.net_name);
         Docking docking{probe, local_probe, blocked_arrival};
+        docking.net_budget = router.netSearchBudget();
         docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
         TraceRouteForward traced;
@@ -2005,6 +2006,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 return probe_terminal(tile, dst, owned, terminal);
             }, local_probe};
             nearby.search_cancel = &stop_trace;
+            nearby.net_budget = docking.net_budget;
             nearby.terminal_tiles = targets;
             traced = routeForwardToPlacement(starts, nearby, expansion_limit,
                 nullptr, {}, sink_aim, nullptr, nullptr, prefix_size,
@@ -2093,6 +2095,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         if (!router.route_preemption_enabled || !router.canCutRoutes())
             return false;
         Docking docking{probe, local_probe};
+        docking.net_budget = router.netSearchBudget();
         docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
         TraceRouteForward suffix;
@@ -4521,6 +4524,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
             };
 
             Docking docking{probe};
+            docking.net_budget = netSearchBudget();
             docking.search_cancel = &move_search_cancelled;
             docking.inspect_ineligible_arrivals = true;
             auto placement_resource = [&](const Tile &resource)
@@ -6963,7 +6967,9 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                     const NodeMask reserved = fpga::packedInputJointReservations(
                         *target, task.to, task.to_port);
                     Docking::prepareBackwardTrace(index);
-                    Docking{}.visitBackwardTerminals(*target, pins, task.from->coord,
+                    Docking docking;
+                    docking.net_budget = router.netSearchBudget();
+                    docking.visitBackwardTerminals(*target, pins, task.from->coord,
                         index, nullptr, result, stopped, typed_grounding_budget,
                         reserved,
                         [&](const BackwardTerminalIngress &)
@@ -7864,7 +7870,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                     limit, [&](Tile &tile)
                     { return !candidate_positions(tile).empty(); },
                     RouteSearchEngine::moving_trunk, std::move(blocked), fixed_takeoffs,
-                    std::move(fixed_preemption), grounding, reserved);
+                    std::move(fixed_preemption), grounding, reserved, netSearchBudget());
                 reverse_expanded += route.expanded;
                 reverse_incoming_edges += route.incoming_edges;
                 reverse_near_source_edges += route.source_neighborhood_edges;

@@ -196,7 +196,7 @@ struct TraceRouteBackward
               fpga::Coord source_hint, BackwardResolveIndex &index,
               std::ostream *decisions, BackwardTakeoffRoute &result,
               bool &stopped, const TerminalIngress &ingress, size_t depth,
-              bool entering_tile);
+              bool entering_tile, RouteNetBudget *net_budget);
 
     // Finish only at the driver on an occupied first jump.
     // Called by TraceRouteBackward::next().
@@ -249,6 +249,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     std::span<const FixedDriverTakeoff> fixed_driver_tiles = {},
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption = {},
     const BackwardTerminalIngress *grounding = nullptr,
-    const NodeMask &reserved_terminal_joints = {});
+    const NodeMask &reserved_terminal_joints = {},
+    RouteNetBudget *net_budget = nullptr);
 
 } // namespace pnr

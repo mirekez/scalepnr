@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-// Close the retained island through an earlier landing that needs the shared state allowance.
+// Close the exact GAP only when its shared label allowance reaches the retained island.
 // Used by runRoutingEngineRegression() for 6.2_repair_shared_state_allowance.
 // Each loop emits distinct physical jumps or wires on separate Crossbars.
 void case62SharedRetainedAllowance()
@@ -17,20 +17,20 @@ void case62SharedRetainedAllowance()
     mesh.cut(task, binding, cut, original[4].jump);
     mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[4].jump);
 
-    // Consume the ordinary driver search on distinct lanes that end outside the island.
+    // Offer distinct exits from the cut DST into lanes that do not reach the retained island.
     const std::array<Coord, 9> decoy{{{2, 4}, {3, 4}, {4, 4}, {5, 4}, {6, 4},
                                       {7, 4}, {8, 4}, {9, 4}, {9, 5}}};
     for (int lane = 0; lane < 14; ++lane)
     {
-        mesh.jump(source, decoy.front(), output_local, 64 + lane, lane, true);
+        mesh.jump(cut, decoy.front(), landing_node, 64 + lane, lane);
         for (size_t i = 1; i < decoy.size(); ++i)
             mesh.jump(decoy[i - 1], decoy[i], 64 + lane, 64 + lane, lane);
     }
 
     const std::array<Coord, 7> route{{{0, 3}, {0, 4}, {0, 5}, {1, 6},
                                       {3, 8}, {6, 8}, island}};
-    Route expected{original[0], original[1], original[2]};
-    Coord previous = fork;
+    Route expected(original.begin(), original.begin() + 4);
+    Coord previous = cut;
     int arrival = landing_node;
     for (Coord tile : route)
     {
@@ -43,8 +43,14 @@ void case62SharedRetainedAllowance()
     expected.insert(expected.end(), original.begin() + 5, original.end());
     mesh.finalize();
 
-    require(mesh.router.repairTaskGaps(task, binding, 128),
-            "the retained landing needed eight of the 128 available states");
+    const Route cut_route = mesh.route(task);
+    require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 3, 30),
+            "GAP branches did not share the small allowance");
+    require(fpga::hasRouteGaps(mesh.route(task)), "budget exhaustion removed the GAP");
+    expectPath(mesh.route(task), cut_route);
+    mesh.audit();
+    require(mesh.router.repairTaskGaps(task, binding, 256),
+            "the full allowance did not reach the retained island");
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }

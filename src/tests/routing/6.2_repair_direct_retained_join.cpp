@@ -3,14 +3,14 @@
 namespace routing_engines
 {
 
-// Rejoin a private SRC through a free landing one physical jump from the current DST.
+// Rejoin the exact retained DST through a free landing one jump short of the island.
 // Used by runRoutingEngineRegression() for 6.2_repair_direct_retained_join.
 // Each distractor needs its own physical SRC mapping, landing DST and lease check.
 void case62DirectRetainedJoin()
 {
     Mesh m;
     const fpga::Coord source{4, 2}, cut{5, 2}, tail{3, 4}, sink{5, 6};
-    const fpga::Coord approach{4, 4}, detour{4, 5};
+    const fpga::Coord approach{4, 4}, detour{3, 3};
     auto task = connection(m, source, sink);
     const auto original = m.line({source, cut, tail, sink});
     const size_t binding = m.store(task, original);
@@ -20,11 +20,10 @@ void case62DirectRetainedJoin()
     for (int lane = 0; lane < 12; ++lane)
         m.jump(approach, detour, landing_node, 40 + lane, lane);
 
-    Route proposed{original.front(),
-                   m.jump(source, approach, output_local, landing_node, 0, true),
-                   m.jump(approach, tail, landing_node, 61),
-                   m.jump(tail, sink, 61, landing_node)};
-    proposed.insert(proposed.end(), original.end() - 2, original.end());
+    Route proposed{original[0], original[1],
+                   m.jump(cut, approach, landing_node),
+                   m.jump(approach, tail, landing_node, original[2].dst)};
+    proposed.insert(proposed.end(), original.begin() + 3, original.end());
     m.finalize();
     const auto expanded = work(Engine::repair_full);
     require(fpga::repairNetRouteGaps(*task.net, binding, {}, 128, 20, {}),

@@ -5,7 +5,7 @@
 #include "RouteHelpers.h"
 #include "Device.h"
 #include "Docking.h"
-#include "InputRepairBudget.h"
+#include "RouteNetBudget.h"
 #include "RouteTaskTiming.h"
 #include "RouteTileVisit.h"
 #include "TraceRouteCommon.h"
@@ -184,21 +184,26 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
          !tile->cb.dst_busy.jump.testBit(node)))
         return false;
 
-    next(aim, queued, *tile, node, type, -1, 1, 1);
+    next(aim, queued, *tile, node, type, -1, 1, 1, docking->net_budget);
     if (diagnostic)
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
 
 
-// Check endpoint Grounding on arrival, then trace one angle-ranked CB hop.
+// Check the attempt timer and endpoint Grounding, then trace one angle-ranked CB hop.
 // Called by TraceRouteForward::next() and TraceRouteForward::run().
 bool TraceRouteForward::next(fpga::Coord aim,
                              size_t &queued, fpga::Tile &tile, int arrival,
                              fpga::CBNodeNameType type, long long parent,
                              size_t depth, size_t same_tile_depth,
-                             bool terminal_only)
+                             RouteNetBudget *net_budget, bool terminal_only)
 {
+    if (!RouteNetBudget::enterSearch(net_budget))
+    {
+        cancelled = true;
+        return false;
+    }
     const RouteTileVisit visit{same_tile_depth == 1 ? &tile : nullptr};
     if (!visit.accepted)
     {
@@ -216,7 +221,8 @@ bool TraceRouteForward::next(fpga::Coord aim,
         (max_hops != std::numeric_limits<size_t>::max() &&
          !InputRepairBudget::expand()))
     {
-        cancelled = budget_exhausted = true;
+        cancelled = true;
+        budget_exhausted = !RouteNetBudget::timedOut(net_budget);
         return false;
     }
 
@@ -306,7 +312,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
 
     // This single cursor tries physical exits; recursion starts only after a
     // resolved SRC-to-DST jump into the next Tile/CB.
-    while (!cancelled)
+    while (!cancelled && !RouteNetBudget::expired(net_budget))
     {
         if (src < 0)
         {
@@ -449,11 +455,12 @@ bool TraceRouteForward::next(fpga::Coord aim,
         if (next(aim, queued, *target.tile, target.dst_node,
                  fpga::CB_NODE_DST, cursor, depth + 1,
                  target.tile == &tile ? same_tile_depth + 1 : 1,
-                 terminal_only || marked))
+                 net_budget, terminal_only || marked))
             return true;
         fragments.resize(path_begin);
     }
 
+    cancelled = cancelled || RouteNetBudget::timedOut(net_budget);
     return false;
 }
 

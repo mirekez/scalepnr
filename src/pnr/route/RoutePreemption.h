@@ -258,7 +258,7 @@ previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
 // fanout_shared_terminal_gap.cpp, grounding_preemption.cpp, lease_release_owner_work.cpp,
 // moving_foreign_victim.cpp, moving_preemption_cycle.cpp, moving_test.cpp, partial_preemption.cpp,
 // source_fallback_precedence.cpp and truncated_shared_prefix.cpp,
-// also exercised by 6.3_repair_shared_input_from_fork.cpp.
+// also exercised by 6.3_repair_shared_input_gap.cpp.
 //
 // Unaffected branches and surviving prefix leases remain intact.
 bool unrouteNetRoutesFromNodes(const std::vector<NetRouteRef> &victims,
@@ -502,7 +502,7 @@ bool discardNetBranch(rtl::Net &net, size_t route_binding_index);
 // ownership_query_work.cpp, packing_perf.cpp, recursive_moving.cpp, repair_prefixes.cpp, routing_test.cpp,
 // source_candidate_inputs.cpp, source_fallback_precedence.cpp, source_input_branch_preemption.cpp,
 // source_input_frontier.cpp, source_shared_terminal.cpp, src/tests/pnr/pnr.cpp and truncated_shared_prefix.cpp,
-// also exercised by 6.3_repair_shared_input_from_fork.cpp.
+// also exercised by 6.3_repair_shared_input_gap.cpp.
 bool unrouteNetRoute(rtl::Net &net, size_t route_binding_index);
 // Retain an exact fragment prefix and release only its suffix leases.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeNetTaskImpl(),

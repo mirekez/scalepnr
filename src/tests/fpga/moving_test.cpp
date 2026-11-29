@@ -1344,9 +1344,9 @@ void moving_movable_gap_preemption()
     }
 }
 
-// Source legalization can leave old and new helper identities on replicas of
-// one physical tree. A later cut must repair that tree, not reject its own DST.
-void moving_gap_source_aliases(bool foreign, bool source_fallback)
+// Check exact GAP Repair across replicas that may share the same physical source.
+// Called by the gap_source_aliases and aggregate Moving test dispatchers.
+void moving_gap_source_aliases(bool foreign)
 {
     ForwardMovingMesh mesh(4);
     Referable<rtl::Cell> driver_cell, helper_cell, sink_cell;
@@ -1399,21 +1399,14 @@ void moving_gap_source_aliases(bool foreign, bool source_fallback)
                 mesh.tile(0).cb.src_busy.jump.testBit(5) && mesh.tile(3).cb.local_busy.local.testBit(12),
             "alias preemption discarded a retained endpoint");
     const auto before = sink.wires;
-    const bool repaired = source_fallback
-        ? fpga::completeNetRouteFromSource(net, 0, {}, 128, 20, {})
-        : fpga::repairNetRouteGaps(net, 0, {}, 128, 20);
-    std::printf("gap aliases: foreign=%d source_fallback=%d repaired=%d complete=%d,%d\n",
-        foreign, source_fallback, repaired, fpga::isRouteComplete(sink.wires[0]),
+    const bool repaired = fpga::repairNetRouteGaps(net, 0, {}, 128, 20);
+    std::printf("gap aliases: foreign=%d repaired=%d complete=%d,%d\n",
+        foreign, repaired, fpga::isRouteComplete(sink.wires[0]),
         fpga::isRouteComplete(sink.wires[1]));
-    // Alias identity must agree between scheduling and both numeric repair entries.
+    // Repair follows the live source identity at both ends of the GAP.
     require(repaired == !foreign, "gap repair rejected a live source alias or accepted a foreign driver");
     if (!foreign) {
-        // Source completion can leave a sibling queued when it preserves the
-        // old incoming arcs; that sibling must reuse the now-live alias path.
-        if (source_fallback)
-            require(fpga::repairNetRouteGaps(net, 1, {}, 128, 20),
-                    "completed alias tree still blocks its queued replica");
-        // Exact-gap repair updates all matching replicas in one transaction.
+        // Exact GAP Repair updates all matching replicas together.
         for (const auto& route : sink.wires)
             require(fpga::isRouteComplete(route), "alias repair left a disconnected replica");
     } else {
@@ -7761,8 +7754,7 @@ int main(int argc, char** argv)
                     moving_destination_reuses_complete_input(false, false, joint, false, true);
             }
             else if (test == "gap_source_aliases") {
-                for (bool source : {false, true})
-                    for (bool foreign : {false, true}) moving_gap_source_aliases(foreign, source);
+                for (bool foreign : {false, true}) moving_gap_source_aliases(foreign);
             }
             else if (test == "shared_input") {
                 for (bool joint : {false, true}) {
@@ -7911,8 +7903,7 @@ int main(int argc, char** argv)
         moving_skips_inputs_completed_while_queued();
         moving_input_uses_mapped_io_endpoint();
         diagnostic_trace_late_activation_restores_live_scopes();
-        for (bool source : {false, true})
-            for (bool foreign : {false, true}) moving_gap_source_aliases(foreign, source);
+        for (bool foreign : {false, true}) moving_gap_source_aliases(foreign);
         require(!pnr::RouteCongestionTrace::current, "diagnostic fixture leaked its base scope");
         moving_fixed_unbound_preemption(true, true, false, true);
         moving_fixed_unbound_preemption(false, false, false, true);

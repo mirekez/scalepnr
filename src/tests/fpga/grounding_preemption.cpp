@@ -1561,11 +1561,10 @@ void fanout_gap_owner_scan_regression(bool source_only);
 void busy_src_eligibility_work_regression(bool reproduce);
 void typed_shared_gap_reuse_regression();
 void angle_gap_priority_regression(int mode);
-void source_saturated_frontier_work_regression(bool reproduce);
 void fanout_retained_audit_regression();
 void fanout_numeric_terminal_regression();
 void resource_pin_audit_regression();
-void fanout_retained_frontier_regression(bool bounded_failure,bool wide=false);
+void fanout_retained_frontier_regression(bool bounded_failure);
 void unbound_deadline_frontier_regression();
 void source_dense_work_regression();
 void runRoutingEngineRegression(std::string_view name);
@@ -2009,10 +2008,6 @@ int main(int argc, char **argv)
             angle_gap_priority_regression(argc > 2 ? std::stoi(argv[2]) : 0);
             return 0;
         }
-        if (argc > 1 && std::string(argv[1]) == "source_saturated_work") {
-            source_saturated_frontier_work_regression(argc > 2 && std::string(argv[2]) == "--reproduce");
-            return 0;
-        }
         if (argc > 1 && std::string(argv[1]) == "gap_owner_scan") {
             fanout_gap_owner_scan_regression(false);
             return 0;
@@ -2035,10 +2030,6 @@ int main(int argc, char **argv)
         }
         if (argc > 1 && std::string(argv[1]) == "retained_frontier_capacity") {
             fanout_retained_frontier_regression(true);
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "retained_wide") {
-            fanout_retained_frontier_regression(false,true);
             return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "unbound_deadline_frontier") {

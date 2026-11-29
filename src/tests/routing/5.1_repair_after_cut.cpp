@@ -106,15 +106,52 @@ void checkRestart(bool fanouts)
     m.audit();
 }
 
+// Requeue the same physical source again after a successful route suffers a separate cut.
+// Called by case51() to exercise repeated same-stage GAP failure recovery.
+void checkSeparateCutsRequeue()
+{
+    Mesh mesh;
+    auto task = connection(mesh, {1, 5}, {8, 5});
+    const auto first = mesh.line({{1, 5}, {2, 4}, {3, 4}, {5, 4}, {8, 5}});
+    const auto second = mesh.line({{1, 5}, {2, 6}, {3, 6}, {5, 6}, {8, 5}});
+    const auto first_binding = mesh.store(task, first);
+    mesh.cut(task, first_binding, first[3].from, first[3].jump);
+    mesh.tile(first[3].from).cb_type->dst_src[landing_node].jump.clearBit(first[3].jump);
+    mesh.finalize();
+
+    require(!mesh.router.repairCutRoute(task, first_binding, true) &&
+                mesh.router.repair_restart_todo.size() == 1,
+            "the first failed GAP did not schedule the released net");
+    std::vector<Task> deferred;
+    const auto rebuilt = mesh.router.routeRepairRestarts("Basic routing", 8, false,
+                                                        nullptr, deferred);
+    require(!rebuilt.failed && rebuilt.completed == 1 && mesh.router.repair_restart_todo.empty(),
+            "ordinary routing did not finish the first requeued net");
+    expectPath(mesh.route(task), second);
+    mesh.audit();
+
+    const auto binding = task.net->findRouteBinding(task.from, task.to, task.from_port,
+                                                     task.to_port, task.net_name).index;
+    mesh.cut(task, binding, second[3].from, second[3].jump);
+    mesh.tile(second[3].from).cb_type->dst_src[landing_node].jump.clearBit(second[3].jump);
+    mesh.finalize();
+    require(!mesh.router.repairCutRoute(task, binding, true) &&
+                !mesh.router.route_stage_failed && mesh.route(task).empty() &&
+                mesh.router.repair_restart_todo.size() == 1,
+            "a separate failed GAP could not requeue the same net in this stage");
+    mesh.audit();
+}
+
 } // namespace
 
-// Verify immediate Repair and whole-source restart on exhaustion.
+// Verify immediate Repair and ordinary requeue when a cut cannot be closed.
 // Used by runRoutingEngineRegression() for 5.1_repair_after_cut.
 void case51()
 {
     checkRepair();
     checkRestart(false);
     checkRestart(true);
+    checkSeparateCutsRequeue();
 }
 
 } // namespace routing_engines

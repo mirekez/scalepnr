@@ -5,6 +5,7 @@
 #include "Device.h"
 #include "InputRepairBudget.h"
 #include "RouteRepair.h"
+#include "RouteNetBudget.h"
 #include "RoutePreemption.h"
 #include "RouteSource.h"
 #include "RouteTaskTiming.h"
@@ -58,7 +59,7 @@ struct DockingPathLink
     size_t size = parent ? parent->size + 1 : 1;
 
     // Append the parent chain first so the emitted wires follow route order.
-    // Called by DockingPathLink::appendInOrder(), DriverDockingSearch::next(), dockPrivateInputInTile() and searchDockingLocalPath().
+    // Called by DockingPathLink::appendInOrder(), DriverDockingSearch::next(), searchDockingLocalPath().
     // Each parent supplies the preceding fragment, so emission must follow the ordered chain.
     void appendInOrder(std::vector<T> &path) const
     {
@@ -92,21 +93,21 @@ struct DockingOptions
     bool source_local = false;
     bool allow_takeoff_preemption = false;
     size_t *expansions_left = nullptr;
-    int retained_pin = -1;
+    RouteNetBudget *net_budget = nullptr;
 
-    // Stop Docking when the local expansion allowance or the enclosing repair budget is exhausted.
+    // Stop Docking when a local, input Repair or net-attempt budget expires.
     // Called by DockingOptions::expand(), dockGroundingFromSink() and visitTypedGroundingEntries().
     bool stopped() const
     {
         return (expansions_left && *expansions_left == 0) ||
-               InputRepairBudget::stopped();
+               InputRepairBudget::stopped() || RouteNetBudget::expired(net_budget);
     }
 
     // Charge one Docking expansion against the active repair and search budgets.
     // Called by dockGroundingFromSink() and visitTypedGroundingEntries().
     bool expand() const
     {
-        if (stopped() || !InputRepairBudget::expand())
+        if (stopped() || !RouteNetBudget::enterSearch(net_budget) || !InputRepairBudget::expand())
             return false;
         if (expansions_left)
             --*expansions_left;
@@ -228,7 +229,7 @@ std::array<fpga::Wire, 2> terminalWires(
 }
 
 // Encode a directed transition between two typed Docking nodes as a wire.
-// Called by DriverDockingSearch::next(), DriverDockingSearch::visitJumps(), dockPrivateInputInTile(), routeBackwardToTakeoff() and visitTypedGroundingEntries().
+// Called by DriverDockingSearch::next(), DriverDockingSearch::visitJumps(), routeBackwardToTakeoff() and visitTypedGroundingEntries().
 fpga::Wire typedDockingEdge(const BackwardTerminalNode &from,
                             const BackwardTerminalNode &to)
 {
@@ -383,15 +384,15 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin, const BackwardTermina
 }
 
 // Join the forward anchor to a mapped input or to the exact DST of its retained suffix.
-// Called by dockGrounding() and dockRetainedBoundary().
+// Called by dockGrounding().
 DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                                 const std::string &anchor_wire,
                                 fpga::Tile &target_tile, NodeMask pin_nodes,
-                                const DockingOptions &options, int retained_dst = -1)
+                                const DockingOptions &options)
 {
     DockingResult result;
     if (!anchor_tile.cb_type || !target_tile.cb_type || anchor_node < 0 ||
-        (pin_nodes == NodeMask{} && retained_dst < 0))
+        pin_nodes == NodeMask{})
         return result;
 
     const bool shared_anchor = RouteTileVisit::visits(anchor_tile) != 0;
@@ -712,21 +713,11 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         });
     };
 
-    if (retained_dst >= 0)
-    {
-        const DockingHop root{&target_tile, retained_dst, dstName(target_tile, retained_dst)};
-        if (const auto *sources = sources_for(root); sources && !options.stopped())
-            try_nearby(try_nearby, root, *sources, nullptr);
-        if (!result.success && !options.stopped())
-            walk(walk, root, false);
-        return result;
-    }
-
     const auto terminals = [&](bool nearby, const AnchorLandings *landings = nullptr)
     {
         return fullSearch(pin_nodes, 0, CB_MAX_NODES, [&](int pin)
         {
-            if (pin != options.retained_pin && target_tile.isPinNodeLeased(pin))
+            if (target_tile.isPinNodeLeased(pin))
                 return false;
             const auto &entries = localSearchEntries(*target_tile.cb_type, pin);
             return fullSearch(0, entries.size(), [&](size_t index)
@@ -739,7 +730,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                     options.reserved_terminal_joints.testBit(entry.joint) ||
                     options.reserved_terminal_joints.testBit(entry.joint2);
                 const bool busy = reserved || target_tile.cb.dst_busy.jump.testBit(entry.dst) ||
-                    (pin != options.retained_pin && target_tile.cb.local_busy.local.testBit(pin)) ||
+                    target_tile.cb.local_busy.local.testBit(pin) ||
                     !terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
                                                        target_tile.cb.joint_busy.jump);
                 const DockingHop root{&target_tile, entry.dst,
@@ -795,8 +786,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
     {
         return fullSearch(pin_nodes, 0, CB_MAX_NODES, [&](int pin)
         {
-            if ((pin != options.retained_pin &&
-                 (target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.local.testBit(pin))) ||
+            if (target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.local.testBit(pin) ||
                 (target_tile.cb_type->local_reachable_joints.get(pin).joint == NodeMask{} &&
                  !hasLocalGroundingPredecessor(*target_tile.cb_type, pin)))
                 return false;
@@ -853,13 +843,14 @@ struct DriverDockingSearch
     const BackwardTakeoffCancel *cancel;
     std::vector<fpga::Wire> &prefix;
     bool shared_anchor;
+    RouteNetBudget *net_budget;
 
-    // Check the allowance shared with the backward trace.
+    // Check the time and state allowances shared with the backward trace.
     // Called by DriverDockingSearch::blockedStart(), DriverDockingSearch::next(),
     // DriverDockingSearch::visitBlockedJumps(), DriverDockingSearch::visitJumps() and dockTakeoffFromDriver().
     bool stopped() const
     {
-        return expansions_left == 0 || InputRepairBudget::stopped() ||
+        return expansions_left == 0 || InputRepairBudget::stopped() || RouteNetBudget::expired(net_budget) ||
                (cancel && *cancel && (*cancel)());
     }
 
@@ -915,7 +906,7 @@ struct DriverDockingSearch
               int hops, const Path *path,
               bool occupied_takeoff_landing = false)
     {
-        if (stopped() || !tile.cb_type || node < 0 || node >= CB_MAX_NODES)
+        if (!RouteNetBudget::enterSearch(net_budget) || stopped() || !tile.cb_type || node < 0 || node >= CB_MAX_NODES)
             return false;
         if (isAnchor(tile, type, node))
         {
@@ -1389,11 +1380,11 @@ bool Docking::tryDriver(fpga::Tile &tile, int src,
            (*driver_probe)(tile, src, choice);
 }
 
-// Check the caller's cancellation callback during forward or backward routing.
+// Check the attempt time limit and caller cancellation during forward or backward routing.
 // Called by Docking::TerminalSearch::trace(), TraceRouteBackward::next(), TraceRouteBackward::tryBlockedTakeoff() and TraceRouteForward::next().
 bool Docking::searchStopped() const
 {
-    return search_cancel && *search_cancel && (*search_cancel)();
+    return RouteNetBudget::expired(net_budget) || (search_cancel && *search_cancel && (*search_cancel)());
 }
 
 // Look up the saved Crossbar state for this driver placement probe.
@@ -1768,7 +1759,7 @@ DockingResult dockGrounding(fpga::Tile &anchor_tile, int anchor_node,
                             NodeMask pin_nodes, int max_depth, int radius,
                             bool trace_backward_attempts, NodeMask reserved_terminal_joints,
                             BackwardResolveIndex *backward_index, bool source_local,
-                            bool allow_takeoff_preemption, size_t *expansions_left)
+                            bool allow_takeoff_preemption, size_t *expansions_left, RouteNetBudget *net_budget)
 {
     if (max_depth < 0)
         max_depth = dockingHopLimit(radius);
@@ -1786,76 +1777,7 @@ DockingResult dockGrounding(fpga::Tile &anchor_tile, int anchor_node,
         anchor_tile, anchor_node, anchor_wire, target_tile, pin_nodes,
         DockingOptions{max_depth, radius, trace_backward_attempts,
                        reserved_terminal_joints, backward_index, source_local,
-                       allow_takeoff_preemption, expansions_left});
-}
-
-// Join a connected DST to the private input in the same Tile through available JOINTs.
-// Called by dockRetainedBoundary().
-static DockingResult dockPrivateInputInTile(fpga::Tile &tile, int dst, int pin, NodeMask unavailable,
-                                            size_t &budget)
-{
-    using namespace fpga;
-    using Path = DockingPathLink<Wire>;
-    DockingResult result;
-    const auto &cb = *tile.cb_type;
-    const auto walk = [&](const auto &self, const BackwardTerminalNode &from, const Path *prefix) -> bool
-    {
-        if (!budget || !InputRepairBudget::expand())
-            return false;
-        --budget;
-        countRouteSearchExpansion(RouteSearchEngine::docking_forward);
-        const bool landing = from.type == CB_NODE_DST;
-        const auto &locals = landing ? cb.dst_local.get(from.node).local : cb.joint_local.get(from.node).local;
-        if (locals.testBit(pin))
-        {
-            const Path last{typedDockingEdge(from, {&tile, CB_NODE_LOCAL, pin}), prefix};
-            last.appendInOrder(result.fragments);
-            auto &endpoint = result.fragments.emplace_back();
-            endpoint.type = Wire::WIRE_TILE_PIN;
-            endpoint.from = endpoint.to = tile.coord;
-            endpoint.local = pin;
-            endpoint.setPinDirection(TILE_PIN_INPUT);
-            return true;
-        }
-        const auto &joints = landing ? cb.dst_joint.get(from.node).joint : cb.joint_joint.get(from.node).joint;
-        return fullSearch(joints & ~unavailable, 0, CB_MAX_NODES, [&](int id)
-        {
-            if (unavailable.testBit(id))
-                return false;
-            unavailable.setBit(id);
-            const BackwardTerminalNode next{&tile, CB_NODE_JOINT, id};
-            const Path edge{typedDockingEdge(from, next), prefix};
-            return self(self, next, &edge);
-        });
-    };
-    result.success = walk(walk, {&tile, CB_NODE_DST, dst}, nullptr);
-    return result;
-}
-
-// Search backward from a retained DST or private input to a connected fork.
-// Called by repairFromRetainedFork().
-DockingResult dockRetainedBoundary(fpga::Tile &anchor, int dst, fpga::Tile &target,
-                                fpga::CBNodeNameType kind, int node, NodeMask reserved_joints,
-                                const NodeMask &private_joints, BackwardResolveIndex &index,
-                                bool allow_takeoff, size_t &budget)
-{
-    NodeMask pins;
-    const bool input = kind == fpga::CB_NODE_LOCAL;
-    if (input)
-    {
-        pins.setBit(node);
-        if (&anchor == &target && private_joints != NodeMask{})
-        {
-            auto local = dockPrivateInputInTile(target, dst, node,
-                reserved_joints | (target.cb.joint_busy.jump & ~private_joints), budget);
-            if (local.success)
-                return local;
-        }
-    }
-    return dockGroundingFromSink(anchor, dst, {}, target, pins,
-        DockingOptions{dockingHopLimit(fpga::GROUNDING_RADIUS), fpga::GROUNDING_RADIUS,
-                       false, reserved_joints, &index, false, allow_takeoff, &budget, input ? node : -1},
-        input ? -1 : node);
+                       allow_takeoff_preemption, expansions_left, net_budget});
 }
 
 // Dock a fixed output to the exact traced DST through free arcs or one eligible occupied Takeoff.
@@ -1864,7 +1786,7 @@ bool dockTakeoffFromDriver(fpga::Tile &driver_tile, const NodeMask &output_local
                            fpga::Tile &anchor_tile, int anchor_dst,
                            std::vector<fpga::Wire> &prefix, size_t &expansions_left,
                            const BackwardTakeoffCancel *cancel,
-                           const FixedTakeoffPreemptionProbe &occupied_takeoff)
+                           const FixedTakeoffPreemptionProbe &occupied_takeoff, RouteNetBudget *net_budget)
 {
     if (!driver_tile.cb_type || !anchor_tile.cb_type ||
         anchor_dst < 0 || anchor_dst >= CB_MAX_NODES ||
@@ -1878,7 +1800,7 @@ bool dockTakeoffFromDriver(fpga::Tile &driver_tile, const NodeMask &output_local
     if (!start.accepted)
         return false;
     DriverDockingSearch search{driver_tile, anchor_tile, anchor_dst,
-                               expansions_left, cancel, prefix, shared_anchor};
+                               expansions_left, cancel, prefix, shared_anchor, net_budget};
     bool joined = false;
     fullSearch(output_locals, 0, CB_MAX_NODES, [&](int local)
     {
@@ -2582,13 +2504,13 @@ BackwardTakeoffRoute routeBackwardToAnchors(
 DockingResult dockIOB(fpga::Tile &anchor_tile, int anchor_dst,
                       const std::string &anchor_wire, fpga::Tile &target_tile,
                       NodeMask pin_nodes, bool trace_backward_attempts,
-                      NodeMask reserved_terminal_joints, size_t *expansions_left)
+                      NodeMask reserved_terminal_joints, size_t *expansions_left, RouteNetBudget *net_budget)
 {
     constexpr int radius = 12;
     return dockGrounding(anchor_tile, anchor_dst, anchor_wire, target_tile,
                          pin_nodes, dockingHopLimit(radius), radius,
                          trace_backward_attempts, reserved_terminal_joints,
-                         nullptr, false, false, expansions_left);
+                         nullptr, false, false, expansions_left, net_budget);
 }
 
 // Retain the first nonempty cut reported by backward Docking.
@@ -2772,14 +2694,14 @@ bool Docking::TerminalSearch::run(fpga::Tile &target, fpga::Coord source_hint,
                  root);
 }
 
-// Try free typed predecessors in source-angle order, resuming after each failed path.
+// Check the timer and try free typed predecessors in source-angle order.
 // Called by Docking::TerminalSearch::run() and Docking::TerminalSearch::trace().
 bool Docking::TerminalSearch::trace(
     fpga::Tile &target, fpga::Coord source_hint, BackwardResolveIndex &index,
     std::ostream *decisions, BackwardTakeoffRoute &result, bool &stopped,
     int pin, const Frame &frame)
 {
-    if (docking->searchStopped())
+    if (!RouteNetBudget::enterSearch(docking->net_budget) || docking->searchStopped())
     {
         stopped = true;
         return true;

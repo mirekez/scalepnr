@@ -425,6 +425,8 @@ struct BackwardTerminalIngress
     std::vector<fpga::Wire> suffix;
 };
 
+struct RouteNetBudget;
+
 struct Docking
 {
     // A reverse mark can be bypassed only for a legal next-hop driver placement.
@@ -700,6 +702,7 @@ struct Docking
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption;
     // Forward and backward traces borrow the stage cancellation check from their caller.
     const std::function<bool()> *search_cancel = nullptr;
+    RouteNetBudget *net_budget = nullptr;
     const BackwardTakeoffStateView *driver_state = nullptr;
     // Fixed-endpoint callers borrow their mapped sink Tiles during tracing.
     // An empty view leaves placement selection unrestricted.
@@ -820,7 +823,7 @@ bool materializeDockingBridge(const DockingBridgeBlocker &bridge,
 // Bidirectional grounding fallback: connect a routed forward frontier to one destination-entry rail by exploring only loaded crossbar masks and jump deltas.
 // Called by Docking::visitBackwardTerminals(), DriverDockingSearch::next(),
 // RouteDesign::routeFanoutConnection(), RouteRepair::traceNearbyGapBackward(),
-// TraceRouteBackward::tryFixedDriverDocking(), dockGrounding(), dockIOB(), dockRetainedBoundary(),
+// TraceRouteBackward::tryFixedDriverDocking(), dockGrounding(), dockIOB(),
 // traceFixedConnection() and traceMovingConnection().
 //
 // The default hop budget is twice the radius for each search direction. An explicit max_depth is retained for
@@ -844,14 +847,7 @@ DockingResult dockGrounding(
     NodeMask reserved_terminal_joints = {},
     BackwardResolveIndex *backward_index = nullptr, bool source_local = false,
     bool allow_takeoff_preemption = false,
-    size_t *expansions_left = nullptr);
-
-// Dock a source-connected fork to the cut binding's retained DST or private input.
-// Called by repairFromRetainedFork().
-DockingResult dockRetainedBoundary(fpga::Tile &anchor, int dst, fpga::Tile &target,
-                                fpga::CBNodeNameType kind, int node, NodeMask reserved_joints,
-                                const NodeMask &private_joints, BackwardResolveIndex &index,
-                                bool allow_takeoff, size_t &budget);
+    size_t *expansions_left = nullptr, RouteNetBudget *net_budget = nullptr);
 
 // Search forward from a mapped driver LOCAL to the exact DST in a traced suffix.
 // Called by TraceRouteBackward::tryFixedDriverDocking(), with calls in backwards_resolve.cpp.
@@ -859,7 +855,8 @@ bool dockTakeoffFromDriver(fpga::Tile &driver_tile, const NodeMask &output_local
                            fpga::Tile &anchor_tile, int anchor_dst,
                            std::vector<fpga::Wire> &prefix, size_t &expansions_left,
                            const BackwardTakeoffCancel *cancel = nullptr,
-                           const FixedTakeoffPreemptionProbe &occupied_takeoff = {});
+                           const FixedTakeoffPreemptionProbe &occupied_takeoff = {},
+                           RouteNetBudget *net_budget = nullptr);
 
 // I/O endpoint docking uses the same bounded full search with a wider window.
 // Called by traceFixedConnection() and traceMovingConnection(), with calls in 3.4_io_grounding.cpp and docking_test.cpp.
@@ -868,7 +865,7 @@ DockingResult dockIOB(fpga::Tile &forward_tile, int forward_dst,
                       fpga::Tile &target_tile, NodeMask pin_nodes,
                       bool trace_backward_attempts = false,
                       NodeMask reserved_terminal_joints = {},
-                      size_t *expansions_left = nullptr);
+                      size_t *expansions_left = nullptr, RouteNetBudget *net_budget = nullptr);
 
 // Exact physical predecessors for the numeric reverse trace.
 // Called by Docking::TerminalSearch::trace() and RouteDesign::repairTaskGapsImpl(), with calls in

@@ -2340,7 +2340,7 @@ bool fpga::allNetOwnersMatch(
 // ownership_query_work.cpp, packing_perf.cpp, recursive_moving.cpp, repair_prefixes.cpp, routing_test.cpp,
 // source_candidate_inputs.cpp, source_fallback_precedence.cpp, source_input_branch_preemption.cpp,
 // source_input_frontier.cpp, source_shared_terminal.cpp, src/tests/pnr/pnr.cpp and truncated_shared_prefix.cpp,
-// also exercised by 6.3_repair_shared_input_from_fork.cpp.
+// also exercised by 6.3_repair_shared_input_gap.cpp.
 bool fpga::unrouteNetRoute(rtl::Net &net, size_t route_binding_index)
 {
     RouteHistoryScope history(&net, __func__);
@@ -2977,7 +2977,7 @@ bool fpga::unrouteNetRouteFromNodes(rtl::Net &net, size_t route_binding_index,
 // fanout_shared_terminal_gap.cpp, grounding_preemption.cpp, lease_release_owner_work.cpp,
 // moving_foreign_victim.cpp, moving_preemption_cycle.cpp, moving_test.cpp, partial_preemption.cpp,
 // source_fallback_precedence.cpp and truncated_shared_prefix.cpp,
-// also exercised by 6.3_repair_shared_input_from_fork.cpp.
+// also exercised by 6.3_repair_shared_input_gap.cpp.
 bool fpga::unrouteNetRoutesFromNodes(const std::vector<NetRouteRef> &victims,
                                      const std::vector<RouteCutNode> &cuts,
                                      bool preserve_downstream,
@@ -4143,7 +4143,7 @@ bool distributedLocalNodeAvailable(Tile &tile, const DockingLocalNode &node,
 namespace pnr
 {
 
-// Associate cuts with the routing request responsible for repairing them.
+// Associate cuts and the shared attempt budget with the routing request.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
 // RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedDestination(),
 // RouteDesign::moveUnfinishedTrunk(), RouteDesign::repairCutRoute(), RouteDesign::repairTaskGaps(),
@@ -4154,6 +4154,8 @@ RouteDesign::BlockingRouteRepair::BlockingRouteRepair(
     RouteDesign &router, const RouteTask &request, bool hard_failure)
     : router(router), request(request), previous(router.active_route_repair),
       route_visit_attempt(request.net),
+      net_budget(previous && previous->net_budget ? previous->net_budget :
+                 request.net && !request.net->distributed_source ? &own_budget : nullptr),
       hard_failure(hard_failure)
 {
     if (previous &&
@@ -4298,7 +4300,7 @@ void RouteDesign::BlockingRouteRepair::constRepair()
     const_cuts.clear();
 }
 
-// Finish every cut or release the affected source tree for ordinary routing.
+// Resolve all cuts before returning the requester's completion or budget failure.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
 // RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedDestination(),
 // RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::repairCutRoute(),
@@ -4309,7 +4311,7 @@ void RouteDesign::BlockingRouteRepair::constRepair()
 bool RouteDesign::BlockingRouteRepair::finish(bool completed)
 {
     if (cuts.empty() && const_cuts.empty())
-        return completed && !router.route_stage_failed;
+        return completed && !router.route_stage_failed && !RouteNetBudget::timedOut(net_budget);
 
     const bool request_routed = completed && router.routeTaskIsComplete(request);
     constRepair();
@@ -4329,13 +4331,14 @@ bool RouteDesign::BlockingRouteRepair::finish(bool completed)
                        .endpoints_prepared = true};
         if (router.routeTaskIsComplete(task) || router.repairRestartQueued(task))
             continue;
-        if (!router.route_stage_failed && router.repairCutRoute(task, index, hard_failure))
-            continue;
-        if (!router.queueRepairRestart(task, hard_failure))
-            router.unrouteFailedRepair(net, task.from, task.from_port);
+        if (!router.route_stage_failed)
+            router.repairCutRoute(task, index, hard_failure);
+        else
+            router.queueRepairRestart(task);
     }
     cuts.clear();
-    return request_routed && !router.route_stage_failed && router.routeTaskIsComplete(request);
+    return request_routed && !router.route_stage_failed && !RouteNetBudget::timedOut(net_budget) &&
+           router.routeTaskIsComplete(request);
 }
 
 namespace

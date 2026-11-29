@@ -3,9 +3,8 @@
 namespace routing_engines
 {
 
-// Reconnect the old Takeoff to a private input through its freed arrival, or preserve a foreign owner.
+// Reclaim the original Takeoff landing and close the exact GAP to its retained island.
 // Used by case62OpenLanding() for the free and occupied forms of the same cut.
-// Each decoy lane uses a distinct physical SRC and DST across its nine Tiles.
 static void checkOpenLanding(bool occupy_landing)
 {
     Mesh mesh;
@@ -16,19 +15,10 @@ static void checkOpenLanding(bool occupy_landing)
     mesh.cut(task, binding, cut, original[2].jump);
     mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
 
-    const std::array<fpga::Coord, 9> corridor{{{2, 4}, {3, 4}, {4, 4}, {5, 4}, {6, 4},
-                                               {7, 4}, {8, 4}, {9, 4}, {9, 5}}};
-    for (int lane = 0; lane < 14; ++lane)
-    {
-        mesh.jump(driver, corridor.front(), output_local, 64 + lane, lane, true);
-        for (size_t i = 1; i < corridor.size(); ++i)
-            mesh.jump(corridor[i - 1], corridor[i], 64 + lane, 64 + lane, lane);
-    }
-
-    Route expected{original.front(), original[1],
+    Route expected{original[0], original[1],
                    mesh.jump(cut, relay, landing_node, 47, 1),
-                   mesh.jump(relay, sink, 47, 61, 2)};
-    mesh.ground(expected, sink, 61);
+                   mesh.jump(relay, island, 47, original[2].dst, 2)};
+    expected.insert(expected.end(), original.begin() + 3, original.end());
     require(mesh.route(task)[1].landing_unrouted && !mesh.tile(cut).cb.dst_busy.jump.testBit(landing_node),
             "the cut did not free its incoming physical landing");
     if (occupy_landing)
@@ -40,7 +30,8 @@ static void checkOpenLanding(bool occupy_landing)
         const auto transit = mesh.line({{0, 1}, cut, {2, 2}}, output_local, input_local, 8);
         mesh.store(neighbor, transit);
         mesh.finalize();
-        require(!mesh.router.repairTaskGaps(task, binding, 192), "Repair reused another driver's landing");
+        require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 192, 30),
+                "Repair reused another driver's landing");
         require(mesh.route(task)[1].landing_unrouted, "the failed repair claimed the preceding landing");
         expectPath(mesh.route(neighbor), transit);
     }

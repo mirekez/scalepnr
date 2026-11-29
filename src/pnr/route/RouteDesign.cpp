@@ -2384,6 +2384,7 @@ bool traceFixedConnection(
     };
 
     Docking docking;
+    docking.net_budget = router ? router->netSearchBudget() : nullptr;
     docking.terminal_tiles = target_tiles;
     docking.sink = [&](Tile &arrival, int dst, bool owns_dst,
                        std::vector<Wire> &terminal)
@@ -2441,12 +2442,12 @@ bool traceFixedConnection(
         const bool check_takeoff = can_preempt && allow_takeoff_preempt && takeoff;
         DockingResult path = use_io_docking
             ? dockIOB(arrival, node, arrival_wire, to, pins, debug_attempt,
-                      reserved_joints, &docking_expansions)
+                      reserved_joints, &docking_expansions, docking.net_budget)
             : dockGrounding(arrival, node, arrival_wire, to, pins,
                             dockingHopLimit(approach_radius), approach_radius,
                             debug_attempt, reserved_joints,
                             router ? &index : nullptr, source_local, check_takeoff,
-                            &docking_expansions);
+                            &docking_expansions, docking.net_budget);
         if (!path.success)
         {
             if (check_takeoff)
@@ -5821,9 +5822,11 @@ bool RouteDesign::enqueueRouteTask(const RouteTask &task,
 // traceFixedConnection(), traceMovingConnection() and visitTrunkGrounding(), with calls in
 // destination_direct_move.cpp and moving_test.cpp,
 // also exercised by 2.3_trace_forward_moving_destination.cpp.
-bool RouteDesign::routeStageSearchCancelled()
+bool RouteDesign::routeStageSearchCancelled(bool check_net_budget)
 {
     if (route_stage_failed)
+        return true;
+    if (check_net_budget && RouteNetBudget::expired(netSearchBudget()))
         return true;
     // A scoped input budget interrupts only the nested proof, not this stage.
     if (InputRepairBudget::stopped())
@@ -5929,7 +5932,6 @@ void RouteDesign::resetRouteProgressWatchdog(size_t stage,
     if (stage != route_progress_stage)
     {
         route_stage_failed = false;
-        repair_restarted_sources.clear();
     }
 
 
@@ -6725,7 +6727,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         }
 
         const bool continuing_stage =
-            defer_soft_failure && !hard_failure && !routeStageSearchCancelled();
+            defer_soft_failure && !hard_failure && !routeStageSearchCancelled(false);
         const bool defer_fanout = fanout_stage || route_progress_stage == FANOUT_STAGE_INDEX;
         const char *detail =
             route_stage_deadline_expired
@@ -7347,6 +7349,12 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                               fpga::CBNodeNameType failure_node_type,
                               int failure_node, bool hard_failure, bool continuing_stage)
 {
+    std::string budget_reason;
+    if (!route_stage_deadline_expired && !route_stage_watchdog_expired && RouteNetBudget::timedOut(netSearchBudget()))
+    {
+        budget_reason = std::format("one-second net routing attempt budget exhausted ({})", reason);
+        reason = budget_reason;
+    }
     if (!continuing_stage || hard_failure)
         route_stage_failed = true;
     if (hard_failure && RouteSearchStageReport::current)
@@ -8548,7 +8556,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 {
     route_stage_failed = false;
     repair_restart_todo.clear();
-    repair_restarted_sources.clear();
     failure_decisions = {};
     failure_decision_sequence = failure_attempt_sequence =
         active_failure_attempt = 0;
@@ -11389,8 +11396,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                                        .endpoints_prepared = true};
                         logRouteTaskDecision("stage.recover_unqueued_seed", seed,
                                              "repair the retained binding before releasing Fanouts");
-                        if (!repairCutRoute(seed, retained_seed->binding_index, true))
-                            unrouteFailedRepair(net, seed.from, seed.from_port);
+                        repairCutRoute(seed, retained_seed->binding_index, true);
                         appendUniqueRouteTask(fanout_route_todo, task);
                         promoted_sources.insert(key);
                         continue;

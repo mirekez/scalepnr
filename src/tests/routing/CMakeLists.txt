@@ -6,6 +6,7 @@ set(routing_engine_cases
     2.1_finish_to_local_also_preemption
     2.2_trace_forward
     2.2_trace_forward_tile_visits
+    2.2_trace_forward_attempt_budget
     2.3_trace_forward_moving_destination
     2.4_trace_forward_docking_5x5
     3.1_start_grounding_within_five
@@ -22,17 +23,15 @@ set(routing_engine_cases
     5.3_failed_repair_preserves_other_bus_drivers
     5.4_repair_deadline_identifies_cut_connection
     5.5_gap_indexes_active_tile_claims
-    5.6_source_repair_aims_past_detached_tail
     6.1_close_nearby_gap
-    6.2_finish_source_restart_preemption
+    6.2_finish_retained_gap
     6.2_repair_last_physical_hop
-    5.3_repair_backward_from_retained_src
-    5.4_repair_backward_from_retained_terminal
-    6.2_repair_from_earlier_landing
+    5.3_repair_retained_island
+    5.4_repair_retained_terminal
     6.2_repair_shared_state_allowance
     6.2_repair_direct_retained_join
     6.2_repair_open_landing
-    6.3_repair_shared_input_from_fork
+    6.3_repair_shared_input_gap
     6.4_repair_retained_gap_through_local
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place

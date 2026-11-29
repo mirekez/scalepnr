@@ -623,15 +623,12 @@ add_test(NAME fpga.fanout_gap_owner_scan COMMAND grounding_preemption gap_owner_
 add_test(NAME fpga.busy_src_eligibility_work COMMAND grounding_preemption busy_src_work)
 add_test(NAME fpga.typed_shared_gap_reuse COMMAND grounding_preemption typed_shared_gap_reuse)
 set_tests_properties(fpga.busy_src_eligibility_work PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
-add_test(NAME fpga.source_saturated_frontier_work COMMAND grounding_preemption source_saturated_work)
-set_tests_properties(fpga.source_saturated_frontier_work PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 add_test(NAME fpga.fanout_retained_audit COMMAND grounding_preemption retained_audit)
 add_test(NAME fpga.fanout_numeric_terminal COMMAND grounding_preemption numeric_terminal)
 add_test(NAME fpga.resource_pin_audit COMMAND grounding_preemption resource_pin_audit)
 set_tests_properties(fpga.fanout_numeric_terminal PROPERTIES TIMEOUT 30)
 add_test(NAME fpga.fanout_retained_frontier COMMAND grounding_preemption retained_frontier)
 add_test(NAME fpga.fanout_retained_frontier_capacity COMMAND grounding_preemption retained_frontier_capacity)
-add_test(NAME fpga.fanout_retained_wide COMMAND grounding_preemption retained_wide)
 add_test(NAME fpga.unbound_deadline_frontier COMMAND grounding_preemption unbound_deadline_frontier)
 add_test(NAME fpga.source_dense_work COMMAND grounding_preemption source_dense_work)
 add_test(NAME fpga.source_free_budget_escalation COMMAND grounding_preemption source_free_budget_escalation)
@@ -694,7 +691,7 @@ add_test(NAME fpga.fixed_sink_task_relocation COMMAND grounding_preemption fixed
 set_tests_properties(fpga.fixed_sink_task_relocation PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 set_tests_properties(fpga.unbound_deadline_frontier fpga.fanout_retained_frontier
     PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE)
-set_tests_properties(fpga.fanout_retained_frontier_capacity fpga.fanout_retained_wide
+set_tests_properties(fpga.fanout_retained_frontier_capacity
     PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 set_tests_properties(fpga.fanout_gap_owner_scan PROPERTIES TIMEOUT 30)
 add_test(NAME fpga.fanout_gap_owner_source COMMAND grounding_preemption gap_owner_source)

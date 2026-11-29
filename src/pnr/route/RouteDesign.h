@@ -10,6 +10,7 @@
 #include "Docking.h"
 #include "Inst.h"
 #include "RegBunch.h"
+#include "RouteNetBudget.h"
 #include "RouteTaskTiming.h"
 #include "RouteTileVisit.h"
 #include "TileSet.h"
@@ -325,6 +326,8 @@ struct RouteDesign
         const RouteTask &request;
         BlockingRouteRepair *previous;
         RouteTileVisit::Attempt route_visit_attempt;
+        RouteNetBudget own_budget;
+        RouteNetBudget *net_budget;
         bool hard_failure;
         std::optional<bool> watchdog_attempt;
         std::vector<fpga::Tile::RoutedBinding> cuts;
@@ -389,10 +392,10 @@ struct RouteDesign
     // RouteDesign::preemptTakeoff() and RouteDesign::unrouteSourceTree().
     void rememberCutRoute(rtl::Net &net, size_t index);
     // Reconnect one invalidated binding while the requesting route stays leased.
-    // Called by RouteDesign::BlockingRouteRepair::finish(), with calls in 6.2_finish_source_restart_preemption.cpp,
-    // also exercised by 6.3_repair_shared_input_from_fork.cpp.
+    // Called by RouteDesign::BlockingRouteRepair::finish(), with calls in 6.2_finish_retained_gap.cpp,
+    // also exercised by 6.3_repair_shared_input_gap.cpp.
     bool repairCutRoute(RouteTask &task, size_t binding_index, bool hard_failure);
-    bool queueRepairRestart(const RouteTask &task, bool hard_failure);
+    bool queueRepairRestart(const RouteTask &task);
     bool repairRestartQueued(const RouteTask &task) const;
 
     struct RouteBatchResult
@@ -433,7 +436,6 @@ struct RouteDesign
     std::vector<RouteTask> route_todo;
     std::vector<RouteTask> pending_route_todo;
     std::vector<RouteTask> repair_restart_todo;
-    std::unordered_set<std::string> repair_restarted_sources;
     std::vector<RouteTask> fanout_route_todo;
     // Sink-routing tasks stay parked until Fanout routing has finished.
     std::vector<RouteTask> moving_destination_todo;
@@ -534,7 +536,14 @@ struct RouteDesign
     // traceFixedConnection(), traceMovingConnection() and visitTrunkGrounding(), with calls in
     // destination_direct_move.cpp and moving_test.cpp,
     // also exercised by 2.3_trace_forward_moving_destination.cpp.
-    bool routeStageSearchCancelled();
+    bool routeStageSearchCancelled(bool check_net_budget = true);
+
+    // Get the enclosing routing attempt's budget for an engine entry.
+    // Called by routing dispatch, Moving and Repair.
+    RouteNetBudget *netSearchBudget() const
+    {
+        return active_route_repair ? active_route_repair->net_budget : nullptr;
+    }
     // A stage transition starts a fresh watchdog; re-entering the same stage keeps its existing deficient-window history.
     // Called by RouteDesign::routeDesign(), with calls in arena_test.cpp and moving_test.cpp.
     void resetRouteProgressWatchdog(size_t stage, std::string stage_name,
@@ -683,11 +692,9 @@ struct RouteDesign
     bool moveInputSources(std::vector<RouteTask> &inputs, std::string *reason,
                           MovingInputFailure &failure);
     // Repair a binding and synchronously finish any eligible endpoint cuts.
-    // Used in 6.2_finish_source_restart_preemption.cpp, fanout_complete_input.cpp, fanout_gap_replay.cpp and route_region_replay.cpp.
+    // Used in 6.2_finish_retained_gap.cpp, fanout_complete_input.cpp, fanout_gap_replay.cpp and route_region_replay.cpp.
     bool repairTaskGaps(RouteTask &task, size_t binding_index,
-                        size_t max_states = fpga::DEFAULT_ROUTE_REPAIR_STATES,
-                        bool source_probe = false,
-                        bool allow_complete_victim = true);
+                        size_t max_states = fpga::DEFAULT_ROUTE_REPAIR_STATES);
     // Report unsuccessful whole-connection attempts without treating them as complete.
     // Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(),
     // with calls in 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
@@ -707,7 +714,7 @@ struct RouteDesign
     // Called by RouteDesign::routeNetTaskImpl(), with calls in 2.2_trace_forward.cpp, 6.1_close_nearby_gap.cpp,
     // 7.0_moving_destination_find_branch.cpp, 8.2_moving_source_fix_inputs.cpp, arena_test.cpp,
     // fanout_docking_owner.cpp, fanout_numeric_seed.cpp and moving_test.cpp,
-    // also exercised by 6.3_repair_shared_input_from_fork.cpp.
+    // also exercised by 6.3_repair_shared_input_gap.cpp.
     bool routeFanoutTask(RouteTask &task, int depth = 0,
                          route_detail::MovingForwardProbe probe = route_detail::MovingForwardProbe::normal);
     // Route an instance's input tasks up to the first blocking failure.
@@ -992,9 +999,7 @@ struct RouteDesign
     // Apply the caller's victim protection to Grounding during a repair.
     // Called by RouteDesign::repairCutRoute() and RouteDesign::repairTaskGaps().
     bool repairTaskGapsImpl(
-        RouteTask &task, size_t binding_index, size_t max_states, bool source_probe,
-        bool allow_complete_victim,
-        bool blocking_cut = false);
+        RouteTask &task, size_t binding_index, size_t max_states, bool blocking_cut = false);
 
     // Trace to a legal destination placement and finish the trigger, inputs, and invalidated outputs.
     // Called by RouteDesign::moveUnfinishedCell().

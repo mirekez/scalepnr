@@ -229,7 +229,7 @@ struct TraceRouteForward
     bool next(fpga::Coord aim, size_t &queued,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,
-              bool terminal_only = false);
+              RouteNetBudget *net_budget, bool terminal_only = false);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.

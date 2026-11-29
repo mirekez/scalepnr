@@ -593,7 +593,7 @@ bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &resu
 // Called by RouteDesign::routeNetTaskImpl(), with calls in 2.2_trace_forward.cpp, 6.1_close_nearby_gap.cpp,
 // 7.0_moving_destination_find_branch.cpp, 8.2_moving_source_fix_inputs.cpp, arena_test.cpp,
 // fanout_docking_owner.cpp, fanout_numeric_seed.cpp and moving_test.cpp,
-// also exercised by 6.3_repair_shared_input_from_fork.cpp.
+// also exercised by 6.3_repair_shared_input_gap.cpp.
 bool RouteDesign::routeFanoutTask(RouteTask &task, int depth, MovingForwardProbe probe)
 {
     BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);

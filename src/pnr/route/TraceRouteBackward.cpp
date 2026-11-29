@@ -6,6 +6,7 @@
 #include "FullSearch.h"
 #include "InputRepairBudget.h"
 #include "RoutePreemption.h"
+#include "RouteNetBudget.h"
 #include "RouteTaskTiming.h"
 #include "RouteTileVisit.h"
 #include "TraceRouteCommon.h"
@@ -255,7 +256,7 @@ bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
             size_t docking_left = allowance;
             const bool joined = dockTakeoffFromDriver(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,
-                docking_left, docking->search_cancel, preempt);
+                docking_left, docking->search_cancel, preempt, docking->net_budget);
             remaining_expansions -= allowance - docking_left;
             return joined;
         };
@@ -301,7 +302,7 @@ bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
     return false;
 }
 
-// Trace one reverse physical hop through a direct arc or a single LOCAL or JOINT.
+// Check the attempt timer and trace one reverse physical hop through the Crossbar.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               fpga::Coord source_hint,
@@ -309,7 +310,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               std::ostream *decisions,
                               BackwardTakeoffRoute &result, bool &stopped,
                               const TerminalIngress &ingress, size_t depth,
-                              bool entering_tile)
+                              bool entering_tile, RouteNetBudget *net_budget)
 {
     const RouteTileVisit visit{entering_tile ? &arrival_tile : nullptr};
     if (!visit.accepted)
@@ -318,7 +319,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         return false;
     }
 
-    if (docking->searchStopped() || remaining_expansions == 0)
+    if (!RouteNetBudget::enterSearch(net_budget) || docking->searchStopped() || remaining_expansions == 0)
     {
         result.expansion_limit_reached = remaining_expansions == 0;
         stopped = true;
@@ -554,7 +555,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                                               result, ingress)
                          : next(tile, dst, source_hint, index, decisions,
                                 result, stopped, ingress, depth + 1,
-                                &tile != &arrival_tile))
+                                &tile != &arrival_tile, net_budget))
             return true;
         reverse_edges.resize(path_size);
     }
@@ -570,7 +571,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     trace.reverse_edges.clear();
     return trace.next(*ingress.tile, ingress.dst, source_hint, index, decisions,
                       result, stopped, ingress, 0,
-                      RouteTileVisit::visits(*ingress.tile) == 0);
+                      RouteTileVisit::visits(*ingress.tile) == 0, trace.docking->net_budget);
 }
 
 // Establish one attempt context with the sink's packing reservations.
@@ -615,9 +616,10 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     std::span<const FixedDriverTakeoff> fixed_driver_tiles,
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption,
     const BackwardTerminalIngress *grounding,
-    const NodeMask &reserved_terminal_joints)
+    const NodeMask &reserved_terminal_joints, RouteNetBudget *net_budget)
 {
     Docking docking;
+    docking.net_budget = net_budget;
     docking.placement_allowed = placement_allowed;
     docking.driver_probe = &probe;
     docking.blocked_driver_probe = std::move(blocked_driver_probe);

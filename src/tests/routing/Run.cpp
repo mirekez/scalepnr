@@ -12,6 +12,7 @@ void case14();
 void case21();
 void case22();
 void case22TileVisits();
+void case22AttemptBudget();
 void case23();
 void case24();
 void case31();
@@ -28,13 +29,11 @@ void case52();
 void case53();
 void case54();
 void case55();
-void case56();
 void case61();
 void case62();
 void case62LastPhysicalHop();
-void case53BackwardRepair();
-void case54BackwardTerminal();
-void case62EarlierLanding();
+void case53RetainedIsland();
+void case54RetainedTerminal();
 void case62SharedRetainedAllowance();
 void case62DirectRetainedJoin();
 void case62OpenLanding();
@@ -95,6 +94,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"2.1_finish_to_local_also_preemption", case21},
         Test{"2.2_trace_forward", case22},
         Test{"2.2_trace_forward_tile_visits", case22TileVisits},
+        Test{"2.2_trace_forward_attempt_budget", case22AttemptBudget},
         Test{"2.3_trace_forward_moving_destination", case23},
         Test{"2.4_trace_forward_docking_5x5", case24},
         Test{"3.1_start_grounding_within_five", case31},
@@ -111,17 +111,15 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.3_failed_repair_preserves_other_bus_drivers", case53},
         Test{"5.4_repair_deadline_identifies_cut_connection", case54},
         Test{"5.5_gap_indexes_active_tile_claims", case55},
-        Test{"5.6_source_repair_aims_past_detached_tail", case56},
         Test{"6.1_close_nearby_gap", case61},
-        Test{"6.2_finish_source_restart_preemption", case62},
+        Test{"6.2_finish_retained_gap", case62},
         Test{"6.2_repair_last_physical_hop", case62LastPhysicalHop},
-        Test{"5.3_repair_backward_from_retained_src", case53BackwardRepair},
-        Test{"5.4_repair_backward_from_retained_terminal", case54BackwardTerminal},
-        Test{"6.2_repair_from_earlier_landing", case62EarlierLanding},
+        Test{"5.3_repair_retained_island", case53RetainedIsland},
+        Test{"5.4_repair_retained_terminal", case54RetainedTerminal},
         Test{"6.2_repair_shared_state_allowance", case62SharedRetainedAllowance},
         Test{"6.2_repair_direct_retained_join", case62DirectRetainedJoin},
         Test{"6.2_repair_open_landing", case62OpenLanding},
-        Test{"6.3_repair_shared_input_from_fork", case63},
+        Test{"6.3_repair_shared_input_gap", case63},
         Test{"6.4_repair_retained_gap_through_local", case64},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},

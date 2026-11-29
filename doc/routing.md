@@ -145,19 +145,13 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `preemptGroundingTerminal()` cuts proven transit and calls
      `rememberCutRoute()`. After the requester owns its route,
      `BlockingRouteRepair::finish()` calls `repairCutRoute()` for each cut
-     binding. For a retained GAP, that calls `repairTaskGapsImpl()` and
-     `fpga::repairNetRouteGaps()`. A binding without a retained GAP goes
-     through `routeNetTask()`. When Repair exhausts its alternatives, release
-     the affected physical driver's Takeoff, retained islands, Grounding and
-     sibling branches across its logical aliases. An RTL bus can hold several
-     independent drivers, each with its own routes and outstanding cuts.
-     Queue the released tree's first load to rebuild its trunk and the other
-     loads as Fanouts in the same stage for one fresh attempt. The stage's
-     ordinary trace rules handle a failed fresh attempt. Const continues to
-     release the distributed net through its existing path.
-     This is the only way Repair may defer work. List each new preemption
-     path under its routing engine with the calls that prove the endpoint,
-     cut the transit, and start Repair.
+     binding. `repairTaskGapsImpl()` runs `RouteRepair::run()` on recorded
+     GAPs. When a cut binding cannot be repaired, release the affected
+     physical driver's Takeoff, retained islands, Grounding and sibling
+     branches across its logical aliases. The stage queue takes those loads
+     as ordinary routing tasks. An RTL bus can hold independent drivers,
+     each with its own routes and outstanding cuts. Const uses its distributed
+     local repair path.
    5.2. **Trace toward the retained boundary.** `RouteRepair::run()` starts
      `RouteRepair::next()` at the GAP's starting DST. More than five Tiles
      away on either axis, `fastSearch()` ranks exits toward the retained
@@ -170,22 +164,6 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      active task diagnostics identify the cut binding and its requester.
    5.5. **Read active claims in the current Tile.** Track the live DST and
      departure used by each active frame to check local route ownership.
-   5.6. **Trace backward from a retained SRC to the fixed driver.** When the exact
-     GAP cannot be closed, `repairFromSource()` can start at the first private
-     SRC of the sink-connected fragment. `RetainedSourceTrace::next()` follows
-     physical predecessors by angle at any distance. At the driver, local search
-     must connect its mapped output LOCAL to the reached SRC. Repair installs
-     that prefix with the verified suffix. It may reconnect the private entry
-     DST when the cut removed its incoming jump. The backward search shares
-     the source restart's allowance and counts toward `repair_fast`.
-   5.7. **Trace backward from a retained Grounding.** If the sink-connected
-     fragment contains only its Grounding, `RetainedSourceTrace::fromLanding()`
-     starts at its private DST and selects a physical predecessor by angle.
-     Before accepting the new incoming jump, Repair verifies ownership of the
-     retained DST and keeps the original path to the mapped input LOCAL.
-     Near the driver, a direct connected DST with a valid Takeoff completes
-     Repair before it explores another SRC through the driver Tile.
-
 6. RouteRepair.cpp forward full 5x5
 
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
@@ -200,46 +178,11 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      It can cross a free intermediate LOCAL between a DST and the next SRC.
      It passes the selected jumps and relays to `next()` to verify the forward path.
      Reverse expansions use at most a quarter of the GAP label allowance.
-   6.2. finish_source_restart_preemption: **Restart at the driver and prove
-     occupied endpoints.** If Repair cannot close the GAP from its starting
-     DST, a completed sibling passing through the sink Tile can Ground a
-     private input from its leased landing. Otherwise `RouteRepair::repairFromSource()` restarts at the cut binding's
-     driver LOCAL. It ranks SRC exits by angle outside the repair window and
-     enumerates eligible successors inside it to join a retained suffix or
-     reach the sink LOCAL. The tail guides the search when its first node
-     is at least as close to the sink as the driver. Otherwise the sink
-     guides the search and the tail remains available to join.
-     It can call `preemptGroundingTerminal()` for the
-     exact reached sink entry. If both searches fail, Repair can Dock from
-     a source-connected landing before the first GAP to the private DST at the
-     start of the sink-connected island, or to the binding's private input.
-     Joining the island keeps its original Grounding and leases. A prefix that already visits
-     the input Tile may connect through free JOINTs to the JOINTs owned exclusively by its old Grounding.
-     Keep the mapped pin, check packing reservations, and record each typed arc. Try free paths
-     first, then a branch Takeoff with a proved continuation. Free same-Crossbar SRC-to-DST
-     continuations may lead from the leased branch point to its first inter-Tile jump.
-     Check their leases and keep each continuity arc in the route. Repair the transit
-     displaced by the first jump before returning. If these attempts fail,
-     `repairTaskGapsImpl()` can try a first jump from `visitTakeoffJumps()`
-     and call `preemptTakeoff()` after `repairFromSource()` proves its suffix.
-     Any cuts and exhausted repairs follow the source-tree release in item 5.1.
-     On a source restart, the last Tile crossing must reach the sink Tile.
-     With one crossing left, Repair checks whether the landing Tile has a
-     physical SRC jump or dedicated LOCAL connection to the sink Tile before
-     spending a search label (6.2_repair_last_physical_hop).
-     Retained landings, Docking, and eligible occupied exits use the same state
-     allowance for the continuation search. Each search spends only visited states.
-     From an earlier source-connected DST, Repair may use angle-guided
-     search at any distance to the retained island or private input.
-     Keep the prefix through that landing and install the complete bridge
-     before releasing the replaced segment. Docking stays within five Tiles.
-     During a source restart near a retained SRC, try a direct jump to a free
-     DST that feeds that SRC before exploring other exits. Validate that
-     physical landing and the remaining suffix against their live leases.
-     If the cut leaves its starting DST free, the preceding Tile still drives
-     it. Repair can angle-trace from that DST straight to the private input
-     and claim the landing when it installs the connection. A different
-     route owning the landing prevents this start.
+   6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
+     keeps the connected prefix and the private end of a GAP. A preceding
+     Tile's retained jump can supply a free starting DST. A foreign owner at
+     that DST blocks the GAP search. A completed sibling can also supply the
+     same mapped input through its existing route.
 
 7. RouteMoving.cpp moving Destination forward fast trace
 
@@ -424,16 +367,6 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `TraceRouteForward::run()`, and uses `preemptTakeoff()` through
      `commitPreparedRouteWithPreemption()`. Both paths finish through the
      blocking repair in item 5.1.
-   9.5. preempt_during_repair: **Preempt an endpoint during blocking Repair.**
-     `repairTaskGapsImpl()` supplies the `preemptGroundingTerminal()` callback
-     to `fpga::repairNetRouteGaps()` or `fpga::completeNetRouteFromSource()`.
-     `RouteRepair::repairFromSource()` can call `tryGroundingReplacement()` to
-     validate the path through the occupied sink entry before the cut.
-     If free gap and source completion fail, `repairTaskGapsImpl()` calls
-     `visitTakeoffJumps()` and supplies the first-jump `preemptTakeoff()`
-     callback to `RouteRepair::repairFromSource()`. It cuts only after that
-     search proves the suffix. Any resulting cuts follow item 5.1.
-
 10. Const routing inside the Crossbar
    10.1. **Competing local paths.** Search compact paths from the available
      constant roots before taking a longer detour. A JOINT on the detour may
@@ -460,13 +393,13 @@ The routing searches use 3 shared algo primitives:
    current stage.
 2. A trace failure in Moving Trunks or Moving destinations is hard. Report
    `routing failed`, write the full diagnostics and picture, and exit.
-3. If angle-guided or full Repair exhausts its search, unroute the entire
-   physical net and queue it in the current stage for one attempt from scratch.
-   This is the only exception to finishing the current task in its call. A
-   failed fresh trace follows rule 1 or 2 according to the stage.
+3. A failed GAP repair releases the affected physical net and enqueues its
+   connections as ordinary tasks in the current stage.
 
-Use bounded search budgets to keep attempts short in highly congested Tiles.
-All retained continuation choices in one Repair search share its state budget.
+Each ordinary net-routing attempt gets one second of elapsed search time.
+The first recursive call starts the timer and passes the budget to each
+recursive call. Nested work uses the remaining time of the enclosing attempt.
+An expired attempt follows the failure rules above.
 
 #### Loop prevention
 
