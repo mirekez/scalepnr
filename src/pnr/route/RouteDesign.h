@@ -1107,11 +1107,12 @@ bool sameRouteTask(const RouteDesign::RouteTask &left,
 // Called by RouteDesign::retireCompletedMovingTasks() and RouteDesign::routeDesign().
 // Duplicate tasks carry retry state that must be merged with their individual queue entries.
 void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks);
-// Finish a placed Moving connection from a nearby live branch or the mapped driver output.
+// Finish a placed Moving connection from a nearby branch, with a bounded probe in Moving Trunks.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
-// moving_terminal_ownership.cpp and 7.11_moving_prefers_nearby_branch.cpp.
+// moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp and
+// 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim = true);
 class TaskCongestionDiagnostic
