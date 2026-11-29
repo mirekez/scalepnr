@@ -1028,7 +1028,7 @@ struct RouteDesign
         const RouteTask &task, std::vector<RouteTask> *moved_tasks,
         const RouteTask *trigger_task, std::string *fail_reason,
         bool replay_failed_candidates, bool *already_complete,
-        MovedRouteConnections &connections, const std::string &recursive_input_failure);
+        MovedRouteConnections &connections, const std::string &recursive_connection_failure);
 
     struct TrunkSinkMove;
     // Trace backward to a legal driver placement and route the triggering trunk.

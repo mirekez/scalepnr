@@ -258,7 +258,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `moveInputSources()` and `rerouteMovedOutputs()` give each affected
      connection one `repairMovedConnection()` attempt at its current
      placements. If it fails, `driverMoving()` handles an input and
-     `sinkMoving()` handles an output. Endpoint preemption cuts go through
+     `sinkMoving()` handles an output. If either recursive search exhausts
+     its placements, try the next parent position from the original branch
+     and keep successful nested moves live. Endpoint preemption cuts go through
      `BlockingRouteRepair::finish()` as in item 5.1.
    7.4. moving_destination_to_io: **Fixed or I/O sink.** `moveUnfinishedDestination()` can call
      `moveUnfinishedTrunk()` for an eligible upstream driver.
@@ -1076,13 +1078,12 @@ same persistent SRC deadend mask as other forward searches.
 4. Call `moveInputSources()` on the moved cluster's inputs. It uses the same
    `moveUnfinishedTrunk()` recursively for their upstream cells; Destination
    Moving has no separate input-reachability or input-budget algorithm.
-   If an actual input attempt fails, retain successful nested moves and try
-   the next parent position in the existing tried-position sequence. Rebuild
-   candidate state from live placement and ownership; do not restore an old
-   snapshot over a child's committed work. Exhausting parent positions reports
-   the failing input as well as the final placement failure.
-   Once recursive inputs reject a parent position, completing only the trigger
-   at that position cannot turn the rejected move into success.
+   If a recursive input or displaced output exhausts its search, retain
+   successful nested moves and try the next parent position in the existing
+   tried-position sequence. Rebuild candidate state from live placement and
+   ownership. Exhausting parent positions reports the failed connection.
+   Completing only the trigger at a rejected position cannot make that move
+   successful.
 5. Recheck incident completion after nested changes and keep all displaced
    tasks accounted for. When a driver moves, its deferred Fanouts can still be
    waiting for a first attempt. Keep these branches queued because they have

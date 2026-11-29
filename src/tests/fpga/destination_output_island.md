@@ -1,7 +1,7 @@
 # destination_output_island
 
 Check sink Moving when a relocated driver's output cannot reach its old load.
-Preserve the driver cluster and the trigger connection during output routing.
+Preserve the driver cluster and the original source trunk during output routing.
 
 ## Fixture
 
@@ -14,13 +14,14 @@ Keep its resource Tile and Crossbar mapping explicit.
 
 ## Checks
 
-- The trigger reaches its input after the cluster moves.
+- The trigger reaches its input after the cluster and its output are connected.
 - The generated output endpoint stays with its driver at the new placement.
 - The output load stays at its old placement after all sink candidates fail.
 - The closed output releases its saved route and Grounding lease.
+- Exhausted parent positions release the private trigger Grounding and keep the trunk.
 - The hard failure identifies the unresolved output and its sink search.
 - Add a reachable site and require sink Moving to complete the output there.
-- In both variants the trigger stays complete and the output stays out of the queue.
+- In both variants the output stays out of the queue.
 
 Returning success would leave an incident output disconnected after Moving.
 The final audit checks all physical leases and registered owners.
@@ -28,3 +29,4 @@ The final audit checks all physical leases and registered owners.
 ## History
 
 Updated for synchronous output Repair followed by sink Moving.
+The closed case now checks exhaustion of the parent placements as well.

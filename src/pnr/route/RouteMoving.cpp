@@ -2748,8 +2748,8 @@ bool RouteDesign::moveUnfinishedCell(
 {
     BlockingRouteRepair repair(*this, trigger_task ? *trigger_task : task, true);
     TaskCongestionDiagnostic diagnostic(*this, repair.request, "moveUnfinishedCell");
-    MovingConnectionFailure input_failure;
-    std::string local_reason, recursive_input_failure;
+    MovingConnectionFailure connection_failure;
+    std::string local_reason, recursive_connection_failure;
     if (!fail_reason)
         fail_reason = &local_reason;
     bool completed = false;
@@ -2757,7 +2757,7 @@ bool RouteDesign::moveUnfinishedCell(
     {
         MovedRouteConnections connections;
         completed = sinkMoving(task, moved_tasks, trigger_task, fail_reason,
-            replay_failed_candidates, already_complete, connections, recursive_input_failure);
+            replay_failed_candidates, already_complete, connections, recursive_connection_failure);
         if (!completed || !connections.trigger_net)
             break;
 
@@ -2767,21 +2767,24 @@ bool RouteDesign::moveUnfinishedCell(
             if (protect)
                 moving_input_cells.erase(connections.cell);
         });
-        if (moveInputSources(connections.inputs, fail_reason, input_failure))
+        connection_failure = {};
+        const bool inputs_completed = moveInputSources(connections.inputs, fail_reason, connection_failure);
+        if (inputs_completed)
         {
-            input_failure = {};
             const InputRouteProtection protected_inputs(*this, connections.inputs);
-            completed = rerouteMovedOutputs(connections.outputs, fail_reason, input_failure);
-            if (completed)
+            if (rerouteMovedOutputs(connections.outputs, fail_reason, connection_failure))
+            {
                 fail_reason->clear();
-            break;
+                break;
+            }
         }
 
         completed = false;
-        recursive_input_failure = fail_reason->empty()
-            ? "recursive destination input did not complete" : *fail_reason;
-        logRouteTaskDecision("destination.recursive_input_reject",
-                             trigger_task ? *trigger_task : task, recursive_input_failure);
+        recursive_connection_failure = fail_reason->empty()
+            ? "recursive destination connection did not complete" : *fail_reason;
+        logRouteTaskDecision(inputs_completed ? "destination.recursive_output_reject"
+                                              : "destination.recursive_input_reject",
+                             trigger_task ? *trigger_task : task, recursive_connection_failure);
         if (routeStageSearchCancelled())
             break;
         auto &net = *connections.trigger_net;
@@ -2789,24 +2792,28 @@ bool RouteDesign::moveUnfinishedCell(
         if (index < net.routes.size())
             fpga::truncateNetRoute(net, index, *connections.retained_prefix);
     }
-    if (!completed && input_failure.published_move && !route_stage_failed &&
+    if (!completed && connection_failure.published_move && !route_stage_failed &&
         !route_stage_deadline_expired && !route_stage_watchdog_expired)
     {
         if (fail_reason)
-            *fail_reason = input_failure.reason;
-        failRouting(input_failure.task ? &*input_failure.task : (trigger_task ? trigger_task : &task),
-                    input_failure.reason);
+            *fail_reason = connection_failure.reason;
+        failRouting(connection_failure.task ? &*connection_failure.task : (trigger_task ? trigger_task : &task),
+                    connection_failure.reason);
     }
     std::optional<TaskCongestionDiagnostic> repair_diagnostic;
     if (!repair.cuts.empty())
         repair_diagnostic.emplace(*this, repair.request, "Moving blocking Repair");
     return repair.finish(completed);
 }
-// Route an unfinished input at a new sink placement and identify the requester during blocking Repair.
+// Route a sink and try another placement when a required recursive connection fails.
 // Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::performMovingRelocation(), with calls
-// in 7.0_moving_destination_find_branch.cpp, 7.2_moving_destination_preempt_place.cpp,
-// 7.3_moving_destination_fix_other_inputs.cpp, 7.13_moving_preserves_deadline_cancellation.cpp,
-// 7.14_moving_checks_later_grounding_before_detour.cpp, 7.15_moving_branches_from_intra_crossbar_jump.cpp,
+// in 7.0_moving_destination_find_branch.cpp, 7.1_moving_destination_find_place.cpp,
+// 7.2_moving_destination_preempt_place.cpp, 7.3_moving_destination_fix_other_inputs.cpp,
+// 7.13_moving_preserves_deadline_cancellation.cpp, 7.14_moving_checks_later_grounding_before_detour.cpp,
+// 7.15_moving_branches_from_intra_crossbar_jump.cpp, 7.17_moving_checks_single_anchor_exits.cpp,
+// 7.18_moving_rechecks_takeoff_after_packing.cpp, 7.19_moving_bounds_output_probe_before_relocation.cpp,
+// 7.22_moving_retries_from_original_branch.cpp, 7.23_moving_checks_input_through_physical_net.cpp,
+// 7.24_moving_retries_after_displaced_output.cpp, 8.2_moving_source_fix_inputs.cpp,
 // destination_direct_move.cpp, destination_input_order.cpp, destination_input_preemption.cpp,
 // destination_output_island.cpp, destination_triangle.cpp, moving_completed_retirement.cpp,
 // moving_local_gap_routing.cpp, moving_partial_routing.cpp, moving_preemption_cycle.cpp,
@@ -2816,7 +2823,7 @@ bool RouteDesign::sinkMoving(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
     const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
-    MovedRouteConnections &connections, const std::string &recursive_input_failure)
+    MovedRouteConnections &connections, const std::string &recursive_connection_failure)
 {
     if (route_stage_failed)
         return false;
@@ -2955,8 +2962,8 @@ bool RouteDesign::sinkMoving(
         packing_note([&] { return "MOVING_FAILED " + reason; });
         failure_packing_trace = packing_trace;
         failure_packing_net = route_task.net_name;
-        if (!recursive_input_failure.empty())
-            reason = recursive_input_failure + "; no alternative parent placement; " + reason;
+        if (!recursive_connection_failure.empty())
+            reason = recursive_connection_failure + "; no alternative parent placement; " + reason;
         rememberFailureDecision(std::format(
             "MOVING_DESTINATION_REJECT net=\"{}\" reason=\"{}\"", route_task.net_name, reason));
         if (fail_reason)
@@ -3037,11 +3044,11 @@ bool RouteDesign::sinkMoving(
         unmarkMovingClusterFinished(move_finished_insts, inst);
     }
 
-    // An input can fail after committing a legal parent position. Keep nested
+    // A required connection can fail at a published position. Keep nested
     // successful moves and advance the existing tried-position sequence.
     for (;;)
     {
-        const bool retrying_inputs = !recursive_input_failure.empty();
+        const bool retrying_connections = !recursive_connection_failure.empty();
         Tile *old_tile = &*inst->tile;
         int old_pos = inst->pos;
         Coord old_coord = old_tile->coord;
@@ -4415,9 +4422,9 @@ bool RouteDesign::sinkMoving(
                             *resource, "placement_probe", {});
                     };
 
-                    // A failed input can follow a different pin on the same
+                    // A failed connection can use a different pin on the same
                     // resource Tile. The tried positions exclude the failed slot.
-                    if (resource == old_tile && !retrying_inputs)
+                    if (resource == old_tile && !retrying_connections)
                     {
                         trace_placement("original placement excluded");
                         if (replaying)
@@ -4584,11 +4591,11 @@ bool RouteDesign::sinkMoving(
                     "SCAN phase={} net=\"{}\" expanded_total={} probes={} "
                     "success={} cancelled={} "
                     "reject_packing={} reject_old_tile={} reject_no_tile={} "
-                    "recursive_input_failure=\"{}\"",
+                    "recursive_connection_failure=\"{}\"",
                     phase, route_task.net_name, forward.expanded,
                     move_candidates, forward.success, forward.cancelled,
                     move_reject_place, move_reject_old_tile,
-                    move_reject_no_tile, recursive_input_failure));
+                    move_reject_no_tile, recursive_connection_failure));
             };
 
             Docking docking{probe};
@@ -4596,7 +4603,7 @@ bool RouteDesign::sinkMoving(
             docking.inspect_ineligible_arrivals = true;
             auto placement_resource = [&](const Tile &resource)
             {
-                return (&resource != old_tile || retrying_inputs) && resource.tile_type &&
+                return (&resource != old_tile || retrying_connections) && resource.tile_type &&
                        !resource.tile_type->elements.empty() &&
                        (!force_move_target ||
                         (resource.coord.x == forced_move_x &&
