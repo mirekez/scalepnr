@@ -6715,7 +6715,10 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
         const bool continuing_stage =
             defer_soft_failure && !hard_failure && !routeStageSearchCancelled(false);
-        const bool defer_fanout = fanout_stage || route_progress_stage == FANOUT_STAGE_INDEX;
+        const bool during_fanouts = fanout_stage || route_progress_stage == FANOUT_STAGE_INDEX;
+        // A fresh Generic restart may fail during Fanouts. The Fanout handoff
+        // looks for its replacement trunk in the deferred Moving trunk queue.
+        const bool defer_fanout = during_fanouts && task.fanout;
         const char *detail =
             route_stage_deadline_expired
                 ? ": stage deadline expired during task"
@@ -6725,6 +6728,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                 ? ": current connection did not finish; no task/stage handoff"
             : continuing_stage && defer_fanout
                 ? ": current connection did not finish; queued for Moving destinations"
+            : continuing_stage && during_fanouts
+                ? ": replacement trunk did not finish; queued before waiting Fanouts"
             : continuing_stage
                 ? ": current connection did not finish; queued for Moving Trunks"
                 : ": current connection did not finish; stage handoff";

@@ -63,8 +63,8 @@ void checkRepair()
 }
 
 // Release a cut owner's complete source tree, then run the ordinary stage failure policy.
-// Used by case51() for Basic and Fanouts.
-void checkRestart(bool fanouts)
+// Used by case51() for Basic and Fanouts, including a Fanout with no remaining seed.
+void checkRestart(bool fanouts, bool sole_trunk = false)
 {
     Mesh m;
     auto requester = connection(m, {3, 3}, {7, 3});
@@ -79,7 +79,13 @@ void checkRestart(bool fanouts)
     auto sibling = m.task(net, *owner.task.from, sink);
     auto sibling_path = m.line({owner.task.from->coord, sibling_tile}, output_local, input_local, 6);
     sibling_path.front().shared = true;
-    m.store(sibling, sibling_path);
+    if (sole_trunk)
+    {
+        sibling.fanout = true;
+        m.router.fanout_route_todo.push_back(sibling);
+    }
+    else
+        m.store(sibling, sibling_path);
     m.finalize();
     m.router.route_preemption_enabled = true;
     m.router.fanout_stage = fanouts;
@@ -92,21 +98,34 @@ void checkRestart(bool fanouts)
         require(repair.finish(true), "an exhausted victim stopped its completed requester");
     }
 
-    require(m.route(owner.task).empty() && m.route(sibling).empty() &&
-                m.router.repair_restart_todo.size() == 2 && moving.empty(),
+    require(m.route(owner.task).empty() && !m.router.routeTaskIsComplete(sibling) &&
+                m.router.repair_restart_todo.size() == (sole_trunk ? 1 : 2) && moving.empty(),
             "Repair did not release and queue the whole source tree in the current stage");
     m.audit();
-    m.router.route_todo.push_back(sibling);
+    if (!sole_trunk)
+        m.router.route_todo.push_back(sibling);
     std::vector<Task> moving_source_retries;
     const auto batch = m.router.routeRepairRestarts(fanouts ? "Fanouts routing" : "Basic routing",
                                                    5, false, &moving, moving_source_retries);
-    require(!batch.failed && batch.attempted == 2 && batch.completed == 1 &&
+    require(!batch.failed && batch.attempted == (sole_trunk ? 1 : 2) &&
+                batch.completed == (sole_trunk ? 0 : 1) &&
                 m.router.repair_restart_todo.empty() && m.router.route_todo.empty(),
-            "the stage did not consume both fresh tasks exactly once");
-    require(moving.size() == 1 && moving.front().to == owner.task.to,
-            "only the failed fresh trace should enter the next Moving stage");
+            "the stage did not consume each fresh task exactly once");
+    auto &trunks = m.router.moving_deferred_todo;
+    require(trunks.size() == 1 && !trunks.front().fanout && trunks.front().to == owner.task.to,
+            "Fanouts hid a failed replacement trunk from the Moving seed queue");
+    require(m.router.moving_destination_todo.empty(), "a Generic restart entered the branch queue");
+    if (sole_trunk)
+    {
+        const auto seed_sources = m.router.collectMovingSeedSources(trunks, true);
+        require(m.router.fanout_route_todo.size() == 1 && !m.router.routeTaskIsComplete(sibling) &&
+                    !m.router.sourceTreeHasCompleteExit(*sibling.from, sibling.from_port) &&
+                    m.router.movingSourceSeedPending(seed_sources, m.router.fanout_route_todo.front()),
+                "the untouched branch cannot see its queued replacement trunk");
+    }
+    else
+        expectPath(m.route(sibling), sibling_path);
     expectPath(m.route(requester), proposed);
-    expectPath(m.route(sibling), sibling_path);
     m.audit();
 }
 // Check the stage scheduler after the only retained GAP bridge is removed.
@@ -156,6 +175,7 @@ void case51()
 {
     checkRepair();
     checkRestart(false);
+    checkRestart(true, true);
     checkRestart(true);
     checkSeparateCutsRequeue();
 }
