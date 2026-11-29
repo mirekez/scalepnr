@@ -235,6 +235,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      The fixed-position probe tries the mapped sink Crossbar's retained DSTs
      for a free Grounding path, then checks the landings one hop from each branch.
      Deeper tracing continues in distance order with the remaining allowance.
+     Destination relocation checks each retained branch's arrival and first
+     jump for legal packing and Grounding before extending any branch farther.
    7.15. **Branch from a physical jump within one Crossbar.** A retained
      compact jump or typed SRC-to-DST jump can supply a Moving branch point
      when its arrival is in the same Crossbar as its departure.
@@ -597,6 +599,7 @@ tasks and engine counters when the watchdog first detects low progress.
 A drained queue starts a fresh observation window when the same stage receives
 more tasks from Repair or relocation. The stage deadline continues to apply.
 Fixed-endpoint Moving forward traces must poll the stage deadline during transit, including after their Grounding allowance is exhausted. Stop all remaining anchors on stage cancellation so diagnostics identify the active connection.
+The stage scheduler reports deadline or watchdog cancellation, including when it interrupts recursive input routing after a placement has been published.
 
 Each diagnostic attempt includes the synchronous repairs of its cut bindings.
 Charge that attempt after the requester and those repairs leave the stack.

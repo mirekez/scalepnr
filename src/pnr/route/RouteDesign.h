@@ -820,7 +820,9 @@ struct RouteDesign
     // Route an unfinished input at a new sink placement with blocking route repair.
     // Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::performMovingRelocation(), with
     // calls in 7.0_moving_destination_find_branch.cpp, 7.2_moving_destination_preempt_place.cpp,
-    // 7.3_moving_destination_fix_other_inputs.cpp, destination_direct_move.cpp, destination_input_order.cpp,
+    // 7.3_moving_destination_fix_other_inputs.cpp, 7.13_moving_preserves_deadline_cancellation.cpp,
+    // 7.14_moving_checks_later_grounding_before_detour.cpp, 7.15_moving_branches_from_intra_crossbar_jump.cpp,
+    // destination_direct_move.cpp, destination_input_order.cpp,
     // destination_input_preemption.cpp, destination_output_island.cpp, destination_triangle.cpp,
     // moving_completed_retirement.cpp, moving_local_gap_routing.cpp, moving_partial_routing.cpp,
     // moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp, moving_test.cpp, recursive_moving.cpp and

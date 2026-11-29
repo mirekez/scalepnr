@@ -9,21 +9,24 @@ namespace
 {
 
 // Ground a Fanout at a later retained landing before expanding an earlier landing's disconnected corridor.
-// Called by case714() for Grounding in the same Crossbar and one hop away.
+// Called by case714() for placed and relocated sinks with Grounding in the same Crossbar or one hop away.
 // Each corridor hop needs two distinct physical successors to expose repeated forward exploration.
-void checkLaterGrounding(bool direct)
+void checkLaterGrounding(bool direct, bool relocate)
 {
     using namespace fpga;
     Mesh mesh;
-    const Coord source{5, 5}, target{8, 8}, relay{8, 9}, stable{9, 9};
+    const Coord source{5, 5}, target{8, 8}, relay{8, 9}, stable{9, 9}, old{9, 8};
     constexpr std::array<Coord, 17> corridor{{
         {7, 8}, {6, 8}, {5, 8}, {4, 8}, {3, 8}, {2, 8}, {1, 8}, {0, 8},
         {0, 7}, {1, 7}, {2, 7}, {3, 7}, {4, 7}, {5, 7}, {6, 7}, {7, 7}, {8, 7}}};
     constexpr int later_landing = 33;
     auto &driver = mesh.cell(source, "driver", {{"O", true}});
     auto &healthy = mesh.cell(stable, "healthy", {{"I0", false}});
-    auto &load = mesh.cell(target, "load", {{"I0", false}});
-    driver.outline.fixed = healthy.outline.fixed = load.outline.fixed = true;
+    auto &load = mesh.cell(relocate ? old : target, "load", {{"I0", false}}, relocate);
+    driver.outline.fixed = healthy.outline.fixed = true;
+    load.outline.fixed = !relocate;
+    if (relocate)
+        mesh.packable(target);
     auto &net = mesh.net(driver, "O", healthy, "I0", "signal");
     mesh.net(driver, "O", load, "I0", "signal");
     const auto retained = mesh.task(net, driver, healthy);
@@ -55,8 +58,12 @@ void checkLaterGrounding(bool direct)
 
     mesh.router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
-    require(pnr::route_detail::traceMovingConnection(mesh.router, pending),
-            "the retained tree already reaches the fixed input's Grounding entry");
+    std::string reason;
+    const bool complete = relocate
+        ? mesh.router.moveUnfinishedCell(pending, nullptr, &pending, &reason)
+        : pnr::route_detail::traceMovingConnection(mesh.router, pending);
+    require(complete, "the retained tree already reaches the input's Grounding entry: " + reason);
+    require(load.coord == target, "Moving selected a different destination placement");
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= (direct ? 8 : 32),
             "the reachable Grounding entry took " + std::to_string(expanded) + " forward expansions");
@@ -71,8 +78,10 @@ void checkLaterGrounding(bool direct)
 // Called by runRoutingEngineRegression() for 7.14_moving_checks_later_grounding_before_detour.
 void case714()
 {
-    checkLaterGrounding(true);
-    checkLaterGrounding(false);
+    checkLaterGrounding(true, false);
+    checkLaterGrounding(false, false);
+    checkLaterGrounding(true, true);
+    checkLaterGrounding(false, true);
 }
 
 } // namespace routing_engines

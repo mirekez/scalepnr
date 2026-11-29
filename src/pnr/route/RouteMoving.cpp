@@ -2500,7 +2500,9 @@ bool RouteDesign::sourceTreeTouchesFinishedInst(
 // Route an unfinished input at a new sink placement with blocking route repair.
 // Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::performMovingRelocation(), with calls
 // in 7.0_moving_destination_find_branch.cpp, 7.2_moving_destination_preempt_place.cpp,
-// 7.3_moving_destination_fix_other_inputs.cpp, destination_direct_move.cpp, destination_input_order.cpp,
+// 7.3_moving_destination_fix_other_inputs.cpp, 7.13_moving_preserves_deadline_cancellation.cpp,
+// 7.14_moving_checks_later_grounding_before_detour.cpp, 7.15_moving_branches_from_intra_crossbar_jump.cpp,
+// destination_direct_move.cpp, destination_input_order.cpp,
 // destination_input_preemption.cpp, destination_output_island.cpp, destination_triangle.cpp,
 // moving_completed_retirement.cpp, moving_local_gap_routing.cpp, moving_partial_routing.cpp,
 // moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp, moving_test.cpp, recursive_moving.cpp and
@@ -2515,7 +2517,8 @@ bool RouteDesign::moveUnfinishedCell(
     const bool completed = moveUnfinishedCellImpl(
         task, moved_tasks, trigger_task, fail_reason, replay_failed_candidates,
         already_complete, input_failure);
-    if (!completed && input_failure.published_move && !route_stage_failed)
+    if (!completed && input_failure.published_move && !route_stage_failed &&
+        !route_stage_deadline_expired && !route_stage_watchdog_expired)
     {
         if (fail_reason)
             *fail_reason = input_failure.reason;
@@ -4437,15 +4440,40 @@ bool RouteDesign::moveUnfinishedCellImpl(
             auto trace_anchors = [&](const RouteStartNodes &starts,
                                      size_t first = 0)
             {
-                return routeForwardToPlacement(
-                    starts, docking, 0, decisions, observe, old_coord, nullptr,
-                    replay_failed_candidates ? &replay_deadends : nullptr,
-                    [&](size_t index)
-                    {
-                        return &starts == &source_starts
-                                   ? 0
-                                   : branch_prefixes[first + index].size();
-                    }, RouteSearchEngine::moving_destination);
+                const auto run = [&](size_t allowance, size_t hops, bool share)
+                {
+                    return routeForwardToPlacement(
+                        starts, docking, allowance, decisions, observe, old_coord,
+                        nullptr, replay_failed_candidates ? &replay_deadends : nullptr,
+                        [&](size_t index)
+                        {
+                            return &starts == &source_starts
+                                       ? 0 : branch_prefixes[first + index].size();
+                        }, RouteSearchEngine::moving_destination, hops, share);
+                };
+
+                TraceRouteForward nearby;
+                // Try each retained branch's arrival and first jump before
+                // searching a deeper route from any one branch.
+                if (!replaying && &starts != &source_starts && starts.size() > 1)
+                {
+                    docking.inspect_ineligible_arrivals = false;
+                    nearby = run(nearby.max_expansions, 1, true);
+                    docking.inspect_ineligible_arrivals = true;
+                    if (nearby.success || nearby.cancelled)
+                        return nearby;
+                }
+
+                auto deeper = run(nearby.max_expansions - nearby.expansions_used,
+                                  std::numeric_limits<size_t>::max(), false);
+                deeper.expansions_used += nearby.expansions_used;
+                deeper.expanded += nearby.expanded;
+                deeper.edge_checks += nearby.edge_checks;
+                deeper.tile_visit_rejects += nearby.tile_visit_rejects;
+                deeper.failed_states += nearby.failed_states;
+                deeper.failure_cache_hits += nearby.failure_cache_hits;
+                deeper.snapshot_lookup_checks += nearby.snapshot_lookup_checks;
+                return deeper;
             };
             forward = trace_anchors(anchors.size() == indexed_anchor_count
                                         ? anchors
@@ -6395,7 +6423,8 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs, std::string *
 {
     MovingInputFailure failure;
     const bool completed = moveInputSources(inputs, reason, failure);
-    if (!completed && failure.published_move && !route_stage_failed)
+    if (!completed && failure.published_move && !route_stage_failed &&
+        !route_stage_deadline_expired && !route_stage_watchdog_expired)
     {
         if (reason)
             *reason = failure.reason;
@@ -6631,7 +6660,8 @@ bool RouteDesign::moveTrunkForRequest(
         input_failure.published_move |= *source_moved || !sink_move.members.empty();
         if (parent_failure)
             *parent_failure = std::move(input_failure);
-        else if (input_failure.published_move)
+        else if (input_failure.published_move && !route_stage_deadline_expired &&
+                 !route_stage_watchdog_expired)
         {
             if (input_failure.task)
             {
