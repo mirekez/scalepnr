@@ -1863,12 +1863,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 });
     };
 
-    auto probe =
-        [&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
+    const auto dock_from = [&](Tile &tile, int node, bool owned,
+                               bool driver_local, std::vector<Wire> &terminal)
     {
         ++terminal_probes;
-        if (probe_terminal(tile, dst, owned, terminal))
-            return true;
+        const bool io_docking = io_endpoint && !driver_local;
+        const int approach_radius = io_docking ? radius : fpga::GROUNDING_RADIUS;
         // Each nearby Grounding probe spends the connection's remaining
         // allowance. Direct terminal checks still run after it is exhausted.
         for (Tile *target : targets)
@@ -1876,8 +1876,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (docking_expansions == 0)
                 break;
             if (!target || !target->cb_type ||
-                std::abs(target->coord.x - tile.coord.x) > radius ||
-                std::abs(target->coord.y - tile.coord.y) > radius ||
+                std::abs(target->coord.x - tile.coord.x) > approach_radius ||
+                std::abs(target->coord.y - tile.coord.y) > approach_radius ||
                 router.routeStageSearchCancelled())
                 continue;
             NodeMask pins;
@@ -1892,9 +1892,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 continue;
             const auto joints = fpga::packedInputJointReservations(
                 *target, task.to, task.to_port);
-            auto index = router.backwardDockingIndex(target->coord, radius);
-            auto docked = dockGrounding(tile, dst, {}, *target, pins, -1, radius,
-                false, joints, &index, false, false, &docking_expansions,
+            auto index = router.backwardDockingIndex(target->coord, approach_radius);
+            auto docked = dockGrounding(tile, node, {}, *target, pins, -1, approach_radius,
+                false, joints, &index, driver_local, false, &docking_expansions,
                 router.netSearchBudget());
             ++docking_calls;
             docking_forward += docked.forward_pop_count;
@@ -1905,8 +1905,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (!docked.success || docked.fragments.empty())
                 continue;
             auto &first = docked.fragments.front();
-            if (first.type == Wire::WIRE_CROSSBAR && first.from == tile.coord &&
-                first.local == dst)
+            if (!driver_local && first.type == Wire::WIRE_CROSSBAR &&
+                first.from == tile.coord && first.local == node)
             {
                 first.pos = owned ? ROUTE_POS_FORK : ROUTE_POS_TRANSIT;
                 first.owns_dst = !owned;
@@ -1922,6 +1922,20 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
         return false;
     };
+    // Use one shared allowance for Grounding from a driver LOCAL or an arrival DST.
+    // Called by the nearby driver approach and the DST probe in traceMovingConnection().
+
+    auto probe = [&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
+    {
+        if (probe_terminal(tile, dst, owned, terminal))
+        {
+            ++terminal_probes;
+            return true;
+        }
+        return dock_from(tile, dst, owned, false, terminal);
+    };
+    // Check direct Grounding first, then follow nearby sink-side Docking to the exact DST.
+    // Called by the forward trace and Takeoff checks in traceMovingConnection().
 
     auto local_probe = [&](Tile &tile, int local, std::vector<Wire> &terminal)
     {
@@ -1989,6 +2003,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         docking.net_budget = router.netSearchBudget();
         docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
+        docking.approach = [&](Tile &tile, fpga::CBNodeNameType type, int node,
+                               std::vector<Wire> &path)
+        {
+            return type == fpga::CB_NODE_LOCAL && path.empty() &&
+                   dock_from(tile, node, false, true, path);
+        };
+        // Join the exact placed driver LOCAL to a nearby mapped sink before forward detours.
+        // Called by TraceRouteForward::finishApproach() for the driver anchor.
         const size_t expansion_limit = forward_expansion_limit ? forward_expansion_limit : traced.max_expansions;
         const auto prefix_size = [&](size_t index) { return start_prefixes[index].second; };
         const bool first_probe = traced.expansions_used == 0;

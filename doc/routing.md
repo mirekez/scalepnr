@@ -255,6 +255,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      The fixed-position probe tries the mapped sink Crossbar's retained DSTs
      for a free Grounding path, then checks the landings one hop from each
      branch or mapped driver LOCAL.
+     Within five Tiles, sink-originated Docking can also join the mapped
+     driver LOCAL directly, including a Takeoff through two JOINTs.
      Deeper tracing continues in distance order with the remaining allowance.
      Destination relocation checks each retained branch's arrival and first
      jump for legal packing and Grounding before extending any branch farther.
