@@ -437,7 +437,7 @@ Moving a driver invalidates its output trees; moving a sink invalidates its priv
 Ordinary Grounding uses a radius-five square and I/O docking uses radius twelve. Each recursive call holds one active hop and returns to its caller for the next candidate.
 
 **Transit / preemption:** transit passes through fabric without using that segment as its protected start or finish. Only Takeoff and Grounding may preempt eligible foreign transit.
-Try free alternatives first. Protect Takeoff, Grounding and the current source tree, and check all dependent owners before cutting. The requesting connection routes and takes ownership of its nodes first. Its routing call then repairs each cut binding before returning. A repair that needs its own preemption follows the same order and protects the active requesters. When Repair exhausts its alternatives, release the entire displaced net and return all of its live bindings to ordinary tasks as in item 5.1.
+Try free alternatives first. Protect Takeoff, Grounding and the current source tree, and check all dependent owners before cutting. The requesting connection routes and takes ownership of its nodes first. Its routing call then repairs each cut binding before returning. A repair that needs its own preemption follows the same order and protects the active requesters. Repair exhaustion releases the affected source tree or distributed Const net as in item 5.1.
 
 **Takeoff preemption:** verify the path to the mapped sink input before cutting the exact occupied resources of the first jump. The first jump starts at a driver LOCAL or a live, source-connected Fanout branch DST. It can use its departure SRC and JOINTs and the DST where that jump lands.
 
@@ -445,7 +445,7 @@ Try free alternatives first. Protect Takeoff, Grounding and the current source t
 
 **Repair:** `RouteRepair.h/.cpp` routes partially routed nets from a source-connected anchor to the nearest retained routed fragment, preserving unaffected prefixes and islands. If those boundaries cannot connect, repair may start earlier in the connected source tree and finish later along the retained suffix or at the sink.
 `RouteRepair::next` follows one GAP hop per recursive call. The parent keeps its next exit in a local cursor while the child searches from the next Tile's DST.
-Use angle-driven `fastSearch()` when the remaining square distance is greater than five Tiles. Use `fullSearch()` or Docking at distance five or less. Square distance is `max(abs(dx), abs(dy))`. Docking and RoutePreemption may call the repair API. The shared-prefix ownership check reports conflicting source trees without cutting them. Exhausted Repair returns the displaced net's live bindings to the ordinary scheduler as in item 5.1.
+Use angle-driven `fastSearch()` when the remaining square distance is greater than five Tiles. Use `fullSearch()` or Docking at distance five or less. Square distance is `max(abs(dx), abs(dy))`. Docking and RoutePreemption may call the repair API. The shared-prefix ownership check reports conflicting source trees without cutting them. The ordinary scheduler receives bindings released under item 5.1.
 
 `Wire.cpp` contains route-vector operations. Ownership, lease release, cut
 validation and blocking repair of cut bindings belong in `RoutePreemption.cpp`.
@@ -554,8 +554,8 @@ ends dispatch and adds the remaining active work to the same handoff.
 Moving and Const terminate when their own connection fails. Rejected
 candidates inside the search remain part of the current connection attempt.
 A terminal stage failure stays latched until the scheduler changes stages
-or starts a new run. Exhausted Repair releases the displaced net and
-queues its bindings under item 5.1.
+or starts a new run. Exhausted Repair releases and queues the affected
+source tree or distributed Const net under item 5.1.
 
 ## Routing failure
 
@@ -1046,7 +1046,7 @@ described in item 9.2. The requesting output LOCAL must already be usable.
 
 The starting route claims the freed exit and reaches its sink. Repair then
 uses the live ownership state to reconnect each displaced binding. An exhausted
-Repair releases its entire net for ordinary tasks. The requesting connection
+Repair releases the failed source tree or distributed Const net for ordinary tasks. The requesting connection
 must still reach its own Grounding to count as complete.
 
 ### Grounding Docking
