@@ -1,0 +1,81 @@
+#include "Mesh.h"
+
+#include <algorithm>
+
+namespace routing_engines
+{
+namespace
+{
+
+// Route a fixed input through a typed LOCAL relay and check the relay's live lease.
+// Called by case32() with a free or owned relay and with available or exhausted Docking.
+void checkLocalRelayGrounding(bool owned_relay, size_t docking_budget)
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{4, 3}, sink{5, 4};
+    const auto task = connection(mesh, source, sink);
+    constexpr int relay = 150;
+    const auto arrival = mesh.jump(source, sink, output_local, landing_node, 0, true);
+    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay);
+    mesh.arc(sink, CB_NODE_LOCAL, relay, CB_NODE_LOCAL, input_local);
+    mesh.arc(sink, CB_NODE_LOCAL, input_local, CB_NODE_LOCAL, relay);
+
+    if (owned_relay)
+    {
+        const Coord other_source{5, 5};
+        auto &driver = mesh.cell(other_source, "foreign_driver", {{"O", true}});
+        auto &load = mesh.cell(sink, "foreign_sink", {{"I1", false}}, false, "LUT6", 11);
+        mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I1", 11}].setBit(relay);
+        auto &signal = mesh.net(driver, "O", load, "I1", "foreign");
+        auto other = mesh.task(signal, driver, load, "I1");
+        Route existing{mesh.pin(other_source, output_local, true),
+                       mesh.jump(other_source, sink, output_local, landing_node + 1, 1, true)};
+        mesh.ground(existing, sink, landing_node + 1, relay);
+        mesh.store(other, std::move(existing));
+    }
+
+    mesh.finalize();
+    Route result;
+    NodeMask pins;
+    pins.setBit(input_local);
+    bool complete = false;
+    const bool routed = pnr::route_detail::traceFixedConnection(
+        mesh.tile(source), mesh.tile(sink), output_local, *task.to, task.to_port,
+        result, 80, false, {}, &complete, &mesh.router.route_stats, &mesh.router,
+        task.net, false, task.from, task.from_port, task.net_name, pins,
+        false, nullptr, false, false, nullptr, {}, &docking_budget);
+    if (owned_relay)
+    {
+        require(!routed && !complete && result.empty(), "Grounding reused a foreign LOCAL");
+    }
+    else
+    {
+        require(routed && complete, "fixed Grounding could not route through a free LOCAL relay");
+        expectPath(result, {arrival, mesh.pin(sink, input_local, false)});
+        require(std::ranges::any_of(result, [](const Wire &edge) {
+            return edge.type == Wire::WIRE_ROUTE_EDGE &&
+                   edge.from_node_type == CB_NODE_LOCAL && edge.from_node == relay &&
+                   edge.to_node_type == CB_NODE_LOCAL && edge.to_node == input_local;
+        }), "route did not record the typed LOCAL-to-LOCAL arc");
+        require(mesh.tile(sink).cb.local_busy.local.testBit(relay), "route did not lease its LOCAL relay");
+        fpga::releaseRouteLeases(result);
+        result.insert(result.begin(), mesh.pin(source, output_local, true));
+        mesh.store(task, std::move(result));
+    }
+    mesh.audit();
+}
+
+} // namespace
+
+// Verify fixed Grounding can use a LOCAL relay with either Docking allowance and protects existing leases.
+// Called by runRoutingEngineRegression() for 3.2_grounding_via_local_relay.
+void case32()
+{
+    checkLocalRelayGrounding(false, 64);
+    checkLocalRelayGrounding(false, 0);
+    checkLocalRelayGrounding(true, 64);
+    checkLocalRelayGrounding(true, 0);
+}
+
+} // namespace routing_engines

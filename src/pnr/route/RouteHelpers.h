@@ -352,7 +352,7 @@ bool routeDebugMatches(const char *env_name, const std::string &text);
 std::string nodeDebugName(const fpga::Tile &tile, fpga::CBNodeNameType type,
                           int node);
 // Look up the physical wire name of an ingress DST.
-// Called by dockGroundingFromSink(), routeBackwardToTakeoff(), terminalWires() and visitGroundingJoints().
+// Called by dockGroundingFromSink(), routeBackwardToTakeoff(), terminalWires() and visitTypedGroundingEntries().
 fpga::InternedString dstName(const fpga::Tile &tile, int dst);
 // Decode the signed horizontal offset in a packed jump.
 // No in-tree callers.

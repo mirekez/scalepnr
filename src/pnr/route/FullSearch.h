@@ -63,7 +63,7 @@ struct FullSearch
         const fpga::CBType &type, fpga::CBNodeNameType from_type, int from_node,
         absl::FunctionRef<bool(fpga::CBNodeNameType, int)> visit);
     // Visit typed predecessors inside one CB, stopping on the first acceptance.
-    // Called by Docking::TerminalSearch::trace() and visitGroundingJoints().
+    // Called by Docking::TerminalSearch::trace() and visitTypedGroundingEntries().
     // Each sparse row owns a distinct predecessor number to emit.
     static bool predecessors(
         const fpga::CBType &type, fpga::CBNodeNameType to_type, int to_node,

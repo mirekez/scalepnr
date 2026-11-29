@@ -8,6 +8,7 @@ set(routing_engine_cases
     2.3_trace_forward_moving_destination
     2.4_trace_forward_docking_5x5
     3.1_start_grounding_within_five
+    3.2_grounding_via_local_relay
     3.3_endpoint_preemption_proof
     3.4_io_grounding
     4.1_fixed_driver_takeoff

@@ -116,4 +116,8 @@ bool targetDstCanEnterPin(const fpga::Tile &tile, int dst, NodeMask pins,
 bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
                                        const NodeMask &reserved_joints);
 
+// Test whether an intermediate LOCAL has a directed arc to the input.
+// Called by targetPinsMayHaveUnreservedEntry() and dockGroundingFromSink().
+bool hasLocalGroundingPredecessor(const fpga::CBType &type, int pin);
+
 } // namespace pnr

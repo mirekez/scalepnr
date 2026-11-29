@@ -240,9 +240,9 @@ bool targetDstCanEnterPin(const fpga::Tile &tile, int dst, NodeMask pins,
             });
 }
 
-// Reject sinks whose compact entries and possible longer JOINT chains are all reserved.
+// Admit pins with a possible compact or typed Grounding path.
 // Called by traceFixedConnection().
-// Each input and each predecessor JOINT has a different connectivity mask.
+// Each input and each predecessor has a different connectivity mask.
 bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
                                        const NodeMask &reserved_joints)
 {
@@ -261,15 +261,34 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
                     return true;
             }
 
+            if (hasLocalGroundingPredecessor(*tile.cb_type, pin))
+                return true;
+
             // Full Grounding checks the entire chain when the forward trace is in range.
             const auto last = tile.cb_type->local_reachable_joints.get(pin).joint & ~reserved_joints;
             if (last != NodeMask{})
+            {
                 for (const auto &[joint, row] : tile.cb_type->joint_joint.values)
                     if (!reserved_joints.testBit(joint) && (row.joint & last) != NodeMask{})
                         return true;
+                for (const auto &[local, row] : tile.cb_type->local_joint.values)
+                    if ((row.joint & last) != NodeMask{})
+                        return true;
+            }
 
             return false;
         });
+}
+
+// Test whether an intermediate LOCAL has a directed arc to the input.
+// Called by targetPinsMayHaveUnreservedEntry() and dockGroundingFromSink().
+// The outgoing table stores a separate destination mask for each LOCAL.
+bool hasLocalGroundingPredecessor(const fpga::CBType &type, int pin)
+{
+    for (const auto &[local, row] : type.local_local.values)
+        if (local != pin && row.local.testBit(pin))
+            return true;
+    return false;
 }
 
 } // namespace pnr

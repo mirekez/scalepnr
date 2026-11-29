@@ -80,6 +80,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    2.4. trace_forward_docking_5x5: **Fixed-sink Grounding after a landing.** `TraceRouteForward::next()` calls
      `Docking::appendTerminal()` to run the fixed-sink probe. The probe uses
      `localSearch()` to try the mapped input from the reached DST.
+     The forward trace can finish through one intermediate LOCAL on the
+     sink Tile after the shared backward Grounding allowance is exhausted.
      For an ordinary sink, `finishApproach()` can call `dockGrounding()` before
      the trace tries its fast exits once the reached DST's Tile is within
      five Tiles of the sink's Tile. This is a square window with
@@ -95,8 +97,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      DSTs with the first relay's arrivals that can reach its chosen SRC.
      Each expansion for this join uses the same Grounding budget as the
      recursive search through longer paths to the exact anchor. Sink-side full search also
-     follows longer free JOINT chains to the mapped LOCAL, checking each JOINT
-     against live occupancy and packed input reservations under the same budget.
+     follows free intermediate LOCALs and longer JOINT chains to the mapped
+     input. Check every intermediate node against live occupancy and packed
+     input reservations under the same budget.
    3.3. docking_sink_preemption: **Endpoint preemption proof.** If free routing fails,
      `traceFixedConnection()` can preempt only after bounded Grounding proves
      a complete path. The proof identifies the occupied first jump for

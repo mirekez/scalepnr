@@ -1392,7 +1392,7 @@ std::string nodeDebugName(const Tile &tile, fpga::CBNodeNameType type, int node)
 }
 
 // Reuse the stored annotation of an ingress DST while building Docking hops.
-// Called by dockGroundingFromSink(), routeBackwardToTakeoff(), terminalWires() and visitGroundingJoints().
+// Called by dockGroundingFromSink(), routeBackwardToTakeoff(), terminalWires() and visitTypedGroundingEntries().
 fpga::InternedString dstName(const fpga::Tile &tile, int dst)
 {
     if (const auto *name = tile.cb_type->internedNodeName(fpga::CB_NODE_DST, dst))
