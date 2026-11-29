@@ -72,6 +72,41 @@ void checkLaterGrounding(bool direct, bool relocate)
     mesh.audit();
 }
 
+// Check the physical exits of a mapped driver before following a disconnected corridor.
+// Called by case714() for Moving's Generic source-exit fallback.
+// Each corridor hop has two distinct physical successors to expose repeated exploration.
+void checkNearbySourceExit()
+{
+    Mesh mesh;
+    const Coord source{4, 4}, target{8, 4};
+    constexpr std::array<Coord, 17> corridor{{
+        {5, 4}, {6, 4}, {7, 4}, {7, 5}, {6, 5}, {5, 5}, {4, 5}, {3, 5},
+        {2, 5}, {1, 5}, {0, 5}, {0, 6}, {1, 6}, {2, 6}, {3, 6}, {4, 6}, {5, 6}}};
+    constexpr int alternate_landing = 33;
+    auto task = connection(mesh, source, target);
+    task.from->outline.fixed = task.to->outline.fixed = true;
+    const Route expected = mesh.line({source, target});
+    mesh.jump(source, corridor.front(), output_local, landing_node, 0, true);
+    mesh.jump(source, corridor.front(), output_local, alternate_landing, 1, true);
+    for (size_t i = 0; i + 1 < corridor.size(); ++i)
+        for (int arrival : {landing_node, alternate_landing})
+        {
+            mesh.jump(corridor[i], corridor[i + 1], arrival, landing_node, 0);
+            mesh.jump(corridor[i], corridor[i + 1], arrival, alternate_landing, 1);
+        }
+    mesh.finalize();
+
+    mesh.router.moving_stage = true;
+    const auto before = work(Engine::moving_destination);
+    require(pnr::route_detail::traceMovingConnection(mesh.router, task),
+            "the mapped source has a Takeoff that grounds in one physical hop");
+    const auto expanded = work(Engine::moving_destination) - before;
+    require(expanded <= 8, "the source's nearby exit took " +
+                          std::to_string(expanded) + " forward expansions");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+
 } // namespace
 
 // Prefer direct or one-hop Grounding ahead of a disconnected retained branch.
@@ -82,6 +117,7 @@ void case714()
     checkLaterGrounding(false, false);
     checkLaterGrounding(true, true);
     checkLaterGrounding(false, true);
+    checkNearbySourceExit();
 }
 
 } // namespace routing_engines

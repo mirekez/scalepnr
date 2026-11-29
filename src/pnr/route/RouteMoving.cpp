@@ -1967,11 +1967,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     break;
                 }
             }
-        if (!traced.success && !traced.cancelled && starts.size() > 1 &&
-            std::get<2>(starts.front()) == fpga::CB_NODE_DST)
+        if (!traced.success && !traced.cancelled && !starts.empty())
         {
-            // Give each retained landing one physical hop before searching
-            // deeper. Grounding at that landing needs only the local probe.
+            // Check the first physical exits before following any detour.
+            // This also covers several exits from one mapped driver LOCAL.
             Docking nearby{[&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
             {
                 ++terminal_probes;

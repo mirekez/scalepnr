@@ -235,7 +235,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Equal distances favor the shorter retained prefix.
    7.14. **Ground directly from retained landings before tracing a detour.**
      The fixed-position probe tries the mapped sink Crossbar's retained DSTs
-     for a free Grounding path, then checks the landings one hop from each branch.
+     for a free Grounding path, then checks the landings one hop from each
+     branch or mapped driver LOCAL.
      Deeper tracing continues in distance order with the remaining allowance.
      Destination relocation checks each retained branch's arrival and first
      jump for legal packing and Grounding before extending any branch farther.
