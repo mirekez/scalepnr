@@ -5,7 +5,7 @@ Exercise bounded combinatorial Grounding and Takeoff.
 ## Fixture
 
 The aggregate covers boundaries, cycles, ownership and endpoints.
-The in-window corridor checks the explicit jump budget independently of its geometry.
+The in-window corridors check hop budget and late selection after numeric decoys.
 
 ## Checks
 

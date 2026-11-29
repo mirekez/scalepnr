@@ -13,11 +13,10 @@ Fixture
 
 Checks
 
-- Run the real Destination Moving entry point.
-- Require zero expansions by the retired input proof.
+- Run Destination Moving and require zero expansions by the retired input proof.
 - Require the trigger, independent input, and output to be complete on return.
-- Require the failed GAP to release the foreign transit and queue one restart.
-- Dispatch the restart and check that its bypass preserves the requester.
+- Require on-return exact GAP Repair through the bypass and no queued transit restart.
+- Verify the preserved transit Takeoff and Grounding alongside the requester.
 - Audit the relocated and stationary endpoints against their live routes.
 - Use the topology control to distinguish an available path from a cut.
 - Exercise the ordinary completed transit eligibility checks.
@@ -28,4 +27,4 @@ Checks
 
 History
 
-- Check release, same-stage queueing and ordinary restart of the cut binding.
+- Check exact GAP completion after the bypass was mapped to the retained DST.

@@ -262,20 +262,24 @@ void repeated_cuts_and_failed_repair_are_safe() {
   f.cb->dst_joint[200].joint=old_joints;
   f.cb->rebuildOutgoingSrcs();
 
-  // The original bypass reaches DST500 after the live gap boundary at DST220.
-  // Keep both that later landing and the cut's retained suffix intact.
+  // Leave a physical exit to the later landing while disconnecting the exact
+  // retained DST in this control. The common fixture already connects DST220.
+  const auto exact_targets = f.cb->dst_by_src[182];
+  f.cb->dst_by_src[182].clear();
+  f.edge({1,1},{4,0},260,183,500);
+  f.cb->rebuildOutgoingSrcs();
   check(!fpga::repairNetRouteGaps(f.net,0),"repair skipped the exact retained boundary");
   check(f.sinks[0].wires[0].size()==before,"wrong-boundary repair changed retained storage");
   f.audit();
 
-  const auto entry = f.edge({1,1},{3,0},260,183,220);
+  f.cb->dst_by_src[182] = exact_targets;
   f.cb->rebuildOutgoingSrcs();
   check(fpga::repairNetRouteGaps(f.net,0),"extended hole could not reconnect");
   check(std::any_of(f.sinks[0].wires[0].begin(), f.sinks[0].wires[0].end(),
-                    [&](const fpga::Wire &wire) {
-    return wire.type == fpga::Wire::WIRE_CROSSBAR && wire.from == entry.from &&
-           wire.to == entry.to && wire.local == entry.local && wire.jump == entry.jump &&
-           wire.dst == entry.dst;
+                    [](const fpga::Wire &wire) {
+    return wire.type == fpga::Wire::WIRE_CROSSBAR && wire.from == fpga::Coord{1,1} &&
+           wire.to == fpga::Coord{3,0} && wire.local == 260 && wire.jump == 182 &&
+           wire.dst == 220;
   }),"extended hole did not use the exact retained landing");
   check(fpga::repairNetRouteGaps(f.net,1),"remaining shared holes could not reconnect");
   for (auto &sink:f.sinks) check(fpga::isRouteComplete(sink.wires[0]),"repair did not finish all bindings");
