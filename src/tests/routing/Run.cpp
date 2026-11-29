@@ -14,6 +14,7 @@ void case22();
 void case23();
 void case24();
 void case31();
+void case32();
 void case33();
 void case34();
 void case41();
@@ -30,6 +31,7 @@ void case56();
 void case61();
 void case62();
 void case63();
+void case64();
 void case70();
 void case71();
 void case72();
@@ -84,6 +86,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"2.3_trace_forward_moving_destination", case23},
         Test{"2.4_trace_forward_docking_5x5", case24},
         Test{"3.1_start_grounding_within_five", case31},
+        Test{"3.2_grounding_via_local_relay", case32},
         Test{"3.3_endpoint_preemption_proof", case33},
         Test{"3.4_io_grounding", case34},
         Test{"4.1_fixed_driver_takeoff", case41},
@@ -100,6 +103,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"6.1_close_nearby_gap", case61},
         Test{"6.2_finish_source_restart_preemption", case62},
         Test{"6.3_repair_shared_input_from_fork", case63},
+        Test{"6.4_repair_retained_gap_through_local", case64},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},

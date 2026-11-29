@@ -820,7 +820,7 @@ inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
 // DriverDockingSearch::visitBlockedJumps(), RouteRepair::next(), RouteRepair::repairFromSource(),
 // RouteRepair::traceNearbyGapBackward(), TraceRouteBackward::next(), TraceRouteForward::next(),
 // dockGroundingFromSink(), dockPrivateInputInTile(), repairThroughContinuedTakeoff(), routeBackwardToTakeoff()
-// and visitGroundingJoints().
+// and visitTypedGroundingEntries().
 inline void countRouteSearchExpansion(RouteSearchEngine engine)
 {
     route_search_expansions[static_cast<std::size_t>(engine)].fetch_add(

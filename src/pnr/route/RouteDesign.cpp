@@ -17,6 +17,7 @@
 #include "RouteVCC.h"
 #include "Tech.h"
 #include "TraceRouteBackward.h"
+#include "TraceRouteCommon.h"
 #include "TraceRouteForward.h"
 #include "Visualizer.h"
 #include "Wire.h"
@@ -2474,9 +2475,27 @@ bool traceFixedConnection(
 
     docking.local_terminal = [&](Tile &tile, int local, std::vector<Wire> &terminal)
     {
-        if (&tile != &to || !pins.testBit(local))
+        if (&tile != &to)
             return false;
-        terminal.push_back(make_pin(tile, local));
+        if (pins.testBit(local))
+        {
+            terminal.push_back(make_pin(tile, local));
+            return true;
+        }
+
+        // A reached LOCAL can ground an adjacent input even after the
+        // shared backward Docking allowance has been spent.
+        const int pin = (tile.cb_type->local_local.get(local).local & pins &
+                         ~(tile.cb.local_busy.local | tile.pin_state.leased_nodes)).firstSetBit();
+        if (pin < 0 || inputLocalReserved(tile, local))
+            return false;
+        auto &edge = terminal.emplace_back();
+        edge.type = Wire::WIRE_ROUTE_EDGE;
+        edge.from = edge.to = tile.coord;
+        edge.from_node_type = edge.to_node_type = fpga::CB_NODE_LOCAL;
+        edge.from_node = local;
+        edge.to_node = pin;
+        terminal.push_back(make_pin(tile, pin));
         return true;
     };
 

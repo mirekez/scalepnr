@@ -3068,9 +3068,8 @@ bool RouteRepair::run()
             if (debug_repair)
                 std::fprintf(stderr, "REPAIR failed states=%zu limit=%zu\n",
                              search.steps.size(), max_states);
-            // LOCAL bridges require typed tracing from the connected source
-            // tree. Make one angle-led attempt; only endpoint Grounding may
-            // search locally.
+            // A source restart can also reach LOCAL bridges outside the
+            // nearby retained-boundary search.
             if (reroute_from_source())
                 return true;
 
@@ -3134,11 +3133,47 @@ bool RouteRepair::run()
             return false;
         }
 
-        std::vector<Wire> replacement;
         timer.next("exact_gap_commit");
-        for (int i = search.reached; search.steps[i].parent >= 0;
-             i = search.steps[i].parent)
-            replacement.push_back(search.steps[i].edge);
+        const auto typed = [](Coord from, CBNodeNameType from_type, int from_node,
+                              Coord to, CBNodeNameType to_type, int to_node)
+        {
+            Wire wire;
+            wire.type = Wire::WIRE_ROUTE_EDGE;
+            wire.from = from;
+            wire.to = to;
+            wire.from_node_type = from_type;
+            wire.from_node = from_node;
+            wire.to_node_type = to_type;
+            wire.to_node = to_node;
+            return wire;
+        };
+        std::vector<Wire> replacement;
+        for (int i = search.reached; search.steps[i].parent >= 0; i = search.steps[i].parent)
+        {
+            const auto &step = search.steps[i];
+            auto edge = step.edge;
+            if (step.local_relay < 0)
+            {
+                if (!replacement.empty() && replacement.back().type == Wire::WIRE_ROUTE_EDGE)
+                {
+                    edge.owns_landing = true;
+                    replacement.back().owns_from = false;
+                }
+                replacement.push_back(edge);
+                continue;
+            }
+
+            auto landing = typed(edge.from, CB_NODE_SRC, edge.jump, edge.to, CB_NODE_DST, edge.dst);
+            // The following transit or retained fragment owns the landing.
+            landing.owns_dst = false;
+            replacement.push_back(landing);
+            replacement.push_back(typed(edge.from, CB_NODE_LOCAL, step.local_relay,
+                                        edge.from, CB_NODE_SRC, edge.jump));
+            auto entry = typed(edge.from, CB_NODE_DST, edge.local,
+                               edge.from, CB_NODE_LOCAL, step.local_relay);
+            entry.owns_from = edge.owns_dst;
+            replacement.push_back(entry);
+        }
         std::reverse(replacement.begin(), replacement.end());
         if (terminal_tail)
             replacement.push_back(search.grounding);
@@ -3180,7 +3215,12 @@ bool RouteRepair::run()
                 std::vector<Wire> next(wires->begin(), found);
                 if (!next.empty() && routeLandingDst(next.back()) == gap.from_node &&
                     next.back().to == gap.from)
+                {
                     next.back().landing_unrouted = false;
+                    if (new_start && replacement.front().type == Wire::WIRE_ROUTE_EDGE &&
+                        next.back().type == Wire::WIRE_CROSSBAR)
+                        next.back().owns_landing = true;
+                }
                 for (auto w : replacement)
                 {
                     // A donor or another repaired replica can have a different
@@ -3190,6 +3230,11 @@ bool RouteRepair::run()
                     // repaired segment therefore keeps independent lease
                     // claims.
                     w.shared = false;
+                    if (!next.empty() && next.back().type == Wire::WIRE_CROSSBAR &&
+                        next.back().owns_landing && w.type == Wire::WIRE_ROUTE_EDGE &&
+                        w.from_node_type == CB_NODE_DST && w.from == next.back().to &&
+                        w.from_node == next.back().dst)
+                        w.owns_from = false;
                     next.push_back(std::move(w));
                 }
 
@@ -3202,8 +3247,20 @@ bool RouteRepair::run()
         for (const auto &w : replacement)
         {
             auto *tile = Device::current().getTile(w.from.x, w.from.y);
+            if (w.type == Wire::WIRE_ROUTE_EDGE)
+            {
+                if (w.owns_from)
+                    tile->cb.dst_busy.jump.setBit(w.from_node);
+                if (w.to_node_type == CB_NODE_LOCAL)
+                    tile->cb.local_busy.local.setBit(w.to_node);
+                else if (w.to_node_type == CB_NODE_SRC)
+                    tile->cb.src_busy.jump.setBit(w.to_node);
+                continue;
+            }
             if (w.jump >= 0)
                 tile->cb.src_busy.jump.setBit(w.jump);
+            if (w.owns_landing)
+                Device::current().getTile(w.to.x, w.to.y)->cb.dst_busy.jump.setBit(w.dst);
             if (w.owns_dst)
                 tile->cb.dst_busy.jump.setBit(w.local);
             if (w.joint >= 0)
@@ -3226,7 +3283,7 @@ bool RouteRepair::run()
     return true;
 }
 
-// Trace from the retained DST to the landing where the forward path entered its repair window.
+// Trace compact hops or free LOCAL relays from the retained DST to the forward repair anchor.
 // Called by RouteRepair::next().
 void RouteRepair::traceNearbyGapBackward(GapSearch &search, size_t anchor_index)
 {
@@ -3363,6 +3420,28 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, size_t anchor_index)
                         self(self, *tile, previous, hops_left - 1, &hop);
                     return stopped();
                 });
+                if (stopped())
+                    return;
+                const auto &type = *tile->cb_type;
+                for (const auto &[local, exits] : type.local_src.values)
+                {
+                    if (!exits.jump.testBit(src) || tile->cb.local_busy.local.testBit(local) ||
+                        tile->isPinNodeLeased(local) || pnr::inputLocalReserved(*tile, local))
+                        continue;
+                    NodeMask relay_dsts = type.dsts_reaching_local.get(local).jump &
+                                          ~tile->cb.dst_busy.jump;
+                    if (tile == &start)
+                        relay_dsts.setBit(anchor.dst);
+                    const GapHop relay{src, landing, dst, suffix, local};
+                    relay_dsts.for_each_set_bit([&](int previous)
+                    {
+                        if (type.dst_local.get(previous).local.testBit(local))
+                            self(self, *tile, previous, hops_left - 1, &relay);
+                        return stopped();
+                    });
+                    if (stopped())
+                        return;
+                }
             });
     };
     const int hop_limit = std::min(max_hops - anchor.depth, pnr::dockingHopLimit(GROUNDING_RADIUS));
@@ -3424,6 +3503,8 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
     // A return through a different DST can use its remaining resources.
     const auto [x, y] = step.tile->coord;
     NodeMask occupied = step.tile->cb.joint_busy.jump, path_sources;
+    const int local_relay = hop ? hop->local_relay : -1;
+    bool relay_on_path = false;
     for (auto visit = search.path_departures.lower_bound({x, y, -1});
          visit != search.path_departures.end() &&
          std::get<0>(visit->first) == x && std::get<1>(visit->first) == y;
@@ -3432,7 +3513,9 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
         timer.add(RepairCounter::gap_tile_path_steps);
         if (visit->second == 0)
             continue;
-        const auto &w = search.steps[visit->second].edge;
+        const auto &previous = search.steps[visit->second];
+        const auto &w = previous.edge;
+        relay_on_path |= local_relay >= 0 && local_relay == previous.local_relay;
         if (w.jump >= 0)
             path_sources.setBit(w.jump);
         if (w.joint >= 0)
@@ -3594,7 +3677,22 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
         }
 
         int joint = -1, joint2 = -1;
-        if (shared_edge)
+        if (local_relay >= 0)
+        {
+            if (shared_edge || relay_on_path ||
+                step.tile->cb.local_busy.local.testBit(local_relay) ||
+                step.tile->isPinNodeLeased(local_relay) ||
+                pnr::inputLocalReserved(*step.tile, local_relay) ||
+                !type.dst_local.get(step.dst).local.testBit(local_relay) ||
+                !type.local_src.get(local_relay).jump.testBit(src))
+            {
+                reject("local_relay_blocked");
+                return false;
+            }
+            traceRepairDecision("gap_relay", trace_from,
+                                repairNode(step.tile->coord, CB_NODE_LOCAL, local_relay), "eligible");
+        }
+        else if (shared_edge)
         {
             joint = shared_edge->joint;
             joint2 = shared_edge->joint2;
@@ -3701,7 +3799,7 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
                 w.src_wire_name = *name;
             w.dst_wire_name = target.dst_wire;
             search.steps.push_back({target.tile, target.dst_node,
-                                    static_cast<int>(label_index), step.depth + 1, w});
+                                    static_cast<int>(label_index), step.depth + 1, w, local_relay});
             departure = search.steps.size() - 1;
             timer.add(RepairCounter::gap_labels);
             traceRepairDecision("gap_jump", trace_src, trace_dst,

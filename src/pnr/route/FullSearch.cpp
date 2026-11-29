@@ -306,7 +306,7 @@ bool FullSearch::visitSuccessors(
 }
 
 // Visit every directed predecessor inside the Crossbar, stopping on acceptance.
-// Called by Docking::TerminalSearch::trace() and visitGroundingJoints().
+// Called by Docking::TerminalSearch::trace() and visitTypedGroundingEntries().
 // Reverse lookup must inspect the source rows containing this destination bit.
 bool FullSearch::predecessors(
     const CBType &cb, CBNodeNameType kind, int id,

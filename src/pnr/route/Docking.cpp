@@ -94,7 +94,7 @@ struct DockingOptions
     int retained_pin = -1;
 
     // Stop Docking when the local expansion allowance or the enclosing repair budget is exhausted.
-    // Called by DockingOptions::expand(), dockGroundingFromSink() and visitGroundingJoints().
+    // Called by DockingOptions::expand(), dockGroundingFromSink() and visitTypedGroundingEntries().
     bool stopped() const
     {
         return (expansions_left && *expansions_left == 0) ||
@@ -102,7 +102,7 @@ struct DockingOptions
     }
 
     // Charge one Docking expansion against the active repair and search budgets.
-    // Called by dockGroundingFromSink() and visitGroundingJoints().
+    // Called by dockGroundingFromSink() and visitTypedGroundingEntries().
     bool expand() const
     {
         if (stopped() || !InputRepairBudget::expand())
@@ -114,7 +114,7 @@ struct DockingOptions
 };
 
 // Lease one typed node while its outgoing edges are being searched.
-// Used by driver Docking and by the sink JOINT walk to exclude its active path.
+// Used by driver Docking and the typed Grounding walk to exclude its active path.
 struct DockingNodeLease
 {
     NodeMask &occupied;
@@ -122,7 +122,7 @@ struct DockingNodeLease
     bool was_busy;
 
     // Claim the node while preserving the existing owner of an approved occupied Takeoff.
-    // Called by DriverDockingSearch::next(), DriverDockingSearch::visitBlockedJumps() and visitGroundingJoints().
+    // Called by DriverDockingSearch::next(), DriverDockingSearch::visitBlockedJumps() and visitTypedGroundingEntries().
     DockingNodeLease(NodeMask &occupied, int node)
         : occupied(occupied), node(node), was_busy(occupied.testBit(node))
     {
@@ -130,9 +130,7 @@ struct DockingNodeLease
     }
 
     // Release only a lease added by this branch.
-    // Called on scope exit in DriverDockingSearch::next(), DriverDockingSearch::visitBlockedJumps() and visitGroundingJoints().
-    //
-    // Used when driver Docking or visitGroundingJoints() returns.
+    // Called on scope exit in DriverDockingSearch::next(), DriverDockingSearch::visitBlockedJumps() and visitTypedGroundingEntries().
     ~DockingNodeLease()
     {
         if (!was_busy)
@@ -240,7 +238,7 @@ std::array<fpga::Wire, 2> terminalWires(
 }
 
 // Encode a directed transition between two typed Docking nodes as a wire.
-// Called by DriverDockingSearch::next(), DriverDockingSearch::visitJumps(), dockPrivateInputInTile(), routeBackwardToTakeoff() and visitGroundingJoints().
+// Called by DriverDockingSearch::next(), DriverDockingSearch::visitJumps(), dockPrivateInputInTile(), routeBackwardToTakeoff() and visitTypedGroundingEntries().
 fpga::Wire typedDockingEdge(const BackwardTerminalNode &from,
                             const BackwardTerminalNode &to)
 {
@@ -345,12 +343,13 @@ AnchorLandings freeAnchorLandings(fpga::Tile &tile, fpga::CBNodeNameType kind, i
     return landings;
 }
 
-// Walk the sink Crossbar from its mapped LOCAL through free JOINTs to a landing DST.
-// Called by dockGroundingFromSink() and visitGroundingJoints().
-// Each chosen JOINT changes the leased path and determines which predecessors remain reachable.
-bool visitGroundingJoints(fpga::Tile &tile, int pin, const BackwardTerminalNode &node,
-                          const DockingPathLink<fpga::Wire> *suffix, const DockingOptions &options,
-                          DockingResult &result, absl::FunctionRef<bool(const DockingHop &)> visit)
+// Walk the sink Crossbar through free intermediate LOCALs and JOINTs to a landing DST.
+// Called by dockGroundingFromSink() and visitTypedGroundingEntries().
+// Each intermediate node has its own predecessor arcs and lease on the active path.
+bool visitTypedGroundingEntries(fpga::Tile &tile, int pin, const BackwardTerminalNode &node,
+                                const DockingPathLink<fpga::Wire> *suffix, bool through_local,
+                                const DockingOptions &options, DockingResult &result,
+                                absl::FunctionRef<bool(const DockingHop &)> visit)
 {
     using namespace fpga;
     return FullSearch::predecessors(*tile.cb_type, node.type, node.node,
@@ -361,7 +360,7 @@ bool visitGroundingJoints(fpga::Tile &tile, int pin, const BackwardTerminalNode 
             const BackwardTerminalNode previous{&tile, kind, id};
             if (kind == CB_NODE_DST)
             {
-                if (!suffix || suffix->size < 3)
+                if (!suffix || (!through_local && suffix->size < 3))
                     return false;
                 const DockingPathLink<Wire> path{typedDockingEdge(previous, node), suffix};
                 Wire endpoint;
@@ -374,16 +373,22 @@ bool visitGroundingJoints(fpga::Tile &tile, int pin, const BackwardTerminalNode 
                               std::span<const Wire>{&endpoint, 1}, 0, &path});
             }
 
-            if (kind != CB_NODE_JOINT || tile.cb.joint_busy.jump.testBit(id) ||
-                options.reserved_terminal_joints.testBit(id))
+            const bool local = kind == CB_NODE_LOCAL;
+            if (!local && kind != CB_NODE_JOINT)
+                return false;
+            auto &busy = local ? tile.cb.local_busy.local : tile.cb.joint_busy.jump;
+            if (busy.testBit(id) ||
+                (local ? id == pin || tile.isPinNodeLeased(id) || inputLocalReserved(tile, id)
+                       : options.reserved_terminal_joints.testBit(id)))
                 return false;
             if (!options.expand())
                 return true;
             ++result.backward_pop_count;
             countRouteSearchExpansion(RouteSearchEngine::docking_backward);
-            const DockingNodeLease lease{tile.cb.joint_busy.jump, id};
+            const DockingNodeLease lease{busy, id};
             const DockingPathLink<Wire> edge{typedDockingEdge(previous, node), suffix};
-            return visitGroundingJoints(tile, pin, previous, &edge, options, result, visit);
+            return visitTypedGroundingEntries(tile, pin, previous, &edge, through_local || local,
+                                              options, result, visit);
         });
 }
 
@@ -784,7 +789,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
     }
 
 
-    // A mapped input may have free DSTs beyond the two-JOINT compact table.
+    // A mapped input may have free DSTs reached through LOCALs or longer JOINT chains.
     // Check physical joins before spending the remaining budget on a longer approach.
     const auto long_entries = [&](bool nearby)
     {
@@ -792,10 +797,11 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         {
             if ((pin != options.retained_pin &&
                  (target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.local.testBit(pin))) ||
-                target_tile.cb_type->local_reachable_joints.get(pin).joint == NodeMask{})
+                (target_tile.cb_type->local_reachable_joints.get(pin).joint == NodeMask{} &&
+                 !hasLocalGroundingPredecessor(*target_tile.cb_type, pin)))
                 return false;
-            return visitGroundingJoints(target_tile, pin, {&target_tile, fpga::CB_NODE_LOCAL, pin},
-                nullptr, options, result, [&](const DockingHop &root)
+            return visitTypedGroundingEntries(target_tile, pin, {&target_tile, fpga::CB_NODE_LOCAL, pin},
+                nullptr, false, options, result, [&](const DockingHop &root)
                 {
                     const bool anchor_here = !options.source_local && &anchor_tile == root.tile &&
                                              anchor_node == root.dst;
