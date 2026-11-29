@@ -2825,6 +2825,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
     // successful moves and advance the existing tried-position sequence.
     for (;;)
     {
+        const bool retrying_inputs = !recursive_input_failure.empty();
         Tile *old_tile = &*inst->tile;
         int old_pos = inst->pos;
         Coord old_coord = old_tile->coord;
@@ -4340,7 +4341,9 @@ bool RouteDesign::moveUnfinishedCellImpl(
                             *resource, "placement_probe", {});
                     };
 
-                    if (resource == old_tile)
+                    // A failed input can follow a different pin on the same
+                    // resource Tile. The tried positions exclude the failed slot.
+                    if (resource == old_tile && !retrying_inputs)
                     {
                         trace_placement("original placement excluded");
                         if (replaying)
@@ -4519,7 +4522,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
             docking.inspect_ineligible_arrivals = true;
             auto placement_resource = [&](const Tile &resource)
             {
-                return &resource != old_tile && resource.tile_type &&
+                return (&resource != old_tile || retrying_inputs) && resource.tile_type &&
                        !resource.tile_type->elements.empty() &&
                        (!force_move_target ||
                         (resource.coord.x == forced_move_x &&

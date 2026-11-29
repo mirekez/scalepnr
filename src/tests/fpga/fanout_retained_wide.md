@@ -18,6 +18,7 @@ The retained sink terminates through two JOINTs.
 - Repair the binding within the default 262,144-state allowance.
 - Keep the original physical endpoints and validate the completed route.
 - Confirm that no gaps remain in the binding.
+- Require at most two entrances into any Tile on the repaired path.
 - Audit ownership after repair and after releasing the repaired binding.
 
 The snapshot contains real displacements that can differ from the old
@@ -26,4 +27,4 @@ angle range so the search follows the captured geometry.
 
 ## History
 
-2026-11-26 — re-encoded the wide replay SRCs and kept the default repair allowance.
+With Tile visit limits, the old Takeoff consumed all 262,144 labels before any other exit could run.

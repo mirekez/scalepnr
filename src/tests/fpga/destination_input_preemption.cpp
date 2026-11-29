@@ -42,8 +42,6 @@ bool complete(const rtl::Net& net,const rtl::Inst* sink) {
 }
 }
 
-// Check blocking repair when an independent input needs a foreign transit cut.
-// Used by the destination input preemption cases and their controls.
 void destination_input_preemption_regression(int mode) {
   const bool repeated=mode>=6, broad=mode>=3 && !repeated, saturated=mode==5;
   SourceInputFixture f(false,0,16,repeated?16:8,repeated?20:broad?12:0);
@@ -201,6 +199,8 @@ void destination_input_preemption_regression(int mode) {
     f.auditAll();return;
   }
   require(moved && sink->tile.peer==&f.tile(repeated?C{3,15}:good),"destination proof rejected a routable independent input: "+reason);
+  require(!repeated || sink->pos==3,
+          "Moving missed the slot wired to the open component on the final Tile");
   require(complete(*other,sink) && complete(*trigger,sink) && complete(*onward,out),"moved endpoint retained unfinished routes");
   require((r.route_stats.preempt_success==0)==free_control,"preemption did not preserve the free-path control");
   require(complete(*victim,vs),"displaced transit did not finish on its bypass");
@@ -209,3 +209,5 @@ void destination_input_preemption_regression(int mode) {
   require(sink->outline.fixed && !sink->pnr_completed && tight->outline.fixed && tight->pnr_completed,"Moving did not invalidate only the relocated cell completion");
   f.auditAll();
 }
+// Check blocking repair and retry an independent input through the legal slot of a reached Tile.
+// Used by the destination input preemption cases and their controls.

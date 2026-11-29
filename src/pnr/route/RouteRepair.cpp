@@ -1963,7 +1963,7 @@ bool RouteRepair::repairFromSource(
     // Every call owns one node lease and one local candidate cursor. A busy
     // candidate is rejected by allowed(); no ancestor traversal is needed.
     auto next_node = [&](auto &&self, int current, int goal, size_t depth,
-                         bool terminal_only) -> bool
+                         bool terminal_only, size_t label_limit) -> bool
     {
         if (cancelled && cancelled())
         {
@@ -2094,6 +2094,20 @@ bool RouteRepair::repairFromSource(
             return false;
         }
 
+        size_t remaining_takeoffs = 0;
+        if (step.parent < 0 && !existing_takeoff_only && !suffix.empty())
+        {
+            // A retained route's old Takeoff can lead into a large region
+            // separated from the sink. Share the allowance across the driver
+            // exits so reaching that region cannot starve every other exit.
+            node_search.visitOrderedSuccessors(step.node, goal, retained_exit,
+                [&](const RepairNode &next, int)
+                {
+                    if (allowed(step.node, next))
+                        ++remaining_takeoffs;
+                    return false;
+                });
+        }
         bool completed = false;
         const bool stop_choices = node_search.visitOrderedSuccessors(
             step.node, goal, retained_exit,
@@ -2212,8 +2226,10 @@ bool RouteRepair::repairFromSource(
                     return false;
                 }
 
-                if (steps.size() >= free_states)
+                if (steps.size() >= label_limit)
                 {
+                    if (label_limit < free_states)
+                        return true;
                     timer.add(RepairCounter::source_limit);
                     free_budget_limited = true;
                     if (budget_limited)
@@ -2240,14 +2256,20 @@ bool RouteRepair::repairFromSource(
                     return true;
                 }
 
+                const size_t choices = remaining_takeoffs ? remaining_takeoffs-- : 1;
+                const size_t next_limit = choices == 1 ? label_limit : steps.size() +
+                    std::max<size_t>(1, (label_limit - steps.size()) / choices);
                 const int n = steps.size();
                 best[label] = n;
                 steps.push_back({next, current, hops, cost, next_goal});
                 timer.add(RepairCounter::source_labels);
                 traceRepairDecision("source_edge", step.node, next, "enqueue");
                 completed = self(self, n, next_goal, depth + 1,
-                                 terminal_only || terminal_landing);
-                return completed || stopped || free_budget_limited;
+                                 terminal_only || terminal_landing, next_limit);
+                if (!completed && !stopped && next_limit < label_limit && steps.size() == next_limit)
+                    traceRepairDecision("source_edge", step.node, next, "takeoff_allowance");
+                return completed || stopped || free_budget_limited ||
+                    (label_limit < free_states && steps.size() >= label_limit);
             });
         if (stop_choices)
             return completed;
@@ -2298,7 +2320,7 @@ bool RouteRepair::repairFromSource(
             !append(first.from, CB_NODE_SRC, first.jump, 0) ||
             !append(first.to, CB_NODE_DST, first.dst, first.from != first.to))
             return false;
-        next_node(next_node, static_cast<int>(steps.size()) - 1, -1, 1, false);
+        next_node(next_node, static_cast<int>(steps.size()) - 1, -1, 1, false, free_states);
         takeoff->remaining_states -= steps.size();
     }
 
@@ -2326,7 +2348,7 @@ bool RouteRepair::repairFromSource(
         }
 
         if (reached < 0)
-            next_node(next_node, 0, -1, 1, false);
+            next_node(next_node, 0, -1, 1, false, free_states);
     }
 
     if (stopped)

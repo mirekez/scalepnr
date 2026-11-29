@@ -4469,14 +4469,6 @@ struct CapturedSourceIds
     }
 };
 
-// Captured free frontier of a retained fanout repair. Keep numeric topology
-// and the owned tail, but replace every external resource/cell name.
-// Production exhausted 32768 states; removing unrelated chip topology reduces
-// this replay to 32527. A 30000-state bound reproduces the same starvation of
-// a free reconnection at (54,109), well before the final pin at (58,89).
-// The wide case captures the next failure: 65536 states were insufficient for
-// (45,197)/LOCAL146 -> (57,51)/LOCAL97. Its real completion used 155801 states.
-// Used by the retained frontier, wide frontier and capacity regressions.
 void fanout_retained_frontier_regression(bool bounded_failure, bool wide)
 {
     Fixture f(wide ? 208 : 207, 144);
@@ -4658,10 +4650,21 @@ void fanout_retained_frontier_regression(bool bounded_failure, bool wide)
                 same(installed.front().from, source) &&
                 same(installed.back().from, sink),
             "repair moved endpoints or retained a gap");
+    if (wide)
+    {
+        std::map<std::pair<int, int>, int> entrances;
+        entrances[{source.x, source.y}] = 1;
+        for (const auto &step : installed)
+            if (step.from != step.to)
+                require(++entrances[{step.to.x, step.to.y}] <= 2,
+                        "wide repair entered a Tile more than twice");
+    }
     // Removing the repaired binding must free all its leases and registrations.
     require(fpga::unrouteNetRoute(net, 0), "cannot remove repaired binding");
     f.state();
 }
+// Replay retained Fanout repairs with their captured topology, leases and state allowances.
+// Used by the retained frontier, wide frontier and capacity regressions.
 
 // A depth-first source trace should complete a dense reconvergent corridor
 // without expanding every lane. Compare work across widths and verify that
