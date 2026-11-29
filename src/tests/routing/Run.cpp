@@ -24,6 +24,7 @@ void case45();
 void case51();
 void case52();
 void case53();
+void case54();
 void case61();
 void case62();
 void case63();
@@ -89,6 +90,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.1_repair_after_cut", case51},
         Test{"5.2_join_retained_fragment", case52},
         Test{"5.3_failed_repair_preserves_other_bus_drivers", case53},
+        Test{"5.4_repair_deadline_identifies_cut_connection", case54},
         Test{"6.1_close_nearby_gap", case61},
         Test{"6.2_finish_source_restart_preemption", case62},
         Test{"6.3_repair_shared_input_from_fork", case63},

@@ -4780,7 +4780,7 @@ bool RouteDesign::repairTaskGapsImpl(
 
 // Reconnect one invalidated binding while the requesting route stays leased.
 // Called by RouteDesign::BlockingRouteRepair::finish(), with calls in 6.2_finish_source_restart_preemption.cpp,
-// also exercised by 6.3_repair_shared_input_from_fork.cpp.
+// 5.4_repair_deadline_identifies_cut_connection.cpp, and 6.3_repair_shared_input_from_fork.cpp.
 bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
                                  bool hard_failure)
 {
@@ -4817,6 +4817,8 @@ bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
     const auto *retained = fpga::routeBindingStorage(task.net->routes[binding_index]);
     if (retained && fpga::hasRouteGaps(*retained))
     {
+        // A retained GAP has its own search without a routeNetTask scope.
+        route_detail::TaskCongestionDiagnostic diagnostic(*this, task, __func__);
         completed = repairTaskGapsImpl(task, binding_index,
                                       fpga::DEFAULT_ROUTE_REPAIR_STATES,
                                       false, true, true);

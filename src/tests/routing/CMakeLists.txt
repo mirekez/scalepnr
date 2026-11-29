@@ -18,6 +18,7 @@ set(routing_engine_cases
     5.1_repair_after_cut
     5.2_join_retained_fragment
     5.3_failed_repair_preserves_other_bus_drivers
+    5.4_repair_deadline_identifies_cut_connection
     6.1_close_nearby_gap
     6.2_finish_source_restart_preemption
     6.3_repair_shared_input_from_fork

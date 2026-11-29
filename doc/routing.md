@@ -624,6 +624,7 @@ The stage scheduler reports deadline or watchdog cancellation, including when it
 Automatic congestion tracing starts within the 100 ms window before the deadline. Once the deadline has passed, the scheduler records the active connection stack and cancels the search.
 
 Each diagnostic attempt includes the synchronous repairs of its cut bindings.
+The cutoff report identifies the active cut binding while Repair searches its retained GAP.
 Charge that attempt after the requester and those repairs leave the stack.
 Warn when a stored path exceeds 500 fragments.
 

@@ -4142,8 +4142,8 @@ namespace pnr::route_detail
 
 // Start a diagnostic attempt and save the enclosing route task's attempt identifier.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
-// RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection() and
-// RouteDesign::routeNetTaskImpl().
+// RouteDesign::repairCutRoute(), RouteDesign::routeDistributedLocalTask(),
+// RouteDesign::routeFanoutConnection() and RouteDesign::routeNetTaskImpl().
 TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
                          const RouteDesign::RouteTask &task,
                          const char *operation,
@@ -4301,8 +4301,8 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
 
 // Close the task's diagnostic trace and hand watchdog accounting to its repair scope.
 // Called on scope exit in RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
-// RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection() and
-// RouteDesign::routeNetTaskImpl().
+// RouteDesign::repairCutRoute(), RouteDesign::routeDistributedLocalTask(),
+// RouteDesign::routeFanoutConnection() and RouteDesign::routeNetTaskImpl().
 //
 // Used when TaskCongestionDiagnostic leaves scope in routing and Moving.
 TaskCongestionDiagnostic::~TaskCongestionDiagnostic()
