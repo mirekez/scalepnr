@@ -835,12 +835,13 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
     // Check short anchor attachments before the single recursive search.
     // A busy entry yields an endpoint proof while free entries can still finish.
     terminals(true);
-    if (can_depart_by_src && !result.success && result.target_seed_count &&
-        options.max_depth >= 2 && !options.stopped())
+    AnchorLandings landings;
+    if (can_depart_by_src && !result.success && options.max_depth >= 2 && !options.stopped())
     {
+        // Collect the anchor's free landings before probing any typed path's leases.
         const auto kind = options.source_local ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST;
-        const auto landings = freeAnchorLandings(anchor_tile, kind, anchor_node);
-        if (!landings.empty())
+        landings = freeAnchorLandings(anchor_tile, kind, anchor_node);
+        if (!landings.empty() && result.target_seed_count)
             terminals(true, &landings);
     }
 
@@ -868,7 +869,11 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                         if (options.max_depth == 0)
                             return false;
                         if (const auto *sources = sources_for(root))
-                            try_nearby(try_nearby, root, *sources, nullptr);
+                        {
+                            if (!try_nearby(try_nearby, root, *sources, nullptr) &&
+                                !landings.empty() && !options.stopped())
+                                try_nearby(try_nearby, root, *sources, &landings);
+                        }
                     }
 
                     else
@@ -1149,7 +1154,7 @@ std::span<const BackwardResolveSource> indexedReverseLandings(
 } // namespace
 
 // Visit each reachable typed node once inside the current Moving Crossbar.
-// Called by RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
+// Called by traceMovingConnection(), RouteDesign::sinkMoving() and RouteDesign::routeOutTry().
 bool Docking::visitLocalEndpoint(
     fpga::Tile &tile, int local, LocalSearchDirection direction,
     absl::FunctionRef<bool(const BackwardTerminalNode &)> available,
@@ -1202,7 +1207,7 @@ std::optional<LocalPath> Docking::compactEndpointPath(const TypedGroundingPath &
 }
 
 // Emit the exact internal arcs in physical route order.
-// Called by RouteDesign::sinkMoving(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
+// Called by traceMovingConnection(), RouteDesign::sinkMoving(), RouteDesign::routeOutTry() and appendLocalEndpointEdges().
 void Docking::appendLocalEndpointEdges(const TypedGroundingPath &path,
                                         LocalSearchDirection direction,
                                         std::vector<fpga::Wire> &edges)

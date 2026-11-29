@@ -93,7 +93,11 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      the trace tries its fast exits once the reached DST's Tile is within
      five Tiles of the sink's Tile. This is a square window with
      `max(abs(dx), abs(dy)) <= 5`. `traceMovingConnection()` uses the same
-     window for ordinary fixed sinks. The I/O window is described in item 3.4.
+     window for ordinary fixed sinks. Its direct checks also use
+     `Docking::visitLocalEndpoint()` for a typed path in the reached
+     Crossbar when compact Grounding fails. These checks remain available
+     after the shared nearby Docking allowance is spent.
+     The I/O window is described in item 3.4.
      A learned transit dead end may still Ground on any mapped terminal Tile.
 
 3. Docking.cpp forward Grounding from a placed sink back to the forward trace
@@ -108,8 +112,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      free physical landing DSTs by Tile. The reverse search intersects those
      DSTs with the first relay's arrivals that can reach its chosen SRC.
      Each expansion for this join uses the same Grounding budget as the
-     recursive search through longer paths to the exact anchor. Follow
-     resolved physical links only inside the Grounding window. `fullSearch()`
+     recursive search through longer paths to the exact anchor. Compact and
+     typed Grounding both check two-relay joins before the recursive approach.
+     Follow resolved physical links only inside the Grounding window. `fullSearch()`
      can follow any number of free intermediate LOCALs and JOINTs to the
      mapped input within the search budget. Check live occupancy and
      packed input reservations for each intermediate node.
