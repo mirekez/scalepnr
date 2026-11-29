@@ -1,6 +1,13 @@
 #include "FastSearch.h"
 #include "FullSearch.h"
 
+#ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
+#include "Device.h"
+#include "RouteNetBudget.h"
+#include "RouteTileVisit.h"
+#include "TraceRouteCommon.h"
+#endif
+
 #include <bit>
 
 namespace pnr
@@ -140,7 +147,7 @@ int nextSource(fpga::Coord angle, FastSearchCursor &cursor)
 
 // Select one available SRC in angle order from the caller's live mask.
 // Called by FullSearch::orderedSrcNodes(), RouteDesign::routeOutTry(), RouteDesign::visitTakeoffJumps(),
-// RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(), RouteRepair::next(),
+// RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(),
 // TraceRouteForward::candidates() and fastSearch(), with calls in angle_priority.cpp.
 int fastSearch(const fpga::CBType &, fpga::Coord angle,
                FastSearchCursor &cursor, const NodeMask &allowed)
@@ -310,7 +317,7 @@ CrossbarBridge fastSearch(CrossbarBridgeCursor &cursor, const NodeMask &locals,
 }
 
 // Borrow the three direct-connectivity masks for this arrival node.
-// Called by TraceRouteForward::next(), with calls in angle_priority.cpp.
+// Called by TraceRouteForward::next() and fastSearch(), with calls in angle_priority.cpp.
 ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
                                       fpga::CBNodeNameType arrival, int node)
 {
@@ -342,7 +349,8 @@ static void startForwardExits(const fpga::CBType &type,
                               const fpga::CBState &state,
                               const NodeMask &pin_leases,
                               const NodeMask &excluded,
-                              fpga::CBNodeNameType arrival_type, int arrival)
+                              fpga::CBNodeNameType arrival_type, int arrival,
+                              const NodeMask *shared_sources)
 {
     const auto locals = masks.locals & ~(state.local_busy.local | pin_leases);
     NodeMask local_sources;
@@ -373,8 +381,10 @@ static void startForwardExits(const fpga::CBType &type,
     keepAvailable(cursor.exits, [&](int word)
     {
         const auto joint_sources = joint >= 0 ? type.valid_src_nodes.words[word] : 0;
-        return (masks.sources.words[word] | local_sources.words[word] | joint_sources) &
-               ~(state.src_busy.jump.words[word] | excluded.words[word]);
+        const auto shared = shared_sources ? shared_sources->words[word] : 0;
+        const auto free = (masks.sources.words[word] | local_sources.words[word] | joint_sources) &
+                          ~state.src_busy.jump.words[word];
+        return (free | shared) & ~excluded.words[word];
     });
 }
 
@@ -416,13 +426,13 @@ static CrossbarBridge forwardBridgeToSource(const fpga::CBType &type,
 }
 
 // Rank all one-bridge and direct SRC exits on the same angle table.
-// Called by TraceRouteForward::next(), with calls in angle_priority.cpp.
-ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
+// Called by both forward fastSearch() entry points.
+static ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
                             fpga::CBNodeNameType arrival_type, int arrival,
                             const ForwardSearchMasks &masks,
                             ForwardHopCursor &cursor, const fpga::CBState &state,
                             const NodeMask &pin_leases, bool probe_local_terminal,
-                            const NodeMask &excluded)
+                            const NodeMask &excluded, const NodeMask *shared_sources)
 {
     if (arrival_type == fpga::CB_NODE_SRC)
     {
@@ -450,7 +460,7 @@ ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
 
     if (!cursor.exits.initialized)
         startForwardExits(type, masks, cursor, state, pin_leases, excluded,
-                          arrival_type, arrival);
+                          arrival_type, arrival, shared_sources);
 
     for (;;)
     {
@@ -466,10 +476,110 @@ ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
         if (cursor.source < 0)
             return {};
         cursor.bridges_to_source = {cursor.first_local, cursor.first_joint};
+        if (shared_sources && shared_sources->testBit(cursor.source))
+            return {fpga::CB_NODE_SRC, cursor.source, {}};
         if (masks.sources.testBit(cursor.source) &&
             !state.src_busy.jump.testBit(cursor.source) && !excluded.testBit(cursor.source))
             return {fpga::CB_NODE_SRC, cursor.source, {}};
     }
 }
+
+// Rank direct and one-bridge hops for ordinary forward tracing.
+// Called by TraceRouteForward::next() and angle_priority.cpp.
+ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
+                            fpga::CBNodeNameType arrival_type, int arrival,
+                            const ForwardSearchMasks &masks,
+                            ForwardHopCursor &cursor, const fpga::CBState &state,
+                            const NodeMask &pin_leases, bool probe_local_terminal,
+                            const NodeMask &excluded)
+{
+    return fastSearch(type, angle, arrival_type, arrival, masks, cursor, state,
+                      pin_leases, probe_local_terminal, excluded, nullptr);
+}
+
+#ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
+// Follow one Tile hop at a time using the caller's endpoint and live route claims.
+// Called by RouteRepair::searchGap(), RouteRepair::joinGapBackward() and fastSearch().
+bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position,
+                const SearchJump *proof, bool replaying)
+{
+    if (!RouteNetBudget::enterSearch(search.net_budget) || search.stopped())
+        return false;
+    const RouteTileVisit root{position.depth == 0 && !replaying ? &position.tile : nullptr};
+    if (!root.accepted)
+        return false;
+    CrossbarSearchLimits limits;
+    const auto step = search.enter(search, position, limits, replaying);
+    if (step == SearchStep::stop || step == SearchStep::done)
+        return step == SearchStep::done;
+
+    auto &tile = position.tile;
+    bool joined = false;
+    const auto jump = [&](CrossbarExit exit)
+    {
+        fpga::Device::JumpTargetCursor cursor;
+        fpga::TileJumpTarget target;
+        while (search.has_capacity() && !search.stopped() &&
+               fpga::Device::current().nextJumpTarget(tile, exit.src, cursor, target))
+        {
+            if (proof && (target.tile != &proof->landing || target.dst_node != proof->dst))
+                continue;
+            const RouteTileVisit entrance{!replaying && target.tile != &tile ? target.tile : nullptr};
+            if (!entrance.accepted)
+                continue;
+            const auto label = search.visit(position, exit, target);
+            if (!label)
+                continue;
+            const SearchPosition child{*target.tile, target.dst_node, *label, position.depth + 1};
+            joined = fastSearch(search, child, proof ? proof->suffix : nullptr, replaying);
+            search.backtrack(position, target);
+            if (joined)
+                return true;
+        }
+
+        return !search.has_capacity() || search.stopped();
+    };
+
+    if (replaying)
+    {
+        if (proof && !limits.used_sources.testBit(proof->exit.src) &&
+            !limits.used_locals.testBit(proof->exit.local) &&
+            !limits.used_joints.testBit(proof->exit.joint) &&
+            !limits.used_joints.testBit(proof->exit.joint2))
+            jump(proof->exit);
+    }
+    else if (step == SearchStep::full)
+        fullSearch(tile, position.dst, limits, jump);
+    else
+    {
+        const auto connected = forwardSearchMasks(*tile.cb_type, fpga::CB_NODE_DST, position.dst);
+        const NodeMask joints = connected.joints & ~limits.used_joints;
+        const NodeMask blocked_locals = tile.pin_state.leased_nodes | limits.used_locals;
+        const ForwardSearchMasks masks{connected.sources, connected.locals, joints};
+        ForwardHopCursor cursor;
+        while (search.has_capacity() && !search.stopped())
+        {
+            const auto choice = fastSearch(*tile.cb_type, search.aim - tile.coord, fpga::CB_NODE_DST,
+                position.dst, masks, cursor, tile.cb, blocked_locals, false,
+                limits.used_sources, &limits.shared_sources);
+            if (choice.node < 0)
+                break;
+            CrossbarExit exit{choice.node};
+            if (choice.bridge.type == fpga::CB_NODE_LOCAL)
+            {
+                exit.local = choice.bridge.node;
+                if (exit.local >= 0 && inputLocalReserved(tile, exit.local))
+                    continue;
+            }
+            else
+                exit.joint = choice.bridge.node;
+            if (jump(exit))
+                break;
+        }
+    }
+
+    return joined;
+}
+#endif
 
 } // namespace pnr

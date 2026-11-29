@@ -817,8 +817,8 @@ inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
 
 // Count each expansion in the corresponding routing engine.
 // Called by Docking::TerminalSearch::trace(), DriverDockingSearch::next(),
-// DriverDockingSearch::visitBlockedJumps(), RouteRepair::next(), RouteRepair::repairFromSource(),
-// RouteRepair::traceNearbyGapBackward(), TraceRouteBackward::next(), TraceRouteForward::next(),
+// DriverDockingSearch::visitBlockedJumps(), RouteRepair::visitGapHop(), RouteRepair::searchFromDriver(),
+// TraceRouteBackward::next(), TraceRouteForward::next(),
 // dockGroundingFromSink(), dockPrivateInputInTile(), repairThroughContinuedTakeoff(), routeBackwardToTakeoff()
 // and visitTypedGroundingEntries().
 inline void countRouteSearchExpansion(RouteSearchEngine engine)

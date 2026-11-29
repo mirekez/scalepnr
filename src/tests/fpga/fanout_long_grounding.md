@@ -1,30 +1,30 @@
 # fanout_long_grounding
 
-Verify Fanout can Ground through a four-JOINT chain after a cut.
-The replacement must connect both endpoints at their original positions.
+Preserve foreign transit when a captured long Grounding lies outside the GAP.
 
 ## Fixture
 
-Use the captured three-hop witness in the source and sink neighborhood.
-Install a protected Takeoff on the requester's old approach.
-Install the real transit owner on the first jump of the witness.
-Keep the victim's two existing gaps.
-Give the victim independent paths through its old gaps and after the new cut.
-Remove one link of the terminal JOINT chain in each failure control.
+- Keep the requester fragments and the exact cut near its Takeoff.
+- Another source owns the cut SRC through a completed Takeoff.
+- The remote terminal approach uses a four-JOINT Grounding chain.
+- The source restart behind that approach needs foreign transit.
+- Keep the victim route and its own recorded GAPs in the fixture.
 
 ## Checks
 
-Complete the three-hop replacement through all four JOINTs.
-Preserve the protected Takeoff binding.
-Require a fully connected replacement before releasing the busy nodes.
-Keep the original endpoints of the displaced transit.
-Finish all three victim gaps as part of the requesting call.
-Leave no deferred repair for the affected transit.
-Reject a cut while route preemption is disabled.
-Preserve the protected transit when ownership forbids the cut.
-Audit physical continuity and each live lease.
+- The independent reachability audit cannot use the foreign transit.
+- A failed raw GAP attempt preserves the retained binding and leases.
+- Run the production wrapper with endpoint preemption enabled.
+- The released connection is queued as an ordinary task in the same stage.
+- The wrapper performs zero preemptions for the unavailable GAP.
+- The protected Takeoff and foreign transit stay exactly as installed.
+
+## Run
+
+`ctest --test-dir build -R '^fpga.fanout_long_grounding$' --output-on-failure`
 
 ## History
 
-Provide three repair bypasses for the displaced binding.
-Keep the terminal JOINT chain as the focus of the requesting route.
+Kept the captured terminal geometry while enforcing GAP-only Repair.
+
+Connectivity and names are vendor-agnostic.

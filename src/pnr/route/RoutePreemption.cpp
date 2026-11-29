@@ -2142,7 +2142,7 @@ bool visitNodeOwners(Tile &tile, CBNodeNameType node_type, int node,
 } // namespace
 
 // Check the matching owners of a typed Tile node against the supplied condition.
-// Called by RouteRepair::next(), RouteRepair::repairFromSource(), releaseFragmentWithOwners() and
+// Called by RouteRepair::visitGapHop(), RouteRepair::repairFromSource(), releaseFragmentWithOwners() and
 // releaseTypedNode(), with calls in owner_working_set.cpp and ownership_query_work.cpp.
 bool fpga::RouteOwnerQueries::allMatch(
     Tile &tile, CBNodeNameType type, int node,
@@ -2282,7 +2282,7 @@ bool fpga::RouteOwnerQueries::allMatch(
 // RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(),
 // RouteRepair::run(), allNetOwnersMatch(), attachSharedDestinationLocalFanout(), auditRouteReachability(),
 // extendPartialRoute(), groundFromSiblingLanding(), localRouteNodeOwnedByNet(), movingConnectedPrefixSize() and
-// reuseCompletedDestinationInput(), with calls in 6.1_close_nearby_gap.cpp, fanout_gap_replay.cpp,
+// reuseCompletedMovedInput(), with calls in 6.1_close_nearby_gap.cpp, fanout_gap_replay.cpp,
 // fanout_numeric_grounding.cpp, fanout_shared_input_repair.cpp, fixed_endpoint_preemption.cpp,
 // lease_release_owner_work.cpp, moving_local_gap_routing.cpp, moving_partial_routing.cpp,
 // moving_terminal_ownership.cpp, moving_test.cpp, ownership_query_work.cpp, partial_preemption.cpp,
@@ -2339,8 +2339,7 @@ bool fpga::allNetOwnersMatch(
 // fanout_transit_local.cpp, moving_numeric_input_anchor.cpp, moving_test.cpp, owner_working_set.cpp,
 // ownership_query_work.cpp, packing_perf.cpp, recursive_moving.cpp, repair_prefixes.cpp, routing_test.cpp,
 // source_candidate_inputs.cpp, source_fallback_precedence.cpp, source_input_branch_preemption.cpp,
-// source_input_frontier.cpp, source_shared_terminal.cpp, src/tests/pnr/pnr.cpp and truncated_shared_prefix.cpp,
-// also exercised by 6.3_repair_shared_input_gap.cpp.
+// source_input_frontier.cpp, source_shared_terminal.cpp, src/tests/pnr/pnr.cpp and truncated_shared_prefix.cpp.
 bool fpga::unrouteNetRoute(rtl::Net &net, size_t route_binding_index)
 {
     RouteHistoryScope history(&net, __func__);
@@ -2976,8 +2975,7 @@ bool fpga::unrouteNetRouteFromNodes(rtl::Net &net, size_t route_binding_index,
 // basic_grounding_detour.cpp, destination_direct_move.cpp, fanout_docking_owner.cpp, fanout_gap_replay.cpp,
 // fanout_shared_terminal_gap.cpp, grounding_preemption.cpp, lease_release_owner_work.cpp,
 // moving_foreign_victim.cpp, moving_preemption_cycle.cpp, moving_test.cpp, partial_preemption.cpp,
-// source_fallback_precedence.cpp and truncated_shared_prefix.cpp,
-// also exercised by 6.3_repair_shared_input_gap.cpp.
+// source_fallback_precedence.cpp and truncated_shared_prefix.cpp.
 bool fpga::unrouteNetRoutesFromNodes(const std::vector<NetRouteRef> &victims,
                                      const std::vector<RouteCutNode> &cuts,
                                      bool preserve_downstream,

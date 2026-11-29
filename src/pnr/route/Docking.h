@@ -822,7 +822,7 @@ bool materializeDockingBridge(const DockingBridgeBlocker &bridge,
 
 // Bidirectional grounding fallback: connect a routed forward frontier to one destination-entry rail by exploring only loaded crossbar masks and jump deltas.
 // Called by Docking::visitBackwardTerminals(), DriverDockingSearch::next(),
-// RouteDesign::routeFanoutConnection(), RouteRepair::traceNearbyGapBackward(),
+// RouteDesign::routeFanoutConnection(),
 // TraceRouteBackward::tryFixedDriverDocking(), dockGrounding(), dockIOB(),
 // traceFixedConnection() and traceMovingConnection().
 //

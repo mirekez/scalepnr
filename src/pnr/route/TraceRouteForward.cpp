@@ -48,7 +48,7 @@ bool canGroundMarkedLanding(const Docking &docking, fpga::Tile &tile,
 // Check a learned dead end while allowing a jump that reaches the destination Tile.
 // Called by RouteDesign::repairTaskGapsImpl(), RouteDesign::routeOutTry(),
 // RouteRepair::RepairSuccessorSearch::sourceAvailable(),
-// RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(), RouteRepair::next(),
+// RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(),
 // RouteRepair::repairFromSource() and extendTree(), with calls in fanout_gap_replay.cpp.
 // Each physical landing can have a different Tile and dead-end state.
 //

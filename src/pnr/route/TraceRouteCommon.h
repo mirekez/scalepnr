@@ -62,7 +62,7 @@ inline bool canLeaseJump(const fpga::CBState &cb, int dst, int src, int joint,
 }
 
 // Select exact JOINTs before a Takeoff or transit jump to an SRC.
-// Called by RouteDesign::visitTakeoffJumps(), RouteRepair::traceNearbyGapBackward(),
+// Called by RouteDesign::visitTakeoffJumps(),
 // dumpBackwardTerminalReport(), routeBackwardToTakeoff() and selectGroundingJoint().
 inline int selectJointToSrc(const fpga::Tile &tile,
                             fpga::CBNodeNameType from_type, int from_node,

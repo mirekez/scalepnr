@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FullSearch.h"
 #include "RoutePreemption.h"
 
 #include <absl/functional/function_ref.h>
@@ -146,11 +147,9 @@ using RepairGroundingPreemption =
     std::function<bool(Tile &sink, int local,
                        const pnr::GroundingTerminalPath &entry, bool commit,
                        std::vector<RouteCutNode> &released)>;
-using RepairIncomingSourceVisitor =
-    std::function<void(Coord, CBNodeNameType, int)>;
+using RepairIncomingSourceVisitor = pnr::VisitIncomingSource;
 // Physical jump and resolved LOCAL predecessors; no live ownership is cached.
-using RepairIncomingSources = std::function<void(
-    Coord, CBNodeNameType, int, const RepairIncomingSourceVisitor &)>;
+using RepairIncomingSources = pnr::IncomingSources;
 
 // Repair one physical binding while preserving its retained route and leases.
 struct RouteRepair
@@ -289,6 +288,7 @@ struct RouteRepair
         int dst = -1;
         int joint = -1;
         int joint2 = -1;
+        int local = -1;
     };
 
     struct RepairPhaseTimer
@@ -319,10 +319,10 @@ struct RouteRepair
         // Add a count to the selected repair statistic when profiling is active.
         // Called by RouteRepair::RepairPhaseTimer::RepairPhaseTimer(), RouteRepair::RepairPhaseTimer::expand(),
         // RouteRepair::RepairPhaseTimer::~RepairPhaseTimer(), RouteRepair::collectSharedRepairEdges(),
-        // RouteRepair::next(), RouteRepair::searchFromDriver() and RouteRepair::run().
+        // RouteRepair::enterGap(), RouteRepair::visitGapHop(), RouteRepair::searchFromDriver() and RouteRepair::run().
         void add(RepairCounter counter, uint64_t amount = 1);
         // Record a search expansion and track which repair nodes were expanded.
-        // Called by RouteRepair::next(), RouteRepair::searchFromDriver() and RouteRepair::traceNearbyGapBackward().
+        // Called by RouteRepair::enterGap(), RouteRepair::joinGapBackward() and RouteRepair::searchFromDriver().
         void expand(const RepairNode &node);
         // Accumulate elapsed time for the active repair phase.
         // Called by RouteRepair::RepairPhaseTimer::RepairPhaseTimer(), RouteRepair::RepairPhaseTimer::next() and RouteRepair::RepairPhaseTimer::~RepairPhaseTimer().
@@ -364,7 +364,6 @@ struct RouteRepair
         bool new_start;
         bool debug_repair;
         size_t label_limit;
-        bool angle_from_fork = false;
         std::vector<GapStep> steps;
         // Active DSTs grouped by Tile. A nonzero value identifies the
         // child label that records this DST's outgoing hop.
@@ -373,7 +372,7 @@ struct RouteRepair
         Wire grounding;
 
         // Read the selected jumps in driver-to-sink order.
-        // Used by run() and the GAP search once next() reaches the boundary.
+        // Called by RouteRepair::run() once the search reaches the boundary.
         void buildBridge(std::vector<Wire> &bridge) const;
 
         // Reused only for the last expanded incoming DST.
@@ -383,27 +382,28 @@ struct RouteRepair
         int shared_dst = -1;
     };
 
-    // One physical jump and its optional LOCAL bridge in a retained-DST proof.
-    struct GapHop
-    {
-        int src;
-        Tile &landing;
-        int dst;
-        const GapHop *suffix;
-        int local_relay = -1;
-    };
-
-    // Trace from the retained DST to the landing where the forward path entered its repair window.
-    // Called by RouteRepair::next().
-    void traceNearbyGapBackward(GapSearch &search, size_t anchor_index, pnr::RouteNetBudget *net_budget);
-    // Search forward from the current repair DST to the retained boundary.
-    // Called by RouteRepair::next(), RouteRepair::run() and RouteRepair::traceNearbyGapBackward().
-    bool next(GapSearch &search, size_t i, pnr::RouteNetBudget *net_budget, const GapHop *hop = nullptr,
-              bool replaying = false);
+    // Bind retained route boundaries and ownership checks to the shared engines.
+    // Called by RouteRepair::run().
+    void searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget);
+    // Validate reverse candidates against the forward lease and exact join rules.
+    // Called by RouteRepair::searchGap().
+    bool joinGapBackward(GapSearch &search, const pnr::SearchPosition &anchor,
+                         const pnr::ForwardRouteSearch &forward);
+    // Prepare live path claims and test the exact retained boundary.
+    // Called by RouteRepair::searchGap().
+    pnr::SearchStep enterGap(GapSearch &search, const pnr::SearchPosition &position,
+                            pnr::CrossbarSearchLimits &limits);
+    // Validate a physical departure and record it for the GAP splice.
+    // Called by RouteRepair::searchGap().
+    std::optional<size_t> visitGapHop(GapSearch &search, const pnr::SearchPosition &position,
+                                     pnr::CrossbarExit exit, const TileJumpTarget &target);
+    // Find the exact currently leased departures of this GAP's source tree.
+    // Called by RouteRepair::enterGap() and RouteRepair::visitGapHop().
+    static const NodeMask &sharedGapExits(GapSearch &search, Tile &tile, int dst);
 
     // Build a typed repair-node key from Tile coordinates and a node number.
-    // Called by RouteRepair::RepairSuccessorSearch::sourceAvailable(), RouteRepair::next(),
-    // RouteRepair::searchFromDriver(), RouteRepair::run() and RouteRepair::traceNearbyGapBackward().
+    // Called by RouteRepair::RepairSuccessorSearch::sourceAvailable(), RouteRepair::enterGap(),
+    // RouteRepair::joinGapBackward(), RouteRepair::searchFromDriver(), RouteRepair::visitGapHop() and RouteRepair::run().
     static RepairNode repairNode(Coord at, int type, int node);
     // Extract the Tile coordinates from a repair-node key.
     // Called by RouteRepair::RepairSuccessorSearch::localExits(),
@@ -414,14 +414,14 @@ struct RouteRepair
     // Called by RouteRepair::searchFromDriver() and RouteRepair::run().
     static bool repairNodeLeased(const CBState &state, int kind, int id);
     // Read the active trace at each decision so a deadline window can start Write selected repair decisions and their live Tile snapshots.
-    // Called by RouteRepair::next(), RouteRepair::searchFromDriver() and RouteRepair::run().
+    // Called by RouteRepair::enterGap(), RouteRepair::visitGapHop(), RouteRepair::searchFromDriver() and RouteRepair::run().
     // Each reported endpoint has its own typed node and coordinate.
     static void traceRepairDecision(std::string_view phase,
                                     const RepairNode &from,
                                     const RepairNode &to,
                                     std::string_view result);
     // Find the exact departures already carried by the physical source at this DST.
-    // Called by RouteRepair::next().
+    // Called by RouteRepair::sharedGapExits().
     static void collectSharedRepairEdges(Tile &tile, int dst,
                                          const rtl::NetRouteBinding &source,
                                          NodeMask &found, SharedRepairEdges &edges);

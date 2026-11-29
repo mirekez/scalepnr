@@ -156,7 +156,7 @@ bool netBindingIsVoid(const rtl::Net &net, const rtl::NetRouteBinding &binding);
 // RouteDesign::sourceTreeRouteCount(), RouteDesign::sourceTreeTouchesFinishedInst(),
 // RouteDesign::unrouteSourceTree(), TaskCongestionDiagnostic::definition(),
 // attachSharedDestinationLocalFanout(), completeIndexedFanoutSeedBindings(), completeSourceBindings(),
-// hasCompleteSourceExitBinding(), incompleteMovingSourceBindings(), reuseCompletedDestinationInput() and
+// hasCompleteSourceExitBinding(), incompleteMovingSourceBindings(), reuseCompletedMovedInput() and
 // traceMovingConnection().
 bool samePhysicalSource(const rtl::Inst *left, const std::string &left_port,
                         const rtl::Inst *right, const std::string &right_port);
@@ -187,12 +187,12 @@ bool hasCompleteSourceExitBinding(rtl::Inst &inst, const std::string &port);
 // Tile, crossbar and endpoint checks.
 // Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
 // RouteDesign::repairTaskGapsImpl(), RouteDesign::routeFanoutConnection(), RouteOwnerQueries::allMatch(),
-// RouteRepair::collectSharedRepairEdges(), RouteRepair::next(), RouteRepair::repairFromSource(),
+// RouteRepair::collectSharedRepairEdges(), RouteRepair::repairFromSource(),
 // attachNetRoute(), attachSharedDestinationLocalFanout(), auditRouteCompletion(), auditTileCongestionImpl(),
 // canPreemptNetRouteFromNodes(), commitPreparedRoute(), dumpContinuationOptionsLog(),
 // dumpRouteFragmentDiagnostics(), firstTakeoffEnd(), logDockingBackwardState(), movingConnectedPrefixSize(),
 // netNodeBindingSummary(), preserveSurvivingSourcePrefix(), retainedRoutePrefixSize(),
-// reuseCompletedDestinationInput(), routeNodeCut(), routeUsesNode(), samePhysicalFragment(),
+// reuseCompletedMovedInput(), routeNodeCut(), routeUsesNode(), samePhysicalFragment(),
 // srcOwnerBindingForDump() and traceHistoryOwnerLookup().
 bool sameCoord(const fpga::Coord &a, const fpga::Coord &b);
 // Calculate Manhattan distance between two Tile coordinates.
@@ -284,7 +284,7 @@ bool numericRouteEdgeExists(const fpga::Wire &wire);
 // bindingHasRoutedSourceExit(), collectIncompleteIncidentRouteTasks(), collectIncompleteRouteTasks(),
 // countIncompleteRouteBindings(), dumpBasicUnfinishedDiagnosticsLog(), dumpFullRoutingState(), dumpRouteTask(),
 // findBoundRoute(), incompleteMovingSourceBindings(), logMalformedRouteTrees(), netHasCompleteRouteExcept(),
-// proveConstCanUseOtherWay() and reuseCompletedDestinationInput().
+// proveConstCanUseOtherWay() and reuseCompletedMovedInput().
 bool routeIsComplete(const std::vector<fpga::Wire> &route);
 // Count Crossbar fragments in a stored route.
 // Called by RouteDesign::logRouteTaskDecision(), RouteDesign::routeDesign(),
@@ -604,7 +604,7 @@ NodeMask routeTileEndpointNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
 // RouteDesign::tryCompleteMovingSourcePrefix(), attachSharedDestinationLocalFanout(),
 // auditMovingInputFailure(), dumpContinuationOptionsLog(), dumpTargetCandidateSummaryLog(),
 // dumpTaskLastHopOptions(), extendPartialRoute(), logTargetTileEntryTable(), moveTrunkSink(),
-// reuseCompletedDestinationInput() and traceMovingConnection().
+// reuseCompletedMovedInput() and traceMovingConnection().
 NodeMask routeTileInputNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
                              const std::string &port);
 
@@ -614,7 +614,7 @@ NodeMask routeTileInputNodes(const fpga::Tile &route_tile, rtl::Inst &inst,
 // RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(),
 // RouteDesign::routePlacedConnection(), RouteDesign::tryCompleteMovingSourcePrefix(),
 // auditMovingInputFailure(), dumpRouteTileCandidates(), dumpTargetCandidateSummaryLog(), extendPartialRoute(),
-// logTargetTileEntryTable(), moveTrunkSink(), reuseCompletedDestinationInput() and traceMovingConnection().
+// logTargetTileEntryTable(), moveTrunkSink(), reuseCompletedMovedInput() and traceMovingConnection().
 std::vector<fpga::Tile *>
 routeTileCandidates(rtl::Inst &inst, const std::string &port, bool output,
                     const fpga::Coord *preferred_target = nullptr);

@@ -6,9 +6,9 @@ namespace routing_engines
 namespace
 {
 
-// Finish a placed Fanout from a nearby branch or from its older branch by a detour.
-// Called by case711() with and without Grounding at the nearby branch.
-void checkNearbyBranch(bool near_branch_can_ground)
+// Repair a placed input from a nearby branch or from its older branch by a detour.
+// Called by case711() for both Moving stages and both Grounding options.
+void checkNearbyBranch(bool near_branch_can_ground, bool trunk_stage)
 {
     using namespace fpga;
     Mesh mesh;
@@ -34,9 +34,15 @@ void checkNearbyBranch(bool near_branch_can_ground)
     mesh.finalize();
     mesh.store(original, trunk);
 
-    mesh.router.moving_stage = true;
-    require(pnr::route_detail::traceMovingConnection(mesh.router, pending),
-            "Moving could not finish the Fanout from an existing branch");
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.moving_trunks_stage = trunk_stage;
+    const auto backward_before = work(Engine::moving_trunk);
+    std::vector inputs{pending};
+    std::string reason;
+    require(router.moveInputSources(inputs, &reason), reason);
+    require(work(Engine::moving_trunk) == backward_before,
+            "a placed input with a usable branch entered driver Moving");
     const Route short_path{trunk[0], trunk[1], trunk[2],
                            mesh.pin(near_branch, input_local, false)};
     expectPath(mesh.route(pending), near_branch_can_ground ? short_path : detour);
@@ -86,8 +92,10 @@ void checkDriverTakeoffAfterRetainedBranches()
 
 void case711()
 {
-    checkNearbyBranch(false);
-    checkNearbyBranch(true);
+    checkNearbyBranch(false, false);
+    checkNearbyBranch(true, false);
+    checkNearbyBranch(false, true);
+    checkNearbyBranch(true, true);
     checkDriverTakeoffAfterRetainedBranches();
 }
 // Prefer retained Grounding and retain a second Takeoff for a nested input.

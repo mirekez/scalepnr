@@ -44,6 +44,10 @@ void checkRepair()
     auto requester = connection(m, {3, 3}, {7, 3});
     const auto proposed = m.line({{3, 3}, {4, 3}, {7, 3}});
     const auto owner = occupyJump(m, proposed[1]);
+    Route exact_bypass(owner.original.begin(), owner.original.begin() + 3);
+    exact_bypass.push_back(m.jump(owner.original[3].from, owner.original[4].to,
+                                  owner.original[3].local, owner.original[4].dst));
+    exact_bypass.insert(exact_bypass.end(), owner.original.begin() + 5, owner.original.end());
     m.finalize();
     m.router.route_preemption_enabled = true;
     pnr::RouteDesign::BlockingRouteRepair repair(m.router, requester, true);
@@ -53,7 +57,7 @@ void checkRepair()
     m.store(requester, proposed);
     require(repair.finish(true), "blocking repair did not finish the cut binding");
     expectPath(m.route(requester), proposed);
-    expectPath(m.route(owner.task), owner.bypass);
+    expectPath(m.route(owner.task), exact_bypass);
     require(m.router.pending_route_todo.empty(), "repair deferred the cut binding");
     m.audit();
 }

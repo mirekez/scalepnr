@@ -1,30 +1,30 @@
 # fanout_private_grounding
 
-Purpose: replace retained Grounding from a newly reached DST.
-The source trace must be able to use its own reserved sink LOCAL.
-Implementation: `fanout_private_grounding_regression` in `fanout_gap_replay.cpp`.
-Run: `ctest --test-dir build -R '^fpga.fanout_private_grounding$' --output-on-failure`.
+Close exact GAPs while preserving private Grounding and same-source replicas.
 
-The retained route connects (22,32)/LOCAL156 to (12,37)/LOCAL111.
-Two GAPs interrupt its captured numeric path.
-A complete sibling independently owns the first four physical hops.
-A free six-hop alternative approaches the sink through DST263.
-Intermediate LOCAL128 and LOCAL184 are routing bridges, not cell pins.
-Variants keep the old two-JOINT Grounding or provide a direct sink arc.
-Shared and alias variants retain dependent copies of the interrupted input.
-The foreign-owner variant protects an unrelated connection to the sink.
+## Fixture
 
-Successful repair must use the six-hop physical path and retain the sink pin.
-Dependent same-source terminal routes must be updated together.
-Foreign terminal ownership must prevent replacement.
-The complete sibling must retain its original four-hop physical path.
-A missing final arc must prevent routing even with relaxed input rules.
-That disconnected control uses an independent fixture and keeps learned deadends.
-Immediate cancellation and a five-hop limit must prevent completion.
-An intermediate packed LOCAL reservation must also prevent completion.
-Ownership audits check leases, registrations and the deliberate foreign conflict.
+- A captured path has two GAPs and a mapped input LOCAL111.
+- The retained variant owns a two-JOINT Grounding on DST3848.
+- A second variant keeps the input LOCAL with a missing terminal approach.
+- Replicas include a sibling and an alias of the same physical driver.
+- The foreign-owner control carries a separate signal at the input.
 
-History: the original failure rejected a reached binding's own private sink.
-The regression also checks shared, alias and two-JOINT terminal variants.
-The disconnected control formerly restored topology after learning deadends.
-Independent fixtures now preserve immediate deadend marking without rollback.
+## Checks
+
+- Read-only probes check the captured alternate source path.
+- Failure and cancellation keep the original leases and owner state.
+- A new exact bypass reconnects the retained tail or a free terminal DST.
+- The two existing JOINT leases survive when Grounding was retained.
+- The physical alias and sibling replicas acquire the repaired GAP.
+- The foreign-owner control remains protected and lease audits pass.
+
+## Run
+
+`ctest --test-dir build -R '^fpga.fanout_private_grounding$' --output-on-failure`
+
+## History
+
+Replaced source-side restart with exact GAP closures at both recorded boundaries.
+
+Connectivity and names are vendor-agnostic.

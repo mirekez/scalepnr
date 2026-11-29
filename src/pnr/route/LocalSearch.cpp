@@ -47,7 +47,7 @@ bool localSearch(fpga::CBType &type, LocalSearchDirection direction,
 }
 
 // Select the first eligible short path between one LOCAL and one SRC or DST.
-// Called by CBType::canIn(), CBType::canOut(), RouteDesign::routeOutTry(), RouteRepair::next(),
+// Called by CBType::canIn(), CBType::canOut(), RouteDesign::routeOutTry(), RouteRepair::enterGap(),
 // dumpTaskLastHopOptions(), selectJointToSrc(), targetDstCanEnterPin() and traceFixedConnection(), with calls
 // in 7.1_moving_destination_find_place.cpp.
 std::optional<LocalPath> localSearch(fpga::CBType &type,

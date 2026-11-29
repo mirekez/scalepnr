@@ -3,17 +3,21 @@
 #include "Crossbar.h"
 #include <absl/functional/function_ref.h>
 #include <functional>
+#include <optional>
 #include <span>
 
 namespace fpga
 {
 struct Tile;
+struct TileJumpTarget;
+struct Wire;
 }
 
 namespace pnr
 {
 
 constexpr uint8_t COMBINATORIAL_TILE_VISIT_LIMIT = 2;
+struct RouteNetBudget;
 
 struct BackwardResolveSource
 {
@@ -53,6 +57,74 @@ struct BackwardCrossbarMasks
     fpga::CBType::StateTable<fpga::CBJumpState> joint_dsts;
 };
 
+// A departure and its optional in-Crossbar bridge.
+struct CrossbarExit
+{
+    int src;
+    int local = -1;
+    int joint = -1;
+    int joint2 = -1;
+};
+
+// A sequence of exact physical jumps supplied to a forward search.
+struct SearchJump
+{
+    CrossbarExit exit;
+    fpga::Tile &landing;
+    int dst;
+    const SearchJump *suffix;
+};
+
+struct CrossbarSearchLimits
+{
+    NodeMask used_sources;
+    NodeMask used_locals;
+    NodeMask used_joints;
+    NodeMask shared_sources;
+};
+
+struct SearchPosition
+{
+    fpga::Tile &tile;
+    int dst;
+    size_t label;
+    int depth = 0;
+};
+
+enum class SearchStep
+{
+    stop,
+    done,
+    fast,
+    full
+};
+
+// The caller supplies the finish condition, live route exemptions and diagnostics.
+struct ForwardRouteSearch
+{
+    fpga::Coord aim;
+    RouteNetBudget *net_budget;
+    absl::FunctionRef<SearchStep(const ForwardRouteSearch &, const SearchPosition &,
+                                 CrossbarSearchLimits &, bool)> enter;
+    absl::FunctionRef<std::optional<size_t>(const SearchPosition &, CrossbarExit, const fpga::TileJumpTarget &)> visit;
+    absl::FunctionRef<void(const SearchPosition &, const fpga::TileJumpTarget &)> backtrack;
+    absl::FunctionRef<bool()> stopped;
+    absl::FunctionRef<bool()> has_capacity;
+};
+
+using VisitIncomingSource = std::function<void(fpga::Coord, fpga::CBNodeNameType, int)>;
+using IncomingSources = std::function<void(
+    fpga::Coord, fpga::CBNodeNameType, int, const VisitIncomingSource &)>;
+
+// The caller provides the physical incoming index, budget and exact join proof.
+struct ReverseRouteSearch
+{
+    const IncomingSources &incoming;
+    absl::FunctionRef<bool(fpga::Tile &, int)> expand;
+    absl::FunctionRef<bool(fpga::Tile &, int, const SearchJump *)> join;
+    absl::FunctionRef<bool()> stopped;
+};
+
 // Vector enumeration belongs to bounded full search used by Docking and repair.
 // Crossbar loading retains ownership of the immutable connectivity tables.
 struct FullSearch
@@ -79,7 +151,7 @@ struct FullSearch
     connNames(const fpga::CBType &type, fpga::CBNodeNameType from_type,
               int from_value, fpga::CBNodeNameType to_type, int to_value);
     // Read the loaded SRC candidates reachable from a typed Crossbar node.
-    // Called by Docking::srcNodes(), FullSearch::orderedSrcNodes(), RouteRepair::next() and RouteRepair::run(), with calls in fanout_gap_replay.cpp.
+    // Called by Docking::srcNodes(), FullSearch::orderedSrcNodes(), RouteRepair::run(), with calls in fanout_gap_replay.cpp.
     static const std::vector<uint16_t> *srcNodes(const fpga::CBType &type,
                                                  fpga::CBNodeNameType from_type,
                                                  int from_value);
@@ -108,7 +180,7 @@ struct FullSearch
 
 // Enumerate each choice in numeric order until a visitor succeeds.
 // Called by Docking::TerminalSearch::trace(), Docking::TerminalSearch::tried_compact_path(),
-// DriverDockingSearch::blockedStart(), RouteRepair::next(), dockGroundingFromSink(), fullSearch(),
+// DriverDockingSearch::blockedStart(), dockGroundingFromSink(), fullSearch(),
 // routeBackwardToTakeoff() and visitBackwardPhysicalSources().
 // Each visitor result determines whether the remaining numeric interval must be searched.
 bool fullSearch(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit);
@@ -118,6 +190,17 @@ bool fullSearch(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit)
 // Set bits identify candidates, but success depends on visiting them in order and testing the callback.
 bool fullSearch(const NodeMask &mask, int begin, int end,
                 absl::FunctionRef<bool(int)> visit);
+// Enumerate each eligible direct, JOINT or LOCAL departure, with occupied reuse supplied by the caller.
+// Called by fastSearch() for a forward full-search step and by fullSearch() in reverse.
+bool fullSearch(fpga::Tile &tile, int dst, const CrossbarSearchLimits &limits,
+                absl::FunctionRef<bool(CrossbarExit)> visit, int exact_src = -1);
+// Follow physical predecessors from a target DST toward a caller-defined join.
+// Called by RouteRepair::joinGapBackward().
+bool fullSearch(const ReverseRouteSearch &search, fpga::Tile &tile, int dst, int max_hops);
+// Prepend an existing route's physical jumps to an exact reverse trace.
+// Called by RouteRepair::joinGapBackward() and fullSearch().
+bool fullSearch(std::span<const fpga::Wire> prefix, const SearchJump *suffix,
+                absl::FunctionRef<bool(const SearchJump *)> join);
 // Check whether both coordinate offsets fit the square search radius.
 // Called by DriverDockingSearch::land(), DriverDockingSearch::visitBlockedJumps(),
 // TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryFixedDriverDocking(),

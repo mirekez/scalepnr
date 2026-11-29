@@ -34,7 +34,7 @@ static void checkRegisterCluster(bool mandatory)
             "Moving grouped a mux and register differently from their packing dependency");
 }
 
-// Move a blocked sink to the first packable Grounding and repair its transit victim.
+// Move a blocked sink to a packable Grounding and check the invalidated transit victim.
 // Called by case83() with newly admitted and previously completed sinks.
 void checkSinkRelocation(bool free_old_ingress, bool previously_completed = false)
 {
@@ -112,29 +112,34 @@ void checkSinkRelocation(bool free_old_ingress, bool previously_completed = fals
     require(work(Engine::moving_trunk) > before,
             "no backward trace ran from the selected Grounding");
     expectPath(mesh.route(task), proposed);
-    expectPath(mesh.route(victim.task), victim.bypass);
+    require(mesh.route(victim.task).empty() && mesh.router.repair_restart_todo.size() == 1 &&
+                mesh.router.repair_restart_todo.front().net == victim.task.net,
+            "a blocked repair anchor did not release and requeue the victim");
     require(mesh.router.routeTaskIsComplete(const_input) &&
                 mesh.route(const_input).back().from == new_sink &&
                 !mesh.tile(old_sink).isPinNodeLeased(secondary_local),
             "the moved sink's Const input was not reconnected in the same call");
     require(mesh.router.route_stats.preempt_success == 1 &&
                 mesh.router.pending_route_todo.empty(),
-            "Grounding did not cut and repair the transit route in the same call");
+            "Grounding did not handle the cut in the same call");
     mesh.audit();
 }
 
-// Retry the sink when its second input or its feedback to the driver cannot connect.
+// Retry the sink and restore its output at the placed or newly moved consumer.
 // Called by case83() with newly admitted and previously completed sinks.
-void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = false)
+void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = false,
+                                    bool move_receiver = false)
 {
     Mesh mesh;
     const Coord source{3, 4}, control{3, 6}, old{7, 4}, first{8, 4}, selected{8, 5};
+    const Coord receiver_site{9, 7}, receiver_new{9, 8};
     auto &driver = mesh.cell(source, "driver", {{"O", true}, {"I0", false}});
     auto &other = mesh.cell(control, "other_driver", {{"O", true}});
     auto &sink = mesh.cell(old, "sink", {{"I0", false}, {"I1", false}, {"O", true}}, true);
     sink.outline.fixed = sink.pnr_completed = previously_completed;
-    auto &consumer = feedback ? driver : mesh.cell({9, 7}, "receiver", {{"I0", false}});
-    consumer.outline.fixed = driver.outline.fixed = true;
+    auto &consumer = feedback ? driver : mesh.cell(receiver_site, "receiver", {{"I0", false}}, move_receiver);
+    consumer.outline.fixed = !move_receiver;
+    driver.outline.fixed = true;
     mesh.packable(first);
     mesh.packable(selected);
     auto &trunk = mesh.net(driver, "O", sink, "I0", "trunk");
@@ -150,7 +155,9 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
     auto &output = mesh.net(sink, "O", consumer, "I0", "displaced_output");
     auto output_task = mesh.task(output, sink, consumer);
     auto original_output = mesh.line({old, {7, 7}, consumer.coord});
-    auto selected_output = mesh.line({selected, {8, 7}, consumer.coord});
+    auto selected_output = mesh.line({selected, {8, 7}, move_receiver ? receiver_new : consumer.coord});
+    if (move_receiver)
+        mesh.packable(receiver_new);
     mesh.finalize();
     mesh.store(output_task, original_output);
 
@@ -158,6 +165,8 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
     const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(complete, reason);
     require(sink.coord == selected, "the sink kept a placement with an unroutable second input");
+    if (move_receiver)
+        require(consumer.coord == receiver_new, "the displaced output did not move its downstream sink");
     expectPath(mesh.route(task), proposed);
     expectPath(mesh.route(input_task), secondary);
     expectPath(mesh.route(output_task), selected_output);
@@ -258,11 +267,11 @@ void checkOccupiedGroundingWithFreeIngress(bool typed_driver_approach)
     require(task.from->coord == driver && task.to->coord == sink,
             "the proven occupied Grounding should keep both placements");
     expectPath(mesh.route(task), proposed);
-    expectPath(mesh.route(victim.task), victim.bypass);
-    require(mesh.router.routeTaskIsComplete(victim.task) &&
+    require(mesh.route(victim.task).empty() && mesh.router.repair_restart_todo.size() == 1 &&
+                mesh.router.repair_restart_todo.front().net == victim.task.net &&
                 mesh.router.route_stats.preempt_success == 1 &&
                 mesh.router.pending_route_todo.empty(),
-            "the occupied entry's transit owner was not repaired in the requesting call");
+            "the occupied entry's transit owner was not released and requeued");
     mesh.audit();
 }
 
@@ -280,6 +289,7 @@ void case83()
     checkSinkRetryAfterInputFailure(false);
     checkSinkRetryAfterInputFailure(true);
     checkSinkRetryAfterInputFailure(false, true);
+    checkSinkRetryAfterInputFailure(false, false, true);
     checkPreviouslyAdmittedCellCanMoveAgain();
     checkOccupiedGroundingWithFreeIngress(false);
     checkOccupiedGroundingWithFreeIngress(true);

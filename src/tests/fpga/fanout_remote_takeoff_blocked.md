@@ -1,29 +1,30 @@
 # fanout_remote_takeoff_blocked
 
-Reject preemption of ordinary remote transit after Takeoff.
-An internal LOCAL bridge is part of the same connection.
+Reject the captured remote bypass when its second hop is also foreign transit.
 
 ## Fixture
 
-Use the remote Takeoff fixture with an occupied second jump.
-Install a real owner on that second jump outside Grounding.
-Make the first occupied jump a genuinely eligible Takeoff obstruction.
-Give the first victim an independent repair bypass.
-Keep the requester at its original source and sink.
-Map the intermediate LOCAL and candidate SRC through numeric arcs.
+- Load the same retained route as the remote Takeoff regression.
+- The original cut is disconnected from the source-side GAP boundary.
+- A possible driver restart would use a resolved intermediate LOCAL.
+- Install a real foreign owner on the second physical SRC of that route.
+- The second jump is outside Grounding and does not belong to the driver.
 
 ## Checks
 
-Require the whole connection to remain unfinished.
-Protect the real owner of the second hop.
-Keep the first victim's existing route when no complete path exists.
-Reject the candidate while the intermediate LOCAL is disconnected.
-Respect disabled preemption and protected owner controls.
-Keep the stored route and all live leases intact.
-Check no later routing task is published.
-Audit every registered owner after the failed search.
-Exercise successful first-hop preemption in the separate open case.
+- Raw GAP Repair rejects the disconnected retained boundary.
+- No leases move during the raw failure.
+- Managed Repair releases and queues the requesting physical connection.
+- The unrelated Takeoff and the occupied second hop survive intact.
+- The preemption counter stays at zero even with preemption enabled.
+- Audit registered owners for both independent signals.
+
+## Run
+
+`ctest --test-dir build -R '^fpga.fanout_remote_takeoff_blocked$' --output-on-failure`
 
 ## History
 
-Provide the first owner's repair bypass in both controls.
+Kept the extra transit owner as the control for remote endpoint policy.
+
+Connectivity and names are vendor-agnostic.

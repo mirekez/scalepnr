@@ -137,8 +137,7 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
       require(router.repair_restart_todo.size() == 1 &&
               router.repair_restart_todo.front().net == owner &&
               router.repair_restart_todo.front().from == owner_source &&
-              router.repair_restart_todo.front().to == owner_sink &&
-              router.repair_restarted_sources.size() == 1,
+              router.repair_restart_todo.front().to == owner_sink,
           "Moving did not queue exactly one fresh restart for the displaced owner");
       f.auditAll();
 
@@ -152,7 +151,6 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
       }
       require(router.route_stage_failed &&
               failure.find("current connection did not finish") != std::string::npos &&
-              router.repair_restarted_sources.size() == 1 &&
               moving_source_retries.empty() && router.moving_destination_todo.empty() &&
               router.pending_route_todo.empty() &&
               std::none_of(router.repair_restart_todo.begin(), router.repair_restart_todo.end(),

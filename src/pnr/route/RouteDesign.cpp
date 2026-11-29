@@ -545,7 +545,7 @@ NodeMask routeTileEndpointNodes(const Tile &route_tile, rtl::Inst &inst,
 // RouteDesign::tryCompleteMovingSourcePrefix(), attachSharedDestinationLocalFanout(),
 // auditMovingInputFailure(), dumpContinuationOptionsLog(), dumpTargetCandidateSummaryLog(),
 // dumpTaskLastHopOptions(), extendPartialRoute(), logTargetTileEntryTable(), moveTrunkSink(),
-// reuseCompletedDestinationInput() and traceMovingConnection().
+// reuseCompletedMovedInput() and traceMovingConnection().
 NodeMask routeTileInputNodes(const Tile &route_tile, rtl::Inst &inst,
                              const std::string &port)
 {
@@ -1270,7 +1270,7 @@ bool hasRoutableExitFromDst(Tile &tile, int dst_node)
 // RouteDesign::routeDistributedLocalTask(), RouteDesign::routeFanoutConnection(), RouteDesign::routeOutTry(),
 // RouteDesign::routePlacedConnection(), RouteDesign::tryCompleteMovingSourcePrefix(),
 // auditMovingInputFailure(), dumpRouteTileCandidates(), dumpTargetCandidateSummaryLog(), extendPartialRoute(),
-// logTargetTileEntryTable(), moveTrunkSink(), reuseCompletedDestinationInput() and traceMovingConnection().
+// logTargetTileEntryTable(), moveTrunkSink(), reuseCompletedMovedInput() and traceMovingConnection().
 std::vector<Tile *> routeTileCandidates(rtl::Inst &inst,
                                         const std::string &port, bool output,
                                         const Coord *preferred_target)
@@ -5327,16 +5327,6 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
         return true;
     }
 
-    if (moving_stage && reuseCompletedDestinationInput(task))
-    {
-        task.search.clear();
-        fanout_branch_indexes.clear();
-        route_changed = route_progress = true;
-        ++route_stats.completed;
-        ++route_stats.new_completed;
-        return true;
-    }
-
     if (task.fanout)
     {
         bool complete = routeFanoutTask(task, depth, probe);
@@ -6610,7 +6600,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         size_t prefixes_released = 0;
         std::string reason;
         route_recursion_budget = std::max(1, attempt_budget);
-        task_complete = moveUnfinishedTrunk(
+        task_complete = driverMoving(
             task, nullptr, &reason, &prefixes_released, &source_moved,
             &retryable);
         if (task_complete)
@@ -6646,7 +6636,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
             std::vector<RouteTask> affected;
             std::string reason;
             route_recursion_budget = std::max(1, attempt_budget);
-            task_complete = moveUnfinishedDestination(task, &affected, &reason, false);
+            task_complete = sinkMoving(task, &affected, &reason, false);
             // Initial work discovered by the move still uses the scheduler.
             // Cut bindings are repaired by this requesting task.
             for (const RouteTask &replacement : affected)

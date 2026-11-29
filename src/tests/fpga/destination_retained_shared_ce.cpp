@@ -151,7 +151,12 @@ void destination_retained_shared_ce_regression(bool foreign) {
   pnr::RouteDesign::RouteTask task{driver,sink,net,"O","CE",in.makeNetName()};
   task.fanout=true;task.endpoints_prepared=true;
   if(foreign)task.from=f.control;
-  bool done=r.routeNetTask(task);
+  else {
+    auto ordinary=task;
+    require(!r.routeNetTask(ordinary),"ordinary tracing reused the occupied input LOCAL");
+    f.auditAll();
+  }
+  bool done=r.repairMovedConnection(task, pnr::route_detail::MovingForwardProbe::before_endpoint_relocation);
   std::fprintf(stderr,"RETAINED_SHARED_CE done=%d foreign=%d continuations=%zu\n",
       done,foreign,size_t(r.route_stats.continuation_attempts));
   if(foreign) {require(!done,"borrowed a foreign CE terminal");f.auditAll();return;}

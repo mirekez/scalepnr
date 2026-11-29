@@ -153,11 +153,11 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      each with its own routes and outstanding cuts. Const uses its distributed
      local repair path.
    5.2. **Trace toward the retained boundary.** `RouteRepair::run()` starts
-     `RouteRepair::next()` at the GAP's starting DST. More than five Tiles
-     away on either axis, `fastSearch()` ranks exits toward the retained
-     boundary. The same recursion uses item 6.1 within five Tiles on both axes.
-     Active DSTs are indexed by Tile. Each frame checks SRC and JOINT claims
-     from earlier departures through that same Tile.
+     the shared `fastSearch()` at the GAP's starting DST. More than five Tiles
+     away on either axis it ranks direct exits and exits through one JOINT or
+     one LOCAL toward the retained boundary. Within five Tiles on both axes
+     it uses item 6.1. Repair tracks active departures by Tile and supplies
+     their SRC, JOINT, and LOCAL claims to the search.
    5.3. **Preserve other bus drivers.** Repair releases bindings for the
      failed physical driver and leaves other bits' drivers and cuts owned.
    5.4. **Identify the cut at a deadline.** While the GAP search runs, the
@@ -167,16 +167,14 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
 6. RouteRepair.cpp forward full 5x5
 
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
-     `RouteRepair::next()` enumerates departures with `FullSearch::srcNodes()`
-     and `fullSearch()`. At an internal boundary it rejoins the retained DST.
-     At a terminal it calls `localSearch()` for a free DST-to-LOCAL path
-     before `RouteRepair::run()` inserts the replacement into the route.
-     For two nearby retained DSTs, `traceNearbyGapBackward()` can follow
-     physical predecessors from the end when the reverse index is available.
-     When an angle-guided prefix enters the five-Tile window, the same search
-     can meet that landing. It can also join connected hops of a sibling there.
-     It can cross a free intermediate LOCAL between a DST and the next SRC.
-     It passes the selected jumps and relays to `next()` to verify the forward path.
+     forward `fullSearch()` enumerates direct, JOINT, and LOCAL choices.
+     Different bridges to the same SRC remain separate choices. At an internal
+     boundary Repair requires the exact retained DST. At a terminal it uses
+     `localSearch()` to Ground at the mapped LOCAL. When the reverse index is
+     available, backward `fullSearch()` can follow incoming physical jumps
+     from the retained DST to the forward anchor or meet an exact segment
+     carrying the same signal. The forward engine checks each jump and
+     its ownership before Repair inserts the replacement into the route.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
      keeps the connected prefix and the private end of a GAP. A preceding
@@ -214,9 +212,11 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    7.3. moving_destination_fix_other_inputs: **Other inputs and outputs.** Once the triggering input is routed,
      `fpga::invalidateMovedSinkRoutes()` removes obsolete private input
      suffixes and `unrouteSourceTree()` invalidates outputs whose drivers moved.
-     `moveInputSources()` routes the other inputs as in item 8.2. Endpoint
-     preemption cuts go through `BlockingRouteRepair::finish()` as in item 5.1.
-      Also should fix output recursively.
+     `moveInputSources()` and `rerouteMovedOutputs()` give each affected
+     connection one `repairMovedConnection()` attempt at its current
+     placements. If it fails, `driverMoving()` handles an input and
+     `sinkMoving()` handles an output. Endpoint preemption cuts go through
+     `BlockingRouteRepair::finish()` as in item 5.1.
    7.4. moving_destination_to_io: **Fixed or I/O sink.** `moveUnfinishedDestination()` can call
      `moveUnfinishedTrunk()` for an eligible upstream driver.
       Use fast tracing here and throw failed routing
@@ -277,11 +277,12 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Exhausting the backward trace returns a routing failure for the trunk.
    8.2. moving_source_fix_inputs: **Route other inputs after either move.** After the triggering route
      is established, `moveInputSources()` calls `routeConstantTasksImmediately()`
-     for constants and tries `routeNetTask()` at the current position for each
-     unfinished ordinary input. It calls the Moving Trunk search recursively
-     if that input still needs a route, repeating the Grounding and Takeoff
-     checks for its upstream driver. If the input exhausts its positions, the
-     enclosing search can try another placement and recheck its connections.
+     for constants. For each ordinary input, `repairMovedConnection()` can
+     reuse a completed same-source input LOCAL or branch from a nearby
+     source-connected route while both endpoints stay placed. If Repair
+     fails, `driverMoving()` searches for an upstream driver placement.
+     If the input exhausts its positions, the enclosing search can try
+     another placement and recheck its connections.
      While an enclosing repair owns a completed route, its driver stays placed.
      A nested trunk may use that Takeoff, and a nested input can Ground at the current placement.
      Published endpoint moves remain live during the next attempt. If the
@@ -291,7 +292,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      candidate starts before the backward search. This also applies when
      Moving destinations calls `moveInputSources()` for a relocated sink.
      Once that probe is exhausted, the backward search can find a Takeoff or
-     move an endpoint.
+     move the driver. When Trunks Moving moves the sink, its displaced
+     outputs also get one Repair attempt each before `sinkMoving()`.
    8.3. moving_trunks_move_grounding_preemption: **Find Grounding before moving the driver.**
      `moveUnfinishedTrunk()` first checks the sink's current placement. If
      it cannot start backward there, `moveTrunkSink()` visits resource Tiles
@@ -413,6 +415,14 @@ checks. A nested call for another net starts its own count and restores the
 enclosing call's count on return. A Docking join shares the entrance at the
 exact trace anchor.
 
+#### Moving primitives and routing reuse
+
+Currently we use recursive moving for inputs and ouputs in Trunks and Fanouts Moving (outputs need rerouting only in Trunks sink moving and any Fanouts moving). But lets include one repair attempt to all of these
+inputs and outputs rerouting cases after moving. If repair failed - then we're doing recursive moving of sinks in outputs and drivers in inputs. We should have 2 universal recursive functions for moving: driverMoving() and sinkMoving()
+and use them in described situations after repair attempt failed. Also they can be used during generic Trunks and Fanouts Moving root calls.
+
+We keep routing reuse provision (attaching to already routed same node's path nearby) only in Repair functions!!!
+
 ### Tracing (angle-guided) and routing (full search)
 
 **Angle-guided tracing (direction-driven routing):** try the target direction first, then nearby angles to go around obstacles; prefer short hops at the same angle.
@@ -516,7 +526,7 @@ Try free alternatives first. Protect Takeoff, Grounding and the current source t
 **Grounding preemption:** verify the free approach to the sink and its exact connection to the mapped input LOCAL. Only the final DST and JOINTs in the sink CB can require a cut. The rest of the path must use free or legitimately shared resources even inside the Docking window.
 
 **Repair:** `RouteRepair.h/.cpp` routes partially routed nets from a source-connected anchor to the nearest retained routed fragment, preserving unaffected prefixes and islands. If those boundaries cannot connect, repair may start earlier in the connected source tree and finish later along the retained suffix or at the sink.
-`RouteRepair::next` follows one GAP hop per recursive call. The parent keeps its next exit in a local cursor while the child searches from the next Tile's DST.
+`RouteRepair` supplies the GAP boundaries and ownership checks to the shared search engines. The parent search call keeps its next exit in a local cursor while the child searches from the next Tile's DST.
 Use angle-driven `fastSearch()` when the remaining square distance is greater than five Tiles. Use `fullSearch()` or Docking at distance five or less. Square distance is `max(abs(dx), abs(dy))`. Docking and RoutePreemption may call the repair API. The shared-prefix ownership check reports conflicting source trees without cutting them. The ordinary scheduler receives bindings released under item 5.1.
 
 `Wire.cpp` contains route-vector operations. Ownership, lease release, cut

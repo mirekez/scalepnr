@@ -1,0 +1,30 @@
+# destination_retained_shared_ce
+
+Repair a moved register input by reusing a completed same-source route.
+
+## Fixture
+
+- Two placed register inputs map to the same LOCAL in the new Crossbar.
+- One input already has a complete route from the shared physical driver.
+- The other has a retained prefix aimed at its old placement.
+- The retained prefix includes a same-Tile jump and a private detour.
+- Real route bindings own the occupied resources.
+
+## Checks
+
+- Require ordinary tracing to leave the occupied LOCAL for the Moving Repair entry.
+- Keep the source and the moved register at their current placements.
+- Attach the completed same-source route at the exact mapped LOCAL.
+- Mark the completed input as shared.
+- Preserve the sibling's route and its leases.
+- Release the obsolete private prefix.
+- Finish without preemption or continuation from the obsolete prefix.
+- Audit all Crossbar leases and owner registrations.
+
+## Control
+
+The foreign-source case uses the same fabric and a different driver identity.
+
+## History
+
+Updated to exercise Repair after same-input reuse moved into its entry point.

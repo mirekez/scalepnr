@@ -2102,6 +2102,10 @@ target_include_directories(scalepnr_repair_hash PUBLIC libs/abseil-cpp)
 set_property(SOURCE src/pnr/route/RouteRepair.cpp APPEND PROPERTY
     COMPILE_DEFINITIONS
         "$<$<BOOL:$<TARGET_PROPERTY:SCALEPNR_WITH_ROUTE_DESIGN>>:SCALEPNR_ROUTE_DESIGN_REPAIR>")
+# Small Crossbar fixtures use the local selectors without linking the Device search.
+set_property(SOURCE src/pnr/route/FastSearch.cpp src/pnr/route/FullSearch.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS
+        "$<$<BOOL:$<TARGET_PROPERTY:SCALEPNR_WITH_DEVICE_SEARCH>>:SCALEPNR_DEVICE_ROUTE_SEARCH>")
 # Scheduler-facing preemption also needs RouteDesign's task queue and stage state.
 set_property(SOURCE src/pnr/route/RoutePreemption.cpp APPEND PROPERTY
     COMPILE_DEFINITIONS
@@ -2127,6 +2131,7 @@ foreach(target IN LISTS scalepnr_targets)
             src/pnr/route libs/abseil-cpp)
     endif()
     if("src/fpga/Wire.cpp" IN_LIST target_sources)
+        set_property(TARGET ${target} PROPERTY SCALEPNR_WITH_DEVICE_SEARCH TRUE)
         foreach(route_source Docking RouteHelpers RoutePreemption RouteRepair TraceRouteForward RouteDiagnostic RouteDump TraceRouteBackward)
             set(route_file "src/pnr/route/${route_source}.cpp")
             if(NOT route_file IN_LIST target_sources)
