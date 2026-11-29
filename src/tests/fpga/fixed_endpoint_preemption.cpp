@@ -301,13 +301,21 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
           !f.device.getTile(2,1)->cb.src_busy.jump.testBit(140) &&
           !f.device.getTile(4,3)->cb.dst_busy.jump.testBit(220) &&
           !f.device.getTile(4,3)->isPinNodeLeased(94),
-          "exhausted Repair retained the displaced trunk's Takeoff, transit or Grounding");
+          "the failed restart kept the blocked trunk's Takeoff, transit or Grounding");
   require(sibling && fpga::isRouteComplete(*sibling) &&
-          f.device.getTile(0,0)->cb.src_busy.jump.testBit(102) &&
-          f.device.getTile(5,4)->cb.dst_busy.jump.testBit(223) &&
           f.device.getTile(5,4)->isPinNodeLeased(94) &&
-          f.tech.route.repair_restart_todo.empty(),
-          "independent sibling did not rebuild after the Basic trunk was deferred");
+          std::any_of(sibling->begin(), sibling->end(), [](const auto &hop) {
+            return hop.type==fpga::Wire::WIRE_CROSSBAR && hop.from==fpga::Coord{0,0} &&
+                   hop.to==fpga::Coord{5,4} && hop.jump==102 && hop.dst==223;
+          }),
+          "the reachable sibling did not rebuild its direct route in Basic");
+  const auto &suffixes=f.tech.route.fanout_route_todo;
+  require(f.tech.route.repair_restart_todo.empty() &&
+          std::none_of(suffixes.begin(), suffixes.end(), [&](const auto &task) {
+            return task.net==f.signal && task.from==f.source && task.to==f.stable &&
+                   task.from_port=="O" && task.to_port=="I0";
+          }),
+          "the completed sibling left stale restart or Fanout work");
   std::ostringstream after;
   fpga::dumpNetRouteHistory(*f.foreign,after);
   require(after.str()==protected_before.str(),"protected source route changed");
@@ -319,5 +327,5 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
   f.audit();
   std::puts("PROTECTED TAKEOFF CONTROL PASSED");
 }
-// Verify source restart releases the displaced trunk, rebuilds its sibling and preserves a foreign Takeoff.
-// Used by the fixed and movable protected endpoint controls.
+// Verify same-stage restart rebuilds the reachable sibling while preserving a foreign Takeoff.
+// Used by fixed_endpoint_takeoff_protected and moving_wire_first_takeoff_protected.
