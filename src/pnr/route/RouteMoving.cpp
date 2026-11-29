@@ -2589,7 +2589,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
     std::optional<fpga::CongestionAuditIndex> replay_ownership_index;
     std::function<void(const std::string &)> replay_picture =
         [](const auto &) {};
-    auto move_search_cancelled = [&]()
+    const std::function<bool()> move_search_cancelled = [&]()
     {
         // Bound diagnostic replay independently of the potentially huge real
         // search. Normal routing keeps its existing cancellation and search
@@ -4439,6 +4439,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
             };
 
             Docking docking{probe};
+            docking.search_cancel = &move_search_cancelled;
             docking.inspect_ineligible_arrivals = true;
             auto placement_resource = [&](const Tile &resource)
             {

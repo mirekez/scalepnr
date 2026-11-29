@@ -14,40 +14,54 @@ namespace routing_engines
 namespace
 {
 
-// Expire the routing stage on a selected Moving connection profile event.
-// Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput() and checkDeadlineBetweenQueuedTasks().
-class ExpireOnConnectionTrace : public std::streambuf
+// Expire the routing stage on a selected Moving trace event.
+// Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput(),
+// checkDeadlineOnPlacementAnchor() and checkDeadlineBetweenQueuedTasks().
+class ExpireOnMovingTrace : public std::streambuf
 {
+public:
+    enum class Trigger { connection_begin, fanout_end, placement_anchor };
+
+private:
     pnr::RouteDesign &router;
     std::streambuf *previous;
     std::string_view connection_name;
-    bool after_fanout;
+    Trigger trigger;
+    bool expired = false;
 
 public:
-    // Observe the existing profile stream while the regression runs.
-    // Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput() and checkDeadlineBetweenQueuedTasks().
-    explicit ExpireOnConnectionTrace(pnr::RouteDesign &route,
-                                     std::string_view connection_name,
-                                     bool after_fanout = false)
+    bool transit_after_expiration = false;
+
+    // Observe the existing trace stream while the regression runs.
+    // Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput(),
+    // checkDeadlineOnPlacementAnchor() and checkDeadlineBetweenQueuedTasks().
+    explicit ExpireOnMovingTrace(pnr::RouteDesign &route,
+                                 std::string_view connection_name,
+                                 Trigger trigger = Trigger::connection_begin)
         : router(route), previous(std::cout.rdbuf(this)),
-          connection_name(connection_name), after_fanout(after_fanout) {}
+          connection_name(connection_name), trigger(trigger) {}
 
     // Leave the current output stream in place for the rest of the runner.
     // Called on scope exit in the connection-profile fixtures.
-    ~ExpireOnConnectionTrace() override { std::cout.rdbuf(previous); }
+    ~ExpireOnMovingTrace() override { std::cout.rdbuf(previous); }
 
 private:
-    // Trigger cancellation when the selected connection starts or completes its Fanout.
-    // Called by std::cout when traceMovingConnection() writes its selected profile.
+    // Trigger cancellation on the selected trace event and observe subsequent transit.
+    // Called by std::cout when Moving writes its connection or placement trace.
     std::streamsize xsputn(const char *data, std::streamsize size) override
     {
         const std::string_view line(data, static_cast<size_t>(size));
-        const bool expire = after_fanout
-            ? line.starts_with("CONNECTION_END ") && line.contains(connection_name) &&
-                line.contains("success=true") && router.moving_stage && !router.moving_trunks_stage
-            : line.starts_with("CONNECTION_BEGIN ") && line.contains(connection_name);
+        transit_after_expiration |= expired && line.starts_with("FORWARD_STATE ");
+        const bool expire =
+            (trigger == Trigger::connection_begin && line.starts_with("CONNECTION_BEGIN ") &&
+                line.contains(connection_name)) ||
+            (trigger == Trigger::fanout_end && line.starts_with("CONNECTION_END ") &&
+                line.contains(connection_name) && line.contains("success=true") &&
+                router.moving_stage && !router.moving_trunks_stage) ||
+            (trigger == Trigger::placement_anchor && line.starts_with("FORWARD_ANCHOR "));
         if (expire)
         {
+            expired = true;
             router.route_stage_deadline_enabled = true;
             router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
         }
@@ -108,7 +122,7 @@ void checkDeadlineAfterPublishedMove()
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    ExpireOnConnectionTrace expire(router, "deadline_input");
+    ExpireOnMovingTrace expire(router, "deadline_input");
     std::string reason;
     const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
@@ -156,7 +170,7 @@ void checkDeadlineOnNestedOutput()
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    ExpireOnConnectionTrace expire(router, "deadline_output");
+    ExpireOnMovingTrace expire(router, "deadline_output");
     std::string reason;
     const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
@@ -164,6 +178,48 @@ void checkDeadlineOnNestedOutput()
     require(sink.coord == selected, "deadline discarded the published destination move");
     expectPath(mesh.route(trigger_task), grounded);
     require(!router.routeTaskIsComplete(output_task), "the expired output was marked complete");
+    mesh.audit();
+}
+
+// Expire Moving destinations between selecting a forward anchor and entering its Crossbar.
+// Called by case713() to check forward transit cancellation.
+void checkDeadlineOnPlacementAnchor()
+{
+    Mesh mesh;
+    const Coord source{0, 3}, old{9, 3}, selected{4, 3};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(old, "sink", {{"I0", false}}, true);
+    driver.outline.fixed = true;
+    mesh.packable(selected);
+    auto &net = mesh.net(driver, "O", sink, "I0", "deadline_placement");
+    const auto task = mesh.task(net, driver, sink);
+    mesh.line({source, {2, 3}, selected});
+    mesh.finalize();
+
+    constexpr const char *debug = "SCALEPNR_DEBUG_FORWARD_NET";
+    std::optional<std::string> previous;
+    if (const char *setting = std::getenv(debug))
+        previous = setting;
+    on_return restore_debug([&]
+    {
+        if (previous)
+            setenv(debug, previous->c_str(), 1);
+        else
+            unsetenv(debug);
+    });
+    setenv(debug, "deadline_placement", 1);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    ExpireOnMovingTrace expire(router, "deadline_placement", ExpireOnMovingTrace::Trigger::placement_anchor);
+    std::string reason;
+    const bool complete = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
+            "the placement trace did not return the expired stage: " + reason);
+    require(!expire.transit_after_expiration,
+            "the placement trace still expanded Crossbar states after the stage deadline");
+    require(sink.coord == old && !router.routeTaskIsComplete(task),
+            "the expired placement trace moved the sink or completed its binding");
     mesh.audit();
 }
 
@@ -268,7 +324,7 @@ void checkDeadlineBetweenQueuedTasks()
 
     auto &router = mesh.router;
     router.preserve_routes = true;
-    ExpireOnConnectionTrace expire(router, "deadline_fanout", true);
+    ExpireOnMovingTrace expire(router, "deadline_fanout", ExpireOnMovingTrace::Trigger::fanout_end);
     std::string failure;
     try
     {
@@ -295,6 +351,7 @@ void case713()
     checkDeadlineBeforePlacement();
     checkDeadlineAfterPublishedMove();
     checkDeadlineOnNestedOutput();
+    checkDeadlineOnPlacementAnchor();
     checkDeadlineBetweenQueuedTasks();
 }
 

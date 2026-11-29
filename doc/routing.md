@@ -616,6 +616,7 @@ tasks, when the earlier search stack is no longer available.
 A drained queue starts a fresh observation window when the same stage receives
 more tasks from Repair or relocation. The stage deadline continues to apply.
 Fixed-endpoint Moving forward traces must poll the stage deadline during transit, including after their Grounding allowance is exhausted. Stop all remaining anchors on stage cancellation so diagnostics identify the active connection.
+Forward placement traces also poll during Crossbar transit, including on paths that never reach a Tile eligible for a placement probe.
 The stage scheduler reports deadline or watchdog cancellation, including when it interrupts recursive input or output routing after a placement has been published.
 Automatic congestion tracing starts within the 100 ms window before the deadline. Once the deadline has passed, the scheduler records the active connection stack and cancels the search.
 
