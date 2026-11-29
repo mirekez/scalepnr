@@ -11537,49 +11537,11 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         PNR_LOG1(
             "ROUT",
             "routeDesign Clock routing repair: rebuilding moved endpoints");
-        auto &nets = tech->design.top.cell_ref->module_ref->nets;
-        std::vector<fpga::NetRouteRef> protected_routes;
-        for (rtl::Net &net : nets)
-        {
-            if (!net.route_protected || net.distributed_source)
-            {
-                continue;
-            }
-
-            for (size_t index = 0; index < net.routes.size(); ++index)
-            {
-                if (preserve_routes && net.routes[index].to &&
-                    net.routes[index].to->pnr_completed)
-                    continue;
-                protected_routes.push_back({&net, index});
-            }
-
-        }
-
-        // Clock branches may be represented by more than one logical net
-        // object. Clear their physical trees together before dropping route
-        // bindings.
-        if (preserve_routes)
-        {
-            for (const auto &ref : protected_routes)
-                fpga::unrouteNetRoute(*ref.net, ref.binding_index);
-        }
-
-        else
-            fpga::unrouteSourceRouteTree(protected_routes);
-        for (rtl::Net &net : nets)
-        {
-            if (!net.route_protected || net.distributed_source)
-            {
-                continue;
-            }
-
-            if (!preserve_routes)
-                net.clearRouteBindings();
-        }
-
-        auto repair_start = std::chrono::steady_clock::now();
         RouteClocks clock_repair(*tech, *fpga);
+        const auto cleanup_start = std::chrono::steady_clock::now();
+        clock_repair.releaseDirtyRoutes(preserve_routes);
+        const auto repair_start = std::chrono::steady_clock::now();
+        const double cleanup_seconds = elapsedSeconds(cleanup_start, repair_start);
         bool repaired = clock_repair.routeDesign(tech->clocks);
         double repair_seconds =
             elapsedSeconds(repair_start, std::chrono::steady_clock::now());
@@ -11599,13 +11561,13 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         clock_report.completed += repair_stats.routed;
         clock_report.searches += repair_stats.nets;
         clock_report.pops += repair_stats.graph_nodes;
-        clock_report.seconds += repair_seconds;
+        clock_report.seconds += cleanup_seconds + repair_seconds;
         clock_report.remaining_tasks = repair_stats.failed;
         PNR_LOG1(
             "ROUT",
             "routeDesign Clock routing repair complete: sinks={}, routed={}, "
-            "time={:.3f}s",
-            repair_stats.sinks, repair_stats.routed, repair_seconds);
+            "time={:.3f}s, cleanup_s={:.3f}",
+            repair_stats.sinks, repair_stats.routed, repair_seconds, cleanup_seconds);
         clock_routes_dirty = false;
     }
 

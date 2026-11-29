@@ -1950,6 +1950,42 @@ pnr::RouteClocks::RouteClocks(technology::Tech &tech, fpga::Device &device)
 {
 }
 
+// Release protected clock branches before rebuilding a moved admission.
+// Called by RouteDesign::routeDesign(), with calls in 11.1_clock_repair_batches_released_branches.cpp.
+// Each binding has a different placed sink and can share leases with other live bindings.
+void pnr::RouteClocks::releaseDirtyRoutes(bool preserve_routes)
+{
+    auto &nets = tech_.design.top.cell_ref->module_ref->nets;
+    if (preserve_routes)
+    {
+        std::vector<size_t> released;
+        for (rtl::Net &net : nets)
+        {
+            if (!net.route_protected || net.distributed_source)
+                continue;
+            released.clear();
+            for (size_t index = 0; index < net.routes.size(); ++index)
+                if (!net.routes[index].to || !net.routes[index].to->pnr_completed)
+                    released.push_back(index);
+            if (!released.empty())
+                fpga::unrouteNetRouteTree(net, released);
+        }
+        return;
+    }
+
+    // Branches can span multiple logical nets. Clear their complete
+    // physical trees together before dropping the bindings.
+    std::vector<fpga::NetRouteRef> protected_routes;
+    for (rtl::Net &net : nets)
+        if (net.route_protected && !net.distributed_source)
+            for (size_t index = 0; index < net.routes.size(); ++index)
+                protected_routes.push_back({&net, index});
+    fpga::unrouteSourceRouteTree(protected_routes);
+    for (rtl::Net &net : nets)
+        if (net.route_protected && !net.distributed_source)
+            net.clearRouteBindings();
+}
+
 // Route the design's clock networks and collect clock routing failures and statistics.
 // Called by RouteDesign::routeDesign() and Tech::routeClocks(), with calls in multi_clock.cpp and src/tests/pnr/pnr.cpp.
 bool pnr::RouteClocks::routeDesign(clk::Clocks &clocks)

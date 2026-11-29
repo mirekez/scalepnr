@@ -48,6 +48,7 @@ set(routing_engine_cases
     8.8_nested_trunk_allows_parent_retry
     9.1_const_repair_during_preemption
     10.1_const_competing_local_paths
+    11.1_clock_repair_batches_released_branches
 )
 target_sources(grounding_preemption PRIVATE Mesh.cpp Run.cpp)
 foreach(case IN LISTS routing_engine_cases)

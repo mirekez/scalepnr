@@ -368,6 +368,12 @@ D. legacy routeNetTask() - similar to fastSearch() but can have more functions
      constant roots before taking a longer detour. A JOINT on the detour may
      be the only connection between the opposite root and one of its loads.
 
+11. Clock repair after Moving
+   11.1. **Release the current admission's branches together.** When Moving
+     dirties a protected clock tree, Clock repair releases each affected net's
+     current branches as a batch. Frozen sinks keep their routes and shared
+     leases. The Clock stage report includes cleanup and the dedicated search.
+
 ### Tracing (angle-guided) and routing (full search)
 
 **Angle-guided tracing (direction-driven routing):** try the target direction first, then nearby angles to go around obstacles; prefer short hops at the same angle.

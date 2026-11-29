@@ -54,6 +54,7 @@ void case87();
 void case88();
 void case91();
 void case101();
+void case111();
 
 } // namespace routing_engines
 
@@ -118,6 +119,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.8_nested_trunk_allows_parent_retry", case88},
         Test{"9.1_const_repair_during_preemption", case91},
         Test{"10.1_const_competing_local_paths", case101},
+        Test{"11.1_clock_repair_batches_released_branches", case111},
     };
     const auto entry = std::ranges::find(cases, name, &Test::name);
     require(entry != cases.end(), "unknown routing engine regression");

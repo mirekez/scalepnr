@@ -62,6 +62,10 @@ class RouteClocks
     // Called by RouteDesign::routeDesign() and Tech::routeClocks(), with calls in multi_clock.cpp and src/tests/pnr/pnr.cpp.
     bool routeDesign(clk::Clocks &clocks);
 
+    // Release protected clock branches before rebuilding a moved admission.
+    // Called by RouteDesign::routeDesign(), with calls in 11.1_clock_repair_batches_released_branches.cpp.
+    void releaseDirtyRoutes(bool preserve_routes);
+
     // Return the statistics from the dedicated clock routing pass.
     // Called by RouteDesign::routeDesign(), with calls in multi_clock.cpp and src/tests/pnr/pnr.cpp.
     const Stats &stats() const
