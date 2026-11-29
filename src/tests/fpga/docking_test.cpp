@@ -1185,13 +1185,14 @@ void docking_exhausts_backward_positions_without_negative_cache() {
   require(source_tile && target_tile,
           "memoized docking source or target tile missing");
 
-  // Block every forward exit at the anchor so the backward search exhausts
-  // a cyclic grid and must encounter already-expanded (coord,dst) positions.
-  source_tile->cb.src_busy.jump = source_tile->cb_type->dst_src[0].jump;
+  // Leave the west exit free outside the sink's search window. The anchor
+  // can depart, but the backward search exhausts the in-window cyclic grid.
+  source_tile->cb.src_busy.jump = source_tile->cb_type->dst_src[0].jump &
+                                  ~bit(encodedJump(-1, 0));
   pnr::DockingResult result = pnr::dockGrounding(
       *source_tile, 0, "D0", *target_tile, bit(20), max_depth, radius);
   require(!result.success,
-          "memoized docking unexpectedly escaped the blocked anchor");
+          "memoized docking unexpectedly reached the anchor in the search window");
   require(result.backward_pop_count > 4,
           "memoized docking test did not expand enough backward positions");
   require(result.backward_deadend_count == 0 &&
@@ -1226,6 +1227,9 @@ void docking_exhausts_backward_positions_without_negative_cache() {
           "docking rescanned the reverse jump database after its temporary "
           "index was built");
 }
+// Check backward cycle rejections and a single reverse-index build on exhaustion.
+// Called by the Docking regression executable's main().
+// The index-scan bound sums the independently sized SRC mapping tables of all Tiles.
 
 void docking_reports_busy_bridge_at_committed_forward_anchor() {
   fpga::CBType cb = makeLinearDockingCrossbar();
