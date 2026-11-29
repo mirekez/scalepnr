@@ -407,6 +407,8 @@ The routing searches use 3 shared algo primitives:
 Each ordinary net-routing attempt gets one second of elapsed search time.
 The first recursive call starts the timer and passes the budget to each
 recursive call. Nested work uses the remaining time of the enclosing attempt.
+Prepare the device's backward direction and Crossbar tables at Moving stage
+entry, before starting an ordinary net attempt.
 An expired attempt follows the failure rules above.
 At expiration, log the active connection and its enclosing tasks with their
 CPU times before returning from the search.
