@@ -1892,11 +1892,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 continue;
             const auto joints = fpga::packedInputJointReservations(
                 *target, task.to, task.to_port);
-            auto index = router.backwardDockingIndex(target->coord, io_docking
-                ? std::numeric_limits<int>::max() : approach_radius);
+            auto index = router.backwardDockingIndex(target->coord, approach_radius);
             auto docked = dockGrounding(tile, node, {}, *target, pins, -1, approach_radius,
-                                        false, joints, &index, driver_local, false,
-                                        &docking_expansions, router.netSearchBudget());
+                false, joints, &index, driver_local, false, &docking_expansions,
+                router.netSearchBudget());
             ++docking_calls;
             docking_forward += docked.forward_pop_count;
             docking_backward += docked.backward_pop_count;

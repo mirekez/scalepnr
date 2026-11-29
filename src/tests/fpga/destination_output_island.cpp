@@ -88,12 +88,10 @@ bool traceAffected(pnr::RouteDesign& router,pnr::RouteDesign::RouteTask& task) {
 // affected output failed immediately. Preserve the captured free component,
 // resource/CB split, trigger arrival and output pin. Unrelated occupied exits
 // are omitted, rather than represented by ownerless busy bits. This isolates
-// a legal local Takeoff with a disconnected downstream route. The move
-// completes the trigger and then repairs the output or queues its released net.
+// a legal local Takeoff with a disconnected downstream route. Moving completes
+// the trigger, tries placed Repair for the output and then tries moving its sink.
 // The open control adds one bridge out of that same island. Textual names are
 // synthetic throughout. Both cases exercise production Destination Moving.
-// Check the moved input, output binding and ordinary task queue for the captured island.
-// Used by the three destination_output_island cases in grounding_preemption.
 void destination_output_island_regression(int mode) {
   const bool open=mode!=0;
   SourceInputFixture f(false,0,16,70,25);
@@ -156,9 +154,8 @@ void destination_output_island_regression(int mode) {
   if(open) {f.edge({58,7},load_cb,818,3903,3903);f.terminal(load_cb,3903,87);}
   rtl::Net* victim=nullptr;
   if(mode==2) {
-    // The output bridge needs Grounding preemption. Its transit owner has
-    // another SRC from the same DST, so both repairs can finish while the
-    // requesting connections keep their leases.
+    // The output bridge needs Grounding preemption. The transit owner's
+    // bypass reaches another landing, so the scheduler must restart it.
     const C va{62,16},vb{65,18};slots(f,va,va,0);slots(f,vb,vb,0);
     output(va,"LUT5",3,201);input(vb,"LUT5","I0",3,202);
     auto* a=f.cell("FILL_TRANSIT_DRIVER","LUT5",{{"O",true}},va,3);
@@ -189,20 +186,26 @@ void destination_output_island_regression(int mode) {
   pnr::RouteDesign::RouteTask task{f.control,moving,trigger,"O","I4",SourceInputFixture::port(*moving,"I4").makeNetName()};
   task.fanout=task.endpoints_prepared=true;
   std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;
-  const bool moved = router.moveUnfinishedCell(task, &affected, &task, &reason);
   pnr::RouteDesign::RouteTask output_task{
       endpoint, sink, signal, "O", "I0",
       SourceInputFixture::port(*sink, "I0").makeNetName()};
+  bool moved = false;
+  std::string failure;
+  try {
+    moved = router.moveUnfinishedCell(task, &affected, &task, &reason);
+  } catch (const std::runtime_error &error) {
+    failure = error.what();
+  }
   require(router.routeTaskIsComplete(task),
       "Moving did not finish the trigger before repairing its output");
   require(router.routeTaskIsComplete(output_task) == open,
       "blocking output repair confused a disconnected island with its open bridge");
-  require(moved && !router.route_stage_failed,
-      "Moving rejected the completed trigger: " + reason);
   require(std::none_of(affected.begin(), affected.end(), [&](const auto &next) {
         return next.net == signal && next.from == endpoint && next.to == sink;
       }), "Moving duplicated the output in its list of affected tasks");
   if (open) {
+    require(moved && !router.route_stage_failed && failure.empty(),
+        "Moving rejected the completed trigger: " + reason);
     require(router.pending_route_todo.empty(),
         "the repaired output was queued again");
   } else {
@@ -210,18 +213,35 @@ void destination_output_island_regression(int mode) {
     require(binding.owner && binding.owner->wires.at(binding.route_index).empty() &&
             !f.tile(load_cb).isPinNodeLeased(87),
         "closed output island retained a route or its Grounding");
-    require(router.pending_route_todo.size() == 1,
-        "closed output island did not produce one ordinary routing task");
-    const auto &pending = router.pending_route_todo.front();
-    require(pending.net == signal && pending.from == endpoint && pending.to == sink &&
-            pending.from_port == "O" && pending.to_port == "I0" &&
-            pending.net_name == binding.route_name && !pending.fanout,
-        "queued output task does not identify the released trunk");
+    require(!moved && router.route_stage_failed &&
+            failure.starts_with("routing failed: recursive output") &&
+            failure.contains(output_task.net_name) && failure.contains("no candidate"),
+        "Moving did not report the isolated output after exhausting sink placements");
+    require(router.pending_route_todo.empty() && router.repair_restart_todo.empty(),
+        "Moving requeued the exhausted output");
   }
   if (victim) {
-    require(router.route_stats.preempt_success &&
-        fpga::isRouteComplete(victim->routes[0].owner->wires[victim->routes[0].route_index]),
-        "output Grounding did not finish the transit owner's bypass");
+    const auto &binding = victim->routes.front();
+    require(router.route_stats.preempt_success && binding.owner &&
+                binding.owner->wires.at(binding.route_index).empty() &&
+                !f.tile({62,16}).isPinNodeLeased(201) &&
+                !f.tile({65,18}).isPinNodeLeased(202),
+            "failed exact GAP Repair retained the displaced transit");
+    require(router.repair_restart_todo.size() == 1 &&
+                router.repair_restart_todo.front().net == victim &&
+                router.repair_restart_todo.front().from == binding.from &&
+                router.repair_restart_todo.front().to == binding.to,
+            "output Grounding did not queue one restart for the displaced transit");
+    const auto victim_task = router.repair_restart_todo.front();
+    f.auditAll();
+    std::vector<pnr::RouteDesign::RouteTask> moving_source_retries;
+    const auto restart = router.routeRepairRestarts("Moving destinations", 200, true, nullptr,
+                                                   moving_source_retries);
+    require(!restart.failed && restart.completed == 1 && router.routeTaskIsComplete(victim_task) &&
+                router.repair_restart_todo.empty(),
+            "ordinary restart did not use the transit owner's free bypass");
+    require(router.routeTaskIsComplete(task) && router.routeTaskIsComplete(output_task),
+            "the victim's restart disturbed the completed input or output");
   }
   require(moving->tile.peer==&f.tile(candidate),"unexpected selected placement");
   require(endpoint->tile.peer==moving->tile.peer && endpoint->pos==129,
@@ -229,6 +249,8 @@ void destination_output_island_regression(int mode) {
   require(sink->tile.peer==&f.tile(load),"output proof moved the unchanged load");
   f.auditAll();
 }
+// Check output Repair and sink Moving after the triggering input completes.
+// Called by the three destination_output_island cases in grounding_preemption().
 
 // Example 060: a moved LUT6 at (35,3)/7 has a 20-hop free route from
 // LOCAL162 to the unchanged load (80,6)/15. Its other output LOCAL154 and

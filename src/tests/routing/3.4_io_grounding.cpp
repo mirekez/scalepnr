@@ -3,8 +3,6 @@
 namespace routing_engines
 {
 
-// Use I/O Grounding at a distance unavailable to ordinary bounded Grounding.
-// Used by 3.4_io_grounding.
 void case34()
 {
     Mesh m;

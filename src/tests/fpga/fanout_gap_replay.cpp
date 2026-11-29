@@ -7390,9 +7390,10 @@ void typed_shared_gap_reuse_regression() {
               gap_failure.find("GAP_FAILURE_OWNER net=\"signal_9782\"") != std::string::npos &&
               gap_failure.find("same_source=1") != std::string::npos,
           "wrong-arrival failure diagnostic missed the same-source donor at the reached hub");
-  require(stats[C::owner_checks] == 0 && stats[C::source_calls] == 0 &&
-              stats[C::gap_expanded] == 2 && stats[C::gap_success] == 0,
-          "wrong incoming DST borrowed a same-source SRC from another branch");
+  require(stats[C::gap_edges] == 1 && stats[C::shared_edge_checks] == 0 &&
+              stats[C::source_calls] == 0 &&
+              stats[C::gap_expanded] == 2,
+          "the search considered a departure without a shared path from this DST");
   require(!complete && fpga::hasRouteGaps(route) && f.state() == before,
           "rejected wrong-arrival bridge changed its retained route");
   std::ostringstream donor_after;
@@ -7802,8 +7803,15 @@ static void retained_suffix_tile_reentry(bool third_visit)
             "GAP Repair replaced the sealed prefix from the driver");
     f.edge(trapped, join, 101, 112, 201);
     f.rebuild();
-    require(fpga::repairNetRouteGaps(f.signal(731).net, 0, {}, 128, 200),
-            "exact repair rejected the retained Tile re-entry");
+    const auto before_open = f.state();
+    const bool repaired = fpga::repairNetRouteGaps(f.signal(731).net, 0, {}, 128, 200);
+    if (third_visit)
+    {
+        require(!repaired && f.routingUnchangedWithLearnedDeadends(before_open),
+                "GAP replacement created a third Tile entrance through its retained path");
+        return;
+    }
+    require(repaired, "exact repair rejected the retained Tile re-entry");
     check_complete_path(f, route, 6);
     f.state();
 }

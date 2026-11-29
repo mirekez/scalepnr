@@ -1,14 +1,13 @@
 #include "Mesh.h"
 
+#include <format>
+
 namespace routing_engines
 {
 
 namespace
 {
 
-// Reconnect a detour through repeated Tiles from inside or outside the local repair window.
-// Used by case61() for the captured Moving Trunks gap geometry.
-// Each decoy DST has distinct physical successors which must be loaded into the fixture.
 void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
 {
     Mesh m;
@@ -79,13 +78,20 @@ void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
     m.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
     m.finalize();
     auto index = m.router.backwardDockingIndex({5, 5}, 10);
+    size_t retained_dst_queries = 0;
     const fpga::RepairIncomingSources incoming = [&](Coord at, fpga::CBNodeNameType type,
         int id, const fpga::RepairIncomingSourceVisitor &visitor)
-    { pnr::visitBackwardPhysicalSources(index, at, type, id, visitor); };
+    {
+        retained_dst_queries += at == Coord{8, 1} && type == fpga::CB_NODE_DST && id == landing_node;
+        pnr::visitBackwardPhysicalSources(index, at, type, id, visitor);
+    };
     const auto before = work(Engine::repair_full);
     require(fpga::repairNetRouteGaps(*task.net, binding, {}, 512, 20, {}, {}, incoming),
             "could not reconnect the retained DST through the detour");
     require(work(Engine::repair_full) - before < 512, "the decoy consumed the GAP allowance");
+    require(retained_dst_queries == 2,
+            std::format("retained DST had {} predecessor queries; expected one ownership check and one trace",
+                        retained_dst_queries));
     expectPath(m.route(task), expected);
     m.audit();
     if (sibling)
@@ -96,6 +102,8 @@ void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
         m.audit();
     }
 }
+// Reconnect a detour through repeated Tiles from inside or outside the local repair window.
+// Called by case61() for the captured Moving Trunks GAP geometry.
 
 } // namespace
 

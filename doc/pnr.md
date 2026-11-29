@@ -58,10 +58,13 @@ at its existing position; `outline.fixed` is a placement restriction, not a rout
 ban. Preserve physical I/O site constraints. Reopen completion only after a
 committed move, update its placement target, and repair all affected routes,
 including clocks, before completing the current run.
-Both movers select a legal placement before try routing its other inputs, if failed to route - continue placement search. They
-then call the same source-moving method recursively for the input drivers,
-without broad input-route proofs or per-input search budgets. Already-complete
-physical bindings are skipped when their outer queued tasks are encountered.
+After establishing the triggering route at a legal placement, Moving gives each
+affected binding one Repair attempt at its current endpoints. Repair can reuse
+a same-source route. If Repair fails, `driverMoving()` handles inputs and
+`sinkMoving()` handles outputs that need to be restored. Nested work shares the
+enclosing routing attempt's budget. If an incident route exhausts its choices
+with time remaining, the requesting mover can continue its placement search.
+Skip physical bindings already complete when their queued tasks are encountered.
 See [Moving Trunks](routing.md#4-moving-trunks) and
 [Moving Destinations](routing.md#6-moving-destinations) for the algorithm and
 ownership rules.

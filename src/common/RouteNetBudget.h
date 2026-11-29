@@ -16,6 +16,14 @@ namespace pnr
 struct RouteNetBudget
 {
     using SteadyClock = std::chrono::steady_clock;
+    using TimeoutHandler = void (*)();
+
+    explicit RouteNetBudget(TimeoutHandler report_timeout = nullptr)
+        : report_timeout(report_timeout)
+    {
+    }
+    // Set the attempt's optional expiration reporter without starting its clock.
+    // Called by BlockingRouteRepair and standalone routing tests.
 
     // Start on the first recursive expansion and report whether search may continue.
     // Called by the fast traces, Docking and Repair.
@@ -33,8 +41,6 @@ struct RouteNetBudget
         return !expired(budget);
     }
 
-    // Check a running attempt without starting a timer during placement or setup.
-    // Called by recursive searches and RouteDesign::routeStageSearchCancelled().
     static bool expired(RouteNetBudget *budget)
     {
         if (!budget || !budget->started)
@@ -44,10 +50,14 @@ struct RouteNetBudget
             const auto &configuration = clock();
             const auto now = ticks(configuration);
             budget->timed_out = now >= budget->start && now - budget->start >= configuration.ticks_per_second;
+            if (budget->timed_out && budget->report_timeout)
+                budget->report_timeout();
         }
 
         return budget->timed_out;
     }
+    // Observe and report the first expiration without starting an idle attempt.
+    // Called by recursive searches and RouteDesign::routeStageSearchCancelled().
 
     // Report a timeout already observed by the search before route cleanup.
     // Called by forward tracing, BlockingRouteRepair::finish() and RouteDesign::failRouting().
@@ -60,6 +70,7 @@ private:
     bool started = false;
     bool timed_out = false;
     uint64_t start = 0;
+    TimeoutHandler report_timeout;
 
     struct Clock
     {

@@ -203,7 +203,29 @@ void destination_input_preemption_regression(int mode) {
           "Moving missed the slot wired to the open component on the final Tile");
   require(complete(*other,sink) && complete(*trigger,sink) && complete(*onward,out),"moved endpoint retained unfinished routes");
   require((r.route_stats.preempt_success==0)==free_control,"preemption did not preserve the free-path control");
-  require(complete(*victim,vs),"displaced transit did not finish on its bypass");
+  if (free_control) {
+    require(complete(*victim,vs) && r.repair_restart_todo.empty(),
+            "the free input path disturbed the foreign transit");
+  } else {
+    const auto &binding = victim->routes.front();
+    require(binding.owner && binding.owner->wires.at(binding.route_index).empty() &&
+                !f.tile(va).isPinNodeLeased(141) && !f.tile(vb).isPinNodeLeased(87),
+            "failed exact GAP Repair retained the foreign transit's lease or binding");
+    require(r.repair_restart_todo.size() == 1 &&
+                r.repair_restart_todo.front().net == victim &&
+                r.repair_restart_todo.front().from == vd &&
+                r.repair_restart_todo.front().to == vs,
+            "failed exact GAP Repair did not queue the displaced transit once");
+    f.auditAll();
+    std::vector<pnr::RouteDesign::RouteTask> moving_source_retries;
+    const auto restart = r.routeRepairRestarts("Moving destinations", 200, true, nullptr,
+                                              moving_source_retries);
+    require(!restart.failed && restart.completed == 1 && complete(*victim,vs) &&
+                r.repair_restart_todo.empty(),
+            "ordinary restart did not finish the displaced transit's bypass");
+    require(complete(*other,sink) && complete(*trigger,sink) && complete(*onward,out),
+            "the victim's restart disturbed a completed requester binding");
+  }
   require(tight->tile.peer==&f.tile(old) && reg->tile.peer==&f.tile(launch) &&
       sibling->tile.peer==&f.tile(branch) && out->tile.peer==&f.tile(load),"Moving changed a stationary endpoint");
   require(sink->outline.fixed && !sink->pnr_completed && tight->outline.fixed && tight->pnr_completed,"Moving did not invalidate only the relocated cell completion");

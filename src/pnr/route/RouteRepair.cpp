@@ -2798,8 +2798,40 @@ bool RouteRepair::run(pnr::RouteNetBudget *net_budget)
                          .steps = {{start, gap.from_node, -1, 0, {}}},
                          .path_departures = {{{gap.from.x, gap.from.y, gap.from_node}, 0}}};
         timer.add(RepairCounter::gap_labels);
-        if (!foreign_terminal_cut)
+        auto &device = Device::current();
+        const auto hold_retained_visits = [&](auto &&hold, auto fragment, bool prefix) -> bool
+        {
+            for (; fragment != route->end() && fragment->type != Wire::WIRE_GAP; ++fragment)
+            {
+                if (fragment->from == fragment->to ||
+                    (fragment->type != Wire::WIRE_CROSSBAR &&
+                     fragment->type != Wire::WIRE_ROUTE_EDGE))
+                    continue;
+                // The search counts both GAP boundaries. Count the other
+                // visits at departures in the prefix and arrivals in the tail.
+                const Coord at = prefix ? fragment->from : fragment->to;
+                auto *tile = device.getTile(at.x, at.y);
+                if (!tile)
+                    return false;
+                const pnr::RouteTileVisit visit{tile};
+                if (!visit.accepted)
+                {
+                    traceRepairDecision("gap_retained", repairNode(gap.from, CB_NODE_DST, gap.from_node),
+                                        repairNode(gap.to, gap.to_node_type, gap.to_node), "tile_visit_limit");
+                    return false;
+                }
+                return hold(hold, fragment + 1, prefix);
+            }
+            if (prefix)
+                return hold(hold, gap_at + 1, false);
             searchGap(search, net_budget);
+            return search.reached >= 0;
+        };
+        // Keep the retained path's Tile entrances active while tracing the missing bridge.
+        // Called by RouteRepair::run() before entering the first recursive GAP search.
+        // Examine each physical fragment to distinguish inter-Tile moves from local arcs.
+        if (!foreign_terminal_cut)
+            hold_retained_visits(hold_retained_visits, route->begin(), true);
         if (debug_repair)
             std::fprintf(stderr, "REPAIR_GAP_RESULT states=%zu limit=%zu reached=%d\n",
                          search.steps.size(), max_states, int(search.reached >= 0));

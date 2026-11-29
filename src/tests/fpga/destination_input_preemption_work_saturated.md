@@ -16,7 +16,8 @@ Checks
 - Run the real Destination Moving entry point.
 - Require zero expansions by the retired input proof.
 - Require the trigger, independent input, and output to be complete on return.
-- Require the foreign transit to be complete on return.
+- Require the failed GAP to release the foreign transit and queue one restart.
+- Dispatch the restart and check that its bypass preserves the requester.
 - Audit the relocated and stationary endpoints against their live routes.
 - Use the topology control to distinguish an available path from a cut.
 - Exercise the ordinary completed transit eligibility checks.
@@ -26,4 +27,4 @@ Checks
 
 History
 
-- Changed completion checks to require immediate repair of cut bindings.
+- Check release, same-stage queueing and ordinary restart of the cut binding.
