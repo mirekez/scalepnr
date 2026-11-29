@@ -694,8 +694,8 @@ set_tests_properties(fpga.unbound_deadline_frontier fpga.fanout_retained_frontie
 set_tests_properties(fpga.fanout_retained_frontier_capacity
     PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 set_tests_properties(fpga.fanout_gap_owner_scan PROPERTIES TIMEOUT 30)
-add_test(NAME fpga.fanout_gap_owner_source COMMAND grounding_preemption gap_owner_source)
-set_tests_properties(fpga.fanout_gap_owner_source PROPERTIES TIMEOUT 30)
+add_test(NAME fpga.fanout_gap_owner_local_relay COMMAND grounding_preemption gap_owner_local_relay)
+set_tests_properties(fpga.fanout_gap_owner_local_relay PROPERTIES TIMEOUT 30)
 
 target_link_libraries(grounding_preemption PUBLIC PNG::PNG)
 
