@@ -16,7 +16,7 @@ releases its logical net during Fanouts.
 
 - Complete the requesting Fanout through the transit.
 - Restart the displaced net in Fanouts and keep the blocked owner unfinished.
-- Stop Moving destinations explicitly when the victim lacks a legal route.
+- Require the no-candidate failure from Moving destinations for the blocked owner.
 - Rebuild the stable branch, which has an independent exit.
 - Do not claim that the later sibling has a route.
 - Release the displaced Grounding DST and LOCAL.

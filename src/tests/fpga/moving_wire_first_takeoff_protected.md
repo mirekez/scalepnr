@@ -15,8 +15,8 @@ The competing driver owns a real protected Takeoff on a separate net.
 ## Checks
 
 - Complete and keep the requesting route.
-- Release the exhausted trunk and its same-net sibling.
-- Release their Grounding leases and park the sibling behind the new trunk.
+- Release the exhausted trunk's Grounding and keep the blocked route empty.
+- Rebuild the reachable sibling through SRC102 and DST223 during Basic.
 - Require explicit failure from Moving Trunks when the retry cannot route.
 - Keep the originally placed endpoints at their coordinates.
 - Ensure Moving does not retain a placement focus.
@@ -26,5 +26,5 @@ The competing driver owns a real protected Takeoff on a separate net.
 
 ## History
 
-Updated the fixture when exhausted Repair began releasing every sink on its net.
+Updated the fixture to check the sibling's fresh route after whole-net restart.
 Run `ctest --test-dir build-release -R '^fpga.moving_wire_first_takeoff_protected$'`.

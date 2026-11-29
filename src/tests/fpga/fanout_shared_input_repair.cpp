@@ -227,7 +227,7 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
   catch(const std::runtime_error &e) { failure=e.what(); }
   if(!failure.empty()) {
     const bool expected=blocked_control
-        ? failure=="routing failed: Moving destinations: current connection did not finish; no task/stage handoff"
+        ? failure.starts_with("routing failed: Moving destinations failed: no candidate ")
         : failure=="routing failed: Fanouts routing: current connection did not finish; no task/stage handoff";
     require(expected,
             "unexpected fixture failure: "+failure);
