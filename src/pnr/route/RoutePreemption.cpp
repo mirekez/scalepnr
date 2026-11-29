@@ -3837,10 +3837,14 @@ bool distributedLocalNodeAvailable(Tile &tile, const DockingLocalNode &node,
 namespace pnr
 {
 
+// Track one request's cuts and inherit the current Basic or Fanout handoff for its repairs.
+// Used by routeTaskOrFail(), routeTaskBatch(), and the routing and Repair methods that can cut.
 RouteDesign::BlockingRouteRepair::BlockingRouteRepair(
-    RouteDesign &router, const RouteTask &request, bool hard_failure)
+    RouteDesign &router, const RouteTask &request, bool hard_failure,
+    std::vector<RouteTask> *deferred)
     : router(router), request(request), previous(router.active_route_repair),
-      hard_failure(hard_failure)
+      hard_failure(hard_failure),
+      deferred(hard_failure ? nullptr : (deferred ? deferred : previous ? previous->deferred : nullptr))
 {
     if (previous &&
         (&previous->request == &request ||
@@ -3964,8 +3968,8 @@ bool RouteDesign::BlockingRouteRepair::constRepair()
     return true;
 }
 
-// Finish cut repairs before returning the requesting connection to its caller.
-// Used by routing tasks, Moving, and nested endpoint repairs.
+// Repair cuts synchronously and send exhausted soft repairs to the stage's Moving queue.
+// Used by the task dispatchers, Moving, Fanouts, and nested endpoint repairs.
 bool RouteDesign::BlockingRouteRepair::finish(bool completed)
 {
     if (!const_cuts.empty())
@@ -4008,6 +4012,9 @@ bool RouteDesign::BlockingRouteRepair::finish(bool completed)
         if (request_routed && !failed && !router.route_stage_failed)
         {
             if (router.repairCutRoute(task, index, hard_failure))
+                continue;
+            if (!router.route_stage_failed && deferred &&
+                router.deferFailedRouteTask(task, "could not repair a cut routing binding", *deferred))
                 continue;
             failed = std::move(task);
             if (hard_failure)

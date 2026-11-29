@@ -5639,8 +5639,9 @@ void RouteDesign::updateRouteProgressRemaining(size_t remaining_tasks)
     routeStageSearchCancelled();
 }
 
-// A completed task is committed progress even before pass compaction erases it.
-void RouteDesign::noteRouteProgressCompletion()
+// Count a completed or deferred task before pass compaction removes it.
+// Used by routeTaskOrFail(), routeTaskBatch(), and routeDesign().
+void RouteDesign::noteRouteTaskRetired()
 {
     if (route_progress_remaining_tasks != 0)
     {
@@ -6091,11 +6092,11 @@ void RouteDesign::collectRouteTasks(rtl::Inst &inst, RegBunch *bunch)
 
 }
 
-// Finish one routing task or report its failure to the active routing stage.
-// Used by routeTaskBatch(), instance and stage routing, and whole-task tests.
+// Finish one connection or send its soft failure to the next Moving stage.
+// Used by routeTaskBatch(), routeInstTask(), routeDesign(), and whole-task tests.
 bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                                   int attempt_budget, bool hard_failure,
-                                  bool allow_source_move)
+                                  bool allow_source_move, std::vector<RouteTask> *deferred)
 {
     if (route_stage_failed)
         return false;
@@ -6107,7 +6108,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         return true;
     }
 
-    BlockingRouteRepair repair(*this, task, hard_failure);
+    BlockingRouteRepair repair(*this, task, hard_failure, deferred);
 
     struct FlagScope
     {
@@ -6348,6 +6349,14 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                     binding.owner ? binding.owner->wires.size() : 0);
         }
 
+        if (!hard_failure && deferred && deferFailedRouteTask(
+                task, std::string(stage) + ": current connection did not finish", *deferred))
+        {
+            task.remove_after_pass = true;
+            noteRouteTaskRetired();
+            return false;
+        }
+
         const char *detail =
             route_stage_deadline_expired
                 ? ": stage deadline expired during task"
@@ -6365,6 +6374,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     return true;
 }
 
+// Dispatch a batch of connections and keep routing after deferring an ordinary soft failure.
+// Used by routeDesign(), Moving, and routing regression tests.
 RouteDesign::RouteBatchResult
 RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
                             size_t task_limit, int recursion_limit,
@@ -6447,6 +6458,12 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
     const bool hard_failure = mode == RouteTaskMode::Moving ||
                               mode == RouteTaskMode::Constant || moving_stage ||
                               moving_trunks_stage || moving_focus_inst;
+    std::vector<RouteTask> *deferred = nullptr;
+    if (!hard_failure && mode == RouteTaskMode::Fanout)
+        deferred = &moving_destination_todo;
+    else if (!hard_failure && mode == RouteTaskMode::Generic && !fanout_stage &&
+             route_progress_stage != FANOUT_STAGE_INDEX)
+        deferred = &moving_deferred_todo;
 
     for (auto it = tasks.begin(); it != tasks.end();)
     {
@@ -6493,7 +6510,7 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
             break;
         }
 
-        BlockingRouteRepair repair(*this, *it, hard_failure);
+        BlockingRouteRepair repair(*this, *it, hard_failure, deferred);
         if (it->net && it->net->distributed_source)
         {
             PNR_ASSERT(pnr::constantTaskModeIsValid(
@@ -6639,13 +6656,16 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
         debug_active_route_task = *it;
         debug_active_route_task_valid = true;
         task_complete = repair.finish(routeTaskOrFail(
-            *it, mode_name(), task_attempt_budget, hard_failure, allow_source_move));
+            *it, mode_name(), task_attempt_budget, hard_failure, allow_source_move,
+            deferred));
         if (!task_complete)
         {
-            // A soft failure is a stage boundary, never permission to try
-            // another connection. Keep this exact task first for immediate
-            // Moving routing.
             debug_active_route_task_valid = false;
+            if (it->remove_after_pass && !route_stage_failed)
+            {
+                ++it;
+                continue;
+            }
             result.failed = true;
             std::rotate(tasks.begin(), it, std::next(it));
             break;
@@ -6791,7 +6811,7 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
 
         if (task_complete)
         {
-            noteRouteProgressCompletion();
+            noteRouteTaskRetired();
             ++result.completed;
             if (pnr::movingCompletionRenewsPlacement(
                     true, it->net && it->net->distributed_source))
@@ -6875,15 +6895,31 @@ void RouteDesign::rememberFailureDecision(std::string decision)
         "event={} attempt={} {}", sequence, active_failure_attempt, decision);
 }
 
-// Soft and hard failures render the same live mesh and ownership diagnostics.
-// Only hard failures terminate; a soft report never changes leases or queues.
-// Stop a failed routing task and capture its endpoint and fabric diagnostics.
-// Used by the routing stages, Moving and BlockingRouteRepair.
+// Report a failed connection and enqueue it for Moving while the current stage can continue.
+// Used by routeTaskOrFail() and BlockingRouteRepair::finish().
+bool RouteDesign::deferFailedRouteTask(const RouteTask &task, std::string_view reason,
+                                      std::vector<RouteTask> &deferred)
+{
+    if (routeStageSearchCancelled())
+        return false;
+
+    const char *moving_stage_name = &deferred == &moving_destination_todo
+        ? "Moving destinations" : "Moving Trunks";
+    failRouting(&task, std::format("{}; queued for {}", reason, moving_stage_name),
+                fpga::CB_NODE_LOCAL, -1, false, &deferred);
+    deferred.push_back(task);
+    return true;
+}
+
+// Report a failed connection and capture full fabric diagnostics for the first deferral and for stage failures.
+// Used by deferFailedRouteTask(), the routing stages, Moving, and BlockingRouteRepair.
 void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                               fpga::CBNodeNameType failure_node_type,
-                              int failure_node, bool hard_failure)
+                              int failure_node, bool hard_failure,
+                              const std::vector<RouteTask> *deferred)
 {
-    route_stage_failed = true;
+    if (!deferred || hard_failure)
+        route_stage_failed = true;
     if (hard_failure && RouteSearchStageReport::current)
         RouteSearchStageReport::current->finish();
     fpga::printRepairStatistics(std::cout, reason);
@@ -6909,6 +6945,9 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
     rememberFailureDecision(std::format(
         "FAILED stage=\"{}\" net=\"{}\" reason=\"{}\" hard={}",
         route_progress_stage_name, task->net_name, reason, hard_failure));
+    if (deferred && !deferred->empty())
+        return;
+
     dumpFailureDecisions(std::cout);
     if (hard_failure)
     {
@@ -9162,6 +9201,12 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                              it->to_port, it->fanout, it->attempt);
                 }
 
+                std::vector<RouteTask> *deferred = nullptr;
+                if (!moving_stage && fanout_stage)
+                    deferred = &moving_destination_todo;
+                else if (pass_stage_index == BASIC_STAGE_INDEX)
+                    deferred = &moving_deferred_todo;
+
                 auto invoke_start = std::chrono::steady_clock::now();
                 task_complete = routeTaskOrFail(
                     *it,
@@ -9169,7 +9214,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                         ? (moving_trunks_stage ? "Moving Trunks"
                                                 : "Moving destinations")
                         : (fanout_stage ? "Fanouts routing" : "Basic routing"),
-                    task_attempt_budget, moving_stage, moving_stage);
+                    task_attempt_budget, moving_stage, moving_stage, deferred);
                 task_progress = task_complete || route_progress;
                 task_changed = task_complete || route_changed;
                 route_stats.task_invoke_ns += static_cast<uint64_t>(
@@ -9178,10 +9223,13 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                         .count());
                 if (!task_complete)
                 {
-                    // Match the batch loop: stop the stage on its FIRST failed
-                    // task. Earlier completed tasks are compacted below;
-                    // routing starts here.
                     debug_active_route_task_valid = false;
+                    if (it->remove_after_pass && !route_stage_failed)
+                    {
+                        ++it;
+                        continue;
+                    }
+
                     task_failed_this_pass = true;
                     std::rotate(route_todo.begin(), it, std::next(it));
                     prioritizeFailedRepair(route_todo);
@@ -9354,7 +9402,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
                 if (task_complete)
                 {
-                    noteRouteProgressCompletion();
+                    noteRouteTaskRetired();
                     ++completed_this_pass;
                     if (pnr::movingCompletionRenewsPlacement(
                             true, it->net && it->net->distributed_source))
@@ -10604,9 +10652,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 canonicalizeRouteTaskSource(fanout_task);
             }
 
-            pnr::prepareMovingSourceTasks(route_todo);
-            deduplicateRouteTasks(route_todo);
-            deduplicateRouteTasks(fanout_route_todo);
             pass_stage_report.timed_out = basic_timeout_handoff;
             pass_stage_report.watchdog_expired = route_stage_watchdog_expired;
             pass_stage_report.remaining_tasks = unfinished_basic;
@@ -10661,6 +10706,20 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         {
             PNR_ASSERT(!moving_trunks_completed,
                        "Moving Trunks restarted after reaching zero trunks");
+            const size_t deferred_trunks = moving_deferred_todo.size();
+            if (deferred_trunks != 0)
+            {
+                moving_deferred_todo.insert(moving_deferred_todo.end(),
+                    std::make_move_iterator(route_todo.begin()),
+                    std::make_move_iterator(route_todo.end()));
+                route_todo.swap(moving_deferred_todo);
+                moving_deferred_todo.clear();
+            }
+
+            pnr::prepareMovingSourceTasks(route_todo);
+            deduplicateRouteTasks(route_todo);
+            deduplicateRouteTasks(fanout_route_todo);
+            start_fanout_after_pass = false;
             moving_trunks_stage = true;
             moving_stage = true;
             fanout_stage = false;
@@ -10688,8 +10747,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
             PNR_LOG1("ROUT",
                      "routeDesign stage: Moving Trunks, trunks={}, "
-                     "parked_suffixes={}",
-                     route_todo.size(), fanout_route_todo.size());
+                     "deferred_from_basic={}, parked_suffixes={}",
+                     route_todo.size(), deferred_trunks, fanout_route_todo.size());
             if (route_todo.empty())
             {
                 source_report.remaining_tasks = 0;
@@ -10868,12 +10927,11 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             bool entering_moving_stage = !moving_stage || moving_trunks_stage;
             if (!moving_trunks_stage && !moving_destination_todo.empty())
             {
-                for (RouteTask &task : moving_destination_todo)
-                {
-                    appendUniqueRouteTask(route_todo, task);
-                }
-
+                route_todo.insert(route_todo.end(),
+                    std::make_move_iterator(moving_destination_todo.begin()),
+                    std::make_move_iterator(moving_destination_todo.end()));
                 moving_destination_todo.clear();
+                deduplicateRouteTasks(route_todo);
             }
 
             if (!moving_stage)

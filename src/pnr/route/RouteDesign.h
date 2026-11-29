@@ -289,6 +289,7 @@ struct RouteDesign
         const RouteTask &request;
         BlockingRouteRepair *previous;
         bool hard_failure;
+        std::vector<RouteTask> *deferred;
         std::optional<bool> watchdog_attempt;
         std::vector<fpga::Tile::RoutedBinding> cuts;
         struct ConstBranch
@@ -299,7 +300,7 @@ struct RouteDesign
         std::vector<ConstBranch> const_cuts;
 
         BlockingRouteRepair(RouteDesign &router, const RouteTask &request,
-                            bool hard_failure);
+                            bool hard_failure, std::vector<RouteTask> *deferred = nullptr);
         ~BlockingRouteRepair();
         bool constRepair();
         bool finish(bool completed);
@@ -348,8 +349,8 @@ struct RouteDesign
     std::vector<RouteTask> fanout_route_todo;
     // Sink-routing tasks stay parked until Fanout routing has finished.
     std::vector<RouteTask> moving_destination_todo;
-    // Tasks outside the current relocation focus remain in the active Moving
-    // sources or Moving destinations stage through this queue.
+    // Failed Basic trunks wait here for Moving Trunks. During Moving this
+    // queue holds tasks outside the current relocation focus.
     std::vector<RouteTask> moving_deferred_todo;
     bool fanout_stage = false;
     bool fanout_preemption_enabled = true;
@@ -436,7 +437,7 @@ struct RouteDesign
                                     size_t remaining_tasks, int window_seconds,
                                     unsigned low_progress_windows);
     void updateRouteProgressRemaining(size_t remaining_tasks);
-    void noteRouteProgressCompletion();
+    void noteRouteTaskRetired();
     // Each active search owns its bounded view; only resolved topology is
     // shared.
     BackwardResolveIndex backwardDockingIndex(fpga::Coord center, int radius);
@@ -483,13 +484,11 @@ struct RouteDesign
                         size_t max_states = fpga::DEFAULT_ROUTE_REPAIR_STATES,
                         bool source_probe = false,
                         bool allow_complete_victim = true);
-    // Report unsuccessful whole-connection attempts without treating them as
-    // complete. Soft failure ends the stage and immediately hands THIS task to
-    // routing. Moving keeps hard failure; an exhausted routing cannot defer the
-    // task.
+    // Basic and Fanouts may send a soft failure to their next Moving stage.
     bool routeTaskOrFail(RouteTask &task, std::string_view stage,
                          int attempt_budget = 5, bool hard_failure = true,
-                         bool allow_source_move = false);
+                         bool allow_source_move = false,
+                         std::vector<RouteTask> *deferred = nullptr);
     bool complete_routes_only = false;
     bool routeFanoutTask(RouteTask &task, int depth = 0);
     bool routeInstTask(rtl::Inst &inst, int depth = 0);
@@ -560,7 +559,10 @@ struct RouteDesign
     void
     failRouting(const RouteTask *task, std::string_view reason,
                 fpga::CBNodeNameType failure_node_type = fpga::CB_NODE_LOCAL,
-                int failure_node = -1, bool hard_failure = true);
+                int failure_node = -1, bool hard_failure = true,
+                const std::vector<RouteTask> *deferred = nullptr);
+    bool deferFailedRouteTask(const RouteTask &task, std::string_view reason,
+                              std::vector<RouteTask> &deferred);
     bool routeOutTry(rtl::Inst &inst, fpga::Tile &resource_tile, int pos,
                      const std::string &required_port,
                      fpga::Tile &required_route_tile, int required_src,

@@ -11,9 +11,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
 
 1. **Clock:** connect clock sinks through dedicated resources; protect the completed clock trees.
 2. **Const:** connect each constant load from its local constant root; do not treat constants as ordinary trunks or fanouts.
-3. **Basic (Generic):** route one complete trunk per ordinary physical driver; leave additional sink branches for Fanouts.
+3. **Basic (Generic):** route one trunk per ordinary physical driver; send failed trunks to Moving Trunks and leave additional sink branches for Fanouts.
 4. **Moving Trunks:** establish Grounding at the current or a nearby sink placement, then trace backward toward the old driver to find a legal Takeoff. Finish the moved endpoints' inputs in the requesting call. Finish all trunks before Fanouts.
-5. **Fanouts:** connect the remaining sinks by branching from source-connected trunks or completed sibling branches.
+5. **Fanouts:** connect the remaining sinks by branching from source-connected trunks or completed sibling branches; send failed branches to Moving destinations.
 6. **Moving destinations (Fanouts moving):** trace forward from an existing branch point, find a legal new sink placement, and recursively route its inputs through Moving Trunks.
 
 `RouteFanouts.cpp` owns Fanout seed tracking, branch selection, branch retries, and reuse of completed sink inputs. `RouteDesign.cpp` dispatches the routing stages.
@@ -545,36 +545,19 @@ can use longer LOCAL chains and resolved cross-Tile LOCAL links. Moving's
 current-placement completion accepts only the task's mapped input pin and
 retains source-connected prefix ownership until the suffix is complete.
 
-**If one routing task fails to route, it is a soft or hard routing-failure
-event and unconditionally ends the current routing stage.** Call
-`failRouting()` immediately; do not continue with another task, retry the
-failed task in another pass of that stage, or wait for watchdog or timeout.
-Soft failure permits handoff to the designated routing stage, never
-continuation of the failed stage. Hard failure terminates routing. Rejected
-candidates within an ongoing task's recursive search are not task failures.
-Failure state is retained by the router: a subsequent batch or direct task
-call in the same stage returns failure without attempting work or changing
-queues or leases. Resetting that stage's timer cannot resume it. Only an
-explicit scheduler transition to the designated next stage, or a new run,
-clears this state. If a cut binding fails repair in Basic or Fanouts, that
-binding enters the designated Moving stage first. Preserve any other unfinished
-bindings at the stage boundary.
-
 ## Routing failure
 
-**Report failures without losing unfinished work.** Basic and Fanouts use
-soft failure: `failRouting(..., hard_failure=false)` writes the same live
-tile state, ownership audit, backward report and failed-net PNG, then returns.
-The **first failed connection ends the current stage immediately**. The same
-unfinished connection stays first and enters Moving Trunks (after Basic) or
-Moving destinations (after Fanouts) before any other connection is attempted.
-It is not counted as completed, rotated behind other work, or left for a later
-pass of the failed stage. Routing either completes it or fails routing.
-Moving Trunks (Basic moving), Moving destinations (Fanouts moving), Clock,
-and Const use hard failure: diagnostics are written, then routing exits or
-throws for the incremental-run caller. Invalid task data remains a hard error.
-Partial growth, a leased takeoff, a changed placement, and a `retryable` flag
-are not successful task completion.
+In Basic and Fanouts, report a soft failure immediately and enqueue the
+failed connection for Moving Trunks or Moving destinations, respectively.
+Continue routing the other connections in the current stage. The failed
+connection leaves the active queue without counting as complete. A stage
+deadline or exhausted watchdog allowance transfers all remaining work to
+the designated Moving stage.
+
+Moving Trunks, Moving destinations, Clock, and Const use hard failure.
+Invalid task data also causes hard failure. Write diagnostics and terminate
+routing or throw to the incremental-run caller. A stopped stage stays
+stopped until an explicit transition or a new run.
 
 Moving gives each unfinished input one complete-only attempt at the current placement
 before trying a source move. Report the active connection and its enclosing
@@ -597,27 +580,7 @@ unfinished task. Soft reports do not unroute anything or mutate ownership.
 Basic/Fanouts deadline and watchdog cancellation end their current pass and
 permit routing handoff; Moving deadlines remain fatal. The report includes
 `failure_mode=soft|hard`. A run still succeeds only when all admitted work
-is complete. This policy supersedes the former all-stages fail-fast rule.
-
-Regression `fpga.routing_fail_fast` covers both Basic/Fanouts soft returns
-and hard failures in both Moving stages, Const, and Generic/Fanout batches
-executed inside Moving. It checks task retention, completion counters,
-unchanged leases on failure, and PNG and text artifacts for both modes.
-`fpga.routing_soft_failure_handoff` gives Basic and Fanouts a blocked first
-connection followed by a routable connection. Both must attempt exactly one
-connection, return failed-stage status, retain the failed connection first,
-and leave the second connection untouched. A separate positive control proves
-the untouched connection really is routable. Stage-budget regressions check timeout
-and watchdog handoff without weakening terminal Moving failures.
-`fpga.routing_soft_failure_scheduler_heartbeat` and
-`fpga.routing_soft_failure_scheduler_batch` run the full Basic/Fanouts/Moving
-scheduler with an unreachable suffix followed by an independently routable
-suffix. The first must reach terminal Moving failure while the second remains
-untouched. This checks both scheduler loops, not just a batch return value.
-`fpga.fanout_search_budget_blocked` and `fpga.fanout_soft_failure_batch`
-exercise full scheduler handoff with heartbeat logging enabled and disabled:
-an impossible suffix must reach Moving destinations, where its fixed endpoint
-causes a hard failure without damaging the completed trunk.
+is complete.
 
 ## Shared Crossbar Data
 
@@ -764,8 +727,8 @@ Grounding and Takeoff may preempt foreign transit on the exact endpoint
 paths defined above. A cut removes
 whole CB visits and preserves any valid prefix or island. After the requesting
 connection holds its leases, repair each affected binding before the request
-returns. A failed repair ends Basic with the same soft handoff as a failed
-requesting connection.
+returns. A cut binding whose Repair fails softly follows the current stage's
+Moving handoff. An unfinished requesting connection after a cut ends the stage.
 
 Basic throughput must be measured separately from device loading and later
 stages. `SCALEPNR_ROUTE_PROFILE=1` with `SCALEPNR_ROUTE_PASS_DETAIL=1` prints
