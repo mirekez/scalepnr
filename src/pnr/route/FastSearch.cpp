@@ -426,7 +426,7 @@ static CrossbarBridge forwardBridgeToSource(const fpga::CBType &type,
     });
 }
 
-// Rank all one-bridge and direct SRC exits on the same angle table.
+// Rank each SRC by angle and use its direct arc when available.
 // Called by both forward fastSearch() entry points.
 static ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
                             fpga::CBNodeNameType arrival_type, int arrival,
@@ -481,7 +481,11 @@ static ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
             return {fpga::CB_NODE_SRC, cursor.source, {}};
         if (masks.sources.testBit(cursor.source) &&
             !state.src_busy.jump.testBit(cursor.source) && !excluded.testBit(cursor.source))
+        {
+            // The direct arc reaches the same SRC without leasing a bridge.
+            cursor.bridges_to_source = {CB_MAX_NODES, CB_MAX_NODES};
             return {fpga::CB_NODE_SRC, cursor.source, {}};
+        }
     }
 }
 
