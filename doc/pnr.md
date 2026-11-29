@@ -61,9 +61,11 @@ including clocks, before completing the current run.
 After establishing the triggering route at a legal placement, Moving gives each
 affected binding one Repair attempt at its current endpoints. Repair can reuse
 a same-source route. If Repair fails, `driverMoving()` handles inputs and
-`sinkMoving()` handles outputs that need to be restored. Nested work shares the
-enclosing routing attempt's budget. If an incident route exhausts its choices
-with time remaining, the requesting mover can continue its placement search.
+`sinkMoving()` handles outputs that need to be restored. Each top-level
+`fastSearch()` or `fullSearch()` has its own elapsed-time deadline. The
+enclosing stage deadline and any input Repair work limit still apply. If an
+incident route exhausts its choices, the requesting mover can continue its
+placement search while the enclosing limits allow it.
 Skip physical bindings already complete when their queued tasks are encountered.
 See [Moving Trunks](routing.md#4-moving-trunks) and
 [Moving Destinations](routing.md#6-moving-destinations) for the algorithm and
