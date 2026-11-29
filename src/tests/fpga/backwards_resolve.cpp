@@ -909,8 +909,8 @@ static void typedSourceIngress()
             for (size_t at = 0; (at = trace.find("BACKWARD_INGRESS tile=", at)) !=
                     std::string::npos; at += sizeof("BACKWARD_INGRESS tile=") - 1)
                 ++accepted_nodes;
-            require(accepted_nodes == 27 &&
-                    trace.find("BACKWARD_INGRESS tile=(24,0) type=") != std::string::npos &&
+            require(accepted_nodes == 27 && trace.find('\0') == std::string::npos &&
+                    trace.find("BACKWARD_INGRESS tile=(24,0) type=0") != std::string::npos &&
                     trace.find("BACKWARD_INGRESS tile=(26,0) type=") == std::string::npos &&
                     trace.find("BACKWARD_INGRESS tile=(2,0) type=") != std::string::npos &&
                     trace.find("BACKWARD_INGRESS tile=(2,0) type=") >

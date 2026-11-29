@@ -2678,7 +2678,7 @@ void Docking::TerminalSearch::debug_ingress(std::ostream *out, fpga::Tile &tile,
 {
     if (out)
         *out << "BACKWARD_INGRESS tile=(" << tile.coord.x << ',' << tile.coord.y
-             << ") type=" << type << " node=" << node << '\n';
+             << ") type=" << static_cast<int>(type) << " node=" << node << '\n';
 }
 
 // Extend one pin through typed predecessors with a local recursive cursor.

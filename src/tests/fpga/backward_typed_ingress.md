@@ -14,7 +14,7 @@ Those attempts must never report a free terminal ingress.
 A disconnected compact entry cannot be counted as a physical arrival.
 The shared-tail rejection retains the typed diagnostic suffix.
 The long LOCAL chain follows exact predecessor coordinates to the source.
-The trace tries the nearer predecessor in its target direction first.
+The trace logs numeric node kinds and tries the nearer predecessor in its target direction first.
 A busy relay can be bypassed by an independent physical LOCAL connection.
 Other blocked or cancelled variants cannot report a free terminal ingress.
 The accepted long path preserves each typed cross-Tile LOCAL link.
