@@ -48,6 +48,28 @@ using rtl::routeSourceEndpoint;
 
 constexpr size_t trunk_trace_budget = 32768;
 
+// Keep the placement of any driver whose enclosing repair already published its route.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl() and moveTrunkSink().
+// Each enclosing repair scope has its own live request and physical source.
+static bool enclosingRepairUsesDriverFrom(const RouteDesign &router,
+                                          const std::vector<rtl::Inst *> &cluster)
+{
+    auto *current = router.active_route_repair;
+    for (auto *parent = current ? current->previous : nullptr; parent;
+         parent = parent->previous)
+    {
+        const auto &request = parent->request;
+        if (!request.from || request.from_port.empty())
+            continue;
+        const auto driver = routeSourceEndpoint(request.from, request.from_port).first;
+        if ((std::ranges::find(cluster, request.from) != cluster.end() ||
+             std::ranges::find(cluster, driver) != cluster.end()) &&
+            router.routeTaskIsComplete(request))
+            return true;
+    }
+    return false;
+}
+
 // Enable source diagnostics within the configured window before the Moving Trunks deadline.
 // Called by RouteDesign::routeOutTry(), RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::refresh().
 bool sourceTimeoutTraceEnabled(const RouteDesign &router,
@@ -2693,6 +2715,11 @@ bool RouteDesign::moveUnfinishedCellImpl(
     if (move_cluster.empty())
     {
         move_cluster.push_back(inst);
+    }
+    if (enclosingRepairUsesDriverFrom(*this, move_cluster))
+    {
+        set_fail("an enclosing repair already uses this driver's placement");
+        return false;
     }
 
     for (rtl::Inst *member : move_cluster)
@@ -6830,6 +6857,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
     auto *old = task.to->tile.peer;
     auto cluster = strictMoveCluster(task.to);
     if (!old || cluster.empty() ||
+        enclosingRepairUsesDriverFrom(router, cluster) ||
         !fpga::ElementPackingPreview::orderPack(cluster) ||
         std::ranges::any_of(cluster, [&](rtl::Inst *member)
         {
@@ -7184,7 +7212,8 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                     return fail(invalid);
             }
         }
-        const bool fixed_driver = active_driver || std::ranges::any_of(cluster, [](const rtl::Inst *member)
+        const bool keep_driver_placement = active_driver || enclosingRepairUsesDriverFrom(*this, cluster);
+        const bool fixed_driver = keep_driver_placement || std::ranges::any_of(cluster, [](const rtl::Inst *member)
         {
             return member->outline.fixed;
         });
@@ -7522,7 +7551,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
 
                         // The current lane has first priority. Other movable lanes in
                         // the same resource Tile can expose a different output LOCAL.
-                        if (active_driver || (candidate == old_tile && fixed_driver) ||
+                        if (keep_driver_placement || (candidate == old_tile && fixed_driver) ||
                             !candidate || !candidate->tile_type || candidate->tile_type->elements.empty())
                         {
                             continue;
@@ -8116,7 +8145,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
         // Keeping placement still requires synchronous input routing; the
         // takeoff probe deliberately proved only the selected trunk's local
         // output access.
-        if (placement_unchanged && (active_driver || docked_fixed_driver ||
+        if (placement_unchanged && (keep_driver_placement || docked_fixed_driver ||
                                     !sink_move.members.empty() || !existing_route ||
                                     existing_route->empty()))
         {
