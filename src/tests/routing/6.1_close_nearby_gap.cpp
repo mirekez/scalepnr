@@ -212,15 +212,16 @@ void checkSoleReverseJoin()
     };
     const auto expand = [](fpga::Tile &, int) { return true; };
     const auto stopped = [] { return false; };
+    const auto no_forward_arrivals = [](fpga::Tile &) -> const NodeMask * { return nullptr; };
     const pnr::ReverseRouteSearch open{
         .incoming = incoming, .expand = expand, .join = join, .stopped = stopped,
-        .anchor = anchor, .prepared_trace = nullptr};
+        .anchor = anchor, .prepared_trace = nullptr, .forward_arrivals = no_forward_arrivals};
     require(pnr::fullSearch(open, finish_tile, landing_node, 1) && rejected == 1,
             "the decoy did not exercise the unrestricted join");
     rejected = 0;
     const pnr::ReverseRouteSearch exact{
         .incoming = incoming, .expand = expand, .join = join, .stopped = stopped,
-        .anchor = anchor, .prepared_trace = nullptr,
+        .anchor = anchor, .prepared_trace = nullptr, .forward_arrivals = no_forward_arrivals,
         .sole_join_tile = &anchor_tile, .sole_join_dst = landing_node};
     require(pnr::fullSearch(exact, finish_tile, landing_node, 1) && rejected == 0,
             "the final reverse hop tried a predecessor outside the exact join");
