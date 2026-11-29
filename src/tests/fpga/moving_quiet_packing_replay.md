@@ -1,6 +1,7 @@
 # moving_quiet_packing_replay
 
 Replay a failed Moving destination trace with quiet production diagnostics.
+Run with CTest using the exact test name above.
 
 - Start from a retained, source-connected trunk.
 - Reach a Tile that has no packing resources.
@@ -21,11 +22,9 @@ Replay a failed Moving destination trace with quiet production diagnostics.
 - Keep the original sink placement and its unfinished binding.
 - Leave no diagnostic scope or route lease behind.
 
-History:
+## History
 
 - Added quiet replay coverage with real packing and transit contention.
 - Updated frame accounting for recursive physical hops.
 - Preserve learned deadends while reporting both original candidates.
 - Fast lossless encoding reduces the time spent writing the three diagnostic frames.
-
-Run with CTest using the exact test name above.

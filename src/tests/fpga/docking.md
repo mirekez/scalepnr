@@ -23,11 +23,8 @@ Its diagnostic suffix starts at the deepest visited Crossbar and ends at the inp
 Forward routing reads SRC deadends, and reverse routing reads DST deadends.
 Only TraceRouteForward and TraceRouteBackward write the respective masks.
 
-## Failure evidence
+## Failure evidence and history
 
 Cycle rejection must occur without retaining a duplicate negative cache.
-Changed unrelated masks indicate an incorrect lease restoration.
-
-Reverse search preserves occupied transit when it cannot prove Takeoff.
-Updated the cycle fixture when saturated anchors began skipping reverse Grounding.
-The deepest backward suffix is assembled when its recursive frame returns.
+Preserve unrelated leases and occupied transit when reverse search cannot prove Takeoff.
+The cycle fixture covers saturated anchors, and the deepest backward suffix is now assembled on return.
