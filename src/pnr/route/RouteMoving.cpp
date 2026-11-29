@@ -1948,7 +1948,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         forward_probe == MovingForwardProbe::before_endpoint_relocation;
     const size_t forward_expansion_limit = has_relocation_fallback ? moving_trace_budget : 0;
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
-                     const auto &start_prefixes)
+                     const auto &start_prefixes, bool immediate_only = false)
     {
         blocked_terminals.clear();
         terminal_probes = docking_calls = docking_forward = docking_backward =
@@ -2010,7 +2010,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 nullptr, {}, sink_aim, nullptr, nullptr, prefix_size,
                 RouteSearchEngine::moving_destination, 1, true);
         }
-        if (!traced.success && !traced.cancelled)
+        if (!traced.success && !traced.cancelled && !immediate_only)
         {
             auto deeper = routeForwardToPlacement(
                 starts, docking, expansion_limit - traced.expansions_used,
@@ -2036,7 +2036,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             "expanded={} edge_checks={} "
             "terminal_probes={} docking_calls={} docking_forward={} "
             "docking_backward={} docking_left={} fragments={} "
-            "failed_states={} failure_cache_hits={} success={} cancelled={} "
+            "failed_states={} failure_cache_hits={} success={} cancelled={} budget_exhausted={} "
             "accepted_anchor={} snapshot_lookups={}",
             phase, task.net_name,
             std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -2046,7 +2046,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             terminal_probes, docking_calls, docking_forward, docking_backward,
             docking_expansions,
             traced.fragments.size(), traced.failed_states,
-            traced.failure_cache_hits, traced.success, traced.cancelled,
+            traced.failure_cache_hits, traced.success, traced.cancelled, traced.budget_exhausted,
             traced.success ? static_cast<long long>(traced.anchor) : -1,
             traced.snapshot_lookup_checks));
         if (detailed || envFlagEnabled("SCALEPNR_ROUTE_MOVE_DETAIL"))
@@ -2057,6 +2057,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                      traced.success, traced.cancelled);
         return traced;
     };
+    // Try immediate Grounding at the given starts, then trace longer paths if allowed.
+    // Called for the retained tree, the driver Takeoff and post-cut retries in traceMovingConnection().
 
     auto preempt_terminal = [&]()
     {
@@ -2158,7 +2160,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     decltype(prefixes) source_prefixes;
     const RouteStartNodes *result_starts = &anchors;
     const auto *result_prefixes = &prefixes;
-    if (!result.success && !result.cancelled)
+    // A spent local allowance still permits a short free Takeoff from the same
+    // driver. Stage cancellation prevents further work.
+    const bool immediate_source_only = task.fanout && result.budget_exhausted;
+    if (!result.success && (!result.cancelled || immediate_source_only) &&
+        !router.routeStageSearchCancelled())
     {
         const auto add_source_start = [&](Tile *tile, int local)
         {
@@ -2199,14 +2205,18 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         });
         }
 
-        result = trace("source_exit", source_starts, source_prefixes);
+        result = trace(immediate_source_only ? "source_nearby" : "source_exit",
+                       source_starts, source_prefixes, immediate_source_only);
         result_starts = &source_starts;
         result_prefixes = &source_prefixes;
-        while (!result.success && !result.cancelled &&
-               !router.routeStageSearchCancelled() && preempt_terminal())
-            result = trace("source_after_cut", source_starts, source_prefixes);
-        if (!result.success && !result.cancelled)
-            try_takeoff(source_starts, result);
+        if (!immediate_source_only)
+        {
+            while (!result.success && !result.cancelled &&
+                   !router.routeStageSearchCancelled() && preempt_terminal())
+                result = trace("source_after_cut", source_starts, source_prefixes);
+            if (!result.success && !result.cancelled)
+                try_takeoff(source_starts, result);
+        }
     }
 
     if (!result.success || result.fragments.empty())
@@ -2248,7 +2258,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
 // moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp,
 // 7.14_moving_checks_later_grounding_before_detour.cpp,
-// 7.15_moving_branches_from_intra_crossbar_jump.cpp and
+// 7.15_moving_branches_from_intra_crossbar_jump.cpp, 7.20_moving_validates_retained_prefix_once.cpp,
+// 7.21_moving_keeps_driver_probe_after_retained_limit.cpp and
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.

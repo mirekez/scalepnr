@@ -47,6 +47,7 @@ set(routing_engine_cases
     7.18_moving_rechecks_takeoff_after_packing
     7.19_moving_bounds_output_probe_before_relocation
     7.20_moving_validates_retained_prefix_once
+    7.21_moving_keeps_driver_probe_after_retained_limit
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

@@ -256,6 +256,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      completed branches on other Nets from the same physical driver.
      After the retained landings fail, a Fanout can try a second Takeoff from
      the driver LOCAL that roots the retained trunk.
+     A spent retained-tree allowance still permits an immediate free driver
+     jump and Grounding. A cancelled routing stage ends both probes.
    7.14. **Ground directly from retained landings before tracing a detour.**
      The fixed-position probe tries the mapped sink Crossbar's retained DSTs
      for a free Grounding path, then checks the landings one hop from each
