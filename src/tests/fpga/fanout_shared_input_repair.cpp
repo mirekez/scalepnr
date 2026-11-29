@@ -208,7 +208,7 @@ struct Fixture {
 };
 } // namespace
 
-// Check the owner completes before another Fanout can share its input.
+// Verify a sibling only shares an input after the owner has a complete route.
 // Used by the shared-input repair cases and their blocked control.
 void fanout_shared_input_repair_regression(bool repair_control, bool blocked_control)
 {
@@ -233,7 +233,7 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
     auto *owner=f.route(*f.signal,*f.owner);
     if (blocked_control)
     {
-      require(owner && !fpga::isRouteComplete(*owner) &&
+      require(!f.complete(*f.signal,*f.owner) &&
               f.tech.route.route_stage_failed && f.tech.route.moving_stage &&
               !f.tech.route.moving_trunks_stage,
               "blocked owner did not end the Moving destinations stage");
@@ -243,10 +243,19 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
               "blocked owner changed the requester, stable branch or later sibling");
       const auto owners=fpga::findNetOwnersByNode(
           *f.device.getTile(3,1), fpga::CB_NODE_LOCAL, 80);
-      require(fpga::hasRouteGaps(*owner) && f.device.getTile(3,1)->isPinNodeLeased(80) &&
-              owners.size()==1 && owners.front().net==f.signal &&
-              f.signal->routes[owners.front().binding_index].to==f.owner,
-              "failed repair lost the retained sink suffix's input lease or changed its owner");
+      require(!f.device.getTile(3,1)->isPinNodeLeased(80) &&
+              !f.device.getTile(3,1)->cb.dst_busy.jump.testBit(220) && owners.empty() &&
+              f.tech.route.repair_restart_todo.empty(),
+              "failed fresh trace retained the displaced Grounding or another same-stage attempt");
+      require(f.source->tile.peer==f.device.getTile(0,1) &&
+              f.owner->tile.peer==f.device.getTile(3,1) &&
+              f.stable->tile.peer==f.device.getTile(4,2) &&
+              f.sibling->tile.peer==f.device.getTile(3,1) &&
+              f.request_source->tile.peer==f.device.getTile(0,0) &&
+              f.request_trunk->tile.peer==f.device.getTile(1,0) &&
+              f.request_sink->tile.peer==f.device.getTile(1,1) &&
+              f.owner->pos==0 && f.sibling->pos==1,
+              "the blocked restart moved a fixed endpoint or overlapped the input cells");
       f.audit();
       return;
     }

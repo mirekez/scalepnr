@@ -15,18 +15,16 @@ The second path changes SRC at (7, 0) and rejoins the owner's sink at (1, 0).
 ## Checks
 
 - The route through the released exit reaches the requester's sink first.
-- The foreign binding retains its original Takeoff through SRC310.
-- With a detour, repair reaches the foreign sink via SRC305 before returning.
-- With no detour, Moving reports the broken binding and stops immediately.
-- Both cases check that the scheduler has no pending victim repair.
+- A synchronous detour preserves Takeoff SRC310 and reaches the owner sink via SRC305.
+- With no detour, release the owner Takeoff, transit, and Grounding leases.
+- Queue one fresh attempt in Moving. If it fails, end the stage with the requester still routed.
+- A protected owner prevents a cut. No case leaves a pending victim repair.
 - The final audit checks physical leases against registered ownership.
 
 ## Failure signal
-
 A victim that reclaims the contested node can prevent the requester from
-finishing. An incomplete victim and a successful return would defer a broken
-binding to a later pass.
+finishing. Lease checks expose partial owner release, and the queue checks
+expose a missing, repeated, or deferred fresh attempt.
 
 ## History
-
-Replaced the old pending-queue assertion with repair and failure checks.
+Updated the exhaustion check when Moving began restarting the whole source tree.

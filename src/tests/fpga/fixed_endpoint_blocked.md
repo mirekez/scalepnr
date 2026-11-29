@@ -15,10 +15,10 @@ Check that the original binding either completes in place or has an explicit sta
 ## Checks
 
 - Complete the requesting connection through Basic Grounding.
-- Keep the stable sibling route complete.
-- Keep the displaced binding registered.
-- Report the blocked binding as unfinished.
-- Check terminal stage failure.
+- Rebuild the stable sibling as part of the whole-net restart.
+- Release the blocked owner’s Takeoff, transit and Grounding leases.
+- Keep the blocked binding unfinished after its fresh Basic trace.
+- Check the hard failure in Moving Trunks.
 - Keep all original cell coordinates.
 - Keep both requester endpoints at their fixed placements.
 - Verify pin and CB leases agree with the live routes.
@@ -26,5 +26,5 @@ Check that the original binding either completes in place or has an explicit sta
 
 ## History
 
-Updated the fixture's stage checks for immediate post-cut repair.
+Updated the fixture to check whole-net restart after Repair exhaustion.
 Run `ctest --test-dir build-release -R '^fpga.fixed_endpoint_blocked$'`.

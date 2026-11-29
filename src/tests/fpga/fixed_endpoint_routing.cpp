@@ -180,7 +180,7 @@ struct FanoutBudget {
 }
 
 // Verify fixed connections finish in place or stop with their real blocked binding.
-// Used by fixed endpoint routing and its deadline and blocked controls.
+// Used by fixed_endpoint_routing, fixed_endpoint_control, and fixed_endpoint_blocked.
 void fixed_endpoint_routing_regression(int mode) {
   debug_level=1;
   const bool blocked=mode==2;
@@ -202,14 +202,20 @@ void fixed_endpoint_routing_regression(int mode) {
           "Basic Grounding did not complete its replacement before the handoff");
   require(f.complete(*f.signal,*f.stable),
           "preemption damaged the independent stable branch");
-  auto* owner=f.route(*f.signal,*f.owner);
-  require(owner && !owner->empty(),"retained owner route disappeared");
   if (blocked) {
-    // The detached private island may be released before angle continuation.
-    // Failure must remain explicit and must never mark the binding complete.
-    require(!failure.empty() && f.tech.route.route_stage_failed &&
-            !fpga::isRouteComplete(*owner),
-            "blocked repair was silently accepted as a complete binding");
+    const auto &router=f.tech.route;
+    require(failure.starts_with("routing failed: Moving Trunks failed:") &&
+            router.route_stage_failed && router.moving_trunks_stage &&
+            !f.complete(*f.signal,*f.owner) && router.repair_restart_todo.empty(),
+            "the failed fresh Basic trace did not hand off to a terminal Moving Trunks failure");
+    require(!f.device.getTile(0,1)->cb.src_busy.jump.testBit(100) &&
+            !f.device.getTile(1,1)->cb.dst_busy.jump.testBit(200) &&
+            !f.device.getTile(1,1)->cb.src_busy.jump.testBit(246) &&
+            !f.device.getTile(2,1)->cb.dst_busy.jump.testBit(20) &&
+            !f.device.getTile(2,1)->cb.src_busy.jump.testBit(140) &&
+            !f.device.getTile(3,1)->cb.dst_busy.jump.testBit(220) &&
+            !f.device.getTile(3,1)->isPinNodeLeased(80),
+            "the blocked fixed owner kept its old Takeoff, transit, or Grounding");
   } else {
     require(failure.empty(),"fixed owner was rejected without wire-only routing: "+failure);
     require(f.complete(*f.signal,*f.owner),

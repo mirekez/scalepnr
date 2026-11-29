@@ -15,16 +15,16 @@ The requesting Fanout and a stable branch must stay complete.
 ## Checks
 
 - Complete the requesting Fanout through the transit.
-- Keep its original victim registered as unfinished.
+- Restart the displaced net in Fanouts and keep the blocked owner unfinished.
 - Stop Moving destinations explicitly when the victim lacks a legal route.
-- Keep the independent stable branch complete.
+- Rebuild the stable branch, which has an independent exit.
 - Do not claim that the later sibling has a route.
-- Retain the leased input LOCAL in the original sink suffix.
-- Check the original owner is still the only binding that claims it.
+- Release the displaced Grounding DST and LOCAL.
+- Verify no binding claims the released input and no restart remains queued.
 - Maintain the fixed placements.
 - Audit live routes, registered owners and physical leases.
 
 ## History
 
-The blocked control checks the retained Grounding Tile after an internal cut.
+Updated the blocked control to verify whole-net restart after Repair exhaustion.
 Run `ctest --test-dir build-release -R '^fpga.fanout_shared_input_repair_blocked$'`.
