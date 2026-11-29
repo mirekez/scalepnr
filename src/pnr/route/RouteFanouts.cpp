@@ -1553,21 +1553,41 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                         if (&landing != &tile || !occupied_entries.testBit(takeoff.dst))
                             return false;
                         std::vector<fpga::RouteCutNode> released;
-                        if (!preemptTakeoff(this, takeoff, task, true, &released))
-                            return false;
-                        if (debug_fanout_net ||
-                            routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
-                            PNR_LOG1("ROUT",
-                                     "Fanout tries occupied Takeoff first: net='{}' "
-                                     "from=({},{}):DST{} via SRC{} to=({},{}):DST{}",
-                                     task.net_name, takeoff.from.x, takeoff.from.y,
-                                     takeoff.local, takeoff.jump, takeoff.to.x,
-                                     takeoff.to.y, takeoff.dst);
-                        return true;
+                        return preemptTakeoff(this, takeoff, task, true, &released);
                     });
             });
             if (exact != branches.end())
-                std::rotate(branches.begin(), exact, std::next(exact));
+            {
+                // A free typed ingress can Ground even when none of the
+                // compact entries can. Keep the normal order in that case.
+                auto index = backwardDockingIndex(tile.coord, fpga::GROUNDING_RADIUS);
+                Docking::prepareBackwardTrace(index);
+                Docking grounding;
+                const std::function<bool()> cancelled = [&] { return routeStageSearchCancelled(); };
+                grounding.search_cancel = &cancelled;
+                grounding.net_budget = netSearchBudget();
+                BackwardTakeoffRoute proof;
+                bool stopped = false;
+                size_t remaining = fixed_trace_budget * dockingHopLimit(fpga::GROUNDING_RADIUS);
+                grounding.visitBackwardTerminals(tile, pins, exact->tile->coord, index,
+                    nullptr, proof, stopped, remaining, unavailable,
+                    [&](const BackwardTerminalIngress &)
+                    {
+                        proof.success = true;
+                        return true;
+                    });
+                if (!proof.success && !stopped && remaining && !routeStageSearchCancelled())
+                {
+                    if (debug_fanout_net ||
+                        routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+                        PNR_LOG1("ROUT",
+                                 "Fanout tries occupied Takeoff first: net='{}' "
+                                 "branch=({},{}):DST{} sink=({},{})",
+                                 task.net_name, exact->tile->coord.x, exact->tile->coord.y,
+                                 exact->local, tile.coord.x, tile.coord.y);
+                    std::rotate(branches.begin(), exact, std::next(exact));
+                }
+            }
         }
     }
 
