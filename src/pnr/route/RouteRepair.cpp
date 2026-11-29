@@ -3179,6 +3179,45 @@ void RouteRepair::GapSearch::buildBridge(std::vector<Wire> &bridge) const
 
 using FreeGapArrivals = absl::flat_hash_set<std::pair<Tile *, int>>;
 
+static bool freeGapMayLeaveCrossbar(Tile &tile, int dst, const Tile &finish, int finish_dst,
+                                   const pnr::CrossbarSearchLimits &limits, int remaining_hops,
+                                   absl::FunctionRef<bool()> stopped)
+{
+    NodeMask visited;
+    const auto &device = Device::current();
+    const auto visit = [&](auto &recurse, int arrival, int hops_left) -> bool
+    {
+        if (visited.testBit(arrival))
+            return false;
+        if (hops_left == 0 || stopped())
+            return true;
+        visited.setBit(arrival);
+        return pnr::fullSearch(tile, arrival, limits, [&](pnr::CrossbarExit exit)
+        {
+            Device::JumpTargetCursor cursor;
+            TileJumpTarget target;
+            while (device.nextJumpTarget(tile, exit.src, cursor, target))
+            {
+                if (target.tile == &finish && target.dst_node == finish_dst)
+                    return true;
+                if (tile.cb.src_deadend.jump.testBit(exit.src) ||
+                    target.tile->cb.dst_busy.jump.testBit(target.dst_node))
+                    continue;
+                if (target.tile != &tile || recurse(recurse, target.dst_node, hops_left - 1))
+                    return true;
+            }
+            return false;
+        });
+    };
+    // Follow each free same-Tile arrival once and allow any departure we cannot rule out.
+    // Called by freeGapMayLeaveCrossbar() and recursively for each local physical jump.
+    // Each resolved landing needs its own Tile, lease and reachability checks.
+    return visit(visit, dst, remaining_hops);
+}
+// Prove whether free jumps can leave one Crossbar or reach the exact retained DST there.
+// Called by the departure classifier in RouteRepair::searchGap().
+// Each SRC can resolve to multiple physical DSTs with different leases and successors.
+
 static bool collectSmallFreeGapComponent(Tile &landing, int dst,
                                          const pnr::IncomingSources &incoming,
                                          FreeGapArrivals &arrivals,
@@ -3225,11 +3264,22 @@ void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget,
     bool free_component_checked = false;
     bool free_component_closed = false;
     enum class GapDeparture { blocked, shared_in_window, reverse };
-    const auto departure_kind = [&](const pnr::SearchPosition &position,
+    const auto departure_kind = [&](const pnr::ForwardRouteSearch &forward,
+                                    const pnr::SearchPosition &position,
                                     const pnr::CrossbarSearchLimits &limits)
     {
-        auto &device = Device::current();
         auto &tile = position.tile;
+        if (!tile.cb.dst_busy.jump.testBit(position.dst))
+        {
+            if (freeGapMayLeaveCrossbar(tile, position.dst, search.finish, search.gap.to_node,
+                                        limits, max_hops - position.depth, forward.stopped))
+                return GapDeparture::reverse;
+            traceRepairDecision("gap_window", repairNode(tile.coord, CB_NODE_DST, position.dst),
+                                repairNode(search.gap.to, CB_NODE_DST, search.gap.to_node),
+                                "closed_free_crossbar");
+            return GapDeparture::blocked;
+        }
+        auto &device = Device::current();
         bool shared_in_window = false;
         const bool needs_reverse = pnr::fullSearch(tile, position.dst, limits, [&](pnr::CrossbarExit exit)
         {
@@ -3274,7 +3324,7 @@ void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget,
             (record.parent < 0 || record.edge.shared ||
              !withinRepairFullSearch(search.steps[record.parent].tile->coord, search.gap.to)))
         {
-            const auto departure = departure_kind(position, limits);
+            const auto departure = departure_kind(forward, position, limits);
             if (departure == GapDeparture::blocked)
                 return pnr::SearchStep::stop;
             // A same-source jump already supplies the next forward frame. Follow
