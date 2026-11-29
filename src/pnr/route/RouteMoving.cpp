@@ -1930,6 +1930,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
         TraceRouteForward traced;
+        const size_t expansion_limit = forward_expansion_limit ? forward_expansion_limit : traced.max_expansions;
+        const auto prefix_size = [&](size_t index) { return start_prefixes[index].second; };
         // A retained landing may already have Grounding. Check all such
         // landings before any one of them starts consuming the search allowance.
         if (starts.size() > 1)
@@ -1952,9 +1954,26 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     break;
                 }
             }
+        if (!traced.success && !traced.cancelled && starts.size() > 1 &&
+            std::get<2>(starts.front()) == fpga::CB_NODE_DST)
+        {
+            // Give each retained landing one physical hop before searching
+            // deeper. Grounding at that landing needs only the local probe.
+            Docking nearby{[&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
+            {
+                ++terminal_probes;
+                return probe_terminal(tile, dst, owned, terminal);
+            }, local_probe};
+            nearby.search_cancel = &stop_trace;
+            nearby.terminal_tiles = targets;
+            traced = routeForwardToPlacement(starts, nearby, expansion_limit,
+                nullptr, {}, sink_aim, nullptr, nullptr, prefix_size,
+                RouteSearchEngine::moving_destination, 1, true);
+        }
         if (!traced.success && !traced.cancelled)
-            traced = routeForwardToPlacement(
-                starts, docking, forward_expansion_limit,
+        {
+            auto deeper = routeForwardToPlacement(
+                starts, docking, expansion_limit - traced.expansions_used,
                 RouteCongestionTrace::current
                     ? &RouteCongestionTrace::current->stream()
                 : detailed ? &std::cout
@@ -1963,8 +1982,15 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 routeDebugMatches("SCALEPNR_AUDIT_FORWARD_NET", task.net_name)
                     ? &std::cout
                     : nullptr,
-                nullptr, [&](size_t index) { return start_prefixes[index].second; },
+                nullptr, prefix_size,
                 RouteSearchEngine::moving_destination, fixed_trace_budget, true);
+            deeper.expanded += traced.expanded;
+            deeper.edge_checks += traced.edge_checks;
+            deeper.failed_states += traced.failed_states;
+            deeper.failure_cache_hits += traced.failure_cache_hits;
+            deeper.snapshot_lookup_checks += traced.snapshot_lookup_checks;
+            traced = std::move(deeper);
+        }
         connection_event(std::format(
             "CONNECTION_END phase={} net=\"{}\" elapsed_ms={} anchors={} "
             "expanded={} edge_checks={} "

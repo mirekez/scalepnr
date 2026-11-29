@@ -5,11 +5,13 @@
 
 namespace routing_engines
 {
+namespace
+{
 
 // Ground a Fanout at a later retained landing before expanding an earlier landing's disconnected corridor.
-// Called by runRoutingEngineRegression() for 7.14_moving_checks_later_grounding_before_detour.
+// Called by case714() for Grounding in the same Crossbar and one hop away.
 // Each corridor hop needs two distinct physical successors to expose repeated forward exploration.
-void case714()
+void checkLaterGrounding(bool direct)
 {
     using namespace fpga;
     Mesh mesh;
@@ -34,8 +36,11 @@ void case714()
                 mesh.jump(relay, target, landing_node, later_landing),
                 mesh.jump(target, stable, later_landing)};
     mesh.ground(trunk, stable, landing_node);
-    Route expected(trunk.begin(), trunk.begin() + 4);
-    mesh.ground(expected, target, later_landing);
+    Route expected(trunk.begin(), trunk.begin() + (direct ? 4 : 3));
+    constexpr int nearby_landing = 34;
+    if (!direct)
+        expected.push_back(mesh.jump(relay, target, landing_node, nearby_landing, 1));
+    mesh.ground(expected, target, direct ? later_landing : nearby_landing);
 
     mesh.jump(target, corridor.front(), landing_node, landing_node, 0);
     mesh.jump(target, corridor.front(), landing_node, later_landing, 1);
@@ -53,11 +58,21 @@ void case714()
     require(pnr::route_detail::traceMovingConnection(mesh.router, pending),
             "the retained tree already reaches the fixed input's Grounding entry");
     const auto expanded = work(Engine::moving_destination) - before;
-    require(expanded <= 8,
+    require(expanded <= (direct ? 8 : 32),
             "the reachable Grounding entry took " + std::to_string(expanded) + " forward expansions");
     expectPath(mesh.route(pending), expected);
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
+}
+
+} // namespace
+
+// Prefer direct or one-hop Grounding ahead of a disconnected retained branch.
+// Called by runRoutingEngineRegression() for 7.14_moving_checks_later_grounding_before_detour.
+void case714()
+{
+    checkLaterGrounding(true);
+    checkLaterGrounding(false);
 }
 
 } // namespace routing_engines

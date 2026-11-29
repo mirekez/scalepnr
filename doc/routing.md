@@ -233,7 +233,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Equal distances favor the shorter retained prefix.
    7.14. **Ground directly from retained landings before tracing a detour.**
      The fixed-position probe tries the mapped sink Crossbar's retained DSTs
-     for a free Grounding path before walking the branches in distance order.
+     for a free Grounding path, then checks the landings one hop from each branch.
+     Deeper tracing continues in distance order with the remaining allowance.
 8. RouteMoving.cpp Moving Trunks backward fast trace
    8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
      calls `traceBackwardToTakeoff()` to start with local search and trace
