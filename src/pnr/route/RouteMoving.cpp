@@ -1407,18 +1407,16 @@ incompleteMovingSourceBindings(RouteDesign &router, rtl::Inst &inst,
     return result;
 }
 
-// Return only the contiguous, live fabric starting at the stationary driver's actual output.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeNetTaskImpl() and traceMovingConnection().
-//
-// Checking a busy final DST alone could admit a detached tail or somebody else's lease. Inspect each prefix
-// once, before placement probes.
-size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding)
+// Owner proofs are shared by bindings of one physical source while the route tree is read.
+using MovingPrefixOwnerProofs = std::unordered_map<Tile *, std::unordered_map<unsigned, bool>>;
+
+static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
+                                        MovingPrefixOwnerProofs *owner_proofs)
 {
     const auto *route = fpga::routeBindingStorage(binding);
     if (!route || !binding.from || !binding.from->tile.peer)
         return 0;
     auto &device = fpga::Device::current();
-    const std::string source = sourceRouteKey(binding.from, binding.from_port);
     auto owned = [&](Tile &tile, fpga::CBNodeNameType type, int node,
                      bool source_reference = false)
     {
@@ -1435,18 +1433,24 @@ size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding)
         if (!mask.testBit(node) &&
             !(source_reference && type == fpga::CB_NODE_LOCAL))
             return false;
-        const auto owners = fpga::findNetOwnersByNode(tile, type, node);
-        if (owners.empty())
-            return false;
-        for (const auto &owner : owners)
+        const auto match = [&](const fpga::NetRouteRef &owner)
         {
             const auto &other = owner.net->routes[owner.binding_index];
-            if (sourceRouteKey(other.from, other.from_port) != source)
-                return false;
-        }
-
-        return true;
+            return samePhysicalSource(other.from, other.from_port,
+                                      binding.from, binding.from_port);
+        };
+        // Route registrations are unchanged while the caller gathers anchors.
+        if (!owner_proofs)
+            return fpga::allNetOwnersMatch(tile, type, node, match);
+        auto &proofs = (*owner_proofs)[&tile];
+        const auto [entry, inserted] =
+            proofs.try_emplace(unsigned(type) * CB_MAX_NODES + node);
+        if (inserted)
+            entry->second = fpga::allNetOwnersMatch(tile, type, node, match);
+        return entry->second;
     };
+    // Check a typed live lease and prove that its registered owners share this source.
+    // Called for the departure, arrival and optional JOINTs by movingConnectedPrefixSize().
 
     size_t keep = 0;
     const Wire *previous = nullptr;
@@ -1547,6 +1551,15 @@ size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding)
 
     return keep;
 }
+// Verify the contiguous fabric against live leases and same-source owners.
+// Called by the single-binding prefix checks and retained anchor gathering in traceMovingConnection().
+
+size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding)
+{
+    return movingConnectedPrefixSize(binding, nullptr);
+}
+// Return the driver's live prefix when checking one binding outside anchor gathering.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeNetTaskImpl() and traceMovingConnection().
 
 // Derive the Moving attempt limit from the active cell count.
 // Called by RouteDesign::routeDesign().
@@ -1651,48 +1664,54 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     RouteStartNodes anchors;
     std::vector<std::pair<const std::vector<Wire> *, size_t>> prefixes;
-    std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash> seen;
-    auto append_route = [&](rtl::NetRouteBinding &binding)
     {
-        if (!samePhysicalSource(binding.from, binding.from_port, task.from,
-                                task.from_port))
-            return;
-        const auto *route = fpga::routeBindingStorage(binding);
-        if (!route)
-            return;
-        const size_t connected = movingConnectedPrefixSize(binding);
-        for (size_t count = 1; count <= connected; ++count)
+        std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash> seen;
+        MovingPrefixOwnerProofs owner_proofs;
+        auto append_route = [&](rtl::NetRouteBinding &binding)
         {
-            const auto &wire = (*route)[count - 1];
-            if (wire.type == Wire::WIRE_GAP)
-                break;
-            const int dst = movingBranchLandingDst(wire);
-            if (dst < 0)
-                continue;
-            auto *tile = fpga::Device::current().getTile(wire.to.x, wire.to.y);
-            if (!tile || !tile->cb_type ||
-                (wire.landing_unrouted && tile->cb.dst_busy.jump.testBit(dst)) ||
-                !seen.insert({wire.to.x, wire.to.y, dst}).second)
-                continue;
-            // Copy only the selected prefix after tracing, not every prefix of
-            // a long tree. No live route is changed while these references are
-            // used.
-            anchors.emplace_back(tile, dst, fpga::CB_NODE_DST);
-            prefixes.emplace_back(route, count);
-        }
+            if (!samePhysicalSource(binding.from, binding.from_port, task.from,
+                                    task.from_port))
+                return;
+            const auto *route = fpga::routeBindingStorage(binding);
+            if (!route)
+                return;
+            const size_t connected =
+                movingConnectedPrefixSize(binding, &owner_proofs);
+            for (size_t count = 1; count <= connected; ++count)
+            {
+                const auto &wire = (*route)[count - 1];
+                if (wire.type == Wire::WIRE_GAP)
+                    break;
+                const int dst = movingBranchLandingDst(wire);
+                if (dst < 0)
+                    continue;
+                auto *tile = fpga::Device::current().getTile(wire.to.x, wire.to.y);
+                if (!tile || !tile->cb_type ||
+                    (wire.landing_unrouted && tile->cb.dst_busy.jump.testBit(dst)) ||
+                    !seen.insert({wire.to.x, wire.to.y, dst}).second)
+                    continue;
+                // Copy only the selected prefix after tracing, not every prefix of
+                // a long tree. No live route is changed while these references are
+                // used.
+                anchors.emplace_back(tile, dst, fpga::CB_NODE_DST);
+                prefixes.emplace_back(route, count);
+            }
+        };
+        // Add each usable branch point from one physically connected source binding.
+        // Called for the task Net and indexed sibling Nets by traceMovingConnection().
+        // A loop is needed because each fragment names a separate Tile and typed landing lease.
 
-    };
-
-    // An incomplete task may retain a usable source prefix, never a detached
-    // tail.
-    for (auto &binding : task.net->routes)
-        append_route(binding);
-    const auto seed_bindings =
-        completeIndexedFanoutSeedBindings(router, *task.from, task.from_port);
-    // The task Net's complete and partial bindings were already checked.
-    for (const auto &source : seed_bindings)
-        if (source.binding && source.net != task.net)
-            append_route(*source.binding);
+        // An incomplete task may retain a usable source prefix, never a detached
+        // tail.
+        for (auto &binding : task.net->routes)
+            append_route(binding);
+        const auto seed_bindings =
+            completeIndexedFanoutSeedBindings(router, *task.from, task.from_port);
+        // The task Net's complete and partial bindings were already checked.
+        for (const auto &source : seed_bindings)
+            if (source.binding && source.net != task.net)
+                append_route(*source.binding);
+    }
     // A completed local-only sibling has no fabric branch point. Like a removed
     // seed, it must allow this task to establish the first physical takeoff.
     if (task.fanout && anchors.empty())
@@ -2769,7 +2788,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
         if (!member)
             continue;
         if (const auto invalid =
-                movingInputEndpointFailure(movingInputTasks(*member));
+                movingInputEndpointFailure(movingInputTasks(*member, route_task.net));
             !invalid.empty())
         {
             set_fail(invalid);
@@ -2828,6 +2847,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
     // successful moves and advance the existing tried-position sequence.
     for (;;)
     {
+        const bool retrying_inputs = !recursive_input_failure.empty();
         Tile *old_tile = &*inst->tile;
         int old_pos = inst->pos;
         Coord old_coord = old_tile->coord;
@@ -3547,16 +3567,10 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 const auto *route = fpga::routeBindingStorage(binding);
                 if (route && !route->empty())
                 {
-                    // An earlier parent placement may have completed this
-                    // trigger before another input failed. Its connected prefix
-                    // is still a valid anchor for the next placement; only its
-                    // old terminal must be replaced. A partial preemption may
-                    // retain live islands AFTER a GAP. Those landings are not
-                    // connected to the source: grounding from one would copy
-                    // the GAP into the supposedly completed replacement. Prefer
-                    // the last source-connected landing, then try its earlier
-                    // branches. Keep every old lease until a replacement has
-                    // actually grounded.
+                    // After a failed input, only the trigger's retained branch
+                    // remains eligible as a starting point. A partial preemption
+                    // can also leave detached islands after a GAP. Prefer the
+                    // last source-connected landing, then its earlier branches.
                     const size_t connected =
                         std::find_if(route->begin(), route->end(),
                                      [](const Wire &wire)
@@ -4349,7 +4363,9 @@ bool RouteDesign::moveUnfinishedCellImpl(
                             *resource, "placement_probe", {});
                     };
 
-                    if (resource == old_tile)
+                    // A failed input can follow a different pin on the same
+                    // resource Tile. The tried positions exclude the failed slot.
+                    if (resource == old_tile && !retrying_inputs)
                     {
                         trace_placement("original placement excluded");
                         if (replaying)
@@ -4529,7 +4545,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
             docking.inspect_ineligible_arrivals = true;
             auto placement_resource = [&](const Tile &resource)
             {
-                return &resource != old_tile && resource.tile_type &&
+                return (&resource != old_tile || retrying_inputs) && resource.tile_type &&
                        !resource.tile_type->elements.empty() &&
                        (!force_move_target ||
                         (resource.coord.x == forced_move_x &&
@@ -5254,6 +5270,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
             grounded = *fpga::routeBindingStorage(*binding);
         else if (!starts_at_source)
             grounded = branch_prefixes[forward.anchor];
+        size_t retry_prefix_size = grounded.size();
         if (!retains_trigger)
             for (auto &wire : grounded)
                 wire.shared = true;
@@ -5264,8 +5281,16 @@ bool RouteDesign::moveUnfinishedCellImpl(
         grounded.insert(grounded.end(), selected_borrowed_terminal.begin(),
                         selected_borrowed_terminal.end());
         if (starts_at_source)
+        {
             prependSourceEndpoint(grounded, *route_task.from,
                                   route_task.from_port);
+            const auto takeoff = std::ranges::find_if(grounded, [](const Wire &wire)
+            {
+                return movingBranchLandingDst(wire) >= 0;
+            });
+            if (takeoff != grounded.end())
+                retry_prefix_size = takeoff - grounded.begin() + 1;
+        }
         binding = findNetRouteBinding(*route_task.net, *route_task.from,
                                       *route_task.to, route_task.from_port,
                                       route_task.to_port, route_task.net_name);
@@ -5283,6 +5308,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
             *route_task.net, *route_task.to, storage, route_task.from,
             route_task.to, route_task.from_port, route_task.to_port,
             route_task.net_name);
+        const auto trigger_route_id = route_task.net->routes[committed].route_id;
         fpga::registerNetRouteTiles(*route_task.net, *slot, committed);
         auto is_grounded_trigger = [&](const rtl::NetRouteBinding &candidate)
         {
@@ -5746,7 +5772,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
 
         std::vector<RouteTask> inputs;
         for (auto *member : move_cluster)
-            for (auto &input : movingInputTasks(*member))
+            for (auto &input : movingInputTasks(*member, route_task.net))
                 appendUniqueRouteTask(inputs, input);
         if (!moveInputSources(inputs, fail_reason, input_failure))
         {
@@ -5758,6 +5784,14 @@ bool RouteDesign::moveUnfinishedCellImpl(
                                  route_task, recursive_input_failure);
             if (routeStageSearchCancelled())
                 return false;
+            // This placement failed its other inputs. Release the trigger's
+            // newly routed suffix so the next attempt can take another exit
+            // from the original branch. Keep the placement and any completed
+            // recursive input moves live.
+            auto &net = *route_task.net;
+            const size_t index = net.findRouteBindingById(trigger_route_id);
+            if (index < net.routes.size())
+                fpga::truncateNetRoute(net, index, retry_prefix_size);
             continue;
         }
         input_failure = {};
@@ -6404,19 +6438,13 @@ RouteDesign::tryCompleteMovingSourcePrefix(RouteTask &task, rtl::Inst &source,
     return MovingSourceAnchorResult::Missed;
 }
 
-// Reconstruct live inputs, including connections without a route binding yet.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunk() and
-// RouteDesign::moveUnfinishedTrunkImpl(), with calls in destination_input_order.cpp, destination_triangle.cpp,
-// source_local_input.cpp and src/tests/pnr/pnr.cpp.
-//
-// Clock inputs stay with their dedicated router; constants keep their own mode.
 std::vector<RouteDesign::RouteTask>
-RouteDesign::movingInputTasks(rtl::Inst &inst)
+RouteDesign::movingInputTasks(rtl::Inst &inst, rtl::Net *physical_net)
 {
     std::vector<RouteTask> inputs;
     // Generated endpoints can have a physical binding without a logical Conn.
     // Keep its route name so recursive completion updates the existing binding.
-    for (rtl::Net *net : incidentRouteNets({&inst}))
+    for (rtl::Net *net : incidentRouteNets({&inst}, physical_net))
     {
         if (!net || (net->route_protected && !net->distributed_source))
             continue;
@@ -6463,17 +6491,23 @@ RouteDesign::movingInputTasks(rtl::Inst &inst)
                         conn.port_ref->makeName(),
                         conn.makeNetName(nullptr, FULL_NAME_LIMIT)};
         canonicalizeRouteTaskSource(input);
-        // The logical net's label may differ from its already-bound physical
-        // route.
-        if (std::any_of(inputs.begin(), inputs.end(),
-                        [&](const RouteTask &bound)
-                        {
-                            return bound.net == input.net &&
-                                   bound.from == input.from &&
-                                   bound.from_port == input.from_port &&
-                                   bound.to_port == input.to_port;
-                        }))
+        // A designator can resolve to a logical Net alias while the physical
+        // Net owns this connection. The bound source and input port identify
+        // the same pin lease regardless of which alias names it.
+        const auto bound = std::ranges::find_if(inputs, [&](const RouteTask &candidate)
+        {
+            return candidate.from == input.from &&
+                   candidate.from_port == input.from_port &&
+                   candidate.to_port == input.to_port;
+        });
+        if (bound != inputs.end())
+        {
+            if (bound->net != net && routeTaskDebugMatches(input))
+                PNR_LOG1("ROUT", "Moving input uses physical binding: connection='{}', "
+                         "physical_net='{}', logical_net='{}'",
+                         input.net_name, bound->net->name, net->name);
             continue;
+        }
         input.fanout = !net->distributed_source &&
                        sourceTreeHasCompleteExit(*input.from, input.from_port);
         appendUniqueRouteTask(inputs, input);
@@ -6481,6 +6515,8 @@ RouteDesign::movingInputTasks(rtl::Inst &inst)
 
     return inputs;
 }
+// Reconstruct moved inputs from physical bindings and the remaining logical connections.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunk() and RouteDesign::moveUnfinishedTrunkImpl(), with calls in destination_input_order.cpp, destination_triangle.cpp, source_local_input.cpp and src/tests/pnr/pnr.cpp.
 
 // Capture the failed input's terminal owners and test free reachability.
 // Called by RouteDesign::moveInputSources().
@@ -6761,7 +6797,7 @@ bool RouteDesign::moveTrunkForRequest(
             {
                 if (moving_input_cells.insert(member).second)
                     protected_sinks.push_back(member);
-                for (const auto &input : movingInputTasks(*member))
+                for (const auto &input : movingInputTasks(*member, task.net))
                     appendUniqueRouteTask(connections, input);
             }
             for (const auto &output : sink_move.displaced_outputs)

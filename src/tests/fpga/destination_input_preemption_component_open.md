@@ -18,7 +18,7 @@ Checks
 - Require the trigger, independent input, and output to be complete on return.
 - Require the foreign transit to be complete on return.
 - Require Moving to pass the disconnected landing and reach Tile `(3,15)`.
-- Check both inputs at the final placement.
+- Find slot 3 on the final Tile, where the independent input has its only Grounding.
 - Use the topology control to distinguish an available path from a cut.
 - Exercise the ordinary completed transit eligibility checks.
 - Preserve stationary endpoint placements in the open control.
@@ -27,4 +27,4 @@ Checks
 
 History
 
-- Now completes after the Takeoff check rejects the disconnected landing.
+- Retry a different slot on the same Tile after the first slot's input search fails.

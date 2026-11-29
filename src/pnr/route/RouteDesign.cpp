@@ -6459,13 +6459,6 @@ void RouteDesign::collectRouteTasks(rtl::Inst &inst, RegBunch *bunch)
 
 }
 
-// Finish one routing task or report its failure to the active routing stage.
-// Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(), with
-// calls in 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
-// 7.7_nested_trunk_displaced_fanout.cpp, 7.8_restore_takeoff_after_failed_repair.cpp, arena_test.cpp, basic_transit_local.cpp, fanout_local_trunk.cpp,
-// fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp, moving_foreign_victim.cpp,
-// moving_incident_retry.cpp, moving_test.cpp, source_boundary_restarts.cpp, source_candidate_inputs.cpp,
-// source_input_branch_preemption.cpp and source_input_preemption.cpp.
 bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                                   int attempt_budget, bool hard_failure,
                                   bool allow_source_move, bool defer_soft_failure)
@@ -6523,10 +6516,16 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         // can inspect free placements. Nested wire-only and source moves keep
         // their existing policy, and relocation below restores normal
         // preemption.
-        if (allow_source_move && hard_failure && moving_stage &&
-            !moving_trunks_stage && target && target->tile.peer &&
-            !isIoBuffer(*target, Tech::current().buffers_ports))
+        const bool free_destination_probe =
+            allow_source_move && hard_failure && moving_stage && !moving_trunks_stage &&
+            target && target->tile.peer && !isIoBuffer(*target, Tech::current().buffers_ports);
+        if (free_destination_probe)
             route_preemption_enabled = false;
+        // A movable sink gets a bounded placed probe before trying other positions.
+        const auto placed_probe =
+            free_destination_probe && !target->outline.fixed && !target->pnr_completed
+                ? MovingForwardProbe::before_endpoint_relocation
+                : MovingForwardProbe::normal;
         for (;;)
         {
             const auto *before =
@@ -6536,7 +6535,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
             const bool was_fanout = task.fanout;
             const int before_budget = route_recursion_budget;
             const auto before_backsteps = route_stats.backstep_success;
-            if (routeNetTask(task))
+            if (routeNetTask(task, 0, placed_probe))
             {
                 task_complete = true;
                 break;
@@ -6755,6 +6754,14 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     return true;
 }
+// Complete one task and hand an exhausted placed probe to endpoint relocation when eligible.
+// Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(), with
+// calls in 7.21_moving_keeps_driver_probe_after_retained_limit.cpp,
+// 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
+// 7.7_nested_trunk_displaced_fanout.cpp, 7.8_restore_takeoff_after_failed_repair.cpp, arena_test.cpp, basic_transit_local.cpp, fanout_local_trunk.cpp,
+// fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp, moving_foreign_victim.cpp,
+// moving_incident_retry.cpp, moving_test.cpp, source_boundary_restarts.cpp, source_candidate_inputs.cpp,
+// source_input_branch_preemption.cpp and source_input_preemption.cpp.
 
 // Keep a stale scheduler copy from running while its fresh Repair restart is queued.
 // Used by both stage dispatchers, queueRepairRestart(), and BlockingRouteRepair::finish().

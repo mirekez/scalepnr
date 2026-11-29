@@ -61,6 +61,8 @@ void case718();
 void case719();
 void case720();
 void case721();
+void case722();
+void case723();
 void case81();
 void case82();
 void case83();
@@ -143,6 +145,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.19_moving_bounds_output_probe_before_relocation", case719},
         Test{"7.20_moving_validates_retained_prefix_once", case720},
         Test{"7.21_moving_keeps_driver_probe_after_retained_limit", case721},
+        Test{"7.22_moving_retries_from_original_branch", case722},
+        Test{"7.23_moving_checks_input_through_physical_net", case723},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

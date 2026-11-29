@@ -680,7 +680,8 @@ struct RouteDesign
     // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunk() and
     // RouteDesign::moveUnfinishedTrunkImpl(), with calls in destination_input_order.cpp,
     // destination_triangle.cpp, source_local_input.cpp and src/tests/pnr/pnr.cpp.
-    std::vector<RouteTask> movingInputTasks(rtl::Inst &inst);
+    std::vector<RouteTask> movingInputTasks(rtl::Inst &inst,
+                                           rtl::Net *physical_net = nullptr);
     // Finish the requested inputs and report failure after an exhausted published move.
     // Called in 7.7_nested_trunk_displaced_fanout.cpp,
     // 8.2_moving_source_fix_inputs.cpp, 8.7_moving_trunks_bounds_fixed_forward_probe.cpp,
