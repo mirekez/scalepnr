@@ -598,13 +598,14 @@ void route_region_replay_regression()
                 "failed GAP changed a binding outside its released source: " + name);
     require(router.pending_route_todo.empty() && router.route_stats.preempt_success == 0,
             "failed GAP cut transit or replaced the ordinary pending queue");
-    require(work[fpga::RepairCounter::gap_expanded] > 0 &&
-                work[fpga::RepairCounter::gap_expanded] <= request_budget &&
+    require(work[fpga::RepairCounter::gap_calls] == 1 &&
+                work[fpga::RepairCounter::gap_labels] == 1 &&
+                work[fpga::RepairCounter::gap_expanded] == 0 &&
                 work[fpga::RepairCounter::source_expanded] == 0,
-            "captured repair exceeded the requester work budget");
+            "captured repair must reject the blocked ingress after validating the exact GAP");
     require(f.task.from->coord == C{55, 6} && f.task.to->coord == C{38, 14},
             "wire repair moved a captured endpoint");
     f.audit();
 }
-// Replay a captured transit obstruction, then check stage cancellation and GAP release independently.
+// Replay a captured transit obstruction and verify cancellation, ingress rejection and GAP release.
 // Called by the route_region_replay mode in grounding_preemption().
