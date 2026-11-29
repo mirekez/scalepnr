@@ -2105,6 +2105,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         const auto prefix_size = [&](size_t index) { return start_prefixes[index].second; };
         const bool first_probe = traced.expansions_used == 0;
+        Docking nearby{[&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
+        {
+            ++terminal_probes;
+            return probe_terminal(tile, dst, owned, terminal);
+        }, local_probe};
+        nearby.search_cancel = &stop_trace;
+        nearby.terminal_tiles = targets;
         // A retained landing may already have Grounding. Check all such
         // landings before any one of them starts consuming the search allowance.
         if (first_probe && starts.size() > 1)
@@ -2119,8 +2126,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     traced.cancelled = true;
                     break;
                 }
-                ++terminal_probes;
-                if (probe_terminal(*tile, node, tile->cb.dst_busy.jump.testBit(node), traced.fragments))
+                if (nearby.appendTerminal(*tile, type, node, tile->cb.dst_busy.jump.testBit(node),
+                                          false, traced.fragments))
                 {
                     traced.anchor = i;
                     traced.success = true;
@@ -2131,13 +2138,6 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         {
             // Check the first physical exits before following any detour.
             // This also covers several exits from one mapped driver LOCAL.
-            Docking nearby{[&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
-            {
-                ++terminal_probes;
-                return probe_terminal(tile, dst, owned, terminal);
-            }, local_probe};
-            nearby.search_cancel = &stop_trace;
-            nearby.terminal_tiles = targets;
             traced = routeForwardToPlacement(starts, nearby, nearby_limit,
                 nullptr, {}, sink_aim, nullptr, nullptr, prefix_size,
                 RouteSearchEngine::moving_destination, 1, true);
