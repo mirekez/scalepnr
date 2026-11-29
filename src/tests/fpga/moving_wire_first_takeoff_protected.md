@@ -15,7 +15,7 @@ The competing driver owns a real protected Takeoff on a separate net.
 ## Checks
 
 - Complete and keep the requesting route.
-- Release the exhausted trunk's Grounding and keep the blocked route empty.
+- Release the exhausted trunk's Takeoff, transit and Grounding and keep its route empty.
 - Rebuild the reachable sibling through SRC102 and DST223 during Basic.
 - Require explicit failure from Moving Trunks when the retry cannot route.
 - Keep the originally placed endpoints at their coordinates.

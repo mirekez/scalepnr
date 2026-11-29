@@ -209,8 +209,6 @@ struct Fixture {
 };
 } // namespace
 
-// Verify a sibling only shares an input after the owner has a complete route.
-// Used by the shared-input repair cases and their blocked control.
 void fanout_shared_input_repair_regression(bool repair_control, bool blocked_control)
 {
   debug_level=1;
@@ -234,6 +232,11 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
     auto *owner=f.route(*f.signal,*f.owner);
     if (blocked_control)
     {
+      std::ostringstream decisions;
+      f.tech.route.dumpFailureDecisions(decisions);
+      require(decisions.str().find("FAILED stage=\"Moving destinations\" net=\"owner_102.signal_1[0]\"")
+                  != std::string::npos,
+              "Moving destinations reported a different blocked connection");
       require(!f.complete(*f.signal,*f.owner) &&
               f.tech.route.route_stage_failed && f.tech.route.moving_stage &&
               !f.tech.route.moving_trunks_stage,
@@ -304,6 +307,8 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
   require(!blocked_control,"fixture without a repair path unexpectedly completed");
   f.checkComplete();
 }
+// Verify a sibling shares an input only after its owner completes, including during source restart.
+// Used by the shared-input repair cases and their blocked control.
 
 // The scheduler regression above supplies a bypass back to the OLD downstream
 // DST. Example 1 subsequently failed in a different case: a free approach

@@ -16,7 +16,7 @@ releases its logical net during Fanouts.
 
 - Complete the requesting Fanout through the transit.
 - Restart the displaced net in Fanouts and keep the blocked owner unfinished.
-- Require the no-candidate failure from Moving destinations for the blocked owner.
+- Require Moving destinations to report the original owner when no candidate can host it.
 - Rebuild the stable branch, which has an independent exit.
 - Do not claim that the later sibling has a route.
 - Release the displaced Grounding DST and LOCAL.
@@ -26,5 +26,5 @@ releases its logical net during Fanouts.
 
 ## History
 
-Updated the blocked control to verify whole-net restart after Repair exhaustion.
+Updated the blocked control to check the reported owner after Fanouts defers it to Moving destinations.
 Run `ctest --test-dir build-release -R '^fpga.fanout_shared_input_repair_blocked$'`.

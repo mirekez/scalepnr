@@ -97,12 +97,10 @@ inline constexpr std::array<std::string_view, unsigned(RepairCounter::count)>
                        "source_probe_expanded",
                        "source_probe_edges",
                        "source_probe_parent_steps"};
-inline constexpr std::array<std::string_view, 9> repairPhaseNames{
-    "exact_gap_search",       "source_fallback",
-    "exact_gap_commit",       "source_setup",
-    "source_free_search",     "source_short_completion",
-    "source_full_completion", "source_takeoff_completion",
-    "source_commit"};
+inline constexpr std::array<std::string_view, 10> repairPhaseNames{
+    "exact_gap_search", "source_fallback", "exact_gap_commit", "source_setup",
+    "source_reverse_angle", "source_free_search", "source_short_completion",
+    "source_full_completion", "source_takeoff_completion", "source_commit"};
 
 // Phase seconds are exclusive of nested repair calls; totals are cumulative
 // in this thread. Differences between reports describe each reporting interval.

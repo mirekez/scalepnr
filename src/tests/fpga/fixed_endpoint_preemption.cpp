@@ -227,8 +227,6 @@ struct FanoutBudget {
 
 } // namespace
 
-// Verify same-stage restart rebuilds the reachable sibling while preserving a foreign Takeoff.
-// Used by fixed_endpoint_takeoff_protected and moving_wire_first_takeoff_protected.
 void fixed_endpoint_preemption_regression(bool movable_owner) {
   debug_level=1;
   Fixture f(true,movable_owner);
@@ -296,9 +294,14 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
           f.tech.route.route_stage_failed && f.tech.route.moving_trunks_stage,
           "the requeued trunk did not reach its terminal Moving failure: "+failure);
   require(owner && owner->empty() &&
+          !f.device.getTile(0,0)->cb.src_busy.jump.testBit(17) &&
+          !f.device.getTile(0,1)->cb.dst_busy.jump.testBit(20) &&
+          !f.device.getTile(0,1)->cb.src_busy.jump.testBit(246) &&
+          !f.device.getTile(2,1)->cb.dst_busy.jump.testBit(120) &&
+          !f.device.getTile(2,1)->cb.src_busy.jump.testBit(140) &&
           !f.device.getTile(4,3)->cb.dst_busy.jump.testBit(220) &&
           !f.device.getTile(4,3)->isPinNodeLeased(94),
-          "the failed restart kept the blocked owner's route or Grounding");
+          "the failed restart kept the blocked trunk's Takeoff, transit or Grounding");
   require(sibling && fpga::isRouteComplete(*sibling) &&
           f.device.getTile(5,4)->isPinNodeLeased(94) &&
           std::any_of(sibling->begin(), sibling->end(), [](const auto &hop) {
@@ -324,3 +327,5 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
   f.audit();
   std::puts("PROTECTED TAKEOFF CONTROL PASSED");
 }
+// Verify same-stage restart rebuilds the reachable sibling while preserving a foreign Takeoff.
+// Used by fixed_endpoint_takeoff_protected and moving_wire_first_takeoff_protected.
