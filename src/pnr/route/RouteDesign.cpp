@@ -9307,6 +9307,17 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             fail_stage_watchdog(pass_stage_index);
         }
 
+        if (moving_stage && !docking_resolved_arcs.trace.prepared)
+        {
+            // Incoming arcs are ready, but backward Takeoff also needs
+            // the immutable direction and Crossbar tables.
+            const auto started = std::chrono::steady_clock::now();
+            auto index = backwardDockingIndex({0, 0}, 0);
+            Docking::prepareBackwardTrace(index);
+            PNR_LOG1("ROUT", "Moving backward connectivity prepared: seconds={:.3f}",
+                     elapsedSeconds(started, std::chrono::steady_clock::now()));
+        }
+
         // After a focus ends, the remaining work may need relocation.
         // Start the next relocation now instead of burning the stage budget on
         // empty passes.

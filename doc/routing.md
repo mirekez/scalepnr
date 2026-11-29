@@ -177,6 +177,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      from the retained DST to the forward anchor or meet an exact segment
      carrying the same signal. The forward engine checks each jump and
      its ownership before Repair inserts the replacement into the route.
+     New forward branches of full search stay within the five-Tile square.
+     A bounded reverse proof may rejoin through a detour outside the square.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
      keeps the connected prefix and the private end of a GAP. A preceding
@@ -405,6 +407,8 @@ The routing searches use 3 shared algo primitives:
 Each ordinary net-routing attempt gets one second of elapsed search time.
 The first recursive call starts the timer and passes the budget to each
 recursive call. Nested work uses the remaining time of the enclosing attempt.
+Prepare the device's backward direction and Crossbar tables at Moving stage
+entry, before starting an ordinary net attempt.
 An expired attempt follows the failure rules above.
 At expiration, log the active connection and its enclosing tasks with their
 CPU times before returning from the search.
