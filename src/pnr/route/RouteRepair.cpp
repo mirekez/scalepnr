@@ -3512,7 +3512,10 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
         reverse.forward_arrivals.emplace(matching_arrivals);
     const int hops = std::min(max_hops - anchor.depth, pnr::dockingHopLimit(GROUNDING_RADIUS));
     const size_t bridge_labels = max_states / 8;
-    if (prepared_trace && anchor.depth == 0 && hops > 1 && bridge_labels > 2)
+    const auto &arrival = search.steps[anchor.label];
+    const bool enters_from_outside = arrival.parent >= 0 && !arrival.edge.shared &&
+        !withinRepairFullSearch(search.steps[arrival.parent].tile->coord, search.gap.to);
+    if (prepared_trace && (anchor.depth == 0 || enters_from_outside) && hops > 1 && bridge_labels > 2)
     {
         const size_t first_reverse_limit = std::min<size_t>(128, bridge_labels);
         const size_t probe_floor = search.label_limit - first_reverse_limit;

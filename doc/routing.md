@@ -201,7 +201,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      each jump and its ownership before Repair inserts the replacement.
      New forward branches of full search stay within the five-Tile square.
      A bounded reverse proof may rejoin through a detour outside the square.
-     At a nearby retained start, try the angle-ranked reverse walk first.
+     At a nearby retained start or the first free arrival from outside the
+     window, try the angle-ranked reverse walk first.
      If it spends the short probe allowance, expand the smaller free frontier
      from either boundary and try a bridge through their exact meeting DST.
      Replay its hops with live leases and Tile visits. Use the remaining search
