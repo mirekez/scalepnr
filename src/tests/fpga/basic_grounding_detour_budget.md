@@ -1,8 +1,7 @@
 # basic_grounding_detour_budget
 
 Complete the captured Basic Grounding approach using an explicit caller limit.
-The connection runs from (41,8)/LOCAL146 to (37,36)/LOCAL83.
-The free prefix reaches the sink's Grounding window.
+The free prefix from (41,8)/LOCAL146 reaches (37,36)/LOCAL83's Grounding window.
 A registered foreign transit occupies the required terminal approach.
 
 ## Required checks

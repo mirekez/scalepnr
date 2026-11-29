@@ -23,6 +23,7 @@ Checks
 - Audit every live node lease and registration.
 - Keep connectivity independent of annotation strings.
 - Use the corresponding open or protected topology control.
+- The separate Takeoff witness remains reachable in the physical audit.
 
 History
 

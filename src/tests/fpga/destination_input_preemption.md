@@ -23,6 +23,7 @@ Checks
 - Preserve stationary endpoint placements in the open control.
 - Check the route and lease registries for orphan or conflicting owners.
 - Keep placement and routing checks within the same operation.
+- The bypass rejoins the preserved Grounding inside the original GAP.
 
 History
 

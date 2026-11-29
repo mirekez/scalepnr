@@ -6,7 +6,6 @@ Run the captured Fanout frontier with its larger state allowance.
 
 Example 1 interrupted the route from `(136,96)/LOCAL150` to `(11,19)/LOCAL119`.
 The GAP starts at `(57,35)/DST3810` and ends at `(49,30)/DST3539`.
-The captured suffix contains eleven Tile hops.
 The frontier file contains 62,258 distinct physical arcs.
 Rows record source and target Tile coordinates, node kind, and node number.
 The route file contains the 36-fragment interrupted binding.

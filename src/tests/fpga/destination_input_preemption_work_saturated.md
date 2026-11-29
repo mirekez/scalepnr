@@ -23,6 +23,7 @@ Checks
 - Preserve stationary endpoint placements in the open control.
 - Check the route and lease registries for orphan or conflicting owners.
 - Keep placement and routing checks within the same operation.
+- The exact bypass stays available beside the saturated unrelated component.
 
 History
 

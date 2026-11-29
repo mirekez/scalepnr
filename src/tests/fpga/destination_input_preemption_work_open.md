@@ -23,6 +23,7 @@ Checks
 - Preserve stationary endpoint placements in the open control.
 - Check the route and lease registries for orphan or conflicting owners.
 - Keep placement and routing checks within the same operation.
+- The displaced route reaches its exact retained DST within Repair.
 
 History
 
