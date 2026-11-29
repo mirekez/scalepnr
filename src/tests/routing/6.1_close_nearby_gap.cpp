@@ -214,14 +214,18 @@ void checkSoleReverseJoin()
     };
     const auto expand = [](fpga::Tile &, int) { return true; };
     const auto stopped = [] { return false; };
-    const pnr::ReverseRouteSearch open{incoming, expand, join, stopped};
+    const auto arrivals = [](fpga::Tile &) -> const NodeMask * { return nullptr; };
+    const pnr::ReverseRouteSearch open{incoming, expand, join, stopped, anchor, nullptr, arrivals};
     require(pnr::fullSearch(open, finish_tile, landing_node, 1) && rejected == 1,
             "the decoy did not exercise the unrestricted join");
     rejected = 0;
-    const pnr::ReverseRouteSearch exact{incoming, expand, join, stopped, &anchor_tile, landing_node};
+    const pnr::ReverseRouteSearch exact{incoming, expand, join, stopped, anchor, nullptr,
+                                       arrivals, &anchor_tile, landing_node};
     require(pnr::fullSearch(exact, finish_tile, landing_node, 1) && rejected == 0,
             "the final reverse hop tried a predecessor outside the exact join");
 }
+// Verify the sole-join optimization visits only the exact anchor on the last hop.
+// Called by case61() with a known physical decoy and anchor.
 
 } // namespace
 
