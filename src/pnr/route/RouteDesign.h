@@ -436,6 +436,7 @@ struct RouteDesign
     std::vector<RouteTask> route_todo;
     std::vector<RouteTask> pending_route_todo;
     std::vector<RouteTask> repair_restart_todo;
+    std::vector<RouteTask> constant_repair_todo;
     std::vector<RouteTask> fanout_route_todo;
     // Sink-routing tasks stay parked until Fanout routing has finished.
     std::vector<RouteTask> moving_destination_todo;
@@ -590,6 +591,9 @@ struct RouteDesign
     // Each constant task requires its own routing attempt and result.
     bool routeConstantTasksImmediately(std::vector<RouteTask> &tasks,
                                        std::string *fail_reason = nullptr);
+    // Rebuild released Const loads at a routing pass boundary.
+    // Called by routeDesign() and 9.1_const_repair_during_preemption.cpp.
+    void retryConstantRepairs();
     // Route one net task and finish repairs for routes displaced by the attempt.
     // Called by RouteDesign::moveInputSources(), RouteDesign::repairCutRoute(),
     // RouteDesign::routeFanoutConnection() and RouteDesign::routeTaskOrFail(), with calls in
