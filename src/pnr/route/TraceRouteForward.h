@@ -121,6 +121,7 @@ struct TraceRouteForward
     bool success = false;
     bool cancelled = false;
     bool budget_exhausted = false;
+    bool timed_out = false;
     size_t anchor = 0;
     size_t expanded = 0;
     size_t edge_checks = 0;

@@ -456,6 +456,8 @@ placement and reconnection calls have no one-second timer of their own.
 The stage deadline and watchdog still apply. An expired search returns
 failure and logs its engine, active connection, and enclosing tasks with
 their CPU times and expansion counters.
+A timed-out forward anchor discards that search's fragments. Moving can try
+another anchor or Takeoff while its stage and expansion allowances permit.
 
 #### Loop prevention
 

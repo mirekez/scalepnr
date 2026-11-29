@@ -14,7 +14,7 @@ void case22AttemptBudget()
     using namespace fpga;
     using namespace std::chrono_literals;
     Mesh mesh;
-    const Coord source{1, 1}, relay{5, 3}, sink{9, 7};
+    const Coord source{1, 1}, relay{5, 3}, alternate{1, 7}, sink{9, 7};
     auto task = connection(mesh, source, sink);
     task.net_name = "trace_with_expired_budget";
     auto requester = connection(mesh, {1, 8}, {9, 8});
@@ -24,6 +24,7 @@ void case22AttemptBudget()
                    mesh.jump(relay, sink, landing_node)};
     Route terminal;
     mesh.ground(terminal, sink, landing_node);
+    const auto alternate_jump = mesh.jump(alternate, sink, output_local, landing_node, 1, true);
     expected.insert(expected.end(), terminal.begin(), terminal.end());
     mesh.finalize();
 
@@ -57,13 +58,13 @@ void case22AttemptBudget()
         require(!mesh.router.routeStageSearchCancelled(), "Moving inherited an elapsed-time budget");
         require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
                 "trace continued across the relay after the root deadline");
-        require(trace.cancelled && !trace.budget_exhausted && trace.expanded > 0,
+        require(trace.cancelled && trace.timed_out && !trace.budget_exhausted && trace.expanded > 0,
                 "root expiration was lost or reported as state exhaustion");
         require(trace.fragments.empty() && sink_probes == 0,
                 "timed-out trace reached the terminal or retained a prefix");
         delay_relay = false;
         require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0) &&
-                    !trace.cancelled && sink_probes == 1,
+                    !trace.cancelled && !trace.timed_out && sink_probes == 1,
                 "a new search root inherited the previous timeout");
         const auto reports = [&](std::string_view route, std::string_view operation)
         {
@@ -82,8 +83,19 @@ void case22AttemptBudget()
     delay_grounding = true;
     require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
             "trace accepted Grounding after the root deadline");
-    require(trace.cancelled && trace.fragments.empty() && sink_probes == 2,
+    require(trace.cancelled && trace.timed_out && trace.fragments.empty() && sink_probes == 2,
             "an expired Grounding retained fragments or failed to cancel");
+
+    delay_grounding = false;
+    delay_relay = true;
+    const pnr::RouteStartNodes starts{
+        {&mesh.tile(source), output_local, CB_NODE_LOCAL},
+        {&mesh.tile(alternate), output_local, CB_NODE_LOCAL}};
+    const auto placement = pnr::routeForwardToPlacement(
+        starts, docking, 32, nullptr, {}, sink);
+    require(placement.success && !placement.cancelled && placement.anchor == 1 &&
+                !placement.fragments.empty() && placement.fragments.front().jump == alternate_jump.jump,
+            "an expired anchor prevented Moving from trying the next search root");
 
     auto &crossbar = *mesh.tile(sink).cb_type;
     const auto slow_local = [](pnr::LocalPath)
@@ -121,7 +133,7 @@ void case22AttemptBudget()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Verify independent fast, full and LOCAL timeouts, including active-task attribution.
+// Verify independent fast, full and LOCAL timeouts and the next Moving anchor after one expires.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward_attempt_budget.
 
 } // namespace routing_engines

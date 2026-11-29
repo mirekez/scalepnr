@@ -164,7 +164,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                             bool resume_root_landings)
 {
     assert(docking);
-    success = cancelled = budget_exhausted = false;
+    success = cancelled = budget_exhausted = timed_out = false;
     expanded = edge_checks = failed_states = failure_cache_hits = 0;
     tile_visit_rejects = snapshot_lookup_checks = 0;
     root_tried = {};
@@ -187,11 +187,16 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     RouteSearchBudget budget{"fastSearchForward"};
     next(aim, queued, *tile, node, type, -1, 1, 1, &budget,
          max_expansions, resume_root_landings ? &limited_root_child : nullptr);
-    if (RouteSearchBudget::expired(&budget))
+    timed_out = RouteSearchBudget::expired(&budget);
+    if (timed_out)
     {
         success = false;
         cancelled = true;
         fragments.clear();
+        if (partial_prefix)
+            partial_prefix->clear();
+        partial_landing = {-1, -1};
+        partial_dst = -1;
     }
 
     budget_exhausted |= limited_root_child;
@@ -616,6 +621,14 @@ routeForwardToPlacement(const RouteStartNodes &starts,
         total_failure_cache_hits += trace.failure_cache_hits;
         total_tile_visit_rejects += trace.tile_visit_rejects;
         total_snapshot_lookup_checks += trace.snapshot_lookup_checks;
+        // Timeout abandons this anchor. Only a stage cancellation may stop
+        // the other search roots that still have expansion allowance.
+        if (trace.timed_out)
+        {
+            if (docking.searchStopped())
+                break;
+            trace.cancelled = false;
+        }
         if (trace.success || (trace.cancelled && (!trace.budget_exhausted || !share_expansions)))
             break;
         if (share_expansions)
@@ -640,6 +653,8 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     trace.diagnostic = nullptr;
     return trace;
 }
+// Try each Moving anchor with its own timer and keep stage cancellation distinct from a root timeout.
+// Called by RouteDesign::sinkMoving() and traceMovingConnection(), with direct calls in Moving and forward trace regressions.
 
 } // namespace pnr
 
