@@ -174,8 +174,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `localSearch()` to Ground at the mapped LOCAL. When the reverse index is
      available, backward `fullSearch()` can follow incoming physical jumps
      from the retained DST to the forward anchor or meet an exact segment
-     carrying the same signal. If the anchor is the sole join point, the
-     last reverse hop checks its exact Tile and DST. The forward engine
+     carrying the same signal. Use the prepared backward directions to try
+     predecessor DSTs facing the forward anchor first. When it is the sole join,
+     the last reverse hop checks its exact Tile and DST. The forward engine
      checks each jump and its ownership before Repair inserts the replacement.
      New forward branches of full search stay within the five-Tile square.
      A bounded reverse proof may rejoin through a detour outside the square.
@@ -244,7 +245,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      resume as deferred branches of the current stage. Their replacement
      paths must use the driver's new Takeoff.
      An output cut by a destination move gets a bounded forward probe when
-     its sink can move. Exhausting that probe lets Moving try another sink
+     its sink can move. This includes logic admitted in an earlier run that
+     Moving can reopen. Exhausting the probe lets Moving try another sink
      placement while the driver's new connections stay live.
    7.11. **Nearby branches for placed inputs.** The forward Moving trace
      tries retained branch points in distance order from the sink Crossbar.
@@ -449,6 +451,8 @@ JOINTs in the same Crossbar. Reverse tracing uses `localSearchEntries()` to
 enumerate the ingress DSTs. The caller selects and leases the resulting path.
 
 **Recursive hop iteration:** each angle-guided frame represents one Tile/CB hop and keeps its next untried choice in local variables. After a child fails, resume that cursor rather than restarting explored paths.
+When a fixed-position trace exhausts a bounded subtree, keep its root frame
+and continue from the next physical landing while the enclosing attempt has time.
 Use direct `dst_src`, `local_src` and `joint_src` masks with `connected & ~(occupied | deadends)` for transit; retain the destination/eligible Moving endpoint exceptions described below.
 Each LOCAL or JOINT cursor step pops one available bit and takes that node's direct exit mask. A fast transit path uses at most one bridge. Forward transit recurses after a resolved SRC-to-DST jump. When either trace exhausts its fast choices, the parent resumes its cursor. Backward tracing uses inverse masks and the direction from destination toward source.
 Angle-guided tracing can enter a Tile twice through distinct resources. It

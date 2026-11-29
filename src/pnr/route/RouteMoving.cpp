@@ -6679,10 +6679,24 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             continue;
         }
 
-        if (routeStageSearchCancelled())
+        const auto fail_output = [&](std::string_view detail)
+        {
+            failure.task = output;
+            failure.reason = std::format("recursive output '{}' ({} -> {}): {}",
+                output.net_name, instNameForDump(output.from), instNameForDump(output.to), detail);
+            failure.published_move = true;
+            if (reason)
+                *reason = failure.reason;
             return false;
+        };
+        // Preserve the physical output that stopped its enclosing relocation.
+        // Called before Repair, after cancelled Repair, and after a failed sink move.
+
+        if (routeStageSearchCancelled())
+            return fail_output("routing cancelled before the placed Repair probe");
         auto *sink = movingPlacementTarget(output.to);
-        const bool can_move_sink = sink && sink->tile.peer && !sink->outline.fixed &&
+        const bool can_move_sink = sink && sink->tile.peer &&
+            (!sink->outline.fixed || sink->pnr_completed || sink->pnr_reopened) &&
             !moving_input_cells.contains(sink) && !isIoBuffer(*sink, Tech::current().buffers_ports);
         const auto probe = can_move_sink ? MovingForwardProbe::before_endpoint_relocation
                                          : MovingForwardProbe::normal;
@@ -6693,7 +6707,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
         }
 
         if (routeStageSearchCancelled())
-            return false;
+            return fail_output("routing cancelled during the placed Repair probe");
         std::string relocation_reason;
         logRouteTaskDecision("moving.output.sink.begin", output);
         if (sinkMoving(output, nullptr, &relocation_reason, false) && routeTaskIsComplete(output))
@@ -6703,18 +6717,13 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             continue;
         }
 
-        failure.task = output;
-        failure.reason = std::format("recursive output '{}' ({} -> {}): {}",
-            output.net_name, instNameForDump(output.from), instNameForDump(output.to),
-            relocation_reason.empty() ? "relocation failed" : relocation_reason);
-        failure.published_move = true;
-        if (reason)
-            *reason = failure.reason;
-        return false;
+        return fail_output(relocation_reason.empty() ? "relocation failed" : relocation_reason);
     }
 
     return true;
 }
+// Repair each output from the new driver position, reserving time for eligible sink relocation.
+// Called by RouteDesign::driverMoving() and RouteDesign::moveUnfinishedCellImpl().
 
 struct RouteDesign::TrunkSinkMove
 {

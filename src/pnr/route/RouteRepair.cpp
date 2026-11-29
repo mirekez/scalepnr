@@ -2597,7 +2597,8 @@ RouteRepair::RouteRepair(
 
 // Close retained gaps and publish the replacement to each affected binding.
 // Used by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().
-bool RouteRepair::run(pnr::RouteNetBudget *net_budget)
+bool RouteRepair::run(pnr::RouteNetBudget *net_budget,
+                      const pnr::BackwardTraceIndex *prepared_trace)
 {
     const pnr::RouteTileVisit::Attempt route_attempt{&net};
     RouteHistoryScope history(&net, "repairNetRouteGaps");
@@ -2824,7 +2825,7 @@ bool RouteRepair::run(pnr::RouteNetBudget *net_budget)
             }
             if (prefix)
                 return hold(hold, gap_at + 1, false);
-            searchGap(search, net_budget);
+            searchGap(search, net_budget, prepared_trace);
             return search.reached >= 0;
         };
         // Keep the retained path's Tile entrances active while tracing the missing bridge.
@@ -3116,6 +3117,8 @@ bool RouteRepair::run(pnr::RouteNetBudget *net_budget)
     timer.success = true;
     return true;
 }
+// Close each retained GAP and publish its exact bridge for the affected source.
+// Called by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().
 
 // Assemble the selected physical jumps, followed by Grounding for an input endpoint.
 // Used by run() and the GAP search after the recursive search succeeds.
@@ -3168,7 +3171,8 @@ void RouteRepair::GapSearch::buildBridge(std::vector<Wire> &bridge) const
 
 // Bind retained GAP boundaries to the shared forward and reverse engines.
 // Called by RouteRepair::run().
-void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget)
+void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget,
+                            const pnr::BackwardTraceIndex *prepared_trace)
 {
     const auto enter = [&](const pnr::ForwardRouteSearch &forward, const pnr::SearchPosition &position,
                            pnr::CrossbarSearchLimits &limits, bool replaying)
@@ -3183,7 +3187,7 @@ void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget)
             if (!pnr::fullSearch(position.tile, position.dst, limits,
                                  [](pnr::CrossbarExit) { return true; }))
                 return pnr::SearchStep::stop;
-            if (joinGapBackward(search, position, forward))
+            if (joinGapBackward(search, position, forward, prepared_trace))
                 return pnr::SearchStep::done;
         }
         return step;
@@ -3216,7 +3220,8 @@ void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget)
 // Supply exact retained and same-source joins for the reverse full search.
 // Called by RouteRepair::searchGap().
 bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &anchor,
-                                 const pnr::ForwardRouteSearch &forward)
+                                 const pnr::ForwardRouteSearch &forward,
+                                 const pnr::BackwardTraceIndex *prepared_trace)
 {
     auto &start = anchor.tile;
     const size_t forward_reserve = max_states - max_states / 4;
@@ -3291,10 +3296,13 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
         return true;
     };
     const pnr::ReverseRouteSearch reverse{incoming_sources, expand, join, stopped,
-                                          shared_prefixes.empty() ? &start : nullptr, anchor.dst};
+                                         anchor.tile.coord, prepared_trace,
+                                         shared_prefixes.empty() ? &start : nullptr, anchor.dst};
     const int hops = std::min(max_hops - anchor.depth, pnr::dockingHopLimit(GROUNDING_RADIUS));
     return pnr::fullSearch(reverse, search.finish, search.gap.to_node, hops);
 }
+// Search backward from the retained DST using the prepared direction order when available.
+// Called by RouteRepair::searchGap().
 
 // Test the exact GAP end and collect additional claims from active visits to this Tile.
 // Called by RouteRepair::searchGap().
@@ -4667,11 +4675,14 @@ bool RouteDesign::repairTaskGapsImpl(
 
     BackwardResolveIndex index;
     fpga::RepairIncomingSources incoming;
+    const BackwardTraceIndex *prepared_trace = nullptr;
     if (fpga)
     {
         index = backwardDockingIndex(
             retained->back().from,
             std::max(fpga->size_width, fpga->size_height));
+        if (index.shared_cache->trace.prepared)
+            prepared_trace = &index.shared_cache->trace;
         incoming = [&](Coord at, fpga::CBNodeNameType kind, int node,
                        const fpga::RepairIncomingSourceVisitor &visit)
         {
@@ -4682,7 +4693,7 @@ bool RouteDesign::repairTaskGapsImpl(
     const std::function<bool()> cancelled = [&] { return routeStageSearchCancelled(); };
     fpga::RouteRepair gap_repair(*task.net, binding_index, cancelled, max_states, 200,
                                 audit_failure, {}, incoming);
-    const bool repaired = gap_repair.run(netSearchBudget());
+    const bool repaired = gap_repair.run(netSearchBudget(), prepared_trace);
     fanout_branch_indexes.clear();
     if (!repaired)
     {
