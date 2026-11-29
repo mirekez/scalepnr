@@ -2708,7 +2708,7 @@ bool RouteRepair::run(pnr::RouteNetBudget *net_budget,
         // DST belongs to another signal. Keep free, retained and sibling
         // entries; only a proven foreign cut lets us go straight to the
         // existing fallback.
-        bool foreign_terminal_cut = false;
+        bool terminal_ingress_blocked = false;
         if (terminal_tail && finish->cb_type)
         {
             finish->cb_type->ensureDerivedMasks();
@@ -2717,7 +2717,7 @@ bool RouteRepair::run(pnr::RouteNetBudget *net_budget,
             if (entries != NodeMask{} &&
                 (entries & ~finish->cb.dst_busy.jump) == NodeMask{})
             {
-                foreign_terminal_cut = !entries.for_each_set_bit(
+                terminal_ingress_blocked = !entries.for_each_set_bit(
                     [&](int dst)
                     {
                         const auto owners =
@@ -2739,51 +2739,67 @@ bool RouteRepair::run(pnr::RouteNetBudget *net_budget,
 
         }
 
-        // A retained DST can also have a proven foreign cut on every incoming
-        // SRC. Unknown owners, same-signal arcs and free alternatives forbid
-        // this shortcut.
+        // Check the last physical hop before exploring the forward component.
+        // A free SRC must still be reachable from a legal departure DST.
         if (!terminal_tail && incoming_sources &&
             !(start == finish && gap.from_node == gap.to_node))
         {
+            const auto foreign_lease = [&](Tile &tile, CBNodeNameType kind, int node)
+            {
+                const auto owners = findNetOwnersByNode(tile, kind, node);
+                return !owners.empty() &&
+                       std::ranges::all_of(owners, [&](const auto &owner)
+                       {
+                           return owner.net && owner.binding_index < owner.net->routes.size() &&
+                                  !same_source(owner.net->routes[owner.binding_index]);
+                       });
+            };
+            const auto has_approach = [&](Tile &tile, int src)
+            {
+                auto &cb = *tile.cb_type;
+                cb.ensureDerivedMasks();
+                NodeMask predecessors = cb.dsts_reaching_src.get(src).jump;
+                pnr::FullSearch::predecessors(cb, CB_NODE_SRC, src,
+                    [&](CBNodeNameType kind, int node)
+                    {
+                        if (kind == CB_NODE_LOCAL)
+                            predecessors |= cb.dsts_reaching_local.get(node).jump;
+                        return false;
+                    });
+                return pnr::fullSearch(predecessors, 0, CB_MAX_NODES, [&](int dst)
+                {
+                    if (!pnr::fullSearch(tile, dst, {}, [](pnr::CrossbarExit) { return true; }, src))
+                        return false;
+                    return (&tile == start && dst == gap.from_node) ||
+                           !tile.cb.dst_busy.jump.testBit(dst) ||
+                           !foreign_lease(tile, CB_NODE_DST, dst);
+                });
+            };
             bool any = false, blocked = true;
             incoming_sources(
                 finish->coord, CB_NODE_DST, gap.to_node,
                 [&](Coord at, CBNodeNameType kind, int node)
                 {
                     any = true;
-                    auto *tile = Device::current().getTile(at.x, at.y);
-                    if (kind != CB_NODE_SRC || !tile || node < 0 ||
-                        !tile->cb.src_busy.jump.testBit(node))
-                    {
-                        blocked = false;
+                    if (!blocked)
                         return;
-                    }
-
-                    const auto owners = findNetOwnersByNode(*tile, kind, node);
-                    if (owners.empty() ||
-                        std::any_of(
-                            owners.begin(), owners.end(),
-                            [&](const auto &owner)
-                            {
-                                return !owner.net ||
-                                       owner.binding_index >=
-                                           owner.net->routes.size() ||
-                                       same_source(
-                                           owner.net
-                                               ->routes[owner.binding_index]);
-                            }))
+                    auto *tile = Device::current().getTile(at.x, at.y);
+                    if (kind != CB_NODE_SRC || !tile || !tile->cb_type || node < 0)
                         blocked = false;
+                    else if (tile->cb.src_busy.jump.testBit(node))
+                        blocked = foreign_lease(*tile, kind, node);
+                    else
+                        blocked = !has_approach(*tile, node);
                 });
-            foreign_terminal_cut = any && blocked;
+            terminal_ingress_blocked = any && blocked;
         }
 
-        if (foreign_terminal_cut)
+        if (terminal_ingress_blocked)
             traceRepairDecision(
                 "gap_terminal",
                 repairNode(gap.from, CB_NODE_DST, gap.from_node),
                 repairNode(gap.to, gap.to_node_type, gap.to_node),
-                "all_entries_foreign_owned");
-
+                "no_usable_ingress");
 
         GapSearch search{.gap = gap,
                          .finish = *finish,
@@ -2831,7 +2847,7 @@ bool RouteRepair::run(pnr::RouteNetBudget *net_budget,
         // Keep the retained path's Tile entrances active while tracing the missing bridge.
         // Called by RouteRepair::run() before entering the first recursive GAP search.
         // Examine each physical fragment to distinguish inter-Tile moves from local arcs.
-        if (!foreign_terminal_cut)
+        if (!terminal_ingress_blocked)
             hold_retained_visits(hold_retained_visits, route->begin(), true);
         if (debug_repair)
             std::fprintf(stderr, "REPAIR_GAP_RESULT states=%zu limit=%zu reached=%d\n",
@@ -2943,9 +2959,9 @@ bool RouteRepair::run(pnr::RouteNetBudget *net_budget,
                 std::fprintf(
                     stderr,
                     "REPAIR_OUTCOME call=%llu result=gap_unreached labels=%zu "
-                    "max_states=%zu max_hops=%d foreign_terminal_cut=%d\n",
+                    "max_states=%zu max_hops=%d terminal_ingress_blocked=%d\n",
                     static_cast<unsigned long long>(timer.id), search.steps.size(),
-                    max_states, max_hops, foreign_terminal_cut);
+                    max_states, max_hops, terminal_ingress_blocked);
             if (debug_repair)
                 std::fprintf(stderr, "REPAIR failed states=%zu limit=%zu\n",
                              search.steps.size(), max_states);

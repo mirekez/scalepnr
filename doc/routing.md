@@ -189,8 +189,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
      keeps the connected prefix and the private end of a GAP. A preceding
      Tile's retained jump can supply a free starting DST. A foreign owner at
-     that DST blocks the GAP search. A completed sibling can also supply the
-     same mapped input through its existing route.
+     that DST blocks the GAP search. With a complete reverse index, check the
+     retained destination's last physical jump first. A free SRC needs a
+     usable approach DST in its Crossbar. A completed sibling can also
+     supply the same mapped input through its existing route.
 
 7. RouteMoving.cpp moving Destination forward fast trace
 
