@@ -38,7 +38,7 @@ void checkNearbyGapStaysLocal()
 // Verify that an outbound decoy cannot turn local forward GAP Repair into an angle-guided detour.
 // Called by case61() alongside the reverse proof for an excursion outside the local window.
 
-void checkReverseDepartureOrder()
+void checkReverseDepartureOrder(bool decoy_faces_anchor)
 {
     Mesh mesh;
     const Coord start{7, 7}, finish{8, 7};
@@ -54,13 +54,16 @@ void checkReverseDepartureOrder()
         mesh.jump({8, 6}, finish, 64)};
     expected.insert(expected.end(), original.end() - 3, original.end());
 
-    mesh.jump({1, 5}, relay, 70, 41);
+    const Coord decoy = decoy_faces_anchor ? Coord{2, 6} : Coord{1, 5};
+    const Coord decoy_parent = decoy_faces_anchor ? Coord{3, 6} : Coord{1, 4};
+    const Coord decoy_grandparent = decoy_faces_anchor ? Coord{4, 6} : Coord{1, 3};
+    mesh.jump(decoy, relay, 70, 41);
     mesh.arc(relay, fpga::CB_NODE_DST, 41, fpga::CB_NODE_SRC, expected[6].jump);
     for (int lane = 0; lane < 8; ++lane)
     {
-        mesh.jump({1, 4}, {1, 5}, 80 + lane, 70);
+        mesh.jump(decoy_parent, decoy, 80 + lane, 70);
         for (int arrival = 100; arrival < 108; ++arrival)
-            mesh.jump({1, 3}, {1, 4}, arrival, 80 + lane, lane);
+            mesh.jump(decoy_grandparent, decoy_parent, arrival, 80 + lane, lane);
     }
     mesh.cut(task, binding, start, original[3].jump);
     mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
@@ -68,12 +71,12 @@ void checkReverseDepartureOrder()
     auto index = mesh.router.backwardDockingIndex(finish, 10);
     pnr::Docking::prepareBackwardTrace(index);
     require(mesh.router.repairTaskGaps(task, binding, 64),
-            "reverse Repair spent its allowance on the low-numbered arrival facing away from the anchor");
+            "reverse Repair spent its allowance in the decoy subtree before joining the live prefix");
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Follow the aided reverse ingress through a five-hop bypass across an exterior Tile.
-// Called by case61() for the captured Arithmetic Pipeline departure order.
+// Join a five-hop bypass even when a decoy arrival faces the forward anchor.
+// Called by case61() for the captured Arithmetic Pipeline and Spider departure orders.
 // Each decoy lane needs a physical landing, and each arrival needs a directed path into that lane.
 
 void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
@@ -227,8 +230,6 @@ void checkSoleReverseJoin()
 
 } // namespace
 
-// Close nearby GAPs using the retained endpoint and audit the surviving suffix.
-// Used by 6.1_close_nearby_gap.
 void case61()
 {
     Mesh m;
@@ -248,11 +249,14 @@ void case61()
     expectPath(m.route(task), proposed);
     m.audit();
     checkNearbyGapStaysLocal();
-    checkReverseDepartureOrder();
+    checkReverseDepartureOrder(false);
+    checkReverseDepartureOrder(true);
     checkRetainedDstDetour(false);
     checkRetainedDstDetour(true);
     checkRetainedDstDetour(false, true);
     checkSoleReverseJoin();
 }
+// Close nearby GAPs with exact joins and audit the surviving route and sibling leases.
+// Called by runRoutingEngineRegression() for 6.1_close_nearby_gap.
 
 } // namespace routing_engines

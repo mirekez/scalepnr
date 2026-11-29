@@ -6491,7 +6491,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         // Reserve work for either sink relocation or a released trunk's backward Takeoff.
         const auto placed_probe =
             free_destination_probe && (released_trunk ||
-                                       (!target->outline.fixed && !target->pnr_completed))
+                                       !target->outline.fixed || target->pnr_completed ||
+                                       target->pnr_reopened)
                 ? MovingForwardProbe::before_endpoint_relocation
                 : MovingForwardProbe::normal;
         for (;;)
@@ -6538,8 +6539,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     }
 
-    // Search backward from Grounding for a released trunk or a blocked Takeoff.
-    // Frozen sinks also need this option. Nested inputs have their own moves.
+    // Search backward from Grounding for a released trunk, blocked Takeoff or fixed sink.
+    // A Fanout can reopen a sink admitted by Outline and branch forward from its trunk.
     bool frozen_destination = false;
     bool blocked_takeoff = false;
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
@@ -6547,8 +6548,10 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     {
         blocked_takeoff = !moving_focus_inst && movingSourceNeedsRelocation(task);
         rtl::Inst *target = movingPlacementTarget(task.to);
+        const bool can_reopen_fanout = target && task.fanout &&
+            (target->pnr_completed || target->pnr_reopened);
         frozen_destination = target && target->tile.peer &&
-                             (target->outline.fixed || target->pnr_completed ||
+                             (((target->outline.fixed || target->pnr_completed) && !can_reopen_fanout) ||
                               isIoBuffer(*target, Tech::current().buffers_ports));
         if ((frozen_destination || released_trunk) && moving_focus_inst)
         {
@@ -6727,7 +6730,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     return true;
 }
-// Complete one task and hand an exhausted placed probe to endpoint relocation when eligible.
+// Complete one task and hand an exhausted placed probe to the eligible backward or forward move.
 // Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(), with
 // calls in 7.21_moving_keeps_driver_probe_after_retained_limit.cpp,
 // 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
