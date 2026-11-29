@@ -634,6 +634,8 @@ more tasks from Repair or relocation. The stage deadline continues to apply.
 Fixed-endpoint Moving forward traces must poll the stage deadline during transit, including after their Grounding allowance is exhausted. Stop all remaining anchors on stage cancellation so diagnostics identify the active connection.
 Forward placement traces also poll during Crossbar transit, including on paths that never reach a Tile eligible for a placement probe.
 The stage scheduler reports deadline or watchdog cancellation, including when it interrupts recursive input or output routing after a placement has been published.
+Report the active output connection and its enclosing Moving request when the
+deadline interrupts a fixed-endpoint trace of a relocated cell's cut output.
 Automatic congestion tracing starts within the 100 ms window before the deadline. Once the deadline has passed, the scheduler records the active connection stack and cancels the search.
 
 Each diagnostic attempt includes the synchronous repairs of its cut bindings.

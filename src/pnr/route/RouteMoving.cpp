@@ -5741,6 +5741,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
 
             {
                 BlockingRouteRepair output_routing(*this, output, true);
+                TaskCongestionDiagnostic diagnostic(*this, output, "traceMovingOutput");
                 if (output_routing.finish(traceMovingConnection(*this, output)))
                     continue;
             }
