@@ -347,7 +347,7 @@ struct RouteRepair
         std::vector<Wire> next;
     };
 
-    using SharedRepairEdges = std::array<SharedRepairEdge, CB_MAX_NODES>;
+    using SharedRepairEdges = std::map<int, SharedRepairEdge>;
 
     // One missing segment. The label history serves the search budget, path
     // reconstruction and diagnostics. A recursive call owns its own cursor.
@@ -375,12 +375,6 @@ struct RouteRepair
         // Read the selected jumps in driver-to-sink order.
         // Used by run() and the GAP search once next() reaches the boundary.
         void buildBridge(std::vector<Wire> &bridge) const;
-
-        // Reused only for the last expanded incoming DST.
-        SharedRepairEdges shared_edges{};
-        NodeMask shared_sources;
-        Tile *shared_tile = nullptr;
-        int shared_dst = -1;
     };
 
     // One physical jump and its optional LOCAL bridge in a retained-DST proof.
@@ -424,7 +418,7 @@ struct RouteRepair
     // Called by RouteRepair::next().
     static void collectSharedRepairEdges(Tile &tile, int dst,
                                          const rtl::NetRouteBinding &source,
-                                         NodeMask &found, SharedRepairEdges &edges);
+                                         SharedRepairEdges &edges);
 
     rtl::Net &net;
     size_t binding_index;

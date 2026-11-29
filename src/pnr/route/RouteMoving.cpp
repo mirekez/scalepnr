@@ -1407,8 +1407,12 @@ incompleteMovingSourceBindings(RouteDesign &router, rtl::Inst &inst,
     return result;
 }
 
-// Owner proofs are shared by bindings of one physical source while the route tree is read.
-using MovingPrefixOwnerProofs = std::unordered_map<Tile *, std::unordered_map<unsigned, bool>>;
+// Share physical owner lookups while gathering the retained branches of one source.
+struct MovingPrefixOwnerProofs
+{
+    fpga::RouteOwnerQueries registered_owners;
+    std::unordered_map<Tile *, std::unordered_map<unsigned, bool>> matches_source;
+};
 
 static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
                                         MovingPrefixOwnerProofs *owner_proofs)
@@ -1442,11 +1446,11 @@ static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
         // Route registrations are unchanged while the caller gathers anchors.
         if (!owner_proofs)
             return fpga::allNetOwnersMatch(tile, type, node, match);
-        auto &proofs = (*owner_proofs)[&tile];
+        auto &proofs = owner_proofs->matches_source[&tile];
         const auto [entry, inserted] =
             proofs.try_emplace(unsigned(type) * CB_MAX_NODES + node);
         if (inserted)
-            entry->second = fpga::allNetOwnersMatch(tile, type, node, match);
+            entry->second = owner_proofs->registered_owners.allMatch(tile, type, node, match);
         return entry->second;
     };
     // Check a typed live lease and prove that its registered owners share this source.
@@ -1961,7 +1965,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         forward_probe == MovingForwardProbe::before_endpoint_relocation;
     const size_t forward_expansion_limit = has_relocation_fallback ? moving_trace_budget : 0;
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
-                     const auto &start_prefixes, bool immediate_only = false)
+                     const auto &start_prefixes, bool immediate_only = false,
+                     TraceRouteForward traced = {})
     {
         blocked_terminals.clear();
         terminal_probes = docking_calls = docking_forward = docking_backward =
@@ -1984,12 +1989,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         docking.net_budget = router.netSearchBudget();
         docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
-        TraceRouteForward traced;
         const size_t expansion_limit = forward_expansion_limit ? forward_expansion_limit : traced.max_expansions;
         const auto prefix_size = [&](size_t index) { return start_prefixes[index].second; };
+        const bool first_probe = traced.expansions_used == 0;
         // A retained landing may already have Grounding. Check all such
         // landings before any one of them starts consuming the search allowance.
-        if (starts.size() > 1)
+        if (first_probe && starts.size() > 1)
             for (size_t i = 0; i < starts.size(); ++i)
             {
                 const auto [tile, node, type] = starts[i];
@@ -2009,7 +2014,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     break;
                 }
             }
-        if (!traced.success && !traced.cancelled && !starts.empty())
+        if (first_probe && !traced.success && !traced.cancelled && !starts.empty())
         {
             // Check the first physical exits before following any detour.
             // This also covers several exits from one mapped driver LOCAL.
@@ -2164,23 +2169,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         return false;
     };
 
-    auto result = trace("retained_tree", anchors, prefixes);
-    // Every free branch is tried before Grounding or branch Takeoff.
-    while (!result.success && !result.cancelled &&
-           !router.routeStageSearchCancelled() && preempt_terminal())
-        result = trace("after_cut", anchors, prefixes);
-    if (!result.success && !result.cancelled)
-        try_takeoff(anchors, result);
-
     RouteStartNodes source_starts;
     decltype(prefixes) source_prefixes;
-    const RouteStartNodes *result_starts = &anchors;
-    const auto *result_prefixes = &prefixes;
-    // A spent local allowance still permits a short free Takeoff from the same
-    // driver. Stage cancellation prevents further work.
-    const bool immediate_source_only = task.fanout && result.budget_exhausted;
-    if (!result.success && (!result.cancelled || immediate_source_only) &&
-        !router.routeStageSearchCancelled())
+    const auto gather_source_starts = [&]
     {
         const auto add_source_start = [&](Tile *tile, int local)
         {
@@ -2220,7 +2211,57 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                             return false;
                         });
         }
+    };
+    // Find live driver LOCALs for a legal in-place Takeoff once for this connection.
+    // Called by the immediate Fanout probe and the later driver trace in traceMovingConnection().
 
+    const RouteStartNodes *result_starts = &anchors;
+    const auto *result_prefixes = &prefixes;
+    const bool probe_nearby_source = task.fanout && has_relocation_fallback;
+    auto result = trace(probe_nearby_source ? "retained_nearby" : "retained_tree",
+                        anchors, prefixes, probe_nearby_source);
+    bool source_gathered = false;
+    bool source_nearby_tried = false;
+    if (probe_nearby_source && !result.success && !result.cancelled)
+    {
+        // Try a free one-jump Takeoff after immediate branch Grounding and
+        // before a retained branch can spend the shared Moving attempt budget.
+        gather_source_starts();
+        source_gathered = true;
+        if (!source_starts.empty())
+        {
+            auto nearby = trace("source_nearby", source_starts, source_prefixes, true);
+            source_nearby_tried = true;
+            if (nearby.success || nearby.cancelled)
+            {
+                result = std::move(nearby);
+                result_starts = &source_starts;
+                result_prefixes = &source_prefixes;
+            }
+        }
+        if (!result.success && !result.cancelled)
+            result = trace("retained_tree", anchors, prefixes, false, std::move(result));
+    }
+
+    // Free branch continuations still precede any Grounding or branch Takeoff cut.
+    while (!result.success && !result.cancelled &&
+           !router.routeStageSearchCancelled() && preempt_terminal())
+    {
+        source_nearby_tried = false;
+        result = trace("after_cut", anchors, prefixes);
+    }
+    if (!result.success && !result.cancelled)
+        try_takeoff(anchors, result);
+
+    // A spent retained allowance still permits a short Takeoff if it has not
+    // already been tried while this connection's leases were unchanged.
+    const bool immediate_source_only = task.fanout && result.budget_exhausted;
+    if (!result.success && (!result.cancelled || immediate_source_only) &&
+        !router.routeStageSearchCancelled() &&
+        (!immediate_source_only || !source_nearby_tried))
+    {
+        if (!source_gathered)
+            gather_source_starts();
         result = trace(immediate_source_only ? "source_nearby" : "source_exit",
                        source_starts, source_prefixes, immediate_source_only);
         result_starts = &source_starts;

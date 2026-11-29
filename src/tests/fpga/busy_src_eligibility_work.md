@@ -1,6 +1,6 @@
 # busy_src_eligibility_work
 
-Busy SRC ownership query work.
+Measure busy-SRC ownership scans during recursive GAP repair.
 
 - Use eight, sixteen, and thirty-two distinct incoming DSTs.
 - Populate each hub with thirty-two, sixty-four, or 128 busy SRCs.
@@ -18,7 +18,8 @@ Busy SRC ownership query work.
 - Check the exact successful physical hop count.
 - Immediate cancellation must leave ownership unchanged.
 - Audit all occupied resources and route registrations.
-- Derive both positions from the loaded SRC connectivity order.
+- A blocked child and its parent each scan the bindings at their own DST.
+- Returning to a second busy SRC at the parent must reuse the parent proof.
 History:
 
 - Revised the existing regression for recursive routing and immediate deadends.
@@ -26,5 +27,4 @@ History:
 Coverage:
 
 - Uses production entry points and explicit ownership assertions.
-
-Fixture connectivity and node names are vendor-agnostic.
+- A later Systolic FIR timeout exposed repeated scans after recursion unwound.

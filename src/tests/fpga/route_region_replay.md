@@ -1,7 +1,7 @@
 # route_region_replay
 
-Check that bounded repair leaves a captured region unchanged when its
-recorded replacement crosses a foreign transit hop.
+Check that bounded GAP Repair refuses a replacement across foreign transit
+and queues the failed physical source for ordinary routing.
 
 ## Fixture
 
@@ -17,9 +17,9 @@ recorded replacement crosses a foreign transit hop.
 - Audit live leases against the registered routes before attempting repair.
 - An expired stage must leave the gap with zero search expansion.
 - Retry with the original allowance of 131,072 search states.
-- Preserve the requesting gap and every existing binding.
-- Keep both cells in place and leave the pending queue empty.
-- Require zero cuts and verify the search respects its budget.
+- Release the failed source and queue the exact triggering sink.
+- Preserve all other bindings and keep both cells in place.
+- Require zero cuts, bounded GAP search, and zero from-driver expansions.
 - Audit the entire region after the attempt.
 
 The retained sink LOCAL is the third busy node along the recorded path.
@@ -27,4 +27,4 @@ The retained sink LOCAL is the third busy node along the recorded path.
 ## History
 
 The captured path formerly depended on cutting a mid-route jump.
-It now checks that an occupied transit leaves route ownership intact.
+GAP-only Repair now releases the failed source through the stage queue.
