@@ -46,6 +46,8 @@ namespace pnr::route_detail
 
 using rtl::routeSourceEndpoint;
 
+constexpr size_t trunk_trace_budget = 32768;
+
 // Enable source diagnostics within the configured window before the Moving Trunks deadline.
 // Called by RouteDesign::routeOutTry(), RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::refresh().
 bool sourceTimeoutTraceEnabled(const RouteDesign &router,
@@ -1549,11 +1551,12 @@ static bool fixedInputHasUsablePredecessor(Tile &tile, int pin,
     });
 }
 
-// Finish a placed Moving connection from a nearby live branch or the mapped driver output.
+// Finish a placed Moving connection from a nearby branch, with a bounded probe in Moving Trunks.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
-// moving_terminal_ownership.cpp and 7.11_moving_prefers_nearby_branch.cpp.
+// moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp and
+// 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim)
 {
@@ -1892,6 +1895,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     };
 
     const std::function<bool()> stop_trace = [&] { return router.routeStageSearchCancelled(); };
+    // Moving Trunks has a separate backward search for a legal Takeoff.
+    const size_t forward_expansion_limit = router.moving_trunks_stage ? trunk_trace_budget : 0;
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
                      const auto &start_prefixes)
     {
@@ -1916,7 +1921,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
         auto traced = routeForwardToPlacement(
-            starts, docking, 0,
+            starts, docking, forward_expansion_limit,
             RouteCongestionTrace::current
                 ? &RouteCongestionTrace::current->stream()
             : detailed ? &std::cout
@@ -1993,6 +1998,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         suffix.docking = &docking;
         suffix.engine = RouteSearchEngine::moving_destination;
         suffix.max_hops = fixed_trace_budget;
+        if (forward_expansion_limit)
+            suffix.max_expansions = forward_expansion_limit;
         for (size_t anchor = 0; anchor < starts.size(); ++anchor)
         {
             const auto [tile, node, type] = starts[anchor];
@@ -6522,8 +6529,6 @@ struct TrunkGrounding
     BackwardTerminalIngress ingress;
     GroundingTerminalPath path;
 };
-
-constexpr size_t trunk_trace_budget = 32768;
 
 // Visit exact compact Grounding entries with a physical predecessor and legal owners.
 // Called by RouteDesign::moveUnfinishedTrunkImpl() and moveTrunkSink().
