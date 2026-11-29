@@ -8860,7 +8860,8 @@ size_t RouteDesign::collectMovingFocusTasks(rtl::Inst &inst, std::vector<RouteTa
 
 // Relocate unfinished endpoints and publish the remaining routing work.
 // Called by RouteDesign::routeDesign(), with calls in 7.5_moving_preserves_deferred_fanout.cpp,
-// 7.6_unattempted_fanout_at_placed_sink.cpp and 7.8_restore_takeoff_after_failed_repair.cpp.
+// 7.6_unattempted_fanout_at_placed_sink.cpp, 7.8_restore_takeoff_after_failed_repair.cpp and
+// 7.9_pending_generic_before_sibling.cpp.
 bool RouteDesign::performMovingRelocation(
     MovingStageState<RouteTask> &moving, int &low_progress_passes,
     std::span<route_detail::RouteStageReport> stage_reports,
@@ -9050,6 +9051,7 @@ bool RouteDesign::performMovingRelocation(
                !move_blocked(placement_target);
     };
 
+    bool selected_deferred_task = false;
     if (!moving_focus_inst && route_todo.empty())
     {
         // Focused diagnostics select directly from the persistent deferred
@@ -9111,6 +9113,7 @@ bool RouteDesign::performMovingRelocation(
             }
 
             route_todo.push_back(std::move(candidate));
+            selected_deferred_task = true;
             break;
         }
 
@@ -9118,16 +9121,6 @@ bool RouteDesign::performMovingRelocation(
             moving_deferred_todo.end(),
             std::make_move_iterator(skipped.begin()),
             std::make_move_iterator(skipped.end()));
-        if (!moving_trunks_stage && !route_todo.empty())
-        {
-            const RouteTask &next = route_todo.front();
-            // Fanouts hands over its untouched suffix when its first branch fails.
-            // Dispatch a fresh branch at its existing sink before changing placement.
-            if (next.fanout && next.attempt == 0 &&
-                !findBoundRoute(next.net, next.from, next.to, next.from_port,
-                                next.to_port, next.net_name))
-                return false;
-        }
         if (route_todo.empty())
         {
             if (moving_deferred_todo.empty())
@@ -9420,6 +9413,40 @@ bool RouteDesign::performMovingRelocation(
         {
             continue;
         }
+
+        if (!moving_trunks_stage && !moving_focus_inst && task.fanout && task.from &&
+            !sourceTreeHasCompleteExit(*task.from, task.from_port))
+        {
+            // Queued bindings may still refer to a driver that was retargeted.
+            auto find_seed = [&](std::vector<RouteTask> &tasks)
+            {
+                return std::ranges::find_if(tasks, [&](RouteTask &seed)
+                {
+                    if (seed.fanout || seed.remove_after_pass || !seed.from)
+                        return false;
+                    canonicalizeRouteTaskSource(seed);
+                    return samePhysicalSource(seed.from, seed.from_port,
+                                              task.from, task.from_port) &&
+                           !routeTaskIsComplete(seed);
+                });
+            };
+            // Let ordinary Moving dispatch restore the Generic trunk before
+            // relocating a sibling that lost its source tree during Repair.
+            if (find_seed(route_todo) != route_todo.end())
+                return false;
+            auto seed = find_seed(moving_deferred_todo);
+            if (seed != moving_deferred_todo.end())
+            {
+                route_todo.push_back(std::move(*seed));
+                moving_deferred_todo.erase(seed);
+                return false;
+            }
+        }
+
+        // Dispatch a freshly selected deferred branch at its existing sink.
+        if (selected_deferred_task && !moving_trunks_stage && task.fanout &&
+            task.attempt == 0 && !candidate_route)
+            return false;
 
         // An exhausted Repair may return a task whose source tree was released.
         // Let the whole-task dispatcher restore Takeoff before moving its sink.
