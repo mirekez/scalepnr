@@ -347,6 +347,7 @@ struct RouteRepair
         Tile *tile;
         int dst, parent, depth;
         Wire edge;
+        int local_relay = -1;
     };
 
     struct GapEdit
@@ -387,13 +388,14 @@ struct RouteRepair
         int shared_dst = -1;
     };
 
-    // One physical jump in the chain traced back from the retained DST.
+    // One physical jump and its optional LOCAL bridge in a retained-DST proof.
     struct GapHop
     {
         int src;
         Tile &landing;
         int dst;
         const GapHop *suffix;
+        int local_relay = -1;
     };
 
     // Trace from the retained DST to the landing where the forward path entered its repair window.

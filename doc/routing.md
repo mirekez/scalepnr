@@ -166,7 +166,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      physical predecessors from the end when the reverse index is available.
      When an angle-guided prefix enters the five-Tile window, the same search
      can meet that landing. It can also join connected hops of a sibling there.
-     It passes the selected jumps to `next()` to verify the forward path.
+     It can cross a free intermediate LOCAL between a DST and the next SRC.
+     It passes the selected jumps and relays to `next()` to verify the forward path.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_source_restart_preemption: **Restart at the driver and prove
      occupied endpoints.** If Repair cannot close the GAP from its starting

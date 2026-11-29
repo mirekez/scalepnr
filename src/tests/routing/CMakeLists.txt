@@ -24,6 +24,7 @@ set(routing_engine_cases
     6.1_close_nearby_gap
     6.2_finish_source_restart_preemption
     6.3_repair_shared_input_from_fork
+    6.4_repair_retained_gap_through_local
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
