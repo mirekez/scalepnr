@@ -171,7 +171,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      private input from its leased landing. Otherwise `RouteRepair::repairFromSource()` restarts at the cut binding's
      driver LOCAL. It ranks SRC exits by angle outside the repair window and
      enumerates eligible successors inside it to join a retained suffix or
-     reach the sink LOCAL. It can call `preemptGroundingTerminal()` for the
+     reach the sink LOCAL. The tail guides the search when its first node
+     is at least as close to the sink as the driver. Otherwise the sink
+     guides the search and the tail remains available to join.
+     It can call `preemptGroundingTerminal()` for the
      exact reached sink entry. If both searches fail, Repair can Dock from
      a source-connected landing before the first GAP to the private DST at the
      start of the sink-connected island, or to the binding's private input.

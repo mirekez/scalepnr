@@ -27,4 +27,4 @@ ctest --test-dir build -R '^routing\.synth\.1k\.fifo_stream$' --output-on-failur
 
 ## History
 
-Introduced for the 1k single-clock routing tier.
+Added for the 1k tier. Its detached-tail deadline led to [regression 5.6](../../../src/tests/routing/5.6_source_repair_aims_past_detached_tail.md).

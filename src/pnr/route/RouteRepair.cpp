@@ -1166,11 +1166,6 @@ static size_t sourceFreeStateLimit(size_t max_states)
     return max_states;
 }
 
-// Search from the real driver to complete a partially routed binding.
-// Called by RouteDesign::repairTaskGapsImpl(), RouteRepair::run(), auditRouteCompletion(),
-// completeNetRouteFromSource(), previewUnboundNetRoute() and routeUnboundWithPolicies().
-//
-// Used for bounded free-only probes, exact-gap fallback, and Moving input repair.
 bool RouteRepair::repairFromSource(
     rtl::Net &net, size_t index, const std::function<bool()> &cancel,
     size_t max_states, int max_hops,
@@ -1636,10 +1631,15 @@ bool RouteRepair::repairFromSource(
                     : pnr::RouteSearchEngine::repair_fast);
     };
 
-    // A retained tail provides a routing target closer to the missing part.
-    // Its first node guides the trace while the sink still validates completion.
+    // Aim at the tail when it makes progress toward the sink. A tail heading
+    // back away from the sink remains available to join if the trace reaches it.
     if (!suffix.empty())
-        node_search.aim = repairCoord(suffix.front());
+    {
+        const Coord tail = repairCoord(suffix.front());
+        const Coord target = repairCoord(sink);
+        if (pnr::routeDistance(tail, target) <= pnr::routeDistance(repairCoord(source), target))
+            node_search.aim = tail;
+    }
 
     using Step = RepairStep;
     (void)incoming_sources;
@@ -2448,6 +2448,9 @@ bool RouteRepair::repairFromSource(
     timer.success = true;
     return true;
 }
+// Search from the real driver to complete a partially routed binding, joining a usable retained tail.
+// Called by RouteDesign::repairTaskGapsImpl(), RouteRepair::run(), auditRouteCompletion(),
+// completeNetRouteFromSource(), previewUnboundNetRoute() and routeUnboundWithPolicies().
 
 // Read-only replay at the ACTUAL failure snapshot, without a net-name filter.
 // Called by RouteDesign::failRouting(), with calls in basic_detour.cpp, fanout_gap_replay.cpp and source_candidate_inputs.cpp.

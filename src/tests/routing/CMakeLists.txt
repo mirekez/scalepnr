@@ -20,6 +20,7 @@ set(routing_engine_cases
     5.3_failed_repair_preserves_other_bus_drivers
     5.4_repair_deadline_identifies_cut_connection
     5.5_gap_indexes_active_tile_claims
+    5.6_source_repair_aims_past_detached_tail
     6.1_close_nearby_gap
     6.2_finish_source_restart_preemption
     6.3_repair_shared_input_from_fork
