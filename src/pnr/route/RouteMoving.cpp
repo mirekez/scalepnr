@@ -3191,10 +3191,17 @@ bool RouteDesign::moveUnfinishedCellImpl(
             restore_detached_passthroughs_exact();
         };
 
-        std::function<bool()> accept_move_placement;
+        struct LandingTakeoff
+        {
+            std::span<const fpga::RouteCutNode> released;
+            LocalPath joints;
+        };
+
+        std::function<bool(const LandingTakeoff &)> accept_move_placement;
         auto place_move_cluster = [&](Tile &tile,
                                       std::vector<rtl::Inst *> *placed,
-                                      bool require_endpoint_rehome)
+                                      bool require_endpoint_rehome,
+                                      const LandingTakeoff &takeoff)
         {
             if (placed)
             {
@@ -3253,7 +3260,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
                         }
 
                         const bool accepted =
-                            !accept_move_placement || accept_move_placement();
+                            !accept_move_placement || accept_move_placement(takeoff);
                         if (replaying)
                         {
                             replay_picture(
@@ -3843,7 +3850,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
 
         };
 
-        accept_move_placement = [&]()
+        accept_move_placement = [&](const LandingTakeoff &takeoff)
         {
             selected_terminal.clear();
             selected_borrowed_terminal.clear();
@@ -3883,6 +3890,21 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 *reached_tile, *route_task.to, route_task.to_port);
             const NodeMask reserved = fpga::packedInputJointReservations(
                 *reached_tile, route_task.to, route_task.to_port);
+            // A cut can release JOINTs at this landing. JOINTs used by the
+            // requesting Takeoff in the same Crossbar are still unavailable.
+            const auto joint_available = [&](int joint)
+            {
+                if (joint < 0)
+                    return true;
+                if (joint == takeoff.joints.joint || joint == takeoff.joints.joint2)
+                    return false;
+                return !reached_tile->cb.joint_busy.jump.testBit(joint) ||
+                       std::ranges::any_of(takeoff.released, [&](const auto &cut)
+                       {
+                           return cut.tile == reached_tile->coord &&
+                                  cut.type == fpga::CB_NODE_JOINT && cut.node == joint;
+                       });
+            };
             // Keep the exact ingress selected for this packing probe.
             std::vector<Wire> borrowed_terminal;
             int terminal_pin = -1;
@@ -3926,7 +3948,8 @@ bool RouteDesign::moveUnfinishedCellImpl(
                             }
 
                             if (!canUseLocalInput(reached_tile->cb, reached_dst,
-                                                  pin, entry, reached_owned))
+                                                  pin, {}, reached_owned) ||
+                                !joint_available(entry.joint) || !joint_available(entry.joint2))
                             {
                                 packing_note(
                                     [&]
@@ -4032,7 +4055,8 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 replay_deadends.learned.clear();
             replay_deadends.replaying = replaying;
             auto probe = [&](Tile &tile, int dst, bool owned,
-                             std::vector<Wire> &terminal)
+                             std::vector<Wire> &terminal,
+                             const LandingTakeoff &takeoff = {})
             {
                 audit_candidate = false;
                 reached_tile = &tile;
@@ -4336,7 +4360,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
 
                     std::vector<rtl::Inst *> placed;
                     const auto begin = std::chrono::steady_clock::now();
-                    bool packed = place_move_cluster(*resource, &placed, true);
+                    bool packed = place_move_cluster(*resource, &placed, true, takeoff);
                     move_scan_place_ns +=
                         std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::steady_clock::now() - begin)
@@ -4535,8 +4559,11 @@ bool RouteDesign::moveUnfinishedCellImpl(
                             if (!preemptTakeoff(this, takeoff, route_task, true, &released))
                                 return false;
                             std::vector<Wire> terminal;
+                            const LocalPath landing_joints = takeoff.from == landing.coord
+                                ? LocalPath{takeoff.joint, takeoff.joint2} : LocalPath{};
                             if (!probe(landing, takeoff.dst,
-                                       landing.cb.dst_busy.jump.testBit(takeoff.dst), terminal))
+                                       landing.cb.dst_busy.jump.testBit(takeoff.dst), terminal,
+                                       {released, landing_joints}))
                                 return false;
                             if (terminal.empty())
                             {

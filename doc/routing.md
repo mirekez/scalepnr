@@ -203,7 +203,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    7.2. moving_destination_preempt_place: **Occupied Takeoff for a move.** If free branches fail,
      `visitTakeoffJumps()` can supply a first jump whose exact landing can host
      the sink. The same sink probe must prove Grounding from that DST before
-     `preemptTakeoff()` cuts the occupied jump.
+     `preemptTakeoff()` cuts the occupied jump. A Grounding JOINT can be used
+     when the same cut will release its lease at that landing. Packed input
+     reservations, other transit leases and JOINTs used by the requesting
+     Takeoff in the landing Crossbar still constrain the Grounding path.
    7.3. moving_destination_fix_other_inputs: **Other inputs and outputs.** Once the triggering input is routed,
      `fpga::invalidateMovedSinkRoutes()` removes obsolete private input
      suffixes and `unrouteSourceTree()` invalidates outputs whose drivers moved.
