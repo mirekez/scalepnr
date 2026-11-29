@@ -105,6 +105,9 @@ fpga::Wire crossbar(fpga::Coord from, fpga::Coord to, int local, int src,
   return wire;
 }
 
+// Populate the fixture's lease masks from its private compact wires and sink pin.
+// Called by TestDesign::addRoute().
+// Each wire contributes nodes to the masks for its own Tile.
 void leaseOwnedRoute(const std::vector<fpga::Wire> &route) {
   for (size_t index = 0; index < route.size(); ++index) {
     const fpga::Wire &wire = route[index];
@@ -119,6 +122,9 @@ void leaseOwnedRoute(const std::vector<fpga::Wire> &route) {
         tile->pin_state.leased_nodes |= bit(wire.local);
         tile->cb.local_busy.local |= bit(wire.local);
       }
+      continue;
+    }
+    if (wire.type != fpga::Wire::WIRE_CROSSBAR) {
       continue;
     }
     tile->cb.src_busy.jump |= bit(wire.jump);
@@ -633,6 +639,65 @@ void incomplete_owner_keeps_completed_shared_sibling_valid() {
           "shared-prefix validation removed a valid incomplete-owner tree");
 }
 
+// Check ownership transfer when a damaged owner and a complete Fanout share a retained island.
+// Called by main().
+void remove_owner_with_different_island_offset() {
+  resetGrid(8, 5);
+  TestDesign fixture;
+  rtl::Module &module = fixture.addModule();
+  module.nets.reserve(2);
+  rtl::Net &owner = fixture.addNet(module, "island_owner");
+  rtl::Net &fanout = fixture.addNet(module, "island_fanout");
+  rtl::Inst *driver = fixture.addInst();
+
+  std::vector<fpga::Wire> owned{
+      tilePin({1, 1}, 4, "local4"),
+      crossbar({1, 1}, {2, 1}, 4, 17, 23, "local4", "src17", "dst23", true)};
+  std::vector<fpga::Wire> surviving = owned;
+  surviving[0].shared = surviving[1].shared = true;
+  surviving.push_back(crossbar({2, 1}, {3, 1}, 23, 18, 24, "dst23", "src18", "dst24", false));
+  surviving.push_back(crossbar({3, 1}, {4, 1}, 24, 19, 25, "dst24", "src19", "dst25", false));
+
+  fpga::Wire gap;
+  gap.type = fpga::Wire::WIRE_GAP;
+  gap.from = {2, 1};
+  gap.to = {4, 1};
+  gap.from_node_type = gap.to_node_type = fpga::CB_NODE_DST;
+  gap.from_node = 23;
+  gap.to_node = 25;
+  owned.push_back(gap);
+  auto island = crossbar({4, 1}, {5, 1}, 25, 20, 26, "dst25", "src20", "dst26", false);
+  owned.push_back(island);
+  owned.push_back(crossbar({5, 1}, {6, 1}, 26, 21, 27, "dst26", "src21", "dst27", false));
+  owned.push_back(tilePin({6, 1}, 8, "local8"));
+  island.shared = true;
+  island.owns_dst = false;
+  surviving.push_back(island);
+  surviving.push_back(crossbar({5, 1}, {6, 2}, 26, 22, 28, "dst26", "src22", "dst28", false));
+  surviving.back().owns_dst = false;
+  surviving.push_back(tilePin({6, 2}, 9, "local9"));
+  fixture.addRoute(owner, driver, "output", std::move(owned), "island_owner_route");
+  fixture.addRoute(fanout, driver, "output", std::move(surviving), "island_fanout_route");
+
+  require(fpga::unrouteNetRoute(owner, 0), "failed to remove the route that owns the island");
+  auto &route = boundRoute(fanout.routes.front());
+  auto &device = fpga::Device::current();
+  auto *island_tile = device.getTile(4, 1);
+  auto *fork_tile = device.getTile(5, 1);
+  require(!route[4].shared && route[4].owns_dst && route[4].owns_landing,
+          "shared island did not inherit its SRC, ingress DST and fork DST");
+  require(island_tile->cb.src_busy.jump.testBit(20) && island_tile->cb.dst_busy.jump.testBit(25) &&
+              fork_tile->cb.dst_busy.jump.testBit(26) && !fork_tile->cb.src_busy.jump.testBit(21),
+          "removing the old owner released the island or preserved its private branch");
+  auto owners = fpga::findNetOwnersByNode(*island_tile, fpga::CB_NODE_SRC, 20);
+  require(owners.size() == 1 && owners.front().net == &fanout,
+          "the surviving Fanout is not registered as island owner");
+  require(fpga::isRouteComplete(route), "the surviving Fanout lost its complete route");
+  require(fpga::unrouteNetRoute(fanout, 0) && !island_tile->cb.src_busy.jump.testBit(20) &&
+              !fork_tile->cb.dst_busy.jump.testBit(26),
+          "removing the last Fanout left island resources leased");
+}
+
 void randomized_shared_prefix_audit_preserves_leases() {
   std::mt19937 rng(0x5a17c0deU);
   std::uniform_int_distribution<int> prefix_length(2, 6);
@@ -809,6 +874,8 @@ void repeated_stage_entries_share_one_timeout_budget() {
 
 } // namespace
 
+// Run the shared-prefix ownership, route teardown and stage timeout regressions.
+// Called by the repair_prefixes_test executable's runtime entry point.
 int main() {
   try {
     releasing_one_conflicting_owner_preserves_the_survivor();
@@ -818,6 +885,7 @@ int main() {
     moving_parent_transfers_private_suffix_to_descendant();
     moving_parent_distributes_ownership_across_branch_depths();
     incomplete_owner_keeps_completed_shared_sibling_valid();
+    remove_owner_with_different_island_offset();
     randomized_shared_prefix_audit_preserves_leases();
     cross_source_private_node_conflict_preserves_both_trees();
     cross_source_node_conflict_preserves_protected_owner();

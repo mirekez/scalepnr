@@ -608,9 +608,42 @@ void releaseFragmentWithOwners(const std::vector<Wire> &route,
 
 }
 
+// Transfer ownership between two copies of the same physical wire.
+// Called by preserveSurvivingSourcePrefix().
+void transferSharedWireOwnership(Wire &removed, Wire &survivor)
+{
+    if (removed.owns_landing && !survivor.landing_unrouted)
+    {
+        survivor.owns_landing = true;
+        removed.owns_landing = false;
+    }
+    if (!removed.shared)
+    {
+        survivor.shared = false;
+        survivor.owns_dst |= removed.owns_dst;
+        survivor.owns_from |= removed.owns_from;
+        removed.shared = true;
+    }
+}
+
+// Keep the fork DST on the surviving arrival when its old transit owner is removed.
+// Called by preserveSurvivingSourcePrefix().
+void transferCompactForkArrival(Wire &arrival, Wire &departure)
+{
+    if (arrival.type == Wire::WIRE_CROSSBAR && arrival.jump >= 0 &&
+        arrival.dst >= 0 && !arrival.landing_unrouted &&
+        departure.type == Wire::WIRE_CROSSBAR && !departure.shared &&
+        departure.pos != 0 && departure.owns_dst &&
+        departure.local == arrival.dst && sameCoord(departure.from, arrival.to))
+    {
+        arrival.owns_landing = true;
+        departure.owns_dst = false;
+    }
+}
+
 } // namespace
 
-// Transfer shared prefix leases to a surviving binding that still uses them.
+// Transfer a shared prefix or rejoined island's leases to a surviving binding that still uses them.
 // Called by RouteDesign::routeFanoutConnection(), RouteRepair::repairFromSource(), attachNetRoute(),
 // eraseRouteSuffix(), groundFromSiblingLanding(), installRetainedFork(), invalidateMovedSinkRoute(),
 // invalidateMovedSinkRoutes(), unrouteNet(), unrouteNetRoute(), unrouteNetRouteTree() and
@@ -636,7 +669,6 @@ void fpga::preserveSurvivingSourcePrefix(
 
     auto promote_from_net = [&](rtl::Net &candidate_net)
     {
-        size_t transferred_count = 0;
         for (size_t sibling_index = 0;
              sibling_index < candidate_net.routes.size(); ++sibling_index)
         {
@@ -661,7 +693,7 @@ void fpga::preserveSurvivingSourcePrefix(
             }
 
             std::vector<Wire> *sibling = routeBindingStorage(sibling_binding);
-            if (!sibling || sibling->empty())
+            if (!sibling || sibling->empty() || sibling == removed)
             {
                 continue;
             }
@@ -681,61 +713,47 @@ void fpga::preserveSurvivingSourcePrefix(
                     return !samePhysicalFragment((*removed)[index], (*sibling)[index]);
                 });
 
-            if (common == 0)
-            {
-                continue;
-            }
-
             // A sibling can fork immediately after the common prefix. Its
             // private FORK does not own the incoming DST: the departing route's
             // next TRANSIT fragment did. Preserve that boundary as a landing of
             // the surviving prefix before source replacement removes the old
             // fragment. Transferring only explicit owns_landing flags misses
             // this owner.
-            Wire &tip = (*sibling)[common - 1];
-            if (common >= first_removed_fragment && common < removed->size() &&
-                tip.type == Wire::WIRE_CROSSBAR && tip.jump >= 0 &&
-                tip.dst >= 0 && !tip.landing_unrouted)
-            {
-                Wire &next = (*removed)[common];
-                if (next.type == Wire::WIRE_CROSSBAR && !next.shared &&
-                    next.pos != 0 && next.owns_dst && next.local == tip.dst &&
-                    sameCoord(next.from, tip.to))
-                {
-                    tip.owns_landing = true;
-                    next.owns_dst = false;
-                    ++transferred_count;
-                }
-
-            }
+            if (common > 0 && common >= first_removed_fragment && common < removed->size())
+                transferCompactForkArrival((*sibling)[common - 1], (*removed)[common]);
 
             for (size_t index = first_removed_fragment; index < common; ++index)
             {
-                if ((*removed)[index].type == Wire::WIRE_GAP)
-                    continue;
-                if ((*removed)[index].owns_landing &&
-                    !(*sibling)[index].landing_unrouted)
-                {
-                    (*sibling)[index].owns_landing = true;
-                    (*removed)[index].owns_landing = false;
-                    ++transferred_count;
-                }
+                if ((*removed)[index].type != Wire::WIRE_GAP)
+                    transferSharedWireOwnership((*removed)[index], (*sibling)[index]);
+            }
 
-                if ((*removed)[index].shared)
-                {
+            // A Gap or its replacement can put a shared island at different
+            // offsets in the two routes. Match its physical wires and preserve
+            // them even when the corresponding prefix positions differ.
+            const size_t first = std::max(common, first_removed_fragment);
+            if (first >= removed->size())
+                continue;
+            for (size_t index = common; index < sibling->size(); ++index)
+            {
+                Wire &survivor = (*sibling)[index];
+                if (!survivor.shared || survivor.type == Wire::WIRE_GAP)
                     continue;
-                }
-
-                (*sibling)[index].shared = false;
-                (*sibling)[index].owns_dst |= (*removed)[index].owns_dst;
-                (*sibling)[index].owns_from |= (*removed)[index].owns_from;
-                (*removed)[index].shared = true;
-                ++transferred_count;
+                const size_t match = firstRouteMatch(first, removed->size(), [&](size_t candidate)
+                {
+                    const Wire &wire = (*removed)[candidate];
+                    return (!wire.shared || wire.owns_landing) && samePhysicalFragment(wire, survivor);
+                });
+                if (match == removed->size())
+                    continue;
+                transferSharedWireOwnership((*removed)[match], survivor);
+                if (match + 1 < removed->size() &&
+                    (index + 1 == sibling->size() ||
+                     !samePhysicalFragment((*removed)[match + 1], (*sibling)[index + 1])))
+                    transferCompactForkArrival(survivor, (*removed)[match + 1]);
             }
 
         }
-
-        return transferred_count;
     };
 
     promote_from_net(net);
