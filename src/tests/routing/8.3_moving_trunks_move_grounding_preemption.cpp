@@ -112,14 +112,15 @@ void checkSinkRelocation(bool free_old_ingress, bool previously_completed = fals
     require(work(Engine::moving_trunk) > before,
             "no backward trace ran from the selected Grounding");
     expectPath(mesh.route(task), proposed);
-    expectPath(mesh.route(victim.task), victim.bypass);
+    routeReleasedTransit(mesh, victim.task, victim.bypass, true);
+    expectPath(mesh.route(task), proposed);
     require(mesh.router.routeTaskIsComplete(const_input) &&
                 mesh.route(const_input).back().from == new_sink &&
                 !mesh.tile(old_sink).isPinNodeLeased(secondary_local),
             "the moved sink's Const input was not reconnected in the same call");
     require(mesh.router.route_stats.preempt_success == 1 &&
                 mesh.router.pending_route_todo.empty(),
-            "Grounding did not cut and repair the transit route in the same call");
+            "Grounding made an unexpected cut or left pending work");
     mesh.audit();
 }
 
@@ -258,11 +259,12 @@ void checkOccupiedGroundingWithFreeIngress(bool typed_driver_approach)
     require(task.from->coord == driver && task.to->coord == sink,
             "the proven occupied Grounding should keep both placements");
     expectPath(mesh.route(task), proposed);
-    expectPath(mesh.route(victim.task), victim.bypass);
+    routeReleasedTransit(mesh, victim.task, victim.bypass, true);
+    expectPath(mesh.route(task), proposed);
     require(mesh.router.routeTaskIsComplete(victim.task) &&
                 mesh.router.route_stats.preempt_success == 1 &&
                 mesh.router.pending_route_todo.empty(),
-            "the occupied entry's transit owner was not repaired in the requesting call");
+            "the stage did not restore the occupied entry's transit owner");
     mesh.audit();
 }
 

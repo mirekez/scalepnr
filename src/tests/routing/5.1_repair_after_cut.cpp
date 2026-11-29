@@ -66,7 +66,7 @@ void checkRestart(bool fanouts)
     auto requester = connection(m, {3, 3}, {7, 3});
     const auto proposed = m.line({{3, 3}, {4, 3}, {7, 3}});
     const auto owner = occupyJump(m, proposed[1]);
-    const auto &bypass = owner.bypass[2];
+    const auto &bypass = owner.bypass[owner.bypass.size() - 4];
     m.tile(bypass.from).cb_type->dst_src[bypass.local].jump.clearBit(bypass.jump);
 
     const Coord sibling_tile{0, 4};
@@ -105,6 +105,8 @@ void checkRestart(bool fanouts)
     expectPath(m.route(sibling), sibling_path);
     m.audit();
 }
+// Check the stage scheduler after the only retained GAP bridge is removed.
+// Called by case51() for Basic and Fanouts.
 
 // Requeue the same physical source again after a successful route suffers a separate cut.
 // Called by case51() to exercise repeated same-stage GAP failure recovery.

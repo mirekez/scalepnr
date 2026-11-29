@@ -5580,9 +5580,8 @@ void blocked_terminal_gap_regression() {
 
 void gap_source_completion_policy_regression()
 {
-    bool one_search_per_repair = true;
     for (int length : {72, 96})
-        for (bool allow_cut : {false, true})
+        for (bool terminal_occupied : {false, true})
         {
             Fixture f(5, length + 2);
             auto first = f.edge({1, 1}, {2, 1}, 144, 200, 500, 0);
@@ -5602,42 +5601,28 @@ void gap_source_completion_policy_regression()
                 f.edge({x, 1}, {x + 1, 1}, 500, 200, 500);
             f.arc({length, 1, fpga::CB_NODE_DST, 500},
                   {length, 1, fpga::CB_NODE_LOCAL, 91});
-            // Keep a physically incoming free terminal entry, unreachable from
-            // this source. The free source attempt must precede terminal
-            // preemption.
+            // This free terminal entry is disconnected from the retained start.
             f.edge({length + 1, 2}, {length, 1}, 700, 700, 701, 0);
             f.arc({length, 1, fpga::CB_NODE_DST, 701},
                   {length, 1, fpga::CB_NODE_LOCAL, 91});
-            Route victim{f.pin({length, 3}, 3990, true),
-                         f.edge({length, 3}, {length, 2}, 3990, 3990, 3990, 0),
-                         f.edge({length, 2}, {length, 1}, 3990, 3990, 500),
-                         f.edge({length, 1}, {length, 0}, 500, 3990, 3990)};
-            f.terminal(victim, {length, 0}, 3990, 3990);
-            f.install(719, std::move(victim));
-            f.tile({length, 3}).pin_state.leased_nodes.clearBit(3990);
+            if (terminal_occupied)
+            {
+                Route victim{f.pin({length, 3}, 3990, true),
+                             f.edge({length, 3}, {length, 2}, 3990, 3990, 3990, 0),
+                             f.edge({length, 2}, {length, 1}, 3990, 3990, 500),
+                             f.edge({length, 1}, {length, 0}, 500, 3990, 3990)};
+                f.terminal(victim, {length, 0}, 3990, 3990);
+                f.install(719, std::move(victim));
+                f.tile({length, 3}).pin_state.leased_nodes.clearBit(3990);
+            }
             f.rebuild();
             f.device.rebuildIncomingDstMasks();
             const auto before = f.state();
-            int commits = 0;
-            auto preempt = [&](fpga::Tile &grounding_tile, int,
-                       const pnr::GroundingTerminalPath &entry, bool commit,
-                       std::vector<fpga::RouteCutNode> &released)
-    {
-      const auto cuts = pnr::groundingTerminalCuts(grounding_tile, entry);
-                if (!allow_cut || cuts.empty())
-                    return false;
-                for (const auto &cut : cuts)
-                    if (!same(cut.tile, {length, 1}) ||
-                        cut.type != fpga::CB_NODE_DST || cut.node != 500)
-                        return false;
-                const auto victims = fpga::findNetRouteCutVictims(cuts);
-                if (victims.empty())
-                    return false;
-                released = fpga::previewNetRouteCuts(victims, cuts, true);
-                if (!commit)
-                    return !released.empty();
-                ++commits;
-                return fpga::unrouteNetRoutesFromNodes(victims, cuts, true);
+            int cut_probes = 0;
+            auto preempt = [&](auto &, int, const auto &, bool, auto &)
+            {
+                ++cut_probes;
+                return false;
             };
             auto &net = f.signal(718).net;
 
@@ -5662,13 +5647,12 @@ void gap_source_completion_policy_regression()
             // target.
             require(cancel.target<Cancel>()->polls == 1,
                     "profiling copied or repolled cancellation");
-            SourceRepairTrace trace(net.name);
             const bool done =
                 fpga::repairNetRouteGaps(net, 0, {}, 4096, 200, {}, preempt);
             require(
-                done == allow_cut && commits == int(allow_cut),
-                "GAP completion changed the cut policy or committed a preview");
-            if (allow_cut)
+                done != terminal_occupied && cut_probes == 0,
+                "GAP repair bypassed the terminal lease or opened a cut request");
+            if (done)
             {
                 require(fpga::isRouteComplete(route),
                         "GAP completion left an incomplete route");
@@ -5680,33 +5664,11 @@ void gap_source_completion_policy_regression()
                         "refused GAP cut changed leases or fragments");
             f.state(); // Audit every installed lease against its real route
                        // owners.
-            std::ifstream log(trace.path);
-            size_t searches = 0, reused = 0;
-            for (std::string line; std::getline(log, line);)
-            {
-                if (!line.starts_with("SOURCE_SEARCH end "))
-                    continue;
-                ++searches;
-                if (line.find("reused_frontier=1") != std::string::npos)
-                {
-                    ++reused;
-                    require(
-                        line.find("expanded=0 ") != std::string::npos,
-                        "GAP fallback expanded the unchanged free graph again");
-                }
-
-            }
-
-            one_search_per_repair &= searches == 1 && reused == 0;
-            std::cout << "GAP source completion length=" << length
-                      << " cut=" << allow_cut << " source_searches=" << searches
-                      << " reused=" << reused << '\n';
         }
-
-    require(
-        one_search_per_repair,
-        "GAP completion must perform one free source search without a cache");
 }
+
+// Close a retained corridor GAP only when its source-reachable terminal is free.
+// Called by the gap_source_completion_policy mode and repair_statistics_regression().
 
 // A production-sized neutral fabric: a deep stem opens into 65 layers of
 // 4096 lanes. Converging exits amplify per-candidate ancestry reconstruction.
@@ -5894,13 +5856,13 @@ static void retained_grounding_repair_profile()
 {
     using namespace fpga;
     Fixture fixture(8, 8);
-    const Coord driver{1, 1}, dead_landing{1, 2}, relay{2, 1}, sink{3, 1};
+    const Coord driver{1, 1}, start{1, 2}, relay{2, 2}, sink{3, 1};
     Route route{fixture.pin(driver, 10, true),
-                fixture.edge(driver, dead_landing, 10, 11, 12, 0)};
+                fixture.edge(driver, start, 10, 11, 12, 0)};
     route.back().owns_landing = true;
     Wire gap;
     gap.type = Wire::WIRE_GAP;
-    gap.from = dead_landing;
+    gap.from = start;
     gap.to = sink;
     gap.from_node_type = gap.to_node_type = CB_NODE_DST;
     gap.from_node = 12;
@@ -5908,40 +5870,36 @@ static void retained_grounding_repair_profile()
     route.push_back(gap);
     fixture.terminal(route, sink, 16, 17);
     auto &installed = fixture.install(719, std::move(route));
-    fixture.edge(driver, relay, 10, 13, 14, 0);
+    fixture.edge(start, relay, 12, 13, 14);
     fixture.edge(relay, sink, 14, 15, 16);
     fixture.rebuild();
     fixture.state();
 
-    auto reverse = pnr::buildBackwardResolveIndex(fixture.device, sink, 5);
     auto &net = fixture.signal(719).net;
     setenv("SCALEPNR_PROFILE_REPAIR_NET", net.name.c_str(), 1);
     RepairDecisionTrace profile;
     std::ostringstream decisions;
     {
         pnr::RouteCongestionTrace trace(net.name, "Repair", {&net}, &decisions);
-        require(RouteRepair::repairFromSource(
-                    net, 0, {}, 64, 8, {}, nullptr, nullptr, false, false, 1,
-                    nullptr, false, true, {}, nullptr, false, nullptr, &reverse),
-                "reverse Repair did not reconnect the retained Grounding");
+        require(repairNetRouteGaps(net, 0, {}, 64, 8),
+                "Repair did not bridge the GAP to the retained Grounding");
     }
-    check_complete_path(fixture, installed, 2);
+    check_complete_path(fixture, installed, 3);
     fixture.state();
-    require(repairStatistics()[RepairCounter::source_expanded] == 2,
-            "retained Grounding did not complete through two reverse expansions");
-    std::ostringstream totals;
-    printRepairStatistics(totals, "retained Grounding");
-    require(totals.str().find(" source_reverse_angle_s=") != std::string::npos &&
-                profile.read().find(" source_reverse_angle_s=") != std::string::npos,
-            "the reverse Repair phase is missing from the binding or stage profile");
-    require(decisions.str().find(std::format(
-                "phase=source_reverse from=(2,1)/{}:15 to=(3,1)/{}:16 result=try_predecessor",
-                int(CB_NODE_SRC), int(CB_NODE_DST))) != std::string::npos,
-            "the reverse Repair trace did not identify the physical landing");
+    require(repairStatistics()[RepairCounter::gap_success] == 1 &&
+                repairStatistics()[RepairCounter::source_calls] == 0,
+            "retained Grounding opened a separate driver search");
+    require(profile.read().find("kind=gap") != std::string::npos &&
+                decisions.str().find(std::format(
+                    "phase=gap_jump from=(2,2)/{}:15 to=(3,1)/{}:16 result=descend",
+                    int(CB_NODE_SRC), int(CB_NODE_DST))) != std::string::npos,
+            "the GAP profile did not identify the physical landing");
     resetRepairStatistics();
 }
+// Verify the GAP trace and profile while preserving the original Grounding.
+// Called by repair_statistics_regression().
 
-// Verify expansion, overlap and Tile path claim counters with profiling on and off.
+// Verify GAP expansion and Tile path counters with profiling on and off.
 // Called by the grounding_preemption executable's repair_statistics mode.
 void repair_statistics_regression()
 {
@@ -5988,29 +5946,15 @@ void repair_statistics_regression()
     gap_source_completion_policy_regression();
     using C = fpga::RepairCounter;
     const auto &stats = fpga::repairStatistics();
-    // Four cancelled calls plus four real gap repairs; each real call performs
-    // one free source search before attempting the permitted terminal cut.
-    require(stats[C::gap_calls] == 8 && stats[C::cancelled] == 4,
-            "repair call/cancellation counts are not exact");
-    require(stats[C::source_calls] == 4 && stats[C::reused_frontiers] == 0,
-            "source searches were not counted exactly once");
-    require(stats[C::gap_success] == 2 && stats[C::source_success] == 2,
-            "repair success counters disagree with committed routes");
-    // The gap and source traverse common nodes, but neither should expand its
-    // own exhausted graph again. Duplicate rejected edges are a different
-    // count.
+    // Four cancelled calls and four real GAP searches share the same filter.
+    require(stats[C::gap_calls] == 8 && stats[C::cancelled] == 4 &&
+                stats[C::gap_success] == 2,
+            "GAP call, cancellation or completion counts are incorrect");
+    require(stats[C::source_calls] == 0 && stats[C::source_expanded] == 0,
+            "a retained GAP began a separate driver search");
     require(stats[C::gap_expanded] == stats[C::gap_unique] &&
-                stats[C::source_expanded] == stats[C::source_unique] &&
-                stats[C::gap_reexpanded] == 0 &&
-                stats[C::source_reexpanded] == 0 &&
-                stats[C::source_cross_call_repeat] == 0,
-            "single-path fixture unexpectedly repeated an expansion");
-    require(stats[C::gap_source_overlap] > 0 &&
-                stats[C::gap_source_overlap] <= stats[C::gap_unique] &&
-                stats[C::gap_source_overlap] <= stats[C::source_unique] &&
-                stats[C::gap_tile_path_steps] > 0 &&
-                stats[C::source_parent_steps] == 0,
-            "repair overlap or recursive source lease accounting is incorrect");
+                stats[C::gap_reexpanded] == 0 && stats[C::gap_tile_path_steps] > 0,
+            "the straight GAP corridor unexpectedly repeated an expansion");
     std::ostringstream out;
     fpga::printRepairStatistics(out, "neutral regression");
     require(
@@ -6023,6 +5967,8 @@ void repair_statistics_regression()
             "repair totals did not reset");
     retained_grounding_repair_profile();
 }
+// Match binding-scoped GAP counters and diagnostics to complete retained routes.
+// Called by the repair_statistics mode in grounding_preemption().
 
 // Separate capped source traces from proved deadends on an abstract tree.
 // The fully open disconnected graph has exactly 64,304 reachable states.

@@ -4133,10 +4133,14 @@ bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
 {
     BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
     const bool completed = repair.finish(repairTaskGapsImpl(task, binding_index, max_states));
-    if (!completed)
+    // A Moving caller can decline the standalone GAP search and keep routing
+    // its live prefix through the selected Moving engine.
+    if (!completed && !moving_stage && !moving_trunks_stage && moving_input_cells.empty())
         queueRepairRestart(task);
     return completed;
 }
+// Run standalone GAP Repair and release an exhausted source to the ordinary stage queue.
+// Called by retained GAP and Fanout replay fixtures, including 6.2_finish_retained_gap.cpp.
 
 // Close the binding’s recorded GAPs through their retained routing boundaries.
 // Used by repairTaskGaps() and repairCutRoute().
@@ -4323,6 +4327,12 @@ bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
     if (!task.net || !task.from || !task.to ||
         binding_index >= task.net->routes.size())
         return false;
+    if (routeTaskIsComplete(task))
+    {
+        // Repairing a shared GAP can publish this sibling's bridge in the same call.
+        task.search.clear();
+        return true;
+    }
 
     // Keep the requester live while repairing this binding. Any necessary
     // preemption belongs to this repair call and uses the same blocking order.
@@ -4350,6 +4360,8 @@ bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
         queueRepairRestart(task);
     return completed;
 }
+// Repair the exact cut GAP or return a binding completed by its shared sibling.
+// Called by BlockingRouteRepair::finish(), RouteDesign::routeDesign() and the retained-GAP fixtures.
 
 // Release the failed physical net and queue its loads for ordinary routing in this stage.
 // Called by repairTaskGaps(), repairCutRoute() and BlockingRouteRepair::finish().
@@ -4358,14 +4370,17 @@ bool RouteDesign::queueRepairRestart(const RouteTask &task)
 {
     if (!task.net || !task.from || task.net->distributed_source)
         return false;
+    // A stage cancellation left an unresolved GAP for diagnostics. Only a
+    // stage that can process the restart should release the retained tree.
+    if (routeStageSearchCancelled(false) &&
+        (route_stage_deadline_expired || route_stage_watchdog_expired))
+        return false;
     if (repairRestartQueued(task))
         return true;
 
     std::vector<RouteTask> routes;
     unrouteFailedRepair(*task.net, task.from, task.from_port, &routes);
-    if (routes.empty() || route_stage_failed ||
-        (routeStageSearchCancelled(false) &&
-         (route_stage_deadline_expired || route_stage_watchdog_expired)))
+    if (routes.empty() || route_stage_failed)
         return false;
 
     route_progress = true;
@@ -4376,6 +4391,8 @@ bool RouteDesign::queueRepairRestart(const RouteTask &task)
     route_progress_remaining_tasks += routes.size();
     return true;
 }
+// Release a physical source tree and enqueue its loads while the routing stage is active.
+// Called by repairTaskGaps(), repairCutRoute() and BlockingRouteRepair::finish().
 
 } // namespace pnr
 #endif
