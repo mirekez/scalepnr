@@ -193,6 +193,8 @@ struct Fixture {
 };
 }
 
+// Compare the captured physical reachability with exact GAP and ordinary source routing.
+// Called by the recorded Fanout frontier regressions in grounding_preemption.cpp.
 void fanout_source_priority_regression(int mode) {
   debug_level=1; Fixture f; f.install(); f.audit();
   if(mode==2) f.tile({11,19}).cb_type->joint_local[5].local.clearBit(119);
@@ -205,14 +207,20 @@ void fanout_source_priority_regression(int mode) {
   setenv("SCALEPNR_AUDIT_SOURCE_REACHABILITY","signal_163756",1);
   setenv("SCALEPNR_SOURCE_REACHABILITY_LOG","source_priority.log",1);
   {std::ofstream clear("source_priority.log",std::ios::trunc);}
-  const bool done=fpga::repairNetRouteGaps(*f.net,0,{},mode==1?32768:16384,200);
+  require(!fpga::repairNetRouteGaps(*f.net,0,{},mode==1?32768:16384,200),
+      "exact GAP unexpectedly reached the retained boundary");
+  std::ostringstream after;
+  fpga::dumpNetRouteHistory(*f.net,after);
+  require(after.str()==before.str(),"failed GAP repair changed retained route");
   f.audit();
-  if(mode==2) {
-    std::ostringstream after; fpga::dumpNetRouteHistory(*f.net,after);
-    require(!done && after.str()==before.str(),"broken terminal repair changed retained route");
+  if(mode==2)
     return;
-  }
-  require(done,"BUG: queued long jump starved before reaching the retained suffix");
+  const auto endpoints=f.net->routes.front();
+  require(fpga::unrouteNetRoute(*f.net,0),"cannot release captured route before ordinary routing");
+  require(fpga::routeUnboundNetFromSource(*f.net,endpoints,f.pin(true),f.pin(false),{},
+                                         mode==1?32768:16384,200),
+      "ordinary source routing missed the recorded physical path");
+  f.audit();
   require(f.net->routes.size()==1 && fpga::isRouteComplete(f.sink->wires.front()),
       "repair did not finish the recorded binding");
   require(f.source->coord==Coord{136,96} && f.sink->coord==Coord{11,19},"fixed endpoints moved");

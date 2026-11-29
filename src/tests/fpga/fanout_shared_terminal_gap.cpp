@@ -250,7 +250,9 @@ struct Fixture {
 };
 } // namespace
 
-// mode 0: shared-terminal bypass; 1: private-terminal
+// Compare exact-GAP reachability with the shared and private terminal witnesses.
+// Called by the shared terminal and retained SRC regressions in grounding_preemption.cpp.
+// Mode 0: shared-terminal bypass, 1: private-terminal
 // control; 2: exact-gap repair control; 3: genuinely blocked shared terminal;
 // 4: imported real retained-SRC bypass; 5: imported route exact-gap control;
 // 6: retained-SRC used by an interrupted binding to another destination.
@@ -286,9 +288,11 @@ void fanout_shared_terminal_gap_regression(int mode) {
     require(before.str()==after.str(),"failed repair changed retained routes");
     std::fprintf(stderr,"%s%s",strict.str().c_str(),physical.str().c_str());
   }
-  if(mode==3 || mode==6) { require(!repaired,"protected control unexpectedly repaired"); return; }
-  require(repaired,mode==4 ? "retained-SRC gap repair rejected the imported source-to-sink bypass" :
-      "shared-terminal gap repair rejected a reachable replacement input");
+  if(mode!=2 && mode!=5) {
+    require(!repaired,"an unavailable exact GAP unexpectedly repaired");
+    return;
+  }
+  require(repaired,"exact GAP could not rejoin the original retained terminal");
   require(fpga::isRouteComplete(f.owner->wires.front()),"owner still incomplete");
   if(f.replica) {
     // One physical shared input cannot keep its old disconnected incoming

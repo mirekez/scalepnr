@@ -21,7 +21,7 @@ namespace
 class ExpireOnMovingTrace : public std::streambuf
 {
 public:
-    enum class Trigger { connection_begin, fanout_end, placement_anchor };
+    enum class Trigger { nested_task, fanout_end, placement_anchor };
 
 private:
     pnr::RouteDesign &router;
@@ -29,6 +29,7 @@ private:
     std::string_view connection_name;
     Trigger trigger;
     bool expired = false;
+    std::string task_timing_line;
 
 public:
     bool transit_after_expiration = false;
@@ -38,7 +39,7 @@ public:
     // checkDeadlineOnPlacementAnchor() and checkDeadlineBetweenQueuedTasks().
     explicit ExpireOnMovingTrace(pnr::RouteDesign &route,
                                  std::string_view connection_name,
-                                 Trigger trigger = Trigger::connection_begin)
+                                 Trigger trigger)
         : router(route), previous(std::cout.rdbuf(this)),
           connection_name(connection_name), trigger(trigger) {}
 
@@ -47,15 +48,14 @@ public:
     ~ExpireOnMovingTrace() override { std::cout.rdbuf(previous); }
 
 private:
-    // Trigger cancellation on the selected trace event and observe subsequent transit.
-    // Called by std::cout when Moving writes its connection or placement trace.
-    std::streamsize xsputn(const char *data, std::streamsize size) override
+    // Expire the stage at the selected trace line and detect transit after expiration.
+    // Called by xsputn() for connection traces and observeTaskTiming() for nested task traces.
+    void observeTrace(std::string_view line)
     {
-        const std::string_view line(data, static_cast<size_t>(size));
         transit_after_expiration |= expired && line.starts_with("FORWARD_STATE ");
         const bool expire =
-            (trigger == Trigger::connection_begin && line.starts_with("CONNECTION_BEGIN ") &&
-                line.contains(connection_name)) ||
+            (trigger == Trigger::nested_task && line.starts_with("TASK_TIME_BEGIN ") &&
+                line.contains("phase=\"routeNetTask\"") && line.contains(connection_name)) ||
             (trigger == Trigger::fanout_end && line.starts_with("CONNECTION_END ") &&
                 line.contains(connection_name) && line.contains("success=true") &&
                 router.moving_stage && !router.moving_trunks_stage) ||
@@ -66,15 +66,45 @@ private:
             router.route_stage_deadline_enabled = true;
             router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
         }
+    }
+
+    // Assemble the nested input timing line, which stdout writes in several pieces.
+    // Called by xsputn() and overflow() when the nested task trace is selected.
+    void observeTaskTiming(char character)
+    {
+        if (character == '\n')
+        {
+            observeTrace(task_timing_line);
+            task_timing_line.clear();
+        }
+        else
+            task_timing_line += character;
+    }
+
+    // Observe and forward each fragment of the selected Moving trace.
+    // Called by std::cout when Moving writes a string.
+    // Task timing can contain partial lines, including quoted strings, and must be assembled in arrival order.
+    std::streamsize xsputn(const char *data, std::streamsize size) override
+    {
+        const std::string_view line(data, static_cast<size_t>(size));
+        if (trigger == Trigger::nested_task)
+            for (const char character : line)
+                observeTaskTiming(character);
+        else
+            observeTrace(line);
         return previous->sputn(data, size);
     }
 
-    // Forward a single profile character to the original output buffer.
-    // Called by std::cout when it terminates the profile line.
+    // Observe and forward separately written timing characters.
+    // Called by std::cout when writing a quoted timing field or ending a trace line.
     int_type overflow(int_type value) override
     {
-        return traits_type::eq_int_type(value, traits_type::eof())
-            ? traits_type::not_eof(value) : previous->sputc(traits_type::to_char_type(value));
+        if (traits_type::eq_int_type(value, traits_type::eof()))
+            return traits_type::not_eof(value);
+        const char character = traits_type::to_char_type(value);
+        if (trigger == Trigger::nested_task)
+            observeTaskTiming(character);
+        return previous->sputc(character);
     }
 };
 
@@ -119,11 +149,11 @@ void checkDeadlineAfterPublishedMove()
         else
             unsetenv(profile);
     });
-    setenv(profile, "deadline_input", 1);
+    setenv(profile, "deadline_", 1);
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    ExpireOnMovingTrace expire(router, "deadline_input");
+    ExpireOnMovingTrace expire(router, "deadline_input", ExpireOnMovingTrace::Trigger::nested_task);
     std::string reason;
     const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
@@ -171,7 +201,7 @@ void checkDeadlineOnNestedOutput()
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    ExpireOnMovingTrace expire(router, "deadline_output");
+    ExpireOnMovingTrace expire(router, "deadline_output", ExpireOnMovingTrace::Trigger::nested_task);
     std::string reason;
     const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
@@ -182,7 +212,7 @@ void checkDeadlineOnNestedOutput()
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
     {
         return event.contains("DEADLINE_TASK") &&
-               event.contains("operation='traceMovingOutput'") &&
+               event.contains("operation='routeNetTask'") &&
                event.contains(output_task.net_name);
     }), "the deadline report omitted the active output connection");
     mesh.audit();
@@ -357,8 +387,8 @@ void checkDeadlineBetweenQueuedTasks()
 // Called by runRoutingEngineRegression() for 7.13_moving_preserves_deadline_cancellation.
 void case713()
 {
-    checkDeadlineBeforePlacement();
     checkDeadlineAfterPublishedMove();
+    checkDeadlineBeforePlacement();
     checkDeadlineOnNestedOutput();
     checkDeadlineOnPlacementAnchor();
     checkDeadlineBetweenQueuedTasks();

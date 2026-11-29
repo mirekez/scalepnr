@@ -16,7 +16,7 @@ Its control input remains connected to the fixed control driver.
 Releasing an owner frees the contested Tile's path.
 The owner keeps its complete upstream Takeoff.
 Its undisturbed Grounding keeps the same destination DST and LOCAL.
-The owner has already repaired the hole using the supplied physical bypass.
+Drain the queued owner through ordinary Moving Trunks and inspect its bypass.
 The dedicated bypass, released node, and preemption counter prove a cut.
 Unrelated routes retain their owners and resource leases.
 
@@ -27,4 +27,4 @@ All completed and repaired bindings pass an ownership audit.
 ## History
 
 Added a replay of repeated source retries through owned boundaries.
-Check blocking repair through the bypass into the retained Grounding DST.
+Check same-stage dispatch when the winning path owns the GAP origin.

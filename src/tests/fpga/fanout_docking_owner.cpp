@@ -258,7 +258,12 @@ void fanout_docking_owner_regression(int mode) {
     f.edge({0,8},{4,7},461,462,463); f.terminal({4,7},463);
     for (auto &cb:f.device.cb_types) cb.rebuildOutgoingSrcs();
     f.device.rebuildIncomingDstMasks();
-    require(fpga::repairNetRouteGaps(*f.signal,replaced),"source replacement failed");
+    require(!fpga::repairNetRouteGaps(*f.signal,replaced),
+        "exact GAP unexpectedly used the ordinary source replacement");
+    const auto endpoints=f.signal->routes[replaced];
+    require(fpga::unrouteNetRoute(*f.signal,replaced),"cannot release the replaced branch");
+    require(fpga::routeUnboundNetFromSource(*f.signal,endpoints,
+        f.pin({8,8},true),f.pin({4,7},false)),"ordinary source replacement failed");
     require(fpga::isRouteComplete(a->wires.front()) && fpga::isRouteComplete(b->wires.front()),
         "source replacement disconnected a sibling");
     require(f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),

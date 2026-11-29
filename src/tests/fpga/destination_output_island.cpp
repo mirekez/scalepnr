@@ -95,9 +95,10 @@ bool traceAffected(pnr::RouteDesign& router,pnr::RouteDesign::RouteTask& task) {
 // Check the moved input, output binding and ordinary task queue for the captured island.
 // Used by the three destination_output_island cases in grounding_preemption.
 void destination_output_island_regression(int mode) {
-  const bool open=mode!=0;
+  const bool join_old_sink=mode!=0;
   SourceInputFixture f(false,0,16,70,25);
   const C old{52,17},old_cb{53,17},candidate{38,1},cb{37,1},load{64,17},load_cb{63,17};
+  const C alternate_load{65,18};
   slots(f,old,old_cb,6);slots(f,candidate,cb,4);slots(f,load,load_cb,0);
   slots(f,{42,1},{41,1},0);init(f,{58,12});
   auto input=[&](C at,const char* type,const char* port,int pos,int pin) {
@@ -111,6 +112,10 @@ void destination_output_island_regression(int mode) {
   };
   input(old,"LUT5","I4",139,89);input(candidate,"LUT5","I4",131,89);
   input(load,"LUT5","I0",3,87);input({42,1},"LUT5","I0",3,3900);
+  if (!join_old_sink) {
+    slots(f, alternate_load, alternate_load, 0);
+    input(alternate_load, "LUT5", "I0", 3, 87);
+  }
   output(old,"MUXF7",137,157);output(candidate,"MUXF7",129,157);
   auto* moving=f.cell("FILL_MOVING_31402","LUT5",{{"I4",false},{"O",true}},old,139);
   auto* sink=f.cell("FILL_LOAD_31403","LUT5",{{"I0",false}},load,3);
@@ -153,7 +158,9 @@ void destination_output_island_regression(int mode) {
   arc(f,{37,1,4,3074},{37,1,1,62});arc(f,{37,1,1,62},{37,1,1,47});arc(f,{37,1,1,47},{37,1,0,89});
   install(f,*signal,endpoint,"O",sink,"I0",{f.pin(old_cb,157,true),
       f.edge(old_cb,load_cb,157,3902,3902,true),f.terminal(load_cb,3902,87),f.pin(load_cb,87,false)});
-  if(open) {f.edge({58,7},load_cb,818,3903,3903);f.terminal(load_cb,3903,87);}
+  const auto output_arrival = join_old_sink ? load_cb : alternate_load;
+  f.edge({58,7},output_arrival,818,3903,3903);
+  f.terminal(output_arrival,3903,87);
   rtl::Net* victim=nullptr;
   if(mode==2) {
     // The output bridge needs Grounding preemption. Its transit owner has
@@ -172,8 +179,7 @@ void destination_output_island_regression(int mode) {
     arc(f,{63,17,4,3903},{63,17,1,3904});
     arc(f,{63,17,1,3904},{63,17,0,87});
     fabric.joint_src[3904].jump.setBit(3911);
-    f.edge(load_cb, vb, 3910, 3912, 3912);
-    f.terminal(vb, 3912, 202);
+    f.edge(load_cb, vb, 3910, 3912, 3911);
     install(f,*victim,a,"O",b,"I0",{f.pin(va,201,true),
         f.edge(va,load_cb,201,3910,3910,true),transit,
         f.terminal(vb,3911,202),f.pin(vb,202,false)});
@@ -195,29 +201,16 @@ void destination_output_island_regression(int mode) {
       SourceInputFixture::port(*sink, "I0").makeNetName()};
   require(router.routeTaskIsComplete(task),
       "Moving did not finish the trigger before repairing its output");
-  require(router.routeTaskIsComplete(output_task) == open,
-      "blocking output repair confused a disconnected island with its open bridge");
+  require(router.routeTaskIsComplete(output_task),
+      "Moving did not finish the affected output after the trigger connected");
   require(moved && !router.route_stage_failed,
       "Moving rejected the completed trigger: " + reason);
   require(std::none_of(affected.begin(), affected.end(), [&](const auto &next) {
         return next.net == signal && next.from == endpoint && next.to == sink;
       }), "Moving duplicated the output in its list of affected tasks");
-  if (open) {
-    require(router.pending_route_todo.empty(),
-        "the repaired output was queued again");
-  } else {
-    const auto &binding = signal->routes.at(0);
-    require(binding.owner && binding.owner->wires.at(binding.route_index).empty() &&
-            !f.tile(load_cb).isPinNodeLeased(87),
-        "closed output island retained a route or its Grounding");
-    require(router.pending_route_todo.size() == 1,
-        "closed output island did not produce one ordinary routing task");
-    const auto &pending = router.pending_route_todo.front();
-    require(pending.net == signal && pending.from == endpoint && pending.to == sink &&
-            pending.from_port == "O" && pending.to_port == "I0" &&
-            pending.net_name == binding.route_name && !pending.fanout,
-        "queued output task does not identify the released trunk");
-  }
+  require(router.pending_route_todo.empty(), "the completed output was queued again");
+  if (!join_old_sink)
+    require(!f.tile(load_cb).isPinNodeLeased(87), "Moving retained the old Grounding lease");
   if (victim) {
     require(router.route_stats.preempt_success &&
         fpga::isRouteComplete(victim->routes[0].owner->wires[victim->routes[0].route_index]),
@@ -226,7 +219,8 @@ void destination_output_island_regression(int mode) {
   require(moving->tile.peer==&f.tile(candidate),"unexpected selected placement");
   require(endpoint->tile.peer==moving->tile.peer && endpoint->pos==129,
       "generated endpoint was not rehomed/restored with its driver");
-  require(sink->tile.peer==&f.tile(load),"output proof moved the unchanged load");
+  require(sink->tile.peer==&f.tile(join_old_sink ? load : alternate_load),
+      "the affected output did not select the expected sink placement");
   f.auditAll();
 }
 

@@ -1,7 +1,6 @@
 # destination_output_island_preemption
 
 ## Purpose
-
 Check that destination Moving repairs a published output after its driver moves.
 The output bridge needs a JOINT leased by an unrelated transit route.
 
@@ -17,7 +16,7 @@ The captured downstream component uses synthetic numeric nodes.
 - The move connects its triggering input at the new location.
 - The generated output endpoint moves with its driver.
 - The original output load remains at its fixed placement.
-- The output claims the JOINT and the displaced route finishes via its free SRC.
+- The output claims the JOINT and the displaced route finishes via a free SRC to its retained DST.
 - The output never becomes a task for a later pass.
 - The final audit checks all physical leases and registered owners.
 

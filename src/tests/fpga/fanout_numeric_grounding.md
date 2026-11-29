@@ -20,9 +20,9 @@ The accepted path must contain all required LOCAL bridges.
 Its physical hop count must remain eighteen.
 The same-Tile SRC-to-DST transition must remain present.
 The new sink must receive one complete route.
-The victim must return fully routed through its independent bypass.
+Ordinary Fanout routing must reconnect the released transit.
 The final jump must belong to the requesting net.
-The victim must leave no deferred repair task.
+The occupied GAP origin must schedule exactly one same-stage task.
 Both complete routes must pass the ownership audit.
 Removing the new suffix must preserve the trunk and repaired victim.
 Protected and disconnected controls must refuse completion and cuts.

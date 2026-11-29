@@ -3,13 +3,11 @@
 Purpose. Verify that preemption opens a gap without damaging retained routing.
 
 ## Fixture
-
 One driver serves 32 sinks through registered routes.
 Eight fanouts share a contested transit path.
 The other fanouts branch before the contested path.
 
 ## Checks
-
 Preemption releases the complete affected CB visit.
 An incoming jump can retain its landing identity without owning the DST.
 The preceding Tile retains its SRC and complete CB path.
@@ -18,7 +16,7 @@ The read-only preview reports the same releases as the cut.
 Unchanged fanouts retain their path and ownership.
 
 A missing bypass or an exhausted budget leaves the gap intact.
-Repair rebuilds the first unrouted CB and joins the retained route.
+Repair joins the exact retained DST when two consecutive cuts extend the GAP.
 The requesting Grounding holds its leases before the eight repairs run.
 All eight cut bindings complete in that call with no deferred victim work.
 The resulting routes keep both fixed endpoints.

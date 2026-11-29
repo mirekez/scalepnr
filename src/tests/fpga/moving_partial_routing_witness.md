@@ -8,7 +8,7 @@ Use the captured requester path and the ordinary in-place routing entry.
 Install an existing cut route with a source prefix and disconnected tail.
 Register a partial foreign transit on the requested Grounding approach.
 Install two complete siblings of that transit owner.
-Provide independent paths through the victim's old and new gaps.
+Provide a free bypass for the old GAP, followed by a newly contested DST.
 Keep resource and CB coordinates distinct where mapped that way.
 Use the same fixed positions as the Moving wrapper test.
 
@@ -16,14 +16,15 @@ Use the same fixed positions as the Moving wrapper test.
 
 Reject the requester before preemption is enabled.
 Require it to finish at its existing sink.
-Complete the affected partial binding through both bypasses.
+Release the victim net when the new GAP origin is held by the requester.
 Check the number of affected owners.
-Keep already complete siblings unchanged.
-Require no placement attempts or deferred routing work.
+Queue both siblings with the displaced binding.
+Require no placement attempts and no route storage remaining on the victim.
 Preserve original endpoint coordinates.
 Check completion through each live logical binding.
 Audit every lease and its registered owner.
 
 ## History
 
-Check blocking repair from the direct current-position entry.
+Check GAP ownership from the direct current-position entry.
+Requeue every binding after the retained origin is taken by the requester.

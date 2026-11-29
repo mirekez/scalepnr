@@ -11,7 +11,7 @@
 
 namespace {
 
-// Check protection of a required input and repair of an unrelated owner.
+// Check peer protection and same-stage routing of a displaced foreign owner.
 // Used by moving_input_peer_scope_regression in both input orders.
 void peerInputBridge(bool peer_required, bool reverse_order = false)
 {
@@ -132,19 +132,30 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
             "input protection leaked after failed repair");
   } else {
     // Foreign transit through the exact Grounding DST is eligible.
-    // Give it a private bypass so the same call can repair it after cutting.
+    // Its earlier bypass belongs to ordinary routing once GAP Repair fails.
     require(complete, "unrelated transit owner could not be preempted: " + reason);
     require(router.route_stats.preempt_success > 0,
             "unrelated transit owner was not cut");
-    require(fpga::isRouteComplete(a_route) && fpga::isRouteComplete(b_route),
-            "foreign transit cut did not free the requested Grounding DST");
-    require(std::any_of(a_route.begin(), a_route.end(), [](const auto &wire)
+    require(a_route.empty() && fpga::isRouteComplete(b_route),
+            "the foreign owner retained its cut route or the requester lost Grounding");
+    require(router.repair_restart_todo.size() == 1 &&
+                router.repair_restart_todo.front().net == net_a &&
+                router.repair_restart_todo.front().to == a_sink,
+            "the foreign owner was not queued for ordinary routing in this stage");
+    std::vector<pnr::RouteDesign::RouteTask> moving_retries;
+    const auto batch = router.routeRepairRestarts("Moving destinations", 32, true,
+                                                 nullptr, moving_retries);
+    require(!batch.failed && batch.completed == 1 && router.repair_restart_todo.empty(),
+            "ordinary routing did not consume the released foreign connection");
+    const auto *rerouted = fpga::routeBindingStorage(net_a->routes.at(0));
+    require(rerouted && fpga::isRouteComplete(*rerouted) &&
+            std::any_of(rerouted->begin(), rerouted->end(), [](const auto &wire)
             {
               return wire.from == fpga::Coord{3, 0} && wire.jump == 106;
             }) &&
             f.tile({3, 0}).cb.src_busy.jump.testBit(106) &&
             router.pending_route_todo.empty(),
-            "unrelated transit owner did not finish through its private bypass");
+            "ordinary routing did not finish the foreign bypass");
     require(router.preemption_protected_source_keys.size() == 1 &&
                 router.preemption_protected_source_keys.contains(retained_key),
             "input protection removed a pre-existing source key");

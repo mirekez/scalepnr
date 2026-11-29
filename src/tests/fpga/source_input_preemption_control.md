@@ -15,17 +15,16 @@ The test uses the production routing and Moving entry points.
 ## Checks
 
 - The input and output outcomes match the fixture’s available paths.
-- The input route and its cut transit binding are both complete at return.
-- The transit binding keeps its owner and input pin.
-- The operation leaves no deferred cut repair in the scheduler.
+- The input completes and the released transit is queued exactly once.
+- Ordinary Grounding routes the transit back to its original input pin.
+- The lease audit passes before and after the ordinary routing dispatch.
 - The ownership audit checks the final physical leases.
 
 ## Failure signal
 
 Stopping after the first failed trace can miss a legal input fallback.
-Deferring a displaced binding can report completion with a real GAP still open.
 
 ## History
 
 The original fixture reproduced competition for the control input.
-Updated its assertions for blocking cut repair and hard Moving failure.
+Updated for GAP-only Repair and same-stage ordinary routing.

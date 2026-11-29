@@ -8,7 +8,7 @@ Moving relocates a register and recursively reconnects its control input.
 ## Fixture
 
 The occupied SRC belongs to a complete route through the input’s Takeoff Tile.
-The transit route has a separate numeric exit that bypasses the contested SRC.
+The alternate SRC bypasses the cut and lands at the retained Grounding DST.
 The requester and transit owner have independent registered bindings.
 The test uses the production routing and Moving entry points.
 
@@ -23,7 +23,6 @@ The test uses the production routing and Moving entry points.
 ## Failure signal
 
 Stopping after the first failed trace can miss a legal input fallback.
-Deferring a displaced binding can report completion with a real GAP still open.
 
 ## History
 

@@ -1,4 +1,5 @@
 #include "RouteRepair.h"
+#include "RouteDump.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -262,7 +263,20 @@ void fanout_numeric_grounding_regression(int mode)
 
     check(hops == 18 && internal_local && same_tile_jump,
           "completion did not use the recorded 18-hop witness");
-    const auto &repaired = f.other_sink->wires[0];
+    auto &router=f.tech.route;
+    check(router.repair_restart_todo.size()==1 &&
+          router.repair_restart_todo.front().to==f.other_sink,
+          "the foreign GAP boundary did not schedule the released transit");
+    std::vector<pnr::RouteDesign::RouteTask> moving_retries;
+    const auto batch=router.routeRepairRestarts("Fanouts routing",200,false,nullptr,moving_retries);
+    check(!batch.failed && moving_retries.empty(),
+          "ordinary Fanout routing could not route the released transit");
+    auto &binding=f.victim->routes.front();
+    const auto *restored=fpga::routeBindingStorage(binding);
+    std::ostringstream victim_history;
+    fpga::dumpNetRouteHistory(*f.victim,victim_history);
+    check(restored,"ordinary routing did not restore transit storage");
+    const auto &repaired=*restored;
     check(fpga::isRouteComplete(repaired) &&
               std::any_of(repaired.begin(), repaired.end(), [](const Wire &wire)
               {
@@ -271,7 +285,7 @@ void fanout_numeric_grounding_regression(int mode)
                          wire.jump == 18 && wire.dst == 19;
               }) &&
               f.tech.route.pending_route_todo.empty(),
-          "Fanout Grounding did not repair the victim through its bypass");
+          "ordinary Fanout routing missed the private bypass: "+victim_history.str());
     auto owners =
         fpga::findNetOwnersByNode(f.tile({25, 12}), fpga::CB_NODE_DST, 20);
     check(!owners.empty() && owners.front().net == f.net,
@@ -279,6 +293,6 @@ void fanout_numeric_grounding_regression(int mode)
     check(fpga::unrouteNetRoute(*f.net, 1), "suffix teardown failed");
     f.audit();
     check(fpga::isRouteComplete(f.first->wires[0]) &&
-              fpga::isRouteComplete(f.other_sink->wires[0]),
+              fpga::isRouteComplete(repaired),
           "teardown damaged other routes");
 }
