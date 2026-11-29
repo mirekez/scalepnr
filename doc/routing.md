@@ -300,8 +300,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Published endpoint moves remain live during the next attempt. If the
      enclosing move also exhausts its positions, the failure identifies the
      unresolved upstream connection.
-     The placed forward probe shares a bounded expansion allowance across its
-     candidate starts before the backward search. This also applies when
+     The placed forward probe shares one expansion allowance across retained
+     branches, driver Takeoff, and occupied Takeoff proofs. This applies when
      Moving destinations calls `moveInputSources()` for a relocated sink.
      After the fixed-position driver probe fails, retained branches can
      supply other starts. With no retained branch, the backward search can

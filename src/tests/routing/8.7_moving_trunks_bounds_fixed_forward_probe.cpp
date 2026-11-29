@@ -107,13 +107,65 @@ static void checkBackwardFallback(FallbackEntry entry)
 // Verify that the disconnected placed probe leaves its backward Takeoff fallback available.
 // Called by case87() for the three dispatch paths.
 
-// Check the bounded fixed-position probe through all three backward Takeoff dispatch paths.
-// Called by runRoutingEngineRegression() for 8.7_moving_trunks_bounds_fixed_forward_probe.
+static void checkSharedPlacedAllowance()
+{
+    Mesh mesh;
+    constexpr Coord source{0, 0}, fork{1, 0}, old_sink{0, 1}, sink{9, 9};
+    constexpr int other_landing = 33;
+    constexpr std::array<Coord, 18> retained{{
+        fork, {2, 0}, {2, 1}, {1, 1}, {1, 2}, {2, 2}, {2, 3}, {1, 3}, {1, 4},
+        {2, 4}, {2, 5}, {1, 5}, {1, 6}, {2, 6}, {2, 7}, {1, 7}, {1, 8}, {2, 8}}};
+    constexpr std::array<Coord, 17> new_takeoff{{
+        {3, 0}, {4, 0}, {4, 1}, {3, 1}, {3, 2}, {4, 2}, {4, 3}, {3, 3}, {3, 4},
+        {4, 4}, {4, 5}, {3, 5}, {3, 6}, {4, 6}, {4, 7}, {3, 7}, {3, 8}}};
+    auto donor = connection(mesh, source, old_sink);
+    const auto donor_path = mesh.line({source, fork, old_sink});
+    auto &load = mesh.cell(sink, "unrouted_load", {{"I0", false}});
+    mesh.net(*donor.from, "O", load, "I0", "request");
+    auto task = mesh.task(*donor.net, *donor.from, load);
+    task.fanout = true;
+
+    const auto grow = [&](std::span<const Coord> corridor)
+    {
+        for (size_t i = 1; i < corridor.size(); ++i)
+            for (int arrival : {landing_node, other_landing})
+            {
+                mesh.jump(corridor[i - 1], corridor[i], arrival, landing_node, 0);
+                mesh.jump(corridor[i - 1], corridor[i], arrival, other_landing, 1);
+            }
+    };
+    // Load two separate, converging decoys so each handoff can spend substantial work.
+    // Called for the retained branch and the mapped driver LOCAL.
+    // Each pair of arrivals needs its own arcs to both departures.
+    grow(retained);
+    grow(new_takeoff);
+    mesh.jump(source, new_takeoff.front(), output_local, landing_node, 0, true);
+    mesh.line({{8, 9}, sink});
+    mesh.finalize();
+    mesh.store(donor, donor_path);
+
+    mesh.router.moving_stage = true;
+    const auto before = work(Engine::moving_destination);
+    require(!pnr::route_detail::traceMovingConnection(
+                mesh.router, task, false, pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
+            "a disconnected placed probe reached Grounding");
+    const auto expanded = work(Engine::moving_destination) - before;
+    require(expanded > 16000 && expanded <= 32768,
+            "retained and driver probes expanded " + std::to_string(expanded) + " states in one placed attempt");
+    expectPath(mesh.route(donor), donor_path);
+    mesh.audit();
+}
+// Charge the retained branches and mapped driver LOCAL to one placed forward allowance.
+// Called by case87().
+
 void case87()
 {
     checkBackwardFallback(FallbackEntry::moving_trunks);
     checkBackwardFallback(FallbackEntry::recursive_input);
     checkBackwardFallback(FallbackEntry::released_trunk);
+    checkSharedPlacedAllowance();
 }
+// Check placed forward bounds across recursive and deferred Moving entry points.
+// Called by runRoutingEngineRegression() for 8.7_moving_trunks_bounds_fixed_forward_probe.
 
 } // namespace routing_engines

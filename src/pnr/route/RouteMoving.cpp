@@ -1985,6 +1985,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         (router.moving_trunks_stage && !isIOBEndpoint(*task.from)) ||
         forward_probe != MovingForwardProbe::normal;
     const size_t forward_expansion_limit = has_relocation_fallback ? moving_trace_budget : 0;
+    size_t forward_expansions_left = forward_expansion_limit;
+    const auto charge_forward_work = [&](size_t expanded)
+    {
+        forward_expansions_left -= std::min(forward_expansions_left, expanded);
+    };
+    // Charge every placed trace phase against the same connection's forward allowance.
+    // Called after immediate, deep and occupied Takeoff traces in traceMovingConnection().
+
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
                      const auto &start_prefixes, bool immediate_only = false,
                      TraceRouteForward traced = {})
@@ -2018,7 +2026,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         };
         // Join the exact placed driver LOCAL to a nearby mapped sink before forward detours.
         // Called by TraceRouteForward::finishApproach() for the driver anchor.
-        const size_t expansion_limit = forward_expansion_limit ? forward_expansion_limit : traced.max_expansions;
+        size_t nearby_limit = traced.max_expansions;
+        if (forward_expansion_limit)
+        {
+            // Keep the documented immediate driver probe after a spent retained allowance.
+            nearby_limit = immediate_only && !forward_expansions_left
+                ? fixed_trace_budget : forward_expansions_left;
+        }
         const auto prefix_size = [&](size_t index) { return start_prefixes[index].second; };
         const bool first_probe = traced.expansions_used == 0;
         // A retained landing may already have Grounding. Check all such
@@ -2043,7 +2057,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     break;
                 }
             }
-        if (first_probe && !traced.success && !traced.cancelled && !starts.empty())
+        if (first_probe && !traced.success && !traced.cancelled && !starts.empty() && nearby_limit)
         {
             // Check the first physical exits before following any detour.
             // This also covers several exits from one mapped driver LOCAL.
@@ -2055,30 +2069,41 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             nearby.search_cancel = &stop_trace;
             nearby.net_budget = docking.net_budget;
             nearby.terminal_tiles = targets;
-            traced = routeForwardToPlacement(starts, nearby, expansion_limit,
+            traced = routeForwardToPlacement(starts, nearby, nearby_limit,
                 nullptr, {}, sink_aim, nullptr, nullptr, prefix_size,
                 RouteSearchEngine::moving_destination, 1, true);
+            charge_forward_work(traced.expansions_used);
         }
         if (!traced.success && !traced.cancelled && !immediate_only)
         {
-            auto deeper = routeForwardToPlacement(
-                starts, docking, expansion_limit - traced.expansions_used,
-                RouteCongestionTrace::current
-                    ? &RouteCongestionTrace::current->stream()
-                : detailed ? &std::cout
-                           : nullptr,
-                {}, sink_aim,
-                routeDebugMatches("SCALEPNR_AUDIT_FORWARD_NET", task.net_name)
-                    ? &std::cout
-                    : nullptr,
-                nullptr, prefix_size,
-                RouteSearchEngine::moving_destination, fixed_trace_budget, true);
-            deeper.expanded += traced.expanded;
-            deeper.edge_checks += traced.edge_checks;
-            deeper.failed_states += traced.failed_states;
-            deeper.failure_cache_hits += traced.failure_cache_hits;
-            deeper.snapshot_lookup_checks += traced.snapshot_lookup_checks;
-            traced = std::move(deeper);
+            const size_t remaining = forward_expansion_limit ? forward_expansions_left
+                : traced.max_expansions - traced.expansions_used;
+            if (remaining == 0)
+            {
+                traced.cancelled = traced.budget_exhausted = true;
+            }
+            else
+            {
+                auto deeper = routeForwardToPlacement(
+                    starts, docking, remaining,
+                    RouteCongestionTrace::current
+                        ? &RouteCongestionTrace::current->stream()
+                    : detailed ? &std::cout
+                               : nullptr,
+                    {}, sink_aim,
+                    routeDebugMatches("SCALEPNR_AUDIT_FORWARD_NET", task.net_name)
+                        ? &std::cout
+                        : nullptr,
+                    nullptr, prefix_size,
+                    RouteSearchEngine::moving_destination, fixed_trace_budget, true);
+                charge_forward_work(deeper.expansions_used);
+                deeper.expanded += traced.expanded;
+                deeper.edge_checks += traced.edge_checks;
+                deeper.failed_states += traced.failed_states;
+                deeper.failure_cache_hits += traced.failure_cache_hits;
+                deeper.snapshot_lookup_checks += traced.snapshot_lookup_checks;
+                traced = std::move(deeper);
+            }
         }
         connection_event(std::format(
             "CONNECTION_END phase={} net=\"{}\" elapsed_ms={} anchors={} "
@@ -2139,7 +2164,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // that exact landing, then lease the proven route through the Takeoff gate.
     auto try_takeoff = [&](const RouteStartNodes &starts, TraceRouteForward &result)
     {
-        if (!router.route_preemption_enabled || !router.canCutRoutes())
+        if (!router.route_preemption_enabled || !router.canCutRoutes() ||
+            (forward_expansion_limit && !forward_expansions_left))
             return false;
         Docking docking{probe, local_probe};
         docking.net_budget = router.netSearchBudget();
@@ -2150,7 +2176,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         suffix.engine = RouteSearchEngine::moving_destination;
         suffix.max_hops = fixed_trace_budget;
         if (forward_expansion_limit)
-            suffix.max_expansions = forward_expansion_limit;
+            suffix.max_expansions = forward_expansions_left;
         for (size_t anchor = 0; anchor < starts.size(); ++anchor)
         {
             const auto [tile, node, type] = starts[anchor];
@@ -2190,9 +2216,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             result.success = true;
             result.fragments = std::move(suffix.fragments);
             takeoff_leased = true;
+            charge_forward_work(suffix.expansions_used);
             return true;
         }
 
+        charge_forward_work(suffix.expansions_used);
         if (suffix.cancelled && !suffix.budget_exhausted)
             result.cancelled = true;
         return false;
@@ -2338,7 +2366,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection from its retained branches or driver Takeoff before backward Moving Trunks.
+// Finish a placed Moving connection with one forward allowance across retained and driver starts.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
