@@ -19,7 +19,7 @@ Report the actual unresolved reset in the failure reason.
 Preserve the new placement and shared prefix. Release the unworkable trigger suffix.
 Preserve the reset binding and keep its route unfinished.
 Check that the reset never becomes deferred routing work.
-Check that failure diagnostics identify the accepted packing candidate.
+Find the successful Grounding SCAN in the decisions and the retry in the final snapshot.
 Verify the diagnostics show the live CB and cell position.
 Audit the preserved route owners after failure.
 Run the replay variant separately to check its exported reports.

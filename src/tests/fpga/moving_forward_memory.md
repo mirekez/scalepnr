@@ -1,30 +1,30 @@
 # moving_forward_memory
 
-Purpose: Bound stack and temporary memory during deep recursive tracing.
+Bound stack and temporary memory during deep recursive placement tracing.
 
-Fixture: abstract numeric CB nodes and resource pins.
-The test invokes the production routing entry used by Moving.
+## Fixture
 
-Focused checks:
-A cyclic grid provides many distinct numeric arrivals.
-The trace may revisit a Tile through a free DST.
-Each recursive call handles one physical CB hop.
-The child process has a fixed address-space growth allowance.
-A finite expansion budget ends the search.
-All leases return to their original masks after failure.
+A cyclic grid provides many distinct numeric DST arrivals.
+A legal transit may revisit a Tile through a different free DST.
+The first attempt starts at one driver LOCAL.
+The placement callback counts probes and rejects each candidate.
+The child restricts its address-space growth to 48 MiB.
+The broad trace receives a ceiling of one million expansions.
+The fixture starts with empty routing leases.
 
-Failure interpretation:
-A missing route means a legal numeric connection was skipped.
-A wrong route means ownership or path identity was lost.
-An extra lease means recursive unwinding changed live state.
+## Checks
 
-Routing contract:
-SRC and DST deadend masks remain persistent and directional.
-LOCAL and JOINT checks use loaded numeric connectivity.
-Angle tracing resumes its local cursor after a failed child.
-Full internal chains belong to bounded Docking.
+Require at least ten thousand placement probes before cancellation.
+Allow the one-second search-root timer or the expansion ceiling to stop it.
+Require failed-state storage to stay within the number of Tile arrivals.
+Keep probes within actual expansions and expansions within the ceiling.
+Check that the source and sink leases retain their original masks.
+Repeat on fresh mutable Tile state with an allowance of 128 expansions.
+Require the smaller trace to exhaust its expansion allowance.
+Audit SRC, DST, JOINT, and LOCAL leases after both searches.
 
-The test does not depend on vendor node names.
-The test does not run the generated 50K design.
+## History
 
-History: documented the physical-hop and full-search boundary.
+Added a child address-space limit to expose retained-path storage growth.
+An independent search-root timer can now stop the broad stress case first.
+The 128-expansion case still checks state-limit cancellation directly.
