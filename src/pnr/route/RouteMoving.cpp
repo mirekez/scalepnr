@@ -1407,8 +1407,12 @@ incompleteMovingSourceBindings(RouteDesign &router, rtl::Inst &inst,
     return result;
 }
 
-// Owner proofs are shared by bindings of one physical source while the route tree is read.
-using MovingPrefixOwnerProofs = std::unordered_map<Tile *, std::unordered_map<unsigned, bool>>;
+// Share physical owner lookups while gathering the retained branches of one source.
+struct MovingPrefixOwnerProofs
+{
+    fpga::RouteOwnerQueries registered_owners;
+    std::unordered_map<Tile *, std::unordered_map<unsigned, bool>> matches_source;
+};
 
 static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
                                         MovingPrefixOwnerProofs *owner_proofs)
@@ -1442,11 +1446,11 @@ static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
         // Route registrations are unchanged while the caller gathers anchors.
         if (!owner_proofs)
             return fpga::allNetOwnersMatch(tile, type, node, match);
-        auto &proofs = (*owner_proofs)[&tile];
+        auto &proofs = owner_proofs->matches_source[&tile];
         const auto [entry, inserted] =
             proofs.try_emplace(unsigned(type) * CB_MAX_NODES + node);
         if (inserted)
-            entry->second = fpga::allNetOwnersMatch(tile, type, node, match);
+            entry->second = owner_proofs->registered_owners.allMatch(tile, type, node, match);
         return entry->second;
     };
     // Check a typed live lease and prove that its registered owners share this source.
