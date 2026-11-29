@@ -139,7 +139,7 @@ void checkLocalSharedDepartureBeforeReverse()
     // Preserve the physical incoming list with the unproductive predecessor first.
     // Called by the early ingress check and the recursive reverse proof.
     require(fpga::RouteRepair(*task.net, binding, {}, 96, 20, {}, {}, incoming)
-                .run(nullptr, &index.trace),
+                .run(&index.trace),
             "the same-source jump did not lead to a free GAP bridge");
     require(decoy_queries == 0,
             "reverse Repair tried a decoy before following the local shared departure");

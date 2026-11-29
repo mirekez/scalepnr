@@ -81,7 +81,7 @@ static void checkLocalOnlyDeparture(bool relay_can_leave)
     const auto before = work(Engine::repair_full);
     const Route retained = mesh.route(task);
     const bool repaired = RouteRepair(*task.net, binding, {}, 192, 30, {}, {}, incoming)
-        .run(nullptr, &index.shared_cache->trace);
+        .run(&index.shared_cache->trace);
     require(repaired == relay_can_leave, "the local jump did not preserve the expected GAP reachability");
     if (!relay_can_leave)
         require(work(Engine::repair_full) - before == 1,

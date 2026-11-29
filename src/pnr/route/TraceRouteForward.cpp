@@ -5,7 +5,7 @@
 #include "RouteHelpers.h"
 #include "Device.h"
 #include "Docking.h"
-#include "RouteNetBudget.h"
+#include "RouteSearchBudget.h"
 #include "RouteTaskTiming.h"
 #include "RouteTileVisit.h"
 #include "TraceRouteCommon.h"
@@ -184,14 +184,22 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         return false;
 
     bool limited_root_child = false;
-    next(aim, queued, *tile, node, type, -1, 1, 1, docking->net_budget,
+    RouteSearchBudget budget{"fastSearchForward"};
+    next(aim, queued, *tile, node, type, -1, 1, 1, &budget,
          max_expansions, resume_root_landings ? &limited_root_child : nullptr);
+    if (RouteSearchBudget::expired(&budget))
+    {
+        success = false;
+        cancelled = true;
+        fragments.clear();
+    }
+
     budget_exhausted |= limited_root_child;
     if (diagnostic)
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Run one angle-guided trace with an option to keep the root's landing cursor.
+// Start one angle-guided trace and its elapsed-time budget at a single anchor.
 // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 
@@ -199,10 +207,10 @@ bool TraceRouteForward::next(fpga::Coord aim,
                              size_t &queued, fpga::Tile &tile, int arrival,
                              fpga::CBNodeNameType type, long long parent,
                              size_t depth, size_t same_tile_depth,
-                             RouteNetBudget *net_budget, size_t expansion_end,
+                             RouteSearchBudget *net_budget, size_t expansion_end,
                              bool *limited_root_child, bool terminal_only)
 {
-    if (!RouteNetBudget::enterSearch(net_budget))
+    if (!RouteSearchBudget::enterSearch(net_budget))
     {
         cancelled = true;
         return false;
@@ -225,7 +233,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
          !InputRepairBudget::expand()))
     {
         cancelled = true;
-        budget_exhausted = !RouteNetBudget::timedOut(net_budget);
+        budget_exhausted = !RouteSearchBudget::timedOut(net_budget);
         return false;
     }
 
@@ -259,21 +267,21 @@ bool TraceRouteForward::next(fpga::Coord aim,
         diagnostic->before_probe(type, docking->hasLocalTerminal());
     if (docking->appendTerminal(tile, type, arrival,
                                 fork, terminal_only,
-                                fragments))
+                                fragments) && !RouteSearchBudget::expired(net_budget))
     {
         success = true;
         if (diagnostic)
             diagnostic->grounded(cursor, type == fpga::CB_NODE_LOCAL);
         return true;
     }
-    if (RouteNetBudget::timedOut(net_budget))
+    if (RouteSearchBudget::expired(net_budget))
     {
         cancelled = true;
         return false;
     }
 
     // The caller checks its endpoint window before any fast exit is tried.
-    if (finishApproach(tile, type, arrival, terminal_only, cursor))
+    if (finishApproach(tile, type, arrival, terminal_only, cursor, net_budget))
         return true;
     if (cancelled)
         return false;
@@ -322,7 +330,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
 
     // This single cursor tries physical exits; recursion starts only after a
     // resolved SRC-to-DST jump into the next Tile/CB.
-    while (!cancelled && !RouteNetBudget::expired(net_budget))
+    while (!cancelled && !RouteSearchBudget::expired(net_budget))
     {
         if (src < 0)
         {
@@ -339,7 +347,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
             if (choice.type == fpga::CB_NODE_LOCAL)
             {
                 if (tryLocalTerminal(tile, type, arrival, choice.node,
-                                     terminal_only, cursor))
+                                     terminal_only, cursor, net_budget))
                     return true;
                 continue;
             }
@@ -479,7 +487,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
         }
     }
 
-    cancelled = cancelled || RouteNetBudget::timedOut(net_budget);
+    cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return false;
 }
 // Check Grounding and follow each physical landing of the current Crossbar's angle-ranked exits.
@@ -489,25 +497,26 @@ bool TraceRouteForward::next(fpga::Coord aim,
 // Called by TraceRouteForward::next().
 bool TraceRouteForward::finishApproach(fpga::Tile &tile,
                                        fpga::CBNodeNameType type, int node,
-                                       bool terminal_only, size_t cursor)
+                                       bool terminal_only, size_t cursor, RouteSearchBudget *budget)
 {
     if (!docking->approach || terminal_only || budget_exhausted)
         return false;
     const size_t before_grounding = fragments.size();
-    if (!docking->approach(tile, type, node, fragments))
-        return false;
-    if (RouteNetBudget::expired(docking->net_budget))
+    const bool joined = docking->approach(tile, type, node, fragments);
+    if (RouteSearchBudget::expired(budget))
     {
         fragments.resize(before_grounding);
         cancelled = true;
         return false;
     }
+    if (!joined)
+        return false;
     success = true;
     if (diagnostic)
         diagnostic->grounded(cursor, type == fpga::CB_NODE_LOCAL);
     return true;
 }
-// Accept the endpoint-window Grounding only while the enclosing attempt has time.
+// Accept the endpoint-window Grounding only while the root search has time.
 // Called by TraceRouteForward::next().
 
 // Try this one LOCAL as an endpoint, leaving combinatorial completion to Docking.
@@ -515,7 +524,7 @@ bool TraceRouteForward::finishApproach(fpga::Tile &tile,
 bool TraceRouteForward::tryLocalTerminal(fpga::Tile &tile,
                                          fpga::CBNodeNameType arrival_type,
                                          int arrival, int local,
-                                         bool terminal_only, size_t cursor)
+                                         bool terminal_only, size_t cursor, RouteSearchBudget *budget)
 {
     if (!docking->hasLocalTerminal())
         return false;
@@ -530,7 +539,7 @@ bool TraceRouteForward::tryLocalTerminal(fpga::Tile &tile,
     if (diagnostic && !tile.cb.local_busy.local.testBit(local))
         diagnostic->before_probe(fpga::CB_NODE_LOCAL, true);
     if (docking->appendTerminal(tile, fpga::CB_NODE_LOCAL, local, false,
-                                terminal_only, fragments))
+                                terminal_only, fragments) && !RouteSearchBudget::expired(budget))
     {
         success = true;
         if (diagnostic)
@@ -553,7 +562,7 @@ void TraceRouteForward::blocked(
 }
 
 // Trace source-connected anchors within a shared allowance until one grounds or the caller stops.
-// Called by RouteDesign::moveUnfinishedCellImpl() and traceMovingConnection(), with calls in
+// Called by RouteDesign::sinkMoving() and traceMovingConnection(), with calls in
 // 2.3_trace_forward_moving_destination.cpp, 7.0_moving_destination_find_branch.cpp,
 // 7.1_moving_destination_find_place.cpp, backwards_resolve.cpp and moving_test.cpp.
 //

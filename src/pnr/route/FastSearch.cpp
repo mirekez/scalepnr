@@ -3,7 +3,7 @@
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
 #include "Device.h"
-#include "RouteNetBudget.h"
+#include "RouteSearchBudget.h"
 #include "RouteTileVisit.h"
 #include "TraceRouteCommon.h"
 #include "Wire.h"
@@ -504,11 +504,12 @@ ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
 // Follow one Tile hop at a time using the caller's endpoint and live route claims.
-// Called by RouteRepair::searchGap(), RouteRepair::joinGapBackward() and fastSearch().
-bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position,
-                const SearchJump *proof, bool replaying)
+// Called by fastSearch() and recursively by visitFastGapHop().
+static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPosition &position,
+                            const SearchJump *proof, bool replaying, RouteSearchBudget &budget)
 {
-    if (!RouteNetBudget::enterSearch(search.net_budget) || search.stopped())
+    const auto stopped = [&] { return RouteSearchBudget::expired(&budget) || search.stopped(); };
+    if (stopped())
         return false;
     const RouteTileVisit root{position.depth == 0 && !replaying ? &position.tile : nullptr};
     if (!root.accepted)
@@ -525,7 +526,7 @@ bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position
     {
         fpga::Device::JumpTargetCursor cursor;
         fpga::TileJumpTarget target;
-        while (search.has_capacity() && !search.stopped() &&
+        while (search.has_capacity() && !stopped() &&
                fpga::Device::current().nextJumpTarget(tile, exit.src, cursor, target))
         {
             if (proof && (target.tile != &proof->landing || target.dst_node != proof->dst))
@@ -540,13 +541,13 @@ bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position
             if (!label)
                 continue;
             const SearchPosition child{*target.tile, target.dst_node, *label, position.depth + 1};
-            joined = fastSearch(search, child, proof ? proof->suffix : nullptr, replaying);
+            joined = visitFastGapHop(search, child, proof ? proof->suffix : nullptr, replaying, budget);
             search.backtrack(position, target);
             if (joined)
                 return true;
         }
 
-        return !search.has_capacity() || search.stopped();
+        return !search.has_capacity() || stopped();
     };
 
     if (replaying)
@@ -566,7 +567,7 @@ bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position
         const NodeMask blocked_locals = tile.pin_state.leased_nodes | limits.used_locals;
         const ForwardSearchMasks masks{connected.sources, connected.locals, joints};
         ForwardHopCursor cursor;
-        while (search.has_capacity() && !search.stopped())
+        while (search.has_capacity() && !stopped())
         {
             const auto choice = fastSearch(*tile.cb_type, search.aim - tile.coord, fpga::CB_NODE_DST,
                 position.dst, masks, cursor, tile.cb, blocked_locals, false,
@@ -589,8 +590,16 @@ bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position
 
     return joined;
 }
-// Follow angle-guided hops into the local window and keep new combinational branches there.
-// Called by RouteRepair::searchGap(), RouteRepair::joinGapBackward() and recursively by fastSearch().
+// Give a GAP trace or replay its own root budget.
+// Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
+bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position,
+                const SearchJump *proof, bool replaying)
+{
+    RouteSearchBudget budget{replaying ? "fastSearchGapReplay" : "fastSearchGapForward"};
+    RouteSearchBudget::enterSearch(&budget);
+    const bool joined = visitFastGapHop(search, position, proof, replaying, budget);
+    return !RouteSearchBudget::expired(&budget) && joined;
+}
 #endif
 
 } // namespace pnr

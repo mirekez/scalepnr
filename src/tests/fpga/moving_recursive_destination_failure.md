@@ -16,7 +16,7 @@ Use the ordinary Destination Moving entry point.
 
 Require rejection of the requesting move when the upstream input fails.
 Check the failed upstream input remains unfinished.
-Find that input in the recorded failure decisions.
+Require the backward-trunk rejection and hard stage failure to name the grandchild.
 Preserve successful nested placements and the incomplete input obligation.
 Require no deferred task for the failed recursive input.
 Preserve unrelated owner registrations and leases.

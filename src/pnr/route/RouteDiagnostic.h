@@ -309,7 +309,7 @@ class PackingTrace
 {
   public:
     // Bind the packing diagnostic to its output file or replay stream.
-    // Called by RouteDesign::moveUnfinishedCellImpl(), with calls in packing_perf.cpp and routing_test.cpp.
+    // Called by RouteDesign::sinkMoving(), with calls in packing_perf.cpp and routing_test.cpp.
     PackingTrace(std::FILE *file, std::ofstream &replay)
         : file(file), replay(replay)
     {
@@ -323,7 +323,7 @@ class PackingTrace
     }
 
     // Write one packing diagnostic line to the selected destination.
-    // Called by the formatter overload and the packing probes in RouteDesign::moveUnfinishedCellImpl().
+    // Called by the formatter overload and the packing probes in RouteDesign::sinkMoving().
     void operator()(std::string_view message) const
     {
         if (file)
@@ -337,7 +337,7 @@ class PackingTrace
     }
 
     // Format a packing diagnostic lazily when a destination is active.
-    // Called by the packing probes in RouteDesign::moveUnfinishedCellImpl().
+    // Called by the packing probes in RouteDesign::sinkMoving().
     template <std::invocable Formatter>
     void operator()(Formatter &&format) const
     {
@@ -372,7 +372,7 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
     }
 
     // Open a scoped congestion trace with the current design and attempt identifier.
-    // Called by RouteDesign::moveUnfinishedCellImpl(), with calls in destination_input_order.cpp,
+    // Called by RouteDesign::sinkMoving(), with calls in destination_input_order.cpp,
     // destination_input_preemption.cpp, destination_triangle.cpp, docking_test.cpp, moving_test.cpp,
     // packing_perf.cpp, repair_trace_placement.cpp, repair_trace_snapshots.cpp, source_boundary_restarts.cpp
     // and source_candidate_inputs.cpp.
@@ -391,7 +391,7 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
     }
 
     // Finish deferred ownership diagnostics and restore the enclosing trace.
-    // Called on scope exit in RouteDesign::moveUnfinishedCellImpl(), with calls in destination_input_order.cpp,
+    // Called on scope exit in RouteDesign::sinkMoving(), with calls in destination_input_order.cpp,
     // destination_input_preemption.cpp, destination_triangle.cpp, docking_test.cpp, moving_test.cpp,
     // packing_perf.cpp, repair_trace_placement.cpp, repair_trace_snapshots.cpp, source_boundary_restarts.cpp
     // and source_candidate_inputs.cpp.
@@ -461,7 +461,7 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
     }
 
     // Record a blocked resource and resolve its owner for the congestion trace.
-    // Called by RouteCongestionTrace::snapshot(), RouteDesign::moveUnfinishedCellImpl(),
+    // Called by RouteCongestionTrace::snapshot(), RouteDesign::sinkMoving(),
     // RouteDesign::repairTaskGapsImpl(), RouteDesign::routeFanoutConnection(), RouteDiagnostic::blocker(),
     // TaskCongestionDiagnostic::refresh() and routeBackwardToTakeoff(), with calls in packing_perf.cpp.
     void
@@ -575,7 +575,7 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
     }
 
     // Return the output stream for the active congestion trace.
-    // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDiagnostic::attach_deadline_stream(),
+    // Called by RouteDesign::sinkMoving(), RouteDiagnostic::attach_deadline_stream(),
     // SearchReport::~SearchReport(), TaskCongestionDiagnostic::definition(),
     // TaskCongestionDiagnostic::refresh(), TaskCongestionDiagnostic::state(), routeBackwardToTakeoff(),
     // traceFixedConnection() and traceMovingConnection(), with calls in moving_test.cpp.
@@ -871,8 +871,8 @@ namespace pnr::route_detail
 {
 
 // Read a boolean environment switch, treating an empty value or zero as disabled.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),
-// RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(),
+// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
+// RouteDesign::driverMoving(), RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection(), RouteDesign::routeTaskBatch(),
 // TaskCongestionDiagnostic::refresh() and traceMovingConnection().
 bool envFlagEnabled(const char *name);

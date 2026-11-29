@@ -244,12 +244,20 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
     check(!done && !router.routeTaskIsComplete(ab) &&
           stopped_on_grandchild && router.route_stage_failed,
           "disconnected upstream input was silently accepted: "+reason);
-    // Report the failing grandchild, not only the parent's completed trunk.
-    std::ostringstream history;
+    // Identify the exact grandchild in both the search rejection and the stage failure.
+    std::stringstream history;
     router.dumpFailureDecisions(history);
-    check(history.str().find("CONNECTION_REJECT reason=no_available_terminal net=\"" +
-                                 ab.net_name + "\"") != std::string::npos,
-          "recursive failure lost the actual unfinished input's identity");
+    const auto input = " net=\"" + ab.net_name + "\"";
+    bool rejected_input = false;
+    bool failed_input = false;
+    for (std::string event; std::getline(history, event);) {
+      rejected_input |= event.contains("MOVING_TRUNK_REJECT" + input +
+          " reason=\"backward trunk found no route-guided placement;");
+      failed_input |= event.contains("FAILED stage=") && event.contains(input + " reason=") &&
+          event.ends_with("hard=true");
+    }
+    check(rejected_input && failed_input,
+          "recursive failure lost the actual unfinished input's rejection or stage failure");
     // Keep placements reached by the real moves and stop at the failed input.
     check(f.c->coord.x==3 && f.b->coord.x==2 && f.a->coord.x==10,
           "failed grandchild restored stale parent placement snapshots");

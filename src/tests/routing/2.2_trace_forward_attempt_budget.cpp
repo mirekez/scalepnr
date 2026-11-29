@@ -1,5 +1,6 @@
 #include "Mesh.h"
-#include "RouteNetBudget.h"
+#include "LocalSearch.h"
+#include "FullSearch.h"
 #include "TraceRouteForward.h"
 
 #include <chrono>
@@ -52,23 +53,23 @@ void case22AttemptBudget()
         pnr::RouteDesign::BlockingRouteRepair attempt(mesh.router, requester, true);
         pnr::route_detail::TaskCongestionDiagnostic enclosing(mesh.router, requester, "outer request");
         pnr::route_detail::TaskCongestionDiagnostic active(mesh.router, task, "active trace");
-        auto *budget = mesh.router.netSearchBudget();
-        docking.net_budget = budget;
-        require(!pnr::RouteNetBudget::expired(budget), "the dispatcher started the timer before recursive search");
+        std::this_thread::sleep_for(1100ms);
+        require(!mesh.router.routeStageSearchCancelled(), "Moving inherited an elapsed-time budget");
         require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
-                "trace continued across the relay after the attempt deadline");
-        require(trace.cancelled && !trace.budget_exhausted && pnr::RouteNetBudget::timedOut(budget),
-                "time expiration was lost or reported as state exhaustion");
+                "trace continued across the relay after the root deadline");
+        require(trace.cancelled && !trace.budget_exhausted && trace.expanded > 0,
+                "root expiration was lost or reported as state exhaustion");
         require(trace.fragments.empty() && sink_probes == 0,
                 "timed-out trace reached the terminal or retained a prefix");
-        require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0) &&
-                    trace.cancelled && trace.expanded == 0,
-                "a fallback renewed the attempt timer");
+        delay_relay = false;
+        require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0) &&
+                    !trace.cancelled && sink_probes == 1,
+                "a new search root inherited the previous timeout");
         const auto reports = [&](std::string_view route, std::string_view operation)
         {
             return std::ranges::count_if(mesh.router.failure_decisions, [&](const std::string &line)
             {
-                return line.contains("NET_BUDGET_TASK") && line.contains(route) &&
+                return line.contains("ROUTE_SEARCH_TIMEOUT_TASK") && line.contains(route) &&
                        line.contains(operation) && line.contains("process_cpu_ms=");
             });
         };
@@ -76,21 +77,43 @@ void case22AttemptBudget()
                 "expiration lost or repeated the active trace's CPU record");
         require(reports(requester.net_name, "outer request") == 1,
                 "expiration lost or repeated the enclosing request's CPU record");
-        docking.net_budget = nullptr;
     }
 
-    delay_relay = false;
     delay_grounding = true;
+    require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
+            "trace accepted Grounding after the root deadline");
+    require(trace.cancelled && trace.fragments.empty() && sink_probes == 2,
+            "an expired Grounding retained fragments or failed to cancel");
+
+    auto &crossbar = *mesh.tile(sink).cb_type;
+    const auto slow_local = [](pnr::LocalPath)
     {
-        pnr::RouteNetBudget budget;
-        docking.net_budget = &budget;
-        require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
-                "trace accepted Grounding after the attempt deadline");
-        require(trace.cancelled && pnr::RouteNetBudget::timedOut(&budget) &&
-                    trace.fragments.empty() && sink_probes == 1,
-                "an expired Grounding retained fragments or failed to cancel");
-        docking.net_budget = nullptr;
-    }
+        std::this_thread::sleep_for(1100ms);
+        return true;
+    };
+    require(!pnr::localSearch(crossbar, pnr::LocalSearchDirection::input,
+                input_local, landing_node, {}, slow_local),
+            "LOCAL search accepted a result after its root deadline");
+    require(pnr::localSearch(crossbar, pnr::LocalSearchDirection::input,
+                input_local, landing_node).has_value(),
+            "a new LOCAL search inherited the previous timeout");
+
+    bool delay_full = true;
+    const auto visit_typed = [&](const pnr::TypedGroundingPath &path)
+    {
+        if (path.node.type != CB_NODE_DST)
+            return pnr::SearchStep::full;
+        if (delay_full)
+            std::this_thread::sleep_for(1100ms);
+        return pnr::SearchStep::done;
+    };
+    const pnr::TypedGroundingSearch full{sink, 0, nullptr, visit_typed,
+        [](const pnr::TypedGroundingPath &, const pnr::BackwardTerminalNode &) { return true; },
+        [](const pnr::TypedGroundingPath &) {}, false};
+    const pnr::TypedGroundingPath root{{&mesh.tile(sink), CB_NODE_LOCAL, input_local}, nullptr};
+    require(!pnr::fullSearch(full, root), "full search accepted a result after its root deadline");
+    delay_full = false;
+    require(pnr::fullSearch(full, root), "a new full search inherited the previous timeout");
 
     mesh.audit();
     mesh.router.complete_routes_only = true;
@@ -98,7 +121,7 @@ void case22AttemptBudget()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Verify trace timeout, CPU attribution before unwinding, and fresh routing after expiration.
+// Verify independent fast, full and LOCAL timeouts, including active-task attribution.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward_attempt_budget.
 
 } // namespace routing_engines

@@ -145,13 +145,13 @@ namespace pnr::route_detail
 {
 
 // Keep failure artifacts together and overwrite the previous failed run.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(), auditMovingInputFailure() and clearFailureArtifacts().
+// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(), auditMovingInputFailure() and clearFailureArtifacts().
 std::filesystem::path failureArtifactDirectory();
 // Return the diagnostic label for a route fragment.
-// Called by RouteDesign::moveUnfinishedCellImpl(), dumpFullRoutingState() and dumpRouteFragmentDiagnostics().
+// Called by RouteDesign::sinkMoving(), dumpFullRoutingState() and dumpRouteFragmentDiagnostics().
 std::string wireTypeForDump(const fpga::Wire &wire);
 // Return the full name of a typed instance.
-// Called by RouteDesign::failRouting(), RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCellImpl(),
+// Called by RouteDesign::failRouting(), RouteDesign::moveInputSources(), RouteDesign::sinkMoving(),
 // RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(), TaskCongestionDiagnostic::definition(),
 // TaskCongestionDiagnostic::reportActiveTasks(), dumpFullRoutingState(), dumpRouteTask(),
 // dumpTaskLastHopOptions(), movingInputEndpointFailure() and netRouteBindingSummary().
@@ -174,7 +174,7 @@ void dumpRouteTileCandidates(std::ostream &out, rtl::Inst *inst,
 // dumpTaskLastHopOptions(), logDockingBackwardState(), logTargetTileEntryTable() and routeTileCandidates().
 std::string tileNameForDump(const fpga::Tile *tile);
 // Format one Tile coordinate.
-// Called by RouteDesign::moveUnfinishedCellImpl(), TaskCongestionDiagnostic::definition(),
+// Called by RouteDesign::sinkMoving(), TaskCongestionDiagnostic::definition(),
 // TaskCongestionDiagnostic::reportActiveTasks(), dumpFullRoutingState(), dumpRouteTileCandidates() and
 // dumpTaskLastHopOptions().
 std::string coordForDump(const fpga::Coord &coord);

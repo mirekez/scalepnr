@@ -16,7 +16,7 @@ Call the normal Moving Trunks entry point.
 
 Require failure of the requesting move and preserve unrelated routes.
 Require the failed grandchild input to stay incomplete.
-Identify the failing input in the recorded routing decisions.
+Require the backward-trunk rejection and hard stage failure to name the grandchild.
 Keep the source placements that were reached before the failure.
 Require no deferred routing for the failed input.
 Preserve completed unrelated routes.

@@ -160,8 +160,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      physical driver's Takeoff, retained islands, Grounding and sibling
      branches across its logical aliases. The stage queue takes those loads
      as ordinary routing tasks. In top-level Moving Trunks, a completed
-     requester can retire after cut Repair times out once every victim is
-     repaired or queued. The stage deadline and watchdog still govern the queue.
+     requester can retire once every victim is repaired or queued.
+     The stage deadline and watchdog still govern the queue.
      An RTL bus can hold independent drivers,
      each with its own routes and outstanding cuts. Const uses its distributed
      local repair path.
@@ -321,10 +321,13 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Exhausting the backward trace returns a routing failure for the trunk.
    8.2. moving_source_fix_inputs: **Route other inputs after either move.** After the triggering route
      is established, `moveInputSources()` calls `routeConstantTasksImmediately()`
-     for constants. For each ordinary input, `repairMovedConnection()` can
-     reuse a completed same-source input LOCAL or branch from a nearby
-     source-connected route while both endpoints stay placed. If Repair
-     fails, `driverMoving()` searches for an upstream driver placement.
+     for constants. Once `driverMoving()` or `sinkMoving()` returns an
+     accepted placement, its caller reconnects the moved cell's inputs.
+     `repairMovedConnection()` can reuse a completed same-source input
+     LOCAL or close a recorded GAP. If the input remains open,
+     `reconnectPlacedConnection()` calls `routeNetTask()` at the current
+     placements. If that attempt fails, `driverMoving()` searches for an
+     upstream driver placement.
      If the input exhausts its positions, the enclosing search can try
      another placement and recheck its connections.
      While an enclosing repair owns a completed route, its driver stays placed.
@@ -338,7 +341,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      After the fixed-position driver probe fails, retained branches can
      supply other starts. With no retained branch, the backward search can
      find a Takeoff or move the driver. When Trunks Moving moves the sink, its displaced
-     outputs also get one Repair attempt each before `sinkMoving()`.
+     outputs follow the same Repair and fixed-placement order before
+     `sinkMoving()` searches for a downstream placement.
    8.3. moving_trunks_move_grounding_preemption: **Find Grounding before moving the driver.**
      `moveUnfinishedTrunk()` first checks the sink's current placement. If
      it cannot start backward there, `moveTrunkSink()` visits resource Tiles
@@ -446,15 +450,12 @@ The routing searches use 3 shared algo primitives:
 3. A failed GAP repair releases the affected physical net and enqueues its
    connections as ordinary tasks in the current stage.
 
-Each ordinary net-routing attempt gets one second of elapsed search time.
-The first recursive call starts the timer and passes the budget to each
-recursive call. Nested work uses the remaining time of the enclosing attempt.
-Prepare the device's backward direction and Crossbar tables at Moving stage
-entry, before starting an ordinary net attempt.
-An expired attempt follows the failure rules above.
-At expiration, log the active connection and its enclosing tasks with their
-CPU times and states expanded by each routing engine before returning from
-the search.
+The root of each fast, full and LOCAL search gets one second of elapsed
+time. Its recursive calls share that root's timer. Moving's recursive
+placement and reconnection calls have no one-second timer of their own.
+The stage deadline and watchdog still apply. An expired search returns
+failure and logs its engine, active connection, and enclosing tasks with
+their CPU times and expansion counters.
 
 #### Loop prevention
 
@@ -472,11 +473,14 @@ the new bridge. The retained boundaries share their visits with the bridge.
 
 #### Moving primitives and routing reuse
 
-Currently we use recursive moving for inputs and ouputs in Trunks and Fanouts Moving (outputs need rerouting only in Trunks sink moving and any Fanouts moving). But lets include one repair attempt to all of these
-inputs and outputs rerouting cases after moving. If repair failed - then we're doing recursive moving of sinks in outputs and drivers in inputs. We should have 2 universal recursive functions for moving: driverMoving() and sinkMoving()
-and use them in described situations after repair attempt failed. Also they can be used during generic Trunks and Fanouts Moving root calls.
+Moving placement searches return the triggering route and the affected
+connections to the caller. The caller finishes Repair and fixed-placement
+routing before recursively moving an upstream driver for an input or a
+downstream sink for an output. Trunk sink moves and Fanout moves reconnect
+their displaced outputs. The outer task finishes these connections before
+returning success or routing failure.
 
-We keep routing reuse provision (attaching to already routed same node's path nearby) only in Repair functions!!!
+Repair may reuse a nearby route of the same signal.
 
 ### Tracing (angle-guided) and routing (full search)
 
@@ -490,7 +494,7 @@ enumerate the ingress DSTs. The caller selects and leases the resulting path.
 
 **Recursive hop iteration:** each angle-guided frame represents one Tile/CB hop and keeps its next untried choice in local variables. After a child fails, resume that cursor rather than restarting explored paths.
 When a fixed-position trace exhausts a bounded subtree, keep its root frame
-and continue from the next physical landing while the enclosing attempt has time.
+and continue from the next physical landing while the root search has time.
 Use direct `dst_src`, `local_src` and `joint_src` masks with `connected & ~(occupied | deadends)` for transit; retain the destination/eligible Moving endpoint exceptions described below.
 Each LOCAL or JOINT cursor step pops one available bit and takes that node's direct exit mask. A fast transit path uses at most one bridge. Forward transit recurses after a resolved SRC-to-DST jump. When either trace exhausts its fast choices, the parent resumes its cursor. Backward tracing uses inverse masks and the direction from destination toward source.
 Angle-guided tracing can enter a Tile twice through distinct resources. It

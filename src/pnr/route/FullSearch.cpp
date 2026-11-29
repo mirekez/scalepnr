@@ -1,4 +1,5 @@
 #include "FullSearch.h"
+#include "RouteSearchBudget.h"
 #include "FastSearch.h"
 #include "Docking.h"
 #include "LocalSearch.h"
@@ -79,9 +80,12 @@ bool TypedGroundingPath::contains(const BackwardTerminalNode &candidate) const
 }
 
 // Walk directed Crossbar arcs and resolved physical LOCAL arcs toward a Grounding join.
-// Called by Docking and recursively by fullSearch().
-bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path)
+// Called by fullSearch() and recursively by visitTypedGroundingPath().
+static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
+                                    const TypedGroundingPath &path, RouteSearchBudget &budget)
 {
+    if (RouteSearchBudget::expired(&budget))
+        return false;
     const auto &current = path.node;
     const RouteTileVisit entrance{
         (path.parent ? current.tile != path.parent->node.tile : search.count_root)
@@ -99,7 +103,7 @@ bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &pa
         return previous.tile && previous.tile->cb_type &&
                withinSearchWindow(previous.tile->coord, search.target, search.radius) &&
                !path.contains(previous) && search.available(path, previous) &&
-               fullSearch(search, {previous, &path});
+               visitTypedGroundingPath(search, {previous, &path}, budget);
     };
     const auto visit = [&](CBNodeNameType kind, int id)
     {
@@ -127,6 +131,16 @@ bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &pa
 
     search.exhausted(path);
     return false;
+}
+
+// Start a bounded typed search at a mapped LOCAL.
+// Called by Docking::visitLocalEndpoint(), Docking::TerminalSearch::run() and visitTypedGroundingEntries().
+bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path)
+{
+    RouteSearchBudget budget{search.forward ? "fullSearchLocalForward" : "fullSearchLocalBackward"};
+    RouteSearchBudget::enterSearch(&budget);
+    const bool joined = visitTypedGroundingPath(search, path, budget);
+    return !RouteSearchBudget::expired(&budget) && joined;
 }
 
 // Enumerate direct and bridged departures through the available nodes of one CB.
@@ -200,9 +214,9 @@ NodeMask candidateDstsForSrc(Tile &tile, int src)
 static bool visitReverseRoute(
     const ReverseRouteSearch &search, Tile &landing, int dst, int hops,
     const SearchJump *suffix,
-    absl::flat_hash_set<std::tuple<int, int, int>> &active)
+    absl::flat_hash_set<std::tuple<int, int, int>> &active, RouteSearchBudget &budget)
 {
-    if (search.stopped())
+    if (RouteSearchBudget::expired(&budget) || search.stopped())
         return false;
     if (search.join(landing, dst, suffix))
         return true;
@@ -223,7 +237,7 @@ static bool visitReverseRoute(
     {
         search.incoming(landing.coord, CB_NODE_DST, dst, [&](Coord at, CBNodeNameType kind, int src)
         {
-            if (joined || search.stopped() || kind != CB_NODE_SRC || src < 0)
+            if (joined || RouteSearchBudget::expired(&budget) || search.stopped() || kind != CB_NODE_SRC || src < 0)
                 return;
             auto *tile = Device::current().getTile(at.x, at.y);
             if (tile && tile->cb_type && !tile->cb.src_busy.jump.testBit(src))
@@ -254,14 +268,14 @@ static bool visitReverseRoute(
     {
         const auto visit_previous = [&](int previous)
         {
-            if (search.stopped())
+            if (RouteSearchBudget::expired(&budget) || search.stopped())
                 return true;
             return fullSearch(tile, previous, {}, [&](CrossbarExit exit)
             {
                 const SearchJump hop{exit, landing, dst, suffix};
                 joined = tile.cb.dst_busy.jump.testBit(previous)
                     ? search.join(tile, previous, &hop)
-                    : visitReverseRoute(search, tile, previous, hops - 1, &hop, active);
+                    : visitReverseRoute(search, tile, previous, hops - 1, &hop, active, budget);
                 return joined;
             }, src);
         };
@@ -307,8 +321,13 @@ static bool visitReverseRoute(
 
 bool fullSearch(const ReverseRouteSearch &search, Tile &tile, int dst, int max_hops)
 {
+    if (max_hops <= 0)
+        return false;
+    RouteSearchBudget budget{"fullSearchGapBackward"};
+    RouteSearchBudget::enterSearch(&budget);
     absl::flat_hash_set<std::tuple<int, int, int>> active;
-    return max_hops > 0 && visitReverseRoute(search, tile, dst, max_hops, nullptr, active);
+    const bool joined = visitReverseRoute(search, tile, dst, max_hops, nullptr, active, budget);
+    return !RouteSearchBudget::expired(&budget) && joined;
 }
 // Trace incoming paths to an exact join once within the supplied hop limit.
 // Called by RouteRepair::joinGapBackward().
@@ -319,6 +338,9 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
     if (&start.tile != &finish && !RouteTileVisit::available(&finish))
         return false;
 
+    RouteSearchBudget budget{"fullSearchGapBridge"};
+    RouteSearchBudget::enterSearch(&budget);
+    const auto stopped = [&] { return RouteSearchBudget::expired(&budget) || search.stopped(); };
     using Arrival = std::pair<Tile *, int>;
     struct Hop
     {
@@ -363,7 +385,7 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
         {
             Device::JumpTargetCursor cursor;
             TileJumpTarget target;
-            while (Device::current().nextJumpTarget(*tile, exit.src, cursor, target))
+            while (!stopped() && Device::current().nextJumpTarget(*tile, exit.src, cursor, target))
             {
                 const Arrival arrival{target.tile, target.dst_node};
                 if (target.tile != tile && !RouteTileVisit::available(target.tile))
@@ -389,7 +411,7 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
         auto &[landing, dst] = hop.arrival;
         search.incoming(landing->coord, CB_NODE_DST, dst, [&](Coord at, CBNodeNameType kind, int src)
         {
-            if (meeting || full() || kind != CB_NODE_SRC || src < 0 || src >= CB_MAX_NODES)
+            if (meeting || full() || stopped() || kind != CB_NODE_SRC || src < 0 || src >= CB_MAX_NODES)
                 return;
             auto *tile = Device::current().getTile(at.x, at.y);
             if (!tile || !tile->cb_type || tile->cb.src_busy.jump.testBit(src) ||
@@ -424,12 +446,12 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
     {
         const size_t forward_count = forward.hops.size() - forward.next;
         const size_t backward_count = backward.hops.size() - backward.next;
-        if (meeting || full() || !forward_count || !backward_count || search.stopped())
+        if (meeting || full() || !forward_count || !backward_count || stopped())
             return;
         const bool reversing = backward_count <= forward_count;
         auto &frontier = reversing ? backward : forward;
         const size_t end = frontier.hops.size();
-        for (; frontier.next < end && !meeting && !full() && !search.stopped(); ++frontier.next)
+        for (; frontier.next < end && !meeting && !full() && !stopped(); ++frontier.next)
         {
             const Hop hop = frontier.hops[frontier.next];
             const auto [tile, dst] = hop.arrival;
@@ -446,7 +468,7 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
     // Called from findFreeGapBridge() and recursively for each subsequent layer.
     // Each arrival needs its own physical and lease checks before generating neighbors.
     visit_layer(visit_layer);
-    if (!meeting)
+    if (!meeting || stopped())
         return false;
 
     const auto replay_prefix = [&](const auto &replay, size_t label, const SearchJump *suffix) -> bool
@@ -478,10 +500,11 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
     };
     // Hold visits in the reverse part while assembling the exact suffix for the join.
     // Called by findFreeGapBridge() and recursively from the meeting to the retained end.
-    return replay_suffix(replay_suffix, meeting->second, [&](const SearchJump *suffix)
+    const bool joined = replay_suffix(replay_suffix, meeting->second, [&](const SearchJump *suffix)
     {
         return replay_prefix(replay_prefix, meeting->first, suffix);
     });
+    return !RouteSearchBudget::expired(&budget) && joined;
 }
 // Search from both retained ends and replay one free bridge against live path claims.
 // Called by RouteRepair::joinGapBackward().

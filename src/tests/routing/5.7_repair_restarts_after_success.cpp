@@ -1,8 +1,5 @@
 #include "Mesh.h"
 
-#include <chrono>
-#include <thread>
-
 namespace routing_engines
 {
 
@@ -30,22 +27,14 @@ void case57()
 
     // Release each branch in a separate Repair call with its own completed requester.
     const auto exhaust = [&](Task &request, const Task &victim, size_t binding,
-                             const Wire &hop, bool expire_repair = false)
+                             const Wire &hop)
     {
         mesh.cut(victim, binding, hop.from, hop.jump);
         mesh.tile(hop.from).cb_type->dst_src[hop.local].jump.clearBit(hop.jump);
         mesh.finalize();
         pnr::RouteDesign::BlockingRouteRepair repair(mesh.router, request, true);
         mesh.router.rememberCutRoute(*victim.net, binding);
-        if (expire_repair)
-        {
-            require(pnr::RouteNetBudget::enterSearch(repair.net_budget),
-                    "the completed requester needs a live budget before Repair");
-            std::this_thread::sleep_for(std::chrono::milliseconds(1050));
-        }
         require(repair.finish(true), "an exhausted Repair stopped its completed requester");
-        require(!expire_repair || pnr::RouteNetBudget::timedOut(repair.net_budget),
-                "the cut Repair did not observe the elapsed attempt budget");
         require(mesh.route(trunk).empty() && mesh.route(branch).empty() &&
                     mesh.router.repair_restart_todo.size() == 2,
                 "Repair must queue both bindings for this cut");
@@ -53,7 +42,7 @@ void case57()
         mesh.arc(hop.from, CB_NODE_DST, hop.local, CB_NODE_SRC, hop.jump);
         mesh.finalize();
     };
-    // Queue a cut tree after an exact failure or expiration during its blocking Repair.
+    // Queue a cut tree after an exact failure during its blocking Repair.
     // Called by case57() before rebuilding either victim binding.
 
     const auto rebuild = [&](std::string_view stage)
@@ -73,7 +62,7 @@ void case57()
     mesh.router.moving_trunks_stage = true;
     mesh.router.resetRouteProgressWatchdog(
         pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX, "Moving Trunks", 0, 60, 10);
-    exhaust(second_request, branch, branch_binding, branch_path[3], true);
+    exhaust(second_request, branch, branch_binding, branch_path[3]);
     rebuild("Moving Trunks");
     expectPath(mesh.route(first_request), first_path);
     expectPath(mesh.route(second_request), second_path);

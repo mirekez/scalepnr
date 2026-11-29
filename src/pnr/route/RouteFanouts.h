@@ -369,7 +369,7 @@ inline bool fanoutMayStartAfterMovingSources(bool source_stage_complete,
 }
 
 // A moved source's same-port routes share the newly committed physical trunk; only routes from another output port can become new Generic trunk work.
-// Called by RouteDesign::moveUnfinishedTrunkImpl(), with calls in moving_test.cpp.
+// Called by RouteDesign::driverMoving(), with calls in moving_test.cpp.
 inline bool movedSourceRouteBecomesFanout(bool same_source_port,
                                           bool source_has_complete_exit)
 {
@@ -447,13 +447,13 @@ struct SourceRouteBinding
 };
 
 // Check whether a sibling binding can supply a complete Fanout seed.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
+// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks().
 // A seed is usable only after comparing its binding identity with the excluded route.
 bool hasOtherCompleteSourceBinding(rtl::Inst &inst, const std::string &port,
                                    const rtl::NetRouteBinding *current);
 // Find complete Fanout seeds through the router's physical source index.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and traceMovingConnection().
+// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection() and traceMovingConnection().
 std::vector<SourceRouteBinding> completeIndexedFanoutSeedBindings(
     RouteDesign &router, rtl::Inst &inst, const std::string &port,
     rtl::Inst **seed_inst = nullptr, std::string *seed_port = nullptr,
