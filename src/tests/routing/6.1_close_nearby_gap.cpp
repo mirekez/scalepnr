@@ -173,8 +173,6 @@ void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
 // Reconnect a detour through repeated Tiles from inside or outside the local repair window.
 // Called by case61() for the captured Moving Trunks GAP geometry.
 
-// Check that a final reverse hop only tests the exact known join.
-// Called by case61() for the single-anchor GAP path.
 void checkSoleReverseJoin()
 {
     Mesh mesh;
@@ -211,14 +209,21 @@ void checkSoleReverseJoin()
     };
     const auto expand = [](fpga::Tile &, int) { return true; };
     const auto stopped = [] { return false; };
-    const pnr::ReverseRouteSearch open{incoming, expand, join, stopped};
+    const pnr::ReverseRouteSearch open{
+        .incoming = incoming, .expand = expand, .join = join, .stopped = stopped,
+        .anchor = anchor, .prepared_trace = nullptr};
     require(pnr::fullSearch(open, finish_tile, landing_node, 1) && rejected == 1,
             "the decoy did not exercise the unrestricted join");
     rejected = 0;
-    const pnr::ReverseRouteSearch exact{incoming, expand, join, stopped, &anchor_tile, landing_node};
+    const pnr::ReverseRouteSearch exact{
+        .incoming = incoming, .expand = expand, .join = join, .stopped = stopped,
+        .anchor = anchor, .prepared_trace = nullptr,
+        .sole_join_tile = &anchor_tile, .sole_join_dst = landing_node};
     require(pnr::fullSearch(exact, finish_tile, landing_node, 1) && rejected == 0,
             "the final reverse hop tried a predecessor outside the exact join");
 }
+// Check that a final reverse hop only tests the exact known join.
+// Called by case61() for the single-anchor GAP path.
 
 } // namespace
 
