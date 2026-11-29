@@ -843,12 +843,10 @@ A reached destination Tile must be
 tested for Grounding even when it has no free outgoing SRC: completing at its
 input does not require leaving that Tile. Existing same-signal prefixes remain
 shared; new extensions must not steal resources from other signals.
-Failure to complete the selected
-suffix calls `failRouting()` immediately; it must not leave a leased partial
-suffix for Moving. A trunk invalidated by
-Fanout preemption is
-repaired as Generic work inside the Fanouts stage without re-entering Basic or
-changing the shared-mask policy.
+Failure to complete a selected suffix sends it to Moving destinations without
+leasing a speculative partial route. Fanouts continues with other branches that
+still have source trunks. If Repair releases the whole net, the replacement
+Generic trunk and its dependent siblings follow the handoff in item 5.1.
 
 ### 6. Moving Destinations
 
@@ -860,6 +858,8 @@ same persistent SRC deadend mask as other forward searches.
    unfinished suffix at a valid source-connected branch point in its trunk or
    an existing routed sibling. Never use a disconnected route island as an
    anchor or unroute the trunk merely to create a new branch point.
+   If Repair released the source tree, dispatch its queued replacement Generic
+   trunk before relocating a dependent sibling from either Moving queue.
 2. Trace forward with angle priority toward the old destination and short-hop
    priority within that direction. At each reachable next hop crossbar, test packing and
    the triggering input's connection from the actual reached DST.

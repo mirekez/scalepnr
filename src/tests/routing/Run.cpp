@@ -34,6 +34,7 @@ void case75();
 void case76();
 void case77();
 void case78();
+void case79();
 void case81();
 void case82();
 void case83();
@@ -83,6 +84,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.6_unattempted_fanout_at_placed_sink", case76},
         Test{"7.7_nested_trunk_displaced_fanout", case77},
         Test{"7.8_restore_takeoff_after_failed_repair", case78},
+        Test{"7.9_pending_generic_before_sibling", case79},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

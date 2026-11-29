@@ -620,7 +620,8 @@ struct RouteDesign
     size_t collectMovingFocusTasks(rtl::Inst &inst, std::vector<RouteTask> &tasks);
     // Relocate unfinished endpoints and publish the remaining routing work.
     // Called by RouteDesign::routeDesign(), with calls in 7.5_moving_preserves_deferred_fanout.cpp,
-    // 7.6_unattempted_fanout_at_placed_sink.cpp and 7.8_restore_takeoff_after_failed_repair.cpp.
+    // 7.6_unattempted_fanout_at_placed_sink.cpp, 7.8_restore_takeoff_after_failed_repair.cpp and
+    // 7.9_pending_generic_before_sibling.cpp.
     bool performMovingRelocation(
         MovingStageState<RouteTask> &moving, int &low_progress_passes,
         std::span<route_detail::RouteStageReport> stage_reports,
