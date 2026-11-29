@@ -7202,6 +7202,8 @@ void busy_src_eligibility_work_regression(bool reproduce)
     }
 
 }
+// Measure busy-SRC eligibility and scans at exact typed GAP starts and arrivals.
+// Called by the busy_src_work and related replay modes in grounding_preemption().
 
 void typed_shared_gap_reuse_regression() {
   using C = fpga::RepairCounter;
@@ -7404,13 +7406,11 @@ void typed_shared_gap_reuse_regression() {
               gap_failure.find("GAP_FAILURE_OWNER net=\"signal_9782\"") != std::string::npos &&
               gap_failure.find("same_source=1") != std::string::npos,
           "wrong-arrival failure diagnostic missed the same-source donor at the reached hub");
-  require(stats[C::gap_busy_src] > 0 && stats[C::source_calls] > 0 &&
+  require(stats[C::gap_busy_src] > 0 && stats[C::source_calls] == 0 &&
               stats[C::gap_expanded] == 2,
           "wrong incoming DST borrowed a same-source SRC from another branch");
-  if (complete) require(fpga::isRouteComplete(route),
-                        "wrong-arrival fallback returned an incomplete route");
-  else require(f.state() == before,
-               "failed wrong-arrival fallback changed its retained route");
+  require(!complete && fpga::hasRouteGaps(route) && f.state() == before,
+          "rejected wrong-arrival bridge changed its retained route");
   std::ostringstream donor_after;
   fpga::dumpNetRouteHistory(donor_signal.net, donor_after);
   require(donor_after.str() == donor_before.str(),
@@ -7431,6 +7431,8 @@ void typed_shared_gap_reuse_regression() {
               static_cast<unsigned long long>(stats[C::gap_expanded]),
               static_cast<unsigned long long>(stats[C::source_calls]));
 }
+// Check live same-source reuse across typed departures and refuse reuse from a different DST.
+// Called by the typed_shared_gap_reuse mode in grounding_preemption().
 
 void fanout_gap_owner_scan_regression(bool source_only) {
   for(bool shared:{false,true}) {
