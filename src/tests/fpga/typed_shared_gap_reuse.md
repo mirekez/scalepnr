@@ -9,13 +9,13 @@ route proves the exact typed connection from the reached DST.
 - Give both bindings the same physical driver.
 - Exercise direct and JOINT paths with typed and Crossbar fragments.
 - Give the final control a donor that departs from a different DST.
-- Mark the donor SRC and the landing DST with real live leases.
+- Give a separate shared SRC two leased landings with different reachability.
 
 ## Acceptance
 
 - Complete each valid GAP through the donor's proven shared departure.
 - Match the exact typed path and check registered owners on live nodes.
-- Allow a proven shared exit to retain its already leased landing.
+- Use the landing that reaches the GAP end in both donor registration orders.
 - Reject a donor when the reached DST cannot enter its registered path.
 - Preserve both bindings in the standalone wrong-arrival probe.
 - Verify the trace names the reached DST and the donor's occupied SRC.

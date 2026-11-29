@@ -7122,7 +7122,74 @@ void busy_src_eligibility_work_regression(bool reproduce)
         }
 }
 
+static void sharedGapWithTwoLandings(int finish_x, bool useful_landing_first)
+{
+    Fixture f(3, finish_x + 1);
+    constexpr int signal_id = 9783;
+    const Coord source{0, 1}, start{1, 1}, hub{2, 1}, useful{3, 1}, other{3, 2}, finish{finish_x, 1};
+    const auto source_pin = f.pin(source, 50, true);
+    auto takeoff = f.edge(source, start, 50, 51, 52, 0);
+    takeoff.owns_landing = true;
+    Wire gap;
+    gap.type = Wire::WIRE_GAP;
+    gap.from = start;
+    gap.to = finish;
+    gap.from_node_type = gap.to_node_type = fpga::CB_NODE_DST;
+    gap.from_node = 52;
+    gap.to_node = 72;
+    Route request{source_pin, takeoff, gap};
+    f.terminal(request, finish, 72, 80);
+    auto &route = f.install(signal_id, std::move(request));
+
+    const auto arrival = f.edge(start, hub, 52, 53, 60);
+    const auto departure = f.edge(hub, useful, 60, 61, 62);
+    f.arc({hub.x, hub.y, fpga::CB_NODE_SRC, 61},
+          {other.x, other.y, fpga::CB_NODE_DST, 64});
+    const auto put_donor = [&](Coord landing, int dst)
+    {
+        Route donor{source_pin, takeoff, arrival, departure};
+        donor.back().to = landing;
+        donor.back().dst = dst;
+        donor[0].shared = donor[1].shared = true;
+        f.terminal(donor, landing, dst, 90);
+        f.install(signal_id, std::move(donor));
+    };
+    // Put the useful landing in each registration position independently.
+    // Called for each registered donor in sharedGapWithTwoLandings().
+    if (useful_landing_first)
+    {
+        put_donor(useful, 62);
+        put_donor(other, 64);
+    }
+    else
+    {
+        put_donor(other, 64);
+        put_donor(useful, 62);
+    }
+    f.edge(useful, finish, 62, 63, 72);
+    f.rebuild();
+    f.device.rebuildIncomingDstMasks();
+    auto &net = f.signal(signal_id).net;
+    require(fpga::findNetOwnersByNode(f.tile(hub), fpga::CB_NODE_SRC, 61).size() == 2,
+            "shared departure must have two registered landing proofs");
+    f.state();
+    require(fpga::repairNetRouteGaps(net, 0, {}, 16, 8),
+            "shared departure lost the only landing that reaches the GAP end");
+    check_complete_path(f, route, 4);
+    require(std::ranges::any_of(route, [&](const Wire &wire)
+            { return wire.type == Wire::WIRE_CROSSBAR && wire.from == hub &&
+                     wire.jump == 61 && wire.to == useful && wire.dst == 62; }),
+            "the bridge used the wrong landing on its shared departure");
+    f.state();
+}
+// Keep both physical landing proofs of a shared SRC regardless of registration order.
+// Called by typed_shared_gap_reuse_regression().
+
 void typed_shared_gap_reuse_regression() {
+  for (int finish_x : {4, 10}) {
+    sharedGapWithTwoLandings(finish_x, true);
+    sharedGapWithTwoLandings(finish_x, false);
+  }
   using C = fpga::RepairCounter;
   using TileMasks = std::array<NodeMask, 5>;
   const Coord source{0, 0}, start{1, 0}, hub{2, 0}, landing{3, 0}, finish{4, 0};
@@ -7323,8 +7390,8 @@ void typed_shared_gap_reuse_regression() {
               gap_failure.find("GAP_FAILURE_OWNER net=\"signal_9782\"") != std::string::npos &&
               gap_failure.find("same_source=1") != std::string::npos,
           "wrong-arrival failure diagnostic missed the same-source donor at the reached hub");
-  require(stats[C::gap_busy_src] > 0 && stats[C::source_calls] == 0 &&
-              stats[C::gap_expanded] == 2,
+  require(stats[C::owner_checks] == 0 && stats[C::source_calls] == 0 &&
+              stats[C::gap_expanded] == 2 && stats[C::gap_success] == 0,
           "wrong incoming DST borrowed a same-source SRC from another branch");
   require(!complete && fpga::hasRouteGaps(route) && f.state() == before,
           "rejected wrong-arrival bridge changed its retained route");

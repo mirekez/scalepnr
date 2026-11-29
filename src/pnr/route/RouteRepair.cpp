@@ -1187,15 +1187,22 @@ void RouteRepair::collectSharedRepairEdges(
             if (src < 0 || src >= CB_MAX_NODES || edge.dst < 0 ||
                 !routeUsesNode(*route, tile, CB_NODE_SRC, src, false, true))
                 continue;
-            edges.insert_or_assign(src, edge);
+            const auto [first, last] = edges.equal_range(src);
+            if (std::none_of(first, last, [&](const auto &entry)
+                {
+                    const auto &old = entry.second;
+                    return sameCoord(old.to, edge.to) && old.dst == edge.dst &&
+                           old.local == edge.local && old.joint == edge.joint && old.joint2 == edge.joint2;
+                }))
+                edges.emplace_hint(last, src, edge);
         }
 
     };
 
     visitRepairTileBindings(tile, inspect);
 }
-// Collect proven shared departures from the current DST into one recursive frame.
-// Called by RouteRepair::next() when its first busy SRC needs an owner proof.
+// Collect every proven landing of the current DST's shared departures into the frame.
+// Called by RouteRepair::enterGap() before either search engine checks the exits.
 
 // The configured cap bounds fast free probes, not a later explicit-budget retry.
 // Called by RouteRepair::searchFromDriver() and routeUnboundWithPolicies().
@@ -3138,9 +3145,15 @@ void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget)
         const auto &record = search.steps[position.label];
         if (step == pnr::SearchStep::full && !replaying && !search.terminal_tail && incoming_sources &&
             (record.parent < 0 ||
-             !withinRepairFullSearch(search.steps[record.parent].tile->coord, search.gap.to)) &&
-            joinGapBackward(search, position, forward))
-            return pnr::SearchStep::done;
+             !withinRepairFullSearch(search.steps[record.parent].tile->coord, search.gap.to)))
+        {
+            // A reverse join must leave the exact forward anchor through a live exit.
+            if (!pnr::fullSearch(position.tile, position.dst, limits,
+                                 [](pnr::CrossbarExit) { return true; }))
+                return pnr::SearchStep::stop;
+            if (joinGapBackward(search, position, forward))
+                return pnr::SearchStep::done;
+        }
         return step;
     };
     const auto visit = [&](const pnr::SearchPosition &position, const pnr::CrossbarSearchLimits &limits,
@@ -3165,6 +3178,8 @@ void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget)
     const auto &root = search.steps.front();
     pnr::fastSearch(forward, {*root.tile, root.dst, 0});
 }
+// Connect the retained GAP to the shared engines and skip reverse work at a closed anchor.
+// Called by RouteRepair::run().
 
 // Supply exact retained and same-source joins for the reverse full search.
 // Called by RouteRepair::searchGap().
@@ -3359,17 +3374,22 @@ pnr::SearchStep RouteRepair::enterGap(GapSearch &search, const pnr::SearchPositi
     if (step.tile->cb.dst_busy.jump.testBit(step.dst) && step.tile->cb.src_busy.jump != NodeMask{})
     {
         collectSharedRepairEdges(*step.tile, step.dst, search.binding, limits.shared_jumps);
-        for (const auto &[src, edge] : limits.shared_jumps)
+        std::erase_if(limits.shared_jumps, [&](const auto &entry)
         {
-            if (step.tile->cb.src_busy.jump.testBit(src) &&
-                !limits.used_joints.testBit(edge.joint) && !limits.used_joints.testBit(edge.joint2) &&
-                !limits.used_locals.testBit(edge.local))
-                limits.shared_sources.setBit(src);
-        }
+            const auto &[src, edge] = entry;
+            if (!step.tile->cb.src_busy.jump.testBit(src) ||
+                limits.used_joints.testBit(edge.joint) || limits.used_joints.testBit(edge.joint2) ||
+                limits.used_locals.testBit(edge.local))
+                return true;
+            limits.shared_sources.setBit(src);
+            return false;
+        });
     }
 
     return local_search ? SearchStep::full : SearchStep::fast;
 }
+// Check the terminal and compute the available Crossbar exits for this GAP frame.
+// Called by RouteRepair::searchGap().
 
 // Record an eligible physical hop while preserving the source tree's existing leases.
 // Called by RouteRepair::searchGap().
@@ -3409,8 +3429,13 @@ std::optional<size_t> RouteRepair::visitGapHop(GapSearch &search, const pnr::Sea
     if (tile.cb.src_busy.jump.testBit(src))
     {
         timer.add(RepairCounter::shared_edge_checks);
-        if (limits.shared_sources.testBit(src))
-            shared_edge = &limits.shared_jumps.at(src);
+        const auto [first, last] = limits.shared_jumps.equal_range(src);
+        const auto exact = std::find_if(first, last, [&](const auto &entry)
+        {
+            return sameCoord(entry.second.to, target.tile->coord) && entry.second.dst == target.dst_node;
+        });
+        if (exact != last)
+            shared_edge = &exact->second;
 
         if (!shared_edge)
         {
@@ -3443,8 +3468,6 @@ std::optional<size_t> RouteRepair::visitGapHop(GapSearch &search, const pnr::Sea
 
     if (shared_edge)
     {
-        if (!sameCoord(shared_edge->to, target.tile->coord) || shared_edge->dst != target.dst_node)
-            return std::nullopt;
         exit.joint = shared_edge->joint;
         exit.joint2 = shared_edge->joint2;
         exit.local = shared_edge->local;
@@ -3495,6 +3518,8 @@ std::optional<size_t> RouteRepair::visitGapHop(GapSearch &search, const pnr::Sea
     traceRepairDecision("gap_jump", trace_src, trace_dst, "descend");
     return child;
 }
+// Verify the exact landing and lease owners, then append a proven GAP hop to the recursive path.
+// Called by RouteRepair::searchGap().
 
 namespace pnr
 {
