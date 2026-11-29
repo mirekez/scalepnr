@@ -8418,8 +8418,9 @@ size_t RouteDesign::stageRemainingTasks(const MovingStageState<RouteTask> &movin
 
 // Dispatch the routing stages and report unfinished connections.
 // Called by Tech::routeDesign(), with calls in fanout_numeric_seed.cpp, fanout_search_budget.cpp,
-// fanout_shared_input_repair.cpp, fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp and
-// fixed_endpoint_routing.cpp.
+// fanout_shared_input_repair.cpp, fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp,
+// fixed_endpoint_routing.cpp, 7.13_moving_preserves_deadline_cancellation.cpp and
+// 7.16_start_fanouts_from_retained_trunks.cpp.
 void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 {
     route_stage_failed = false;
@@ -9088,12 +9089,15 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
     search_report.enter({});
 
-    for (int pass = 0;
-         pass < max_route_passes &&
-         pnr::routeSchedulerHasWork(!route_todo.empty(), moving_stage,
-                                    !moving_deferred_todo.empty() ||
-                                        !moving.source_retry_todo.empty());
-         ++pass)
+    // An incremental admission may need only branches of already-routed
+    // trunks. Run the ordinary stage handoff even with an empty Basic queue.
+    auto scheduler_has_work = [&]
+    {
+        return pnr::routeSchedulerHasWork(
+            !route_todo.empty() || (!moving_stage && !fanout_route_todo.empty()),
+            moving_stage, !moving_deferred_todo.empty() || !moving.source_retry_todo.empty());
+    };
+    for (int pass = 0; pass < max_route_passes && scheduler_has_work(); ++pass)
     {
         ++stage_pass;
         route_suffix_depth_limit = pnr::routeSuffixDepthForPass(
@@ -9386,8 +9390,19 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
                 if (routeStageSearchCancelled())
                 {
-                    failRouting(&*it, "routing task cancelled",
-                                fpga::CB_NODE_LOCAL, -1, moving_stage);
+                    if (moving_stage && route_stage_deadline_expired)
+                    {
+                        stage_time_charge.finish();
+                        fail_stage_timeout(pass_stage_index);
+                    }
+                    else if (moving_stage && route_stage_watchdog_expired)
+                    {
+                        stage_time_charge.finish();
+                        fail_stage_watchdog(pass_stage_index);
+                    }
+                    else
+                        failRouting(&*it, "routing task cancelled",
+                                    fpga::CB_NODE_LOCAL, -1, moving_stage);
                     task_failed_this_pass = true;
                     break;
                 }
@@ -11485,9 +11500,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                    pass + 1, design_cells);
     }
 
-    if (pnr::routeSchedulerHasWork(!route_todo.empty(), moving_stage,
-                                   !moving_deferred_todo.empty() ||
-                                       !moving.source_retry_todo.empty()))
+    if (scheduler_has_work())
     {
         print_stage_report("pass limit");
         failRouting(firstUnfinishedTask(moving), "pass limit");

@@ -1,7 +1,9 @@
 #include "Mesh.h"
+#include "RegBunch.h"
 #include "RouteTaskTiming.h"
 #include "on_return.h"
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <optional>
@@ -12,30 +14,35 @@ namespace routing_engines
 namespace
 {
 
-// Expire the routing stage when the published driver's input starts its live route probe.
-// Called by checkDeadlineAfterPublishedMove() through the selected connection profile.
-class ExpireOnInputTrace : public std::streambuf
+// Expire the routing stage on a selected Moving connection profile event.
+// Called by checkDeadlineAfterPublishedMove() and checkDeadlineBetweenQueuedTasks().
+class ExpireOnConnectionTrace : public std::streambuf
 {
     pnr::RouteDesign &router;
     std::streambuf *previous;
+    bool after_fanout;
 
 public:
     // Observe the existing profile stream while the regression runs.
-    // Called by checkDeadlineAfterPublishedMove().
-    explicit ExpireOnInputTrace(pnr::RouteDesign &route)
-        : router(route), previous(std::cout.rdbuf(this)) {}
+    // Called by checkDeadlineAfterPublishedMove() and checkDeadlineBetweenQueuedTasks().
+    explicit ExpireOnConnectionTrace(pnr::RouteDesign &route, bool after_fanout = false)
+        : router(route), previous(std::cout.rdbuf(this)), after_fanout(after_fanout) {}
 
     // Leave the current output stream in place for the rest of the runner.
-    // Called on scope exit in checkDeadlineAfterPublishedMove().
-    ~ExpireOnInputTrace() override { std::cout.rdbuf(previous); }
+    // Called on scope exit in both connection-profile fixtures.
+    ~ExpireOnConnectionTrace() override { std::cout.rdbuf(previous); }
 
 private:
-    // Trigger cancellation at the nested input's first forward attempt.
+    // Trigger cancellation on the nested input's first attempt or after a Fanout completes.
     // Called by std::cout when traceMovingConnection() writes its selected profile.
     std::streamsize xsputn(const char *data, std::streamsize size) override
     {
         const std::string_view line(data, static_cast<size_t>(size));
-        if (line.starts_with("CONNECTION_BEGIN ") && line.contains("deadline_input"))
+        const bool expire = after_fanout
+            ? line.starts_with("CONNECTION_END ") && line.contains("deadline_fanout") &&
+                line.contains("success=true") && router.moving_stage && !router.moving_trunks_stage
+            : line.starts_with("CONNECTION_BEGIN ") && line.contains("deadline_input");
+        if (expire)
         {
             router.route_stage_deadline_enabled = true;
             router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
@@ -97,7 +104,7 @@ void checkDeadlineAfterPublishedMove()
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    ExpireOnInputTrace expire(router);
+    ExpireOnConnectionTrace expire(router);
     std::string reason;
     const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
@@ -146,6 +153,87 @@ void checkDeadlineBeforePlacement()
     mesh.audit();
 }
 
+// Report a stage timeout when the heartbeat reaches another pending Fanout.
+// Called by case713() after the individual relocation cases.
+// Register each admitted sink and keep the scheduler's environment local to this fixture.
+void checkDeadlineBetweenQueuedTasks()
+{
+    Mesh mesh;
+    const Coord source{1, 4}, fork{4, 4}, existing{6, 4}, left{5, 5}, right{5, 3};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &trunk_sink = mesh.cell(existing, "trunk_sink", {{"I0", false}});
+    auto &first = mesh.cell(left, "first", {{"I0", false}});
+    auto &second = mesh.cell(right, "second", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", trunk_sink, "I0", "deadline_fanout");
+    mesh.net(driver, "O", first, "I0", "deadline_fanout");
+    mesh.net(driver, "O", second, "I0", "deadline_fanout");
+    const auto retained = mesh.task(net, driver, trunk_sink);
+    const auto left_task = mesh.task(net, driver, first);
+    const auto right_task = mesh.task(net, driver, second);
+    const Route trunk = mesh.line({source, fork, existing});
+    mesh.jump(fork, left, landing_node);
+    mesh.jump(fork, right, landing_node);
+    Route terminal;
+    mesh.ground(terminal, left, landing_node);
+    terminal.clear();
+    mesh.ground(terminal, right, landing_node);
+
+    auto &other = mesh.cell({0, 1}, "other_driver", {{"O", true}});
+    auto &other_sink = mesh.cell({1, 1}, "other_sink", {{"I0", false}});
+    mesh.net(other, "O", other_sink, "I0", "other");
+    mesh.line({{0, 1}, {1, 1}});
+    mesh.finalize();
+    mesh.store(retained, trunk);
+    std::list<Referable<pnr::RegBunch>> bunches;
+    for (auto *sink : {&trunk_sink, &first, &second, &other_sink})
+    {
+        auto &bunch = bunches.emplace_back();
+        bunch.reg = sink;
+        bunch.size = bunch.size_comb = 1;
+    }
+
+    constexpr std::array settings{
+        std::pair{"SCALEPNR_ROUTE_HEARTBEAT", "1"},
+        std::pair{"SCALEPNR_PROFILE_TASK_NET", "deadline_fanout"},
+        std::pair{"SCALEPNR_ROUTE_FANOUT_TIMEOUT", "0.000000001"},
+    };
+    std::array<std::optional<std::string>, settings.size()> previous;
+    for (size_t i = 0; i < settings.size(); ++i)
+    {
+        const auto [name, value] = settings[i];
+        if (const char *setting = std::getenv(name))
+            previous[i] = setting;
+        setenv(name, value, 1);
+    }
+    on_return restore_settings([&]
+    {
+        for (size_t i = 0; i < settings.size(); ++i)
+            if (previous[i])
+                setenv(settings[i].first, previous[i]->c_str(), 1);
+            else
+                unsetenv(settings[i].first);
+    });
+
+    auto &router = mesh.router;
+    router.preserve_routes = true;
+    ExpireOnConnectionTrace expire(router, true);
+    std::string failure;
+    try
+    {
+        router.routeDesign(bunches);
+    }
+    catch (const std::runtime_error &error)
+    {
+        failure = error.what();
+    }
+    require(router.route_stage_deadline_expired && failure.contains("Moving destinations timeout"),
+            "the heartbeat did not report the stage deadline: " + failure);
+    require(router.routeTaskIsComplete(left_task) != router.routeTaskIsComplete(right_task),
+            "exactly one Fanout must complete before the deadline");
+    expectPath(mesh.route(retained), trunk);
+    mesh.audit();
+}
+
 } // namespace
 
 // Keep Moving stage cancellation with the scheduler both before and after publishing placements.
@@ -154,6 +242,7 @@ void case713()
 {
     checkDeadlineBeforePlacement();
     checkDeadlineAfterPublishedMove();
+    checkDeadlineBetweenQueuedTasks();
 }
 
 } // namespace routing_engines

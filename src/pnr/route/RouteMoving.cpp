@@ -5070,22 +5070,45 @@ bool RouteDesign::moveUnfinishedCellImpl(
         const bool starts_at_source = active_starts == &source_starts;
         const bool retains_trigger =
             !starts_at_source && anchor_retains_trigger[forward.anchor];
+        size_t rejected_fragment = forward.fragments.size();
+        std::string_view failed_check = "route lease";
         const bool leased = [&]
         {
             if (!needs_takeoff_preemption)
-                return commitPreparedRoute(forward.fragments);
+                return commitPreparedRoute(forward.fragments, &rejected_fragment);
 
             const Wire takeoff = forward.fragments.front();
             std::vector<fpga::RouteCutNode> released;
-            return preemptTakeoff(this, takeoff, route_task, true, &released) &&
-                   commitPreparedRouteWithPreemption(forward.fragments, released,
-                       [&] { return preemptTakeoff(this, takeoff, route_task, true); });
+            if (!preemptTakeoff(this, takeoff, route_task, true, &released))
+            {
+                failed_check = "Takeoff cut preview";
+                return false;
+            }
+            return commitPreparedRouteWithPreemption(forward.fragments, released,
+                [&]
+                {
+                    failed_check = "Takeoff cut";
+                    rejected_fragment = forward.fragments.size();
+                    return preemptTakeoff(this, takeoff, route_task, true);
+                }, &rejected_fragment);
         }();
         if (!leased)
         {
+            std::string reason = std::format("forward grounding rejected during {}", failed_check);
+            if (rejected_fragment < forward.fragments.size())
+            {
+                const Wire &wire = forward.fragments[rejected_fragment];
+                reason += std::format(
+                    " at fragment {} type={} pos={} from=({},{}) to=({},{}) "
+                    "local={} src={} dst={} joint={} joint2={} edge={}:{}->{}:{}",
+                    rejected_fragment, static_cast<int>(wire.type), wire.pos,
+                    wire.from.x, wire.from.y, wire.to.x, wire.to.y, wire.local,
+                    wire.jump, wire.dst, wire.joint, wire.joint2, wire.from_node_type,
+                    wire.from_node, wire.to_node_type, wire.to_node);
+            }
             restore_move_cluster();
             restore_detached_passthroughs();
-            set_fail("forward grounding changed before commit");
+            set_fail(std::move(reason));
             return false;
         }
 

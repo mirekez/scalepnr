@@ -727,8 +727,9 @@ struct RouteDesign
     bool preserve_routes = false;
     // Dispatch the routing stages and report unfinished connections.
     // Called by Tech::routeDesign(), with calls in fanout_numeric_seed.cpp, fanout_search_budget.cpp,
-    // fanout_shared_input_repair.cpp, fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp and
-    // fixed_endpoint_routing.cpp.
+    // fanout_shared_input_repair.cpp, fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp,
+    // fixed_endpoint_routing.cpp, 7.13_moving_preserves_deadline_cancellation.cpp and
+    // 7.16_start_fanouts_from_retained_trunks.cpp.
     void routeDesign(std::list<Referable<RegBunch>> &bunch_list);
     // Traverse the design to draw placed instances and routed connections.
     // Called by RouteDesign::recurseDrawDesign() and RouteDesign::routeDesign().

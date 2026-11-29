@@ -240,6 +240,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    7.15. **Branch from a physical jump within one Crossbar.** A retained
      compact jump or typed SRC-to-DST jump can supply a Moving branch point
      when its arrival is in the same Crossbar as its departure.
+   7.16. **Admit Fanouts from earlier trunks.** An incremental admission with
+     only new sinks and existing complete trunks still hands its Fanout queue
+     to the Fanouts stage when Basic and Moving Trunks have no work.
 8. RouteMoving.cpp Moving Trunks backward fast trace
    8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
      calls `traceBackwardToTakeoff()` to start with local search and trace
