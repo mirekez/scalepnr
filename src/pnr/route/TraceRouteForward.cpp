@@ -164,7 +164,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                             bool resume_root_landings)
 {
     assert(docking);
-    success = cancelled = budget_exhausted = false;
+    success = cancelled = budget_exhausted = timed_out = false;
     expanded = edge_checks = failed_states = failure_cache_hits = 0;
     tile_visit_rejects = snapshot_lookup_checks = 0;
     root_tried = {};
@@ -187,19 +187,22 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     RouteSearchBudget budget{"fastSearchForward"};
     next(aim, queued, *tile, node, type, -1, 1, 1, &budget,
          max_expansions, resume_root_landings ? &limited_root_child : nullptr);
-    if (RouteSearchBudget::expired(&budget))
+    timed_out = RouteSearchBudget::expired(&budget);
+    if (timed_out)
     {
         success = false;
-        cancelled = true;
+        cancelled = docking->searchStopped() || InputRepairBudget::stopped();
+        budget_exhausted = false;
         fragments.clear();
     }
 
-    budget_exhausted |= limited_root_child;
+    else
+        budget_exhausted |= limited_root_child;
     if (diagnostic)
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Start one angle-guided trace and its elapsed-time budget at a single anchor.
+// Start one angle-guided trace and report root expiration independently of stage cancellation.
 // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 
@@ -597,6 +600,7 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     size_t total_failure_cache_hits = 0;
     size_t total_tile_visit_rejects = 0;
     size_t total_snapshot_lookup_checks = 0;
+    bool timed_out = false;
     // Each candidate starts one atomic forward trace for this connection.
     for (size_t i = 0; i < starts.size(); ++i)
     {
@@ -616,6 +620,7 @@ routeForwardToPlacement(const RouteStartNodes &starts,
         total_failure_cache_hits += trace.failure_cache_hits;
         total_tile_visit_rejects += trace.tile_visit_rejects;
         total_snapshot_lookup_checks += trace.snapshot_lookup_checks;
+        timed_out |= trace.timed_out;
         if (trace.success || (trace.cancelled && (!trace.budget_exhausted || !share_expansions)))
             break;
         if (share_expansions)
@@ -629,6 +634,7 @@ routeForwardToPlacement(const RouteStartNodes &starts,
         }
     }
 
+    trace.timed_out = timed_out && !trace.success;
     trace.expanded = total_expanded;
     trace.edge_checks = total_edge_checks;
     trace.failed_states = total_failed_states;

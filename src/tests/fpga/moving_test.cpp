@@ -2633,7 +2633,7 @@ void moving_forward_trace_has_compact_path_storage() {
             const auto result = pnr::routeForwardToPlacement({{device.getTile(10, 10), 0, fpga::CB_NODE_LOCAL}}, pnr::Docking{[&](auto&, int, bool, auto&) { ++probes; return false; }}, 1000000);
             // Cycles can have prefix-dependent failures. Exercise deep
             // backtracking under the memory cap until the time or state limit stops it.
-            require(result.cancelled && !result.success && probes > 10000 &&
+            require((result.timed_out || result.cancelled) && !result.success && probes > 10000 &&
                         result.failed_states <= 4u * width * width &&
                         result.expanded <= 1000000 && probes <= result.expanded,
                     "recursive trace exceeded its live-path storage contract: probes=" +

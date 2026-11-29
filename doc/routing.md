@@ -455,7 +455,8 @@ time. Its recursive calls share that root's timer. Moving's recursive
 placement and reconnection calls have no one-second timer of their own.
 The stage deadline and watchdog still apply. An expired search returns
 failure and logs its engine, active connection, and enclosing tasks with
-their CPU times and expansion counters.
+their CPU times and expansion counters. Moving can try another anchor
+with a fresh timer while the stage and shared state allowance remain open.
 
 #### Loop prevention
 
