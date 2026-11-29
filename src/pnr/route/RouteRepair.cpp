@@ -3181,24 +3181,68 @@ void RouteRepair::GapSearch::buildBridge(std::vector<Wire> &bridge) const
 void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget,
                             const pnr::BackwardTraceIndex *prepared_trace)
 {
+    enum class GapDeparture { blocked, shared_in_window, reverse };
+    const auto departure_kind = [&](const pnr::SearchPosition &position,
+                                    const pnr::CrossbarSearchLimits &limits)
+    {
+        auto &device = Device::current();
+        auto &tile = position.tile;
+        bool shared_in_window = false;
+        const bool needs_reverse = pnr::fullSearch(tile, position.dst, limits, [&](pnr::CrossbarExit exit)
+        {
+            Device::JumpTargetCursor cursor;
+            TileJumpTarget target;
+            const bool source_busy = tile.cb.src_busy.jump.testBit(exit.src);
+            const auto [first, last] = limits.shared_jumps.equal_range(exit.src);
+            while (device.nextJumpTarget(tile, exit.src, cursor, target))
+            {
+                if (!source_busy)
+                {
+                    if ((target.tile == &search.finish && target.dst_node == search.gap.to_node) ||
+                        !target.tile->cb.dst_busy.jump.testBit(target.dst_node))
+                        return true;
+                    continue;
+                }
+                if (std::none_of(first, last, [&](const auto &entry)
+                    {
+                        return entry.second.to == target.tile->coord &&
+                               entry.second.dst == target.dst_node;
+                    }))
+                    continue;
+                if (!withinRepairFullSearch(target.tile->coord, search.gap.to))
+                    return true;
+                shared_in_window = true;
+            }
+            return false;
+        });
+        return needs_reverse ? GapDeparture::reverse
+            : shared_in_window ? GapDeparture::shared_in_window : GapDeparture::blocked;
+    };
+    // Classify resolved departures as blocked, shared within the local window, or worth a reverse probe.
+    // Called by the entry callback in searchGap().
+    // Each eligible SRC can have several landings with different physical owners and coordinates.
+
     const auto enter = [&](const pnr::ForwardRouteSearch &forward, const pnr::SearchPosition &position,
                            pnr::CrossbarSearchLimits &limits, bool replaying)
     {
         const auto step = enterGap(search, position, limits);
         const auto &record = search.steps[position.label];
         if (step == pnr::SearchStep::full && !replaying && !search.terminal_tail && incoming_sources &&
-            (record.parent < 0 ||
+            (record.parent < 0 || record.edge.shared ||
              !withinRepairFullSearch(search.steps[record.parent].tile->coord, search.gap.to)))
         {
-            // A reverse join must leave the exact forward anchor through a live exit.
-            if (!pnr::fullSearch(position.tile, position.dst, limits,
-                                 [](pnr::CrossbarExit) { return true; }))
+            const auto departure = departure_kind(position, limits);
+            if (departure == GapDeparture::blocked)
                 return pnr::SearchStep::stop;
-            if (joinGapBackward(search, position, forward, prepared_trace))
+            // A same-source jump already supplies the next forward frame. Follow
+            // it inside this window and reserve reverse work for a new departure.
+            if (departure == GapDeparture::reverse && joinGapBackward(search, position, forward, prepared_trace))
                 return pnr::SearchStep::done;
         }
         return step;
     };
+    // Walk a local shared-only prefix before searching backward from the retained GAP end.
+    // Called by the shared forward engine for live GAP frames and exact replays.
     const auto visit = [&](const pnr::SearchPosition &position, const pnr::CrossbarSearchLimits &limits,
                            pnr::CrossbarExit exit, const TileJumpTarget &target)
     {
