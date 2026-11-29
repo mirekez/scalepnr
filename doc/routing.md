@@ -192,6 +192,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      If every usable departure at the anchor is a same-source jump inside the
      square, follow those jumps first. Check for a reverse join once an arrival
      offers a free departure or a shared jump out of the square.
+     After leaving the retained prefix through a free jump, skip a free
+     window entry if the reverse index exhausts the retained DST's small free
+     component without reaching it. An incomplete probe leaves the usual
+     search available.
      When the anchor is the sole join, the
      last reverse hop checks its exact Tile and DST. The forward engine checks
      each jump and its ownership before Repair inserts the replacement.

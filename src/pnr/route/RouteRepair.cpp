@@ -19,6 +19,7 @@
 #include "on_return.h"
 
 #include <absl/container/flat_hash_map.h>
+#include <absl/container/flat_hash_set.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -3176,11 +3177,53 @@ void RouteRepair::GapSearch::buildBridge(std::vector<Wire> &bridge) const
         bridge.push_back(grounding);
 }
 
-// Bind retained GAP boundaries to the shared forward and reverse engines.
-// Called by RouteRepair::run().
+using FreeGapArrivals = absl::flat_hash_set<std::pair<Tile *, int>>;
+
+static bool collectSmallFreeGapComponent(Tile &landing, int dst,
+                                         const pnr::IncomingSources &incoming,
+                                         FreeGapArrivals &arrivals,
+                                         absl::FunctionRef<bool()> stopped)
+{
+    constexpr size_t max_probe_arrivals = 64;
+    if (arrivals.contains({&landing, dst}))
+        return true;
+    if (arrivals.size() == max_probe_arrivals || stopped())
+        return false;
+    arrivals.emplace(&landing, dst);
+
+    bool indexed = false, complete = true;
+    incoming(landing.coord, CB_NODE_DST, dst, [&](Coord at, CBNodeNameType kind, int src)
+    {
+        indexed = true;
+        if (!complete)
+            return;
+        auto *tile = Device::current().getTile(at.x, at.y);
+        if (kind != CB_NODE_SRC || !tile || !tile->cb_type || src < 0 || src >= CB_MAX_NODES)
+        {
+            complete = false;
+            return;
+        }
+        if (tile->cb.src_busy.jump.testBit(src))
+            return;
+        const NodeMask predecessors = pnr::candidateDstsForSrc(*tile, src) & ~tile->cb.dst_busy.jump;
+        complete = !pnr::fullSearch(predecessors, 0, CB_MAX_NODES, [&](int predecessor)
+        {
+            return pnr::fullSearch(*tile, predecessor, {}, [](pnr::CrossbarExit) { return true; }, src) &&
+                   !collectSmallFreeGapComponent(*tile, predecessor, incoming, arrivals, stopped);
+        });
+    });
+    return complete && (indexed || !landing.incoming_dst_nodes.testBit(dst));
+}
+// Find all free arrivals that could reach a retained DST when its component is small.
+// Called by RouteRepair::searchGap() and recursively for each new predecessor.
+// Each physical predecessor needs its own Crossbar arcs and live lease checks.
+
 void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget,
                             const pnr::BackwardTraceIndex *prepared_trace)
 {
+    FreeGapArrivals free_arrivals;
+    bool free_component_checked = false;
+    bool free_component_closed = false;
     enum class GapDeparture { blocked, shared_in_window, reverse };
     const auto departure_kind = [&](const pnr::SearchPosition &position,
                                     const pnr::CrossbarSearchLimits &limits)
@@ -3236,6 +3279,25 @@ void RouteRepair::searchGap(GapSearch &search, pnr::RouteNetBudget *net_budget,
                 return pnr::SearchStep::stop;
             // A same-source jump already supplies the next forward frame. Follow
             // it inside this window and reserve reverse work for a new departure.
+            if (departure == GapDeparture::reverse && prepared_trace && position.depth != 0 &&
+                !position.tile.cb.dst_busy.jump.testBit(position.dst))
+            {
+                // A free arrival can only leave through a free SRC. It cannot
+                // enter another leased DST except at the exact retained end.
+                if (!free_component_checked)
+                {
+                    free_component_checked = true;
+                    free_component_closed = collectSmallFreeGapComponent(
+                        search.finish, search.gap.to_node, incoming_sources, free_arrivals, forward.stopped);
+                }
+                if (free_component_closed && !free_arrivals.contains({&position.tile, position.dst}))
+                {
+                    traceRepairDecision("gap_window", repairNode(position.tile.coord, CB_NODE_DST, position.dst),
+                                        repairNode(search.gap.to, CB_NODE_DST, search.gap.to_node),
+                                        "outside_free_end_component");
+                    return pnr::SearchStep::stop;
+                }
+            }
             if (departure == GapDeparture::reverse && joinGapBackward(search, position, forward, prepared_trace))
                 return pnr::SearchStep::done;
         }
