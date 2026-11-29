@@ -4162,8 +4162,6 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
 // Record the attempt identity, CPU time and live engine counters at entry.
 // Called by moveUnfinishedCellImpl(), moveUnfinishedTrunkImpl(), repairCutRoute(), routeDistributedLocalTask(), routeFanoutConnection() and routeNetTaskImpl().
 
-// Start the selected congestion trace while its diagnostic trigger is active.
-// Called by RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::TaskCongestionDiagnostic().
 void TaskCongestionDiagnostic::refresh()
 {
     const bool automatic = router.route_stage_deadline_enabled &&
@@ -4228,16 +4226,32 @@ void TaskCongestionDiagnostic::refresh()
     if (near_timeout || sampled_source_input)
         definition();
     state("BEFORE");
-    // Capture both endpoint placements even when the active repair never
-    // reaches another placement probe before its deadline.
+    // Placement and routing can use different Tiles. Capture both even if
+    // the active search never reaches either endpoint during this window.
     if (router.route_deadline_diagnostics)
     {
-        for (auto *inst : {task.from, task.to})
-            if (inst && inst->tile.peer)
-                trace->blocked(*inst->tile.peer, "deadline_endpoint", {});
+        for (bool output : {true, false})
+        {
+            auto *inst = output ? task.from : task.to;
+            if (!inst || !inst->tile.peer)
+                continue;
+            Tile *resource = inst->tile.peer;
+            trace->blocked(*resource, "deadline_endpoint", {});
+            const auto reason = output ? "deadline_takeoff_crossbar"
+                                       : "deadline_grounding_crossbar";
+            Tile *canonical = Device::current().routeTile(*resource);
+            if (canonical && canonical != resource)
+                trace->blocked(*canonical, reason, {});
+            const auto &port = output ? task.from_port : task.to_port;
+            for (Tile *candidate : routeTileCandidates(*inst, port, output))
+                if (candidate != resource && candidate != canonical)
+                    trace->blocked(*candidate, reason, {});
+        }
     }
 
 }
+// Start the selected congestion trace and capture the physical endpoints of a deadline attempt.
+// Called by RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::TaskCongestionDiagnostic().
 
 // Test whether source-input diagnostics are active for this attempt.
 // No in-tree callers.

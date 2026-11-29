@@ -728,6 +728,8 @@ The stage scheduler reports deadline or watchdog cancellation, including when it
 Report the active output connection and its enclosing Moving request when the
 deadline interrupts a fixed-endpoint trace of a relocated cell's cut output.
 Automatic congestion tracing starts within the 100 ms window before the deadline. Once the deadline has passed, the scheduler records the active connection stack and cancels the search.
+The deadline trace captures the placement Tiles and their mapped Takeoff and
+Grounding Crossbars even if the active search remains far from either endpoint.
 
 Each diagnostic attempt includes the synchronous repairs of its cut bindings.
 The cutoff report identifies the active cut binding while Repair searches its retained GAP.

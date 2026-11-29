@@ -1,12 +1,47 @@
 #include "Mesh.h"
+#include "on_return.h"
+
+#include <iostream>
+#include <sstream>
 
 namespace routing_engines
 {
 
-// Check the physical victim and its requester are both identified when a GAP repair is cancelled.
-// Called by runRoutingEngineRegression() for 5.4_repair_deadline_identifies_cut_connection.
+static void checkDeadlineCrossbars()
+{
+    Mesh mesh;
+    constexpr Coord driver{2, 1}, takeoff{3, 1}, sink{7, 3}, grounding{6, 3};
+    auto task = connection(mesh, driver, sink);
+    mesh.tile(driver).cb_coord = takeoff;
+    mesh.tile(sink).cb_coord = grounding;
+    mesh.line({takeoff, grounding});
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.route_stage_deadline_enabled = true;
+    router.route_deadline_diagnostics = true;
+    router.route_stage_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    std::ostringstream output;
+    {
+        auto *previous = std::cout.rdbuf(output.rdbuf());
+        on_return restore([&] { std::cout.rdbuf(previous); });
+        pnr::route_detail::TaskCongestionDiagnostic active(router, task, "test deadline Crossbars");
+    }
+
+    const auto trace = output.str();
+    require(trace.contains("reason=deadline_takeoff_crossbar tile=(3,1)") &&
+            trace.contains("CANDIDATE_CB tile=(3,1)"),
+            "the deadline trace omitted the driver's separate Takeoff Crossbar");
+    require(trace.contains("reason=deadline_grounding_crossbar tile=(6,3)") &&
+            trace.contains("CANDIDATE_CB tile=(6,3)"),
+            "the deadline trace omitted the sink's separate Grounding Crossbar");
+}
+// Require both mapped Crossbar snapshots when the search reaches neither endpoint.
+// Called by case54() for an offset driver and sink in a numeric mesh.
+
 void case54()
 {
+    checkDeadlineCrossbars();
     Mesh mesh;
     auto request = connection(mesh, {2, 1}, {5, 1});
     request.net_name = "requesting_connection";
@@ -41,5 +76,7 @@ void case54()
     expectPath(mesh.route(request), request_path);
     mesh.audit();
 }
+// Check the active Repair attribution and both physical endpoint snapshots at a stage deadline.
+// Called by runRoutingEngineRegression() for 5.4_repair_deadline_identifies_cut_connection.
 
 } // namespace routing_engines
