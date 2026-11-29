@@ -112,13 +112,6 @@ const std::vector<uint16_t> *localSearchOutputs(const fpga::CBType &type,
     return paths == type.outgoing_srcs.end() ? nullptr : &paths->second;
 }
 
-// Check the output LOCAL has a Takeoff in the derived Crossbar topology.
-// Called by RouteDesign::routePlacedConnection(), anyRoutableOutputCandidate() and supportsOutputLocalNodes().
-bool isRoutableOutputLocal(const fpga::Tile &tile, int local)
-{
-    return tile.cb_type && localSearchOutputs(*tile.cb_type, local);
-}
-
 // Populate the Crossbar's existing lazy table using the shared local search.
 // Called by Docking::TerminalSearch::tried_compact_path(), Docking::visitBackwardTerminals(),
 // RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),

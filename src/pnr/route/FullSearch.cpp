@@ -15,6 +15,7 @@
 #include <numeric>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 
 namespace pnr
@@ -576,6 +577,32 @@ bool FullSearch::visitSuccessors(
     }
 
     return false;
+}
+
+// Check the output LOCAL can reach a resolved SRC through the Crossbar topology.
+// Called by RouteDesign::routePlacedConnection(), anyRoutableOutputCandidate() and supportsOutputLocalNodes().
+bool isRoutableOutputLocal(const fpga::Tile &tile, int local)
+{
+    using namespace fpga;
+    if (!tile.cb_type || local < 0 || local >= CB_MAX_NODES)
+        return false;
+    const auto &crossbar = *tile.cb_type;
+    if (localSearchOutputs(crossbar, local))
+        return true;
+
+    std::array<NodeMask, CB_NODE_DST + 1> visited;
+    const auto reaches_source = [&](const auto &next, CBNodeNameType type, int node) -> bool
+    {
+        auto &seen = visited[type];
+        if (seen.testBit(node))
+            return false;
+        seen.setBit(node);
+        if (type == CB_NODE_SRC && !crossbar.dst_by_src.get(node).empty())
+            return true;
+        return FullSearch::visitSuccessors(crossbar, type, node,
+            [&](CBNodeNameType kind, int successor) { return next(next, kind, successor); });
+    };
+    return reaches_source(reaches_source, CB_NODE_LOCAL, local);
 }
 
 // Visit every directed predecessor inside the Crossbar, stopping on acceptance.

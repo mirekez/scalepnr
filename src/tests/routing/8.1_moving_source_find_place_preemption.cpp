@@ -55,13 +55,16 @@ void checkDriverPlacement()
     const auto proposed = m.line({selected, {4, 5}, transit, sink});
     const auto &departure = proposed[1];
     auto &tile = m.tile(selected);
-    tile.cb_type->local_src[output_local].jump.clearBit(departure.jump);
+    tile.cb_type->local_src[output_local].jump = {};
     constexpr int first = 72, relay = 73, last = 74;
     m.arc(selected, fpga::CB_NODE_LOCAL, output_local, fpga::CB_NODE_JOINT, first);
     m.arc(selected, fpga::CB_NODE_JOINT, first, fpga::CB_NODE_LOCAL, relay);
     m.arc(selected, fpga::CB_NODE_LOCAL, relay, fpga::CB_NODE_JOINT, last);
     m.arc(selected, fpga::CB_NODE_JOINT, last, fpga::CB_NODE_SRC, departure.jump);
     m.finalize();
+    require(!pnr::localSearchOutputs(*tile.cb_type, output_local) &&
+                pnr::isRoutableOutputLocal(tile, output_local),
+            "endpoint mapping dropped a Takeoff that needs typed Crossbar search");
     const auto before = work(Engine::moving_trunk);
     std::string reason;
     const bool completed = m.router.moveUnfinishedTrunk(task, nullptr, &reason);
