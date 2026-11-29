@@ -6509,9 +6509,10 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
             target && target->tile.peer && !isIoBuffer(*target, Tech::current().buffers_ports);
         if (free_destination_probe)
             route_preemption_enabled = false;
-        // A movable sink gets a bounded placed probe before trying other positions.
+        // Reserve work for either sink relocation or a released trunk's backward Takeoff.
         const auto placed_probe =
-            free_destination_probe && !target->outline.fixed && !target->pnr_completed
+            free_destination_probe && (released_trunk ||
+                                       (!target->outline.fixed && !target->pnr_completed))
                 ? MovingForwardProbe::before_endpoint_relocation
                 : MovingForwardProbe::normal;
         for (;;)
