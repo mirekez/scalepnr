@@ -2471,7 +2471,6 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             result.diagnostic_key_was_resolved = index->resolved_keys.contains(key);
             if (!has_blocked_path)
             {
-                result.diagnostic_fragments = node.suffix();
                 result.failure_tile = node.tile;
                 result.failure_dst = node.dst;
             }
@@ -2495,16 +2494,25 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
 
         }
 
+        const auto finish_walk = [&](bool stopped)
+        {
+            if (deepest && node.depth == result.diagnostic_depth && !has_blocked_path)
+                result.diagnostic_fragments = node.suffix();
+            return stopped;
+        };
+        // Materialize the deepest diagnostic suffix while its recursive links are live.
+        // Called when this backward Docking frame finishes examining its predecessors.
+
         const auto *incoming = resolveBackwardSources(*index, key);
         if (!incoming)
-            return false;
+            return finish_walk(false);
         if (deepest)
             result.diagnostic_incoming_sources = incoming->size();
         if (max_depth > 0 && node.depth >= max_depth)
         {
             if (deepest)
                 result.diagnostic_depth_limit_reached = true;
-            return false;
+            return finish_walk(false);
         }
 
         const bool dst_deadend = node.tile->cb.dst_deadend.jump.testBit(node.dst);
@@ -2533,9 +2541,9 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             return stopped_by_caller() || visit_sources(source, node);
         });
         if (finished || dst_deadend)
-            return finished;
+            return finish_walk(finished);
 
-        return fullSearch(0, incoming->size(), [&](size_t at)
+        return finish_walk(fullSearch(0, incoming->size(), [&](size_t at)
         {
             const auto &source = (*incoming)[at];
             if (!source.tile || !source.tile->cb_type ||
@@ -2626,7 +2634,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                                           node.depth + 1};
                 return self(self, previous);
             });
-        });
+        }));
     };
 
     const RouteTileVisit start{&target_tile};
@@ -2665,6 +2673,8 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
     }
     return result;
 }
+// Trace backward from the input to a mapped Takeoff or a retained arrival.
+// Called by routeBackwardToInput() and routeBackwardToAnchors(), with direct cases in docking_test.cpp, fanout_gap_replay.cpp and moving_test.cpp.
 
 // Search destination-to-source until a free suffix reaches an existing partial-route landing; no placement or source-local probe is performed.
 // Used in docking_test.cpp.

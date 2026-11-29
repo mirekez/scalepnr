@@ -35,7 +35,7 @@ struct png_draw
         memset(image_data, 0, width * height * 4);
     }
 
-    void write(const std::string& name)
+    void write(const std::string& name, bool fast_lossless_encoding = false)
     {
         FILE *fp = fopen(name.c_str(), "wb");
         if (!fp) {
@@ -43,19 +43,29 @@ struct png_draw
         }
 
         png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
-        png_infop info = png_create_info_struct(png);
+        if (!png) {
+            fclose(fp);
+            return;
+        }
 
-        if (!png || !info) {
+        png_infop info = png_create_info_struct(png);
+        if (!info) {
+            png_destroy_write_struct(&png, nullptr);
             fclose(fp);
             return;
         }
 
         if (setjmp(png_jmpbuf(png))) {
+            png_destroy_write_struct(&png, &info);
             fclose(fp);
             return;
         }
 
         png_init_io(png, fp);
+        if (fast_lossless_encoding) {
+            png_set_compression_level(png, 1);
+            png_set_filter(png, PNG_FILTER_TYPE_BASE, PNG_FILTER_NONE);
+        }
 
         png_set_IHDR(
             png, info, width, height, 8,
@@ -72,8 +82,13 @@ struct png_draw
         }
 
         png_write_end(png, info);
+        png_destroy_write_struct(&png, &info);
         fclose(fp);
     }
+    // Write the RGBA buffer as a lossless PNG and release the encoder.
+    // Called by Visualizer::writePNG(), PlaceDesign::drawPlacementSnapshot(), PlaceDesign::placeDesign(),
+    // OutlineDesign::recurseDrawOutline() and RouteDesign::routeDesign().
+    // The PNG encoder consumes the row buffers in their original order.
 
     void set_pixel(int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
     {
