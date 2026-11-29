@@ -126,6 +126,56 @@ void checkGroundingFromLaterSibling()
 // Ground a new Fanout from a later sibling through two free JOINTs on the common Crossbar.
 // Called by case22().
 
+void checkOccupiedFanoutTakeoffLanding(bool busy_joint)
+{
+    Mesh mesh;
+    const Coord source{0, 1}, far{1, 1}, branch{7, 5}, trunk_sink{9, 8}, target{8, 5};
+    auto trunk = connection(mesh, source, trunk_sink);
+    const auto trunk_path = mesh.line({source, far, branch, trunk_sink});
+    auto &load = mesh.cell(target, "fanout_load", {{"I0", false}});
+    mesh.net(*trunk.from, "O", load, "I0", "request");
+    auto request = mesh.task(*trunk.net, *trunk.from, load);
+    request.fanout = true;
+    for (int lane = 1; lane <= 5; ++lane)
+        mesh.jump(far, {lane + 1, 0}, landing_node, landing_node, lane);
+
+    auto takeoff = mesh.jump(branch, target, landing_node, landing_node, 2);
+    auto victim = occupyJump(mesh, takeoff);
+    takeoff.pos = pnr::route_detail::ROUTE_POS_FORK;
+    takeoff.owns_dst = false;
+    Route expected{trunk_path[0], trunk_path[1], trunk_path[2], takeoff};
+    for (size_t fragment = 0; fragment < 3; ++fragment)
+        expected[fragment].shared = true;
+    mesh.ground(expected, target, landing_node, input_local,
+                busy_joint ? background_joint : -1);
+    mesh.finalize();
+    mesh.store(trunk, trunk_path);
+    auto &router = mesh.router;
+    router.fanout_stage = true;
+    router.complete_routes_only = true;
+    router.route_preemption_enabled = router.fanout_preemption_enabled = true;
+
+    if (busy_joint)
+    {
+        require(!router.routeFanoutTask(request) && router.route_stats.preempt_success == 0,
+                "Fanout cut a Takeoff with an occupied Grounding JOINT");
+        expectPath(mesh.route(victim.task), victim.original);
+        expectPath(mesh.route(trunk), trunk_path);
+        mesh.audit();
+        return;
+    }
+
+    require(router.routeFanoutTask(request), "the occupied one-hop Fanout did not Ground");
+    require(router.route_stats.preempt_success == 1, "the requesting Fanout did not cut the exact Takeoff");
+    expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(trunk), trunk_path);
+    require(router.routeTaskIsComplete(victim.task) || router.repairRestartQueued(victim.task),
+            "the cut transit was neither repaired nor queued");
+    mesh.audit();
+}
+// Route an occupied first hop from a retained Fanout branch only when its landing can Ground.
+// Called by case22() with a free and a leased terminal JOINT, and a live transit owner.
+
 void checkOtherLandingsAfterExpansionLimit()
 {
     using namespace fpga;
@@ -174,9 +224,11 @@ void case22()
     checkExhaustedTrace(false);
     checkExhaustedTrace(true);
     checkGroundingFromLaterSibling();
+    checkOccupiedFanoutTakeoffLanding(false);
+    checkOccupiedFanoutTakeoffLanding(true);
     checkOtherLandingsAfterExpansionLimit();
 }
-// Exercise continuation, local Fanout Grounding and budget-bounded physical landings.
+// Exercise continuation, local and occupied Fanout Grounding, and budget-bounded physical landings.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward.
 
 } // namespace routing_engines

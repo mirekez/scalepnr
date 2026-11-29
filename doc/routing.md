@@ -375,8 +375,11 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    9.3. preempt_fanout_branch: **Preempt a branch Takeoff.**
      `routeFanoutConnection()` calls `traceFixedConnection()` from an
      existing source-connected DST. The first jump from that DST is subject
-     to `preemptTakeoff()` as in item 9.2. For a new sink placement,
-     `moveUnfinishedCell()` uses `visitTakeoffJumps()` to find a candidate
+     to `preemptTakeoff()` as in item 9.2. When the first jump lands on the
+     sink's Grounding DST, Docking can prove that jump as a Takeoff cut if
+     the input LOCAL and the rest of the Grounding path are free. The cut
+     then checks the transit owners of the jump and its landing. For a new
+     sink placement, `moveUnfinishedCell()` uses `visitTakeoffJumps()` to find a candidate
      jump. Its placement probe checks Grounding from the exact landing to the
      new input LOCAL before the cut. The same probe is used if the move starts
      from a mapped driver LOCAL. A branch keeps its existing branch point.
