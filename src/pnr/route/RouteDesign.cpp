@@ -2383,8 +2383,10 @@ bool traceFixedConnection(
         add_typed_source_pin(candidate.route);
     };
 
+    const std::function<bool()> stop_trace = [router] { return router->routeStageSearchCancelled(); };
     Docking docking;
     docking.net_budget = router ? router->netSearchBudget() : nullptr;
+    docking.search_cancel = router ? &stop_trace : nullptr;
     docking.terminal_tiles = target_tiles;
     docking.sink = [&](Tile &arrival, int dst, bool owns_dst,
                        std::vector<Wire> &terminal)
@@ -2519,54 +2521,27 @@ bool traceFixedConnection(
         trace.diagnostic = &diagnostic;
     }
 
-    auto trace_anchor = [&]()
+    // Keep the root's SRC and physical landing cursors alive across bounded subtrees.
+    trace.run(&from, type, from_pos, to.coord,
+              start_from_dst ? std::max<size_t>(1, retained_prefix.size()) : 0, true);
+    if (stats)
     {
-        trace.expansions_used = 0;
-        trace.run(&from, type, from_pos, to.coord,
-                  start_from_dst ? std::max<size_t>(1, retained_prefix.size()) : 0);
-        if (stats)
-        {
-            stats->search_pops += trace.expanded;
-            stats->edge_trials += trace.edge_checks;
-            if (trace.expanded > 0)
-                stats->edge_accepted += trace.expanded - 1;
-            stats->src_deadend_marks += trace.failed_states;
-        }
-
-        if (report)
-        {
-            report->start_expanded |= trace.expanded != 0;
-            report->start_accepted |= trace.success || trace.expanded > 1;
-            report->exhausted = !trace.success && !trace.budget_exhausted;
-            report->root_tried |= trace.root_tried;
-        }
-
-        return trace.success;
-    };
-
-    // A deep first exit cannot spend the allowance of another free exit.
-    // The failed recursion must unwind before trying the next root choice.
-    bool limited_start = false;
-    auto trace_available_exits = [&]()
+        stats->search_pops += trace.expanded;
+        stats->edge_trials += trace.edge_checks;
+        if (trace.expanded > 0)
+            stats->edge_accepted += trace.expanded - 1;
+        stats->src_deadend_marks += trace.failed_states;
+    }
+    if (report)
     {
-        trace_anchor();
-        while (trace.budget_exhausted && partial.empty() &&
-               !InputRepairBudget::stopped() &&
-               (!router || !router->routeStageSearchCancelled()))
-        {
-            limited_start = true;
-            const NodeMask next_exclusions = trace.root_exclusions | trace.root_tried;
-            if (next_exclusions == trace.root_exclusions)
-                break;
-            trace.root_exclusions = next_exclusions;
-            trace_anchor();
-        }
+        report->start_expanded |= trace.expanded != 0;
+        report->start_accepted |= trace.success || trace.expanded > 1;
+        report->exhausted = !trace.success && !trace.budget_exhausted;
+        report->root_tried |= trace.root_tried;
+    }
 
-    };
-
-    trace_available_exits();
     // Use only endpoint paths already proved by bounded Grounding on arrival.
-    if (!trace.success && !trace.budget_exhausted && !limited_start &&
+    if (!trace.success && !trace.cancelled && !trace.budget_exhausted &&
         !blocked_paths.empty() && !router->routeStageSearchCancelled())
     {
         const NodeMask incoming = incomingDstMaskForRouteTile(to);
@@ -2664,6 +2639,8 @@ bool traceFixedConnection(
     (void)iteration_limit;
     return true;
 }
+// Route a connection at its current placements using the shared forward trace and Grounding.
+// Called by routePlacedConnection(), extendPartialRoute() and routeFanoutConnection().
 
 // Records the resource pin after the router has selected the concrete LOCAL.
 // Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedCellImpl(),

@@ -446,6 +446,8 @@ JOINTs in the same Crossbar. Reverse tracing uses `localSearchEntries()` to
 enumerate the ingress DSTs. The caller selects and leases the resulting path.
 
 **Recursive hop iteration:** each angle-guided frame represents one Tile/CB hop and keeps its next untried choice in local variables. After a child fails, resume that cursor rather than restarting explored paths.
+When a fixed-position trace exhausts a bounded subtree, keep its root frame
+and continue from the next physical landing while the enclosing attempt has time.
 Use direct `dst_src`, `local_src` and `joint_src` masks with `connected & ~(occupied | deadends)` for transit; retain the destination/eligible Moving endpoint exceptions described below.
 Each LOCAL or JOINT cursor step pops one available bit and takes that node's direct exit mask. A fast transit path uses at most one bridge. Forward transit recurses after a resolved SRC-to-DST jump. When either trace exhausts its fast choices, the parent resumes its cursor. Backward tracing uses inverse masks and the direction from destination toward source.
 Angle-guided tracing can enter a Tile twice through distinct resources. It

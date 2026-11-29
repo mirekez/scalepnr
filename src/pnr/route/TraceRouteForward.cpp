@@ -159,10 +159,9 @@ void TraceRouteForward::rememberExhaustion(fpga::Coord coord,
         exhausted_hop = {coord, type, node, depth};
 }
 
-// Run one angle-led trace from the start of a Tile/CB.
-// Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
-                            int node, fpga::Coord aim, size_t prefix_size)
+                            int node, fpga::Coord aim, size_t prefix_size,
+                            bool resume_root_landings)
 {
     assert(docking);
     success = cancelled = budget_exhausted = false;
@@ -184,20 +183,24 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
          !tile->cb.dst_busy.jump.testBit(node)))
         return false;
 
-    next(aim, queued, *tile, node, type, -1, 1, 1, docking->net_budget);
+    bool limited_root_child = false;
+    next(aim, queued, *tile, node, type, -1, 1, 1, docking->net_budget,
+         max_expansions, resume_root_landings ? &limited_root_child : nullptr);
+    budget_exhausted |= limited_root_child;
     if (diagnostic)
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
+// Run one angle-guided trace with an option to keep the root's landing cursor.
+// Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 
-// Check the attempt timer and endpoint Grounding, then trace one angle-ranked CB hop.
-// Called by TraceRouteForward::next() and TraceRouteForward::run().
 bool TraceRouteForward::next(fpga::Coord aim,
                              size_t &queued, fpga::Tile &tile, int arrival,
                              fpga::CBNodeNameType type, long long parent,
                              size_t depth, size_t same_tile_depth,
-                             RouteNetBudget *net_budget, bool terminal_only)
+                             RouteNetBudget *net_budget, size_t expansion_end,
+                             bool *limited_root_child, bool terminal_only)
 {
     if (!RouteNetBudget::enterSearch(net_budget))
     {
@@ -217,7 +220,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
         cancelled = true;
         return false;
     }
-    if (expansions_used >= max_expansions ||
+    if (expansions_used >= expansion_end ||
         (max_hops != std::numeric_limits<size_t>::max() &&
          !InputRepairBudget::expand()))
     {
@@ -462,14 +465,25 @@ bool TraceRouteForward::next(fpga::Coord aim,
         if (next(aim, queued, *target.tile, target.dst_node,
                  fpga::CB_NODE_DST, cursor, depth + 1,
                  target.tile == &tile ? same_tile_depth + 1 : 1,
-                 net_budget, terminal_only || marked))
+                 net_budget, expansion_end, nullptr, terminal_only || marked))
             return true;
         fragments.resize(path_begin);
+        if (limited_root_child && budget_exhausted &&
+            (!partial_prefix || partial_prefix->empty()) &&
+            !InputRepairBudget::stopped() && !docking->searchStopped())
+        {
+            // The root remains on the stack with its Crossbar and physical landing cursors.
+            *limited_root_child = true;
+            expansion_end = expansions_used + max_expansions - 1;
+            budget_exhausted = cancelled = false;
+        }
     }
 
     cancelled = cancelled || RouteNetBudget::timedOut(net_budget);
     return false;
 }
+// Check Grounding and follow each physical landing of the current Crossbar's angle-ranked exits.
+// Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
 // Called by TraceRouteForward::next().
