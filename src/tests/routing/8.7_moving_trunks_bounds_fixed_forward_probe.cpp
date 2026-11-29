@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-// Exercise the same unreachable forward corridor with either entry into Moving Trunks.
+// Check a standalone bounded probe and one driver-only Repair probe before backward Moving.
 // Called by case87() for the standalone trunk and the recursive destination input.
 // Each successive Crossbar needs two distinct arrivals and departures to exercise branching.
 static void checkBackwardFallback(bool recursive_input)
@@ -39,6 +39,7 @@ static void checkBackwardFallback(bool recursive_input)
     router.moving_trunks_stage = !recursive_input;
     std::string reason;
     const auto before = work(Engine::moving_destination);
+    const auto fixed_before = work(Engine::trace_forward);
     if (recursive_input)
     {
         std::vector inputs{task};
@@ -55,9 +56,18 @@ static void checkBackwardFallback(bool recursive_input)
         require(routed, reason);
     }
     const auto expanded = work(Engine::moving_destination) - before;
-    require(expanded > 0 && expanded <= 32768,
-            std::string(recursive_input ? "the recursive input probe" : "the standalone probe") +
-                " expanded " + std::to_string(expanded) + " states");
+    if (recursive_input)
+    {
+        require(work(Engine::trace_forward) > fixed_before,
+                "Repair skipped the fixed-position probe");
+        require(expanded == 0,
+                "Repair repeated the same driver-only search for " +
+                    std::to_string(expanded) + " Moving states");
+    }
+
+    else
+        require(expanded > 0 && expanded <= 32768,
+                "the standalone probe expanded " + std::to_string(expanded) + " states");
     require(driver.coord == alternate && load.coord == sink,
             "backward tracing did not find the alternate Takeoff");
     expectPath(mesh.route(task), expected);

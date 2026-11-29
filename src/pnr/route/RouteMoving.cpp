@@ -1615,6 +1615,8 @@ static int movingBranchLandingDst(const Wire &wire)
     return fpga::routeLandingDst(wire);
 }
 
+// Finish a placed Moving connection from a retained branch or the mapped driver LOCAL.
+// Called by RouteDesign::routeNetTaskImpl(), RouteDesign::routeFanoutConnection() and moveUnfinishedCellImpl().
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim, MovingForwardProbe forward_probe)
 {
@@ -1716,6 +1718,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (source.binding && source.net != task.net)
                 append_route(*source.binding);
     }
+    // The fixed-position trace has already searched from the driver LOCAL.
+    // Only a source-connected branch supplies a different start before Moving.
+    if (forward_probe == MovingForwardProbe::after_placed_driver_probe && anchors.empty())
+        return false;
+
     // A completed local-only sibling has no fabric branch point. Like a removed
     // seed, it must allow this task to establish the first physical takeoff.
     if (task.fanout && anchors.empty())
@@ -1983,7 +1990,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Leave search work for the endpoint relocation that follows this probe.
     const bool has_relocation_fallback =
         (router.moving_trunks_stage && !isIOBEndpoint(*task.from)) ||
-        forward_probe == MovingForwardProbe::before_endpoint_relocation;
+        forward_probe != MovingForwardProbe::normal;
     const size_t forward_expansion_limit = has_relocation_fallback ? moving_trace_budget : 0;
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
                      const auto &start_prefixes, bool immediate_only = false,

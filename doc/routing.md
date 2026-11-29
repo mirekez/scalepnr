@@ -291,8 +291,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      The placed forward probe shares a bounded expansion allowance across its
      candidate starts before the backward search. This also applies when
      Moving destinations calls `moveInputSources()` for a relocated sink.
-     Once that probe is exhausted, the backward search can find a Takeoff or
-     move the driver. When Trunks Moving moves the sink, its displaced
+     After the fixed-position driver probe fails, retained branches can
+     supply other starts. With no retained branch, the backward search can
+     find a Takeoff or move the driver. When Trunks Moving moves the sink, its displaced
      outputs also get one Repair attempt each before `sinkMoving()`.
    8.3. moving_trunks_move_grounding_preemption: **Find Grounding before moving the driver.**
      `moveUnfinishedTrunk()` first checks the sink's current placement. If
