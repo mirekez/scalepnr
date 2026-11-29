@@ -1262,6 +1262,9 @@ route remains with the sink instance route vector.
 When a route is committed, every tile touched by its wire fragments must
 reference the route net. When a net is unrouted, all tile references to that net
 must be cleared.
+Each authoritative binding registration records the first and last fragment
+positions touching the Tile. Update those positions as the route is published
+so the Tile's owner index reads only the relevant span.
 
 Each net also indexes physical route bindings by complete endpoint identity:
 source instance and pin, sink instance and pin, and route identity. Appending a

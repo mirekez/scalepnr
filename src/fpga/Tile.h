@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <optional>
 #include <limits>
@@ -48,6 +49,8 @@ struct Tile
     {
         rtl::Net* net = nullptr;
         uint64_t route_id = 0;
+        uint32_t first_fragment = 0;
+        uint32_t past_last_fragment = std::numeric_limits<uint32_t>::max();
     };
     // must have
     Coord coord;
@@ -115,7 +118,8 @@ struct Tile
     void clearRoutedNets();
     // Index physical bindings that touch this tile without scanning every
     // fanout binding stored by a shared logical net.
-    void addRoutedBinding(rtl::Net* net, uint64_t route_id);
+    void addRoutedBinding(rtl::Net* net, uint64_t route_id,
+                          size_t fragment = std::numeric_limits<size_t>::max());
     void removeRoutedBindings(rtl::Net* net);
 
     const std::string makeName() const
