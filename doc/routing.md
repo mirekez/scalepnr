@@ -248,6 +248,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      in a square spiral from the old sink Tile. The first packable position
      with usable Grounding is placed before the backward driver trace.
      The packing check includes live access for the sink's other inputs.
+     Endpoint selection also accepts a physically connected typed entry
+     when the compact terminal table has no path to its input LOCAL.
      Both compact and typed backward Grounding preserve JOINT reservations
      for packed inputs driven by a different signal.
      Moving the sink releases its old output tree. Reconnect the displaced
