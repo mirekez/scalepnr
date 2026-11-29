@@ -79,6 +79,77 @@ void checkReverseDepartureOrder(bool decoy_faces_anchor)
 // Called by case61() for the captured Arithmetic Pipeline and Spider departure orders.
 // Each decoy lane needs a physical landing, and each arrival needs a directed path into that lane.
 
+void checkLocalSharedDepartureBeforeReverse()
+{
+    Mesh mesh;
+    const Coord start{4, 4}, branch{5, 4}, finish{8, 4}, decoy{6, 3};
+    auto task = connection(mesh, {1, 4}, {9, 4});
+    const auto original = mesh.line({{1, 4}, {2, 4}, start, finish, {9, 4}});
+    const size_t binding = mesh.store(task, original);
+
+    auto &load = mesh.cell({5, 5}, "sibling", {{"I0", false}});
+    mesh.net(*task.from, "O", load, "I0", "request");
+    auto sibling = mesh.task(*task.net, *task.from, load);
+    sibling.fanout = true;
+    Route sibling_path(original.begin(), original.begin() + 3);
+    sibling_path.push_back(mesh.jump(start, branch, landing_node, 61));
+    sibling_path.push_back(mesh.jump(branch, {5, 5}, 61));
+    mesh.ground(sibling_path, {5, 5}, landing_node);
+    Route expected(original.begin(), original.begin() + 3);
+    expected.push_back(sibling_path[3]);
+    expected.push_back(mesh.jump(branch, {6, 4}, 61, 62));
+    expected.push_back(mesh.jump({6, 4}, {7, 4}, 62, 63));
+    expected.push_back(mesh.jump({7, 4}, finish, 63));
+    expected.insert(expected.end(), original.end() - 3, original.end());
+    mesh.jump(decoy, finish, 70);
+    for (int lane = 0; lane < 8; ++lane)
+        mesh.jump({5, 3}, decoy, 80 + lane, 70, lane);
+    mesh.finalize();
+    mesh.router.fanout_stage = true;
+    require(mesh.router.routeFanoutTask(sibling), "could not establish the shared departure");
+    mesh.router.fanout_stage = false;
+    expectPath(mesh.route(sibling), sibling_path);
+
+    mesh.cut(task, binding, start, original[3].jump);
+    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    mesh.finalize();
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, finish, 10);
+    pnr::Docking::prepareBackwardTrace(index);
+    size_t decoy_queries = 0;
+    const fpga::RepairIncomingSources incoming = [&](Coord at, fpga::CBNodeNameType type,
+        int id, const fpga::RepairIncomingSourceVisitor &visit)
+    {
+        decoy_queries += at == decoy && type == fpga::CB_NODE_DST && id == 70;
+        const auto first_decoy = [&](Coord from, fpga::CBNodeNameType kind, int src)
+        {
+            if (from == decoy)
+                visit(from, kind, src);
+        };
+        if (at == finish)
+            pnr::visitBackwardPhysicalSources(index, at, type, id, first_decoy);
+        pnr::visitBackwardPhysicalSources(index, at, type, id,
+            [&](Coord from, fpga::CBNodeNameType kind, int src)
+            {
+                if (at != finish || from != decoy)
+                    visit(from, kind, src);
+            });
+    };
+    // Preserve the physical incoming list with the unproductive predecessor first.
+    // Called by the early ingress check and the recursive reverse proof.
+    require(fpga::RouteRepair(*task.net, binding, {}, 96, 20, {}, {}, incoming)
+                .run(nullptr, &index.trace),
+            "the same-source jump did not lead to a free GAP bridge");
+    require(decoy_queries == 0,
+            "reverse Repair tried a decoy before following the local shared departure");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(sibling), sibling_path);
+    mesh.audit();
+}
+// Follow the only local same-source departure before walking backward from the retained DST.
+// Called by case61() for the shared first hop captured in the 5k Arithmetic Pipeline.
+// Each decoy lane supplies a distinct predecessor that the reverse search could expand.
+
 void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
 {
     Mesh m;
@@ -293,6 +364,7 @@ void case61()
     checkNearbyGapStaysLocal();
     checkReverseDepartureOrder(false);
     checkReverseDepartureOrder(true);
+    checkLocalSharedDepartureBeforeReverse();
     checkRetainedDstDetour(false);
     checkRetainedDstDetour(true);
     checkRetainedDstDetour(false, true);
