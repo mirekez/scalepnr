@@ -459,7 +459,7 @@ struct Docking
         const std::function<bool(const BackwardTerminalIngress &)> &visitor;
         size_t &remaining_expansions;
         const NodeMask &reserved_terminal_joints;
-        const std::array<NodeMask, fpga::CB_NODE_DST + 1> &reachable_from_dst;
+        const std::array<NodeMask, fpga::CB_NODE_DST + 1> &reachable_from_ingress;
 
         // Append terminal nodes from the root through the selected entry.
         // Called by TerminalSearch::enter() and recursively by appendNodes().
