@@ -182,12 +182,12 @@ void checkDeadlineOnNestedOutput()
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
     {
         return event.contains("DEADLINE_TASK") &&
-               event.contains("operation='traceMovingOutput'") &&
+               event.contains("operation='routeNetTask'") &&
                event.contains(output_task.net_name);
     }), "the deadline report omitted the active output connection");
     mesh.audit();
 }
-// Expire the output trace and check cancellation, placement, ownership, and net attribution.
+// Expire the output's placed Repair probe and check cancellation, ownership, and net attribution.
 // Called by case713() after checking cancellation inside recursive Moving Trunks.
 
 // Expire Moving destinations between selecting a forward anchor and entering its Crossbar.
