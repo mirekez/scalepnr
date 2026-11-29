@@ -156,7 +156,7 @@ void destination_retained_shared_ce_regression(bool foreign) {
     require(!r.routeNetTask(ordinary),"ordinary tracing reused the occupied input LOCAL");
     f.auditAll();
   }
-  bool done=r.repairMovedConnection(task, pnr::route_detail::MovingForwardProbe::before_endpoint_relocation);
+  bool done=r.repairMovedConnection(task);
   std::fprintf(stderr,"RETAINED_SHARED_CE done=%d foreign=%d continuations=%zu\n",
       done,foreign,size_t(r.route_stats.continuation_attempts));
   if(foreign) {require(!done,"borrowed a foreign CE terminal");f.auditAll();return;}
@@ -175,3 +175,5 @@ void destination_retained_shared_ce_regression(bool foreign) {
       !f.tile({37,20}).cb.dst_busy.jump.testBit(193),"obsolete private prefix leases survived");
   f.auditAll();
 }
+// Verify shared CE reuse at a moved register and rejection of a foreign source.
+// Called by fpga.destination_retained_shared_ce and fpga.destination_retained_shared_ce_foreign.
