@@ -30,6 +30,7 @@ set(routing_engine_cases
     7.7_nested_trunk_displaced_fanout
     7.8_restore_takeoff_after_failed_repair
     7.9_pending_generic_before_sibling
+    7.10_watchdog_after_moving_requeue
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
