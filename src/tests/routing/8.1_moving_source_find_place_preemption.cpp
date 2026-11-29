@@ -61,6 +61,14 @@ void checkDriverPlacement()
     m.arc(selected, fpga::CB_NODE_JOINT, first, fpga::CB_NODE_LOCAL, relay);
     m.arc(selected, fpga::CB_NODE_LOCAL, relay, fpga::CB_NODE_JOINT, last);
     m.arc(selected, fpga::CB_NODE_JOINT, last, fpga::CB_NODE_SRC, departure.jump);
+    constexpr int decoy = 150, layers = 13;
+    for (int branch : {0, 1})
+        m.arc(selected, fpga::CB_NODE_LOCAL, output_local, fpga::CB_NODE_JOINT, decoy + branch);
+    for (int layer = 0; layer + 1 < layers; ++layer)
+        for (int first_branch : {0, 1})
+            for (int next_branch : {0, 1})
+                m.arc(selected, fpga::CB_NODE_JOINT, decoy + 2 * layer + first_branch,
+                      fpga::CB_NODE_JOINT, decoy + 2 * (layer + 1) + next_branch);
     m.finalize();
     require(!pnr::localSearchOutputs(*tile.cb_type, output_local) &&
                 pnr::isRoutableOutputLocal(tile, output_local),
@@ -81,6 +89,12 @@ void checkDriverPlacement()
                 route[3].to_node == last && route[4].to_node == departure.jump &&
                 route[5].from_node == departure.jump,
             "Moving Trunks omitted the typed driver LOCAL chain");
+    const auto before_impossible = work(Engine::docking_forward);
+    pnr::BackwardTakeoffChoice impossible;
+    require(!m.router.routeOutTry(driver, tile, mux_position, "O", tile, departure.jump + 1,
+                                 impossible) &&
+                work(Engine::docking_forward) - before_impossible == 2 * layers + 1,
+            "Takeoff to an unreachable SRC re-expanded reconverging JOINT paths");
     m.audit();
 }
 

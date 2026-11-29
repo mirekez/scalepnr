@@ -160,11 +160,15 @@ void checkDeadlineAfterPublishedMove()
             "a nested input reported a hard failure instead of returning the expired stage: " + reason);
     require(sink.coord == selected && driver.coord == driver_new,
             "deadline cancellation discarded a published endpoint placement");
+    require(reason.contains("recursive input") && reason.contains(nested_task.net_name),
+            "the cancelled placed probe did not return the active input connection: " + reason);
     expectPath(mesh.route(trigger_task), grounded);
     expectPath(mesh.route(driver_task), other);
     require(!router.routeTaskIsComplete(nested_task), "the expired input was marked complete");
     mesh.audit();
 }
+// Check the cancelled input identity and the two routes already published by Moving.
+// Called by case713() for cancellation during the nested placed probe.
 
 void checkDeadlineOnNestedOutput()
 {

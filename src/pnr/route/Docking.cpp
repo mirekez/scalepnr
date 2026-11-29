@@ -1116,7 +1116,7 @@ std::span<const BackwardResolveSource> indexedReverseLandings(
 
 } // namespace
 
-// Visit a mapped LOCAL's typed paths inside the current Moving Crossbar.
+// Visit each reachable typed node once inside the current Moving Crossbar.
 // Called by RouteDesign::moveUnfinishedCellImpl() and RouteDesign::routeOutTry().
 bool Docking::visitLocalEndpoint(
     fpga::Tile &tile, int local, LocalSearchDirection direction, RouteNetBudget *budget,
@@ -1125,6 +1125,7 @@ bool Docking::visitLocalEndpoint(
 {
     using namespace fpga;
     const bool output = direction == LocalSearchDirection::output;
+    std::array<NodeMask, CB_NODE_DST + 1> checked;
     const auto enter = [&](const TypedGroundingPath &path)
     {
         if (!RouteNetBudget::enterSearch(budget) || InputRepairBudget::stopped())
@@ -1137,6 +1138,12 @@ bool Docking::visitLocalEndpoint(
     };
     const auto follow = [&](const TypedGroundingPath &, const BackwardTerminalNode &node)
     {
+        // Endpoint acceptance and availability depend only on the typed node
+        // and the lease state, which stays fixed throughout this probe.
+        auto &nodes = checked[node.type];
+        if (nodes.testBit(node.node))
+            return false;
+        nodes.setBit(node.node);
         return available(node);
     };
     const TypedGroundingSearch search{tile.coord, 0, nullptr, enter, follow,
