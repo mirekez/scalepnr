@@ -232,8 +232,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Moving task dispatcher. It checks the current Grounding before moving
      the cell and changing its other connections.
      When blocking Repair releases a net and a queued task has no committed or
-     free Takeoff, the same dispatcher runs the trunk search after trying the
-     current endpoints. It can recover an occupied Takeoff at the driver or
+     free Takeoff, the same dispatcher bounds the placed forward probe before
+     the backward trunk search, including for frozen sinks. It can recover an
+     occupied Takeoff at the driver or
      move the driver after verifying Grounding.
      While a focus is active, a released trunk can use the same backward search
      when its physical driver, including the owner of an adapter, is the focus.
