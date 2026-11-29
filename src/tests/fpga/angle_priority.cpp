@@ -475,18 +475,21 @@ void testForwardBridgePriority()
     constexpr int second_west_joint = 24;
     constexpr int reverse_only_joint = 25;
     constexpr int south_local = 26;
+    constexpr int east_joint = 27;
     const int east = encodeJump(4, -4, 0);
     const int west = encodeJump(-4, 0, 4);
     const int south_west = encodeJump(-4, 4, 0);
     const int reverse_only = encodeJump(-2, 0, 0);
     auto cb = makeCrossbar({east, west, south_west, reverse_only}, arrival);
     cb.dst_src[arrival].jump = bit(east);
-    cb.dst_joint[arrival].joint = bit(west_joint) | bit(second_west_joint) | bit(reverse_only_joint);
+    cb.dst_joint[arrival].joint = bit(west_joint) | bit(second_west_joint) |
+                                  bit(reverse_only_joint) | bit(east_joint);
     cb.joint_src[west_joint].jump = bit(west);
     cb.joint_src[second_west_joint].jump = bit(west);
+    cb.joint_src[east_joint].jump = bit(east);
     cb.src_joint[reverse_only].joint = bit(reverse_only_joint);
     cb.dst_local[arrival].local = bit(south_local);
-    cb.local_src[south_local].jump = bit(south_west);
+    cb.local_src[south_local].jump = bit(south_west) | bit(east);
     cb.rebuildOutgoingSrcs();
 
     const auto masks = pnr::forwardSearchMasks(cb, fpga::CB_NODE_DST, arrival);
@@ -511,8 +514,10 @@ void testForwardBridgePriority()
                 choice.bridge.node == south_local,
             "the cursor did not rank the available LOCAL transit exit");
     choice = next();
-    require(choice.node == east && choice.bridge.node < 0 && next().node < 0,
-            "the cursor repeated a choice or followed a reverse-only arc");
+    require(choice.node == east && choice.bridge.node < 0,
+            "the eastward SRC did not use its free direct arc");
+    require(next().node < 0,
+            "the cursor repeated the direct SRC through a bridge or followed a reverse-only arc");
 
     cursor = {};
     state.joint_busy.jump = bit(west_joint);
