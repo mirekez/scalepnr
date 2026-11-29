@@ -40,6 +40,7 @@ void case79();
 void case710();
 void case711();
 void case712();
+void case713();
 void case714();
 void case81();
 void case82();
@@ -101,6 +102,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.10_watchdog_after_moving_requeue", case710},
         Test{"7.11_moving_prefers_nearby_branch", case711},
         Test{"7.12_moving_reports_rejected_destination", case712},
+        Test{"7.13_moving_preserves_deadline_cancellation", case713},
         Test{"7.14_moving_checks_later_grounding_before_detour", case714},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},

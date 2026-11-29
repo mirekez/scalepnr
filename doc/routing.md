@@ -475,6 +475,8 @@ suffix to its designated Moving stage. The current stage keeps trying its other
 tasks until each one completes or is queued for Moving. A stage deadline or
 watchdog cancellation sends the remaining work to the same queue. Terminal
 failures in Clock, Const and Moving are hard failures.
+A cancelled Moving placement returns to the stage scheduler for its deadline
+or watchdog report.
 Rejected choices inside a still-active task are not task failures. Failure reports preserve live state and show the failed path, node ownership and a highlighted routing PNG.
 
 The global execution contract is [run-based PnR](pnr.md). Routing must

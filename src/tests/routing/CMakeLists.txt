@@ -34,6 +34,7 @@ set(routing_engine_cases
     7.10_watchdog_after_moving_requeue
     7.11_moving_prefers_nearby_branch
     7.12_moving_reports_rejected_destination
+    7.13_moving_preserves_deadline_cancellation
     7.14_moving_checks_later_grounding_before_detour
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
