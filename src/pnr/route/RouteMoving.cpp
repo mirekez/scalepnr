@@ -1407,18 +1407,16 @@ incompleteMovingSourceBindings(RouteDesign &router, rtl::Inst &inst,
     return result;
 }
 
-// Return only the contiguous, live fabric starting at the stationary driver's actual output.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeNetTaskImpl() and traceMovingConnection().
-//
-// Checking a busy final DST alone could admit a detached tail or somebody else's lease. Inspect each prefix
-// once, before placement probes.
-size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding)
+// Owner proofs are shared by bindings of one physical source while the route tree is read.
+using MovingPrefixOwnerProofs = std::unordered_map<Tile *, std::unordered_map<unsigned, bool>>;
+
+static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
+                                        MovingPrefixOwnerProofs *owner_proofs)
 {
     const auto *route = fpga::routeBindingStorage(binding);
     if (!route || !binding.from || !binding.from->tile.peer)
         return 0;
     auto &device = fpga::Device::current();
-    const std::string source = sourceRouteKey(binding.from, binding.from_port);
     auto owned = [&](Tile &tile, fpga::CBNodeNameType type, int node,
                      bool source_reference = false)
     {
@@ -1435,18 +1433,24 @@ size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding)
         if (!mask.testBit(node) &&
             !(source_reference && type == fpga::CB_NODE_LOCAL))
             return false;
-        const auto owners = fpga::findNetOwnersByNode(tile, type, node);
-        if (owners.empty())
-            return false;
-        for (const auto &owner : owners)
+        const auto match = [&](const fpga::NetRouteRef &owner)
         {
             const auto &other = owner.net->routes[owner.binding_index];
-            if (sourceRouteKey(other.from, other.from_port) != source)
-                return false;
-        }
-
-        return true;
+            return samePhysicalSource(other.from, other.from_port,
+                                      binding.from, binding.from_port);
+        };
+        // Route registrations are unchanged while the caller gathers anchors.
+        if (!owner_proofs)
+            return fpga::allNetOwnersMatch(tile, type, node, match);
+        auto &proofs = (*owner_proofs)[&tile];
+        const auto [entry, inserted] =
+            proofs.try_emplace(unsigned(type) * CB_MAX_NODES + node);
+        if (inserted)
+            entry->second = fpga::allNetOwnersMatch(tile, type, node, match);
+        return entry->second;
     };
+    // Check a typed live lease and prove that its registered owners share this source.
+    // Called for the departure, arrival and optional JOINTs by movingConnectedPrefixSize().
 
     size_t keep = 0;
     const Wire *previous = nullptr;
@@ -1547,6 +1551,15 @@ size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding)
 
     return keep;
 }
+// Verify the contiguous fabric against live leases and same-source owners.
+// Called by the single-binding prefix checks and retained anchor gathering in traceMovingConnection().
+
+size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding)
+{
+    return movingConnectedPrefixSize(binding, nullptr);
+}
+// Return the driver's live prefix when checking one binding outside anchor gathering.
+// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeNetTaskImpl() and traceMovingConnection().
 
 // Derive the Moving attempt limit from the active cell count.
 // Called by RouteDesign::routeDesign().
@@ -1651,48 +1664,54 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     RouteStartNodes anchors;
     std::vector<std::pair<const std::vector<Wire> *, size_t>> prefixes;
-    std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash> seen;
-    auto append_route = [&](rtl::NetRouteBinding &binding)
     {
-        if (!samePhysicalSource(binding.from, binding.from_port, task.from,
-                                task.from_port))
-            return;
-        const auto *route = fpga::routeBindingStorage(binding);
-        if (!route)
-            return;
-        const size_t connected = movingConnectedPrefixSize(binding);
-        for (size_t count = 1; count <= connected; ++count)
+        std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash> seen;
+        MovingPrefixOwnerProofs owner_proofs;
+        auto append_route = [&](rtl::NetRouteBinding &binding)
         {
-            const auto &wire = (*route)[count - 1];
-            if (wire.type == Wire::WIRE_GAP)
-                break;
-            const int dst = movingBranchLandingDst(wire);
-            if (dst < 0)
-                continue;
-            auto *tile = fpga::Device::current().getTile(wire.to.x, wire.to.y);
-            if (!tile || !tile->cb_type ||
-                (wire.landing_unrouted && tile->cb.dst_busy.jump.testBit(dst)) ||
-                !seen.insert({wire.to.x, wire.to.y, dst}).second)
-                continue;
-            // Copy only the selected prefix after tracing, not every prefix of
-            // a long tree. No live route is changed while these references are
-            // used.
-            anchors.emplace_back(tile, dst, fpga::CB_NODE_DST);
-            prefixes.emplace_back(route, count);
-        }
+            if (!samePhysicalSource(binding.from, binding.from_port, task.from,
+                                    task.from_port))
+                return;
+            const auto *route = fpga::routeBindingStorage(binding);
+            if (!route)
+                return;
+            const size_t connected =
+                movingConnectedPrefixSize(binding, &owner_proofs);
+            for (size_t count = 1; count <= connected; ++count)
+            {
+                const auto &wire = (*route)[count - 1];
+                if (wire.type == Wire::WIRE_GAP)
+                    break;
+                const int dst = movingBranchLandingDst(wire);
+                if (dst < 0)
+                    continue;
+                auto *tile = fpga::Device::current().getTile(wire.to.x, wire.to.y);
+                if (!tile || !tile->cb_type ||
+                    (wire.landing_unrouted && tile->cb.dst_busy.jump.testBit(dst)) ||
+                    !seen.insert({wire.to.x, wire.to.y, dst}).second)
+                    continue;
+                // Copy only the selected prefix after tracing, not every prefix of
+                // a long tree. No live route is changed while these references are
+                // used.
+                anchors.emplace_back(tile, dst, fpga::CB_NODE_DST);
+                prefixes.emplace_back(route, count);
+            }
+        };
+        // Add each usable branch point from one physically connected source binding.
+        // Called for the task Net and indexed sibling Nets by traceMovingConnection().
+        // A loop is needed because each fragment names a separate Tile and typed landing lease.
 
-    };
-
-    // An incomplete task may retain a usable source prefix, never a detached
-    // tail.
-    for (auto &binding : task.net->routes)
-        append_route(binding);
-    const auto seed_bindings =
-        completeIndexedFanoutSeedBindings(router, *task.from, task.from_port);
-    // The task Net's complete and partial bindings were already checked.
-    for (const auto &source : seed_bindings)
-        if (source.binding && source.net != task.net)
-            append_route(*source.binding);
+        // An incomplete task may retain a usable source prefix, never a detached
+        // tail.
+        for (auto &binding : task.net->routes)
+            append_route(binding);
+        const auto seed_bindings =
+            completeIndexedFanoutSeedBindings(router, *task.from, task.from_port);
+        // The task Net's complete and partial bindings were already checked.
+        for (const auto &source : seed_bindings)
+            if (source.binding && source.net != task.net)
+                append_route(*source.binding);
+    }
     // A completed local-only sibling has no fabric branch point. Like a removed
     // seed, it must allow this task to establish the first physical takeoff.
     if (task.fanout && anchors.empty())
