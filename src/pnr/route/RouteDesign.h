@@ -768,9 +768,10 @@ struct RouteDesign
     // Called by performMovingRelocation() and routeTaskOrFail(), with calls in
     // 7.8_restore_takeoff_after_failed_repair.cpp, moving_test.cpp and source_candidate_inputs.cpp.
     bool movingSourceNeedsRelocation(const RouteTask &task) const;
-    // Release this net and queue each bound sink after Repair exhaustion.
-    // Called by blocking Repair and by Moving for displaced outputs and Const loads, with a call in 7.8_restore_takeoff_after_failed_repair.cpp.
-    void unrouteFailedRepair(rtl::Net &net);
+    // Release the failed driver's source tree or the failed distributed Const net and queue its sinks.
+    // Called by BlockingRouteRepair::constRepair(), BlockingRouteRepair::finish(), moveUnfinishedCellImpl() and routeConstantTasksImmediately(), with calls in 7.8_restore_takeoff_after_failed_repair.cpp and 7.9_pending_generic_before_sibling.cpp.
+    void unrouteFailedRepair(rtl::Net &net, rtl::Inst *from = nullptr,
+                             const std::string &from_port = {});
     // Count every routed branch that starts from the same physical source pin.
     // Used in moving_test.cpp.
     // Counts depend on the binding records associated with each candidate net.
@@ -790,6 +791,12 @@ struct RouteDesign
                              bool fanout = false,
                              bool include_empty_bindings = true,
                              bool repair_cuts = false);
+    // Release the driver's bindings across logical aliases and queue its sinks.
+    // Called by unrouteSourceTree() and unrouteFailedRepair().
+    size_t unrouteSourceTreeImpl(rtl::Net &seed_net, rtl::Inst *from,
+                                 const std::string &from_port,
+                                 std::vector<RouteTask> *tasks, bool fanout,
+                                 bool include_empty_bindings, bool repair_cuts);
     // Route an unfinished input at a new sink placement with blocking route repair.
     // Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::performMovingRelocation(), with
     // calls in 7.0_moving_destination_find_branch.cpp, 7.2_moving_destination_preempt_place.cpp,
@@ -1100,11 +1107,11 @@ bool sameRouteTask(const RouteDesign::RouteTask &left,
 // Called by RouteDesign::retireCompletedMovingTasks() and RouteDesign::routeDesign().
 // Duplicate tasks carry retry state that must be merged with their individual queue entries.
 void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks);
-// Finish a placed Moving connection from its live tree or mapped driver output.
+// Finish a placed Moving connection from a nearby live branch or the mapped driver output.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
-// moving_terminal_ownership.cpp.
+// moving_terminal_ownership.cpp and 7.11_moving_prefers_nearby_branch.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim = true);
 class TaskCongestionDiagnostic

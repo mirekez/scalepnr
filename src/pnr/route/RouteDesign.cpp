@@ -5929,38 +5929,63 @@ void RouteDesign::noteRouteTaskRetired()
     routeStageSearchCancelled();
 }
 
-// Release a failed Repair's entire logical net and queue a fresh task for every live binding.
-// Used by blocking transit and Const Repair and by Moving when a displaced output cannot reconnect.
-// Each binding has its own endpoints and each physical source needs its own first trunk task.
-void RouteDesign::unrouteFailedRepair(rtl::Net &net)
+// Release the failed driver's source tree or the failed distributed Const net and queue its sinks.
+// Called by BlockingRouteRepair::constRepair(), BlockingRouteRepair::finish(), moveUnfinishedCellImpl() and routeConstantTasksImmediately(), with calls in 7.8_restore_takeoff_after_failed_repair.cpp and 7.9_pending_generic_before_sibling.cpp.
+// Each outstanding cut refers to its own live binding, and each Const load needs its own queued task.
+void RouteDesign::unrouteFailedRepair(rtl::Net &net, rtl::Inst *from,
+                                     const std::string &from_port)
 {
-    fpga::unrouteNet(net);
+    PNR_ASSERT(net.distributed_source || (from && !from_port.empty()),
+               "ordinary Repair release needs a physical driver and port");
     fanout_branch_indexes.clear();
     route_changed = true;
 
-    // All outstanding cuts on this net now belong to the ordinary tasks.
+    const auto released_cut = [&](const fpga::Tile::RoutedBinding &cut)
+    {
+        if (!cut.net)
+            return false;
+        if (net.distributed_source)
+            return cut.net == &net;
+        if (cut.net->distributed_source)
+            return false;
+        const size_t index = cut.net->findRouteBindingById(cut.route_id);
+        if (index >= cut.net->routes.size())
+            return false;
+        const auto &binding = cut.net->routes[index];
+        return samePhysicalSource(binding.from, binding.from_port, from, from_port);
+    };
+
+    // The ordinary scheduler takes over only the cuts whose routes this call releases.
     for (auto *scope = active_route_repair; scope; scope = scope->previous)
     {
         for (auto &cut : scope->cuts)
-            if (cut.net == &net)
+            if (released_cut(cut))
                 cut.net = nullptr;
         for (auto &cut : scope->const_cuts)
-            if (cut.binding.net == &net)
+            if (released_cut(cut.binding))
                 cut.binding.net = nullptr;
     }
 
-    std::unordered_set<std::string> sources;
+    if (!net.distributed_source)
+    {
+        // Each bus bit has its own source tree. A failed Repair releases only
+        // that driver's Takeoff, retained islands, Grounding and Fanouts.
+        const size_t queued = unrouteSourceTreeImpl(net, from, from_port, nullptr,
+            /*fanout=*/false, /*include_empty_bindings=*/true, /*repair_cuts=*/false);
+        PNR_LOG1("ROUT", "Repair unrouted source='{}' port='{}' net='{}' queued_tasks={}",
+                 from->makeName(FULL_NAME_LIMIT), from_port, net.makeName(FULL_NAME_LIMIT), queued);
+        return;
+    }
+
+    fpga::unrouteNet(net);
     const size_t before = pending_route_todo.size();
     for (const auto &binding : net.routes)
     {
         if (netBindingIsVoid(net, binding) || !binding.from || !binding.to || binding.route_name.empty())
             continue;
-        const bool fanout = !net.distributed_source &&
-            (!sources.insert(sourceRouteKey(binding.from, binding.from_port)).second ||
-             sourceTreeHasCompleteExit(*binding.from, binding.from_port));
         enqueueRouteTask(RouteTask{.from = binding.from, .to = binding.to, .net = &net,
                                    .from_port = binding.from_port, .to_port = binding.to_port,
-                                   .net_name = binding.route_name, .fanout = fanout,
+                                   .net_name = binding.route_name,
                                    .distributed_one = net.distributed_one}, pending_route_todo);
     }
     PNR_LOG1("ROUT", "Repair unrouted net='{}' queued_tasks={}", net.makeName(FULL_NAME_LIMIT),
@@ -6012,21 +6037,11 @@ size_t RouteDesign::sourceTreeRouteCount(rtl::Net &seed_net, rtl::Inst *from,
 }
 
 
-// Unroute all bindings driven by one physical source port and queue the trunk and its Fanouts.
+// Unroute a relocated source and queue its sinks while preserving active parent connections.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
 // RouteDesign::prepareRouteTaskEndpoints() and moveTrunkSink(), with calls in grounding_preemption.cpp and
 // moving_test.cpp.
-//
-// Moving source-tree subsequence:
-// 1. Collect every physical binding driven by one source port across logical
-// nets.
-// 2. Atomically release all surviving leases belonging to that source tree.
-// 3. Requeue every binding, including routes already emptied by earlier
-// cleanup.
-// 4. Assign the first task as Generic and all remaining tasks as Fanouts.
-// 5. Generic rebuilds the takeoff/trunk, then Fanouts rebuild the dependent
-// branches. This keeps route leases and scheduler work atomic during relocation
-// or preemption.
+// Each enclosing repair scope has a separate requester that may own the source already.
 size_t RouteDesign::unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
                                       const std::string &from_port,
                                       std::vector<RouteTask> *tasks,
@@ -6048,6 +6063,17 @@ size_t RouteDesign::unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
                 routeTaskIsComplete(outer->request))
                 return 0;
 
+    return unrouteSourceTreeImpl(seed_net, from, from_port, tasks, fanout,
+                                include_empty_bindings, repair_cuts);
+}
+
+// Release the driver's bindings across logical aliases and queue its sinks.
+// Called by unrouteSourceTree() and unrouteFailedRepair().
+size_t RouteDesign::unrouteSourceTreeImpl(rtl::Net &seed_net, rtl::Inst *from,
+                                         const std::string &from_port,
+                                         std::vector<RouteTask> *tasks, bool fanout,
+                                         bool include_empty_bindings, bool repair_cuts)
+{
     indexSourceRoute(&seed_net, from, from_port);
     auto indexed = source_route_nets.find(sourceRouteKey(from, from_port));
     PNR_ASSERT(indexed != source_route_nets.end(),
@@ -6065,7 +6091,7 @@ size_t RouteDesign::unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
     std::vector<RouteTask> source_tasks;
     for (rtl::Net *net : nets)
     {
-        if (!net)
+        if (!net || net->distributed_source != seed_net.distributed_source)
         {
             continue;
         }
@@ -6099,7 +6125,7 @@ size_t RouteDesign::unrouteSourceTree(rtl::Net &seed_net, rtl::Inst *from,
             // Basic already holds every empty sibling in its deferred Fanout
             // queue; only bindings that owned physical state need another
             // scheduler task.
-            if (!include_empty_bindings && !owns_route)
+            if (netBindingIsVoid(*net, binding) || (!include_empty_bindings && !owns_route))
             {
                 continue;
             }

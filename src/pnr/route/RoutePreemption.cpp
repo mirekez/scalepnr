@@ -4300,14 +4300,14 @@ void RouteDesign::BlockingRouteRepair::constRepair()
     const_cuts.clear();
 }
 
-// Finish every cut in the requesting call or release its whole net for ordinary routing.
+// Finish every cut or release the affected source tree for ordinary routing.
 // Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
 // RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedDestination(),
 // RouteDesign::moveUnfinishedTrunk(), RouteDesign::moveUnfinishedTrunkImpl(), RouteDesign::repairCutRoute(),
 // RouteDesign::repairTaskGaps(), RouteDesign::routeFanoutTask(), RouteDesign::routeNetTask(),
 // RouteDesign::routeTaskBatch() and RouteDesign::routeTaskOrFail(), with calls in 5.1_repair_after_cut.cpp and
 // partial_preemption.cpp.
-// Each cut identifies a separate live binding whose repair may release other cuts on that net.
+// Each cut identifies a separate live binding whose Repair may release other cuts from the same driver.
 bool RouteDesign::BlockingRouteRepair::finish(bool completed)
 {
     if (cuts.empty() && const_cuts.empty())
@@ -4331,7 +4331,7 @@ bool RouteDesign::BlockingRouteRepair::finish(bool completed)
                        .endpoints_prepared = true};
         if (!router.routeTaskIsComplete(task) &&
             (router.route_stage_failed || !router.repairCutRoute(task, index, hard_failure)))
-            router.unrouteFailedRepair(net);
+            router.unrouteFailedRepair(net, task.from, task.from_port);
     }
     cuts.clear();
     return request_routed && !router.route_stage_failed && router.routeTaskIsComplete(request);

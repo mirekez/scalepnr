@@ -1549,11 +1549,11 @@ static bool fixedInputHasUsablePredecessor(Tile &tile, int pin,
     });
 }
 
-// Finish a placed Moving connection from its live tree or mapped driver output.
+// Finish a placed Moving connection from a nearby live branch or the mapped driver output.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
-// moving_terminal_ownership.cpp.
+// moving_terminal_ownership.cpp and 7.11_moving_prefers_nearby_branch.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim)
 {
@@ -1709,6 +1709,23 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     // Physical jumps land at the mapped Crossbar, which can be beside the placed resource.
     const Coord sink_aim = (*target)->coord;
+    if (anchors.size() > 1)
+    {
+        using BranchStart = std::pair<RouteStartNodes::value_type, decltype(prefixes)::value_type>;
+        std::vector<BranchStart> ranked;
+        ranked.reserve(anchors.size());
+        for (size_t i = 0; i < anchors.size(); ++i)
+            ranked.emplace_back(anchors[i], prefixes[i]);
+        std::ranges::stable_sort(ranked, {}, [&](const BranchStart &entry)
+        {
+            const auto &[start, prefix] = entry;
+            return std::tuple{routeDistance(std::get<0>(start)->coord, sink_aim),
+                              prefix.second};
+        });
+        for (size_t i = 0; i < ranked.size(); ++i)
+            std::tie(anchors[i], prefixes[i]) = ranked[i];
+    }
+
     auto endpoint = [&](Tile &tile, int pin)
     {
         Wire wire;
@@ -5527,7 +5544,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 moveUnfinishedDestination(output, nullptr, &reason, false))
                 continue;
 
-            unrouteFailedRepair(*output.net);
+            unrouteFailedRepair(*output.net, output.from, output.from_port);
             if (route_stage_failed)
                 return false;
         }

@@ -135,12 +135,13 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `BlockingRouteRepair::finish()` calls `repairCutRoute()` for each cut
      binding. For a retained GAP, that calls `repairTaskGapsImpl()` and
      `fpga::repairNetRouteGaps()`. A binding without a retained GAP goes
-     through `routeNetTask()`. When Repair exhausts its alternatives, unroute
-     the entire affected net. Release its Takeoff, retained islands, Grounding
-     and sibling branches, preserving leases with surviving owners. Queue every
-     live binding through the ordinary task scheduler. The first load of each
-     source without a surviving trunk rebuilds the trunk, and the other loads
-     return as Fanouts. If this happens during Fanouts, continue routing
+     through `routeNetTask()`. When Repair exhausts its alternatives, release
+     the affected physical driver's Takeoff, retained islands, Grounding and
+     sibling branches across its logical aliases. An RTL bus can hold several
+     independent drivers, each with its own routes and outstanding cuts.
+     Queue the released tree's first load to rebuild its trunk and the other
+     loads as Fanouts. Const continues to release the distributed net.
+     If this happens during Fanouts, continue routing
      suffixes whose sources still have trunks. Moving destinations takes the
      queued replacement trunk before its dependent suffixes.
      This is the only way Repair may defer work. List each new preemption
@@ -183,7 +184,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      and call `preemptTakeoff()` after `repairFromSource()` proves its suffix.
      Share the remaining source label allowance among eligible occupied exits.
      Leave unused labels available to subsequent exits.
-     Any cuts and exhausted repairs follow the whole-net rule in item 5.1.
+     Any cuts and exhausted repairs follow the source-tree release in item 5.1.
 7. RouteMoving.cpp moving Destination forward fast trace
    7.0. moving_destination_find_branch: **Select a Fanout branch point.**
      `moveUnfinishedCell()` tries the indexed source-connected branches first.
@@ -227,6 +228,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      moves an input driver during Moving destinations, its former outputs
      resume as deferred branches of the current stage. Their replacement
      paths must use the driver's new Takeoff.
+   7.11. **Nearby branches for placed inputs.** The forward Moving trace
+     tries retained branch points in distance order from the sink Crossbar.
+     Equal distances favor the shorter retained prefix.
 8. RouteMoving.cpp Moving Trunks backward fast trace
    8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
      calls `traceBackwardToTakeoff()` to start with local search and trace
@@ -861,7 +865,7 @@ input does not require leaving that Tile. Existing same-signal prefixes remain
 shared; new extensions must not steal resources from other signals.
 Failure to complete a selected suffix sends it to Moving destinations without
 leasing a speculative partial route. Fanouts continues with other branches that
-still have source trunks. If Repair releases the whole net, the replacement
+still have source trunks. If Repair releases a source tree, the replacement
 Generic trunk and its dependent siblings follow the handoff in item 5.1.
 
 ### 6. Moving Destinations

@@ -23,7 +23,7 @@ static void restoreMovingSeed(bool deferred)
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    router.unrouteFailedRepair(*trunk.net);
+    router.unrouteFailedRepair(*trunk.net, trunk.from, trunk.from_port);
     require(router.pending_route_todo.size() == 1 &&
                 !router.sourceTreeHasCompleteExit(*trunk.from, trunk.from_port) &&
                 !router.movingSourceNeedsRelocation(trunk),
