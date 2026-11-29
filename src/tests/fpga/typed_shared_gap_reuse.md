@@ -21,10 +21,10 @@ route proves the exact typed connection from the reached DST.
 - Verify the trace names the reached DST and the donor's occupied SRC.
 - Audit leases after the probe and again after removing both bindings.
 
-The wrong-arrival fixture expands two GAP states and never starts at the
-driver. A shared departure needs a proof for this specific arrival.
+The wrong-arrival fixture expands two GAP states and visits one physical jump.
+The busy SRC is masked before traversal because no shared proof starts at this DST.
 
 ## History
 
 Added for typed same-source reuse and wrong-arrival rejection.
-The wrong-arrival check now enforces the GAP-only Repair policy.
+The wrong-arrival check also verifies early filtering in the shared search.

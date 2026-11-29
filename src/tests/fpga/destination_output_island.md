@@ -15,16 +15,16 @@ The captured output Takeoff enters a closed component short of its load.
 
 - The trigger reaches its input after the cluster moves.
 - The generated output endpoint stays with its driver at the new placement.
-- The original output load stays at its fixed placement.
+- The output load stays at its old placement after all sink candidates fail.
 - The closed output releases its saved route and Grounding lease.
-- Its driver, sink and ports identify exactly one ordinary pending trunk.
-- Moving returns success with the triggering input complete.
+- The hard failure identifies the unresolved output and its sink search.
+- The triggering input remains complete and no output restart is queued.
 
 ## Failure signal
 
-An empty route without a pending task would lose the output connection.
+Returning success would leave an incident output disconnected after Moving.
 The final audit checks all physical leases and registered owners.
 
 ## History
 
-Added ordinary trunk handoff checks for an unreachable relocated output.
+Updated for synchronous output Repair followed by sink Moving.

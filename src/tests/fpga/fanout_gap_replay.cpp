@@ -7323,9 +7323,10 @@ void typed_shared_gap_reuse_regression() {
               gap_failure.find("GAP_FAILURE_OWNER net=\"signal_9782\"") != std::string::npos &&
               gap_failure.find("same_source=1") != std::string::npos,
           "wrong-arrival failure diagnostic missed the same-source donor at the reached hub");
-  require(stats[C::gap_busy_src] > 0 && stats[C::source_calls] == 0 &&
+  require(stats[C::gap_edges] == 1 && stats[C::shared_edge_checks] == 0 &&
+              stats[C::source_calls] == 0 &&
               stats[C::gap_expanded] == 2,
-          "wrong incoming DST borrowed a same-source SRC from another branch");
+          "the search considered a departure without a shared path from this DST");
   require(!complete && fpga::hasRouteGaps(route) && f.state() == before,
           "rejected wrong-arrival bridge changed its retained route");
   std::ostringstream donor_after;
