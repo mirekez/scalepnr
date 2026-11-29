@@ -8,23 +8,23 @@ Fixture
 - Keep a completed trigger trunk from a stationary register.
 - Move a sink with an independent input and an existing output.
 - Give its independent input a numeric Takeoff toward the new Tile.
-- Give the foreign transit a bypass to a different DST on the same input.
+- Install a foreign transit whose bypass reaches its original Grounding DST.
 - Register the owning binding of every occupied node.
 
 Checks
 
-- Run the real Destination Moving entry point.
-- Require zero expansions by the retired input proof.
+- Run Destination Moving and require zero expansions by the retired input proof.
 - Require the trigger, independent input, and output to be complete on return.
-- Require the failed GAP to release the foreign transit and queue one restart.
-- Dispatch the restart and check that its bypass preserves the requester.
+- Require on-return exact GAP Repair through the bypass and no queued transit restart.
+- Verify the preserved transit Takeoff and Grounding alongside the requester.
 - Audit the relocated and stationary endpoints against their live routes.
 - Use the topology control to distinguish an available path from a cut.
 - Exercise the ordinary completed transit eligibility checks.
 - Preserve stationary endpoint placements in the open control.
 - Check the route and lease registries for orphan or conflicting owners.
 - Keep placement and routing checks within the same operation.
-- The alternate Grounding stays available beside the saturated unrelated component.
+- The exact bypass stays available beside the saturated unrelated component.
 
 History
-The saturated control keeps the restart path beside the unrelated search component.
+
+- Check exact GAP completion after the bypass was mapped to the retained DST.

@@ -8,7 +8,7 @@ Fixture
 - Keep a completed trigger trunk from a stationary register.
 - Move a sink with an independent input and an existing output.
 - Give its independent input a numeric Takeoff toward the new Tile.
-- Give the foreign transit a bypass to a different DST on the same input.
+- Install a foreign transit whose bypass reaches its original Grounding DST.
 - Register the owning binding of every occupied node.
 
 Checks

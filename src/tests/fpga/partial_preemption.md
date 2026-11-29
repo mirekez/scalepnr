@@ -17,8 +17,8 @@ The read-only preview reports the same releases as the cut.
 Unchanged fanouts retain their path and ownership.
 
 A missing bypass or an exhausted budget leaves the gap intact.
-The negative case installs DST500 as a decoy beyond the retained DST220.
-Repair uses the new bypass into DST220 and preserves the remaining route.
+After a second cut, disable the existing DST220 entry and expose the DST500 decoy.
+Restoring the exact DST220 entry reconnects the route and preserves its suffix.
 The requesting Grounding holds its leases before the eight repairs run.
 All eight cut bindings complete in that call with no deferred victim work.
 The resulting routes keep both fixed endpoints.

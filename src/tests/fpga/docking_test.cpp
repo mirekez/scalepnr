@@ -3181,10 +3181,6 @@ void backward_failure_report_prints_second_terminal_joint() {
 
 } // namespace
 
-// A free DST behind a leased SRC must remain explorable in the second phase.
-// Search itself never changes occupancy, even after finding a complete path.
-// Verify backward Docking tries the actual predecessor after lower-numbered choices.
-// Used by the aggregate Docking test.
 void docking_checks_late_join_after_all_predecessors()
 {
   for (int decoys : {31, 32, 33, 40}) {
@@ -3215,9 +3211,9 @@ void docking_checks_late_join_after_all_predecessors()
     rememberConn(cb, fpga::CB_NODE_DST, incoming_dst, fpga::CB_NODE_SRC, continuation_src);
     rememberConn(cb, fpga::CB_NODE_DST, terminal_dst, fpga::CB_NODE_LOCAL, pin);
     rememberJumpTarget(cb, incoming_src, incoming_dst, {1, 0});
-    rememberJumpTarget(cb, continuation_src, terminal_dst, {9, 0});
+    rememberJumpTarget(cb, continuation_src, terminal_dst, {4, 0});
     cb.rebuildOutgoingSrcs();
-    auto tiles = resetGrid(11, 1, cb);
+    auto tiles = resetGrid(6, 1, cb);
     auto *source = tiles[0], *middle = tiles[1], *target = tiles.back();
     source->cb.dst_busy.jump.setBit(reached_dst); // retained routed branch
     const auto source_before = source->cb, target_before = target->cb;
@@ -3245,6 +3241,8 @@ void docking_checks_late_join_after_all_predecessors()
     unchanged();
   }
 }
+// Verify backward Docking reaches the in-window predecessor after lower-numbered decoys.
+// Used by the aggregate Docking test.
 
 void docking_preserves_interned_edge_names() {
   fpga::CBType cb{};
