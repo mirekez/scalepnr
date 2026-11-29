@@ -2430,6 +2430,11 @@ void moving_input_proof_does_not_mistake_expansion_limit_for_no_path() {
   require(!bounded.success && bounded.expansion_limit_reached &&
               bounded.remaining_frontier > 0,
           "input budget regression did not reproduce the unfinished search");
+  require(bounded.failure_tile &&
+              bounded.diagnostic_fragments.size() == size_t(bounded.diagnostic_depth) + 2 &&
+              bounded.diagnostic_fragments.front().from == bounded.failure_tile->coord &&
+              bounded.diagnostic_fragments.back().local == pin,
+          "the capped backward search did not report its deepest suffix");
   auto proof = pnr::routeBackwardToInput(*target, bit(pin), anchor->coord,
                                         width, {}, nullptr, {}, nullptr, &anchors);
   require(proof.success && proof.completed_from_anchor && proof.expanded > 4096 &&
@@ -2444,6 +2449,8 @@ void moving_input_proof_does_not_mistake_expansion_limit_for_no_path() {
               anchor->cb.dst_busy.jump == bit(0) && target->cb.dst_busy.jump == NodeMask{},
           "input proof ignored cancellation or modified live leases");
 }
+// Compare a capped walk, its deepest failure evidence, and the complete linear route.
+// Called by main() for the Docking test.
 
 void moving_input_proof_keeps_its_incomplete_owned_prefix() {
   constexpr int pin = 20;
