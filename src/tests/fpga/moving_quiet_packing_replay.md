@@ -26,5 +26,6 @@ History:
 - Added quiet replay coverage with real packing and transit contention.
 - Updated frame accounting for recursive physical hops.
 - Preserve learned deadends while reporting both original candidates.
+- Fast lossless encoding reduces the time spent writing the three diagnostic frames.
 
 Run with CTest using the exact test name above.

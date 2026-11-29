@@ -1272,8 +1272,10 @@ void fpga::Visualizer::drawRoutes(int x, int y,
 
 void fpga::Visualizer::writePNG(const std::string& filename)
 {
-    image.write(filename);
+    image.write(filename, /*fast_lossless_encoding=*/true);
 }
+// Write routing diagnostics with the fast lossless PNG settings.
+// Called by Visualizer::visualize(), RouteDesign::sinkMoving(), RouteDesign::failRouting() and visualizer_test.cpp.
 
 void fpga::Visualizer::visualize(int x, int y, const std::string& filename)
 {
