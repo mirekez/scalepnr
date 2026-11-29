@@ -342,8 +342,7 @@ ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
 
 // Prepare the SRC cursor and the first eligible bridge positions for one CB.
 // Called by fastSearch().
-//
-// Each eligible LOCAL has a distinct outgoing mask to add to the SRC mask.
+// Each eligible LOCAL or JOINT has a distinct outgoing SRC mask.
 static void startForwardExits(const fpga::CBType &type,
                               const ForwardSearchMasks &masks,
                               ForwardHopCursor &cursor,
@@ -370,20 +369,27 @@ static void startForwardExits(const fpga::CBType &type,
     });
     if (const int local = cursor.transit_locals.firstSetBit(); local >= 0)
         cursor.first_local = local;
-    const int joint = nextBridgeBit(0, [&](int word)
+    const int first_joint = nextBridgeBit(0, [&](int word)
     {
         return masks.joints.words[word] & ~state.joint_busy.jump.words[word];
     });
-    if (joint >= 0)
-        cursor.first_joint = joint;
+    NodeMask joint_sources;
+    if (first_joint >= 0)
+    {
+        cursor.first_joint = first_joint;
+        for (int joint = first_joint; joint >= 0;
+             joint = masks.joints.nextSetBit(joint + 1))
+            joint_sources |= type.joint_src.get(joint).jump;
+    }
 
-    // When a JOINT is available, rank possible SRCs first and verify their
-    // connectivity through the inverse mask. Each JOINT can have many exits.
+    // Rank only connected SRCs. Bridge selection checks live JOINT occupancy.
     keepAvailable(cursor.exits, [&](int word)
     {
-        const auto joint_sources = joint >= 0 ? type.valid_src_nodes.words[word] : 0;
+        const auto connected_joint_sources =
+            joint_sources.words[word] & type.valid_src_nodes.words[word];
         const auto shared = shared_sources ? shared_sources->words[word] : 0;
-        const auto free = (masks.sources.words[word] | local_sources.words[word] | joint_sources) &
+        const auto free = (masks.sources.words[word] | local_sources.words[word] |
+                           connected_joint_sources) &
                           ~state.src_busy.jump.words[word];
         return (free | shared) & ~excluded.words[word];
     });
