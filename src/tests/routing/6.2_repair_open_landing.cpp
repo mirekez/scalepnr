@@ -48,7 +48,8 @@ static void checkOpenLanding(bool occupy_landing)
     mesh.audit();
 }
 
-static void checkLocalOnlyDeparture(bool relay_can_leave)
+static void checkSmallFreeComponent(bool same_crossbar, bool reaches_island,
+                                    std::initializer_list<fpga::Coord> extra_arrivals = {})
 {
     using namespace fpga;
     Mesh mesh;
@@ -58,15 +59,28 @@ static void checkLocalOnlyDeparture(bool relay_can_leave)
     const auto binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, original[2].jump);
     mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
-    const auto local = mesh.jump(cut, cut, landing_node, 47, 1);
-    const int background_exit = jumpIndexForDelta((cut.x ^ 1) - cut.x, 0, 15);
-    mesh.arc(cut, CB_NODE_DST, 47, CB_NODE_SRC, background_exit);
-    mesh.jump({4, 3}, finish, 80);
-    Route expected{original[0], original[1], local};
-    if (relay_can_leave)
+    const Coord first_landing = same_crossbar ? cut : Coord{2, 1};
+    const auto first_jump = mesh.jump(cut, first_landing, landing_node, 47, 1);
+    if (same_crossbar)
     {
-        expected.push_back(mesh.jump(cut, relay, 47, 48, 2));
-        expected.push_back(mesh.jump(relay, finish, 48));
+        const int background_exit = jumpIndexForDelta((cut.x ^ 1) - cut.x, 0, 15);
+        mesh.arc(cut, CB_NODE_DST, 47, CB_NODE_SRC, background_exit);
+    }
+    mesh.jump({4, 3}, finish, 80);
+    Route expected{original[0], original[1], first_jump};
+    if (!same_crossbar || reaches_island)
+        expected.push_back(mesh.jump(first_landing, relay, 47, 48, 2));
+    if (reaches_island)
+    {
+        Coord last = relay;
+        int arrival = 48;
+        for (Coord next : extra_arrivals)
+        {
+            expected.push_back(mesh.jump(last, next, arrival, arrival + 1, 3));
+            last = next;
+            ++arrival;
+        }
+        expected.push_back(mesh.jump(last, finish, arrival));
         expected.insert(expected.end(), original.begin() + 3, original.end());
     }
     mesh.finalize();
@@ -82,24 +96,28 @@ static void checkLocalOnlyDeparture(bool relay_can_leave)
     const Route retained = mesh.route(task);
     const bool repaired = RouteRepair(*task.net, binding, {}, 192, 30, {}, {}, incoming)
         .run(&index.shared_cache->trace);
-    require(repaired == relay_can_leave, "the local jump did not preserve the expected GAP reachability");
-    if (!relay_can_leave)
+    require(repaired == reaches_island, "the component did not preserve the expected GAP reachability");
+    if (!reaches_island)
         require(work(Engine::repair_full) - before == 1,
-                "an intra-Crossbar dead end started a reverse GAP search");
+                "a closed free component started additional GAP expansions");
     expectPath(mesh.route(task), repaired ? expected : retained);
     mesh.audit();
 }
-// Check a same-Tile jump before spending reverse GAP work from a free retained landing.
-// Called by case62OpenLanding() with and without a physical departure from its second DST.
+// Check small free components before spending reverse GAP work at a retained arrival.
+// Called by case62OpenLanding() for local and inter-Tile jumps with and without a path to the island.
+// Each additional Tile has its own physical jump and DST in the expected path.
 
 void case62OpenLanding()
 {
     checkOpenLanding(false);
     checkOpenLanding(true);
-    checkLocalOnlyDeparture(false);
-    checkLocalOnlyDeparture(true);
+    checkSmallFreeComponent(true, false);
+    checkSmallFreeComponent(true, true);
+    checkSmallFreeComponent(false, false);
+    checkSmallFreeComponent(false, true);
+    checkSmallFreeComponent(false, true, {{4, 2}, {4, 1}, {5, 1}, {5, 2}, {6, 2}, {6, 1}});
 }
-// Exercise a released landing with a foreign owner, a free detour and local-only departures.
+// Exercise a released landing with a foreign owner, a free detour and closed free components.
 // Called by runRoutingEngineRegression() for 6.2_repair_open_landing.
 
 } // namespace routing_engines

@@ -192,8 +192,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      If every usable departure at the anchor is a same-source jump inside the
      square, follow those jumps first. Check for a reverse join once an arrival
      offers a free departure or a shared jump out of the square.
-     At a free arrival, follow same-Tile jumps to check for an exit or the
-     exact retained DST before starting a reverse search.
+     At a free arrival, follow available jumps through up to eight free DSTs
+     before starting a reverse search. If this exhausts the component without
+     reaching the exact retained DST, close that search branch. If the probe
+     reaches its bound, the usual search remains available.
      After leaving the retained prefix through a free jump, skip a free
      window entry if the reverse index exhausts the retained DST's small free
      component without reaching it. An incomplete probe leaves the usual
