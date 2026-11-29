@@ -2,13 +2,11 @@
 
 ## Purpose
 
-Check that destination Moving repairs a published output after its driver moves.
-The output bridge needs a JOINT leased by an unrelated transit route.
+Destination Moving restores a published output through a JOINT leased by a transit route.
 
 ## Fixture
 
-The moved sink and its generated output endpoint share a placement cluster.
-An existing source tree can branch to the selected replacement Tile.
+A source tree reaches the replacement Tile for the moved sink and generated endpoint.
 The moved driver had a real route to a fixed load before its relocation.
 The captured downstream component uses synthetic numeric nodes.
 
@@ -17,7 +15,8 @@ The captured downstream component uses synthetic numeric nodes.
 - The move connects its triggering input at the new location.
 - The generated output endpoint moves with its driver.
 - The original output load remains at its fixed placement.
-- The output claims the JOINT and the displaced route finishes via its free SRC.
+- The output claims the JOINT, and the failed GAP releases the transit binding.
+- A single same-stage restart restores the transit through its free SRC.
 - The output never becomes a task for a later pass.
 - The final audit checks all physical leases and registered owners.
 

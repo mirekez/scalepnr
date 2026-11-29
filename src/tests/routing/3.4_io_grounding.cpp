@@ -3,8 +3,6 @@
 namespace routing_engines
 {
 
-// Use I/O Grounding at a distance unavailable to ordinary bounded Grounding.
-// Used by 3.4_io_grounding.
 void case34()
 {
     Mesh m;
@@ -24,7 +22,22 @@ void case34()
     const auto result = pnr::dockIOB(m.tile(anchor), landing_node, {}, m.tile(sink), pins);
     require(result.success, "I/O Grounding did not use its wider square");
     expectPath(result.fragments, Route(proposed.begin() + 2, proposed.end()));
+
+    task.to->cell_ref->type = "OBUF";
+    auto &tile = m.tile(sink);
+    tile.type = fpga::Tile::TILE_IO;
+    tile.tile_type->type = fpga::Tile::TILE_IO;
+    require(!m.router.docking_resolved_arcs_complete, "fixture already built the shared index");
+    Route routed;
+    require(fixedTrace(m, task, anchor, landing_node, routed, true),
+            "fixed I/O routing did not complete through the shared index");
+    expectPath(routed, Route(proposed.begin() + 2, proposed.end()));
+    require(m.router.docking_resolved_arcs_complete,
+            "fixed I/O routing rebuilt a standalone reverse index");
+    fpga::releaseRouteLeases(routed);
     m.audit();
 }
+// Check the wider I/O Grounding window and the router's shared connectivity index.
+// Called by runRoutingEngineRegression() for 3.4_io_grounding.
 
 } // namespace routing_engines

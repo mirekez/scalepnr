@@ -123,7 +123,7 @@ void RouteDesign::RouteStats::clear()
 }
 
 // Create a bounded backward Docking index backed by the router's shared connectivity cache.
-// Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedTrunkImpl(),
+// Called by RouteDesign::routeDesign(), RouteDesign::failRouting(), RouteDesign::moveUnfinishedTrunkImpl(),
 // RouteDesign::repairTaskGapsImpl(), RouteDesign::tryCompleteMovingSourcePrefix(), auditMovingInputFailure(),
 // moveTrunkSink(), traceFixedConnection() and traceMovingConnection(), with calls in 1.4_trace_docking_5x5.cpp,
 // 3.3_endpoint_preemption_proof.cpp, 6.1_close_nearby_gap.cpp, moving_test.cpp, source_boundary_restarts.cpp,
@@ -2434,20 +2434,16 @@ bool traceFixedConnection(
         const auto *name = arrival.cb_type->nodeName(type, node);
         const std::string arrival_wire = name ? *name : start_dst_wire;
         BackwardResolveIndex index;
-        if (router && !use_io_docking)
+        if (router)
             index = router->backwardDockingIndex(to.coord, approach_radius);
         const bool takeoff = prefix.empty() && &arrival == &from &&
                               node == from_pos &&
                               (source_local || (start_from_dst && branch_from_existing));
-        const bool check_takeoff = can_preempt && allow_takeoff_preempt && takeoff;
-        DockingResult path = use_io_docking
-            ? dockIOB(arrival, node, arrival_wire, to, pins, debug_attempt,
-                      reserved_joints, &docking_expansions, docking.net_budget)
-            : dockGrounding(arrival, node, arrival_wire, to, pins,
-                            dockingHopLimit(approach_radius), approach_radius,
-                            debug_attempt, reserved_joints,
-                            router ? &index : nullptr, source_local, check_takeoff,
-                            &docking_expansions, docking.net_budget);
+        const bool check_takeoff = !use_io_docking && can_preempt && allow_takeoff_preempt && takeoff;
+        DockingResult path = dockGrounding(arrival, node, arrival_wire, to, pins,
+            dockingHopLimit(approach_radius), approach_radius,
+            debug_attempt, reserved_joints, router ? &index : nullptr,
+            source_local, check_takeoff, &docking_expansions, docking.net_budget);
         if (!path.success)
         {
             if (check_takeoff)
@@ -4277,7 +4273,7 @@ bool TaskCongestionDiagnostic::tracingSourceInput() const
 }
 
 // Log the live connection and its enclosing CPU time in the failure history before unwinding.
-// Called by RouteDesign::routeStageSearchCancelled().
+// Called by RouteDesign::routeStageSearchCancelled() and the expiration reporter in BlockingRouteRepair.
 // Walk the task stack because each scope has its own endpoint identity and timing.
 void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
 {
@@ -9237,6 +9233,9 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 (!moving_stage && !fanout_route_todo.empty()),
             moving_stage, !moving_deferred_todo.empty() || !moving.source_retry_todo.empty());
     };
+    // Build static connectivity before an ordinary net starts its clock.
+    if (scheduler_has_work())
+        (void)backwardDockingIndex({0, 0}, 0);
     for (int pass = 0; pass < max_route_passes && scheduler_has_work(); ++pass)
     {
         ++stage_pass;

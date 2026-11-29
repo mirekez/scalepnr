@@ -2788,8 +2788,37 @@ bool RouteRepair::run(pnr::RouteNetBudget *net_budget)
                          .steps = {{start, gap.from_node, -1, 0, {}}},
                          .path_departures = {{{gap.from.x, gap.from.y, gap.from_node}, 0}}};
         timer.add(RepairCounter::gap_labels);
+        auto &device = Device::current();
+        const auto hold_retained_visits = [&](auto &&hold, auto fragment, bool prefix) -> bool
+        {
+            for (; fragment != route->end() && fragment->type != Wire::WIRE_GAP; ++fragment)
+            {
+                if (fragment->from == fragment->to ||
+                    (fragment->type != Wire::WIRE_CROSSBAR &&
+                     fragment->type != Wire::WIRE_ROUTE_EDGE))
+                    continue;
+                // The search counts both GAP boundaries. Count the other
+                // visits at departures in the prefix and arrivals in the tail.
+                const Coord at = prefix ? fragment->from : fragment->to;
+                auto *tile = device.getTile(at.x, at.y);
+                if (!tile)
+                    return false;
+                const pnr::RouteTileVisit visit{tile};
+                if (!visit.accepted)
+                {
+                    traceRepairDecision("gap_retained", repairNode(gap.from, CB_NODE_DST, gap.from_node),
+                                        repairNode(gap.to, gap.to_node_type, gap.to_node), "tile_visit_limit");
+                    return false;
+                }
+                return hold(hold, fragment + 1, prefix);
+            }
+            return prefix ? hold(hold, gap_at + 1, false) : next(search, 0, net_budget);
+        };
+        // Keep the retained path's Tile entrances active while tracing the missing bridge.
+        // Called by RouteRepair::run() before entering the first recursive GAP search.
+        // Examine each physical fragment to distinguish inter-Tile moves from local arcs.
         if (!foreign_terminal_cut)
-            next(search, 0, net_budget);
+            hold_retained_visits(hold_retained_visits, route->begin(), true);
 
         if (search.reached < 0)
         {
@@ -3316,10 +3345,14 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, pnr::RouteNetBudge
     const GapStep step = search.steps[label_index];
     const bool crossed_tile = step.parent < 0 || search.steps[step.parent].tile != step.tile;
     const pnr::RouteTileVisit entrance{crossed_tile && !replaying ? step.tile : nullptr};
-    if (!entrance.accepted)
-        return false;
     const auto trace_from =
         repairNode(step.tile->coord, CB_NODE_DST, step.dst);
+    if (!entrance.accepted)
+    {
+        traceRepairDecision("gap_pop", trace_from,
+                            repairNode(gap.to, gap.to_node_type, gap.to_node), "tile_visit_limit");
+        return false;
+    }
     if (!pnr::InputRepairBudget::expand())
         return false;
 

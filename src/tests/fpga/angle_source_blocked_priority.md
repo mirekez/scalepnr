@@ -1,7 +1,6 @@
 # angle_source_blocked_priority
 
-Verify that source repair skips an occupied best-angle SRC.
-The next best free exit should be tried before an opposite-angle exit.
+Verify that GAP Repair skips an occupied best-angle SRC and tries the next free angle.
 Run the focused case with `ctest -R '^fpga.angle_source_blocked_priority$'`.
 
 ## Fixture
@@ -19,7 +18,7 @@ Run the focused case with `ctest -R '^fpga.angle_source_blocked_priority$'`.
 
 - Confirm that the fixture orders the three exits as intended.
 - Check that cancellation preserves all original leases.
-- Check trace order before accepting the completed route.
+- Check GAP trace order and require one GAP success without a source search.
 - Verify that the route uses the middle exit and reaches the sink.
 - Compare the foreign owner's route before and after repair.
 - Unrouting the requester must leave the foreign lease in place.
@@ -28,3 +27,4 @@ Run the focused case with `ctest -R '^fpga.angle_source_blocked_priority$'`.
 ## History
 
 2026-11-26: encoded the fixture exits for bitmap-only SRC ordering.
+2026-11-29: switched the trace assertion to exact GAP decisions.

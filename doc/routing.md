@@ -111,8 +111,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `preemptTakeoff()` or the occupied sink entry for
      `preemptGroundingTerminal()`. If the fast trace exhausts its choices
      before reaching the Grounding window in item 2.4, that start fails.
-   3.4. docking_sink_io: **I/O Grounding.** `dockIOB()` calls the same sink-originated search
-     with a radius of 12 Tiles.
+   3.4. docking_sink_io: **I/O Grounding.** Use the same sink-originated search
+     with a radius of 12 Tiles. Router calls use a bounded view of the shared
+     reverse connectivity index for both ordinary and I/O Grounding. Build the
+     device index before ordinary net timers start.
 
 4. Docking.cpp backward Driver-originated Docking for a backward trace
 
@@ -400,6 +402,8 @@ Each ordinary net-routing attempt gets one second of elapsed search time.
 The first recursive call starts the timer and passes the budget to each
 recursive call. Nested work uses the remaining time of the enclosing attempt.
 An expired attempt follows the failure rules above.
+At expiration, log the active connection and its enclosing tasks with their
+CPU times before returning from the search.
 
 #### Loop prevention
 
@@ -412,6 +416,8 @@ The Tile stores the active count and the last net pointer for constant-time
 checks. A nested call for another net starts its own count and restores the
 enclosing call's count on return. A Docking join shares the entrance at the
 exact trace anchor.
+Exact GAP Repair counts visits in the connected prefix and private tail with
+the new bridge. The retained boundaries share their visits with the bridge.
 
 ### Tracing (angle-guided) and routing (full search)
 
@@ -426,11 +432,15 @@ enumerate the ingress DSTs. The caller selects and leases the resulting path.
 **Recursive hop iteration:** each angle-guided frame represents one Tile/CB hop and keeps its next untried choice in local variables. After a child fails, resume that cursor rather than restarting explored paths.
 Use direct `dst_src`, `local_src` and `joint_src` masks with `connected & ~(occupied | deadends)` for transit; retain the destination/eligible Moving endpoint exceptions described below.
 Each LOCAL or JOINT cursor step pops one available bit and takes that node's direct exit mask. A fast transit path uses at most one bridge. Forward transit recurses after a resolved SRC-to-DST jump. When either trace exhausts its fast choices, the parent resumes its cursor. Backward tracing uses inverse masks and the direction from destination toward source.
-Angle-guided tracing may revisit a Tile; it has no Tile-visit guard or extra distance-improvement acceptance rule.
+Angle-guided tracing can enter a Tile twice through distinct resources. It
+ranks each available hop by angle regardless of whether the hop gets closer.
 Runtime vector enumeration belongs to `FullSearch`, used by Docking and RouteRepair. Docking can enumerate longer internal chains within the bounded Takeoff or Grounding search window. Database loading and its stored vectors are separate and unchanged.
 
 **Full search (combinatorial routing):** explore usable alternatives within explicit limits instead of primarily following the target angle.
-For ordinary routes and Moving, use it in bounded Grounding/Takeoff helpers and nearby partial-net repair, not chip-wide input proofs. Clock and local Const routing have their own combinatorial engines; their search paths and Docking's own candidate paths allow at most two visits to a CB. An angle-guided prefix is outside Docking's visit count.
+For ordinary routes and Moving, limit full search to bounded Grounding and
+Takeoff helpers and nearby GAP repair. Clock and local Const routing have
+their own combinatorial engines. Docking uses the angle-guided prefix's active
+visit counts when it searches a continuation from that prefix.
 Fixed-endpoint Fanout branches try Grounding when they reach the target window.
 Grounding probes share one expansion allowance across the candidate branch
 points in a Fanout attempt. A Moving connection with fixed endpoints shares the

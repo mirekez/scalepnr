@@ -1888,17 +1888,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 continue;
             const auto joints = fpga::packedInputJointReservations(
                 *target, task.to, task.to_port);
-            auto index =
-                io_endpoint
-                    ? BackwardResolveIndex{}
-                    : router.backwardDockingIndex(target->coord, radius);
-            auto docked =
-                io_endpoint
-                    ? dockIOB(tile, dst, {}, *target, pins, false, joints,
-                              &docking_expansions, router.netSearchBudget())
-                    : dockGrounding(tile, dst, {}, *target, pins, -1, radius,
-                                    false, joints, &index, false,
-                                    false, &docking_expansions, router.netSearchBudget());
+            auto index = router.backwardDockingIndex(target->coord, radius);
+            auto docked = dockGrounding(tile, dst, {}, *target, pins, -1, radius,
+                false, joints, &index, false, false, &docking_expansions,
+                router.netSearchBudget());
             ++docking_calls;
             docking_forward += docked.forward_pop_count;
             docking_backward += docked.backward_pop_count;

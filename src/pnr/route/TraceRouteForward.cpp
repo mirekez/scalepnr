@@ -263,10 +263,17 @@ bool TraceRouteForward::next(fpga::Coord aim,
             diagnostic->grounded(cursor, type == fpga::CB_NODE_LOCAL);
         return true;
     }
+    if (RouteNetBudget::timedOut(net_budget))
+    {
+        cancelled = true;
+        return false;
+    }
 
     // The caller checks its endpoint window before any fast exit is tried.
     if (finishApproach(tile, type, arrival, terminal_only, cursor))
         return true;
+    if (cancelled)
+        return false;
 
     if (!docking->canContinueIn(tile))
     {
@@ -470,14 +477,24 @@ bool TraceRouteForward::finishApproach(fpga::Tile &tile,
                                        fpga::CBNodeNameType type, int node,
                                        bool terminal_only, size_t cursor)
 {
-    if (!docking->approach || terminal_only || budget_exhausted ||
-        !docking->approach(tile, type, node, fragments))
+    if (!docking->approach || terminal_only || budget_exhausted)
         return false;
+    const size_t before_grounding = fragments.size();
+    if (!docking->approach(tile, type, node, fragments))
+        return false;
+    if (RouteNetBudget::expired(docking->net_budget))
+    {
+        fragments.resize(before_grounding);
+        cancelled = true;
+        return false;
+    }
     success = true;
     if (diagnostic)
         diagnostic->grounded(cursor, type == fpga::CB_NODE_LOCAL);
     return true;
 }
+// Accept the endpoint-window Grounding only while the enclosing attempt has time.
+// Called by TraceRouteForward::next().
 
 // Try this one LOCAL as an endpoint, leaving combinatorial completion to Docking.
 // Called by TraceRouteForward::next().

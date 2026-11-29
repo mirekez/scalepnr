@@ -47,6 +47,7 @@ static void repairSharedInput(bool sibling_first)
         require(owns_island(), "bridging the Gap transferred ownership of the untouched island");
     require(mesh.router.repairCutRoute(sibling_first ? task : sibling, sibling_first ? binding : other, true),
             "second consumer lost the repaired path");
+    require(mesh.router.repair_restart_todo.empty(), "Repair requeued an already complete shared binding");
     expectPath(mesh.route(task), expected);
     expectPath(mesh.route(sibling), expected);
     mesh.audit();

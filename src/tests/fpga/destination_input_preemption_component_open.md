@@ -6,8 +6,7 @@ Fixture
 
 - Connect the far end of the converging reverse component to the input LOCAL.
 - Keep a completed trigger trunk from a stationary register.
-- Move a sink with an independent input and an existing output.
-- Give its independent input a numeric Takeoff toward the new Tile.
+- Move the sink and output, giving the independent input a numeric Takeoff.
 - Install a complete foreign transit with a separate bypass.
 - Register the owning binding of every occupied node.
 
@@ -16,7 +15,8 @@ Checks
 - Run the real Destination Moving entry point.
 - Require zero expansions by the retired input proof.
 - Require the trigger, independent input, and output to be complete on return.
-- Require the foreign transit to be complete on return.
+- Require the failed GAP to release the foreign transit and queue one restart.
+- Dispatch the restart and verify both routes keep their completed bindings.
 - Require Moving to pass the disconnected landing and reach Tile `(3,15)`.
 - Find slot 3 on the final Tile, where the independent input has its only Grounding.
 - Use the topology control to distinguish an available path from a cut.
