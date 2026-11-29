@@ -1551,12 +1551,25 @@ static bool fixedInputHasUsablePredecessor(Tile &tile, int pin,
     });
 }
 
+// Read the DST landing of a connected branch, including physical jumps within one Crossbar.
+// Called by traceMovingConnection() and RouteDesign::moveUnfinishedCellImpl().
+static int movingBranchLandingDst(const Wire &wire)
+{
+    if (wire.type == Wire::WIRE_CROSSBAR && wire.jump >= 0)
+        return wire.dst;
+    if (wire.type == Wire::WIRE_ROUTE_EDGE && wire.from_node_type == fpga::CB_NODE_SRC &&
+        wire.to_node_type == fpga::CB_NODE_DST)
+        return wire.to_node;
+    return fpga::routeLandingDst(wire);
+}
+
 // Finish a placed Moving connection from a nearby branch, with a bounded probe before backward Moving Trunks.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
 // moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp,
-// 7.14_moving_checks_later_grounding_before_detour.cpp and
+// 7.14_moving_checks_later_grounding_before_detour.cpp,
+// 7.15_moving_branches_from_intra_crossbar_jump.cpp and
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim, MovingForwardProbe forward_probe)
@@ -1626,7 +1639,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             const auto &wire = (*route)[count - 1];
             if (wire.type == Wire::WIRE_GAP)
                 break;
-            const int dst = fpga::routeLandingDst(wire);
+            const int dst = movingBranchLandingDst(wire);
             if (dst < 0)
                 continue;
             auto *tile = fpga::Device::current().getTile(wire.to.x, wire.to.y);
@@ -3426,7 +3439,7 @@ bool RouteDesign::moveUnfinishedCellImpl(
             if (routeStageSearchCancelled())
                 return;
             const Wire &last = route[count - 1];
-            const int dst = fpga::routeLandingDst(last);
+            const int dst = movingBranchLandingDst(last);
             if (dst < 0)
                 return;
             Tile *tile = fpga->getTile(last.to.x, last.to.y);

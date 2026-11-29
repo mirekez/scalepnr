@@ -1141,7 +1141,8 @@ void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks);
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
 // moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp,
-// 7.14_moving_checks_later_grounding_before_detour.cpp and
+// 7.14_moving_checks_later_grounding_before_detour.cpp,
+// 7.15_moving_branches_from_intra_crossbar_jump.cpp and
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim = true,

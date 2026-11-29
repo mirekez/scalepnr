@@ -235,6 +235,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      The fixed-position probe tries the mapped sink Crossbar's retained DSTs
      for a free Grounding path, then checks the landings one hop from each branch.
      Deeper tracing continues in distance order with the remaining allowance.
+   7.15. **Branch from a physical jump within one Crossbar.** A retained
+     compact jump or typed SRC-to-DST jump can supply a Moving branch point
+     when its arrival is in the same Crossbar as its departure.
 8. RouteMoving.cpp Moving Trunks backward fast trace
    8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
      calls `traceBackwardToTakeoff()` to start with local search and trace

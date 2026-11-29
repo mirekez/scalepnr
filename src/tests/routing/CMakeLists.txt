@@ -36,6 +36,7 @@ set(routing_engine_cases
     7.12_moving_reports_rejected_destination
     7.13_moving_preserves_deadline_cancellation
     7.14_moving_checks_later_grounding_before_detour
+    7.15_moving_branches_from_intra_crossbar_jump
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
