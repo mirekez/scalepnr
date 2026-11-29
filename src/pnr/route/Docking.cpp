@@ -2777,8 +2777,14 @@ bool Docking::TerminalSearch::run(
 {
     if (target.isPinNodeLeased(pin))
         return false;
+    // Keep room in the shared trace allowance to prove an occupied Grounding.
+    size_t remaining_ingress_expansions =
+        route_detail::fixed_trace_budget * dockingHopLimit(fpga::GROUNDING_RADIUS);
     const auto enter_path = [&](const TypedGroundingPath &path)
     {
+        if (remaining_ingress_expansions == 0)
+            return SearchStep::done;
+        --remaining_ingress_expansions;
         return enter(path, target, index, decisions, result, stopped, pin);
     };
     const auto can_follow = [&](const TypedGroundingPath &path, const BackwardTerminalNode &node)
@@ -2808,7 +2814,7 @@ bool Docking::TerminalSearch::run(
         target.coord, device_radius, &index, enter_path, can_follow, exhausted};
     return fullSearch(search, {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr});
 }
-// Trace alternate Grounding paths through Crossbar arcs and resolved LOCAL links.
+// Trace alternate Grounding paths through Crossbar arcs and resolved LOCAL links within the ingress allowance.
 // Called by Docking::visitBackwardTerminals() after the compact entries.
 
 // Present the caller's explicit driver view only at the Docking boundary.

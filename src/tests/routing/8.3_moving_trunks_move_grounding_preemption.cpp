@@ -222,9 +222,8 @@ void checkPreviouslyAdmittedCellCanMoveAgain()
     mesh.audit();
 }
 
-// Use an occupied Grounding when the available ingress cannot reach a driver.
-// Used by case83() to check that a free terminal does not hide another terminal.
-void checkOccupiedGroundingWithFreeIngress(bool typed_driver_approach)
+void checkOccupiedGroundingWithFreeIngress(bool typed_driver_approach,
+                                           bool resolved_decoy = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -241,14 +240,24 @@ void checkOccupiedGroundingWithFreeIngress(bool typed_driver_approach)
         mesh.arc(relay, CB_NODE_LOCAL, 306, CB_NODE_LOCAL, 307);
         mesh.arc(relay, CB_NODE_LOCAL, 307, CB_NODE_SRC, proposed[2].jump);
 
-        // A dense typed ingress component without an arrival must leave time
-        // for the separate occupied Grounding proof.
+        // A dense typed component can be on the sink or behind a resolved LOCAL link.
+        const Coord decoy = resolved_decoy ? Coord{9, 6} : sink;
+        constexpr int resolved_source_local = 190;
+        const int decoy_terminal = resolved_decoy ? resolved_source_local : input_local;
         for (int joint = 60; joint < 69; ++joint)
         {
-            mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
+            mesh.arc(decoy, CB_NODE_JOINT, joint, CB_NODE_LOCAL, decoy_terminal);
             for (int previous = 60; previous < 69; ++previous)
                 if (joint != previous)
-                    mesh.arc(sink, CB_NODE_JOINT, previous, CB_NODE_JOINT, joint);
+                    mesh.arc(decoy, CB_NODE_JOINT, previous, CB_NODE_JOINT, joint);
+        }
+        if (resolved_decoy)
+        {
+            CBType::ResolvedLocal link{};
+            link.delta = sink - decoy;
+            link.target_cb_type_id = mesh.tile(sink).cb_type->type_id;
+            link.target_nodes.setBit(input_local);
+            mesh.tile(decoy).cb_type->local_by_local[resolved_source_local].push_back(link);
         }
     }
 
@@ -274,11 +283,11 @@ void checkOccupiedGroundingWithFreeIngress(bool typed_driver_approach)
             "the stage did not restore the occupied entry's transit owner");
     mesh.audit();
 }
+// Use an occupied Grounding after another available ingress fails to reach the driver.
+// Called by case83() with compact, typed, and resolved LOCAL approaches.
 
 } // namespace
 
-// Exercise Grounding preemption at both relocated and fixed sink placements.
-// Used by runRoutingEngineRegression() for 8.3_moving_trunks_move_grounding_preemption.
 void case83()
 {
     checkRegisterCluster(false);
@@ -293,6 +302,9 @@ void case83()
     checkPreviouslyAdmittedCellCanMoveAgain();
     checkOccupiedGroundingWithFreeIngress(false);
     checkOccupiedGroundingWithFreeIngress(true);
+    checkOccupiedGroundingWithFreeIngress(true, true);
 }
+// Exercise Grounding preemption at relocated and fixed sink placements.
+// Called by runRoutingEngineRegression() for 8.3_moving_trunks_move_grounding_preemption.
 
 } // namespace routing_engines

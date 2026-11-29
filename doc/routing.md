@@ -31,8 +31,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      SRC-to-JOINT arcs with a free SRC and resolved LOCAL links across Tiles.
      The target Crossbar search follows nodes reachable from a DST or a
      resolved LOCAL ingress. Dedicated links can extend beyond the ordinary
-     Grounding window within the shared expansion and Tile visit limits.
-     The backward trace continues from the selected DST toward the driver.
+     Grounding window within the shared Tile visit limits. The typed ingress
+     probe uses the standard Grounding expansion allowance so the remaining
+     trace can try an occupied entrance. The backward trace continues from
+     the selected DST toward the driver.
      See item 3.1 for
      Basic's Grounding to an anchor outside the sink Crossbar.
    1.2. trace_backward: **Fast transit through a Crossbar.** `TraceRouteBackward::next()` uses
