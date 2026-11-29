@@ -32,6 +32,7 @@ set(routing_engine_cases
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
+    8.4_moving_trunks_keep_unbound_output
     9.1_const_repair_during_preemption
     10.1_const_competing_local_paths
 )

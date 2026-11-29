@@ -761,6 +761,8 @@ starts.
 
 1. Select one unfinished physical source-port-to-sink connection. If its live
    binding is already complete, skip it without changing placement or leases.
+   After moving a driver or its cluster, keep pending trunks for other outputs,
+   including those that have no route binding yet.
 2. Check Grounding at the old sink position. If there is no legal reverse
    ingress there, check nearby sink positions in square spiral order. Move to
    the first position with a legal packing and Grounding entry.
@@ -781,6 +783,8 @@ starts.
    on success, failure, and cancellation before any real move is committed.
    Test free Takeoff first at each reached driver candidate. Use item 1.4
    for an occupied first jump and check the exact route to the selected Grounding.
+   A completed output at an unchanged placement keeps its existing Takeoff.
+   A new placement must show that each connected output can reach the fabric.
    Preemption validates eligible transit owners and any same-Tile Const
    bypass before releasing nodes. Repair each displaced binding after the
    selected trunk takes ownership.

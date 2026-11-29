@@ -621,7 +621,7 @@ struct RouteDesign
     // Relocate unfinished endpoints and publish the remaining routing work.
     // Called by RouteDesign::routeDesign(), with calls in 7.5_moving_preserves_deferred_fanout.cpp,
     // 7.6_unattempted_fanout_at_placed_sink.cpp, 7.8_restore_takeoff_after_failed_repair.cpp and
-    // 7.9_pending_generic_before_sibling.cpp.
+    // 7.9_pending_generic_before_sibling.cpp and 8.4_moving_trunks_keep_unbound_output.cpp.
     bool performMovingRelocation(
         MovingStageState<RouteTask> &moving, int &low_progress_passes,
         std::span<route_detail::RouteStageReport> stage_reports,
@@ -855,7 +855,7 @@ struct RouteDesign
                 fpga::CBNodeNameType failure_node_type = fpga::CB_NODE_LOCAL,
                 int failure_node = -1, bool hard_failure = true,
                 bool continuing_stage = false);
-    // Check all output ports and connect the required output to the reached SRC.
+    // Prove the required Takeoff and keep all outputs routable at the candidate placement.
     // Called by RouteDesign::moveUnfinishedTrunkImpl() and RouteDesign::routeInputSourceTry(), with calls in 1.4_trace_docking_5x5.cpp and source_local_input.cpp.
     bool routeOutTry(rtl::Inst &inst, fpga::Tile &resource_tile, int pos,
                      const std::string &required_port,
