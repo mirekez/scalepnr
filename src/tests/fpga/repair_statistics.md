@@ -1,5 +1,5 @@
 # repair_statistics
-Purpose: verify repair profiling without changing routing behavior.
+Verify Repair profiling and preserve the expected routed paths.
 Reuse the retained-GAP source completion policy fixture.
 Run the same four repairs with profiling disabled and enabled.
 Two corridor lengths exercise different amounts of routing work.
@@ -16,15 +16,15 @@ Count two successful GAP completions.
 Count two successful source completions.
 Success counts must agree with installed complete routes.
 The straight corridors must not require repeated node expansions.
-Count common nodes visited by GAP and source searches.
-Overlap cannot exceed either search's unique node count.
+Count common nodes visited by GAP and source searches within their unique counts.
 The existing GAP walker reports its parent reconstruction work.
 Recursive source leasing must report zero parent-chain lease checks.
-Preserve the fixture's complete-path assertions while profiling.
-Preserve cancellation callback identity and invocation counts.
-Preserve owner audits and refused-cut behavior.
+Preserve completed paths, refused cuts, callback counts, and owner audits.
+Reconnect a retained Grounding across two reverse SRC expansions.
+Check the installed path and the numeric predecessor decision.
+Require reverse phase time in both binding records and stage totals.
 Print totals using the documented parseable repair record format.
 The record must identify its supplied context and GAP call count.
 Resetting profiling must clear accumulated counters.
-History: aligned counters with one uncached source search per repair.
-History: retained profiling-off, net-filter, and binding-filter controls.
+History tracked one uncached source search per repair and the profiling filters.
+The retained Grounding case added reverse timing and decision coverage.

@@ -804,8 +804,8 @@ bool RouteRepair::RepairSuccessorSearch::visitOrderedSuccessors(
         });
 }
 
-// Read the active trace at each decision so a deadline window can start Write selected repair decisions and their live Tile snapshots.
-// Called by RouteRepair::next(), RouteRepair::repairFromSource() and RouteRepair::run().
+// Record a Repair decision and live Tile snapshots, including when the deadline trace starts mid-search.
+// Called by RouteRepair::RetainedSourceTrace, RouteRepair::next(), RouteRepair::repairFromSource(), and RouteRepair::run().
 // Each reported endpoint has its own typed node and coordinate.
 void RouteRepair::traceRepairDecision(std::string_view phase,
                                       const RepairNode &from,
@@ -1237,6 +1237,8 @@ static bool hasLastRepairHop(const Tile &from, const Tile &sink)
 
     return false;
 }
+// Connect a retained or transit SRC to the mapped driver through angle-ranked predecessors.
+// Called by fromLanding() for each physical predecessor and by connect() for a retained SRC.
 bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
                                            bool takeoff_only, std::vector<RepairNode> &path,
                                            int retained_dst)
@@ -1248,6 +1250,7 @@ bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
     pnr::countRouteSearchExpansion(pnr::RouteSearchEngine::repair_fast);
     const auto exit = repairNode(tile.coord, CB_NODE_SRC, src);
     timer.expand(exit);
+    traceRepairDecision("source_reverse", exit, source, "expand_src");
     const Coord driver = repairCoord(source);
     if (tile.coord == driver && pnr::localSearch(*tile.cb_type, pnr::LocalSearchDirection::output,
         std::get<3>(source), src, tile.cb.joint_busy.jump, [&](pnr::LocalPath takeoff)
@@ -1272,9 +1275,17 @@ bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
             path.push_back(exit);
             return true;
         }))
+    {
+        traceRepairDecision("source_reverse", source, exit, "takeoff");
         return true;
+    }
+
     if (!hops_left || takeoff_only)
+    {
+        traceRepairDecision("source_reverse", exit, source,
+                            takeoff_only ? "takeoff_only" : "hop_limit");
         return false;
+    }
 
     using Backward = pnr::TraceRouteBackward;
     const auto *masks = Backward::reverseMasks(index, *tile.cb_type);
@@ -1314,6 +1325,7 @@ bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
             const auto arrival = repairNode(tile.coord, CB_NODE_DST, dst);
             if (!allowed(arrival, via) || (via != exit && !allowed(via, exit)))
                 continue;
+            traceRepairDecision("source_reverse", arrival, exit, "try_transit");
             Backward::HopLeases leases;
             leases.lease(tile.cb.src_busy.jump, src);
             if (bridge.node >= 0)
@@ -1338,9 +1350,8 @@ bool RouteRepair::RetainedSourceTrace::next(Tile &tile, int src, int hops_left,
 
     return false;
 }
-// Connect a private retained SRC to the mapped driver through angle-ranked physical predecessors.
-// Called by repairFromSource() at the retained fragment and recursively at each incoming SRC.
-
+// Follow an angle-ranked physical predecessor or complete the exact driver Takeoff from a DST.
+// Called by next() between SRCs and by connect() for a detached Grounding.
 bool RouteRepair::RetainedSourceTrace::fromLanding(Tile &tile, int dst, int hops_left,
                                                   std::vector<RepairNode> &path,
                                                   bool driver_only)
@@ -1359,17 +1370,31 @@ bool RouteRepair::RetainedSourceTrace::fromLanding(Tile &tile, int dst, int hops
         const auto *pred = pnr::fastSearch(incoming, angle);
         if (!pred)
             break;
-        if (!pred->tile || !pred->tile->cb_type ||
-            pred->tile->cb.src_busy.jump.testBit(pred->src) ||
-            ((marked || driver_only) && pred->tile->coord != driver))
+        if (!pred->tile || !pred->tile->cb_type)
             continue;
+        const auto departure = repairNode(pred->tile->coord, CB_NODE_SRC, pred->src);
+        if (pred->tile->cb.src_busy.jump.testBit(pred->src))
+        {
+            traceRepairDecision("source_reverse", departure, arrival, "src_busy");
+            continue;
+        }
+        if ((marked || driver_only) && pred->tile->coord != driver)
+        {
+            traceRepairDecision("source_reverse", departure, arrival,
+                                marked ? "dst_deadend" : "driver_only");
+            continue;
+        }
         if (driver_only && !pnr::localSearch(*pred->tile->cb_type,
                 pnr::LocalSearchDirection::output, std::get<3>(source), pred->src,
                 pred->tile->cb.joint_busy.jump))
+        {
+            traceRepairDecision("source_reverse", departure, arrival, "no_driver_takeoff");
             continue;
-        if (occupied && !allowed(repairNode(pred->tile->coord, CB_NODE_SRC, pred->src), arrival))
+        }
+        if (occupied && !allowed(departure, arrival))
             continue;
 
+        traceRepairDecision("source_reverse", departure, arrival, "try_predecessor");
         Backward::HopLeases leases;
         leases.lease(tile.cb.dst_busy.jump, dst);
         if (next(*pred->tile, pred->src, hops_left - 1, marked || driver_only, path))
@@ -1382,10 +1407,9 @@ bool RouteRepair::RetainedSourceTrace::fromLanding(Tile &tile, int dst, int hops
 
     return false;
 }
-// Follow an angle-ranked physical predecessor or complete the exact driver Takeoff from a DST.
-// Called by next() between SRCs and by connect() for a detached Grounding.
-// Each predecessor has its own physical source Tile and SRC lease.
-
+// Reconnect the private retained SRC or Grounding DST and append the verified suffix.
+// Called by repairFromSource() when an exact GAP cannot be closed and the predecessor index is available.
+// Each suffix arc carries its own live ownership and crossing cost.
 bool RouteRepair::RetainedSourceTrace::connect(std::span<const RepairNode> suffix,
                                               const std::set<RepairNode> &detached,
                                               int max_hops, std::vector<RepairNode> &path)
@@ -1417,6 +1441,8 @@ bool RouteRepair::RetainedSourceTrace::connect(std::span<const RepairNode> suffi
     const int retained_dst = first_src == suffix.begin() + 1 &&
                              std::get<2>(entry) == CB_NODE_DST && detached.contains(entry)
                                  ? std::get<3>(entry) : -1;
+    traceRepairDecision("source_reverse", *seed, source,
+                        retained_grounding ? "retained_grounding" : "retained_src");
     const bool connected = retained_grounding
         ? fromLanding(*tile, std::get<3>(*seed), max_hops, path)
         : next(*tile, std::get<3>(*seed), max_hops, false, path, retained_dst);
@@ -1425,10 +1451,8 @@ bool RouteRepair::RetainedSourceTrace::connect(std::span<const RepairNode> suffi
     path.insert(path.end(), seed + 1, suffix.end());
     return true;
 }
-// Preserve the leased suffix and connect the driver to its private SRC or Grounding DST.
-// Called by repairFromSource() when an exact GAP cannot be closed and the predecessor index is available.
-// Each suffix arc has its own live ownership and crossing cost, which a node mask cannot express.
-
+// Reconnect the mapped driver to a retained suffix or directly to the input.
+// Called by RouteRepair::run(), RouteDesign::repairTaskGapsImpl(), and the source completion and diagnostic helpers.
 bool RouteRepair::repairFromSource(
     rtl::Net &net, size_t index, const std::function<bool()> &cancel,
     size_t max_states, int max_hops,

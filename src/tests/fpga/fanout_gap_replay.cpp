@@ -5991,6 +5991,59 @@ void gap_parent_work_regression()
 
 }
 
+// Measure the reverse Repair walk that reconnects a private retained Grounding.
+// Called by repair_statistics_regression().
+static void retained_grounding_repair_profile()
+{
+    using namespace fpga;
+    Fixture fixture(8, 8);
+    const Coord driver{1, 1}, dead_landing{1, 2}, relay{2, 1}, sink{3, 1};
+    Route route{fixture.pin(driver, 10, true),
+                fixture.edge(driver, dead_landing, 10, 11, 12, 0)};
+    route.back().owns_landing = true;
+    Wire gap;
+    gap.type = Wire::WIRE_GAP;
+    gap.from = dead_landing;
+    gap.to = sink;
+    gap.from_node_type = gap.to_node_type = CB_NODE_DST;
+    gap.from_node = 12;
+    gap.to_node = 16;
+    route.push_back(gap);
+    fixture.terminal(route, sink, 16, 17);
+    auto &installed = fixture.install(719, std::move(route));
+    fixture.edge(driver, relay, 10, 13, 14, 0);
+    fixture.edge(relay, sink, 14, 15, 16);
+    fixture.rebuild();
+    fixture.state();
+
+    auto reverse = pnr::buildBackwardResolveIndex(fixture.device, sink, 5);
+    auto &net = fixture.signal(719).net;
+    setenv("SCALEPNR_PROFILE_REPAIR_NET", net.name.c_str(), 1);
+    RepairDecisionTrace profile;
+    std::ostringstream decisions;
+    {
+        pnr::RouteCongestionTrace trace(net.name, "Repair", {&net}, &decisions);
+        require(RouteRepair::repairFromSource(
+                    net, 0, {}, 64, 8, {}, nullptr, nullptr, false, false, 1,
+                    nullptr, false, true, {}, nullptr, false, nullptr, &reverse),
+                "reverse Repair did not reconnect the retained Grounding");
+    }
+    check_complete_path(fixture, installed, 2);
+    fixture.state();
+    require(repairStatistics()[RepairCounter::source_expanded] == 2,
+            "retained Grounding did not complete through two reverse expansions");
+    std::ostringstream totals;
+    printRepairStatistics(totals, "retained Grounding");
+    require(totals.str().find(" source_reverse_angle_s=") != std::string::npos &&
+                profile.read().find(" source_reverse_angle_s=") != std::string::npos,
+            "the reverse Repair phase is missing from the binding or stage profile");
+    require(decisions.str().find(std::format(
+                "phase=source_reverse from=(2,1)/{}:15 to=(3,1)/{}:16 result=try_predecessor",
+                int(CB_NODE_SRC), int(CB_NODE_DST))) != std::string::npos,
+            "the reverse Repair trace did not identify the physical landing");
+    resetRepairStatistics();
+}
+
 // Verify expansion, overlap and Tile path claim counters with profiling on and off.
 // Called by the grounding_preemption executable's repair_statistics mode.
 void repair_statistics_regression()
@@ -6071,6 +6124,7 @@ void repair_statistics_regression()
     fpga::resetRepairStatistics();
     require(fpga::repairStatistics()[C::gap_calls] == 0,
             "repair totals did not reset");
+    retained_grounding_repair_profile();
 }
 
 // Separate capped source traces from proved deadends on an abstract tree.
