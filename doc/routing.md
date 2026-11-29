@@ -124,7 +124,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      trace starts at the mapped I/O input LOCAL. Once it reaches a DST within
      five Tiles of the driver, `dockTakeoffFromDriver()` joins that exact DST
      and completes the connection to the I/O input.
-   4.4. **Secondary register Takeoff.** In an Artix-7 slice, the primary register
+   4.4. **Secondary register Takeoff.** Tthe primary register
      drives its Q pin and the secondary register drives the lane's MUX pin.
      Packing must leave that pin available when the secondary register or its
      neighboring LUT needs it for an external net.
@@ -236,6 +236,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    7.11. **Nearby branches for placed inputs.** The forward Moving trace
      tries retained branch points in distance order from the sink Crossbar.
      Equal distances favor the shorter retained prefix.
+     After the retained landings fail, a Fanout can try a second Takeoff from
+     the driver LOCAL that roots the retained trunk.
    7.14. **Ground directly from retained landings before tracing a detour.**
      The fixed-position probe tries the mapped sink Crossbar's retained DSTs
      for a free Grounding path, then checks the landings one hop from each
@@ -249,10 +251,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    7.16. **Admit Fanouts from earlier trunks.** An incremental admission with
      only new sinks and existing complete trunks still hands its Fanout queue
      to the Fanouts stage when Basic and Moving Trunks have no work.
-8. RouteMoving.cpp Moving Trunks backward fast trace
-   8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
      If a trunk loses continuity during Moving Trunks, recover its retained
      binding by physical driver before releasing the dependent Fanouts.
+8. RouteMoving.cpp Moving Trunks backward fast trace
+   8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
      calls `traceBackwardToTakeoff()` to start with local search and trace
      toward the old driver position. At a reached SRC, `Docking::tryDriver()`
      invokes the Moving placement probe. A cluster's dedicated input drivers
@@ -361,12 +363,6 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      callback to `RouteRepair::repairFromSource()`. It cuts only after that
      search proves the suffix. Any resulting cuts follow item 5.1.
 
-The routing searches use 3 shared algo primitives:
-A. fastSearch() FastSearch.cpp forward and backwards
-B. fullSearch() FullSearch.cpp forward and backwards
-C. localSearch() LocalSearch.cpp forward and backwards
-D. legacy routeNetTask() - similar to fastSearch() but can have more functions
-
 10. Const routing inside the Crossbar
    10.1. **Competing local paths.** Search compact paths from the available
      constant roots before taking a longer detour. A JOINT on the detour may
@@ -377,6 +373,17 @@ D. legacy routeNetTask() - similar to fastSearch() but can have more functions
      dirties a protected clock tree, Clock repair releases each affected net's
      current branches as a batch. Frozen sinks keep their routes and shared
      leases. The Clock stage report includes cleanup and the dedicated search.
+
+
+The routing searches use 3 shared algo primitives:
+A. fastSearch() FastSearch.cpp forward and backwards
+B. fullSearch() FullSearch.cpp forward and backwards
+C. localSearch() LocalSearch.cpp forward and backwards
+D. legacy routeNetTask() - similar to fastSearch() but can have more functions
+
+Prolongation of work allowed only in basic/fanouts stages when net cant be routed
+(soft route failed) then it enqueues failed net to next trunk/fanouts moving stage
+and continue routing other nets of basic/fanouts stage
 
 ### Tracing (angle-guided) and routing (full search)
 
