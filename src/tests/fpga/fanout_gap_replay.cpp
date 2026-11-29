@@ -5628,22 +5628,42 @@ void gap_source_completion_policy_regression()
 // Close a retained corridor GAP only when its source-reachable terminal is free.
 // Called by the gap_source_completion_policy mode and repair_statistics_regression().
 
-// A production-sized neutral fabric: a deep stem opens into 65 layers of
-// 4096 lanes. Converging exits amplify per-candidate ancestry reconstruction.
-static void gapCostFabric(Fixture &f, int fanout) {
-  for (int x = 1; x < 33; ++x)
-    f.edge({x, 1}, {x + 1, 1}, 500, 200, 500);
+static constexpr Coord gap_cost_local_finish{6, 6};
+
+static void gapCostFabric(Fixture &f, int fanout, bool nearby) {
+  std::array<Coord, 99> corridor;
+  if (nearby) {
+    constexpr int radius = fpga::GROUNDING_RADIUS;
+    size_t layer = 0;
+    for (int row = 0; row <= 2 * radius && layer < corridor.size(); ++row) {
+      for (int offset = 0; offset <= 2 * radius && layer < corridor.size(); ++offset) {
+        const int column = row % 2 ? 2 * radius - offset : offset;
+        const Coord tile = gap_cost_local_finish + Coord{column - radius, row - radius};
+        if (tile != gap_cost_local_finish)
+          corridor[layer++] = tile;
+      }
+    }
+    require(layer == corridor.size(), "local GAP window cannot hold the convergent fabric");
+  } else {
+    for (size_t i = 0; i < corridor.size(); ++i)
+      corridor[i] = {static_cast<int>(i) + 1, 1};
+  }
+  for (size_t i = 0; i < 32; ++i)
+    f.edge(corridor[i], corridor[i + 1], 500, 200, 500);
   for (int lane = 0; lane < 4096; ++lane)
-    f.edge({33, 1}, {34, 1}, 500, lane, lane);
-  for (int x = 34; x < 99; ++x) {
-    auto &cb = *f.tile({x, 1}).cb_type;
+    f.edge(corridor[32], corridor[33], 500, lane, lane);
+  for (size_t i = 33; i + 1 < corridor.size(); ++i) {
+    auto &cb = *f.tile(corridor[i]).cb_type;
     for (int lane = 0; lane < 4096; ++lane) {
-      f.edge({x, 1}, {x + 1, 1}, lane, lane, lane);
+      f.edge(corridor[i], corridor[i + 1], lane, lane, lane);
       for (int offset = 1; offset < fanout; ++offset)
         cb.dst_src[lane].jump.setBit((lane + offset) % 4096);
     }
   }
 }
+// Load a deep stem and 65 convergent 4,096-lane layers in the selected search window.
+// Called by gap_parent_work_regression().
+// Each layer has its own physical links and per-DST exit masks.
 
 struct GapCostProfile {
   std::map<std::string, std::string> old;
@@ -5677,26 +5697,26 @@ static Wire gapCostHole(Coord retained) {
   gap.to_node = 700;
   return gap;
 }
-// End a Gap cost fixture at its explicitly retained DST.
+// End a GAP ancestry fixture at its explicitly retained DST.
 // Called by gap_parent_work_regression() for the deep fabric and the return control.
 
-// Bound path claim lookups and verify SRC and JOINT checks on a return to the same Tile.
-// Called by the grounding_preemption executable's gap_parent_work mode.
 void gap_parent_work_regression()
 {
     GapCostProfile profile;
+    for (bool nearby : {false, true})
     {
-        Fixture f(8, 102);
-        const Coord retained{3, 7};
+        Fixture f(nearby ? 12 : 8, nearby ? 12 : 102);
+        const Coord retained = nearby ? gap_cost_local_finish : Coord{3, 7};
         auto first = f.edge({0, 1}, {1, 1}, 144, 200, 500, 0);
         first.owns_landing = true;
         Route r{f.pin({0, 1}, 144, true), first, gapCostHole(retained)};
         f.terminal(r, retained, 700, 91);
         f.install(840, std::move(r));
         f.tile({0, 1}).pin_state.leased_nodes.clearBit(144);
-        gapCostFabric(f, 32);
+        gapCostFabric(f, 32, nearby);
         f.rebuild();
         const auto before = f.state();
+        fpga::resetRepairStatistics();
         require(
             !fpga::repairNetRouteGaps(f.signal(840).net, 0, {}, 262144, 200),
             "isolated gap endpoint unexpectedly reached");
@@ -5704,12 +5724,12 @@ void gap_parent_work_regression()
                 "failed ancestry search changed retained leases");
         using C = fpga::RepairCounter;
         const auto stats = fpga::repairStatistics();
-        fpga::printRepairStatistics(std::cout, "gap ancestry production scale");
+        fpga::printRepairStatistics(std::cout, nearby ? "local GAP ancestry" : "distant GAP ancestry");
         require(stats[C::gap_expanded] == 262144 &&
                     stats[C::gap_reexpanded] > stats[C::gap_unique] &&
                     stats[C::gap_edges] >= stats[C::gap_expanded] - 1,
                 "ancestry test did not reproduce the broad convergent search");
-        // Each path moves east, so no frame has an earlier visit to its Tile.
+        // The corridor's Tiles are distinct, so no frame has an earlier visit to its Tile.
         require(stats[C::gap_tile_path_steps] <= stats[C::gap_expanded],
                 "gap search inspected path steps in other Tiles");
     }
@@ -5806,7 +5826,7 @@ void gap_parent_work_regression()
     }
 
 }
-// Measure active-path claims on distant angle-guided routes and a local Tile revisit.
+// Bound claim inspection in both search modes and check the leases on a Tile re-entry.
 // Called by the grounding_preemption executable's gap_parent_work mode.
 
 // Measure the reverse Repair walk that reconnects a private retained Grounding.
