@@ -59,10 +59,11 @@ placement alone cannot produce passing metrics. The applied timing constraints
 guide placement. This suite measures physical routing completion.
 
 Each run writes `synth.ys`, `synthesis.log`, `netlist.json`, `constraints.tcl`,
-and `routing.log` under `build/tests/routing/<size>[/2clk]/<family>/`.
+and `routing.log.gz` under `build/tests/routing/<size>[/2clk]/<family>/`.
+The runner compresses the routing log as the tool writes it.
 Successful runs write `metrics.json` with the mapped cell mix, clock loads, and
-per-admission routing times, stage durations, and task counts. They gzip the netlist,
-logs and text diagnostics.
-A failed run leaves these files uncompressed. Inspect the failed stage and its
-net in `routing.log` before rerunning a case. CTest serializes this suite's
-device runs because each process loads the full device database.
+per-admission routing times, stage durations, and task counts. They also gzip the
+netlist, synthesis log, and text diagnostics.
+A failed run retains the other artifacts in their original form. Read the failed
+stage and net from `routing.log.gz` before rerunning a case. CTest serializes this
+suite's device runs because each process loads the full device database.

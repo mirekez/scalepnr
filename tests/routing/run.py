@@ -52,7 +52,8 @@ def routing_results(log, clocks, expected_sinks, input_cells):
     stages, runs = [], []
     sinks = 0
     final = None
-    with log.open(errors="replace") as stream:
+    opener = gzip.open if log.suffix == ".gz" else open
+    with opener(log, "rt", errors="replace") as stream:
         for line in stream:
             if "routeDesign stage report:" in line or "clock routing clocks=" in line:
                 stages.append(line)
@@ -152,7 +153,7 @@ def run_case(args):
                SCALEPNR_QUIET_ROUTES="1", SCALEPNR_SKIP_WRITE_DESIGN="1",
                SCALEPNR_FAILURE_ARTIFACT_DIR=str(work),
                SCALEPNR_PNR_RUN_CELLS=env.get("SCALEPNR_PNR_RUN_CELLS", "1000"))
-    log = work / "routing.log"
+    log = work / "routing.log.gz"
     routed = time.monotonic()
     run_logged([args.scalepnr, str(XRAY / "test.tcl")], log, env)
     input_cells = sum(n for kind, n in mix.items() if kind not in ("VCC", "GND"))
@@ -166,28 +167,44 @@ def run_case(args):
         metrics["generic_cells"] = spec["cells"]
     if args.layout:
         metrics["io_layout"] = args.layout
-    # The full matrix produces large netlists and routing traces.
-    for artifact in [work / "netlist.json", work / "synthesis.log", log,
+    # The routing log is already compressed. Archive the other artifacts.
+    for artifact in [work / "netlist.json", work / "synthesis.log",
                      *work.glob("routing_*.txt")]:
         with artifact.open("rb") as src, gzip.open(f"{artifact}.gz", "wb", compresslevel=1) as dst:
             shutil.copyfileobj(src, dst)
         artifact.unlink()
     metrics_path.write_text(json.dumps(metrics, indent=2) + "\n")
-    print(f"{source.name}: {input_cells} cells, {len(runs)} runs, {sinks} clock sinks ({log}.gz)")
+    print(f"{source.name}: {input_cells} cells, {len(runs)} runs, {sinks} clock sinks ({log})")
 # Run the real design through Yosys and incremental ScalePNR and check routing completion.
 # Called by the CTest command-line entry point.
 
 
 def run_logged(command, log, env=None):
-    with log.open("w") as stream:
-        result = subprocess.run(command, cwd=log.parent, env=env,
-                                stdout=stream, stderr=subprocess.STDOUT)
-    if result.returncode:
-        with log.open(errors="replace") as stream:
+    compressed = log.suffix == ".gz"
+    capture = gzip.open(log, "wb", compresslevel=1) if compressed else log.open("wb")
+    with capture as stream, subprocess.Popen(
+            command, cwd=log.parent, env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT) as process:
+        next_flush = time.monotonic() + 1.0
+        try:
+            while data := process.stdout.read1(65536):
+                stream.write(data)
+                now = time.monotonic()
+                if now >= next_flush:
+                    stream.flush()
+                    next_flush = now + 1.0
+        except OSError:
+            process.terminate()
+            raise
+        returncode = process.wait()
+    if returncode:
+        opener = gzip.open if compressed else open
+        with opener(log, "rt", errors="replace") as stream:
             tail = "".join(deque(stream, maxlen=16))
-        raise RuntimeError(f"{command[0]} exited {result.returncode}. See {log}\n{tail}")
+        raise RuntimeError(f"{command[0]} exited {returncode}. See {log}\n{tail}")
 # Keep tool output in the case directory and surface the last diagnostic on failure.
 # Called by run_case for synthesis and routing.
+# Stream in bounded chunks so verbose routing output never needs a plaintext copy.
 
 
 if __name__ == "__main__":
