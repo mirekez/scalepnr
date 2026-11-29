@@ -1391,11 +1391,11 @@ std::string nodeDebugName(const Tile &tile, fpga::CBNodeNameType type, int node)
     return name ? *name : std::string{};
 }
 
-// Look up the physical wire name of an ingress DST.
+// Reuse the stored annotation of an ingress DST while building Docking hops.
 // Called by dockGroundingFromSink(), routeBackwardToTakeoff(), terminalWires() and visitGroundingJoints().
 fpga::InternedString dstName(const fpga::Tile &tile, int dst)
 {
-    if (const auto *name = tile.cb_type->nodeName(fpga::CB_NODE_DST, dst))
+    if (const auto *name = tile.cb_type->internedNodeName(fpga::CB_NODE_DST, dst))
         return *name;
     return {};
 }

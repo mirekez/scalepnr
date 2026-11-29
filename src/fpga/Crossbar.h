@@ -400,6 +400,9 @@ struct CBType
     void rememberNodeName(CBNodeNameType type, int value, const std::string& name);
     // Read a numeric node name for diagnostics and route export.
     const std::string* nodeName(CBNodeNameType type, int value) const;
+    // Return the stored annotation for consumers that use interned strings.
+    // Called by nodeName() and dstName().
+    const InternedString* internedNodeName(CBNodeNameType type, int value) const;
     // Resolve a named node for pin mapping and database loading.
     int nodeNum(CBNodeNameType type, const std::string& name) const;
     // Retain an exact directed PIP name pair for route export.

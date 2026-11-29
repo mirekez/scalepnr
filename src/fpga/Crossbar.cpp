@@ -640,19 +640,24 @@ void CBType::rememberNodeName(CBNodeNameType type, int value, const std::string&
     }
 }
 
-// Return a typed name to Tech's cbNodeName, route export, and
-// CBType::ensureExactLocalNode.
+// Expose a typed node annotation as text.
+// Called by database loading, route diagnostics, visualization, route export and routing fixtures.
 const std::string* CBType::nodeName(CBNodeNameType type, int value) const
+{
+    const auto* name = internedNodeName(type, value);
+    return name ? &name->str() : nullptr;
+}
+
+// Find the annotation held by the shared numeric node-name table.
+// Called by CBType::nodeName() and dstName().
+const InternedString* CBType::internedNodeName(CBNodeNameType type, int value) const
 {
     if (value < 0 || value >= CB_MAX_NODES) {
         return nullptr;
     }
     CBNodeNameKey key{static_cast<uint16_t>(type), static_cast<uint16_t>(value)};
     auto it = node_names.find(key);
-    if (it != node_names.end()) {
-        return &it->second.str();
-    }
-    return nullptr;
+    return it != node_names.end() ? &it->second : nullptr;
 }
 
 // Resolve names for Device::loadCBFromSpec, Device::rebuildLocalTransitions,
