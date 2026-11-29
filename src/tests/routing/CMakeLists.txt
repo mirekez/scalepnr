@@ -5,6 +5,7 @@ set(routing_engine_cases
     1.4_trace_docking_5x5
     2.1_finish_to_local_also_preemption
     2.2_trace_forward
+    2.2_trace_forward_tile_visits
     2.3_trace_forward_moving_destination
     2.4_trace_forward_docking_5x5
     3.1_start_grounding_within_five

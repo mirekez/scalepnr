@@ -9,6 +9,7 @@
 #include "RouteDiagnostic.h"
 #include "RouteSource.h"
 #include "RouteTaskTiming.h"
+#include "RouteTileVisit.h"
 #include "Tile.h"
 #include "TraceRouteBackward.h"
 #include "TraceRouteCommon.h"
@@ -3660,45 +3661,41 @@ tryGroundingReplacement(const GroundingReplacement &request)
             {x, y}, static_cast<fpga::CBNodeNameType>(kind), id};
     };
 
-    const size_t anchor = request.prefix.size() - 1;
-    const size_t rejected = firstRouteMatch(0, request.tail.size(), [&](size_t index)
+    auto &device = fpga::Device::current();
+    const auto anchor = resource(result.path.back()).tile;
+    auto *anchor_tile = device.getTile(anchor.x, anchor.y);
+    const RouteTileVisit start{
+        anchor_tile && RouteTileVisit::visits(*anchor_tile) == 0 ? anchor_tile : nullptr};
+    const auto append = [&](const auto &self, size_t index) -> bool
     {
+        if (index == request.tail.size())
+            return true;
         const auto &next = request.tail[index];
         const auto next_resource = resource(next);
         const auto previous = resource(result.path.back());
-        unsigned visits = 0;
-        const size_t repeated = firstRouteMatch(0, result.path.size(), [&](size_t at)
-        {
-            const auto &node = result.path[at];
-            if (node == next)
-                return true;
-            if (previous.tile != next_resource.tile && at >= anchor &&
-                resource(node).tile == next_resource.tile &&
-                (at == anchor || resource(result.path[at - 1]).tile != next_resource.tile))
-                ++visits;
-            return visits >= COMBINATORIAL_TILE_VISIT_LIMIT;
-        });
-        if (repeated != result.path.size())
-            return true;
+        const RouteTileVisit entrance{previous.tile == next_resource.tile
+            ? nullptr : device.getTile(next_resource.tile.x, next_resource.tile.y)};
+        if (!entrance.accepted || std::ranges::find(result.path, next) != result.path.end())
+            return false;
 
         result.hops += previous.tile != next_resource.tile;
         if (result.hops > request.max_hops)
-            return true;
+            return false;
         if (!request.allowed(result.path.back(), next, {}))
         {
             if (next_resource.tile != resource(request.tail.back()).tile ||
                 (next_resource.type != fpga::CB_NODE_DST &&
                  next_resource.type != fpga::CB_NODE_JOINT))
-                return true;
+                return false;
             result.cuts.push_back(next_resource);
             if (!request.allowed(result.path.back(), next, result.cuts))
-                return true;
+                return false;
         }
 
         result.path.push_back(next);
-        return false;
-    });
-    if (rejected != request.tail.size())
+        return self(self, index + 1);
+    };
+    if (!append(append, 0))
         return result;
 
     if (result.cuts.empty())
@@ -4156,6 +4153,7 @@ namespace pnr
 RouteDesign::BlockingRouteRepair::BlockingRouteRepair(
     RouteDesign &router, const RouteTask &request, bool hard_failure)
     : router(router), request(request), previous(router.active_route_repair),
+      route_visit_attempt(request.net),
       hard_failure(hard_failure)
 {
     if (previous &&

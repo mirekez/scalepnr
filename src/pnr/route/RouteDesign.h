@@ -11,6 +11,7 @@
 #include "Inst.h"
 #include "RegBunch.h"
 #include "RouteTaskTiming.h"
+#include "RouteTileVisit.h"
 #include "TileSet.h"
 #include "png_draw.h"
 
@@ -323,6 +324,7 @@ struct RouteDesign
         RouteDesign &router;
         const RouteTask &request;
         BlockingRouteRepair *previous;
+        RouteTileVisit::Attempt route_visit_attempt;
         bool hard_failure;
         std::optional<bool> watchdog_attempt;
         std::vector<fpga::Tile::RoutedBinding> cuts;

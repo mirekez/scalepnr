@@ -441,7 +441,8 @@ struct RouteRepair
     void traceNearbyGapBackward(GapSearch &search, size_t anchor_index);
     // Search forward from the current repair DST to the retained boundary.
     // Called by RouteRepair::next(), RouteRepair::run() and RouteRepair::traceNearbyGapBackward().
-    bool next(GapSearch &search, size_t i, const GapHop *hop = nullptr);
+    bool next(GapSearch &search, size_t i, const GapHop *hop = nullptr,
+              bool replaying = false);
 
     // Build a typed repair-node key from Tile coordinates and a node number.
     // Called by RouteRepair::RepairSuccessorSearch::sourceAvailable(), RouteRepair::next(),

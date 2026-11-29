@@ -468,6 +468,18 @@ The routing searches use 3 shared algo primitives:
 Use bounded search budgets to keep attempts short in highly congested Tiles.
 All retained continuation choices in one Repair search share its state budget.
 
+#### Loop prevention
+
+Fast tracing, Docking and Repair allow two entrances into a Tile on the current
+path. Arcs inside the Crossbar belong to one entrance. A third entrance rejects
+that branch. Each recursive call releases its entrance count on return so other
+branches can use the Tile.
+
+The Tile stores the active count and the last net pointer for constant-time
+checks. A nested call for another net starts its own count and restores the
+enclosing call's count on return. A Docking join shares the entrance at the
+exact trace anchor.
+
 ### Tracing (angle-guided) and routing (full search)
 
 **Angle-guided tracing (direction-driven routing):** try the target direction first, then nearby angles to go around obstacles; prefer short hops at the same angle.

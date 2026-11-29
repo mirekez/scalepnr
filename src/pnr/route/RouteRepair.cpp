@@ -9,6 +9,7 @@
 #include "LocalSearch.h"
 #include "InputRepairBudget.h"
 #include "RouteSource.h"
+#include "RouteTileVisit.h"
 #include "Tile.h"
 #include "TraceRouteBackward.h"
 #include "TraceRouteCommon.h"
@@ -1372,6 +1373,9 @@ bool RouteRepair::RetainedSourceTrace::fromLanding(Tile &tile, int dst, int hops
 
         Backward::HopLeases leases;
         leases.lease(tile.cb.dst_busy.jump, dst);
+        const pnr::RouteTileVisit entrance{pred->tile == &tile ? nullptr : pred->tile};
+        if (!entrance.accepted)
+            continue;
         if (next(*pred->tile, pred->src, hops_left - 1, marked || driver_only, path))
         {
             path.push_back(arrival);
@@ -1410,6 +1414,9 @@ bool RouteRepair::RetainedSourceTrace::connect(std::span<const RepairNode> suffi
     auto *tile = Device::current().getTile(at.x, at.y);
     if (max_hops < 0 || !tile || !tile->cb_type)
         return false;
+    const pnr::RouteTileVisit entrance{tile};
+    if (!entrance.accepted)
+        return false;
     pnr::Docking::prepareBackwardTrace(index);
     // The original DST still belongs to the detached suffix. The old
     // departure was cut, so Repair may connect a new predecessor to that DST.
@@ -1444,6 +1451,7 @@ bool RouteRepair::repairFromSource(
     pnr::BackwardResolveIndex *reverse_index)
 {
     using SourceLabelMap = absl::flat_hash_map<std::pair<RepairNode, int>, int>;
+    const pnr::RouteTileVisit::Attempt route_attempt{&net};
     RepairPhaseTimer timer(net, index, "source_setup", unbound,
                            !diagnostic_only);
     const std::function<bool()> cancelled =
@@ -1940,6 +1948,12 @@ bool RouteRepair::repairFromSource(
         }
 
         const Step step = steps[current];
+        auto &tile =
+            *device.getTile(std::get<0>(step.node), std::get<1>(step.node));
+        const pnr::RouteTileVisit entrance{
+            step.parent < 0 || repairCoord(steps[step.parent].node) != tile.coord ? &tile : nullptr};
+        if (!entrance.accepted)
+            return false;
         traceRepairDecision("source_pop", step.node, sink, "expand");
         if (best.at(step.label()) != current)
         {
@@ -1953,8 +1967,6 @@ bool RouteRepair::repairFromSource(
             return false;
         }
 
-        auto &tile =
-            *device.getTile(std::get<0>(step.node), std::get<1>(step.node));
         if (trace && goal >= 0 && tile.cb.src_deadend.jump.testBit(goal))
         {
             ++stale_goal_expanded;
@@ -2098,6 +2110,13 @@ bool RouteRepair::repairFromSource(
                     return false;
                 }
 
+                if (jump)
+                {
+                    const Coord landing = repairCoord(next);
+                    if (!pnr::RouteTileVisit::available(device.getTile(landing.x, landing.y)))
+                        return false;
+                }
+
                 const int cost = step.cost + 1 + 4 * jump;
                 // A LOCAL or JOINT can lead to several selected exits. Compare
                 // the cost only against labels with the same downstream choice.
@@ -2229,6 +2248,9 @@ bool RouteRepair::repairFromSource(
         if (first.from != repairCoord(source) ||
             first.local != std::get<3>(source) || first.pos != 0 ||
             (first.from != first.to && max_hops == 0))
+            return false;
+        const pnr::RouteTileVisit source_visit{device.getTile(first.from.x, first.from.y)};
+        if (!source_visit.accepted)
             return false;
         std::array<std::optional<RepairNodeLease>, 4> prefix_leases;
         size_t lease_count = 0;
@@ -3048,6 +3070,7 @@ static bool groundFromSiblingLanding(rtl::Net &net, size_t index, std::vector<Wi
 // Used by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().
 bool RouteRepair::run(pnr::BackwardResolveIndex *reverse_index)
 {
+    const pnr::RouteTileVisit::Attempt route_attempt{&net};
     RouteHistoryScope history(&net, "repairNetRouteGaps");
     RepairPhaseTimer timer(net, binding_index, "exact_gap_search");
     const std::function<bool()> cancelled =
@@ -3699,13 +3722,18 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, size_t anchor_index)
     {
         if (prefix.empty())
         {
-            next(search, anchor_index, suffix);
+            next(search, anchor_index, suffix, true);
             return;
         }
         const auto &wire = prefix.back();
         auto *landing = Device::current().getTile(wire.to.x, wire.to.y);
         if (landing)
         {
+            auto *from = Device::current().getTile(wire.from.x, wire.from.y);
+            const bool shared_start = prefix.size() == 1 && from == &start;
+            const pnr::RouteTileVisit entrance{from == landing || shared_start ? nullptr : from};
+            if (!entrance.accepted)
+                return;
             const GapHop hop{wire.jump, *landing, wire.dst, suffix};
             self(self, prefix.first(prefix.size() - 1), &hop);
         }
@@ -3720,9 +3748,12 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, size_t anchor_index)
         {
             // Recheck every physical jump, including repeated-Tile resource usage,
             // through the forward repair's lease and ancestry checks.
-            next(search, anchor_index, suffix);
+            next(search, anchor_index, suffix, true);
             return;
         }
+        const pnr::RouteTileVisit entrance{suffix && &suffix->landing == &landing ? nullptr : &landing};
+        if (!entrance.accepted)
+            return;
         if (!hops_left)
             return;
         auto [entry, inserted] = explored_depth.try_emplace({&landing, dst}, hops_left);
@@ -3759,6 +3790,9 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, size_t anchor_index)
                         if (known != shared_prefixes.end() &&
                             pnr::selectJointToSrc(*tile, CB_NODE_DST, previous, src, &joint2, true) != -2)
                         {
+                            const pnr::RouteTileVisit entrance{tile == &landing ? nullptr : tile};
+                            if (!entrance.accepted)
+                                return false;
                             join_prefix(join_prefix, known->second, &hop);
                             if (search.reached >= 0 && search.timer.enabled)
                                 std::fprintf(stderr, "REPAIR_SHARED_JOIN call=%llu tile=(%d,%d) dst=%d shared_hops=%zu hops=%d\n",
@@ -3806,7 +3840,8 @@ void RouteRepair::traceNearbyGapBackward(GapSearch &search, size_t anchor_index)
 
 // Search from the current repair DST to the retained boundary using active path claims in its Tile.
 // Called by RouteRepair::next(), RouteRepair::run() and RouteRepair::traceNearbyGapBackward().
-bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
+bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop,
+                       bool replaying)
 {
     auto &timer = search.timer;
     const auto &cancelled = search.cancelled;
@@ -3821,6 +3856,10 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
         return false;
 
     const GapStep step = search.steps[label_index];
+    const bool crossed_tile = step.parent < 0 || search.steps[step.parent].tile != step.tile;
+    const pnr::RouteTileVisit entrance{crossed_tile && !replaying ? step.tile : nullptr};
+    if (!entrance.accepted)
+        return false;
     const auto trace_from =
         repairNode(step.tile->coord, CB_NODE_DST, step.dst);
     if (!pnr::InputRepairBudget::expand())
@@ -4162,7 +4201,7 @@ bool RouteRepair::next(GapSearch &search, size_t label_index, const GapHop *hop)
             timer.add(RepairCounter::gap_labels);
             traceRepairDecision("gap_jump", trace_src, trace_dst,
                                 "descend");
-            route_found = next(search, departure, hop ? hop->suffix : nullptr);
+            route_found = next(search, departure, hop ? hop->suffix : nullptr, replaying);
             departure = 0;
             search.path_departures.erase(landing);
             if (route_found)
