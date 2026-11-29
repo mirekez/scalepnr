@@ -251,6 +251,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      to the Fanouts stage when Basic and Moving Trunks have no work.
 8. RouteMoving.cpp Moving Trunks backward fast trace
    8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
+     If a trunk loses continuity during Moving Trunks, recover its retained
+     binding by physical driver before releasing the dependent Fanouts.
      calls `traceBackwardToTakeoff()` to start with local search and trace
      toward the old driver position. At a reached SRC, `Docking::tryDriver()`
      invokes the Moving placement probe. A cluster's dedicated input drivers
