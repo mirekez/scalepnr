@@ -16,7 +16,7 @@ Moving candidate replay and grounding support.
 - Sum expanded and visited counters across those invocations.
 - The complete log must account for every expected frame.
 - Replay uses its recorded-state limit even if drawing a PNG outlasts the live attempt.
-- Compare live leases and preserved fragments after replay.
+- Compare live ownership after replay and find the first successful Grounding SCAN.
 - Audit the real resource owners throughout the fixture.
 
 History

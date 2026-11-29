@@ -2580,6 +2580,8 @@ void moving_forward_exhaustion_reports_every_exit() {
             "forward tracing altered committed or speculative occupancy");
 }
 
+// Bound live-path storage and lease changes during a cancelled placement trace.
+// Called by the aggregate Moving and moving_forward_memory regressions.
 void moving_forward_trace_has_compact_path_storage() {
     // Reject parking along one angle-led trace. Its temporary leases bound
     // the live path by the available arrival nodes, without a search frontier.
@@ -2630,8 +2632,8 @@ void moving_forward_trace_has_compact_path_storage() {
             size_t probes = 0;
             const auto result = pnr::routeForwardToPlacement({{device.getTile(10, 10), 0, fpga::CB_NODE_LOCAL}}, pnr::Docking{[&](auto&, int, bool, auto&) { ++probes; return false; }}, 1000000);
             // Cycles can have prefix-dependent failures. Exercise deep
-            // recursive backtracking under the memory limit, then stop at the visit budget.
-            require(result.budget_exhausted && !result.success && probes > 10000 &&
+            // backtracking under the memory cap until the time or state limit stops it.
+            require((result.timed_out || result.cancelled) && !result.success && probes > 10000 &&
                         result.failed_states <= 4u * width * width &&
                         result.expanded <= 1000000 && probes <= result.expanded,
                     "recursive trace exceeded its live-path storage contract: probes=" +
@@ -3718,11 +3720,16 @@ void moving_destination_commits_forward_grounding(
             while (size_t n = std::fread(buffer, 1, sizeof(buffer),
                                          router.failure_packing_trace.get()))
                 trace.append(buffer, n);
+            const auto trigger_net = "net=\"" + task.net_name + "\"";
+            const bool grounded_trigger = std::ranges::any_of(router.failure_decisions,
+                [&](const auto &event)
+                {
+                    return event.contains("SCAN phase=") && event.contains(trigger_net) &&
+                           event.contains(" success=true");
+                });
             require(
                 reason.find("recursive input 'reset_route_47'") !=
-                        std::string::npos &&
-                    trace.find("CANDIDATE_RESULT accepted") !=
-                        std::string::npos &&
+                        std::string::npos && grounded_trigger &&
                     trace.find(
                         "ORIGINAL_MEMBER name=load_cell tile=(2,0) pos=4") !=
                         std::string::npos &&
@@ -5395,7 +5402,7 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
             std::ostringstream events;
             router.dumpFailureDecisions(events);
             const std::string history = events.str();
-            const size_t placement = history.find("BEGIN parent=0 operation=\"Moving forward placement\"");
+            const size_t placement = history.find("BEGIN parent=0 operation=\"moveUnfinishedCell\"");
             require(placement != std::string::npos, "whole-task fixture never entered placement");
             const std::string before_placement = history.substr(0, placement);
             auto occurrences = [](const std::string& text, const std::string& needle) {

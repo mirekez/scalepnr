@@ -2200,8 +2200,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (!RouteDesign::visitTakeoffJumps(router, *tile, node, type,
                     sink_aim, [&](const Wire &takeoff, Tile &landing)
                     {
-                        if ((suffix.cancelled &&
-                             (!suffix.timed_out || router.routeStageSearchCancelled())) ||
+                        if (suffix.cancelled ||
                             (tile->cb.src_deadend.jump.testBit(takeoff.jump) &&
                              std::ranges::find(targets, &landing) == targets.end()))
                             return false;
@@ -2237,8 +2236,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
 
         charge_forward_work(suffix.expansions_used);
-        if (suffix.cancelled && !suffix.budget_exhausted &&
-            (!suffix.timed_out || router.routeStageSearchCancelled()))
+        if (suffix.cancelled && !suffix.budget_exhausted)
             result.cancelled = true;
         return false;
     };

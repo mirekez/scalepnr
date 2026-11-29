@@ -191,7 +191,8 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     if (timed_out)
     {
         success = false;
-        cancelled = true;
+        cancelled = docking->searchStopped() || InputRepairBudget::stopped();
+        budget_exhausted = false;
         fragments.clear();
         if (partial_prefix)
             partial_prefix->clear();
@@ -199,12 +200,13 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         partial_dst = -1;
     }
 
-    budget_exhausted |= limited_root_child;
+    else
+        budget_exhausted |= limited_root_child;
     if (diagnostic)
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Start one angle-guided trace and its elapsed-time budget at a single anchor.
+// Start one angle-guided trace and report root expiration independently of stage cancellation.
 // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 
@@ -602,6 +604,7 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     size_t total_failure_cache_hits = 0;
     size_t total_tile_visit_rejects = 0;
     size_t total_snapshot_lookup_checks = 0;
+    bool timed_out = false;
     // Each candidate starts one atomic forward trace for this connection.
     for (size_t i = 0; i < starts.size(); ++i)
     {
@@ -621,14 +624,7 @@ routeForwardToPlacement(const RouteStartNodes &starts,
         total_failure_cache_hits += trace.failure_cache_hits;
         total_tile_visit_rejects += trace.tile_visit_rejects;
         total_snapshot_lookup_checks += trace.snapshot_lookup_checks;
-        // Timeout abandons this anchor. Only a stage cancellation may stop
-        // the other search roots that still have expansion allowance.
-        if (trace.timed_out)
-        {
-            if (docking.searchStopped())
-                break;
-            trace.cancelled = false;
-        }
+        timed_out |= trace.timed_out;
         if (trace.success || (trace.cancelled && (!trace.budget_exhausted || !share_expansions)))
             break;
         if (share_expansions)
@@ -642,6 +638,7 @@ routeForwardToPlacement(const RouteStartNodes &starts,
         }
     }
 
+    trace.timed_out = timed_out && !trace.success;
     trace.expanded = total_expanded;
     trace.edge_checks = total_edge_checks;
     trace.failed_states = total_failed_states;
@@ -653,8 +650,6 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     trace.diagnostic = nullptr;
     return trace;
 }
-// Try each Moving anchor with its own timer and keep stage cancellation distinct from a root timeout.
-// Called by RouteDesign::sinkMoving() and traceMovingConnection(), with direct calls in Moving and forward trace regressions.
 
 } // namespace pnr
 

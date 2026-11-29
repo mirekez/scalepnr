@@ -121,6 +121,7 @@ struct TraceRouteForward
     bool success = false;
     bool cancelled = false;
     bool budget_exhausted = false;
+    // A search root can expire while the caller can still try another anchor.
     bool timed_out = false;
     size_t anchor = 0;
     size_t expanded = 0;
