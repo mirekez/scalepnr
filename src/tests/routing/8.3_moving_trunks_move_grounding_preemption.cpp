@@ -35,8 +35,8 @@ static void checkRegisterCluster(bool mandatory)
 }
 
 // Move a blocked sink to the first packable Grounding and repair its transit victim.
-// Used by case83() to check sink relocation before backward tracing.
-void checkSinkRelocation(bool free_old_ingress)
+// Called by case83() with newly admitted and previously completed sinks.
+void checkSinkRelocation(bool free_old_ingress, bool previously_completed = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -45,6 +45,7 @@ void checkSinkRelocation(bool free_old_ingress)
     const Coord new_sink{7, 5}, farther_sink{9, 4};
     auto &driver = mesh.cell(old_driver, "driver", {{"O", true}}, true);
     auto &sink = mesh.cell(old_sink, "sink", {{"I0", false}, {"I1", false}}, true);
+    sink.outline.fixed = sink.pnr_completed = previously_completed;
     mesh.packable(new_driver);
     mesh.packable(bad_sink);
     mesh.packable(disconnected_sink);
@@ -107,6 +108,7 @@ void checkSinkRelocation(bool free_old_ingress)
     require(complete, reason);
     require(sink.coord == new_sink && driver.coord == new_driver,
             "the trunk did not continue past the disconnected Grounding");
+    require(!sink.pnr_completed, "the committed sink move left its old admission complete");
     require(work(Engine::moving_trunk) > before,
             "no backward trace ran from the selected Grounding");
     expectPath(mesh.route(task), proposed);
@@ -122,14 +124,15 @@ void checkSinkRelocation(bool free_old_ingress)
 }
 
 // Retry the sink when its second input or its feedback to the driver cannot connect.
-// Used by case83() to exercise the complete sink relocation loop.
-void checkSinkRetryAfterInputFailure(bool feedback)
+// Called by case83() with newly admitted and previously completed sinks.
+void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = false)
 {
     Mesh mesh;
     const Coord source{3, 4}, control{3, 6}, old{7, 4}, first{8, 4}, selected{8, 5};
     auto &driver = mesh.cell(source, "driver", {{"O", true}, {"I0", false}});
     auto &other = mesh.cell(control, "other_driver", {{"O", true}});
     auto &sink = mesh.cell(old, "sink", {{"I0", false}, {"I1", false}, {"O", true}}, true);
+    sink.outline.fixed = sink.pnr_completed = previously_completed;
     auto &consumer = feedback ? driver : mesh.cell({9, 7}, "receiver", {{"I0", false}});
     consumer.outline.fixed = driver.outline.fixed = true;
     mesh.packable(first);
@@ -224,8 +227,10 @@ void case83()
     checkRegisterCluster(true);
     checkSinkRelocation(false);
     checkSinkRelocation(true);
+    checkSinkRelocation(false, true);
     checkSinkRetryAfterInputFailure(false);
     checkSinkRetryAfterInputFailure(true);
+    checkSinkRetryAfterInputFailure(false, true);
     checkOccupiedGroundingWithFreeIngress(false);
     checkOccupiedGroundingWithFreeIngress(true);
 }

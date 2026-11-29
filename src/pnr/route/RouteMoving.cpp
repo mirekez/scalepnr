@@ -6493,7 +6493,7 @@ struct RouteDesign::TrunkSinkMove
 };
 
 // Place a sink with usable Grounding and retain its displaced outputs for the accepted placement.
-// Called by RouteDesign::moveUnfinishedTrunk() and RouteDesign::moveUnfinishedTrunkImpl().
+// Called by RouteDesign::moveTrunkForRequest() and RouteDesign::moveUnfinishedTrunkImpl().
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                           RouteDesign::TrunkSinkMove &sink_move);
 
@@ -6712,7 +6712,11 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
         !fpga::ElementPackingPreview::orderPack(cluster) ||
         std::ranges::any_of(cluster, [&](rtl::Inst *member)
         {
-            return member == task.from || member->outline.fixed ||
+            // A committed relocation clears pnr_completed. Keep those same
+            // members eligible if another input rejects the first placement.
+            const bool frozen_by_admission = member->pnr_completed ||
+                std::ranges::find(sink_move.members, member) != sink_move.members.end();
+            return member == task.from || (member->outline.fixed && !frozen_by_admission) ||
                    member->tile.peer != old || router.moving_input_cells.contains(member) ||
                    isIoBuffer(*member, Tech::current().buffers_ports);
         }))
