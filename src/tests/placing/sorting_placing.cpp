@@ -1450,6 +1450,61 @@ void pending_timing_is_checked_before_commit(bool tight)
                 "Sorting rejected an improvement with slack at the pending capture");
 }
 
+// Preserve progress on a more critical tie when a neighboring endpoint improves.
+// Called by main() in the tie_convergence fixture.
+// The tied endpoint needs both launch paths to exercise the real predictor.
+void critical_tie_progress_survives_neighbor_move()
+{
+    auto type = makeTileType();
+    resetDevice(type, 40, 24);
+    Fixture fixture;
+    auto* moving = fixture.makeRegister("moving_launch");
+    auto* fixed = fixture.makeRegister("fixed_launch");
+    auto* logic = fixture.makeCombinational("tie_logic", 2);
+    auto* worse = fixture.makeRegister("worse_capture");
+    auto* neighbor = fixture.makeRegister("neighbor_capture");
+    auto* extra = fixture.makeRegister("extra_load");
+    fixture.connect(moving, logic);
+    fixture.connect(fixed, logic, "D1");
+    fixture.connect(logic, worse);
+    fixture.connect(moving, neighbor);
+    fixture.connect(fixed, extra);
+    placeAt(moving, {22, 9});
+    placeAt(fixed, {2, 9});
+    placeAt(logic, {12, 9});
+    placeAt(worse, {12, 9});
+    placeAt(neighbor, {26, 9});
+    fixed->outline.fixed = logic->outline.fixed = worse->outline.fixed = neighbor->outline.fixed = true;
+    Referable<rtl::Clock> critical_clock(rtl::Clock{
+        .name="critical_clock", .period_ns=0.3, .duty=50});
+    Referable<rtl::Clock> neighbor_clock(rtl::Clock{
+        .name="neighbor_clock", .period_ns=0.105, .duty=50});
+    clk::Timings timings;
+    addEndpoint(timings, critical_clock, fixture.conn(worse, "D"));
+    addEndpoint(timings, neighbor_clock, fixture.conn(neighbor, "D"));
+    auto& path = timings.clocked_inputs[&critical_clock].front().path;
+    for (const char* port : {"D", "D1"}) {
+        auto& branch = path.sub_paths.emplace_back();
+        branch.data_in = fixture.conn(logic, port);
+        branch.data_output = branch.data_in->follow();
+    }
+    technology::Tech::clocked_ports.clear();
+    technology::Tech::clocked_ports.emplace("FD", "C");
+    technology::Tech tech;
+    tech.place.aspect_x = tech.place.aspect_y = 1;
+    tech.comb_delays.map["LUT1"] = {2, {0.05, 0.05}};
+    timings.tech = &tech;
+    pnr::PlaceSorting sorting;
+    sorting.tech = &tech;
+    sorting.config.maximum_passes = 8;
+    const auto result = sorting.run(timings, {moving, fixed, logic, worse, neighbor});
+    require(result.moves.size() == 2 && moving->coord == fpga::Coord{21, 9},
+            "the healthier move restored a worse endpoint's critical tie");
+    require(std::abs(result.moves[0].slack_before_ns - result.moves[0].slack_after_ns) < 1e-9
+                && result.moves[1].slack_after_ns > result.moves[1].slack_before_ns,
+            "the fixture did not commit both kinds of timing progress");
+}
+
 void tied_launch_paths_are_repaired()
 {
     auto type=makeTileType(); resetDevice(type,24,24);
@@ -1486,12 +1541,16 @@ void tied_launch_paths_are_repaired()
 
 }
 
-// Run the complete Sorting fixture suite or the pending-admission timing regression.
-// Called by CTest for placing.sorting and placing.sorting_pending_timing.
+// Run the Sorting fixture suite or a focused timing regression.
+// Called by CTest for placing.sorting, placing.sorting_pending_timing and placing.sorting_tied_progress.
 // The full suite also checks each distinct fallback mode.
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "tie_convergence") {
+            critical_tie_progress_survives_neighbor_move();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "pending_timing") {
             pending_timing_is_checked_before_commit(true);
             pending_timing_is_checked_before_commit(false);
