@@ -4275,7 +4275,7 @@ static bool installRetainedFork(RouteDesign &router, const RouteDesign::RouteTas
     if (!commitPreparedRouteWithPreemption(bridge, available, [&]
         { return !occupied || cut_takeoff(nullptr); }))
         return false;
-    preserveSurvivingSourcePrefix(*branch.net, binding_index, nullptr, end);
+    preserveSurvivingSourcePrefix(*branch.net, binding_index, nullptr, end, resume);
     // The first discarded transit fragment may have owned the fork DST.
     if (first.type == Wire::WIRE_CROSSBAR)
         first.owns_dst = true;

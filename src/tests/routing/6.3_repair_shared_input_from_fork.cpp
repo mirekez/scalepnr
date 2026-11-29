@@ -31,8 +31,19 @@ static void repairSharedInput(bool sibling_first)
     const auto transit = occupyJump(mesh, expected[2]);
     mesh.finalize();
     mesh.router.route_preemption_enabled = true;
+    const auto owns_island = [&]
+    {
+        const auto owners = fpga::findNetOwnersByNode(mesh.tile(island), fpga::CB_NODE_SRC,
+                                                     original[5].jump);
+        return std::ranges::any_of(owners, [&](const auto &owner)
+        { return owner.net == task.net && owner.binding_index == binding; });
+    };
+    if (!sibling_first)
+        require(owns_island(), "the first consumer must own its retained island before bridging");
     require(mesh.router.repairCutRoute(sibling_first ? sibling : task, sibling_first ? other : binding, true),
             "could not reconnect the shared island from its live fork");
+    if (!sibling_first)
+        require(owns_island(), "bridging the Gap transferred ownership of the untouched island");
     require(mesh.router.repairCutRoute(sibling_first ? task : sibling, sibling_first ? binding : other, true),
             "second consumer lost the repaired path");
     expectPath(mesh.route(task), expected);

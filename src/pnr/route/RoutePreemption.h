@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <iosfwd>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -86,7 +87,7 @@ bool routeUsesNode(std::span<const Wire> route, const Tile &tile,
                   CBNodeNameType type, int node, bool transit_only,
                   bool owned_only, OwnershipQueryWork *work = nullptr);
 
-// Preserve a surviving sibling's source prefix before replacing a binding.
+// Preserve a sibling's shared leases from the half-open range being removed.
 // Called by RouteDesign::routeFanoutConnection(), RouteRepair::repairFromSource(), attachNetRoute(),
 // eraseRouteSuffix(), groundFromSiblingLanding(), installRetainedFork(), invalidateMovedSinkRoute(),
 // invalidateMovedSinkRoutes(), unrouteNet(), unrouteNetRoute(), unrouteNetRouteTree() and
@@ -94,7 +95,8 @@ bool routeUsesNode(std::span<const Wire> route, const Tile &tile,
 void preserveSurvivingSourcePrefix(
     rtl::Net &net, size_t binding_index,
     const std::unordered_set<const rtl::NetRouteBinding *> *excluded = nullptr,
-    size_t first_removed_fragment = 0);
+    size_t first_removed_fragment = 0,
+    size_t end_removed_fragment = std::numeric_limits<size_t>::max());
 
 // Refresh registrations after replacement, visiting only affected route Tiles.
 // Called by RouteRepair::repairFromSource(), RouteRepair::run(), attachNetRoute(), eraseRouteSuffix(),

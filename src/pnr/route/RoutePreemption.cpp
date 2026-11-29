@@ -643,7 +643,7 @@ void transferCompactForkArrival(Wire &arrival, Wire &departure)
 
 } // namespace
 
-// Transfer a shared prefix or rejoined island's leases to a surviving binding that still uses them.
+// Transfer leases of removed wires to surviving bindings that still use them.
 // Called by RouteDesign::routeFanoutConnection(), RouteRepair::repairFromSource(), attachNetRoute(),
 // eraseRouteSuffix(), groundFromSiblingLanding(), installRetainedFork(), invalidateMovedSinkRoute(),
 // invalidateMovedSinkRoutes(), unrouteNet(), unrouteNetRoute(), unrouteNetRouteTree() and
@@ -651,7 +651,7 @@ void transferCompactForkArrival(Wire &arrival, Wire &departure)
 void fpga::preserveSurvivingSourcePrefix(
     rtl::Net &net, size_t removed_binding_index,
     const std::unordered_set<const rtl::NetRouteBinding *> *excluded,
-    size_t first_removed_fragment)
+    size_t first_removed_fragment, size_t end_removed_fragment)
 {
     RouteHistoryScope history(&net, __func__);
     if (removed_binding_index >= net.routes.size())
@@ -666,6 +666,9 @@ void fpga::preserveSurvivingSourcePrefix(
     {
         return;
     }
+    const size_t removal_end = std::min(end_removed_fragment, removed->size());
+    if (first_removed_fragment >= removal_end)
+        return;
 
     auto promote_from_net = [&](rtl::Net &candidate_net)
     {
@@ -719,10 +722,11 @@ void fpga::preserveSurvivingSourcePrefix(
             // the surviving prefix before source replacement removes the old
             // fragment. Transferring only explicit owns_landing flags misses
             // this owner.
-            if (common > 0 && common >= first_removed_fragment && common < removed->size())
+            if (common > 0 && common >= first_removed_fragment && common < removal_end)
                 transferCompactForkArrival((*sibling)[common - 1], (*removed)[common]);
 
-            for (size_t index = first_removed_fragment; index < common; ++index)
+            const size_t common_removed_end = std::min(common, removal_end);
+            for (size_t index = first_removed_fragment; index < common_removed_end; ++index)
             {
                 if ((*removed)[index].type != Wire::WIRE_GAP)
                     transferSharedWireOwnership((*removed)[index], (*sibling)[index]);
@@ -732,22 +736,22 @@ void fpga::preserveSurvivingSourcePrefix(
             // offsets in the two routes. Match its physical wires and preserve
             // them even when the corresponding prefix positions differ.
             const size_t first = std::max(common, first_removed_fragment);
-            if (first >= removed->size())
+            if (first >= removal_end)
                 continue;
             for (size_t index = common; index < sibling->size(); ++index)
             {
                 Wire &survivor = (*sibling)[index];
                 if (!survivor.shared || survivor.type == Wire::WIRE_GAP)
                     continue;
-                const size_t match = firstRouteMatch(first, removed->size(), [&](size_t candidate)
+                const size_t match = firstRouteMatch(first, removal_end, [&](size_t candidate)
                 {
                     const Wire &wire = (*removed)[candidate];
                     return (!wire.shared || wire.owns_landing) && samePhysicalFragment(wire, survivor);
                 });
-                if (match == removed->size())
+                if (match == removal_end)
                     continue;
                 transferSharedWireOwnership((*removed)[match], survivor);
-                if (match + 1 < removed->size() &&
+                if (match + 1 < removal_end &&
                     (index + 1 == sibling->size() ||
                      !samePhysicalFragment((*removed)[match + 1], (*sibling)[index + 1])))
                     transferCompactForkArrival(survivor, (*removed)[match + 1]);
