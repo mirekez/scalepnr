@@ -5628,22 +5628,37 @@ void gap_source_completion_policy_regression()
 // Close a retained corridor GAP only when its source-reachable terminal is free.
 // Called by the gap_source_completion_policy mode and repair_statistics_regression().
 
-// A production-sized neutral fabric: a deep stem opens into 65 layers of
-// 4096 lanes. Converging exits amplify per-candidate ancestry reconstruction.
+static constexpr Coord gap_cost_finish{6, 6};
+
 static void gapCostFabric(Fixture &f, int fanout) {
-  for (int x = 1; x < 33; ++x)
-    f.edge({x, 1}, {x + 1, 1}, 500, 200, 500);
+  std::array<Coord, 99> corridor;
+  constexpr int radius = fpga::GROUNDING_RADIUS;
+  size_t layer = 0;
+  for (int row = 0; row <= 2 * radius && layer < corridor.size(); ++row) {
+    for (int offset = 0; offset <= 2 * radius && layer < corridor.size(); ++offset) {
+      const int column = row % 2 ? 2 * radius - offset : offset;
+      const Coord tile = gap_cost_finish + Coord{column - radius, row - radius};
+      if (tile != gap_cost_finish)
+        corridor[layer++] = tile;
+    }
+  }
+  require(layer == corridor.size(), "local GAP window cannot hold the convergent fabric");
+  for (size_t i = 0; i < 32; ++i)
+    f.edge(corridor[i], corridor[i + 1], 500, 200, 500);
   for (int lane = 0; lane < 4096; ++lane)
-    f.edge({33, 1}, {34, 1}, 500, lane, lane);
-  for (int x = 34; x < 99; ++x) {
-    auto &cb = *f.tile({x, 1}).cb_type;
+    f.edge(corridor[32], corridor[33], 500, lane, lane);
+  for (size_t i = 33; i + 1 < corridor.size(); ++i) {
+    auto &cb = *f.tile(corridor[i]).cb_type;
     for (int lane = 0; lane < 4096; ++lane) {
-      f.edge({x, 1}, {x + 1, 1}, lane, lane, lane);
+      f.edge(corridor[i], corridor[i + 1], lane, lane, lane);
       for (int offset = 1; offset < fanout; ++offset)
         cb.dst_src[lane].jump.setBit((lane + offset) % 4096);
     }
   }
 }
+// Load a deep stem and 65 convergent 4,096-lane layers within the GAP window.
+// Called by gap_parent_work_regression().
+// Each layer has its own physical links and per-DST exit masks.
 
 struct GapCostProfile {
   std::map<std::string, std::string> old;
@@ -5672,23 +5687,23 @@ static Wire gapCostHole() {
   gap.from = {1, 1};
   gap.from_node_type = fpga::CB_NODE_DST;
   gap.from_node = 500;
-  gap.to = {3, 3};
+  gap.to = gap_cost_finish;
   gap.to_node_type = fpga::CB_NODE_DST;
   gap.to_node = 700;
   return gap;
 }
+// Define the default retained boundaries for the GAP ancestry work fixtures.
+// Called by gap_parent_work_regression().
 
-// Bound path claim lookups and verify SRC and JOINT checks on a return to the same Tile.
-// Called by the grounding_preemption executable's gap_parent_work mode.
 void gap_parent_work_regression()
 {
     GapCostProfile profile;
     {
-        Fixture f(6, 102);
+        Fixture f(12, 12);
         auto first = f.edge({0, 1}, {1, 1}, 144, 200, 500, 0);
         first.owns_landing = true;
         Route r{f.pin({0, 1}, 144, true), first, gapCostHole()};
-        f.terminal(r, {3, 3}, 700, 91);
+        f.terminal(r, gap_cost_finish, 700, 91);
         f.install(840, std::move(r));
         f.tile({0, 1}).pin_state.leased_nodes.clearBit(144);
         gapCostFabric(f, 32);
@@ -5706,7 +5721,7 @@ void gap_parent_work_regression()
                     stats[C::gap_reexpanded] > stats[C::gap_unique] &&
                     stats[C::gap_edges] >= stats[C::gap_expanded] - 1,
                 "ancestry test did not reproduce the broad convergent search");
-        // Each path moves east, so no frame has an earlier visit to its Tile.
+        // The corridor's Tiles are distinct, so no frame has an earlier visit to its Tile.
         require(stats[C::gap_tile_path_steps] <= stats[C::gap_expanded],
                 "gap search inspected path steps in other Tiles");
     }
@@ -5804,6 +5819,8 @@ void gap_parent_work_regression()
     }
 
 }
+// Bound claim inspection in a dense local window and check the leases on a Tile re-entry.
+// Called by the grounding_preemption executable's gap_parent_work mode.
 
 // Measure the reverse Repair walk that reconnects a private retained Grounding.
 // Called by repair_statistics_regression().
