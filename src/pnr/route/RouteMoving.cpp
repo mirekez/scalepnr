@@ -3991,17 +3991,10 @@ bool RouteDesign::moveUnfinishedCellImpl(
 
                     if (!canUseLocalInput(reached_tile->cb, reached_dst, pin, {}, reached_owned))
                         return false;
-                    std::array<NodeMask, fpga::CB_NODE_DST + 1> checked_nodes;
                     Docking::visitLocalEndpoint(*reached_tile, pin, LocalSearchDirection::input,
                         move_search_budget(),
                         [&](const BackwardTerminalNode &node)
                         {
-                            // This probe has one exact DST and fixed leases. Reconverging
-                            // paths can share a single reachability check at each typed node.
-                            auto &checked = checked_nodes[node.type];
-                            if (checked.testBit(node.node))
-                                return false;
-                            checked.setBit(node.node);
                             switch (node.type)
                             {
                             case CB_NODE_DST:
