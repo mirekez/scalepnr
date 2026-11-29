@@ -17,9 +17,9 @@ Keep owner order and stop the predicate at the first rejecting source.
 Each indexed Tile builds once while its routes remain unchanged.
 The middle Tile fits within its registered fragment ranges.
 The ordinary Tile examines at most 500 fragments across all its bindings.
-Legacy registrations can scan complete routes and still report the same owners.
+Both index paths skip checks for non-owning replicas and merge repeated typed owners.
 Unroute and republish a binding to check that the cache follows the live registry.
-Append a local Takeoff and Grounding and compare the owner and transit results.
+Append a Takeoff, Grounding and a later transit hop that upgrades the same DST owner.
 Check a working set greater than 64 Tiles without rebuilding the same Tile.
 
 ## History

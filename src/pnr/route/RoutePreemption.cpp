@@ -2188,7 +2188,6 @@ bool fpga::RouteOwnerQueries::allMatch(
                 registration->past_last_fragment <= fragments.size())
                 fragments = fragments.subspan(registration->first_fragment,
                     registration->past_last_fragment - registration->first_fragment);
-            std::array<NodeMask, CB_NODE_DST + 1> owned{}, transit{};
             for (const Wire &w : fragments)
             {
                 ++counts.fragment_visits;
@@ -2196,24 +2195,39 @@ bool fpga::RouteOwnerQueries::allMatch(
                 const bool to = sameCoord(w.to, tile.coord);
                 if (!from && !to)
                     continue;
-                // Reuse the lease predicate on a single fragment instead of
-                // duplicating shared landing, terminal, fork and numeric-edge
-                // ownership rules.
+                // Keep the same lease and transit rules as an exhaustive query.
                 auto remember = [&](CBNodeNameType kind, int id)
                 {
                     if (id < 0 || id >= CB_MAX_NODES || kind > CB_NODE_DST)
                         return;
                     const std::span<const Wire> one(&w, 1);
-                    if (routeUsesNode(one, tile, kind, id, false, true,
-                                            &counts))
+                    if (!routeUsesNode(one, tile, kind, id, false, true, &counts))
+                        return;
+                    auto &owners = indexed[kind * CB_MAX_NODES + id];
+                    const bool same_binding = !owners.empty() &&
+                        owners.back().ref.net == &net &&
+                        owners.back().ref.binding_index == index;
+                    if (same_binding && owners.back().transit)
+                        return;
+                    const bool transit = routeUsesNode(one, tile, kind, id, true, true, &counts);
+                    // All fragments of this binding are consecutive in the scan.
+                    if (same_binding)
                     {
-                        owned[kind].setBit(id);
-                        if (routeUsesNode(one, tile, kind, id, true, true,
-                                                &counts))
-                            transit[kind].setBit(id);
+                        owners.back().transit = transit;
+                        return;
                     }
-
+                    owners.push_back({{&net, index}, transit});
                 };
+                // Record each typed owner in registration order and merge transit eligibility across its fragments.
+                // Called by RouteOwnerQueries::allMatch() while indexing the current Tile.
+
+                // A shared replica owns only an explicitly reserved compact landing.
+                if (w.shared)
+                {
+                    if (to && w.type == Wire::WIRE_CROSSBAR && w.owns_landing)
+                        remember(CB_NODE_DST, w.dst);
+                    continue;
+                }
 
                 if (w.type == Wire::WIRE_ROUTE_EDGE)
                 {
@@ -2231,10 +2245,12 @@ bool fpga::RouteOwnerQueries::allMatch(
                     if (from)
                     {
                         remember(CB_NODE_SRC, w.jump);
-                        remember(CB_NODE_DST, w.local);
+                        if (w.pos == 0)
+                            remember(CB_NODE_LOCAL, w.local);
+                        else if (w.owns_dst)
+                            remember(CB_NODE_DST, w.local);
                         remember(CB_NODE_JOINT, w.joint);
                         remember(CB_NODE_JOINT, w.joint2);
-                        remember(CB_NODE_LOCAL, w.local);
                     }
 
                     if (to && w.owns_landing)
@@ -2248,17 +2264,6 @@ bool fpga::RouteOwnerQueries::allMatch(
 
             }
 
-            // Emit each binding only once per typed node, preserving
-            // registration order even when its vector repeats fragments or
-            // revisits the tile.
-            for (unsigned kind = 0; kind <= CB_NODE_DST; ++kind)
-                owned[kind].for_each_set_bit(
-                    [&](int id)
-                    {
-                        indexed[kind * CB_MAX_NODES + id].push_back(
-                            {{&net, index}, transit[kind].testBit(id)});
-                        return false;
-                    });
             return false;
         });
         found = tiles.find(&tile);
