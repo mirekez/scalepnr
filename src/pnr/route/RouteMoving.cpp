@@ -1963,7 +1963,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     const std::function<bool()> stop_trace = [&] { return router.routeStageSearchCancelled(); };
     // Leave search work for the endpoint relocation that follows this probe.
-    const bool has_relocation_fallback = router.moving_trunks_stage ||
+    const bool has_relocation_fallback =
+        (router.moving_trunks_stage && !isIOBEndpoint(*task.from)) ||
         forward_probe == MovingForwardProbe::before_endpoint_relocation;
     const size_t forward_expansion_limit = has_relocation_fallback ? moving_trace_budget : 0;
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
@@ -9628,6 +9629,7 @@ bool RouteDesign::performMovingRelocation(
             }
 
             rtl::Inst *source = relocation_target(task);
+            const bool fixed_io_source = source && isIOBEndpoint(*source);
             uintptr_t source_key = movingClusterKey(source);
             if (relocated_sources.contains(source_key))
             {
@@ -9645,7 +9647,7 @@ bool RouteDesign::performMovingRelocation(
             }
 
             if (!source || !considered_sources.insert(source_key).second ||
-                !can_move_task(task))
+                (!fixed_io_source && !can_move_task(task)))
             {
                 failRouting(&task, "Moving Trunks: current unfinished "
                                    "task cannot relocate");
@@ -9658,11 +9660,12 @@ bool RouteDesign::performMovingRelocation(
             size_t task_released_prefixes = 0;
             bool task_source_moved = false;
             bool candidate_retryable = false;
-            bool move_succeeded = false;
-            move_succeeded = moveUnfinishedTrunk(
-                task, &moved_tasks, &move_fail_reason,
-                &task_released_prefixes, &task_source_moved,
-                &candidate_retryable);
+            // A package input has a fixed Takeoff. Give its wire an ordinary
+            // bounded attempt before applying the movable-driver policy.
+            const bool move_succeeded = fixed_io_source
+                ? routeTaskOrFail(task, "Moving Trunks", route_suffix_depth_limit, true, false)
+                : moveUnfinishedTrunk(task, &moved_tasks, &move_fail_reason,
+                      &task_released_prefixes, &task_source_moved, &candidate_retryable);
             if (!move_succeeded)
             {
                 released_prefixes += task_released_prefixes;
@@ -10393,6 +10396,8 @@ bool RouteDesign::performMovingRelocation(
 
     return true;
 }
+// Route fixed I/O trunks and process eligible relocations in the current Moving stage.
+// Called by RouteDesign::routeDesign() and routing-engine relocation fixtures.
 
 // Canonicalize Moving source endpoints and normalize trunk and sibling queue roles.
 // Called by RouteDesign::routeDesign().

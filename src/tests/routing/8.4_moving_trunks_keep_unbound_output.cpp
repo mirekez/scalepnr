@@ -4,9 +4,7 @@
 namespace routing_engines
 {
 
-// Complete two Generic trunks from distinct ports after the first moves their driver.
-// Called by runRoutingEngineRegression() for 8.4_moving_trunks_keep_unbound_output.
-void case84()
+static void checkUnboundOutputAfterMove()
 {
     Mesh mesh;
     constexpr int secondary_output = 11;
@@ -52,5 +50,47 @@ void case84()
     expectPath(mesh.route(second_task), second_path);
     mesh.audit();
 }
+
+// Preserve an unbound sibling trunk while the first output relocates their driver.
+// Called by case84() before the fixed I/O control.
+
+static void checkFixedInputTrunk()
+{
+    Mesh mesh;
+    const Coord source{0, 2}, relay{4, 3}, sink{8, 3};
+    auto &input = mesh.cell(source, "pad_buffer", {{"O", true}}, false, "IBUF", 0);
+    input.outline.fixed = true;
+    auto &load = mesh.cell(sink, "load", {{"I0", false}}, true);
+    auto &pins = mesh.tile(source).tile_type->pin_map;
+    pins.rememberResourcePinName(fpga::TILE_PIN_OUTPUT, 0, "I");
+    pins.output_nodes[0].setBit(output_local);
+    auto &net = mesh.net(input, "O", load, "I0", "input_trunk");
+    const auto task = mesh.task(net, input, load);
+    const auto expected = mesh.line({source, relay, sink});
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_todo.push_back(task);
+    pnr::MovingStageState<Task> moving;
+    std::array<pnr::route_detail::RouteStageReport, 6> reports{};
+    int low_progress = 0;
+    router.performMovingRelocation(moving, low_progress, reports, [](const char *) {});
+    require(router.routeTaskIsComplete(task) && router.route_todo.empty(),
+            "Moving Trunks did not finish the fixed I/O connection");
+    require(input.coord == source && load.coord == sink, "the wire search moved an endpoint");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Route a fixed I/O driver that arrived in the Moving Trunks queue without a binding.
+// Called by case84() to exercise the batch's fixed-position route.
+
+void case84()
+{
+    checkUnboundOutputAfterMove();
+    checkFixedInputTrunk();
+}
+// Check the batch preserves independent unbound routes and can finish a fixed input.
+// Called by runRoutingEngineRegression() for 8.4_moving_trunks_keep_unbound_output.
 
 } // namespace routing_engines
