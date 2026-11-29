@@ -2434,16 +2434,18 @@ bool traceFixedConnection(
         const auto *name = arrival.cb_type->nodeName(type, node);
         const std::string arrival_wire = name ? *name : start_dst_wire;
         BackwardResolveIndex index;
-        if (router && !use_io_docking)
-            index = router->backwardDockingIndex(to.coord, approach_radius);
+        if (router)
+        {
+            // I/O Grounding can follow a predecessor outside its endpoint
+            // window. Keep that connectivity in the shared device index.
+            index = router->backwardDockingIndex(to.coord, use_io_docking
+                ? std::numeric_limits<int>::max() : approach_radius);
+        }
         const bool takeoff = prefix.empty() && &arrival == &from &&
                               node == from_pos &&
                               (source_local || (start_from_dst && branch_from_existing));
-        const bool check_takeoff = can_preempt && allow_takeoff_preempt && takeoff;
-        DockingResult path = use_io_docking
-            ? dockIOB(arrival, node, arrival_wire, to, pins, debug_attempt,
-                      reserved_joints, &docking_expansions, docking.net_budget)
-            : dockGrounding(arrival, node, arrival_wire, to, pins,
+        const bool check_takeoff = !use_io_docking && can_preempt && allow_takeoff_preempt && takeoff;
+        DockingResult path = dockGrounding(arrival, node, arrival_wire, to, pins,
                             dockingHopLimit(approach_radius), approach_radius,
                             debug_attempt, reserved_joints,
                             router ? &index : nullptr, source_local, check_takeoff,
@@ -2473,6 +2475,8 @@ bool traceFixedConnection(
         append_docking_path(prefix, path.fragments);
         return true;
     };
+    // Ground a placed connection through the router's shared physical index.
+    // Called by TraceRouteForward::finishApproach() for eligible anchors.
 
     docking.local_terminal = [&](Tile &tile, int local, std::vector<Wire> &terminal)
     {
