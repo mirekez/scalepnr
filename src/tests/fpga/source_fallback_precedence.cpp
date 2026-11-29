@@ -191,7 +191,14 @@ void source_fallback_precedence_regression() {
       "BUG: replaced a previously successful one-victim approach with a two-victim choice: "+chosen);
   check(fpga::isRouteComplete(f.trunk_sink->wires[0])&&fpga::isRouteComplete(f.b_sink->wires[0])&&
       fpga::isRouteComplete(f.c_sink->wires[0]),"damaged unrelated completed routes");
-  check(fpga::repairNetRouteGaps(*f.a,0),"preferred transit could not be repaired");f.audit();
+  check(!fpga::repairNetRouteGaps(*f.a,0),
+      "preferred transit used its foreign-owned GAP boundary");
+  auto victim_endpoints=f.a->routes.front();
+  check(fpga::unrouteNetRoute(*f.a,0),"could not release the preferred transit");
+  check(fpga::routeUnboundNetFromSource(*f.a,victim_endpoints,
+      f.pin({10,0},300,true),f.pin({13,0},301,false)),
+      "ordinary routing missed the preferred transit’s private outlet");
+  f.audit();
   check(fpga::unrouteNetRoute(*f.main,1),"requester teardown failed");f.audit();
   check(fpga::isRouteComplete(f.trunk_sink->wires[0]),"teardown damaged original source tree");
 }

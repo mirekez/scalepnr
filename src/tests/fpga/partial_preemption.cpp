@@ -28,6 +28,8 @@ struct Fixture {
   rtl::Inst driver;
   std::vector<rtl::Inst> sinks{32};
   fpga::CBType *cb;
+  // Install the shared trunk, its private branches, and both exact GAP bypasses.
+  // Called by the partial preemption and distributed LOCAL regressions.
   Fixture() {
     device.tile_grid.clear(); device.cb_types.clear();
     device.cb_types.emplace_back(); cb = &device.cb_types.back();
@@ -77,7 +79,7 @@ struct Fixture {
     // one private branch if it is preempted before the first hole is repaired.
     edge({1,0},{1,1},200,180,260);
     edge({1,1},{2,0},260,181,20);
-    edge({1,1},{4,0},260,182,500);
+    edge({1,1},{3,0},260,182,220);
     cb->rebuildOutgoingSrcs();
   }
   fpga::Wire edge(fpga::Coord from, fpga::Coord to, int dst, int src, int landing, int pos=1) {
@@ -217,6 +219,8 @@ void shared_hole_preserves_and_repairs_fanouts(bool preserved = false,
   f.audit();
 }
 
+// Preserve an extended GAP after failure and reconnect it at its recorded DST.
+// Called by the aggregate Grounding regression.
 void repeated_cuts_and_failed_repair_are_safe() {
   Fixture f;
   f.cut(1,33);
@@ -245,7 +249,7 @@ void repeated_cuts_and_failed_repair_are_safe() {
     return c.x==1 && c.y==0;
   }),"failed repair did not audit its actual starting frontier");
   check(std::any_of(audited.begin(),audited.end(),[](const auto &c) {
-    return c.x==4 && c.y==0;
+    return c.x==3 && c.y==0;
   }),"failed repair did not audit its retained destination boundary");
   for (size_t i=0; i<states.size(); ++i) {
     const auto &a=states[i], &b=f.device.tile_grid[i].cb;

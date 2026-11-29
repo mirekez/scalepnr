@@ -3389,8 +3389,10 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
     };
     // Borrow the exact DST mask for this Tile's short forward prefixes.
     // Called by visitReverseRoute() before descending into other predecessors.
+    const bool sole_join = shared_prefixes.empty() && prefix_by_arrival.empty();
     const pnr::ReverseRouteSearch reverse{incoming_sources, expand, join, stopped,
-                                         anchor.tile.coord, prepared_trace, matching_arrivals};
+                                         anchor.tile.coord, prepared_trace, matching_arrivals,
+                                         sole_join ? &start : nullptr, anchor.dst};
     const int hops = std::min(max_hops - anchor.depth, pnr::dockingHopLimit(GROUNDING_RADIUS));
     return pnr::fullSearch(reverse, search.finish, search.gap.to_node, hops);
 }

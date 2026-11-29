@@ -1,4 +1,5 @@
 #include "RouteRepair.h"
+#include "RouteDump.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
 #include "Wire.h"
@@ -275,6 +276,8 @@ void fanout_numeric_grounding_regression(int mode)
               restarts.empty() && deferred_sources.empty() && router.pending_route_todo.empty(),
           "Fanouts did not finish the queued victim");
     const auto *repaired = fpga::routeBindingStorage(f.victim->routes[0]);
+    std::ostringstream victim_history;
+    fpga::dumpNetRouteHistory(*f.victim, victim_history);
     check(repaired && fpga::isRouteComplete(*repaired) &&
               std::any_of(repaired->begin(), repaired->end(), [](const Wire &wire)
               {
@@ -282,7 +285,7 @@ void fanout_numeric_grounding_regression(int mode)
                          wire.from == Coord{25, 11} && wire.local == 257 &&
                          wire.jump == 18 && wire.dst == 19;
               }),
-          "the restarted victim did not take its physical bypass");
+          "the restarted victim did not take its physical bypass: " + victim_history.str());
     auto owners =
         fpga::findNetOwnersByNode(f.tile({25, 12}), fpga::CB_NODE_DST, 20);
     check(!owners.empty() && owners.front().net == f.net,

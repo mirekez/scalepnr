@@ -1,30 +1,30 @@
 # outside_deadend
 
-Purpose: Incoming physical jumps across the Docking square boundary.
-Run: ctest --test-dir build -R "^fpga.outside_deadend$" --output-on-failure.
+Check fixed Grounding on inbound jumps at the edge of the Docking square.
 
-Fixture:
-A source outside the square can have a jump into the bounded frontier.
-The tests use abstract numeric routing-node identities.
+## Fixture
 
-Focused checks:
-A reverse search must not filter the outside source by its SRC mark.
-Physical occupancy remains independent of persistent search deadends.
-A failed attempt must release only its own newly acquired leases.
-Unrelated occupied resources must remain unchanged.
-Repeated attempts must not inherit a rejected placement decision.
+An owned DST sits one Tile from the sink's Crossbar.
+The only free route first jumps away from the sink and then back.
+The positive route visits a detour five Tiles from the sink.
+The negative route uses a detour seven Tiles from the sink.
+The aggregate repeats both paths in four directions and with a relay.
+A shared reverse index can provide the same physical incoming topology.
 
-Directional contract:
-Forward routing reads SRC deadends.
-Reverse routing reads DST deadends.
-Only TraceRouteForward and TraceRouteBackward write the respective masks.
-A jump may finish at its eligible endpoint without another outgoing jump.
-Completed-path ownership checks do not recheck search deadends.
+## Checks
 
-Failure evidence:
-Lost valid completion indicates a wrong direction or endpoint filter.
-Changed unrelated masks indicate an incorrect lease restoration.
+Accept the free route along the eligible five-Tile boundary.
+Require the completed path to use the fixture's precise detour jump.
+Reject the otherwise free route through the out-of-window Tile.
+Keep the in-window positive available after the index is warmed.
+Reject the positive when its physical detour SRC is occupied.
+An SRC deadend alone leaves the in-window reverse route available.
+Keep the blocked route outside the window after setting an SRC deadend.
+Preserve the original anchor lease and the sink's unleased input.
+Keep the independently occupied terminal DST intact in its control.
 
-History: updated for symmetric persistent SRC and DST deadends.
-History: full Docking remains a reader of both directional masks.
-Scope: focused regression; excludes the generated 50K routing run.
+## History
+
+The earlier test allowed a reverse excursion beyond the Docking square.
+It now keeps the same incoming geometry on both sides of the boundary.
+The existing CTest dispatch continues to exercise both lease controls.

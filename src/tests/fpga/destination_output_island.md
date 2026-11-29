@@ -1,15 +1,16 @@
 # destination_output_island
 
-## Purpose
-
-Check destination Moving when a relocated driver cannot repair its output.
+Check sink Moving when a relocated driver's output cannot reach its old load.
+Preserve the driver cluster and the trigger connection during output routing.
 
 ## Fixture
 
-The moved sink and its generated output endpoint share a placement cluster.
-A branch from the existing source tree reaches the selected replacement Tile.
-The moved driver had a registered route to the load before relocation.
-The captured output Takeoff enters a closed component short of its load.
+A linked LUT and generated output endpoint share the original placement.
+A completed trigger trunk can reach the driver cluster's replacement Tile.
+The output has a registered route to the original load before relocation.
+Its new output component cannot reach the load at that old physical input.
+In the second variant, a nearby compatible site has a free output bridge.
+Keep its resource Tile and Crossbar mapping explicit.
 
 ## Checks
 
@@ -18,9 +19,8 @@ The captured output Takeoff enters a closed component short of its load.
 - The output load stays at its old placement after all sink candidates fail.
 - The closed output releases its saved route and Grounding lease.
 - The hard failure identifies the unresolved output and its sink search.
-- The triggering input remains complete and no output restart is queued.
-
-## Failure signal
+- Add a reachable site and require sink Moving to complete the output there.
+- In both variants the trigger stays complete and the output stays out of the queue.
 
 Returning success would leave an incident output disconnected after Moving.
 The final audit checks all physical leases and registered owners.

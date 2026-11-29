@@ -837,119 +837,99 @@ static void typedSourceIngress()
             "three-joint trace changed live or temporary leases");
     }
 
-    for (int control = 0; control < 5; ++control) {
-        resetDevice(27, 1);
-        auto& device = fpga::Device::current();
-        auto& source = *device.getTile(0, 0);
-        auto& entry = *device.getTile(1, 0);
-        auto& target = *device.getTile(25, 0);
+    for (int control = 0; control < 5; ++control)
+    {
+        resetDevice(10, 1);
+        auto &device = fpga::Device::current();
+        auto &source = *device.getTile(1, 0);
+        auto &target = *device.getTile(2, 0);
+        auto &entry = control == 3 ? *device.getTile(3, 0) : target;
         source.cb_type->local_src[5].jump = bit(71);
         addJump(source, 71, entry, 19);
         entry.cb_type->dst_local[19].local = bit(48);
-        for (int x = 1; x < 25; ++x) {
-            auto& from = *device.getTile(x, 0);
-            auto& to = *device.getTile(x + 1, 0);
+        if (control == 3)
+        {
             fpga::CBType::ResolvedLocal link{};
-            link.delta = to.coord - from.coord;
-            link.target_cb_type_id = to.cb_type->type_id;
-            link.target_node_type = fpga::CB_NODE_LOCAL;
-            link.target_nodes = bit(x == 24 ? 78 : 48);
-            from.cb_type->local_by_local[48].push_back(link);
-        }
-        // The same input also has a much longer leftward predecessor and a
-        // rightward dead end. The accepted trace must take x=24 first.
-        for (int x : {2, 26}) {
-            auto& from = *device.getTile(x, 0);
-            fpga::CBType::ResolvedLocal link{};
-            link.delta = target.coord - from.coord;
+            link.delta = target.coord - entry.coord;
             link.target_cb_type_id = target.cb_type->type_id;
             link.target_node_type = fpga::CB_NODE_LOCAL;
             link.target_nodes = bit(78);
-            from.cb_type->local_by_local[48].push_back(link);
+            entry.cb_type->local_by_local[48].push_back(link);
         }
+
+        else
+        {
+            target.cb_type->local_local[48].local = bit(49);
+            target.cb_type->local_local[49].local = bit(50);
+            target.cb_type->local_local[50].local = bit(78);
+            if (control == 2)
+            {
+                target.cb.local_busy.local.setBit(49);
+                target.cb_type->local_local[48].local.setBit(51);
+                target.cb_type->local_local[51].local = bit(78);
+            }
+
+        }
+
         target.cb_type->local_joint[78].joint = bit(56);
         target.cb_type->joint_local[56].local = bit(0);
         target.cb_type->local_input_nodes.setBit(0);
-        for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
-        if (control == 1) target.cb.joint_busy.jump.setBit(56);
-        if (control == 2) device.getTile(12, 0)->cb.local_busy.local.setBit(48);
-        if (control == 3) target.pin_state.leased_nodes.setBit(0);
+        for (auto &cb : device.cb_types)
+            cb.rebuildOutgoingSrcs();
+        if (control == 1)
+            target.cb.joint_busy.jump.setBit(56);
         const auto before = liveStates();
-        auto index = pnr::buildBackwardResolveIndex(device, target.coord, 27);
+        auto index = pnr::buildBackwardResolveIndex(device, target.coord, 10);
         int incoming = 0;
-        pnr::visitBackwardPhysicalSources(index, target.coord,
-            fpga::CB_NODE_LOCAL, 78,
-            [&](fpga::Coord at, fpga::CBNodeNameType type, int node) {
-                incoming += at == fpga::Coord{24, 0} &&
-                    type == fpga::CB_NODE_LOCAL && node == 48;
+        pnr::visitBackwardPhysicalSources(index, target.coord, fpga::CB_NODE_LOCAL, 78,
+            [&](fpga::Coord at, fpga::CBNodeNameType type, int node)
+            {
+                incoming += at == entry.coord && type == fpga::CB_NODE_LOCAL && node == 48;
             });
-        require(incoming == 1, "resolved LOCAL predecessor is absent from the numeric index");
+        require(incoming == (control == 3 ? 1 : 0),
+                "moving fixture lost the resolved LOCAL predecessor");
         int polls = 0;
         std::ostringstream decisions;
-        const auto result = pnr::traceBackwardToTakeoff(target, bit(0), source.coord,
-            index, [&](fpga::Tile& tile, int src, pnr::BackwardTakeoffChoice& choice) {
+        const auto result = pnr::traceBackwardToTakeoff(target, bit(0), source.coord, index,
+            [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+            {
                 require(&tile == &source && src == 71,
-                    "resolved LOCAL ingress probed an unrelated source");
+                        "typed local Grounding probed an unrelated source");
                 choice.local = 5;
                 return true;
-            }, [&] { return control == 4 && ++polls >= 8; }, nullptr, &decisions);
+            }, [&] { return control == 4 && ++polls >= 5; }, nullptr, &decisions);
         require(result.success == (control == 0 || control == 2),
-            "resolved LOCAL terminal ingress was missed or bypassed a blocker: control=" +
-                std::to_string(control) + " success=" + std::to_string(result.success));
-        if (control == 0) {
-            require(result.source_tile == &source &&
-                    result.free_terminal_ingress && result.expanded == 1 &&
-                    result.probe_calls == 1 &&
-                    result.fragments.front().type == fpga::Wire::WIRE_CROSSBAR &&
-                    result.fragments.front().from == source.coord &&
-                    result.fragments.front().to == entry.coord,
-                "resolved LOCAL ingress lost its ordinary crossbar jump");
+                "same-Tile Grounding missed its path or bypassed a blocker");
+        if (result.success)
+        {
+            const auto &path = result.fragments;
+            require(result.source_tile == &source && result.free_terminal_ingress &&
+                        result.expanded == 1 && result.probe_calls == 1 &&
+                        path.front().type == fpga::Wire::WIRE_CROSSBAR &&
+                        path.front().from == source.coord && path.front().to == target.coord,
+                    "typed endpoint lost its ordinary SRC-to-DST jump");
+            const int relay = control == 2 ? 51 : 49;
+            require(typedArc(path[2], target.coord, fpga::CB_NODE_LOCAL, 48,
+                                        target.coord, fpga::CB_NODE_LOCAL, relay) &&
+                        typedArc(path[path.size() - 3], target.coord, fpga::CB_NODE_LOCAL, 78,
+                                 target.coord, fpga::CB_NODE_JOINT, 56) &&
+                        path.back().type == fpga::Wire::WIRE_TILE_PIN,
+                    "typed endpoint lost a LOCAL alternative or its mapped input");
             const std::string trace = decisions.str();
-            size_t accepted_nodes = 0;
-            for (size_t at = 0; (at = trace.find("BACKWARD_INGRESS tile=", at)) !=
-                    std::string::npos; at += sizeof("BACKWARD_INGRESS tile=") - 1)
-                ++accepted_nodes;
-            require(accepted_nodes == 27 &&
-                    trace.find("BACKWARD_INGRESS tile=(24,0) type=") != std::string::npos &&
-                    trace.find("BACKWARD_INGRESS tile=(26,0) type=") == std::string::npos &&
-                    trace.find("BACKWARD_INGRESS tile=(2,0) type=") != std::string::npos &&
-                    trace.find("BACKWARD_INGRESS tile=(2,0) type=") >
-                        trace.find("BACKWARD_INGRESS tile=(24,0) type="),
-                "resolved LOCAL trace materialized alternatives or changed angle priority");
-            int links = 0;
-            for (const auto& fragment : result.fragments)
-                if (fragment.type == fpga::Wire::WIRE_ROUTE_EDGE &&
-                    fragment.from != fragment.to) {
-                    require(fragment.from_node_type == fpga::CB_NODE_LOCAL &&
-                                fragment.to_node_type == fpga::CB_NODE_LOCAL &&
-                                fragment.to.x == fragment.from.x + 1,
-                        "resolved LOCAL ingress changed a physical link's node type");
-                    ++links;
-                }
-            require(links == 24 &&
-                    typedArc(result.fragments[result.fragments.size() - 3],
-                        target.coord, fpga::CB_NODE_LOCAL, 78, target.coord,
-                        fpga::CB_NODE_JOINT, 56) &&
-                    typedArc(result.fragments[result.fragments.size() - 2],
-                        target.coord, fpga::CB_NODE_JOINT, 56, target.coord,
-                        fpga::CB_NODE_LOCAL, 0) &&
-                    result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
-                "resolved LOCAL chain lost its terminal joint or input pin");
-        } else if (control == 2) {
-            bool bypass = false;
-            for (const auto& fragment : result.fragments)
-                bypass |= typedArc(fragment, {2, 0}, fpga::CB_NODE_LOCAL, 48,
-                                   target.coord, fpga::CB_NODE_LOCAL, 78);
-            require(result.source_tile == &source && bypass &&
-                        result.free_terminal_ingress,
-                    "alternate LOCAL predecessor did not bypass the busy relay");
-        } else require(!result.free_terminal_ingress,
-            "blocked resolved LOCAL ingress claimed a free physical arrival");
+            require(trace.find('\0') == std::string::npos &&
+                        trace.find("BACKWARD_INGRESS tile=(2,0) type=0") != std::string::npos,
+                    "typed Grounding decisions did not log numeric node kinds");
+        }
+
+        else
+            require(!result.free_terminal_ingress,
+                    "blocked local Grounding claimed a free physical arrival");
+
         if (control == 4)
-            require(polls >= 8, "resolved LOCAL cancellation did not reach the live chain");
-        require(liveStates() == before,
-            "resolved LOCAL trace changed live or temporary leases");
+            require(polls >= 5, "cancellation did not reach the LOCAL chain");
+        require(liveStates() == before, "typed Grounding changed live leases");
     }
+
 }
 
 // Compare fast transit with fixed-driver Docking through a two-LOCAL Crossbar.

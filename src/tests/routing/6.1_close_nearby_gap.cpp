@@ -176,6 +176,53 @@ void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
 // Reconnect a detour through repeated Tiles from inside or outside the local repair window.
 // Called by case61() for the captured Moving Trunks GAP geometry.
 
+// Check that a final reverse hop only tests the exact known join.
+// Called by case61() for the single-anchor GAP path.
+void checkSoleReverseJoin()
+{
+    Mesh mesh;
+    const Coord anchor{2, 4}, decoy{5, 3}, finish{5, 4};
+    constexpr int other_dst = 40;
+    const auto wrong = mesh.jump(decoy, finish, other_dst);
+    const auto right = mesh.jump(anchor, finish, landing_node);
+    mesh.finalize();
+    auto &anchor_tile = mesh.tile(anchor);
+    auto &finish_tile = mesh.tile(finish);
+    const pnr::IncomingSources incoming = [&](Coord at, fpga::CBNodeNameType type,
+        int node, const pnr::VisitIncomingSource &visit)
+    {
+        require(at == finish && type == fpga::CB_NODE_DST && node == landing_node,
+                "the final reverse hop expanded a second Crossbar");
+        visit(decoy, fpga::CB_NODE_SRC, wrong.jump);
+        visit(anchor, fpga::CB_NODE_SRC, right.jump);
+    };
+    size_t rejected = 0;
+    const auto join = [&](fpga::Tile &tile, int dst, const pnr::SearchJump *suffix)
+    {
+        if (!suffix)
+            return false;
+        if (&tile != &anchor_tile || dst != landing_node)
+        {
+            ++rejected;
+            return false;
+        }
+
+        require(&suffix->landing == &finish_tile && suffix->dst == landing_node &&
+                    suffix->exit.src == right.jump,
+                "the reverse join returned the wrong physical hop");
+        return true;
+    };
+    const auto expand = [](fpga::Tile &, int) { return true; };
+    const auto stopped = [] { return false; };
+    const pnr::ReverseRouteSearch open{incoming, expand, join, stopped};
+    require(pnr::fullSearch(open, finish_tile, landing_node, 1) && rejected == 1,
+            "the decoy did not exercise the unrestricted join");
+    rejected = 0;
+    const pnr::ReverseRouteSearch exact{incoming, expand, join, stopped, &anchor_tile, landing_node};
+    require(pnr::fullSearch(exact, finish_tile, landing_node, 1) && rejected == 0,
+            "the final reverse hop tried a predecessor outside the exact join");
+}
+
 } // namespace
 
 void case61()
@@ -202,6 +249,7 @@ void case61()
     checkRetainedDstDetour(false);
     checkRetainedDstDetour(true);
     checkRetainedDstDetour(false, true);
+    checkSoleReverseJoin();
 }
 // Close nearby GAPs with exact joins and audit the surviving route and sibling leases.
 // Called by runRoutingEngineRegression() for 6.1_close_nearby_gap.

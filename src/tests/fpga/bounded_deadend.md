@@ -1,12 +1,11 @@
 # bounded_deadend
 
 Purpose: Directional mask filtering in bounded Grounding.
-Run: ctest --test-dir build -R "^fpga.bounded_deadend$" --output-on-failure.
 
 Fixture:
-Forward and reverse frontiers meet through real numeric connectivity.
-The tests use abstract numeric routing-node identities.
-A four-hop corridor extends past the two-hop forward allowance.
+Grounding uses the sink-originated path through real numeric connectivity.
+A source LOCAL at five Tiles has a reachable Grounding path.
+The same topology with a source LOCAL at six Tiles is outside the window.
 Its marked SRC is useful to reverse Grounding, which already has the suffix.
 
 Focused checks:
@@ -27,7 +26,5 @@ Failure evidence:
 Lost valid completion indicates a wrong direction or endpoint filter.
 Changed unrelated masks indicate an incorrect lease restoration.
 
-History: updated for symmetric persistent SRC and DST deadends.
 History: full Docking remains a reader of both directional masks.
 History: covered the longer reverse path that incorrectly read SRC marks.
-Scope: focused regression; excludes the generated 50K routing run.

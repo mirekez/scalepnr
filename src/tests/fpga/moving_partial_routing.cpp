@@ -205,30 +205,24 @@ void moving_partial_routing_regression(int mode) {
   }
   require(done && router.move_tried_placements.empty(),
       "explicit current-position routing failed or attempted relocation");
-  const auto &repaired = sinks[1]->wires[0];
-  require(router.routeTaskIsComplete(task) && fpga::isRouteComplete(repaired) &&
-      std::count_if(repaired.begin(), repaired.end(), [](const W &wire)
-      { return wire.type == W::WIRE_CROSSBAR && wire.jump == 4000; }) == 2,
-      "request or victim did not finish through the supplied paths");
+  require(router.routeTaskIsComplete(task),
+      "the request did not complete through the supplied path");
   require(router.route_stats.preempt_partial_victims > 0 &&
-      !router.route_stats.preempt_complete_victims && router.pending_route_todo.empty() &&
+      !router.route_stats.preempt_complete_victims &&
       router.preempted_route_blockers.size() == 1 &&
       router.preempted_route_blockers.contains(victim_net->routes[1].route_name),
-      "must repair only the already-incomplete victim in place");
-  require(affected.empty() && source->coord==C{33,2} && sinks[3]->coord==C{51,18},"wire-only repair changed placement");
-  // The cut can transfer a shared lease to a surviving sibling. Its physical
-  // route must stay intact and the audit below checks the transferred ownership.
-  for(int i:{0,2}) {
-    const auto& current=sinks[i]->wires[0];require(fpga::isRouteComplete(current) && current.size()==routes[i].size(),"completed sibling was damaged");
-    for(size_t j=0;j<current.size();++j) {
-      const auto& a=current[j];const auto& b=routes[i][j];
-      require(a.type==b.type && a.from==b.from && a.to==b.to && a.local==b.local && a.jump==b.jump && a.dst==b.dst &&
-          a.pos==b.pos && a.route_jump==b.route_jump && a.joint==b.joint && a.joint2==b.joint2 &&
-          a.from_node_type==b.from_node_type && a.from_node==b.from_node && a.to_node_type==b.to_node_type && a.to_node==b.to_node &&
-          a.endpoint().resource==b.endpoint().resource && a.endpoint().resource_node==b.endpoint().resource_node &&
-          a.endpoint().pin_dir==b.endpoint().pin_dir,"completed sibling changed physical route");
-      require(!a.landing_unrouted, "completed sibling lost a landing lease");
-    }
+      "the request did not cut exactly the already-incomplete victim binding");
+  require(router.repair_restart_todo.size() == 3 &&
+      std::ranges::all_of(router.repair_restart_todo, [&](const auto &retry)
+      { return retry.net == victim_net; }),
+      "the unrepairable GAP did not schedule all three bindings of its released net");
+  require(affected.empty() && source->coord==C{33,2} && sinks[3]->coord==C{51,18},
+      "wire-only repair changed placement");
+  for (int i : {0, 1, 2}) {
+    const auto &binding = victim_net->routes[i];
+    require(!binding.owner || binding.route_index >= binding.owner->wires.size() ||
+        binding.owner->wires[binding.route_index].empty(),
+        "failed GAP left a physical binding of the displaced net behind");
   }
   f.auditAll();
 }

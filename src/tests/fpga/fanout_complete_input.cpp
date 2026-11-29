@@ -198,6 +198,8 @@ struct Fixture {
 };
 }
 
+// Verify a complete sibling path can be reused only for the same physical input.
+// Called by the Fanout and Moving complete-input regressions in grounding_preemption.cpp.
 void fanout_complete_input_regression(int mode, int moving_context) {
   debug_level=1;Fixture f(mode);f.audit();
   require(f.sink->tile->getPinNodes("FDRE","CE",2).testBit(40),"fixture lost target pin mapping");
@@ -232,7 +234,9 @@ void fanout_complete_input_regression(int mode, int moving_context) {
     fpga::resetRepairStatistics();
   }
   const auto start=std::chrono::steady_clock::now();
-  const bool repaired=f.tech.route.repairTaskGaps(task,2);
+  const bool repaired=mode==2 && !moving_context
+      ? fpga::repairNetRouteGaps(*f.net,2)
+      : f.tech.route.repairTaskGaps(task,2);
   const double repair_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
   if (moving_context) {
     // A reusable complete path and the rejected different-input control both

@@ -16,8 +16,8 @@ Checks
 - Verify a single gap lies between the retained fragments.
 - Run the reachability audit without exhausting its allowance.
 - Run the production gap repair.
-- Require repair to restore a complete route.
-- Check every replica of an affected binding is also complete.
+- Require exact GAP repair to refuse the replacement SRC approach.
+- Compare both interrupted bindings before and after the attempt.
 - Keep the foreign Grounding unchanged.
 - Compare the foreign binding before and after each attempt.
 - Audit every live node lease and registration.
@@ -27,3 +27,4 @@ Checks
 History
 
 - Updated the captured cut to explicitly remove both CB visits.
+- The positive reachability witness leaves the original GAP landing untouched.

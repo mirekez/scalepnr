@@ -212,6 +212,16 @@ static void run_source_boundary_restarts(bool repeated_packable, bool repeated_i
     }
     require(enable_complete,"relocated register lost its real CE route");
     require(f.source->tile.peer == &f.tile({1,0}),"replay missed the CE-compatible relocation");
+    const auto queued = router.repair_restart_todo;
+    require(!queued.empty(), "the failed GAP did not queue ordinary Moving Trunks work");
+    for (const auto &restart : queued)
+        require(std::find(fixture.victims.begin(), fixture.victims.end(), restart.net) != fixture.victims.end(),
+                "Moving Trunks retried a net outside the displaced transit set");
+    std::vector<pnr::RouteDesign::RouteTask> moving_source_retries;
+    const auto batch = router.routeRepairRestarts("Moving Trunks", 256, true,
+                                                  nullptr, moving_source_retries);
+    require(!batch.failed && moving_source_retries.empty(),
+            "ordinary Moving Trunks could not route the released transit");
     size_t repaired_victims = 0;
     for (int n = 0; n < boundaries; ++n) {
         auto* net = fixture.victims[n];
@@ -231,7 +241,7 @@ static void run_source_boundary_restarts(bool repeated_packable, bool repeated_i
                 "cut did not release its occupied transit");
         const auto owners = fpga::findNetOwnersByNode(f.tile({3,2}),fpga::CB_NODE_DST,1000+n);
         require(std::any_of(owners.begin(),owners.end(),[&](const auto& held){return held.net == net;}),
-                "cut discarded an owner's retained Takeoff landing");
+                "ordinary routing did not lease the transit Takeoff landing again");
     }
     require(repaired_victims > 0 && router.route_stats.preempt_success > 0,
             "source route did not cut and repair an owned transit");

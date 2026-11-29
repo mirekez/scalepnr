@@ -1,25 +1,30 @@
-# Shared hop lost because FORK and TRANSIT compare differently
+# fanout_fork_role
 
-The broader run-5 congestion audit found `(62,34)/SRC545` unleased despite a
-surviving route claim. A numeric node watch traced its first loss to source
-replacement of binding 75 of canonical net 162888, while binding 54 still
-used the same hop. History 6285 attempts ownership promotion; by history 6287
-the surviving fragment has `live_src=0`.
+Verify that a surviving route retains a shared physical hop when its owner is removed.
 
-The departing owner stores `DST545 -> SRC545 -> (63,35)/DST545` as a FORK
-(`pos=2`); its shared replica stores the identical physical hop as TRANSIT
-(`pos=1`). `samePhysicalFragment()` incorrectly treats that ownership role
-as distinct connectivity. Prefix promotion stops before the hop and cleanup
-finds no surviving owner, although a shared reference remains. A subsequent
-cut promotes that reference, exposing an owned-but-unleased SRC in the audit.
+## Fixture
 
-`fpga.fanout_fork_role` imports the recorded 19/21-fragment paths and the
-12-hop replacement. A separate scaffold trunk supplies the common-prefix
-owners omitted from the capture. Node names are synthetic. Before the fix it
-fails with `FORK/TRANSIT metadata mismatch released a surviving shared SRC`.
-It also checks cancellation, complete replacement connectivity, survivor
-ownership, and safe replacement teardown.
+- Rebuild the captured 19- and 21-fragment paths using numeric nodes.
+- A scaffold trunk supplies the owners for the common Takeoff and prefix.
+- The owner labels the hop from (62,34)/SRC545 as a FORK.
+- The borrower labels the same hop as a TRANSIT.
+- The owner also has a GAP between two retained DSTs.
+- An alternate jump reaches the exact retained end of the GAP.
 
-The comparison now treats FORK and TRANSIT roles as the same physical DST
-input when all other physical fields agree. It still distinguishes source
-LOCAL Takeoff from DST input and checks every node, joint, and coordinate.
+## Checks
+
+- Cancelled Repair preserves all leases and routes.
+- Exact GAP Repair completes the owner and leaves the borrower complete.
+- The shared SRC is still leased before either route is removed.
+- Removing the repaired owner transfers the physical hop to the borrower.
+- The borrower retains the SRC lease and the complete route.
+- Audit ownership after both Repair and owner removal.
+
+## Run
+
+`ctest --test-dir build -R '^fpga.fanout_fork_role$' --output-on-failure`
+
+## History
+
+The replay now closes the exact GAP and removes the owner explicitly.
+Numeric nodes keep the test independent of a particular device.

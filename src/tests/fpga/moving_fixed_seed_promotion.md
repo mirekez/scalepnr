@@ -13,9 +13,8 @@ The retry must use the same numeric connectivity as the free trace.
 Docking may search within its bounded Grounding square.
 A valid bridge cut must keep the foreign takeoff protected.
 The displaced route has a private bypass through a different Tile 2 DST.
-The routing call must repair the displaced route before it returns.
-The bypass and retained Takeoff must both have live leases after repair.
-
+Queue the displaced route once its GAP origin is occupied.
+Ordinary Moving destinations must lease the original Takeoff and bypass.
 An alternate free route is the positive no-cut control.
 A protected foreign route is the negative cut control.
 Disabled preemption is another negative control.
@@ -23,11 +22,9 @@ The promoted task must no longer be classified as Fanout.
 Promotion must not move the source or sink placement.
 The old sink position remains valid for the resulting route.
 The same controls also cover a movable sink at its current position.
-
 This test separates present occupancy from persistent deadend proof.
 It exercises complete-route validation after the bridge is selected.
 It checks that temporary placement focus is restored.
 It checks route ownership after the accepted completion.
-
-History: aligned the fixture with blocking victim repair.
+History: aligned the fixture with exact GAP Repair and same-stage dispatch.
 The fixture dispatches the existing-position connection as a wire task.

@@ -2743,12 +2743,10 @@ void docking_preserves_intra_cb_continuity(int local_hops) {
   }
 }
 
-// A local destination can be fed only through a long wire whose source is
-// outside the docking window. Geometry must not erase that incoming edge.
-// Exercise both a terminal-crossing wire and an outside predecessor one hop
-// earlier, in all directions, with the production shared index and fallback.
-void docking_follows_incoming_wires_outside_window(int rotation, bool relay,
-                                                  bool shared, bool busy_local_terminal) {
+// Check an inbound jump or relay at the edge of the fixed Grounding window.
+// Called by the aggregate Docking test and the outside_deadend dispatch.
+void docking_respects_incoming_window(int rotation, bool relay, bool shared,
+                                      bool busy_local_terminal, bool outside_window) {
   auto rotate = [rotation](fpga::Coord p) {
     for (int i = 0; i < rotation; ++i) p = {-p.y, p.x};
     return p;
@@ -2769,8 +2767,9 @@ void docking_follows_incoming_wires_outside_window(int rotation, bool relay,
     rememberJumpTarget(cb, src, next_dst, rotate({dx, 0}));
     rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, src);
   };
-  link(0, 30, 1, -6); // root (-1) -> outside (-7)
-  link(1, 31, relay ? 2 : 3, relay ? 8 : 7);
+  const int detour_offset = outside_window ? -7 : -5;
+  link(0, 30, 1, detour_offset + 1);
+  link(1, 31, relay ? 2 : 3, (relay ? 1 : 0) - detour_offset);
   if (relay) link(2, 32, 3, -1); // relay (+1) -> terminal (0)
   cb.dst_local[3].local = bit(20);
   rememberConn(cb, fpga::CB_NODE_DST, 3, fpga::CB_NODE_LOCAL, 20);
@@ -2791,7 +2790,7 @@ void docking_follows_incoming_wires_outside_window(int rotation, bool relay,
     return *device.getTile(p.x, p.y);
   };
   auto &root = at(-1);
-  auto &outside = at(-7);
+  auto &detour = at(detour_offset);
   auto &target = at(0);
   root.cb.dst_busy.jump = bit(0); // reuse an existing routed arrival
   if (busy_local_terminal) target.cb.dst_busy.jump = bit(4);
@@ -2802,42 +2801,38 @@ void docking_follows_incoming_wires_outside_window(int rotation, bool relay,
     index.center = target.coord;
     index.radius = 5;
     index.shared_cache = &cache;
-    // A previous bounded lookup must not hide topology from docking later.
+    // Warm the bounded view before Grounding uses the same incoming topology.
     auto p = relay ? at(1).coord : target.coord;
-    require(!pnr::resolveBackwardSources(index, {p.x, p.y, relay ? 2 : 3}),
-            "bounded control unexpectedly includes the outside source");
+    require(bool(pnr::resolveBackwardSources(index, {p.x, p.y, relay ? 2 : 3})) ==
+                !outside_window,
+            "bounded index returned the wrong inbound window");
   }
   auto run = [&](int depth) {
     return pnr::dockGrounding(root, 0, "arrival_0", target, bit(20), depth,
                               5, true, {}, shared ? &index : nullptr);
   };
   auto result = run(5);
-  if (!result.success) {
-    std::fprintf(stderr, "boundary rotation=%d relay=%d shared=%d seeds=%d push=%d topology=%d busy=%d\n",
-                 rotation, relay, shared, result.target_seed_count,
-                 result.backward_push_count, result.backward_topology_reject_count,
-                 result.backward_busy_reject_count);
-  }
-  require(result.success, "docking hid a free incoming wire outside its window");
+  require(result.success == !outside_window,
+          "fixed Grounding did not enforce the inbound Tile window");
   require(!shared || result.backward_mapping_scan_count == 0,
           "shared boundary lookup rescanned the device topology");
-  require(result.fragments.size() == size_t(relay ? 5 : 4) &&
-              result.fragments.front().from == root.coord &&
-              result.fragments.front().to == outside.coord,
-          "docking did not return the actual boundary-crossing path");
-  require(!run(1).success, "boundary crossing bypassed the reverse hop limit");
-  outside.cb.src_busy.jump = bit(31);
-  require(!run(5).success, "boundary crossing ignored an occupied source");
-  require(root.cb.dst_busy.jump == bit(0) && outside.cb.src_busy.jump == bit(31) &&
+  if (result.success)
+    require(result.fragments.size() == size_t(relay ? 5 : 4) &&
+                result.fragments.front().from == root.coord &&
+                result.fragments.front().to == detour.coord,
+            "Grounding did not take the eligible boundary path");
+  detour.cb.src_busy.jump = bit(31);
+  require(!run(5).success, "Grounding ignored an occupied detour SRC");
+  require(root.cb.dst_busy.jump == bit(0) && detour.cb.src_busy.jump == bit(31) &&
               target.cb.local_busy.local == NodeMask{} &&
               target.cb.dst_busy.jump == (busy_local_terminal ? bit(4) : NodeMask{}),
-          "boundary search mutated live routing leases");
-  outside.cb.src_busy.jump = {};
-  outside.cb.src_deadend.jump = bit(31);
-  require(run(5).success && outside.cb.src_deadend.jump.testBit(31) &&
-              root.cb.dst_busy.jump == bit(0) && outside.cb.src_busy.jump == NodeMask{} &&
+          "boundary search changed live routing leases");
+  detour.cb.src_busy.jump = {};
+  detour.cb.src_deadend.jump = bit(31);
+  require(run(5).success == !outside_window && detour.cb.src_deadend.jump.testBit(31) &&
+              root.cb.dst_busy.jump == bit(0) && detour.cb.src_busy.jump == NodeMask{} &&
               target.cb.local_busy.local == NodeMask{},
-          "reverse closure incorrectly filtered an outside-square SRC mark");
+          "reverse Grounding changed leases or misapplied an SRC mark");
 }
 
 // Adding outside predecessors must not erase a free local route by consuming
@@ -2911,16 +2906,18 @@ void docking_preserves_local_path_when_outside_choices_grow(int outside_count,
           "local/expanded comparison changed live leases");
 }
 
-// The only exit leaves the forward window. Reverse search must cover the
-// entire corridor, so this checks the actual per-direction hop boundary.
+// Check the explicit jump budget on a unique corridor inside the fixed Grounding window.
+// Called by the aggregate Docking test for each supported fixture radius.
 void docking_hop_budget_tracks_radius(int radius, bool beyond_limit) {
   const int hops = 2 * radius + (beyond_limit ? 1 : 0);
   fpga::CBType cb;
   cb.name = "HOP_BUDGET_MATRIX";
   cb.type_id = 0;
-  std::vector<fpga::Coord> positions{{radius + 5, 2}};
-  for (int i = 1; i < hops; ++i) positions.push_back({1, i + 2});
-  positions.push_back({radius + 6, 2});
+  const fpga::Coord sink{radius + 2, 3};
+  std::vector<fpga::Coord> positions{{sink.x - 1, sink.y}};
+  for (int i = 1; i < hops; ++i)
+    positions.push_back({sink.x - radius + i - 1, sink.y - 1});
+  positions.push_back(sink);
   for (int i = 0; i <= hops; ++i)
     cb.rememberNodeName(fpga::CB_NODE_DST, i, "entry_" + std::to_string(i));
   for (int i = 0; i < hops; ++i) {
@@ -2936,35 +2933,30 @@ void docking_hop_budget_tracks_radius(int radius, bool beyond_limit) {
   cb.dst_local[hops].local = bit(20);
   rememberConn(cb, fpga::CB_NODE_DST, hops, fpga::CB_NODE_LOCAL, 20);
   cb.rebuildOutgoingSrcs();
-  resetGrid(radius + 8, hops + 4, cb);
+  resetGrid(2 * radius + 5, 5, cb);
   auto &device = fpga::Device::current();
   auto &root = *device.getTile(positions.front().x, positions.front().y);
   auto &target = *device.getTile(positions.back().x, positions.back().y);
   root.cb.dst_busy.jump = bit(0);
-  require(!pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
-                              radius, radius).success,
-          "control unexpectedly completed beyond the old radius-sized depth");
+  const auto bounded = pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
+                                         radius, radius);
+  require(bounded.success == !beyond_limit,
+          "explicit Docking jump budget accepted the wrong corridor length");
   const auto result = pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
                                         -1, radius);
-  require(result.success == !beyond_limit,
-          "default docking budget did not enforce twice its radius");
+  require(result.success, "default Grounding could not finish the in-window corridor");
   require(result.forward_push_count == 0,
-          "hop-budget fixture did not isolate reverse search");
-  if (radius == fpga::GROUNDING_RADIUS) {
-    // Default callers and explicit-radius callers must use the same reverse
-    // hop boundary, including rejection of one hop beyond that boundary.
-    require(pnr::dockGrounding(root, 0, "entry_0", target, bit(20)).success == !beyond_limit,
-            "default grounding radius disagrees with the configured window");
-  }
-  if (result.success) {
-    require(result.fragments.size() == size_t(hops + 2),
-            "docking returned an incomplete corridor");
-    auto &middle = *device.getTile(positions[1].x, positions[1].y);
-    middle.cb.src_busy.jump = bit(65);
-    require(!pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
-                                -1, radius).success,
-            "larger hop budget ignored an occupied corridor");
-  }
+          "hop-budget fixture did not isolate sink-originated Grounding");
+  if (radius == fpga::GROUNDING_RADIUS)
+    require(pnr::dockGrounding(root, 0, "entry_0", target, bit(20)).success,
+            "default Grounding did not use the configured window");
+  require(result.fragments.size() == size_t(hops + 2),
+          "docking returned an incomplete corridor");
+  auto &middle = *device.getTile(positions[1].x, positions[1].y);
+  middle.cb.src_busy.jump = bit(65);
+  require(!pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
+                              -1, radius).success,
+          "larger hop budget ignored an occupied corridor");
   require(root.cb.dst_busy.jump == bit(0) && target.cb.local_busy.local == NodeMask{},
           "hop-budget probe changed terminal leases");
 }
@@ -3036,8 +3028,10 @@ void grounding_dense_source_local(int rotation, int width) {
             "dense source-local search changed live leases");
 }
 
+// Ground to the exact driver LOCAL at the window boundary and reject a more distant driver.
+// Called by the aggregate Docking test and bounded_deadend dispatch.
 void grounding_routes_backwards_to_source_local(int rotation, bool joints,
-                                                bool reverse_only) {
+                                                bool outside_window) {
   auto rotate = [&](fpga::Coord delta) {
     for (int i = 0; i < rotation; ++i) delta = {-delta.y, delta.x};
     return delta;
@@ -3062,7 +3056,7 @@ void grounding_routes_backwards_to_source_local(int rotation, bool joints,
   }
   cb.dst_src[middle_dst].jump = bit(second_src);
   cb.dst_local[final_dst].local = bit(input);
-  const int first_length = reverse_only ? 3 : 2;
+  const int first_length = outside_window ? 3 : 2;
   rememberJumpTarget(cb, first_src, middle_dst, rotate({first_length, 0}));
   rememberJumpTarget(cb, second_src, final_dst, rotate({3, 0}));
   cb.rebuildOutgoingSrcs();
@@ -3080,11 +3074,16 @@ void grounding_routes_backwards_to_source_local(int rotation, bool joints,
                               bit(input), -1, 5, true, {}, nullptr, true);
   };
   auto result = run();
-  require(result.success, "Grounding did not reach the source LOCAL");
-  // Outside the forward window, only backward Grounding can finish this path.
-  if (reverse_only)
-    require(result.forward_push_count == 0 && result.backward_push_count > 0,
-            "Grounding lost backward-only completion to the source LOCAL");
+  require(result.success == !outside_window,
+          "Grounding did not enforce the window for a source LOCAL");
+  if (outside_window) {
+    require(source.cb.dst_busy.jump == bit(output) && source.cb.src_busy.jump == NodeMask{} &&
+                source.cb.local_busy.local == bit(output) && target.cb.local_busy.local == NodeMask{},
+            "out-of-window LOCAL rejection changed live leases");
+    return;
+  }
+  require(result.forward_push_count == 0 && result.backward_push_count > 0,
+          "Grounding lost sink-originated completion to the source LOCAL");
   require(result.fragments.size() == 4 && result.fragments[0].pos == 0 &&
               result.fragments[0].local == output && result.fragments[0].jump == first_src &&
               result.fragments[1].jump == second_src &&
@@ -3296,7 +3295,8 @@ int main(int argc, char **argv) {
       return EXIT_SUCCESS;
     }
     if (argc == 2 && std::string(argv[1]) == "outside_deadend") {
-      docking_follows_incoming_wires_outside_window(0, false, false, false);
+      docking_respects_incoming_window(0, false, false, false, true);
+      docking_respects_incoming_window(0, false, false, false, false);
       return EXIT_SUCCESS;
     }
     docking_duplicate_checks_only_recent_entries();
@@ -3307,8 +3307,8 @@ int main(int argc, char **argv) {
     docking_checks_late_join_after_all_predecessors();
     for (int rotation = 0; rotation < 4; ++rotation)
       for (bool joints : {false, true})
-        for (bool reverse_only : {false, true})
-          grounding_routes_backwards_to_source_local(rotation, joints, reverse_only);
+        for (bool outside_window : {false, true})
+          grounding_routes_backwards_to_source_local(rotation, joints, outside_window);
     for (int radius : {2, 5, 8})
       for (bool beyond_limit : {false, true})
         docking_hop_budget_tracks_radius(radius, beyond_limit);
@@ -3319,8 +3319,9 @@ int main(int argc, char **argv) {
       for (bool relay : {false, true})
         for (bool shared : {true, false})
           for (bool busy_local_terminal : {false, true})
-            docking_follows_incoming_wires_outside_window(rotation, relay, shared,
-                                                         busy_local_terminal);
+            for (bool outside_window : {false, true})
+              docking_respects_incoming_window(rotation, relay, shared,
+                                               busy_local_terminal, outside_window);
     docking_preserves_intra_cb_continuity(1);
     docking_preserves_intra_cb_continuity(2);
     backward_failure_report_explains_incoming_blockers();

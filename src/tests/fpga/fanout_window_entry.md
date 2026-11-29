@@ -14,10 +14,10 @@ DST lies inside the sink's bounded Grounding window.
 
 ## Checks
 
-- Keep the partial route and both fixed cells in their original locations.
+- Keep both fixed cells in their original locations.
 - Preserve the occupied DST and the existing route that owns it.
-- Count zero endpoint preemptions and leave no deferred repair work.
-- Verify that Moving declines this separate retained-gap search.
+- Count zero endpoint preemptions and queue only the requester for ordinary Fanouts routing.
+- Verify Moving declines standalone GAP Repair and Fanouts releases the failed requester.
 - Audit the fixture before and after the attempt.
 
 A mode with no first-jump blocker isolates the window location as the cause.

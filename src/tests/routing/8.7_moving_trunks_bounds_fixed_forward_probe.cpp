@@ -61,6 +61,7 @@ static void checkBackwardFallback(FallbackEntry entry)
     }
     std::string reason;
     const auto before = work(Engine::moving_destination);
+    const auto fixed_before = work(Engine::trace_forward);
     if (entry == FallbackEntry::recursive_input)
     {
         std::vector inputs{task};
@@ -86,8 +87,18 @@ static void checkBackwardFallback(FallbackEntry entry)
                 "the restart changed the surrounding Moving destinations stage");
     }
     const auto expanded = work(Engine::moving_destination) - before;
-    require(expanded > 0 && expanded <= 32768,
-            "the placed probe expanded " + std::to_string(expanded) + " states before backward Takeoff");
+    if (entry == FallbackEntry::moving_trunks)
+        require(expanded > 0 && expanded <= 32768,
+                "the standalone probe expanded " + std::to_string(expanded) + " states");
+    else
+    {
+        require(work(Engine::trace_forward) > fixed_before,
+                "the placed driver probe did not run");
+        require(expanded == 0,
+                "a second probe repeated the driver-only search for " +
+                    std::to_string(expanded) + " Moving states");
+    }
+
     require(driver.coord == alternate && load.coord == sink,
             "backward tracing did not find the alternate Takeoff");
     expectPath(mesh.route(task), expected);

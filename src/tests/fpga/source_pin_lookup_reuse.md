@@ -26,4 +26,5 @@ Audit the live binding and lease registries.
 
 ## History
 
-Update the preemption check for blocking repair.
+Verify the pin cache after ordinary Moving Trunks routes the released net.
+Require the queue to contain only the displaced transit nets.

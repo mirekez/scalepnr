@@ -1731,19 +1731,8 @@ void fanout_cut_island_regression(bool reverse) {
   std::puts("cut island: unequal cuts preserve borrowed landing, repair and teardown");
 }
 
-// Captured fourth-chunk failure: a same-CB connection loses its two-hop
-// middle to a new Takeoff. Free search cannot leave its retained prefix.
-// The live read-only probe proved a THREE-hop replacement starting with an
-// eligible occupied SRC and ending through FOUR JOINTs (the last two belong
-// to the requester's detached tail). Preserve the seven requester fragments,
-// the actual 15-fragment transit owner and the witnessed bypass. The owner's
-// 29 unrelated bindings and unrelated blocked alternatives are omitted;
-// normalize its shared-prefix ownership because those replicas are omitted.
-// All textual node/cell/net names are abstract; every busy bit has a route.
-// Example 1: repairing one branch must not release a sibling's borrowed DST
-// in a shared island AFTER a gap. Import the recorded 13/30-fragment routes
-// and actual replacement path; omit unrelated congestion and sibling routes.
-// Every node name comes from Fixture::name, never from a device vendor.
+// Preserve a sibling's borrowed island while closing or removing the parent's cuts.
+// Called by the grounding_preemption executable's island_landing mode.
 void fanout_island_landing_regression() {
   Fixture f(80,80);
   Route trunk{f.pin({57,31},159,true),f.edge({57,31},{58,31},159,257,261,0)};
@@ -1812,47 +1801,42 @@ void fanout_island_landing_regression() {
   Route obstruction{f.pin({57,29},151,true),f.edge({57,29},{54,30},151,3616,3616,0)};
   f.terminal(obstruction,{54,30},3616,130);
   f.install(752,std::move(obstruction));
-  // Actual free source replacement from the captured repair, including its
-  // DST -> LOCAL -> SRC bridge. These arcs are topology only, not leases.
-  f.edge({58,30},{58,28},246,193,193);
-  f.edge({58,28},{62,27},193,737,737);
-  f.edge({62,27},{58,25},737,3809,3809);
-  f.edge({58,25},{58,19},3809,161,161);
-  f.edge({58,19},{50,19},161,3073,3078);
-  f.edge({50,19},{50,18},3078,247,241);
-  f.edge({50,18},{50,17},241,241,245);
-  f.name({50,17},fpga::CB_NODE_LOCAL,183);
-  f.tile({50,17}).cb_type->dst_local[245].local.setBit(183);
-  f.edge({50,17},{50,23},183,99,99,0);
-  f.edge({50,23},{45,28},99,3379,3379);
-  f.edge({45,28},{45,34},3379,99,99);
-  f.edge({45,34},{44,35},99,3619,3619);
+  // Close both exact GAP boundaries without changing the shared island.
+  f.edge({57,29},{56,30},3809,3410,3401);
+  f.edge({56,30},{53,31},3401,3430,3843);
+  f.tile({45,32}).cb_type->dst_src[3075].jump.clearBit(67);
+  f.edge({45,32},{44,35},3075,3617,3619);
   f.rebuild(); f.state();
   auto &net=f.signal(751).net;
   const auto before=f.state();
   require(!fpga::repairNetRouteGaps(net,1,[]{return true;}) && f.state()==before,
-          "cancelled island replacement changed leases");
+          "cancelled island repair changed leases");
   require(fpga::repairNetRouteGaps(net,1) && fpga::isRouteComplete(p),
-          "recorded source replacement did not finish");
-  check_complete_path(f,p,14);
-  require(f.tile({50,32}).cb.dst_busy.jump.testBit(3619),
-          "BUG: source replacement released a surviving fork's DST beyond a gap");
-  require(!fpga::findNetOwnersByNode(f.tile({50,32}),fpga::CB_NODE_DST,3619).empty(),
-          "surviving island landing has no owner");
-  require(s[5].owns_landing && fpga::hasRouteGaps(s),
-          "repair did not transfer the detached island landing to its sibling");
+          "Repair did not close the two exact GAPs");
+  check_complete_path(f,p,9);
+  const auto &fork_tile=f.tile({50,32});
+  require(fork_tile.cb.dst_busy.jump.testBit(3619) &&
+          !fpga::findNetOwnersByNode(f.tile({50,32}),fpga::CB_NODE_DST,3619).empty(),
+          "closing the GAP released the sibling's island landing");
   f.state();
-  // Reproduce the next preemption extending the gap. It must release the old
-  // landing only when ALL its users are selected, never leave a foreign overlap.
-  cut({{{53,31},fpga::CB_NODE_SRC,3619},{{50,32},fpga::CB_NODE_DST,3619}});
-  require(!f.tile({50,32}).cb.dst_busy.jump.testBit(3619),
-          "cut did not release the contested island landing");
+  require(fpga::unrouteNetRoute(net,1),"could not remove the repaired parent");
+  require(fork_tile.cb.dst_busy.jump.testBit(3619),
+          "removing the parent released its remaining borrower's DST");
+  const auto owners=fpga::findNetOwnersByNode(f.tile({50,32}),fpga::CB_NODE_DST,3619);
+  require(std::ranges::any_of(owners,[&](const auto &owner) {
+      return owner.net==&net && owner.binding_index<net.routes.size() &&
+             fpga::routeBindingStorage(net.routes[owner.binding_index])==&s;
+    }),"the surviving sibling did not take ownership of the island");
   f.state();
-  require(fpga::unrouteNetRoute(net,2),"could not remove retained sibling");
-  require(fpga::isRouteComplete(p),"sibling teardown damaged repaired parent");
-  check_complete_path(f,p,14);
+  const auto sibling_binding=std::ranges::find_if(net.routes,[&](auto &binding) {
+      return fpga::routeBindingStorage(binding)==&s;
+    });
+  require(sibling_binding!=net.routes.end() &&
+          fpga::unrouteNetRoute(net,size_t(sibling_binding-net.routes.begin())),
+          "could not remove the retained sibling");
+  require(!fork_tile.cb.dst_busy.jump.testBit(3619),
+          "removing the last branch left its island landing leased");
   f.state();
-  std::puts("island landing: source replacement, second cut and teardown preserve ownership");
 }
 
 // Example 1's run-3 deadline audit found this exact retained pair:
@@ -1948,7 +1932,7 @@ void fanout_private_island_landing_regression(bool reproduce) {
 
 
 // Preserve the transit owner inside a captured Grounding window.
-// Used by fanout_window_entry with and without an additional Takeoff blocker.
+// Called by the grounding_preemption executable for four Takeoff and protection controls.
 void fanout_window_entry_regression()
 {
     for (int mode = 0; mode < 4; ++mode)
@@ -3876,32 +3860,25 @@ void fanout_window_entry_regression()
         require(f.state() == before && router.pending_route_todo.empty(),
                 "declining Moving gap search changed live owners");
         router.moving_stage = false;
-        const bool done = router.repairTaskGaps(task, 0, 8192);
-        std::printf("WINDOW_ENTRY mode=%d done=%d cuts=%zu queued=%zu\n", mode,
-                    done, size_t(router.route_stats.preempt_success),
-                    router.pending_route_todo.size());
+        router.fanout_stage = true;
+        checkManagedGapRelease(f, router, task, 0);
         require(!router.moving_focus_inst,
                 "wire repair leaked its temporary focus");
         require(s.driver.outline.fixed && s.sinks[0].outline.fixed &&
                     same(s.driver.coord, {71, 2}) &&
                     same(s.sinks[0].coord, {16, 6}),
                 "wire repair moved fixed cells");
-        require(!done && fpga::hasRouteGaps(requester),
-                "Grounding cut an occupied DST outside the sink CB");
-        require(f.routingUnchangedWithLearnedDeadends(before) &&
-                    router.route_stats.preempt_success == 0 &&
-                    router.pending_route_todo.empty(),
-                "failed window entry damaged transit owners");
+        require(requester.empty() &&
+                    f.tile({21, 6}).cb.dst_busy.jump.testBit(3539) &&
+                    !fpga::findNetOwnersByNode(f.tile({21, 6}), fpga::CB_NODE_DST, 3539).empty(),
+                "failed Repair released an occupied transit landing outside the sink CB");
     }
 
 }
 
 
-// Run-5 ownership audit: binding 75 replaces its source path while binding 54
-// still uses (62,34)/SRC545. The same physical hop is FORK (pos=2) in the
-// departing owner and TRANSIT (pos=1) in the surviving shared replica.
-// Import the two recorded paths and replacement; a scaffold trunk owns their
-// common first five fragments. Names are generated by Fixture::name.
+// Transfer an SRC when its FORK owner is removed and a TRANSIT replica survives.
+// Called by the grounding_preemption executable's fork_role mode.
 void fanout_fork_role_regression() {
   Fixture f(80,80);
   Route prefix{f.pin({54,35},150,true),f.edge({54,35},{54,33},150,193,193,0),
@@ -3947,27 +3924,23 @@ void fanout_fork_role_regression() {
   owner.push_back(f.edge({50,33},{53,33},65,258,262));
   f.terminal(owner,{53,33},262,81,39,54);
   auto &replaced=f.install(771,owner);
-  // Recorded replacement reaches the detached tail through a different DST.
-  f.edge({54,35},{63,35},150,1027,1029,0);
-  f.edge({63,35},{63,34},1029,242,246);
-  f.edge({63,34},{62,33},246,3809,3809);
+  // The legal bridge rejoins the detached tail at its retained DST.
+  f.edge({67,33},{63,34},817,3618,3616);
   f.rebuild();
   require(kept.size()==19 && replaced.size()==21,"fork-role replay shape changed");
   auto &net=f.signal(771).net;
   const auto before=f.state();
   require(!fpga::repairNetRouteGaps(net,2,[]{return true;}) && f.state()==before,
           "cancelled fork-role repair changed live state");
-  require(fpga::repairNetRouteGaps(net,2),"source replacement did not complete");
-  require(f.tile({62,34}).cb.src_busy.jump.testBit(545),
-          "BUG: FORK/TRANSIT metadata mismatch released a surviving shared SRC");
-  require(!kept[5].shared && fpga::isRouteComplete(kept),
-          "surviving transit did not inherit physical fork ownership");
-  check_complete_path(f,replaced,12);
+  require(fpga::repairNetRouteGaps(net,2),"exact fork-role GAP did not close");
+  require(f.tile({62,34}).cb.src_busy.jump.testBit(545) && fpga::isRouteComplete(kept),
+          "repair released the sibling's shared SRC");
   f.state();
-  require(fpga::unrouteNetRoute(net,2),"replacement teardown failed");
-  require(f.tile({62,34}).cb.src_busy.jump.testBit(545),"teardown lost surviving fork SRC");
+  require(fpga::unrouteNetRoute(net,2),"repaired owner teardown failed");
+  require(f.tile({62,34}).cb.src_busy.jump.testBit(545) &&
+              !kept[5].shared && fpga::isRouteComplete(kept),
+          "the surviving transit did not inherit physical fork ownership");
   f.state();
-  std::puts("fork/transit aliases retain their physical source lease across replacement");
 }
 
 // Dedicated endpoints can lease a resource tile pin beside the route CB.
@@ -4296,6 +4269,8 @@ void fanout_remote_takeoff_regression(bool remote_blocked) {
 
 // A failed bound task must be audited as a repair, not as a new connection.
 // Its private terminal lease is reusable and must remain untouched by probes.
+// Compare the broader reachability audit with Repair of the exact retained DST.
+// Called by the grounding_preemption executable's retained_audit mode.
 void fanout_retained_audit_regression() {
   Fixture f(10,10);
   Route r{f.pin({1,1},3,true),f.edge({1,1},{2,1},3,10,20,0)};
@@ -4352,9 +4327,15 @@ void fanout_retained_audit_regression() {
       "negative retained audit silently skipped its search");
   require(f.state()==before,"negative audit changed leases or bindings");
   cb.dst_joint[22].joint.setBit(7);
-  // The diagnostic witness must agree with a real production repair.
+  // The diagnostic can reach the terminal via DST22. GAP Repair must
+  // preserve the existing boundary at DST21.
+  require(!fpga::repairNetRouteGaps(s.net,0,{},64,8) &&
+              f.routingUnchangedWithLearnedDeadends(before),
+          "Repair replaced the retained terminal arrival");
+  f.edge({2,1},{4,1},20,12,21);
+  f.rebuild();
   require(fpga::repairNetRouteGaps(s.net,0,{},64,8) && fpga::isRouteComplete(route),
-      "production repair disagrees with its diagnostic witness");
+          "Repair missed the exact retained DST");
   f.state();
 }
 
@@ -7209,6 +7190,8 @@ static void sharedGapWithTwoLandings(int finish_x, bool useful_landing_first)
 // Keep both physical landing proofs of a shared SRC regardless of registration order.
 // Called by typed_shared_gap_reuse_regression().
 
+// Verify typed same-source reuse and skip an occupied SRC reached through a different DST.
+// Called by the grounding_preemption executable's typed_shared_gap_reuse mode.
 void typed_shared_gap_reuse_regression() {
   for (int finish_x : {4, 10}) {
     sharedGapWithTwoLandings(finish_x, true);
@@ -7415,9 +7398,8 @@ void typed_shared_gap_reuse_regression() {
               gap_failure.find("same_source=1") != std::string::npos,
           "wrong-arrival failure diagnostic missed the same-source donor at the reached hub");
   require(stats[C::gap_edges] == 1 && stats[C::shared_edge_checks] == 0 &&
-              stats[C::source_calls] == 0 &&
-              stats[C::gap_expanded] == 2,
-          "the search considered a departure without a shared path from this DST");
+              stats[C::source_calls] == 0 && stats[C::gap_expanded] == 2,
+          "Repair tested a borrowed SRC from the wrong incoming DST");
   require(!complete && fpga::hasRouteGaps(route) && f.state() == before,
           "rejected wrong-arrival bridge changed its retained route");
   std::ostringstream donor_after;
@@ -7443,9 +7425,11 @@ void typed_shared_gap_reuse_regression() {
 // Check live same-source reuse across typed departures and refuse reuse from a different DST.
 // Called by the typed_shared_gap_reuse mode in grounding_preemption().
 
-void fanout_gap_owner_scan_regression(bool source_only) {
+// Audit occupied exits during exact GAP repair, with direct and LOCAL relay starts.
+// Called by the grounding_preemption executable's gap_owner_scan and gap_owner_local_relay modes.
+void fanout_gap_owner_scan_regression(bool local_relay) {
   for(bool shared:{false,true}) {
-    if(source_only && shared) continue;
+    if(local_relay && shared) continue;
     Fixture f(80,80);
     Route r{f.pin({49,34},154,true),f.edge({49,34},{50,34},154,256,256,0)};
     r.back().owns_landing=true;
@@ -7457,9 +7441,8 @@ void fanout_gap_owner_scan_regression(bool source_only) {
     auto &s=f.signal(900001);
     Route sibling{f.pin({49,34},154,true),f.edge({49,34},{50,34},154,256,256,0)};
     for(int x=50;x<65;++x) {
-      // A LOCAL routing bridge forces the second test into the numeric
-      // whole-source fallback, which had the same expensive negative lookup.
-      if(source_only && x==50) {
+      // The LOCAL variant must use the valid relay through the same GAP.
+      if(local_relay && x==50) {
         f.tile({50,34}).cb_type->dst_local[256].local.setBit(3901);
         sibling.push_back(f.edge({50,34},{51,34},3901,3000,3001,0));
       } else sibling.push_back(f.edge({x,34},{x+1,34},x==50?256:3001,3000,3001));
@@ -7500,12 +7483,17 @@ void fanout_gap_owner_scan_regression(bool source_only) {
     while((at=decisions.find("REPAIR verify_shared_src=",at))!=std::string::npos) {++queries; ++at;}
     size_t source_queries=0; at=0;
     while((at=decisions.find("REPAIR verify_source_owner=",at))!=std::string::npos) {++source_queries; ++at;}
-    std::printf("dense-owner gap repair: shared=%d source_only=%d complete=1 owner_queries=%zu source_queries=%zu\n",
-        shared,source_only,queries,source_queries);
+    std::printf("dense-owner gap repair: shared=%d local_relay=%d complete=1 owner_queries=%zu source_queries=%zu\n",
+        shared,local_relay,queries,source_queries);
     require(shared ? queries>0 && queries<=16 : queries==0,
             "BUG: busy foreign SRCs trigger full owner scans without a reusable same-source arc");
-    require(source_only ? source_queries>0 && source_queries<=8 : source_queries==0,
-            "BUG: whole-source repair scans foreign owners absent from its known source graph");
+    require(source_queries==0, "an exact GAP started a separate driver search");
+    if (local_relay)
+        require(std::ranges::any_of(route, [](const Wire &wire) {
+              return wire.type == Wire::WIRE_ROUTE_EDGE &&
+                     wire.from_node_type == fpga::CB_NODE_DST &&
+                     wire.to_node_type == fpga::CB_NODE_LOCAL && wire.to_node == 3901;
+            }), "Repair did not use the LOCAL relay at the GAP start");
   }
 }
 
