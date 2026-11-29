@@ -15,33 +15,37 @@ namespace
 {
 
 // Expire the routing stage on a selected Moving connection profile event.
-// Called by checkDeadlineAfterPublishedMove() and checkDeadlineBetweenQueuedTasks().
+// Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput() and checkDeadlineBetweenQueuedTasks().
 class ExpireOnConnectionTrace : public std::streambuf
 {
     pnr::RouteDesign &router;
     std::streambuf *previous;
+    std::string_view connection_name;
     bool after_fanout;
 
 public:
     // Observe the existing profile stream while the regression runs.
-    // Called by checkDeadlineAfterPublishedMove() and checkDeadlineBetweenQueuedTasks().
-    explicit ExpireOnConnectionTrace(pnr::RouteDesign &route, bool after_fanout = false)
-        : router(route), previous(std::cout.rdbuf(this)), after_fanout(after_fanout) {}
+    // Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput() and checkDeadlineBetweenQueuedTasks().
+    explicit ExpireOnConnectionTrace(pnr::RouteDesign &route,
+                                     std::string_view connection_name,
+                                     bool after_fanout = false)
+        : router(route), previous(std::cout.rdbuf(this)),
+          connection_name(connection_name), after_fanout(after_fanout) {}
 
     // Leave the current output stream in place for the rest of the runner.
-    // Called on scope exit in both connection-profile fixtures.
+    // Called on scope exit in the connection-profile fixtures.
     ~ExpireOnConnectionTrace() override { std::cout.rdbuf(previous); }
 
 private:
-    // Trigger cancellation on the nested input's first attempt or after a Fanout completes.
+    // Trigger cancellation when the selected connection starts or completes its Fanout.
     // Called by std::cout when traceMovingConnection() writes its selected profile.
     std::streamsize xsputn(const char *data, std::streamsize size) override
     {
         const std::string_view line(data, static_cast<size_t>(size));
         const bool expire = after_fanout
-            ? line.starts_with("CONNECTION_END ") && line.contains("deadline_fanout") &&
+            ? line.starts_with("CONNECTION_END ") && line.contains(connection_name) &&
                 line.contains("success=true") && router.moving_stage && !router.moving_trunks_stage
-            : line.starts_with("CONNECTION_BEGIN ") && line.contains("deadline_input");
+            : line.starts_with("CONNECTION_BEGIN ") && line.contains(connection_name);
         if (expire)
         {
             router.route_stage_deadline_enabled = true;
@@ -104,7 +108,7 @@ void checkDeadlineAfterPublishedMove()
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    ExpireOnConnectionTrace expire(router);
+    ExpireOnConnectionTrace expire(router, "deadline_input");
     std::string reason;
     const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
@@ -114,6 +118,52 @@ void checkDeadlineAfterPublishedMove()
     expectPath(mesh.route(trigger_task), grounded);
     expectPath(mesh.route(driver_task), other);
     require(!router.routeTaskIsComplete(nested_task), "the expired input was marked complete");
+    mesh.audit();
+}
+
+// Stop the parent destination task when its published driver's output hits the deadline.
+// Called by case713() after cancellation inside recursive Moving Trunks.
+void checkDeadlineOnNestedOutput()
+{
+    Mesh mesh;
+    const Coord source{0, 3}, old{9, 3}, selected{4, 3}, output_sink{9, 8};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(old, "moving_sink", {{"I0", false}, {"O", true}}, true);
+    auto &load = mesh.cell(output_sink, "output_sink", {{"I0", false}}, true);
+    driver.outline.fixed = true;
+    mesh.packable(selected);
+    auto &trigger = mesh.net(driver, "O", sink, "I0", "trigger");
+    auto &output = mesh.net(sink, "O", load, "I0", "deadline_output");
+    const auto trigger_task = mesh.task(trigger, driver, sink);
+    const auto output_task = mesh.task(output, sink, load);
+    const auto grounded = mesh.line({source, {2, 3}, selected});
+    mesh.store(output_task, mesh.line({old, {9, 6}, output_sink}));
+    mesh.line({selected, {6, 5}, {7, 6}});
+    mesh.finalize();
+
+    constexpr const char *profile = "SCALEPNR_PROFILE_TASK_NET";
+    std::optional<std::string> previous;
+    if (const char *setting = std::getenv(profile))
+        previous = setting;
+    on_return restore_profile([&]
+    {
+        if (previous)
+            setenv(profile, previous->c_str(), 1);
+        else
+            unsetenv(profile);
+    });
+    setenv(profile, "deadline_output", 1);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    ExpireOnConnectionTrace expire(router, "deadline_output");
+    std::string reason;
+    const bool complete = router.moveUnfinishedCell(trigger_task, nullptr, &trigger_task, &reason);
+    require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
+            "the parent move reported completion after its output expired: " + reason);
+    require(sink.coord == selected, "deadline discarded the published destination move");
+    expectPath(mesh.route(trigger_task), grounded);
+    require(!router.routeTaskIsComplete(output_task), "the expired output was marked complete");
     mesh.audit();
 }
 
@@ -148,6 +198,8 @@ void checkDeadlineBeforePlacement()
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed &&
                 !ordinary_failure_reported,
             "Moving did not hand its expired search back for the stage timeout report");
+    require(!router.route_deadline_diagnostics,
+            "an already expired Moving stage enabled full congestion diagnostics");
     require(sink.coord == old && !router.routeTaskIsComplete(task),
             "deadline cancellation moved the sink or completed the outstanding task");
     mesh.audit();
@@ -216,7 +268,7 @@ void checkDeadlineBetweenQueuedTasks()
 
     auto &router = mesh.router;
     router.preserve_routes = true;
-    ExpireOnConnectionTrace expire(router, true);
+    ExpireOnConnectionTrace expire(router, "deadline_fanout", true);
     std::string failure;
     try
     {
@@ -242,6 +294,7 @@ void case713()
 {
     checkDeadlineBeforePlacement();
     checkDeadlineAfterPublishedMove();
+    checkDeadlineOnNestedOutput();
     checkDeadlineBetweenQueuedTasks();
 }
 

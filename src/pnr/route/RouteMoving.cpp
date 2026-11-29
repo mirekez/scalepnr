@@ -5706,6 +5706,8 @@ bool RouteDesign::moveUnfinishedCellImpl(
             if (!routeStageSearchCancelled() &&
                 moveUnfinishedDestination(output, nullptr, &reason, false))
                 continue;
+            if (routeStageSearchCancelled())
+                return false;
 
             unrouteFailedRepair(*output.net, output.from, output.from_port);
             if (route_stage_failed)

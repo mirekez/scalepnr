@@ -4172,12 +4172,13 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
     refresh();
 }
 
-// Detection can occur inside a running search.
+// Start the selected congestion trace while its diagnostic trigger is active.
 // Called by RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::TaskCongestionDiagnostic().
 void TaskCongestionDiagnostic::refresh()
 {
     const bool automatic = router.route_stage_deadline_enabled &&
-                           router.route_deadline_diagnostics;
+                           router.route_deadline_diagnostics &&
+                           std::chrono::steady_clock::now() < router.route_stage_deadline;
     const bool near_timeout = sourceTimeoutTraceEnabled(router);
     if (trace || (!automatic && !near_timeout && !sampled_source_input &&
                   !RouteCongestionTrace::matches(task.net_name)))
@@ -5818,24 +5819,28 @@ bool RouteDesign::routeStageSearchCancelled()
     }
 
     auto now = std::chrono::steady_clock::now();
-    if (route_stage_deadline_enabled && !route_deadline_diagnostics &&
-        now >= route_stage_deadline - std::chrono::milliseconds(100))
+    if (route_stage_deadline_enabled && now < route_stage_deadline)
     {
-        route_deadline_diagnostics = true;
-        PNR_LOG("ROUT",
-                "routeDesign deadline diagnostics: stage={}, remaining_us={}, "
-                "window_ms=100",
-                route_progress_stage_name,
-                std::chrono::duration_cast<std::chrono::microseconds>(
-                    route_stage_deadline - now)
-                    .count());
+        if (!route_deadline_diagnostics &&
+            route_stage_deadline - now <= std::chrono::milliseconds(100))
+        {
+            route_deadline_diagnostics = true;
+            PNR_LOG("ROUT",
+                    "routeDesign deadline diagnostics: stage={}, remaining_us={}, "
+                    "window_ms=100",
+                    route_progress_stage_name,
+                    std::chrono::duration_cast<std::chrono::microseconds>(
+                        route_stage_deadline - now)
+                        .count());
+        }
+        if (route_deadline_diagnostics)
+        {
+            if (TaskCongestionDiagnostic::current)
+                TaskCongestionDiagnostic::current->refresh();
+            // Diagnostic output consumes wall time too.
+            now = std::chrono::steady_clock::now();
+        }
     }
-
-    if (route_deadline_diagnostics && TaskCongestionDiagnostic::current)
-        TaskCongestionDiagnostic::current->refresh();
-    // Diagnostic output consumes wall time too; never extend the hard deadline.
-    if (route_deadline_diagnostics)
-        now = std::chrono::steady_clock::now();
     if (route_stage_deadline_enabled && now >= route_stage_deadline)
     {
         if (!route_stage_deadline_expired)
