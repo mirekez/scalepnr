@@ -16,8 +16,8 @@ The shared-tail rejection retains the typed diagnostic suffix.
 The long LOCAL chain connects the exact landing DST to the mapped input.
 The diagnostic trace writes each typed node kind as a number.
 A busy LOCAL can be bypassed through an independent LOCAL relay.
-Other blocked or cancelled variants cannot report a free terminal ingress.
-A physical LOCAL link from another Tile cannot finish a Moving endpoint.
+The resolved LOCAL link from a neighboring Tile reaches the mapped input.
+An occupied LOCAL on the resolved link blocks that arrival and its Takeoff.
 All variants preserve their live resource and input pin leases.
 
 ## Scope
@@ -27,4 +27,4 @@ Connectivity and names are numeric and vendor-agnostic.
 
 ## History
 
-Added same-Tile LOCAL chain, busy relay and cross-Tile rejection controls.
+Added exact cross-Tile LOCAL arcs and a blocked ingress control.
