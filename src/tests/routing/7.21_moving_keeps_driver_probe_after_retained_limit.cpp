@@ -5,20 +5,33 @@
 namespace routing_engines
 {
 
-void case721()
+static void checkRetainedLimit(bool relocate)
 {
     Mesh mesh;
-    constexpr Coord source{0, 4}, fork{3, 4}, stable_at{5, 4}, waiting_at{8, 6};
+    constexpr Coord source{0, 4}, fork{3, 4}, stable_at{5, 4};
+    constexpr Coord waiting_at{8, 6}, alternate{4, 3};
     auto &driver = mesh.cell(source, "driver", {{"O", true}});
     auto &stable = mesh.cell(stable_at, "stable", {{"I0", false}});
-    auto &waiting = mesh.cell(waiting_at, "waiting", {{"I0", false}});
+    auto &waiting = mesh.cell(waiting_at, "waiting", {{"I0", false}}, relocate);
+    driver.outline.fixed = true;
     auto &net = mesh.net(driver, "O", stable, "I0", "input");
     mesh.net(driver, "O", waiting, "I0", "input");
     const auto seed = mesh.task(net, driver, stable);
     auto branch = mesh.task(net, driver, waiting);
     branch.fanout = true;
     const auto trunk = mesh.line({source, fork, stable_at});
-    const auto expected = mesh.line({source, waiting_at}, output_local, input_local, 1);
+    Route expected;
+    if (relocate)
+    {
+        mesh.packable(alternate);
+        expected = {trunk[0], trunk[1], mesh.jump(fork, alternate, landing_node)};
+        mesh.ground(expected, alternate, landing_node);
+        // Let the original LOCAL have a real predecessor outside this source tree.
+        Route isolated{mesh.jump({8, 7}, waiting_at, landing_node)};
+        mesh.ground(isolated, waiting_at, landing_node);
+    }
+    else
+        expected = mesh.line({source, waiting_at}, output_local, input_local, 1);
 
     constexpr std::array corridor{
         Coord{3, 5}, Coord{4, 5}, Coord{5, 5}, Coord{6, 5}, Coord{7, 5},
@@ -41,16 +54,33 @@ void case721()
     auto &router = mesh.router;
     router.moving_stage = true;
     const auto before = work(Engine::moving_destination);
-    const bool completed = pnr::route_detail::traceMovingConnection(router, branch, true,
-        pnr::route_detail::MovingForwardProbe::before_endpoint_relocation);
-    require(completed, "the retained search limit hid the free second Takeoff");
-    require(work(Engine::moving_destination) - before <= 32776,
-            "probing the driver restarted a deep search after the retained limit");
+    if (relocate)
+    {
+        require(router.routeTaskOrFail(branch, "Moving destinations", 80, true, true),
+                "the retained search kept the destination from relocating");
+        require(waiting.coord == alternate, "Moving selected the wrong destination");
+    }
+    else
+        require(pnr::route_detail::traceMovingConnection(router, branch, true,
+                    pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
+                "the retained search limit hid the free second Takeoff");
+    const auto expanded = work(Engine::moving_destination) - before;
+    require(expanded > 0 && expanded <= 32776,
+            "the placed probe spent " + std::to_string(expanded) + " states before reaching a legal fallback");
     expectPath(mesh.route(seed), trunk);
     expectPath(mesh.route(branch), expected);
     mesh.audit();
 }
-// Check the driver's immediate exits after a retained-tree probe spends its allowance.
+// Check the bounded retained search with a free driver exit or destination relocation.
+// Called by case721().
+// The corridor needs two wired departures per Tile to exceed the placed probe allowance.
+
+void case721()
+{
+    checkRetainedLimit(false);
+    checkRetainedLimit(true);
+}
+// Check that a long placed probe leaves work for an immediate Takeoff and a movable destination.
 // Called by runRoutingEngineRegression() for 7.21_moving_keeps_driver_probe_after_retained_limit.
 
 } // namespace routing_engines
