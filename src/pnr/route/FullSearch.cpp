@@ -316,6 +316,9 @@ bool fullSearch(const ReverseRouteSearch &search, Tile &tile, int dst, int max_h
 bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &start,
                        Tile &finish, int finish_dst, int max_hops, size_t max_labels)
 {
+    if (&start.tile != &finish && !RouteTileVisit::available(&finish))
+        return false;
+
     using Arrival = std::pair<Tile *, int>;
     struct Hop
     {
@@ -363,6 +366,8 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
             while (Device::current().nextJumpTarget(*tile, exit.src, cursor, target))
             {
                 const Arrival arrival{target.tile, target.dst_node};
+                if (target.tile != tile && !RouteTileVisit::available(target.tile))
+                    continue;
                 if (arrival != last && (!target.tile->cb_type ||
                     target.tile->cb.dst_busy.jump.testBit(target.dst_node) ||
                     target.tile->cb.dst_deadend.jump.testBit(target.dst_node)))
@@ -389,6 +394,10 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
             auto *tile = Device::current().getTile(at.x, at.y);
             if (!tile || !tile->cb_type || tile->cb.src_busy.jump.testBit(src) ||
                 (landing != &finish && tile->cb.src_deadend.jump.testBit(src)))
+                return;
+            // An intermediate Tile must have an entrance left under the
+            // retained path. The forward anchor already holds its own visit.
+            if (tile != landing && tile != &start.tile && !RouteTileVisit::available(tile))
                 return;
             NodeMask predecessors = candidateDstsForSrc(*tile, src) &
                 ~(tile->cb.dst_busy.jump | tile->cb.dst_deadend.jump);
