@@ -91,6 +91,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `max(abs(dx), abs(dy)) <= 5`. `traceMovingConnection()` uses the same
      window for ordinary fixed sinks. The I/O window is described in item 3.4.
      A learned transit dead end may still Ground on any mapped terminal Tile.
+
 3. Docking.cpp forward Grounding from a placed sink back to the forward trace
 
    3.1. docking_sink: **Ground to the exact trace anchor.** Given a driver LOCAL or reached
@@ -137,6 +138,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      drives its Q pin and the secondary register drives the lane's MUX pin.
      Packing must leave that pin available when the secondary register or its
      neighboring LUT needs it for an external net.
+
 5. RouteRepair.cpp angle-guided Repair
 
    5.1. **Entry from endpoint preemption.** `preemptTakeoff()` or
@@ -305,6 +307,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      to the Fanouts stage when Basic and Moving Trunks have no work.
      If a trunk loses continuity during Moving Trunks, recover its retained
      binding by physical driver before releasing the dependent Fanouts.
+
 8. RouteMoving.cpp Moving Trunks backward fast trace
    8.1. moving_source_find_place_preemption: **Find a driver placement and Takeoff.** `moveUnfinishedTrunk()`
      calls `traceBackwardToTakeoff()` to start with local search and trace
@@ -350,6 +353,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      An occupied entry can be used after proving the exact Grounding and
      validating the cut through `preemptGroundingTerminal()`. Publish the
      trunk and finish affected routes in the requesting call.
+
 9. Preemption calls
 
    9.1. preempt_sink: **Preempt the exact Grounding entry.**
