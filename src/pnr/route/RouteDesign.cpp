@@ -8430,6 +8430,37 @@ size_t RouteDesign::stageRemainingTasks(const MovingStageState<RouteTask> &movin
 }
 
 // Dispatch the routing stages and report unfinished connections.
+// Find an admitted incomplete binding for a Fanout driver that lost its Generic trunk.
+// Called by RouteDesign::routeDesign() at the Fanouts handoff.
+// A physical source can have separate retained bindings in several indexed logical nets.
+static std::optional<fpga::NetRouteRef> findUnqueuedRetainedSeed(
+    const RouteDesign &router, const RouteDesign::RouteTask &fanout,
+    const std::string &source_key)
+{
+    const auto indexed = router.source_route_nets.find(source_key);
+    if (indexed == router.source_route_nets.end())
+        return std::nullopt;
+
+    for (rtl::Net *net : indexed->second)
+    {
+        if (!net || !net->routeCanBePreempted() || net->distributed_source)
+            continue;
+        for (size_t index = 0; index < net->routes.size(); ++index)
+        {
+            auto &binding = net->routes[index];
+            if (!binding.to || !binding.to->tile.peer || binding.to->pnr_pending ||
+                binding.route_name.empty() || netBindingIsVoid(*net, binding) ||
+                !samePhysicalSource(binding.from, binding.from_port, fanout.from,
+                                    fanout.from_port))
+                continue;
+            const auto *route = fpga::routeBindingStorage(binding);
+            if (routeHasFabricFragments(route) && !routeIsComplete(*route))
+                return fpga::NetRouteRef{net, index};
+        }
+    }
+    return std::nullopt;
+}
+
 // Called by Tech::routeDesign(), with calls in fanout_numeric_seed.cpp, fanout_search_budget.cpp,
 // fanout_shared_input_repair.cpp, fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp,
 // fixed_endpoint_routing.cpp, 7.13_moving_preserves_deadline_cancellation.cpp and
@@ -11234,7 +11265,29 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
                     if (moving_trunks_completed)
                     {
-                        failRouting(&task, "Fanout missing Generic trunk");
+                        const auto retained_seed = findUnqueuedRetainedSeed(*this, task, key);
+                        if (!retained_seed)
+                        {
+                            failRouting(&task, "Fanout missing Generic trunk");
+                            continue;
+                        }
+
+                        rtl::Net &net = *retained_seed->net;
+                        const auto &binding = net.routes[retained_seed->binding_index];
+                        RouteTask seed{.from = binding.from,
+                                       .to = binding.to,
+                                       .net = &net,
+                                       .from_port = binding.from_port,
+                                       .to_port = binding.to_port,
+                                       .net_name = binding.route_name,
+                                       .endpoints_prepared = true};
+                        logRouteTaskDecision("stage.recover_unqueued_seed", seed,
+                                             "repair the retained binding before releasing Fanouts");
+                        if (!repairCutRoute(seed, retained_seed->binding_index, true))
+                            unrouteFailedRepair(net, seed.from, seed.from_port);
+                        appendUniqueRouteTask(fanout_route_todo, task);
+                        promoted_sources.insert(key);
+                        continue;
                     }
 
                     RouteTask seed_task = task;
