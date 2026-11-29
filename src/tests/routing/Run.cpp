@@ -45,6 +45,7 @@ void case713();
 void case714();
 void case715();
 void case716();
+void case717();
 void case81();
 void case82();
 void case83();
@@ -111,6 +112,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.14_moving_checks_later_grounding_before_detour", case714},
         Test{"7.15_moving_branches_from_intra_crossbar_jump", case715},
         Test{"7.16_start_fanouts_from_retained_trunks", case716},
+        Test{"7.17_moving_checks_single_anchor_exits", case717},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
@@ -127,5 +129,5 @@ void runRoutingEngineRegression(std::string_view name)
     require(entry != cases.end(), "unknown routing engine regression");
     entry->run();
 }
-// Dispatch exactly one numbered routing regression.
-// Used by the grounding_preemption test executable.
+// Dispatch exactly one numbered routing regression by matching its CTest name.
+// Called by the grounding_preemption executable's routing_engine mode.

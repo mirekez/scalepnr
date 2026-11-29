@@ -4517,9 +4517,9 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 };
 
                 TraceRouteForward nearby;
-                // Try each retained branch's arrival and first jump before
-                // searching a deeper route from any one branch.
-                if (!replaying && &starts != &source_starts && starts.size() > 1)
+                // A single LOCAL or retained DST can have several free exits.
+                // Check their Grounding before descending through any one exit.
+                if (!replaying && !starts.empty())
                 {
                     docking.inspect_ineligible_arrivals = false;
                     nearby = run(nearby.max_expansions, 1, true);
@@ -4539,6 +4539,8 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 deeper.snapshot_lookup_checks += nearby.snapshot_lookup_checks;
                 return deeper;
             };
+            // Try immediate Grounding before a deeper trace from these starts.
+            // Used by the indexed, additional-branch and source-exit searches in scan_move_candidate.
             forward = trace_anchors(anchors.size() == indexed_anchor_count
                                         ? anchors
                                         : replay_indexed);
@@ -5752,6 +5754,8 @@ bool RouteDesign::moveUnfinishedCellImpl(
     }
 
 }
+// Relocate a destination by proving its Grounding and reconnecting its incident routes.
+// Called by RouteDesign::moveUnfinishedCell().
 
 // Try a physical Takeoff from the input driver's placed output.
 // Used in moving_test.cpp, source_boundary_restarts.cpp and source_candidate_inputs.cpp.

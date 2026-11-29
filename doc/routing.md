@@ -194,7 +194,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      can host and Ground the sink. The cut and repair follow items 7.2 and 5.1.
    7.1. moving_destination_find_place: **Trace a Fanout to a new sink placement.**
      `routeForwardToPlacement()` traces from the selected branch point and
-     probes packing at reached Crossbars. At each candidate,
+     probes packing at reached Crossbars. Check Grounding at each start and
+     its first physical landings before tracing a longer detour. This also
+     applies to a single retained DST or a mapped driver LOCAL. At each candidate,
      `localSearch()` must connect the reached DST to its input LOCAL, or
      `borrow_complete_terminal` must supply an existing connection.
      `anyRoutableOutputCandidate()` checks

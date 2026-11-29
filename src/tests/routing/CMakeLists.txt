@@ -39,6 +39,7 @@ set(routing_engine_cases
     7.14_moving_checks_later_grounding_before_detour
     7.15_moving_branches_from_intra_crossbar_jump
     7.16_start_fanouts_from_retained_trunks
+    7.17_moving_checks_single_anchor_exits
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
