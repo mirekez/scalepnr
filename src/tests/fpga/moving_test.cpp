@@ -1014,6 +1014,20 @@ void moving_skips_inputs_completed_while_queued()
     }
 }
 
+// Run ordinary Moving for one victim whose exact GAP could not be repaired.
+// Called by the fixed destination, unbound destination and branch Takeoff fixtures.
+void routeReleasedMovingVictim(pnr::RouteDesign &router, rtl::Net &victim)
+{
+    require(router.repair_restart_todo.size() == 1 &&
+                router.repair_restart_todo.front().net == &victim,
+            "failed GAP did not enqueue the displaced transit exactly once");
+    std::vector<pnr::RouteDesign::RouteTask> retries;
+    const auto batch = router.routeRepairRestarts("Moving destinations", 200, true,
+                                                  nullptr, retries);
+    require(!batch.failed && retries.empty() && router.repair_restart_todo.empty(),
+            "ordinary Moving could not dispatch the displaced transit");
+}
+
 // Check explicit wire routing repairs retained gaps and any cut victim.
 // Used by fixed destination, movable gap, deadline, and aggregate Moving tests.
 void moving_fixed_destination_repairs_retained_gap(
@@ -1248,6 +1262,7 @@ void moving_fixed_destination_repairs_retained_gap(
             "fixed repair leaked its focus into the next task");
     if (should_cut)
     {
+        routeReleasedMovingVictim(router, victim);
         const auto *repaired_victim = fpga::routeBindingStorage(victim.routes.front());
         require(repaired_victim && fpga::isRouteComplete(*repaired_victim) &&
                     !fpga::hasRouteGaps(*repaired_victim) &&
@@ -1564,8 +1579,10 @@ void moving_fixed_unbound_preemption(bool alternate, bool preempt, bool protect,
     require(router.pending_route_todo.empty(), "unbound completion deferred victim repair");
     if (cut)
     {
-        require(fpga::isRouteComplete(other_sink.wires[0]) &&
-                    !fpga::hasRouteGaps(other_sink.wires[0]) &&
+        routeReleasedMovingVictim(router, victim);
+        const auto *repaired = fpga::routeBindingStorage(victim.routes.front());
+        require(repaired && fpga::isRouteComplete(*repaired) &&
+                    !fpga::hasRouteGaps(*repaired) &&
                     mesh.tile(4).cb.src_busy.jump.testBit(15) &&
                     mesh.tile(1).cb.src_busy.jump.testBit(20) &&
                     mesh.tile(2).cb.dst_busy.jump.testBit(18),
@@ -3302,12 +3319,12 @@ void moving_destination_commits_forward_grounding(
     mesh.types[landing].rebuildOutgoingSrcs();
     Referable<rtl::Net> remote_owner;
     rtl::Inst remote_sink;
+    if (packing_blocked)
+        mesh.edge(landing, dst, 11, 3, 87);
     if (packing_blocked && replay)
     {
-        // A free exit can be blocked by a lease on a tile never visited by
-        // the placement search. Failure replay must still audit its owner.
+        // Audit the owner of the remote exit after the packing rejection.
         remote_owner.name = "remote_signal_73";
-        mesh.edge(landing, dst, 11, 3, 87);
         mesh.types[3].dst_local[87].local = bit(88);
         remote_sink.wires.push_back(
             {crossbar({3, 0}, {3, 0}, 87, -1, -1, 1), tilePin({3, 0}, 88)});
@@ -3437,18 +3454,17 @@ void moving_destination_commits_forward_grounding(
 
             if (support_blocked)
             {
-                require(mesh.tile(1).cb.src_busy.jump == bit(10) &&
+                require(mesh.tile(1).cb.src_busy.jump == NodeMask{} &&
                             mesh.tile(1).cb.dst_busy.jump == bit(7) &&
                             mesh.tile(1).cb.joint_busy.jump == NodeMask{} &&
                             mesh.tile(1).cb.local_busy.local == bit(9) &&
                             mesh.tile(1).pin_state.leased_nodes == bit(9) &&
                             mesh.tile(2).cb.src_busy.jump == NodeMask{} &&
-                            mesh.tile(2).cb.dst_busy.jump == (bit(dst) | bit(82)) &&
-                            mesh.tile(2).cb.joint_busy.jump == (bit(21) | bit(22)) &&
-                            mesh.tile(2).cb.local_busy.local == bit(pin1) &&
-                            mesh.tile(2).pin_state.leased_nodes == bit(pin1),
-                        "diagnostic replay changed committed trigger or "
-                        "protected reset leases");
+                            mesh.tile(2).cb.dst_busy.jump == bit(82) &&
+                            mesh.tile(2).cb.joint_busy.jump == NodeMask{} &&
+                            mesh.tile(2).cb.local_busy.local == NodeMask{} &&
+                            mesh.tile(2).pin_state.leased_nodes == NodeMask{},
+                        "diagnostic replay changed the retained branch or protected Reset lease");
             }
 
             const std::filesystem::path directory(
@@ -3477,7 +3493,8 @@ void moving_destination_commits_forward_grounding(
             {
                 // The real search must exhaust BOTH candidates; only diagnostic
                 // replay is sampled. Native failure had 134,266 candidates.
-                require(index.find("normal_candidates=2") !=
+                require(index.find(support_blocked ? "normal_candidates=3" :
+                                                    "normal_candidates=2") !=
                                 std::string::npos &&
                             index.find("replayed_candidates=" +
                                        std::to_string(replay_bound)) !=
@@ -3503,7 +3520,8 @@ void moving_destination_commits_forward_grounding(
 
             else
             {
-                require(index.find("normal_candidates=2") !=
+                require(index.find(support_blocked ? "normal_candidates=3" :
+                                                    "normal_candidates=2") !=
                                 std::string::npos &&
                             index.find("replayed_candidates=2") !=
                                 std::string::npos &&
@@ -3511,22 +3529,15 @@ void moving_destination_commits_forward_grounding(
                         "replay did not visit every failed candidate exactly "
                         "once: " +
                             index);
-                const auto root = read(
-                    directory / (support_blocked
-                                     ? "002_cb_1_0_dst_7_resource_1_0.txt"
-                                     : "001_cb_1_0_dst_7_resource_1_0.txt"));
-                const auto landing = read(
-                    directory / (support_blocked
-                                     ? "001_cb_2_0_dst_8_resource_2_0.txt"
-                                     : "002_cb_2_0_dst_8_resource_2_0.txt"));
+                const auto root = read(directory / "001_cb_1_0_dst_7_resource_1_0.txt");
+                const auto landing = read(directory / "002_cb_2_0_dst_8_resource_2_0.txt");
                 require(root.find("no packing resources") !=
                                 std::string::npos &&
                             root.find("AUDIT leased=") != std::string::npos &&
                             landing.find("CANDIDATE_CB tile=(2,0)") !=
                                 std::string::npos &&
                             (support_blocked
-                                 ? landing.find("CANDIDATE_RESULT original "
-                                                "placement excluded") !=
+                                 ? landing.find("reason=position already tried") !=
                                        std::string::npos
                                  : landing.find("pos=0 depth=0") !=
                                            std::string::npos &&
@@ -3559,33 +3570,30 @@ void moving_destination_commits_forward_grounding(
 
                 if (support_blocked)
                 {
-                    require(landing.find("NODE type=JOINT id=21") !=
+                    require(landing.find("NODE type=JOINT id=21") ==
                                     std::string::npos &&
-                                landing.find("NODE type=JOINT id=22") !=
+                                landing.find("NODE type=JOINT id=22") ==
                                     std::string::npos &&
-                                landing.find("NODE type=DST id=8") !=
+                                landing.find("NODE type=DST id=8 ") ==
                                     std::string::npos &&
                                 landing.find("NODE type=DST id=82") !=
-                                    std::string::npos &&
-                                landing.find("route=\"moving_suffix\"") !=
                                     std::string::npos &&
                                 landing.find(
                                     "net=\"reset_alternative_owner_82\"") !=
                                     std::string::npos &&
-                                landing.find("complete=1") !=
+                                landing.find("route=\"occupied_reset_alternative_82\"") !=
                                     std::string::npos &&
                                 landing.find("unowned=0 missing_lease=0 "
                                              "missing_registration=0 "
                                              "stale_registration=0") !=
                                     std::string::npos &&
-                                index.find("images=2") != std::string::npos &&
+                                index.find("images=3") != std::string::npos &&
                                 index.find(
-                                    "reason=\"original placement excluded\"") !=
+                                    "reason=\"position already tried\"") !=
                                     std::string::npos &&
                                 index.find("reason=\"no packing resources\"") !=
                                     std::string::npos,
-                            "support replay lost committed trigger or "
-                            "protected reset ownership: " +
+                            "support replay lost the protected Reset ownership: " +
                                 landing);
                 }
 
@@ -3629,7 +3637,7 @@ void moving_destination_commits_forward_grounding(
                 // landing is reported in its parent without another frame.
                 const size_t expected_frames = 2;
                 require(
-                    pictures == size_t(support_blocked ? 2 : 3) && calls > 0 &&
+                    pictures == 3 && calls > 0 &&
                         queued == expected_frames && reached == expected_frames,
                     "replay images or complete forwarding decisions missing: " +
                         decisions);
@@ -3654,15 +3662,13 @@ void moving_destination_commits_forward_grounding(
             require(
                 sink.tile.peer == &mesh.tile(landing) && sink.pos == 4 &&
                     sink.wires.size() == 2 &&
-                    fpga::isRouteComplete(sink.wires[0]) &&
-                    sink.wires[0].back().type == fpga::Wire::WIRE_TILE_PIN &&
-                    sink.wires[0].back().local == pin1 &&
-                    sink.wires[1].empty() &&
-                    mesh.tile(landing).cb.dst_busy.jump.testBit(dst) &&
-                    mesh.tile(landing).cb.joint_busy.jump == (bit(21) | bit(22)) &&
-                    mesh.tile(landing).pin_state.leased_nodes.testBit(pin1),
-                "failed reset input lost the committed trigger placement or "
-                "leases");
+                    sink.wires[0].size() == 1 && sink.wires[0].front().shared &&
+                    sink.wires[0].front().from == fpga::Coord{0,0} &&
+                    sink.wires[0].front().dst == 7 && sink.wires[1].empty() &&
+                    mesh.tile(landing).cb.dst_busy.jump == bit(82) &&
+                    mesh.tile(landing).cb.joint_busy.jump == NodeMask{} &&
+                    mesh.tile(landing).pin_state.leased_nodes == NodeMask{},
+                "failed Reset input did not leave the placement, shared prefix and protected lease intact");
             require(
                 net.routes.size() == 2 && reset.routes.size() == 1 &&
                     std::count_if(net.routes.begin(), net.routes.end(),
@@ -3720,9 +3726,9 @@ void moving_destination_commits_forward_grounding(
                     trace.find(
                         "ORIGINAL_MEMBER name=load_cell tile=(2,0) pos=4") !=
                         std::string::npos &&
-                    trace.find("DST base=[8,82,]") != std::string::npos &&
-                    trace.find("JOINT base=[21,22,]") != std::string::npos &&
-                    trace.find("LOCAL base=[" + std::to_string(pin1) + ",]") !=
+                    trace.find("DST base=[82,]") != std::string::npos &&
+                    trace.find("JOINT base=[]") != std::string::npos &&
+                    trace.find("LOCAL base=[]") !=
                         std::string::npos &&
                     trace.find("MOVING_FAILED no candidate old=(2,0)/4") !=
                         std::string::npos,
@@ -3802,8 +3808,9 @@ void moving_destination_commits_forward_grounding(
             "Moving returned success without committed terminal leases");
     if (duplicate_input)
     {
-        require(tasks.size() == 1 && tasks.front().from == source,
-                "Moving requeued the obsolete source's duplicate input");
+        require(tasks.size() == 1 && tasks.front().from == source &&
+                    net.routes.size() == 2,
+                "Moving retained or requeued the obsolete source's duplicate binding");
         for (const auto &binding : net.routes)
             require(binding.from == source,
                     "Moving left an obsolete source binding");
@@ -5457,8 +5464,11 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
             std::to_string(sink.wires[0][1].joint) + "," +
             std::to_string(sink.wires[0][1].joint2));
     if (should_cut) {
-        require(fpga::isRouteComplete(victim) &&
-                    std::any_of(victim.begin(), victim.end(), [&](const fpga::Wire &wire)
+        if (!router.repair_restart_todo.empty())
+            routeReleasedMovingVictim(router, busy);
+        const auto *repaired = fpga::routeBindingStorage(busy.routes.front());
+        require(repaired && fpga::isRouteComplete(*repaired) &&
+                    std::any_of(repaired->begin(), repaired->end(), [&](const fpga::Wire &wire)
                     {
                         return wire.type == fpga::Wire::WIRE_CROSSBAR &&
                                wire.from == coord(repair_tile) &&
@@ -5468,7 +5478,7 @@ void moving_branch_takeoff_preemption(int conflict, bool free_alternative,
                     }) &&
                     std::none_of(router.pending_route_todo.begin(), router.pending_route_todo.end(),
                         [&](const auto &task) { return task.net == &busy; }),
-                "branch victim did not complete its bypass before Moving returned");
+                "branch victim did not complete its bypass");
         const int cut_tile = conflict == 2 ? 3 : 1;
         const auto cut_type = conflict == 0 ? fpga::CB_NODE_SRC :
                               conflict == 1 ? fpga::CB_NODE_JOINT : fpga::CB_NODE_DST;

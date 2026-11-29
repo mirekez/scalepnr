@@ -1,7 +1,7 @@
 # moving_branch_takeoff_preemption
 
 Verify that Destination Moving tries free alternatives before cutting transit.
-Require any cut transit binding to be repaired before Moving returns.
+Require cut transit to finish through Repair or same-stage ordinary routing.
 
 The test invokes production Destination Moving on abstract numeric CB nodes.
 
@@ -20,11 +20,11 @@ The new branch preserves its original trunk.
 Free paths leave the foreign route unchanged.
 Protected endpoint owners and disabled preemption prevent cuts.
 The completed route records the selected JOINT identities.
-After a cut, the victim is complete through its bypass at return.
-The victim keeps its original Takeoff and leaves no queued repair.
+After a cut, drain any released victim through ordinary Moving destinations.
+Verify the victim’s original Takeoff and its bypass have registered leases.
 The new branch owns the preempted node.
 The ownership audit and final cleanup find every live lease accounted for.
 
 History
 
-Updated for blocking Repair and added a victim-only bypass.
+Added exact GAP checks and same-stage dispatch for a foreign-held start.

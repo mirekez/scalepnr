@@ -3097,22 +3097,39 @@ bool RouteDesign::moveUnfinishedCellImpl(
                 // second time. Keep the binding normalized too, so post-move
                 // invalidation cannot requeue it.
                 bool retargeted = false;
-                for (rtl::NetRouteBinding &binding : net->routes)
+                for (size_t index = 0; index < net->routes.size();)
                 {
-                    if (!moved_endpoint(binding.from) &&
-                        !moved_endpoint(binding.to))
-                        continue;
-                    RouteTask current;
-                    current.from = binding.from;
-                    current.from_port = binding.from_port;
-                    if (canonicalizeRouteTaskSource(current))
+                    auto &binding = net->routes[index];
+                    if (moved_endpoint(binding.from) || moved_endpoint(binding.to))
                     {
-                        binding.from = current.from;
-                        binding.from_port = current.from_port;
-                        indexSourceRoute(net, current.from, current.from_port);
-                        retargeted = true;
+                        RouteTask current;
+                        current.from = binding.from;
+                        current.from_port = binding.from_port;
+                        if (canonicalizeRouteTaskSource(current))
+                        {
+                            const auto *stored = fpga::routeBindingStorage(binding);
+                            // An empty stale source binding would become a duplicate
+                            // of the canonical binding for the same physical input.
+                            if ((!stored || stored->empty()) &&
+                                std::ranges::any_of(net->routes, [&](const auto &other)
+                                {
+                                    return other.from == current.from &&
+                                           other.from_port == current.from_port &&
+                                           other.to == binding.to &&
+                                           other.to_port == binding.to_port &&
+                                           other.route_name == binding.route_name;
+                                }))
+                            {
+                                net->eraseRouteBinding(index);
+                                continue;
+                            }
+                            binding.from = current.from;
+                            binding.from_port = current.from_port;
+                            indexSourceRoute(net, current.from, current.from_port);
+                            retargeted = true;
+                        }
                     }
-
+                    ++index;
                 }
 
                 if (retargeted)
