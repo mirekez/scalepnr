@@ -48,7 +48,7 @@ struct RouteStageReport;
 enum class MovingForwardProbe
 {
     normal,
-    before_backward_trunk,
+    before_endpoint_relocation,
 };
 }
 

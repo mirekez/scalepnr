@@ -27,4 +27,4 @@ ctest --test-dir build -R '^routing\.synth\.1k\.map_reduce$' --output-on-failure
 
 ## History
 
-Introduced for the 1k single-clock routing tier.
+Added for the 1k tier. A relocated-output deadline led to [regression 7.19](../../../src/tests/routing/7.19_moving_bounds_output_probe_before_relocation.md).

@@ -46,7 +46,7 @@ namespace pnr::route_detail
 
 using rtl::routeSourceEndpoint;
 
-constexpr size_t trunk_trace_budget = 32768;
+constexpr size_t moving_trace_budget = 32768;
 
 // Keep the placement of any driver whose enclosing repair already published its route.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl() and moveTrunkSink().
@@ -1942,10 +1942,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     };
 
     const std::function<bool()> stop_trace = [&] { return router.routeStageSearchCancelled(); };
-    // A recursive input also gets a backward search, even during Moving destinations.
-    const bool has_backward_search = router.moving_trunks_stage ||
-        forward_probe == MovingForwardProbe::before_backward_trunk;
-    const size_t forward_expansion_limit = has_backward_search ? trunk_trace_budget : 0;
+    // Leave search work for the endpoint relocation that follows this probe.
+    const bool has_relocation_fallback = router.moving_trunks_stage ||
+        forward_probe == MovingForwardProbe::before_endpoint_relocation;
+    const size_t forward_expansion_limit = has_relocation_fallback ? moving_trace_budget : 0;
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
                      const auto &start_prefixes)
     {
@@ -2577,8 +2577,6 @@ bool RouteDesign::moveUnfinishedCell(
     return repair.finish(completed);
 }
 
-// Trace to a legal destination placement and finish the trigger, inputs, and invalidated outputs.
-// Called by RouteDesign::moveUnfinishedCell().
 bool RouteDesign::moveUnfinishedCellImpl(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
     const RouteTask *trigger_task, std::string *fail_reason,
@@ -5758,7 +5756,13 @@ bool RouteDesign::moveUnfinishedCellImpl(
             {
                 BlockingRouteRepair output_routing(*this, output, true);
                 TaskCongestionDiagnostic diagnostic(*this, output, "traceMovingOutput");
-                if (output_routing.finish(traceMovingConnection(*this, output)))
+                auto *output_sink = movingPlacementTarget(output.to);
+                const bool can_move_sink = output_sink && output_sink->tile.peer &&
+                    !output_sink->outline.fixed && !moving_input_cells.contains(output_sink) &&
+                    !isIoBuffer(*output_sink, Tech::current().buffers_ports);
+                const auto probe = can_move_sink ? MovingForwardProbe::before_endpoint_relocation
+                                                 : MovingForwardProbe::normal;
+                if (output_routing.finish(traceMovingConnection(*this, output, true, probe)))
                     continue;
             }
 
@@ -6546,9 +6550,6 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs, std::string *
     return completed;
 }
 
-// Finish each input at the parent placement and return failures to its placement search.
-// Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCellImpl(),
-// RouteDesign::moveTrunkForRequest() and RouteDesign::moveUnfinishedTrunkImpl().
 bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                                    std::string *reason, MovingInputFailure &failure)
 {
@@ -6608,7 +6609,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             complete_routes_only = true;
             route_recursion_budget = route_suffix_depth_limit;
             route_changed = route_progress = false;
-            routeNetTask(input, 0, MovingForwardProbe::before_backward_trunk);
+            routeNetTask(input, 0, MovingForwardProbe::before_endpoint_relocation);
         }
 
         if (routeTaskIsComplete(input))
@@ -6664,6 +6665,9 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 
     return true;
 }
+// Finish each input at the parent placement and return failures to its placement search.
+// Called by RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCellImpl(),
+// RouteDesign::moveTrunkForRequest() and RouteDesign::moveUnfinishedTrunkImpl().
 
 struct RouteDesign::TrunkSinkMove
 {
@@ -6883,8 +6887,6 @@ static bool visitTrunkSinkTiles(
     return false;
 }
 
-// Place a sink with usable Grounding and retain its displaced outputs for the accepted placement.
-// Called by RouteDesign::moveUnfinishedTrunk() and RouteDesign::moveUnfinishedTrunkImpl().
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                           RouteDesign::TrunkSinkMove &sink_move)
 {
@@ -6915,7 +6917,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
         member->pos = -1;
     }
 
-    size_t typed_grounding_budget = trunk_trace_budget;
+    size_t typed_grounding_budget = moving_trace_budget;
     auto &device = router.fpga ? *router.fpga : fpga::Device::current();
     visitTrunkSinkTiles(device, sink_move.origin, [&](Tile &candidate)
     {
@@ -7040,9 +7042,9 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
              selected->coord.x, selected->coord.y, task.to->pos);
     return true;
 }
+// Place a sink with usable Grounding and retain its displaced outputs for the accepted placement.
+// Called by RouteDesign::moveTrunkForRequest() and RouteDesign::moveUnfinishedTrunkImpl().
 
-// Trace backward to a legal driver placement, reporting any rejection when leasing the trunk.
-// Called by RouteDesign::moveTrunkForRequest().
 bool RouteDesign::moveUnfinishedTrunkImpl(
     RouteTask &task, std::vector<RouteTask> *moved_tasks,
     std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
@@ -7826,7 +7828,7 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
                 task.to->tile->coord, reverse_radius);
             const NodeMask reserved = fpga::packedInputJointReservations(
                 *target_tile, task.to, task.to_port);
-            constexpr size_t expansion_limit = trunk_trace_budget;
+            constexpr size_t expansion_limit = moving_trace_budget;
             const auto run_backward = [&](size_t limit, BackwardBlockedTakeoffProbe blocked = {},
                                           const BackwardTerminalIngress *grounding = nullptr)
             {
@@ -8857,6 +8859,8 @@ bool RouteDesign::moveUnfinishedTrunkImpl(
     }
 
 }
+// Trace backward to a legal driver placement, reporting any rejection when leasing the trunk.
+// Called by RouteDesign::moveTrunkForRequest().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
 // Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::performMovingRelocation() and
