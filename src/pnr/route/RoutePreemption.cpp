@@ -4152,6 +4152,7 @@ RouteDesign::BlockingRouteRepair::BlockingRouteRepair(
     RouteDesign &router, const RouteTask &request, bool hard_failure)
     : router(router), request(request), previous(router.active_route_repair),
       route_visit_attempt(request.net),
+      own_budget([] { route_detail::TaskCongestionDiagnostic::reportActiveTasks("NET_BUDGET"); }),
       net_budget(previous && previous->net_budget ? previous->net_budget :
                  request.net && !request.net->distributed_source ? &own_budget : nullptr),
       hard_failure(hard_failure)

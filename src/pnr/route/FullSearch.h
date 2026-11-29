@@ -86,7 +86,7 @@ struct SharedSearchJump
     int local = -1;
 };
 
-using SharedSearchJumps = std::map<int, SharedSearchJump>;
+using SharedSearchJumps = std::multimap<int, SharedSearchJump>;
 
 struct CrossbarSearchLimits
 {

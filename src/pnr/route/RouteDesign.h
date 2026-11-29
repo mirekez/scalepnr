@@ -1204,7 +1204,7 @@ class TaskCongestionDiagnostic
     void refresh();
 
     // Identify the live connection and its enclosing work before cancellation unwinds it.
-    // Called by RouteDesign::routeStageSearchCancelled().
+    // Called by RouteDesign::routeStageSearchCancelled() and the expiration reporter in BlockingRouteRepair.
     // Walk the task stack because each scope has its own endpoint identity and timing.
     static void reportActiveTasks(std::string_view event);
     // Test whether source-input diagnostics are active for this attempt.

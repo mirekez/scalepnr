@@ -5609,22 +5609,42 @@ void gap_source_completion_policy_regression()
 // Close a retained corridor GAP only when its source-reachable terminal is free.
 // Called by the gap_source_completion_policy mode and repair_statistics_regression().
 
-// A production-sized neutral fabric: a deep stem opens into 65 layers of
-// 4096 lanes. Converging exits amplify per-candidate ancestry reconstruction.
-static void gapCostFabric(Fixture &f, int fanout) {
-  for (int x = 1; x < 33; ++x)
-    f.edge({x, 1}, {x + 1, 1}, 500, 200, 500);
+static constexpr Coord gap_cost_local_finish{6, 6};
+
+static void gapCostFabric(Fixture &f, int fanout, bool nearby) {
+  std::array<Coord, 99> corridor;
+  if (nearby) {
+    constexpr int radius = fpga::GROUNDING_RADIUS;
+    size_t layer = 0;
+    for (int row = 0; row <= 2 * radius && layer < corridor.size(); ++row) {
+      for (int offset = 0; offset <= 2 * radius && layer < corridor.size(); ++offset) {
+        const int column = row % 2 ? 2 * radius - offset : offset;
+        const Coord tile = gap_cost_local_finish + Coord{column - radius, row - radius};
+        if (tile != gap_cost_local_finish)
+          corridor[layer++] = tile;
+      }
+    }
+    require(layer == corridor.size(), "local GAP window cannot hold the convergent fabric");
+  } else {
+    for (size_t i = 0; i < corridor.size(); ++i)
+      corridor[i] = {static_cast<int>(i) + 1, 1};
+  }
+  for (size_t i = 0; i < 32; ++i)
+    f.edge(corridor[i], corridor[i + 1], 500, 200, 500);
   for (int lane = 0; lane < 4096; ++lane)
-    f.edge({33, 1}, {34, 1}, 500, lane, lane);
-  for (int x = 34; x < 99; ++x) {
-    auto &cb = *f.tile({x, 1}).cb_type;
+    f.edge(corridor[32], corridor[33], 500, lane, lane);
+  for (size_t i = 33; i + 1 < corridor.size(); ++i) {
+    auto &cb = *f.tile(corridor[i]).cb_type;
     for (int lane = 0; lane < 4096; ++lane) {
-      f.edge({x, 1}, {x + 1, 1}, lane, lane, lane);
+      f.edge(corridor[i], corridor[i + 1], lane, lane, lane);
       for (int offset = 1; offset < fanout; ++offset)
         cb.dst_src[lane].jump.setBit((lane + offset) % 4096);
     }
   }
 }
+// Load a deep stem and 65 convergent 4,096-lane layers in the selected search window.
+// Called by gap_parent_work_regression().
+// Each layer has its own physical links and per-DST exit masks.
 
 struct GapCostProfile {
   std::map<std::string, std::string> old;
@@ -5647,34 +5667,37 @@ struct GapCostProfile {
   }
 };
 
-static Wire gapCostHole() {
+static Wire gapCostHole(Coord retained) {
   Wire gap;
   gap.type = Wire::WIRE_GAP;
   gap.from = {1, 1};
   gap.from_node_type = fpga::CB_NODE_DST;
   gap.from_node = 500;
-  gap.to = {3, 3};
+  gap.to = retained;
   gap.to_node_type = fpga::CB_NODE_DST;
   gap.to_node = 700;
   return gap;
 }
+// End a GAP ancestry fixture at its explicitly retained DST.
+// Called by gap_parent_work_regression() for the deep fabric and the return control.
 
-// Bound path claim lookups and verify SRC and JOINT checks on a return to the same Tile.
-// Called by the grounding_preemption executable's gap_parent_work mode.
 void gap_parent_work_regression()
 {
     GapCostProfile profile;
+    for (bool nearby : {false, true})
     {
-        Fixture f(6, 102);
+        Fixture f(nearby ? 12 : 8, nearby ? 12 : 102);
+        const Coord retained = nearby ? gap_cost_local_finish : Coord{3, 7};
         auto first = f.edge({0, 1}, {1, 1}, 144, 200, 500, 0);
         first.owns_landing = true;
-        Route r{f.pin({0, 1}, 144, true), first, gapCostHole()};
-        f.terminal(r, {3, 3}, 700, 91);
+        Route r{f.pin({0, 1}, 144, true), first, gapCostHole(retained)};
+        f.terminal(r, retained, 700, 91);
         f.install(840, std::move(r));
         f.tile({0, 1}).pin_state.leased_nodes.clearBit(144);
-        gapCostFabric(f, 32);
+        gapCostFabric(f, 32, nearby);
         f.rebuild();
         const auto before = f.state();
+        fpga::resetRepairStatistics();
         require(
             !fpga::repairNetRouteGaps(f.signal(840).net, 0, {}, 262144, 200),
             "isolated gap endpoint unexpectedly reached");
@@ -5682,12 +5705,12 @@ void gap_parent_work_regression()
                 "failed ancestry search changed retained leases");
         using C = fpga::RepairCounter;
         const auto stats = fpga::repairStatistics();
-        fpga::printRepairStatistics(std::cout, "gap ancestry production scale");
+        fpga::printRepairStatistics(std::cout, nearby ? "local GAP ancestry" : "distant GAP ancestry");
         require(stats[C::gap_expanded] == 262144 &&
                     stats[C::gap_reexpanded] > stats[C::gap_unique] &&
                     stats[C::gap_edges] >= stats[C::gap_expanded] - 1,
                 "ancestry test did not reproduce the broad convergent search");
-        // Each path moves east, so no frame has an earlier visit to its Tile.
+        // The corridor's Tiles are distinct, so no frame has an earlier visit to its Tile.
         require(stats[C::gap_tile_path_steps] <= stats[C::gap_expanded],
                 "gap search inspected path steps in other Tiles");
     }
@@ -5699,8 +5722,7 @@ void gap_parent_work_regression()
         Fixture small(3, 5);
         auto takeoff = small.edge({0, 1}, {1, 1}, 144, 200, 500, 0);
         takeoff.owns_landing = true;
-        auto hole = gapCostHole();
-        hole.to = {3, 1};
+        auto hole = gapCostHole({3, 1});
         hole.to_node = 900;
         Route path{small.pin({0, 1}, 144, true), takeoff, hole};
         small.terminal(path, {3, 1}, 900, 91);
@@ -5785,6 +5807,8 @@ void gap_parent_work_regression()
     }
 
 }
+// Bound claim inspection in both search modes and check the leases on a Tile re-entry.
+// Called by the grounding_preemption executable's gap_parent_work mode.
 
 // Measure the reverse Repair walk that reconnects a private retained Grounding.
 // Called by repair_statistics_regression().
@@ -7103,9 +7127,76 @@ void busy_src_eligibility_work_regression(bool reproduce)
         }
 }
 
+static void sharedGapWithTwoLandings(int finish_x, bool useful_landing_first)
+{
+    Fixture f(3, finish_x + 1);
+    constexpr int signal_id = 9783;
+    const Coord source{0, 1}, start{1, 1}, hub{2, 1}, useful{3, 1}, other{3, 2}, finish{finish_x, 1};
+    const auto source_pin = f.pin(source, 50, true);
+    auto takeoff = f.edge(source, start, 50, 51, 52, 0);
+    takeoff.owns_landing = true;
+    Wire gap;
+    gap.type = Wire::WIRE_GAP;
+    gap.from = start;
+    gap.to = finish;
+    gap.from_node_type = gap.to_node_type = fpga::CB_NODE_DST;
+    gap.from_node = 52;
+    gap.to_node = 72;
+    Route request{source_pin, takeoff, gap};
+    f.terminal(request, finish, 72, 80);
+    auto &route = f.install(signal_id, std::move(request));
+
+    const auto arrival = f.edge(start, hub, 52, 53, 60);
+    const auto departure = f.edge(hub, useful, 60, 61, 62);
+    f.arc({hub.x, hub.y, fpga::CB_NODE_SRC, 61},
+          {other.x, other.y, fpga::CB_NODE_DST, 64});
+    const auto put_donor = [&](Coord landing, int dst)
+    {
+        Route donor{source_pin, takeoff, arrival, departure};
+        donor.back().to = landing;
+        donor.back().dst = dst;
+        donor[0].shared = donor[1].shared = true;
+        f.terminal(donor, landing, dst, 90);
+        f.install(signal_id, std::move(donor));
+    };
+    // Put the useful landing in each registration position independently.
+    // Called for each registered donor in sharedGapWithTwoLandings().
+    if (useful_landing_first)
+    {
+        put_donor(useful, 62);
+        put_donor(other, 64);
+    }
+    else
+    {
+        put_donor(other, 64);
+        put_donor(useful, 62);
+    }
+    f.edge(useful, finish, 62, 63, 72);
+    f.rebuild();
+    f.device.rebuildIncomingDstMasks();
+    auto &net = f.signal(signal_id).net;
+    require(fpga::findNetOwnersByNode(f.tile(hub), fpga::CB_NODE_SRC, 61).size() == 2,
+            "shared departure must have two registered landing proofs");
+    f.state();
+    require(fpga::repairNetRouteGaps(net, 0, {}, 16, 8),
+            "shared departure lost the only landing that reaches the GAP end");
+    check_complete_path(f, route, 4);
+    require(std::ranges::any_of(route, [&](const Wire &wire)
+            { return wire.type == Wire::WIRE_CROSSBAR && wire.from == hub &&
+                     wire.jump == 61 && wire.to == useful && wire.dst == 62; }),
+            "the bridge used the wrong landing on its shared departure");
+    f.state();
+}
+// Keep both physical landing proofs of a shared SRC regardless of registration order.
+// Called by typed_shared_gap_reuse_regression().
+
 // Verify typed same-source reuse and skip an occupied SRC reached through a different DST.
 // Called by the grounding_preemption executable's typed_shared_gap_reuse mode.
 void typed_shared_gap_reuse_regression() {
+  for (int finish_x : {4, 10}) {
+    sharedGapWithTwoLandings(finish_x, true);
+    sharedGapWithTwoLandings(finish_x, false);
+  }
   using C = fpga::RepairCounter;
   using TileMasks = std::array<NodeMask, 5>;
   const Coord source{0, 0}, start{1, 0}, hub{2, 0}, landing{3, 0}, finish{4, 0};
@@ -7724,8 +7815,15 @@ static void retained_suffix_tile_reentry(bool third_visit)
             "GAP Repair replaced the sealed prefix from the driver");
     f.edge(trapped, join, 101, 112, 201);
     f.rebuild();
-    require(fpga::repairNetRouteGaps(f.signal(731).net, 0, {}, 128, 200),
-            "exact repair rejected the retained Tile re-entry");
+    const auto before_open = f.state();
+    const bool repaired = fpga::repairNetRouteGaps(f.signal(731).net, 0, {}, 128, 200);
+    if (third_visit)
+    {
+        require(!repaired && f.routingUnchangedWithLearnedDeadends(before_open),
+                "GAP replacement created a third Tile entrance through its retained path");
+        return;
+    }
+    require(repaired, "exact repair rejected the retained Tile re-entry");
     check_complete_path(f, route, 6);
     f.state();
 }
@@ -8092,16 +8190,16 @@ static void run_gap_replay(GapReplayTopology topology)
                                      .endpoints_prepared = true};
     if (topology == GapReplayTopology::Captured)
     {
+        GapCostProfile profile;
         std::set<std::pair<int, int>> audited;
         require(!fpga::repairNetRouteGaps(
                     s.net, 2, {}, 32768, 200,
                     [&](Tile &t) { audited.emplace(t.coord.x, t.coord.y); }),
                 "recorded trapped gap unexpectedly repaired");
-        require(
-            audited ==
-                std::set<std::pair<int, int>>{
-                    {16, 28}, {15, 25}, {22, 28}, {26, 28}, {16, 32}, {21, 28}},
-            "production repair visited a different diagnostic frontier");
+        require(fpga::repairStatistics()[fpga::RepairCounter::gap_expanded] == 1,
+                "local GAP Repair expanded beyond the captured starting DST");
+        require(audited == std::set<std::pair<int, int>>{{16, 28}, {15, 25}, {22, 28}},
+                "the audit must show the two retained boundaries and the rejected physical landing");
         require(f.routingUnchangedWithLearnedDeadends(before),
                 "failed repair changed a route, lease or owner");
         require(!fpga::repairNetRouteGaps(s.net, 2, {}, 65536, 400),
@@ -8113,8 +8211,8 @@ static void run_gap_replay(GapReplayTopology topology)
                 task.failure_node == 242,
             "failed repair did not report its first unresolved gap boundary");
         std::puts(
-            "gap replay: reproduced two reached states, 20 busy SRCs, 3 busy "
-            "landings; production fanout failed; ownership audit clean");
+            "gap replay: local Repair audited both retained boundaries; "
+            "production fanout failed; ownership audit clean");
         return;
     }
 
@@ -8215,6 +8313,8 @@ static void run_gap_replay(GapReplayTopology topology)
             "unrouting leaked the intermediate LOCAL");
     f.state();
 }
+// Replay a trapped local GAP and test exact retained repairs through a LOCAL bridge.
+// Called by fanout_gap_replay_regression().
 
 void fanout_gap_replay_regression()
 {

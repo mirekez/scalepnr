@@ -16,7 +16,7 @@ Join an exact retained DST and preserve the existing path beyond it.
 - A broken terminal arc removes the independent witness.
 - Cancellation and a small limit preserve the unresolved binding.
 - The positive closes the exact GAP and keeps the intact suffix.
-- Earlier retained Tile visits do not reject the new GAP path.
+- The full binding accepts a second Tile entrance and rejects a third.
 - Verify the connected sibling and foreign owners after the repair.
 
 ## Run

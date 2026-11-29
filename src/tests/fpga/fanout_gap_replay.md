@@ -12,7 +12,7 @@ Reproduce a captured trapped GAP and verify repair through an exact LOCAL relay.
 
 ## Checks
 
-- Check the captured frontier and its reported starting DST.
+- Audit both boundaries and the rejected landing while expanding only the starting DST.
 - Managed failure releases the physical source tree without changing other signals.
 - A missing arc or packed reservation blocks the intermediate LOCAL bypass.
 - The free LOCAL is leased as wire and both retained GAPs close.

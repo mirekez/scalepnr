@@ -1,17 +1,17 @@
 # gap_parent_work
 
-Retained GAP prefix resource checks.
-
 - Bound ancestry work on a large converging numeric fabric.
 - Keep every occupied node backed by an installed route.
 - The disconnected large case must stop at its label budget.
-- The eastbound fabric never revisits a Tile within a path.
+- The 99-Tile corridor stays inside the GAP window and never revisits a Tile.
+- The eastbound angle-guided fabric stays outside the retained DST's local window.
+- Both fabrics have 65 convergent layers of 4,096 lanes after their initial stem.
 - Claim inspection must stay within one entry per expansion there.
+- Reset the work counters before each search so one mode cannot cover the other.
 - Require the full expansion budget and verify that most visits revisit a convergent node.
 - Failure must preserve retained fragments and live leases.
 - Proved deadends remain separate from ownership state.
-- Use a smaller control that returns to an earlier Tile.
-- That return reaches a different DST and is legal.
+- Use a smaller control that returns to a different DST of an earlier Tile.
 - The first visit consumes SRC20 and JOINT7.
 - The second visit must not reuse either resource.
 - With no free alternative, repair must fail.
@@ -22,12 +22,9 @@ Retained GAP prefix resource checks.
 - Audit all final ownership and registrations.
 - Do not require rejected choices to precede a successful angle choice.
 
-History:
+## History
 
-- Updated the existing case for recursive routing.
-- Preserve immediate deadends independently of route leases.
+- Added separate local and distant corridors after the local GAP window became bounded.
 
-Implementation:
-
-- Exercise the production routing entry points directly.
+- Kept both controls for free and occupied resources on a second Tile visit.
 Fixture connectivity and node names are vendor-agnostic.

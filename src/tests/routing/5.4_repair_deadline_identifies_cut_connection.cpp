@@ -36,7 +36,8 @@ void case54()
     };
     require(reports(request, "test requesting move"), "deadline lost the requesting connection");
     require(reports(victim, "repairCutRoute"), "deadline attributed the GAP repair to the requester alone");
-    require(fpga::hasRouteGaps(mesh.route(victim)), "cancelled Repair changed the victim's GAP");
+    require(fpga::hasRouteGaps(mesh.route(victim)) && router.repair_restart_todo.empty(),
+            "cancelled Repair released the victim instead of retaining its GAP");
     expectPath(mesh.route(request), request_path);
     mesh.audit();
 }

@@ -188,20 +188,13 @@ static bool visitReverseRoute(
     return joined;
 }
 
-// Try progressively longer incoming paths to an exact join.
-// Called by RouteRepair::joinGapBackward().
-// A longer hop allowance admits new paths from each recursively visited DST.
 bool fullSearch(const ReverseRouteSearch &search, Tile &tile, int dst, int max_hops)
 {
     absl::flat_hash_set<std::tuple<int, int, int>> active;
-    for (int hops = 1; hops <= max_hops && !search.stopped(); ++hops)
-    {
-        if (visitReverseRoute(search, tile, dst, hops, nullptr, active))
-            return true;
-    }
-
-    return false;
+    return max_hops > 0 && visitReverseRoute(search, tile, dst, max_hops, nullptr, active);
 }
+// Trace incoming paths to an exact join once within the supplied hop limit.
+// Called by RouteRepair::joinGapBackward().
 
 // Replay an already routed prefix in front of a reverse proof.
 // Called by RouteRepair::joinGapBackward() and recursively by fullSearch().

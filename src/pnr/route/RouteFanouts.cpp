@@ -1470,6 +1470,46 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         return true;
     }
 
+    // Ground from a live arrival on the target Tile before tracing remote branches.
+    for (auto target = to_route_tiles.begin(); target != to_route_tiles.end(); ++target)
+    {
+        Tile *tile = *target;
+        const auto at = branch_index.branches_by_tile.find(tile);
+        if (at == branch_index.branches_by_tile.end())
+            continue;
+        const NodeMask pins = routeTileInputNodes(*tile, *task.to, task.to_port) &
+            ~(tile->pin_state.leased_nodes | tile->cb.local_busy.local);
+        if (pins == NodeMask{})
+            continue;
+        const NodeMask unavailable = tile->cb.joint_busy.jump |
+            fpga::packedInputJointReservations(*tile, task.to, task.to_port);
+        const auto usable_arrival = std::ranges::find_if(at->second, [&](size_t index)
+        {
+            const auto &arrival = branch_index.branches[index];
+            return pins.for_each_set_bit([&](int pin)
+            {
+                return localSearch(*tile->cb_type, LocalSearchDirection::input,
+                                   pin, arrival.dst, unavailable).has_value();
+            });
+        });
+        if (usable_arrival == at->second.end())
+            continue;
+
+        const auto &arrival = branch_index.branches[*usable_arrival];
+        const auto branch = std::ranges::find_if(branches, [&](const BranchPoint &point)
+        {
+            return point.start_from_dst && point.tile == tile && point.local == arrival.dst;
+        });
+        if (branch == branches.end())
+            branches.insert(branches.begin(),
+                BranchPoint{tile, arrival.dst, arrival.dst_wire, true, 0,
+                            arrival.owner, arrival.route_index, arrival.prefix_size});
+        else
+            std::rotate(branches.begin(), branch, std::next(branch));
+        std::rotate(to_route_tiles.begin(), target, std::next(target));
+        break;
+    }
+
     ++route_stats.new_attempts;
 
     size_t branch_target_pairs = branches.size() * to_route_tiles.size();
@@ -1759,6 +1799,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     --route_recursion_budget;
     return false;
 }
+// Route a Fanout from its connected tree, including immediate Grounding from a target Tile arrival.
+// Called by RouteDesign::routeFanoutTask().
 
 // Index a net under its physical driver and port for later branch lookup.
 // Called by RouteDesign::collectRouteTasks(), RouteDesign::enqueueRouteTask(),

@@ -20,11 +20,11 @@ The accepted path must contain all required LOCAL bridges.
 Its physical hop count must remain eighteen.
 The same-Tile SRC-to-DST transition must remain present.
 The new sink must receive one complete route.
-Ordinary Fanout routing must reconnect the released transit.
+The requester owns the victim's former GAP starting DST.
 The final jump must belong to the requesting net.
-The occupied GAP origin must schedule exactly one same-stage task.
+The stage must restart the exact victim and route its independent bypass.
 Both complete routes must pass the ownership audit.
 Removing the new suffix must preserve the trunk and repaired victim.
 Protected and disconnected controls must refuse completion and cuts.
 History: separated the departure SRCs so only the sink DST needs preemption.
-History: added the same-net SRC deadend assertion during walker repair.
+GAP-only Repair now queues the victim when the requester takes its boundary.

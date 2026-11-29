@@ -1333,7 +1333,8 @@ bool Docking::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
                              std::vector<fpga::Wire> &path) const
 {
     std::vector<fpga::Wire> terminal;
-    if (!tryTerminal(tile, type, node, root_dst, terminal))
+    if (!tryTerminal(tile, type, node, root_dst, terminal) ||
+        RouteNetBudget::expired(net_budget))
         return false;
     if (terminal_only)
         for (const auto &wire : terminal)
@@ -1355,6 +1356,9 @@ bool Docking::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
     path.insert(path.end(), terminal.begin(), terminal.end());
     return true;
 }
+// Append a proved terminal while its attempt still has time.
+// Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
+// Each terminal fragment carries its own coordinates and typed resources.
 
 // Preserve a blocked landing for the caller's later targeted cut attempt.
 // Called by TraceRouteForward::next().

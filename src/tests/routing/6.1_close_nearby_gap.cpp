@@ -1,14 +1,43 @@
 #include "Mesh.h"
 
+#include <format>
+
 namespace routing_engines
 {
 
 namespace
 {
 
-// Reconnect a detour through repeated Tiles from inside or outside the local repair window.
-// Used by case61() for the captured Moving Trunks gap geometry.
-// Each decoy DST has distinct physical successors which must be loaded into the fixture.
+void checkNearbyGapStaysLocal()
+{
+    Mesh mesh;
+    const Coord start{6, 5}, finish{1, 5};
+    auto task = connection(mesh, {9, 5}, {0, 5});
+    const auto original = mesh.line({{9, 5}, {8, 5}, start, finish, {0, 5}});
+    const size_t binding = mesh.store(task, original);
+    const auto decoy = mesh.jump(start, {7, 4}, landing_node, 51);
+    mesh.jump({7, 4}, {7, 3}, 51, 52);
+    const auto entry = mesh.jump(start, {5, 4}, landing_node, 61);
+    const auto exit = mesh.jump({5, 4}, finish, 61);
+    require(decoy.jump < entry.jump, "the decoy must be enumerated before the local bridge");
+    mesh.cut(task, binding, start, original[3].jump);
+    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    mesh.finalize();
+
+    const auto before = work(Engine::repair_fast);
+    require(fpga::repairNetRouteGaps(*task.net, binding), "local bridge could not rejoin the retained DST");
+    require(work(Engine::repair_fast) == before,
+            "nearby full Repair entered angle-guided routing through an outbound decoy");
+    Route expected(original.begin(), original.begin() + 3);
+    expected.push_back(entry);
+    expected.push_back(exit);
+    expected.insert(expected.end(), original.end() - 3, original.end());
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Verify that an outbound decoy cannot turn local forward GAP Repair into an angle-guided detour.
+// Called by case61() alongside the reverse proof for an excursion outside the local window.
+
 void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
 {
     Mesh m;
@@ -79,13 +108,20 @@ void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
     m.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
     m.finalize();
     auto index = m.router.backwardDockingIndex({5, 5}, 10);
+    size_t retained_dst_queries = 0;
     const fpga::RepairIncomingSources incoming = [&](Coord at, fpga::CBNodeNameType type,
         int id, const fpga::RepairIncomingSourceVisitor &visitor)
-    { pnr::visitBackwardPhysicalSources(index, at, type, id, visitor); };
+    {
+        retained_dst_queries += at == Coord{8, 1} && type == fpga::CB_NODE_DST && id == landing_node;
+        pnr::visitBackwardPhysicalSources(index, at, type, id, visitor);
+    };
     const auto before = work(Engine::repair_full);
     require(fpga::repairNetRouteGaps(*task.net, binding, {}, 512, 20, {}, {}, incoming),
             "could not reconnect the retained DST through the detour");
     require(work(Engine::repair_full) - before < 512, "the decoy consumed the GAP allowance");
+    require(retained_dst_queries == 2,
+            std::format("retained DST had {} predecessor queries; expected one ownership check and one trace",
+                        retained_dst_queries));
     expectPath(m.route(task), expected);
     m.audit();
     if (sibling)
@@ -96,6 +132,8 @@ void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
         m.audit();
     }
 }
+// Reconnect a detour through repeated Tiles from inside or outside the local repair window.
+// Called by case61() for the captured Moving Trunks GAP geometry.
 
 // Check that a final reverse hop only tests the exact known join.
 // Called by case61() for the single-anchor GAP path.
@@ -166,6 +204,7 @@ void case61()
     require(work(Engine::repair_full) > before, "local GAP did not enumerate full successors");
     expectPath(m.route(task), proposed);
     m.audit();
+    checkNearbyGapStaysLocal();
     checkRetainedDstDetour(false);
     checkRetainedDstDetour(true);
     checkRetainedDstDetour(false, true);

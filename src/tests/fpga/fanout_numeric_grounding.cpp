@@ -263,29 +263,29 @@ void fanout_numeric_grounding_regression(int mode)
 
     check(hops == 18 && internal_local && same_tile_jump,
           "completion did not use the recorded 18-hop witness");
-    auto &router=f.tech.route;
-    check(router.repair_restart_todo.size()==1 &&
-          router.repair_restart_todo.front().to==f.other_sink,
-          "the foreign GAP boundary did not schedule the released transit");
-    std::vector<pnr::RouteDesign::RouteTask> moving_retries;
-    const auto batch=router.routeRepairRestarts("Fanouts routing",200,false,nullptr,moving_retries);
-    check(!batch.failed && moving_retries.empty(),
-          "ordinary Fanout routing could not route the released transit");
-    auto &binding=f.victim->routes.front();
-    const auto *restored=fpga::routeBindingStorage(binding);
+    auto &router = f.tech.route;
+    const auto &restarts = router.repair_restart_todo;
+    check(restarts.size() == 1 && restarts.front().net == f.victim &&
+              restarts.front().from == f.other_source && restarts.front().to == f.other_sink &&
+              !restarts.front().fanout && f.other_sink->wires[0].empty(),
+          "foreign-owned GAP start did not release and queue the exact victim");
+    std::vector<pnr::RouteDesign::RouteTask> deferred_sources;
+    const auto batch = router.routeRepairRestarts("Fanouts routing", 200, false, nullptr,
+                                                  deferred_sources);
+    check(!batch.failed && batch.attempted == 1 && batch.completed == 1 &&
+              restarts.empty() && deferred_sources.empty() && router.pending_route_todo.empty(),
+          "Fanouts did not finish the queued victim");
+    const auto *repaired = fpga::routeBindingStorage(f.victim->routes[0]);
     std::ostringstream victim_history;
-    fpga::dumpNetRouteHistory(*f.victim,victim_history);
-    check(restored,"ordinary routing did not restore transit storage");
-    const auto &repaired=*restored;
-    check(fpga::isRouteComplete(repaired) &&
-              std::any_of(repaired.begin(), repaired.end(), [](const Wire &wire)
+    fpga::dumpNetRouteHistory(*f.victim, victim_history);
+    check(repaired && fpga::isRouteComplete(*repaired) &&
+              std::any_of(repaired->begin(), repaired->end(), [](const Wire &wire)
               {
                   return wire.type == Wire::WIRE_CROSSBAR &&
                          wire.from == Coord{25, 11} && wire.local == 257 &&
                          wire.jump == 18 && wire.dst == 19;
-              }) &&
-              f.tech.route.pending_route_todo.empty(),
-          "ordinary Fanout routing missed the private bypass: "+victim_history.str());
+              }),
+          "the restarted victim did not take its physical bypass: " + victim_history.str());
     auto owners =
         fpga::findNetOwnersByNode(f.tile({25, 12}), fpga::CB_NODE_DST, 20);
     check(!owners.empty() && owners.front().net == f.net,
@@ -293,6 +293,8 @@ void fanout_numeric_grounding_regression(int mode)
     check(fpga::unrouteNetRoute(*f.net, 1), "suffix teardown failed");
     f.audit();
     check(fpga::isRouteComplete(f.first->wires[0]) &&
-              fpga::isRouteComplete(repaired),
+              fpga::isRouteComplete(*repaired),
           "teardown damaged other routes");
 }
+// Verify numeric Fanout Grounding, protected controls and the displaced owner's ordinary restart.
+// Called by the fanout_numeric_grounding modes in grounding_preemption().

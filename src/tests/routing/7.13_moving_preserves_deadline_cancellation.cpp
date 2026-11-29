@@ -217,7 +217,7 @@ void checkDeadlineOnNestedOutput()
     }), "the deadline report omitted the active output connection");
     mesh.audit();
 }
-// Expire the output trace and check cancellation, placement, ownership, and net attribution.
+// Expire the output's placed Repair probe and check cancellation, ownership, and net attribution.
 // Called by case713() after checking cancellation inside recursive Moving Trunks.
 
 // Expire Moving destinations between selecting a forward anchor and entering its Crossbar.
@@ -375,11 +375,15 @@ void checkDeadlineBetweenQueuedTasks()
     }
     require(router.route_stage_deadline_expired && failure.contains("Moving destinations timeout"),
             "the heartbeat did not report the stage deadline: " + failure);
+    require(router.docking_resolved_arcs.trace.prepared,
+            "Moving left static backward connectivity for the first timed connection to prepare");
     require(router.routeTaskIsComplete(left_task) != router.routeTaskIsComplete(right_task),
             "exactly one Fanout must complete before the deadline");
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
+// Check stage entry, static backward trace preparation and cancellation between queued loads.
+// Called by case713().
 
 } // namespace
 

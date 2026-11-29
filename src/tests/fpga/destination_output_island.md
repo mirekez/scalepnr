@@ -9,22 +9,22 @@ A linked LUT and generated output endpoint share the original placement.
 A completed trigger trunk can reach the driver cluster's replacement Tile.
 The output has a registered route to the original load before relocation.
 Its new output component cannot reach the load at that old physical input.
-A nearby compatible sink placement has a free bridge to the output.
-Only that alternate placement has the reachable input for the output.
+In the second variant, a nearby compatible site has a free output bridge.
 Keep its resource Tile and Crossbar mapping explicit.
 
 ## Checks
 
-Move the driver cluster and connect its triggering input.
-Keep the generated output endpoint connected to its moved driver.
-Require the output to finish via sink Moving to the reachable placement.
-Check that both logical connections complete in the relocation call.
-Check that the old input's Grounding lease is released.
-Keep the completed output out of the pending routing queue.
-Verify the output endpoint still follows its driver cluster.
-Audit physical leases and registrations after both moves.
+- The trigger reaches its input after the cluster moves.
+- The generated output endpoint stays with its driver at the new placement.
+- The output load stays at its old placement after all sink candidates fail.
+- The closed output releases its saved route and Grounding lease.
+- The hard failure identifies the unresolved output and its sink search.
+- Add a reachable site and require sink Moving to complete the output there.
+- In both variants the trigger stays complete and the output stays out of the queue.
+
+Returning success would leave an incident output disconnected after Moving.
+The final audit checks all physical leases and registered owners.
 
 ## History
 
-Originally covered handing a disconnected output to ordinary routing.
-Updated to exercise sink Moving after the old output cannot be repaired.
+Updated for synchronous output Repair followed by sink Moving.

@@ -111,8 +111,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `preemptTakeoff()` or the occupied sink entry for
      `preemptGroundingTerminal()`. If the fast trace exhausts its choices
      before reaching the Grounding window in item 2.4, that start fails.
-   3.4. docking_sink_io: **I/O Grounding.** `dockIOB()` calls the same sink-originated search
-     with a radius of 12 Tiles.
+   3.4. docking_sink_io: **I/O Grounding.** Use the same sink-originated search
+     with a radius of 12 Tiles. Router calls use a bounded view of the shared
+     reverse connectivity index for both ordinary and I/O Grounding. Build the
+     device index before ordinary net timers start.
 
 4. Docking.cpp backward Driver-originated Docking for a backward trace
 
@@ -176,6 +178,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      carrying the same signal. If the anchor is the sole join point, the
      last reverse hop checks its exact Tile and DST. The forward engine
      checks each jump and its ownership before Repair inserts the replacement.
+     New forward branches of full search stay within the five-Tile square.
+     A bounded reverse proof may rejoin through a detour outside the square.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
      keeps the connected prefix and the private end of a GAP. A preceding
@@ -229,8 +233,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Moving task dispatcher. It checks the current Grounding before moving
      the cell and changing its other connections.
      When blocking Repair releases a net and a queued task has no committed or
-     free Takeoff, the same dispatcher runs the trunk search after trying the
-     current endpoints. It can recover an occupied Takeoff at the driver or
+     free Takeoff, the same dispatcher bounds the placed forward probe before
+     the backward trunk search, including for frozen sinks. It can recover an
+     occupied Takeoff at the driver or
      move the driver after verifying Grounding.
      While a focus is active, a released trunk can use the same backward search
      when its physical driver, including the owner of an adapter, is the focus.
@@ -254,6 +259,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      The fixed-position probe tries the mapped sink Crossbar's retained DSTs
      for a free Grounding path, then checks the landings one hop from each
      branch or mapped driver LOCAL.
+     Within five Tiles, sink-originated Docking can also join the mapped
+     driver LOCAL directly, including a Takeoff through two JOINTs.
      Deeper tracing continues in distance order with the remaining allowance.
      Destination relocation checks each retained branch's arrival and first
      jump for legal packing and Grounding before extending any branch farther.
@@ -403,7 +410,11 @@ The routing searches use 3 shared algo primitives:
 Each ordinary net-routing attempt gets one second of elapsed search time.
 The first recursive call starts the timer and passes the budget to each
 recursive call. Nested work uses the remaining time of the enclosing attempt.
+Prepare the device's backward direction and Crossbar tables at Moving stage
+entry, before starting an ordinary net attempt.
 An expired attempt follows the failure rules above.
+At expiration, log the active connection and its enclosing tasks with their
+CPU times before returning from the search.
 
 #### Loop prevention
 
@@ -416,6 +427,8 @@ The Tile stores the active count and the last net pointer for constant-time
 checks. A nested call for another net starts its own count and restores the
 enclosing call's count on return. A Docking join shares the entrance at the
 exact trace anchor.
+Exact GAP Repair counts visits in the connected prefix and private tail with
+the new bridge. The retained boundaries share their visits with the bridge.
 
 #### Moving primitives and routing reuse
 
@@ -438,11 +451,15 @@ enumerate the ingress DSTs. The caller selects and leases the resulting path.
 **Recursive hop iteration:** each angle-guided frame represents one Tile/CB hop and keeps its next untried choice in local variables. After a child fails, resume that cursor rather than restarting explored paths.
 Use direct `dst_src`, `local_src` and `joint_src` masks with `connected & ~(occupied | deadends)` for transit; retain the destination/eligible Moving endpoint exceptions described below.
 Each LOCAL or JOINT cursor step pops one available bit and takes that node's direct exit mask. A fast transit path uses at most one bridge. Forward transit recurses after a resolved SRC-to-DST jump. When either trace exhausts its fast choices, the parent resumes its cursor. Backward tracing uses inverse masks and the direction from destination toward source.
-Angle-guided tracing may revisit a Tile; it has no Tile-visit guard or extra distance-improvement acceptance rule.
+Angle-guided tracing can enter a Tile twice through distinct resources. It
+ranks each available hop by angle regardless of whether the hop gets closer.
 Runtime vector enumeration belongs to `FullSearch`, used by Docking and RouteRepair. Docking can enumerate longer internal chains within the bounded Takeoff or Grounding search window. Database loading and its stored vectors are separate and unchanged.
 
 **Full search (combinatorial routing):** explore usable alternatives within explicit limits instead of primarily following the target angle.
-For ordinary routes and Moving, use it in bounded Grounding/Takeoff helpers and nearby partial-net repair, not chip-wide input proofs. Clock and local Const routing have their own combinatorial engines; their search paths and Docking's own candidate paths allow at most two visits to a CB. An angle-guided prefix is outside Docking's visit count.
+For ordinary routes and Moving, limit full search to bounded Grounding and
+Takeoff helpers and nearby GAP repair. Clock and local Const routing have
+their own combinatorial engines. Docking uses the angle-guided prefix's active
+visit counts when it searches a continuation from that prefix.
 Fixed-endpoint Fanout branches try Grounding when they reach the target window.
 Grounding probes share one expansion allowance across the candidate branch
 points in a Fanout attempt. A Moving connection with fixed endpoints shares the
@@ -946,6 +963,8 @@ Fanout search advances through downstream arrivals on the trunk and then
 completed sibling branches. Prefer Tiles with fewer existing private forks;
 reuse earlier Tiles when necessary, rather than clustering suffixes in one CB.
 Fork usage is recovered from completed routes when the branch index is rebuilt.
+First try a source-connected arrival on the sink Crossbar when local search
+can Ground to the mapped input using free resources.
 The source Tile is a last-resort fallback: the already connected driver output
 may drive another free Takeoff without removing its existing trunk, but must
 not consume a new Takeoff while an earlier downstream attempt can succeed.

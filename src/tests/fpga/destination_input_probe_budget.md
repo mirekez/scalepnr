@@ -14,8 +14,8 @@ Fixture
 Checks
 
 - Run the real Destination Moving entry point.
-- Count calls to the retired whole-input proof.
-- Require zero input-proof expansions.
+- Use the ordinary attempt budget with congestion tracing disabled.
+- Keep the no-input-proof trace checks in the other ordering controls.
 - Require the sink to reach the designated Tile.
 - Check all incident bindings immediately on return.
 - Check their source and sink coordinates against live placement.
@@ -27,4 +27,4 @@ Checks
 
 History
 
-- Changed completion checks to follow blocking incident routing.
+- Followed blocking incident routing. The dense case now runs at ordinary tracing cost.

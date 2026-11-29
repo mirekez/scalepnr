@@ -1,13 +1,14 @@
 # partial_preemption
 
 Purpose. Verify that preemption opens a gap without damaging retained routing.
-
 ## Fixture
+
 One driver serves 32 sinks through registered routes.
 Eight fanouts share a contested transit path.
 The other fanouts branch before the contested path.
 
 ## Checks
+
 Preemption releases the complete affected CB visit.
 An incoming jump can retain its landing identity without owning the DST.
 The preceding Tile retains its SRC and complete CB path.
@@ -16,7 +17,8 @@ The read-only preview reports the same releases as the cut.
 Unchanged fanouts retain their path and ownership.
 
 A missing bypass or an exhausted budget leaves the gap intact.
-Repair joins the exact retained DST when two consecutive cuts extend the GAP.
+After a second cut, DST500 is a decoy beyond the retained boundary at DST220.
+Repair uses the new bypass into DST220 and preserves the remaining route.
 The requesting Grounding holds its leases before the eight repairs run.
 All eight cut bindings complete in that call with no deferred victim work.
 The resulting routes keep both fixed endpoints.
@@ -25,6 +27,4 @@ Distributed LOCAL routing preserves the occupied transit JOINT and its fanouts.
 
 ## History
 
-Added checks for whole-CB cuts and repair from a free incoming DST.
-Replaced the terminal-retargeting expectation with intact-neighbor checks.
-Replaced the later Fanouts batch with blocking repair after Grounding.
+Added exact-boundary coverage for an extended cut during the routing bring-up.

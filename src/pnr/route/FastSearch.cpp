@@ -6,6 +6,7 @@
 #include "RouteNetBudget.h"
 #include "RouteTileVisit.h"
 #include "TraceRouteCommon.h"
+#include "Wire.h"
 #endif
 
 #include <bit>
@@ -514,6 +515,7 @@ bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position
         return step == SearchStep::done;
 
     auto &tile = position.tile;
+    const bool stay_in_window = step == SearchStep::full && !replaying;
     bool joined = false;
     const auto jump = [&](CrossbarExit exit)
     {
@@ -523,6 +525,9 @@ bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position
                fpga::Device::current().nextJumpTarget(tile, exit.src, cursor, target))
         {
             if (proof && (target.tile != &proof->landing || target.dst_node != proof->dst))
+                continue;
+            if (stay_in_window &&
+                !withinSearchWindow(target.tile->coord, search.aim, fpga::GROUNDING_RADIUS))
                 continue;
             const RouteTileVisit entrance{!replaying && target.tile != &tile ? target.tile : nullptr};
             if (!entrance.accepted)
@@ -580,6 +585,8 @@ bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position
 
     return joined;
 }
+// Follow angle-guided hops into the local window and keep new combinational branches there.
+// Called by RouteRepair::searchGap(), RouteRepair::joinGapBackward() and recursively by fastSearch().
 #endif
 
 } // namespace pnr
