@@ -183,16 +183,20 @@ void checkDisconnectedFreeWindowEntry()
 // Called by case61() for a distant GAP with an earlier angle-ranked window entry.
 // Each decoy arrival connects to separately resolved physical departures in its Crossbar.
 
-void checkLongBridgeBehindReverseDecoy()
+void checkLongBridgeBehindReverseDecoy(bool enters_from_outside)
 {
     Mesh mesh;
-    constexpr Coord source{7, 8}, start{7, 7}, finish{8, 7}, sink{9, 7};
+    constexpr Coord start{7, 7}, finish{8, 7}, sink{9, 7};
+    const Coord cut = enters_from_outside ? Coord{2, 6} : start;
+    const Coord source = enters_from_outside ? Coord{1, 6} : Coord{7, 8};
     auto task = connection(mesh, source, sink);
-    const auto original = mesh.line({source, start, finish, sink});
+    const auto original = mesh.line({source, cut, finish, sink});
     const auto binding = mesh.store(task, original);
     constexpr std::array<Coord, 12> detour{{
         start, {1, 8}, {1, 9}, {2, 9}, {3, 9}, {4, 9}, {5, 9}, {6, 9}, {7, 9}, {8, 9}, {9, 9}, finish}};
     Route expected(original.begin(), original.begin() + 2);
+    if (enters_from_outside)
+        expected.push_back(mesh.jump(cut, start, landing_node));
     for (size_t step = 1; step < detour.size(); ++step)
     {
         const int arrival = step == 1 ? landing_node : 60 + static_cast<int>(step) - 1;
@@ -212,8 +216,8 @@ void checkLongBridgeBehindReverseDecoy()
             mesh.jump(upstream, outer, node + 40, 140 + lane, lane);
         }
     expected.insert(expected.end(), original.end() - 3, original.end());
-    mesh.cut(task, binding, start, original[2].jump);
-    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    mesh.cut(task, binding, cut, original[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
     mesh.finalize();
 
     auto index = mesh.router.backwardDockingIndex(finish, 10);
@@ -224,7 +228,7 @@ void checkLongBridgeBehindReverseDecoy()
     mesh.audit();
 }
 // Find an eleven-jump bridge when the angle-guided reverse walk favors a dense decoy.
-// Called by case61() for the Systolic FIR GAP that requires a detour outside the local window.
+// Called by case61() for a nearby start as in Systolic FIR and a distant start as in Arithmetic Pipeline.
 // Each lane has distinct physical landings and each decoy arrival supplies separate Crossbar arcs.
 
 void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
@@ -443,7 +447,8 @@ void case61()
     checkReverseDepartureOrder(true);
     checkLocalSharedDepartureBeforeReverse();
     checkDisconnectedFreeWindowEntry();
-    checkLongBridgeBehindReverseDecoy();
+    checkLongBridgeBehindReverseDecoy(false);
+    checkLongBridgeBehindReverseDecoy(true);
     checkRetainedDstDetour(false);
     checkRetainedDstDetour(true);
     checkRetainedDstDetour(false, true);
