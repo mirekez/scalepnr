@@ -830,7 +830,9 @@ Const routing is a combinatorial tile-local search and runs second. It routes
 every load of VCC, GND, and equivalent
 database-declared constant sources from the independent constant root in the
 load's route crossbar. Every sink is a separate physical route root even when
-the logical signal is shared. Const routing must finish with zero unresolved
+the logical signal is shared. Packed Const inputs reserve JOINTs common to all
+paths from their local roots, including before their leases are installed.
+Const routing must finish with zero unresolved
 loads. Its protected routes never enter the ordinary trunk, fanout, or movement
 queues.
 

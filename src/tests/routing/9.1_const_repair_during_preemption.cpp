@@ -5,6 +5,62 @@ namespace routing_engines
 namespace
 {
 
+void checkGroundingPreservesUnboundConst()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{2, 2}, sink{6, 2};
+    auto &driver = mesh.cell(source, "data_driver", {{"O", true}});
+    auto &receiver = mesh.cell(sink, "packed_receiver", {{"I0", false}, {"I1", false}}, true);
+    auto &signal = mesh.net(driver, "O", receiver, "I0", "data");
+    auto data = mesh.task(signal, driver, receiver);
+    auto &constant = mesh.cell(sink, "constant", {{"O", true}});
+    auto &net = mesh.net(constant, "O", receiver, "I1", "one");
+    net.distributed_source = net.distributed_one = net.route_protected = true;
+    auto load = mesh.task(net, constant, receiver, "I1");
+    auto &literal = constant.conns.front();
+    literal.port_ref->is_global = true;
+    literal.port_ref->designator = -2;
+    receiver.conns[1].port_ref->designator = -2;
+    mesh.tech.design.VCC = &rtl::Conn::fromBase(literal);
+
+    constexpr int root = 100, required = 101, bypass = 102;
+    auto &tile = mesh.tile(sink);
+    tile.tile_type->pin_map.input_nodes[tile.getNodeNum("LUT6", "I0", receiver.pos)] =
+        NodeMask{0, 1} << input_local;
+    tile.tile_type->pin_map.input_nodes[tile.getNodeNum("LUT6", "I1", receiver.pos)] =
+        NodeMask{0, 1} << secondary_local;
+    tile.cb_type->constant_one_nodes.setBit(root);
+    mesh.arc(sink, CB_NODE_LOCAL, root, CB_NODE_JOINT, required);
+    mesh.arc(sink, CB_NODE_JOINT, required, CB_NODE_LOCAL, secondary_local);
+    Route path{mesh.pin(source, output_local, true),
+               mesh.jump(source, sink, output_local, landing_node, 0, true)};
+    mesh.ground(path, sink, landing_node, input_local, required);
+    mesh.finalize();
+    tile.invalidatePlacementCaches();
+    mesh.router.moving_trunks_stage = true;
+
+    require(!tile.cb.joint_busy.jump.testBit(required) &&
+                packedInputJointReservations(tile, &receiver, "I0").testBit(required),
+            "the packed Const input must reserve its only JOINT before routing");
+    require(!pnr::route_detail::traceMovingConnection(mesh.router, data, true),
+            "ordinary Grounding took the only JOINT for the packed Const input");
+
+    mesh.arc(sink, CB_NODE_LOCAL, root, CB_NODE_JOINT, bypass);
+    mesh.arc(sink, CB_NODE_JOINT, bypass, CB_NODE_LOCAL, secondary_local);
+    mesh.finalize();
+    tile.invalidatePlacementCaches();
+    require(!packedInputJointReservations(tile, &receiver, "I0").testBit(required) &&
+                pnr::route_detail::traceMovingConnection(mesh.router, data, true) &&
+                mesh.router.routeDistributedLocalTask(load),
+            "an alternate local Const path must leave the ordinary Grounding usable");
+    expectPath(mesh.route(data), path);
+    require(mesh.route(load).front().to_node == bypass, "Const did not use the alternate JOINT");
+    mesh.audit();
+}
+// Reserve the only Const JOINT before its lease is installed and allow an independent alternate.
+// Called by case91() for the Map Reduce D and CE conflict.
+
 void checkConstGrounding(bool alternate, bool shared_joint = false, bool occupy_bypass = false)
 {
     using namespace fpga;
@@ -158,14 +214,15 @@ void checkConstGrounding(bool alternate, bool shared_joint = false, bool occupy_
 
 } // namespace
 
-// Exercise synchronous same-Tile Const repair and rejection without a replacement.
-// Used by runRoutingEngineRegression() for 9.1_const_repair_during_preemption.
 void case91()
 {
+    checkGroundingPreservesUnboundConst();
     checkConstGrounding(true);
     checkConstGrounding(false);
     checkConstGrounding(true, true);
     checkConstGrounding(true, false, true);
 }
+// Exercise mandatory Const reservations, synchronous repairs and restarts in one Crossbar.
+// Called by runRoutingEngineRegression() for 9.1_const_repair_during_preemption.
 
 } // namespace routing_engines
