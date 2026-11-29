@@ -7,6 +7,7 @@
 #include "InputRepairBudget.h"
 #include "RoutePreemption.h"
 #include "RouteTaskTiming.h"
+#include "RouteTileVisit.h"
 #include "TraceRouteCommon.h"
 
 #include <algorithm>
@@ -198,6 +199,8 @@ bool TraceRouteBackward::tryBlockedTakeoff(
          source = known_source ? nullptr : fastSearch(incoming, source_hint - arrival_tile.coord))
     {
         auto &tile = *source->tile;
+        if (&tile != &arrival_tile && !RouteTileVisit::available(&tile))
+            continue;
         BackwardTakeoffChoice takeoff;
         if (!docking->canPlaceIn(tile) ||
             !docking->blocked_driver_probe(tile, source->src, arrival_tile,
@@ -305,8 +308,16 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               BackwardResolveIndex &index,
                               std::ostream *decisions,
                               BackwardTakeoffRoute &result, bool &stopped,
-                              const TerminalIngress &ingress, size_t depth)
+                              const TerminalIngress &ingress, size_t depth,
+                              bool entering_tile)
 {
+    const RouteTileVisit visit{entering_tile ? &arrival_tile : nullptr};
+    if (!visit.accepted)
+    {
+        ++result.tile_visit_reject_count;
+        return false;
+    }
+
     if (docking->searchStopped() || remaining_expansions == 0)
     {
         result.expansion_limit_reached = remaining_expansions == 0;
@@ -372,6 +383,13 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
             ++result.incoming_edges;
             auto &tile = *source->tile;
+            if (&tile != &arrival_tile && !RouteTileVisit::available(&tile))
+            {
+                ++result.tile_visit_reject_count;
+                source = nullptr;
+                continue;
+            }
+
             const bool placement_allowed = docking->canPlaceIn(tile);
             if (tile.cb.src_busy.jump.testBit(source->src))
             {
@@ -535,7 +553,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         if (occupied_dst ? tryBlockedTakeoff(tile, dst, source_hint, index,
                                               result, ingress)
                          : next(tile, dst, source_hint, index, decisions,
-                                result, stopped, ingress, depth + 1))
+                                result, stopped, ingress, depth + 1,
+                                &tile != &arrival_tile))
             return true;
         reverse_edges.resize(path_size);
     }
@@ -550,7 +569,8 @@ bool TraceRouteBackward::IngressVisitor::operator()(
 {
     trace.reverse_edges.clear();
     return trace.next(*ingress.tile, ingress.dst, source_hint, index, decisions,
-                      result, stopped, ingress, 0);
+                      result, stopped, ingress, 0,
+                      RouteTileVisit::visits(*ingress.tile) == 0);
 }
 
 // Establish one attempt context with the sink's packing reservations.

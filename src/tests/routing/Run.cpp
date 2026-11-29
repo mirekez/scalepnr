@@ -11,6 +11,7 @@ void case13();
 void case14();
 void case21();
 void case22();
+void case22TileVisits();
 void case23();
 void case24();
 void case31();
@@ -95,6 +96,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"1.4_trace_docking_5x5", case14},
         Test{"2.1_finish_to_local_also_preemption", case21},
         Test{"2.2_trace_forward", case22},
+        Test{"2.2_trace_forward_tile_visits", case22TileVisits},
         Test{"2.3_trace_forward_moving_destination", case23},
         Test{"2.4_trace_forward_docking_5x5", case24},
         Test{"3.1_start_grounding_within_five", case31},

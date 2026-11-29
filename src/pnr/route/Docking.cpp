@@ -8,6 +8,7 @@
 #include "RoutePreemption.h"
 #include "RouteSource.h"
 #include "RouteTaskTiming.h"
+#include "RouteTileVisit.h"
 #include "Tile.h"
 #include "TraceRouteBackward.h"
 #include "TraceRouteCommon.h"
@@ -173,17 +174,6 @@ struct DockingHop
                  ? edge.from_node_type == fpga::CB_NODE_SRC && edge.from_node == src
                  : edge.jump == src);
         return matches || toward_terminal->usesSource(departure, src);
-    }
-
-    // Count entrances into a Tile along the path toward the terminal.
-    // Called by DockingHop::tileVisits(), dockGroundingFromSink() and routeBackwardToTakeoff().
-    // Consecutive hops inside one Tile count as a single entrance.
-    unsigned tileVisits(const fpga::Tile &candidate) const
-    {
-        const unsigned entrance = tile == &candidate &&
-                                  (!toward_terminal || toward_terminal->tile != tile);
-        return entrance +
-               (toward_terminal ? toward_terminal->tileVisits(candidate) : 0);
     }
 
     // Emit the accepted CB hops and the exact arcs into the mapped sink pin.
@@ -404,6 +394,15 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         (pin_nodes == NodeMask{} && retained_dst < 0))
         return result;
 
+    const bool shared_anchor = RouteTileVisit::visits(anchor_tile) != 0;
+    const RouteTileVisit target_visit{
+        shared_anchor && &anchor_tile == &target_tile ? nullptr : &target_tile};
+    if (!target_visit.accepted)
+    {
+        ++result.tile_visit_reject_count;
+        return result;
+    }
+
     auto &index = *options.prebuilt_backward_index;
     const auto sources_for = [&](const DockingHop &node)
     {
@@ -499,8 +498,9 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             if (source.tile != &anchor_tile ||
                 !admit_from(node, source) || node.usesSource(anchor_tile, source.src))
                 return false;
-            if (source.tile != node.tile &&
-                node.tileVisits(*source.tile) >= COMBINATORIAL_TILE_VISIT_LIMIT)
+            const RouteTileVisit visit{
+                shared_anchor || source.tile == node.tile ? nullptr : source.tile};
+            if (!visit.accepted)
             {
                 ++result.tile_visit_reject_count;
                 return false;
@@ -567,8 +567,8 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             if (!admit_from(node, source) || node.usesSource(*source.tile, source.src))
                 return false;
             auto &tile = *source.tile;
-            if ((node.tile != &tile && node.tileVisits(tile) >= COMBINATORIAL_TILE_VISIT_LIMIT) ||
-                tile.cb.src_busy.jump.testBit(source.src))
+            const RouteTileVisit entrance{node.tile == &tile ? nullptr : &tile};
+            if (!entrance.accepted || tile.cb.src_busy.jump.testBit(source.src))
                 return false;
             tile.cb_type->ensureDerivedMasks();
             const auto &dsts = tile.cb_type->dsts_reaching_src.get(source.src).jump;
@@ -659,8 +659,8 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             auto &tile = *source.tile;
             if (node.usesSource(tile, source.src))
                 return false;
-            if (&tile != node.tile &&
-                node.tileVisits(tile) >= COMBINATORIAL_TILE_VISIT_LIMIT)
+            const RouteTileVisit entrance{node.tile == &tile ? nullptr : &tile};
+            if (!entrance.accepted)
             {
                 ++result.tile_visit_reject_count;
                 return false;
@@ -841,22 +841,6 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
     return result;
 }
 
-// Carry the Tiles visited by the active Takeoff branch on its recursive stack.
-struct TakeoffTileVisit
-{
-    const fpga::Tile &tile;
-    const TakeoffTileVisit *previous = nullptr;
-
-    // Count visits to one Tile along this branch.
-    // Called by DriverDockingSearch::land() and TakeoffTileVisit::visits().
-    // Visit counts depend on repeated appearances of the Tile in this branch's linked history.
-    unsigned visits(const fpga::Tile &candidate) const
-    {
-        return (&tile == &candidate) + (previous ? previous->visits(candidate) : 0);
-    }
-
-};
-
 // A single forward search joins one mapped driver Tile to an existing suffix.
 struct DriverDockingSearch
 {
@@ -868,6 +852,7 @@ struct DriverDockingSearch
     size_t &expansions_left;
     const BackwardTakeoffCancel *cancel;
     std::vector<fpga::Wire> &prefix;
+    bool shared_anchor;
 
     // Check the allowance shared with the backward trace.
     // Called by DriverDockingSearch::blockedStart(), DriverDockingSearch::next(),
@@ -888,25 +873,22 @@ struct DriverDockingSearch
     // Descend across one resolved physical edge inside the driver's square.
     // Called by DriverDockingSearch::next(), DriverDockingSearch::visitBlockedJumps() and DriverDockingSearch::visitJumps().
     bool land(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
-              const TakeoffTileVisit &visit, int hops, const Path &path,
+              const fpga::Tile &previous, int hops, const Path &path,
               bool occupied_takeoff_landing = false)
     {
         if (!withinSearchWindow(tile.coord, driver.coord, fpga::GROUNDING_RADIUS))
             return false;
-        if (&tile == &visit.tile)
-            return next(tile, type, node, visit, hops, &path, occupied_takeoff_landing);
-        if (visit.visits(tile) >= COMBINATORIAL_TILE_VISIT_LIMIT)
+        const RouteTileVisit entrance{&tile == &previous ||
+            (shared_anchor && isAnchor(tile, type, node)) ? nullptr : &tile};
+        if (!entrance.accepted)
             return false;
-
-        const TakeoffTileVisit child{tile, &visit};
-        return next(tile, type, node, child, hops, &path, occupied_takeoff_landing);
+        return next(tile, type, node, hops, &path, occupied_takeoff_landing);
     }
 
     // Try each physical landing of this SRC, retaining its cursor on the stack.
     // Called by DriverDockingSearch::next() and DriverDockingSearch::visitJumps().
     // Rejecting one landing advances the cursor to another physical connection of the same SRC.
-    bool visitJumps(const BackwardTerminalNode &source, const TakeoffTileVisit &visit,
-                    int hops, const Path *path, bool marked,
+    bool visitJumps(const BackwardTerminalNode &source, int hops, const Path *path, bool marked,
                     fpga::Device::JumpTargetCursor cursor = {})
     {
         fpga::TileJumpTarget landing;
@@ -920,17 +902,17 @@ struct DriverDockingSearch
             edge.route_jump = landing.jump_node;
             edge.dst_wire_name = landing.dst_wire;
             const Path jump{std::move(edge), path};
-            if (land(*landing.tile, fpga::CB_NODE_DST, landing.dst_node, visit, hops + 1, jump))
+            if (land(*landing.tile, fpga::CB_NODE_DST, landing.dst_node, *source.tile, hops + 1, jump))
                 return true;
         }
 
-        return visitJumps(source, visit, hops, path, marked, cursor);
+        return visitJumps(source, hops, path, marked, cursor);
     }
 
     // Follow typed arcs to the anchor, permitting occupancy only at an approved first landing.
     // Called by DriverDockingSearch::land(), DriverDockingSearch::next() and dockTakeoffFromDriver().
     bool next(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
-              const TakeoffTileVisit &visit, int hops, const Path *path,
+              int hops, const Path *path,
               bool occupied_takeoff_landing = false)
     {
         if (stopped() || !tile.cb_type || node < 0 || node >= CB_MAX_NODES)
@@ -974,7 +956,7 @@ struct DriverDockingSearch
         if (type == fpga::CB_NODE_SRC)
         {
             const bool marked = tile.cb.src_deadend.jump.testBit(node);
-            if (visitJumps(from, visit, hops, path, marked))
+            if (visitJumps(from, hops, path, marked))
                 return true;
             if (marked)
                 return false;
@@ -987,7 +969,7 @@ struct DriverDockingSearch
                     if (stopped())
                         return true;
                     const Path edge{edge_to(tile, to, id), path};
-                    joined = next(tile, to, id, visit, hops, &edge);
+                    joined = next(tile, to, id, hops, &edge);
                     return joined;
                 }))
             return joined;
@@ -998,7 +980,7 @@ struct DriverDockingSearch
                    if (!target.tile || stopped())
                        return false;
                    const Path edge{edge_to(*target.tile, target.node_type, target.node), path};
-                   return land(*target.tile, target.node_type, target.node, visit,
+                   return land(*target.tile, target.node_type, target.node, tile,
                                hops + (target.tile != &tile), edge);
                });
     }
@@ -1058,9 +1040,8 @@ struct DriverDockingSearch
                     const DockingNodeLease src_lease{sources, src};
                     const DockingNodeLease entry_joint_lease{busy_joints, joints.joint2};
                     const DockingNodeLease exit_joint_lease{busy_joints, joints.joint};
-                    const TakeoffTileVisit start{driver};
                     const Path first{std::move(takeoff), nullptr};
-                    if (land(target, fpga::CB_NODE_DST, landing.dst_node, start, 1, first,
+                    if (land(target, fpga::CB_NODE_DST, landing.dst_node, driver, 1, first,
                              busy_landing))
                         return true;
                 }
@@ -1892,9 +1873,12 @@ bool dockTakeoffFromDriver(fpga::Tile &driver_tile, const NodeMask &output_local
 
     if (occupied_takeoff)
         driver_tile.cb_type->ensureDerivedMasks();
+    const bool shared_anchor = RouteTileVisit::visits(anchor_tile) != 0;
+    const RouteTileVisit start{shared_anchor && &driver_tile == &anchor_tile ? nullptr : &driver_tile};
+    if (!start.accepted)
+        return false;
     DriverDockingSearch search{driver_tile, anchor_tile, anchor_dst,
-                               expansions_left, cancel, prefix};
-    const TakeoffTileVisit start{driver_tile};
+                               expansions_left, cancel, prefix, shared_anchor};
     bool joined = false;
     fullSearch(output_locals, 0, CB_MAX_NODES, [&](int local)
     {
@@ -1902,7 +1886,7 @@ bool dockTakeoffFromDriver(fpga::Tile &driver_tile, const NodeMask &output_local
             return true;
         joined = occupied_takeoff
             ? search.blockedStart(local, occupied_takeoff)
-            : search.next(driver_tile, fpga::CB_NODE_LOCAL, local, start, 0, nullptr);
+            : search.next(driver_tile, fpga::CB_NODE_LOCAL, local, 0, nullptr);
         return joined;
     });
     return joined;
@@ -2419,8 +2403,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             if (!source.tile || !source.tile->cb_type ||
                 node.usesSource(*source.tile, source.src))
                 return false;
-            if (source.tile == node.tile ||
-                node.tileVisits(*source.tile) < COMBINATORIAL_TILE_VISIT_LIMIT)
+            if (source.tile == node.tile || RouteTileVisit::available(source.tile))
                 return true;
             ++result.tile_visit_reject_count;
             return false;
@@ -2441,11 +2424,12 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
         {
             const auto &source = (*incoming)[at];
             if (!source.tile || !source.tile->cb_type ||
-                node.usesSource(*source.tile, source.src) ||
-                (source.tile != node.tile &&
-                 node.tileVisits(*source.tile) >= COMBINATORIAL_TILE_VISIT_LIMIT))
+                node.usesSource(*source.tile, source.src))
                 return false;
             auto &tile = *source.tile;
+            const RouteTileVisit entrance{node.tile == &tile ? nullptr : &tile};
+            if (!entrance.accepted)
+                return false;
             tile.cb_type->ensureDerivedMasks();
             const auto &dsts = tile.cb_type->dsts_reaching_src.get(source.src).jump;
             if (fullSearch(dsts, 0, CB_MAX_NODES, [&](int dst)
@@ -2529,6 +2513,13 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             });
         });
     };
+
+    const RouteTileVisit start{&target_tile};
+    if (!start.accepted)
+    {
+        ++result.tile_visit_reject_count;
+        return result;
+    }
 
     result.probe_offset_used = probe_offset;
     fullSearch(pin_nodes, 0, CB_MAX_NODES, [&](int pin)
@@ -2622,16 +2613,6 @@ bool Docking::TerminalSearch::Frame::contains(
            (parent && parent->contains(candidate));
 }
 
-// Count entries into this Tile along the active terminal search path.
-// Called by Docking::TerminalSearch::Frame::tileVisits(), Docking::TerminalSearch::consider() and Docking::TerminalSearch::tried_compact_path().
-// Tile entrances depend on transitions between neighboring frames along this path.
-unsigned Docking::TerminalSearch::Frame::tileVisits(const fpga::Tile &tile) const
-{
-    const unsigned entrance =
-        node.tile == &tile && (!parent || parent->node.tile != &tile);
-    return entrance + (parent ? parent->tileVisits(tile) : 0);
-}
-
 // Append terminal search nodes from the root through the current frame.
 // Called by Docking::TerminalSearch::Frame::appendNodes(), Docking::TerminalSearch::trace() and endpointNodes().
 // Each parent supplies a different node that must precede the child in the output.
@@ -2689,8 +2670,7 @@ void Docking::TerminalSearch::retain_typed_diagnostic(
 bool Docking::TerminalSearch::tried_compact_path(
     int dst, const Frame &frame, fpga::Tile &target, int pin)
 {
-    if (frame.size > 3 || frame.tileVisits(target) != 1 ||
-        frame.node.tile != &target ||
+    if (frame.size > 3 || frame.node.tile != &target ||
         (frame.parent && frame.node.type != fpga::CB_NODE_JOINT) ||
         (frame.size == 3 &&
          (frame.parent->node.tile != &target ||
@@ -2724,8 +2704,7 @@ void Docking::TerminalSearch::consider(
 
     const BackwardTerminalNode predecessor{tile, type, node};
     // Resolved LOCAL connections can leave the nominal Grounding square.
-    if ((tile != current.node.tile &&
-         current.tileVisits(*tile) >= COMBINATORIAL_TILE_VISIT_LIMIT) ||
+    if ((tile != current.node.tile && !RouteTileVisit::available(tile)) ||
         (type == fpga::CB_NODE_DST &&
          tried_compact_path(node, current, target, pin)) ||
         current.contains(predecessor))
@@ -2815,10 +2794,18 @@ bool Docking::TerminalSearch::trace(
     if (remaining_ingress_expansions == 0)
         return true;
 
+    const auto &current = frame.node;
+    const RouteTileVisit entrance{
+        !frame.parent || frame.parent->node.tile != current.tile ? current.tile : nullptr};
+    if (!entrance.accepted)
+    {
+        ++result.tile_visit_reject_count;
+        return false;
+    }
+
     --remaining_expansions;
     --remaining_ingress_expansions;
     countRouteSearchExpansion(RouteSearchEngine::docking_backward);
-    const auto &current = frame.node;
     if (current.type == fpga::CB_NODE_DST)
     {
         const auto *incoming = resolveBackwardSources(

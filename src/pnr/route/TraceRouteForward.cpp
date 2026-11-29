@@ -7,6 +7,7 @@
 #include "Docking.h"
 #include "InputRepairBudget.h"
 #include "RouteTaskTiming.h"
+#include "RouteTileVisit.h"
 #include "TraceRouteCommon.h"
 
 #include <algorithm>
@@ -198,6 +199,13 @@ bool TraceRouteForward::next(fpga::Coord aim,
                              size_t depth, size_t same_tile_depth,
                              bool terminal_only)
 {
+    const RouteTileVisit visit{same_tile_depth == 1 ? &tile : nullptr};
+    if (!visit.accepted)
+    {
+        ++tile_visit_rejects;
+        return false;
+    }
+
     // Sample the stage during transit even after Grounding has spent its allowance.
     if ((depth == 1 || (expansions_used & 255) == 0) && docking->searchStopped())
     {

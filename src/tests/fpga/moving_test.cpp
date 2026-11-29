@@ -2484,7 +2484,9 @@ void moving_forward_internal_local_controls() {
     }
 }
 
-void moving_forward_distinct_nodes_may_revisit_tile() {
+// Check the two-entrance cap on Moving's active forward path and its legal sibling.
+// Called by the moving_distinct_node_revisit and aggregate Moving test dispatchers.
+void moving_forward_limits_tile_entrances() {
     ForwardMovingMesh mesh(4);
     mesh.tile(0).cb.dst_busy.jump = bit(0);
     mesh.edge(0, 0, 10, 1, 1);
@@ -2500,15 +2502,20 @@ void moving_forward_distinct_nodes_may_revisit_tile() {
             reached_third |= tile.coord.x == 0 && dst == 4;
             return tile.coord.x == 0 && dst == 4;
         }});
-    // Moving is angle-driven, so distinct resources in a previously reached
-    // CB remain eligible. Only bounded combinatorial docking uses visit caps.
-    require(result.success && reached_third && result.tile_visit_rejects == 0 &&
+    require(!result.success && !reached_third && result.tile_visit_rejects == 1 &&
                 result.expanded <= 17,
-            "angle-led Moving rejected a distinct node on its third tile visit");
+            "Moving offered a third Tile entrance to Grounding");
     require(mesh.tile(0).cb.dst_busy.jump == bit(0) &&
                 mesh.tile(0).cb.src_busy.jump == NodeMask{},
             "revisited Moving path left speculative occupancy");
-    // A retained prefix also must not turn its tile into a whole-CB blacklist.
+    bool reached_sibling = false;
+    result = pnr::routeForwardToPlacement({{&mesh.tile(0), 0, fpga::CB_NODE_DST}}, pnr::Docking{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
+            reached_sibling |= tile.coord.x == 0 && dst == 8;
+            return tile.coord.x == 0 && dst == 8;
+        }});
+    require(result.success && reached_sibling && result.expanded <= 17,
+            "Moving lost the sibling with a legal second Tile entrance");
+    // A retained prefix keeps its own leases while a distinct DST is reachable.
     // Its existing resources remain occupied while another DST is reachable.
     mesh.edge(0, 40, 41, 1, 42);
     mesh.edge(1, 42, 43, 0, 0);
@@ -2519,15 +2526,19 @@ void moving_forward_distinct_nodes_may_revisit_tile() {
         crossbar({0,0}, {1,0}, 40, 41, 42, 0),
         crossbar({1,0}, {0,0}, 42, 43, 0, 1)};
     bool revisited_root = false;
-    result = pnr::routeForwardToPlacement({{&mesh.tile(0), 0, fpga::CB_NODE_DST}}, pnr::Docking{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
+    const pnr::Docking docking{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
             revisited_root |= tile.coord.x == 0 && dst != 0;
             return tile.coord.x == 0 && dst == 2;
-        }});
-    require(result.success && revisited_root && result.tile_visit_rejects == 0 &&
-                result.expanded <= 17,
-            "angle-led Moving treated the retained prefix as a tile blacklist");
+        }};
+    pnr::TraceRouteForward continuation;
+    continuation.docking = &docking;
+    require(continuation.run(&mesh.tile(0), fpga::CB_NODE_DST, 0, {-1, -1}, prefix.size()) &&
+                revisited_root && continuation.expanded <= 17,
+            "Moving lost a legal second Tile entrance on the active continuation");
     // Both successful probes restore temporary leases, including on CBs that
     // contain a committed prefix with other node numbers.
+    for (int x : {0, 1, 2, 3})
+        require(mesh.tile(x).route_visits == 0, "Moving left an active Tile entrance");
     require(mesh.tile(0).cb.dst_busy.jump == bit(0) && mesh.tile(0).cb.src_busy.jump == bit(41) &&
                 mesh.tile(1).cb.dst_busy.jump == bit(42) && mesh.tile(1).cb.src_busy.jump == bit(43) &&
                 mesh.tile(2).cb.dst_busy.jump == NodeMask{} && mesh.tile(2).cb.src_busy.jump == NodeMask{} &&
@@ -7651,6 +7662,8 @@ void repeated_source_repair_merges_deferred_siblings()
 
 // Dispatch the selected Moving fixture or run the standard Moving checks.
 // Used by the moving_test executable and its CTest registrations.
+// Run one named Moving regression or the aggregate Moving fixture.
+// Called by CTest's Moving test entries and direct moving_test invocations.
 int main(int argc, char** argv)
 {
     try {
@@ -7797,7 +7810,7 @@ int main(int argc, char** argv)
             else if (test == "moving_local_seed_remote_sink")
                 moving_local_only_seed_routes_remote_sink();
             else if (test == "moving_distinct_node_revisit")
-                moving_forward_distinct_nodes_may_revisit_tile();
+                moving_forward_limits_tile_entrances();
             else if (test == "forward_growth") moving_forward_growth_visits_only_reached_tiles();
             else if (test == "forward_exhaustion") moving_forward_exhaustion_reports_every_exit();
             else if (test == "forward_path_metadata") moving_forward_paths_preserve_metadata();
@@ -7936,7 +7949,7 @@ int main(int argc, char** argv)
         moving_forward_internal_local_controls();
         for (bool joint : {false, true})
             moving_destination_reuses_complete_input(false, false, joint, true);
-        moving_forward_distinct_nodes_may_revisit_tile();
+        moving_forward_limits_tile_entrances();
         moving_forward_exhaustion_reports_every_exit();
         moving_forward_trace_has_compact_path_storage();
         moving_forward_trace_never_restarts_depth();

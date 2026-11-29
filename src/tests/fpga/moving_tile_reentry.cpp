@@ -127,6 +127,8 @@ constexpr std::array<Point, 99> witness{{
 }};
 }
 
+// Check the production Repair entrance limit against a captured physical route.
+// Called by the source_tile_reentry Moving test dispatcher.
 void moving_source_physical_tile_reentry() {
     auto& device = fpga::Device::current();
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
@@ -212,8 +214,10 @@ void moving_source_physical_tile_reentry() {
     auto audit = [&] {
         for (const auto& [coord,id] : boxes) {
             std::ostringstream details;
+            auto& tile = *device.getTile(coord.first, coord.second);
+            check(tile.route_visits == 0, "captured witness left an active Tile entrance");
             const auto result = fpga::auditTileCongestion(
-                *device.getTile(coord.first, coord.second), details, {&net});
+                tile, details, {&net});
             check(!result.orphan_leases && !result.missing_leases &&
                       !result.missing_registrations && !result.stale_registrations &&
                       !result.conflicting_driver_nodes,
@@ -225,14 +229,26 @@ void moving_source_physical_tile_reentry() {
               net.routes.empty() && sink.wires.empty(),
           "insufficient hop budget committed a partial witness");
     audit();
+    check(!fpga::routeUnboundNetFromSource(net, endpoints, output, input, {}, 512, 200, {}, incoming) &&
+              net.routes.empty() && sink.wires.empty(),
+          "Repair committed a path that enters Tile (4,19) three times");
+    audit();
+
+    // Put a Grounding pin at the second arrival of the repeated Tile.
+    input.from = {4, 19};
+    input.local = 3999;
+    auto& grounding_cb = *device.getTile(input.from.x, input.from.y)->cb_type;
+    grounding_cb.rememberNodeName(fpga::CB_NODE_LOCAL, input.local, "second_arrival_pin");
+    grounding_cb.dst_local[3848].local.setBit(input.local);
+    grounding_cb.rebuildOutgoingSrcs();
     check(fpga::routeUnboundNetFromSource(net, endpoints, output, input, {}, 512, 200, {}, incoming),
-          "free two-ended completion rejected a simple physical path with three box visits");
+          "Repair could not ground at the legal second Tile entrance");
     check(net.routes.size() == 1 && sink.wires.size() == 1 &&
               fpga::isRouteComplete(sink.wires.front()), "captured witness was not completely installed");
     size_t installed_hops = 0;
     for (const auto& wire : sink.wires.front())
         if ((wire.type == fpga::Wire::WIRE_CROSSBAR || wire.type == fpga::Wire::WIRE_ROUTE_EDGE) &&
             (wire.from.x != wire.to.x || wire.from.y != wire.to.y)) ++installed_hops;
-    check(installed_hops == hops, "completion changed the captured physical hop count");
+    check(installed_hops == 29, "completion changed the hop count to the second Tile entrance");
     audit();
 }

@@ -78,6 +78,8 @@ struct Tile
 
     CBState cb;
     CBType* cb_type = nullptr;
+    const rtl::Net *last_route_net = nullptr;
+    uint8_t route_visits = 0;
     bool sparse = false;  // load-time neighborhood classification of the owning crossbar
     NodeMask incoming_dst_nodes;  // destination nodes reached by physical jumps into this route tile
     TileType* tile_type = nullptr;

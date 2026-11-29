@@ -503,10 +503,6 @@ struct Docking
             // Called by Docking::TerminalSearch::Frame::contains() and Docking::TerminalSearch::consider().
             // Cycle detection compares the full typed node against each ancestor frame.
             bool contains(const BackwardTerminalNode &candidate) const;
-            // Count entries into this Tile along the active terminal search path.
-            // Called by Docking::TerminalSearch::Frame::tileVisits(), Docking::TerminalSearch::consider() and Docking::TerminalSearch::tried_compact_path().
-            // Tile entrances depend on transitions between neighboring frames along this path.
-            unsigned tileVisits(const fpga::Tile &tile) const;
             // Append terminal search nodes from the root through the current frame.
             // Called by Docking::TerminalSearch::Frame::appendNodes(), Docking::TerminalSearch::trace() and endpointNodes().
             // Each parent supplies a different node that must precede the child in the output.

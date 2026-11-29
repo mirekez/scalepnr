@@ -195,7 +195,8 @@ struct TraceRouteBackward
     bool next(fpga::Tile &arrival_tile, int arrival_dst,
               fpga::Coord source_hint, BackwardResolveIndex &index,
               std::ostream *decisions, BackwardTakeoffRoute &result,
-              bool &stopped, const TerminalIngress &ingress, size_t depth);
+              bool &stopped, const TerminalIngress &ingress, size_t depth,
+              bool entering_tile);
 
     // Finish only at the driver on an occupied first jump.
     // Called by TraceRouteBackward::next().
