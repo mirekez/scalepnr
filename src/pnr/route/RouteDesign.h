@@ -3,6 +3,7 @@
 #include "RouteMoving.h"
 #include "RouteRepair.h"
 #include "RoutePreemption.h"
+#include "RouteDiagnostic.h"
 
 #include "Clocks.h"
 #include "Design.h"
@@ -1238,6 +1239,7 @@ class TaskCongestionDiagnostic
     std::chrono::steady_clock::time_point started;
     std::clock_t cpu_started = 0;
     size_t searches_before = 0, pops_before = 0, cuts_before = 0;
+    RouteSearchCounts engine_expansions_before;
 
     // Write the net and endpoints that define the current diagnostic task.
     // Called by TaskCongestionDiagnostic::refresh().

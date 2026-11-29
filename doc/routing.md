@@ -379,8 +379,11 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
    9.3. preempt_fanout_branch: **Preempt a branch Takeoff.**
      `routeFanoutConnection()` calls `traceFixedConnection()` from an
      existing source-connected DST. The first jump from that DST is subject
-     to `preemptTakeoff()` as in item 9.2. For a new sink placement,
-     `moveUnfinishedCell()` uses `visitTakeoffJumps()` to find a candidate
+     to `preemptTakeoff()` as in item 9.2. When the first jump lands on the
+     sink's Grounding DST, Docking can prove that jump as a Takeoff cut if
+     the input LOCAL and the rest of the Grounding path are free. The cut
+     then checks the transit owners of the jump and its landing. For a new
+     sink placement, `moveUnfinishedCell()` uses `visitTakeoffJumps()` to find a candidate
      jump. Its placement probe checks Grounding from the exact landing to the
      new input LOCAL before the cut. The same probe is used if the move starts
      from a mapped driver LOCAL. A branch keeps its existing branch point.
@@ -431,7 +434,8 @@ Prepare the device's backward direction and Crossbar tables at Moving stage
 entry, before starting an ordinary net attempt.
 An expired attempt follows the failure rules above.
 At expiration, log the active connection and its enclosing tasks with their
-CPU times before returning from the search.
+CPU times and states expanded by each routing engine before returning from
+the search.
 
 #### Loop prevention
 
@@ -986,6 +990,10 @@ reuse earlier Tiles when necessary, rather than clustering suffixes in one CB.
 Fork usage is recovered from completed routes when the branch index is rebuilt.
 First try a source-connected arrival on the sink Crossbar when local search
 can Ground to the mapped input using free resources.
+If the input maps to one Crossbar and every usable compact Grounding entry is
+occupied, check whether a saturated retained branch can make one eligible
+Takeoff cut and land directly on one of those entries. Try that branch before
+tracing remote detours.
 The source Tile is a last-resort fallback: the already connected driver output
 may drive another free Takeoff without removing its existing trunk, but must
 not consume a new Takeoff while an earlier downstream attempt can succeed.

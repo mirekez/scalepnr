@@ -170,8 +170,6 @@ void checkDeadlineAfterPublishedMove()
 // Check the cancelled input identity and the two routes already published by Moving.
 // Called by case713() for cancellation during the nested placed probe.
 
-// Stop the parent destination task when its published driver's output hits the deadline.
-// Called by case713() after cancellation inside recursive Moving Trunks.
 void checkDeadlineOnNestedOutput()
 {
     Mesh mesh;
@@ -219,11 +217,20 @@ void checkDeadlineOnNestedOutput()
     {
         return event.contains("DEADLINE_TASK") &&
                event.contains("operation='routeNetTask'") &&
-               event.contains(output_task.net_name);
-    }), "the deadline report omitted the active output connection");
+               event.contains(output_task.net_name) &&
+               event.contains("moving_destination_expanded=0");
+    }), "the deadline report omitted the active output or included its parent's search work");
+    require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
+    {
+        return event.contains("DEADLINE_TASK") &&
+               event.contains("operation='Moving forward placement'") &&
+               event.contains(trigger_task.net_name) &&
+               event.contains("moving_destination_expanded=") &&
+               !event.contains("moving_destination_expanded=0");
+    }), "the deadline report omitted the parent's completed Moving trace work");
     mesh.audit();
 }
-// Expire the output's placed Repair probe and check both the live trace and the returned failure.
+// Expire the output's placed probe and verify the engine counts for both active scopes.
 // Called by case713() after checking cancellation inside recursive Moving Trunks.
 
 // Expire Moving destinations between selecting a forward anchor and entering its Crossbar.

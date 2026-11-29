@@ -328,22 +328,15 @@ class RouteSearchStageReport
 
     }
 
-    // Print per-engine search counts for the specified stage interval.
-    // Called by RouteSearchStageReport::enter(), RouteSearchStageReport::monitor() and RouteSearchStageReport::reportWatchdog().
-    // Each engine has its own name, elapsed time and counter delta to report.
     void print(std::string_view event, const RouteSearchCounts &totals,
                Clock::time_point now)
     {
-        static constexpr std::array<std::string_view, route_search_engine_count>
-            names{"trace_backward", "trace_forward", "docking_forward",
-                  "docking_backward", "repair_fast", "repair_full",
-                  "moving_destination", "moving_trunk"};
         std::string line = std::format(
             "ROUT_SEARCH_STATS stage=\"{}\" event={} interval_s={:.3f}",
             stage, event,
             std::chrono::duration<double>(now - last_report_time).count());
         for (size_t i = 0; i < totals.size(); ++i)
-            line += std::format(" {}(interval={},stage={},global={})", names[i],
+            line += std::format(" {}(interval={},stage={},global={})", route_search_engine_names[i],
                                 totals[i] - last_report[i],
                                 totals[i] - stage_start[i], totals[i]);
         std::println(stdout, "\n{}", line);
@@ -351,6 +344,9 @@ class RouteSearchStageReport
         last_report = totals;
         last_report_time = now;
     }
+    // Print per-engine search counts for the specified stage interval.
+    // Called by RouteSearchStageReport::enter(), RouteSearchStageReport::monitor() and RouteSearchStageReport::reportWatchdog().
+    // Each engine has its own name and counter deltas to report.
 
     RouteSearchStageReport *previous;
     std::string_view stage;
@@ -4135,10 +4131,6 @@ namespace pnr::route_detail
 // retain their own net identity in the trace without consuming another cycle.
 // Used by ordinary routing, Fanouts, Moving, and blocking route repair.
 
-// Start a diagnostic attempt and save the enclosing route task's attempt identifier.
-// Called by RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),
-// RouteDesign::repairCutRoute(), RouteDesign::routeDistributedLocalTask(),
-// RouteDesign::routeFanoutConnection() and RouteDesign::routeNetTaskImpl().
 TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
                          const RouteDesign::RouteTask &task,
                          const char *operation,
@@ -4159,6 +4151,7 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
     searches_before = router.route_stats.route_searches;
     pops_before = router.route_stats.search_pops;
     cuts_before = router.route_stats.preempt_success;
+    engine_expansions_before = routeSearchCounts();
     if (record_attempt)
         router.rememberFailureDecision(
             std::format("BEGIN parent={} operation=\"{}\" net=\"{}\"",
@@ -4166,6 +4159,8 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
     current = this;
     refresh();
 }
+// Record the attempt identity, CPU time and live engine counters at entry.
+// Called by moveUnfinishedCellImpl(), moveUnfinishedTrunkImpl(), repairCutRoute(), routeDistributedLocalTask(), routeFanoutConnection() and routeNetTaskImpl().
 
 // Start the selected congestion trace while its diagnostic trigger is active.
 // Called by RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::TaskCongestionDiagnostic().
@@ -4251,9 +4246,6 @@ bool TaskCongestionDiagnostic::tracingSourceInput() const
     return trace && (timeout_trace || sampled_source_input);
 }
 
-// Log the live connection and its enclosing CPU time in the failure history before unwinding.
-// Called by RouteDesign::routeStageSearchCancelled() and the expiration reporter in BlockingRouteRepair.
-// Walk the task stack because each scope has its own endpoint identity and timing.
 void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
 {
     if (!current)
@@ -4261,6 +4253,7 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
 
     const auto now = std::chrono::steady_clock::now();
     const auto cpu_now = std::clock();
+    const auto engine_expansions = routeSearchCounts();
     for (auto *scope = current; scope; scope = scope->previous)
     {
         const auto &task = scope->task;
@@ -4288,11 +4281,17 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
                 scope->router.route_stats.route_searches - scope->searches_before,
                 scope->router.route_stats.search_pops - scope->pops_before,
                 scope->router.route_stats.preempt_success - scope->cuts_before);
+        for (size_t i = 0; i < engine_expansions.size(); ++i)
+            summary += std::format(" {}_expanded={}", route_search_engine_names[i],
+                                   engine_expansions[i] - scope->engine_expansions_before[i]);
         PNR_LOG("ROUT", "{}\n", summary);
         scope->router.rememberFailureDecision(std::move(summary));
     }
 
 }
+// Record the active connection's CPU time and search expansions before unwinding.
+// Called by RouteDesign::routeStageSearchCancelled() and BlockingRouteRepair's net budget reporter.
+// Each nested connection has its own starting clock and independent deltas for each engine.
 
 // Close the task's diagnostic trace and hand watchdog accounting to its repair scope.
 // Called on scope exit in RouteDesign::moveUnfinishedCellImpl(), RouteDesign::moveUnfinishedTrunkImpl(),

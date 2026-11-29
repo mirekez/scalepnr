@@ -410,8 +410,6 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
     return fullSearch(search, {{&tile, CB_NODE_LOCAL, pin}, nullptr});
 }
 
-// Join the forward anchor to a mapped input or to the exact DST of its retained suffix.
-// Called by dockGrounding().
 DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                                 const std::string &anchor_wire,
                                 fpga::Tile &target_tile, NodeMask pin_nodes,
@@ -755,10 +753,12 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 const bool reserved =
                     options.reserved_terminal_joints.testBit(entry.joint) ||
                     options.reserved_terminal_joints.testBit(entry.joint2);
-                const bool busy = reserved || target_tile.cb.dst_busy.jump.testBit(entry.dst) ||
+                const bool busy_landing = target_tile.cb.dst_busy.jump.testBit(entry.dst);
+                const bool busy_terminal = reserved ||
                     target_tile.cb.local_busy.local.testBit(pin) ||
                     !terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
                                                        target_tile.cb.joint_busy.jump);
+                const bool busy = busy_landing || busy_terminal;
                 const DockingHop root{&target_tile, entry.dst,
                                       terminal.front().dst_wire_name, nullptr, {}, terminal};
                 if (nearby)
@@ -773,14 +773,23 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                         remember(root, busy ? "blocked_seed" : "seed");
                     }
 
-                    if (!busy && !result.success)
+                    if (!busy_terminal && !result.success)
                     {
-                        if (!options.source_local && root.tile == &anchor_tile &&
-                            root.dst == anchor_node)
+                        const bool cut_landing = busy_landing && !landings &&
+                                                 options.allow_takeoff_preemption;
+                        if (!busy_landing && !options.source_local &&
+                            root.tile == &anchor_tile && root.dst == anchor_node)
                             finish(root, false);
-                        else if (options.max_depth > 0 && !InputRepairBudget::stopped())
+                        else if ((!busy_landing || cut_landing) && options.max_depth > 0 &&
+                                 !InputRepairBudget::stopped())
                             if (const auto *incoming = sources_for(root))
-                                try_nearby(try_nearby, root, *incoming, landings);
+                            {
+                                // Only the first Takeoff may cut its exact landing DST.
+                                if (cut_landing)
+                                    try_anchor(root, *incoming, false, true);
+                                else
+                                    try_nearby(try_nearby, root, *incoming, landings);
+                            }
                     }
 
                     return landings && (result.success || options.stopped());
@@ -853,6 +862,8 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
 
     return result;
 }
+// Prove Grounding from a forward anchor, including a busy terminal DST reached by its first jump.
+// Called by dockGrounding().
 
 // A single forward search joins one mapped driver Tile to an existing suffix.
 struct DriverDockingSearch

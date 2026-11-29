@@ -126,6 +126,79 @@ void checkGroundingFromLaterSibling()
 // Ground a new Fanout from a later sibling through two free JOINTs on the common Crossbar.
 // Called by case22().
 
+enum class FanoutGrounding { occupied_landing, leased_joint, free_landing };
+
+void checkOccupiedFanoutTakeoffLanding(FanoutGrounding grounding)
+{
+    Mesh mesh;
+    const Coord source{0, 1}, far{1, 1}, branch{7, 5}, trunk_sink{9, 8}, target{8, 5};
+    constexpr int free_dst = landing_node + 1;
+    auto trunk = connection(mesh, source, trunk_sink);
+    const auto trunk_path = mesh.line({source, far, branch, trunk_sink});
+    auto &load = mesh.cell(target, "fanout_load", {{"I0", false}});
+    mesh.net(*trunk.from, "O", load, "I0", "request");
+    auto request = mesh.task(*trunk.net, *trunk.from, load);
+    request.fanout = true;
+    for (int lane = 1; lane <= 5; ++lane)
+        mesh.jump(far, {lane + 1, 0}, landing_node, landing_node, lane);
+
+    const auto occupied = mesh.jump(branch, target, landing_node, landing_node, 2);
+    auto victim = occupyJump(mesh, occupied);
+    Route expected{trunk_path[0], trunk_path[1]};
+    Wire takeoff = occupied;
+    if (grounding == FanoutGrounding::free_landing)
+    {
+        mesh.arc(target, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_LOCAL, input_local);
+        takeoff = mesh.jump(far, target, landing_node, free_dst, 6);
+    }
+    else
+        expected.push_back(trunk_path[2]);
+    for (auto &fragment : expected)
+        fragment.shared = true;
+    takeoff.pos = pnr::route_detail::ROUTE_POS_FORK;
+    takeoff.owns_dst = false;
+    expected.push_back(takeoff);
+    mesh.ground(expected, target, takeoff.dst, input_local,
+                grounding == FanoutGrounding::leased_joint ? background_joint : -1);
+    mesh.finalize();
+    mesh.store(trunk, trunk_path);
+    auto &router = mesh.router;
+    router.fanout_stage = true;
+    router.complete_routes_only = true;
+    router.route_preemption_enabled = router.fanout_preemption_enabled = true;
+
+    if (grounding == FanoutGrounding::leased_joint)
+    {
+        require(!router.routeFanoutTask(request) && router.route_stats.preempt_success == 0,
+                "Fanout cut a Takeoff with an occupied Grounding JOINT");
+        expectPath(mesh.route(victim.task), victim.original);
+        expectPath(mesh.route(trunk), trunk_path);
+        mesh.audit();
+        return;
+    }
+
+    const auto searches_before = router.route_stats.route_searches;
+    require(router.routeFanoutTask(request), "the occupied one-hop Fanout did not Ground");
+    expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(trunk), trunk_path);
+    if (grounding == FanoutGrounding::free_landing)
+    {
+        require(router.route_stats.preempt_success == 0, "Fanout cut instead of using the free Grounding");
+        expectPath(mesh.route(victim.task), victim.original);
+    }
+    else
+    {
+        require(router.route_stats.preempt_success == 1, "the requesting Fanout did not cut the exact Takeoff");
+        require(router.routeTaskIsComplete(victim.task) || router.repairRestartQueued(victim.task),
+                "the cut transit was neither repaired nor queued");
+    }
+    require(router.route_stats.route_searches - searches_before == 1,
+            "Fanout traced other branches before the exact first hop");
+    mesh.audit();
+}
+// Try an occupied one-hop Fanout before tracing other branches when its landing can Ground.
+// Called by case22() for an eligible transit cut, a leased Grounding JOINT and a free alternate landing.
+
 void checkOtherLandingsAfterExpansionLimit()
 {
     using namespace fpga;
@@ -174,9 +247,12 @@ void case22()
     checkExhaustedTrace(false);
     checkExhaustedTrace(true);
     checkGroundingFromLaterSibling();
+    checkOccupiedFanoutTakeoffLanding(FanoutGrounding::occupied_landing);
+    checkOccupiedFanoutTakeoffLanding(FanoutGrounding::leased_joint);
+    checkOccupiedFanoutTakeoffLanding(FanoutGrounding::free_landing);
     checkOtherLandingsAfterExpansionLimit();
 }
-// Exercise continuation, local Fanout Grounding and budget-bounded physical landings.
+// Exercise continuation, local and occupied Fanout Grounding, and budget-bounded physical landings.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward.
 
 } // namespace routing_engines
