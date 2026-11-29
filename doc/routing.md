@@ -28,7 +28,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      to a physically connected DST in the sink Crossbar. Compact entries
      give the angle-guided trace its first starts. `Docking::TerminalSearch`
      uses `fullSearch()` for longer LOCAL and JOINT paths in that Crossbar,
-     including directed SRC-to-JOINT arcs with a free SRC. The backward trace
+     including directed SRC-to-JOINT arcs with a free SRC. Follow only typed
+     nodes reachable from some DST. The backward trace
      continues from the selected DST toward the driver. See item 3.1 for
      Basic's Grounding to an anchor outside the sink Crossbar.
    1.2. trace_backward: **Fast transit through a Crossbar.** `TraceRouteBackward::next()` uses
