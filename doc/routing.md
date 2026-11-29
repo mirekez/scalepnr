@@ -183,6 +183,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      carrying the same signal. Index up to three free forward hops within the
      shared GAP allowance. At each reverse landing, check every incoming jump
      for an exact join to those DSTs before following angle-ranked predecessors.
+     If every usable departure at the anchor is a same-source jump inside the
+     square, follow those jumps first. Check for a reverse join once an arrival
+     offers a free departure or a shared jump out of the square.
      When the anchor is the sole join, the
      last reverse hop checks its exact Tile and DST. The forward engine checks
      each jump and its ownership before Repair inserts the replacement.
