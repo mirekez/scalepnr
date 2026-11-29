@@ -19,7 +19,7 @@ The production Moving connection entry point owns the search and its limits.
 
 The engine resolves both captured Takeoffs from the driver's output mapping.
 The forward trace reaches the Grounding window and does Grounding work.
-Global Docking expansion counts match the production connection summary.
+Global Docking expansion counts match the summary's window and typed terminal work.
 A separate combinational search in an exhausted transit Tile breaks that equality.
 A successful probe must return with a complete connection.
 The fixture uses the same production limits as other Moving connections.
@@ -27,4 +27,4 @@ The fixture uses the same production limits as other Moving connections.
 ## History
 
 Extracted from a recurring input stall in the 50K benchmark.
-The replay calls the production Moving engine with real endpoint mappings.
+Typed terminal work gained its own counter when placed Moving added typed Grounding.

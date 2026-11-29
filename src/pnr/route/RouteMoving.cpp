@@ -1855,7 +1855,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     std::vector<BlockedTerminal> blocked_terminals;
     size_t terminal_probes = 0, docking_calls = 0, docking_forward = 0,
-           docking_backward = 0;
+           docking_backward = 0, typed_grounding = 0;
     const int radius = io_endpoint ? 12 : fpga::GROUNDING_RADIUS;
     size_t docking_expansions = fixed_trace_budget * dockingHopLimit(radius);
     auto remember_terminal =
@@ -1906,6 +1906,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     terminal.clear();
                     if (!canUseLocalInput(tile.cb, dst, pin, {}, owned))
                         return false;
+                    const auto &backward_expansions = route_search_expansions[
+                        static_cast<size_t>(RouteSearchEngine::docking_backward)];
+                    const auto before = backward_expansions.load(std::memory_order_relaxed);
                     const bool grounded = Docking::visitLocalEndpoint(
                         tile, pin, LocalSearchDirection::input,
                         [&](const BackwardTerminalNode &node)
@@ -1934,6 +1937,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                             terminal.push_back(endpoint(tile, pin));
                             return SearchStep::done;
                         });
+                    typed_grounding += backward_expansions.load(std::memory_order_relaxed) - before;
                     if (!grounded)
                         terminal.clear();
                     return !terminal.empty();
@@ -2069,7 +2073,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                      TraceRouteForward traced = {})
     {
         blocked_terminals.clear();
-        terminal_probes = docking_calls = docking_forward = docking_backward =
+        terminal_probes = docking_calls = docking_forward = docking_backward = typed_grounding =
             0;
         const auto started = std::chrono::steady_clock::now();
         connection_event(std::format(
@@ -2178,7 +2182,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             "CONNECTION_END phase={} net=\"{}\" elapsed_ms={} anchors={} "
             "expanded={} edge_checks={} "
             "terminal_probes={} docking_calls={} docking_forward={} "
-            "docking_backward={} docking_left={} fragments={} "
+            "docking_backward={} typed_grounding={} docking_left={} fragments={} "
             "failed_states={} failure_cache_hits={} success={} cancelled={} budget_exhausted={} "
             "accepted_anchor={} snapshot_lookups={}",
             phase, task.net_name,
@@ -2186,7 +2190,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 std::chrono::steady_clock::now() - started)
                 .count(),
             starts.size(), traced.expanded, traced.edge_checks,
-            terminal_probes, docking_calls, docking_forward, docking_backward,
+            terminal_probes, docking_calls, docking_forward, docking_backward, typed_grounding,
             docking_expansions,
             traced.fragments.size(), traced.failed_states,
             traced.failure_cache_hits, traced.success, traced.cancelled, traced.budget_exhausted,
@@ -2434,7 +2438,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection and report retained-anchor setup work for selected nets.
+// Finish a placed Moving connection and report forward transit and Grounding work.
 // Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
