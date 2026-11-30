@@ -17,10 +17,10 @@ Its annotations follow the new typed endpoints.
 The old SRC and DST disappear from jump topology and presence masks.
 Physical arrivals and departures keep their jump roles and connectivity.
 The attached resource Tile follows the converted subtype.
-The first external landing and the return tap both retain their DST roles.
+The self-landing disappears from jump masks and reverse search.
+The external same-ID landing and the distinct return tap remain valid.
 The database audit verifies fixed-wire provenance for generated subtypes.
 It checks focused incoming jumps, termination, and dedicated LOCAL links.
-It also checks separate register Takeoffs and shared subtype storage.
 
 ## Running
 

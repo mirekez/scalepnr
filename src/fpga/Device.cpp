@@ -581,6 +581,37 @@ uint16_t cbBaseTypeId(const CBType* cb_type)
     return cb_type->base_type_id != CB_INVALID_TYPE_ID ? cb_type->base_type_id : cb_type->type_id;
 }
 
+bool removeSelfJumpLandings(CBType& type, const std::vector<CBType>& types)
+{
+    const auto is_self_landing = [&](int src, const CBType::ResolvedJump& entry) {
+        if (entry.delta != Coord{0, 0} || !entry.dsts.jump.testBit(src)) return false;
+        const auto* target = cbTypeById(types, entry.target_cb_type_id);
+        return target && cbBaseTypeId(target) == cbBaseTypeId(&type);
+    };
+    if (!std::ranges::any_of(type.dst_by_src.values, [&](const auto& row) {
+            return std::ranges::any_of(row.second, [&](const auto& entry) {
+                return is_self_landing(row.first, entry);
+            });
+        })) return false;
+
+    auto& jumps = type.dst_by_src.values.write();
+    for (auto& [src, entries] : jumps) {
+        std::erase_if(entries, [&](CBType::ResolvedJump& entry) {
+            if (is_self_landing(src, entry)) {
+                entry.dsts.jump.clearBit(src);
+                entry.dst_wires.erase(src);
+            }
+            return entry.dsts.jump == NodeMask{};
+        });
+    }
+    std::erase_if(jumps, [](const auto& row) { return row.second.empty(); });
+    type.rebuildOutgoingSrcs();
+    return true;
+}
+// Remove same-ID landings on the source Crossbar and refresh derived routing tables.
+// Called by Device::rebuildIncomingDstMasks() during Crossbar population.
+// Each entry has its own target type, displacement, destination mask and wire annotations.
+
 std::vector<std::string> physicalWireEndpointAliases(const std::string& name, CBNodeNameType node_type)
 {
     std::vector<std::string> aliases;
@@ -2983,6 +3014,7 @@ void Device::rebuildIncomingDstMasks(bool reclassify_internal_jumps)
                 }
                 Tile* target_route = routeTile(*target.tile);
                 if (target_route) {
+                    if (target_route == &source && target.dst_node == src) continue;
                     if (reclassify_internal_jumps && target_route == &source) {
                         const auto& local = candidates[source.cb_type->type_id];
                         if (std::binary_search(local.begin(), local.end(),
@@ -3054,13 +3086,19 @@ void Device::rebuildIncomingDstMasks(bool reclassify_internal_jumps)
         }
     }
 
+    // JOINT conversion needs the unfiltered pairs. Remove the remaining
+    // self-landings before publishing the graph to forward and reverse routing.
+    CBType::SharedDataPool shared_data;
+    for (CBType& type : cb_types)
+        if (removeSelfJumpLandings(type, cb_types)) type.shareCommonData(shared_data);
+
     for (Tile& tile : tile_grid) {
         tile.packing_input_limit = packingInputCapacity(countBits(tile.incoming_dst_nodes));
         tile.input_joint_reservations_initialized = false;
     }
 }
-// Record physical arrivals and classify same-wire continuations during subtype population.
-// Called by Device::applyTileConnSubtypes().
+// Record physical arrivals, classify same-wire continuations and remove self-landings.
+// Called by Device::applyTileConnSubtypes() and the numeric routing fixtures.
 
 void Device::loadTypeFromSpec(const std::string& spec_name, TechMap& map)
 {

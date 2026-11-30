@@ -1336,7 +1336,10 @@ one CB, the loader connects those roles with a zero-displacement numeric
 continuation. Their numeric IDs may differ. The final subtype uses one JOINT
 if that wire has only internal programmable connections. A fixed wire that
 leaves and returns to its source CB can connect distinct SRC and DST IDs
-through a zero-displacement jump.
+through a zero-displacement jump. After JOINT conversion, population removes
+landings with the same numeric ID as their SRC on the same CB. Reverse
+search indexes use the filtered links. Jumps to another CB can keep the
+same lane ID at both ends.
 
 Forward and backward routing must traverse these continuations. A same-CB
 step has no compass direction and does not count as leaving and revisiting a

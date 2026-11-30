@@ -882,12 +882,15 @@ void checkFixedWireReturnsToSourceCrossbar()
         tile.coord = tile.cb_coord = {x, 0};
         tile.tile_type = &tile_type;
         tile.cb_type = tile.cb.type = &type;
-        type.rememberNodeName(CB_NODE_DST, 1, "wire_1");
-        type.dst_local[1].local.setBit(2);
+        const int landing = x == 1 ? 0 : 1;
+        type.rememberNodeName(CB_NODE_DST, landing, "wire_1");
+        type.dst_local[landing].local.setBit(2);
     }
     auto& source_type = device.cb_types[0];
     source_type.rememberNodeName(CB_NODE_SRC, 0, "wire_0");
+    source_type.rememberNodeName(CB_NODE_DST, 0, "wire_0");
     source_type.local_src[0].jump.setBit(0);
+    source_type.dst_local[0].local.setBit(2);
     device.tileconn_rules = {
         {"crossbar_0", "crossbar_1", {1, 0}, {{"wire_0", "wire_1"}, {"wire_1", "wire_1"}}},
         {"crossbar_1", "crossbar_2", {1, 0}, {{"wire_1", "wire_1"}}},
@@ -904,17 +907,29 @@ void checkFixedWireReturnsToSourceCrossbar()
     const Tile& source = *device.getTile(0, 0);
     const Tile& first_landing = *device.getTile(1, 0);
     const auto targets = device.resolveJumpTargets(source, 0);
-    const auto has_landing = [&](const Tile& tile) {
+    const auto has_landing = [&](const Tile& tile, int dst) {
         return std::ranges::any_of(targets, [&](const TileJumpTarget& target) {
-            return target.tile == &tile && target.dst_node == 1;
+            return target.tile == &tile && target.dst_node == dst;
         });
     };
-    require(targets.size() == 2 && has_landing(first_landing) && has_landing(source),
-            "the fixed wire lost its return tap or exposed an additional inter-Tile fork");
-    require(source.incoming_dst_nodes.testBit(1) && source.cb_type->valid_dst_nodes.testBit(1),
-            "the same-Crossbar physical tap disappeared from the DST masks");
+    require(targets.size() == 2 && has_landing(first_landing, 0) && has_landing(source, 1),
+            "the fixed wire lost a physical landing or retained a self-landing");
+    require(!source.incoming_dst_nodes.testBit(0) && source.incoming_dst_nodes.testBit(1)
+                && first_landing.incoming_dst_nodes.testBit(0),
+            "incoming DST masks disagree with the filtered fixed wire");
+    auto backward = pnr::buildBackwardResolveIndex(device, source.coord, 2);
+    const auto has_predecessor = [&](const Tile& tile, int dst) {
+        const auto* previous = pnr::resolveBackwardSources(
+            backward, {tile.coord.x, tile.coord.y, dst});
+        return previous && std::ranges::any_of(*previous, [&](const auto& edge) {
+            return edge.tile == &source && edge.src == 0;
+        });
+    };
+    require(!has_predecessor(source, 0) && has_predecessor(source, 1)
+                && has_predecessor(first_landing, 0),
+            "reverse search lost a physical jump or retained the self-landing");
 }
-// Verify that a fixed wire exposes a return tap beyond its first switchable landing.
+// Verify that a fixed wire has two physical landings and no self-landing in either direction.
 // Called by main for the fpga.subtypes regression.
 
 void runA7SubtypeReverseTest()
@@ -1024,6 +1039,8 @@ void runA7SubtypeReverseTest()
                         + std::to_string(entry.delta.x) + "," + std::to_string(entry.delta.y) + ")");
                 const fpga::CBType& target_base = device.cb_types[entry.target_cb_type_id];
                 entry.dsts.jump.for_each_set_bit([&](int dst_node) {
+                    require(target != source || src_node != dst_node,
+                            "a populated Crossbar retains a same-ID self-landing");
                     if (entry.delta.x == 0 && entry.delta.y == 0) {
                         // Identity within a CB has no tileconn source line.
                         // Independently prove both PIP roles use the SAME raw
