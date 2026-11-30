@@ -304,8 +304,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      its sink can move. This includes logic admitted in an earlier run that
      Moving can reopen. Exhausting the probe lets Moving try another sink
      placement while the driver's new connections stay live.
-     When an enclosing repair holds a displaced Fanout's sink, trace its
-     mapped driver after the retained allowance is spent.
+     When an enclosing Repair holds a displaced Fanout's sink, try its mapped
+     driver after the retained trace fails. Check short detours from that
+     Takeoff before the ordinary forward depth can follow a longer corridor.
    7.11. **Nearby branches for placed inputs.** The forward Moving trace
      tries retained branch points in distance order from the sink Crossbar.
      Equal distances favor the shorter retained prefix.

@@ -261,8 +261,9 @@ inline int movingSourcePlacementRadius()
     return -1;
 }
 
-// Bound source-placement growth and retained-output docking.
-// Called by RouteDesign::tryCompleteMovingSourcePrefix(), with calls in docking_test.cpp and moving_test.cpp.
+// Bound source-placement growth and short fixed-endpoint traces during Moving.
+// Called by RouteDesign::tryCompleteMovingSourcePrefix() and traceMovingConnection(),
+// with calls in docking_test.cpp and moving_test.cpp.
 //
 // Fixed-driver input repair uses ordinary completion's hop bound. Count hops, not tiles.
 inline int movingSourceSearchDepth()

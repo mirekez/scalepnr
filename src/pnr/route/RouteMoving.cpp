@@ -2070,7 +2070,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
                      const auto &start_prefixes, bool immediate_only = false,
-                     TraceRouteForward traced = {})
+                     TraceRouteForward traced = {}, size_t hop_limit = fixed_trace_budget)
     {
         blocked_terminals.clear();
         terminal_probes = docking_calls = docking_forward = docking_backward = typed_grounding =
@@ -2168,7 +2168,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         ? &std::cout
                         : nullptr,
                     nullptr, prefix_size,
-                    RouteSearchEngine::moving_destination, fixed_trace_budget, true);
+                    RouteSearchEngine::moving_destination, hop_limit, true);
                 charge_forward_work(deeper.expansions_used);
                 deeper.expanded += traced.expanded;
                 deeper.edge_checks += traced.edge_checks;
@@ -2204,7 +2204,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                      traced.success, traced.cancelled);
         return traced;
     };
-    // Try immediate Grounding at the given starts, then trace longer paths if allowed.
+    // Try immediate Grounding at the given starts, then trace up to the caller's hop limit.
     // Called for the retained tree, the driver Takeoff and post-cut retries in traceMovingConnection().
 
     auto preempt_terminal = [&]()
@@ -2390,11 +2390,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         try_takeoff(anchors, result, false);
 
     const bool retained_limit_reached = task.fanout && result.budget_exhausted;
-    const bool sink_held_by_parent = retained_limit_reached && !has_relocation_fallback &&
-        router.active_route_repair && enclosingRepairUsesDriverFrom(
+    const bool sink_held_by_parent = task.fanout && !result.success &&
+        !has_relocation_fallback && router.active_route_repair && enclosingRepairUsesDriverFrom(
             router, destinationMoveCluster(*task.to), true);
-    // Give a held sink the ordinary multi-jump driver trace. A relocation
-    // probe keeps its existing immediate Takeoff after the retained limit.
+    // A relocation probe keeps its immediate Takeoff after the retained limit.
     const bool immediate_source_only = retained_limit_reached && !sink_held_by_parent;
     if (!result.success && (!result.cancelled || retained_limit_reached) &&
         !router.routeStageSearchCancelled() &&
@@ -2402,8 +2401,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     {
         if (!source_gathered)
             gather_source_starts();
-        result = trace(immediate_source_only ? "source_nearby" : "source_exit",
-                       source_starts, source_prefixes, immediate_source_only);
+        // Bound depth first so one promising exit cannot bury a short detour.
+        if (sink_held_by_parent)
+            result = trace("source_short_detour", source_starts, source_prefixes,
+                           false, {}, movingSourceSearchDepth());
+        if (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled()))
+            result = trace(immediate_source_only ? "source_nearby" : "source_exit",
+                           source_starts, source_prefixes, immediate_source_only);
         result_starts = &source_starts;
         result_prefixes = &source_prefixes;
         if (!immediate_source_only)
@@ -2460,7 +2464,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.14_moving_checks_later_grounding_before_detour.cpp,
 // 7.15_moving_branches_from_intra_crossbar_jump.cpp, 7.20_moving_validates_retained_prefix_once.cpp,
 // 7.21_moving_keeps_driver_probe_after_retained_limit.cpp,
-// 7.30_moving_grounds_occupied_takeoff_before_detour.cpp and
+// 7.30_moving_grounds_occupied_takeoff_before_detour.cpp,
+// 7.34_moving_checks_short_held_sink_detours.cpp and
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
