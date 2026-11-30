@@ -859,6 +859,126 @@ NodeMask CBType::materializeIntraCbContinuations()
     return sources;
 }
 
+std::vector<std::pair<uint16_t, uint16_t>> CBType::internalJumpCandidates() const
+{
+    std::map<uint16_t, uint16_t> pairs;
+    NodeMask seen_dsts, shared_dsts;
+    for (const auto& [wire, src] : src_nodes_by_name) {
+        auto match = dst_nodes_by_name.find(wire);
+        if (match == dst_nodes_by_name.end() || pairs.contains(src)) continue;
+        const auto dst = match->second;
+        const auto& entries = dst_by_src[src];
+        if (entries.empty() || !std::ranges::all_of(entries, [&](const ResolvedJump& entry) {
+                return entry.delta == Coord{0, 0}
+                    && entry.target_cb_type_id == (base_type_id == CB_INVALID_TYPE_ID ? type_id : base_type_id)
+                    && entry.dsts.jump == (NodeMask{0, 1} << dst);
+            })) continue;
+        if (seen_dsts.testBit(dst)) shared_dsts.setBit(dst);
+        seen_dsts.setBit(dst);
+        pairs.emplace(src, dst);
+    }
+    std::erase_if(pairs, [&](const auto& pair) { return shared_dsts.testBit(pair.second); });
+    return {pairs.begin(), pairs.end()};
+}
+// Find SRC/DST pairs whose only outgoing landing is their same-wire continuation.
+// Called by Device::rebuildIncomingDstMasks().
+// Wire-name matches and each SRC's resolved landing entries must be compared before selecting the numeric pair.
+
+void CBType::reclassifyInternalJumps(std::span<const std::pair<uint16_t, uint16_t>> pairs)
+{
+    NodeMask used_joints;
+    for (const auto& [key, name] : node_names)
+        if (key.type == CB_NODE_JOINT) used_joints.setBit(key.value);
+    for (const auto* table : {&local_joint, &src_joint, &dst_joint, &joint_joint})
+        for (const auto& [node, state] : table->values) used_joints |= state.joint;
+    for (const auto& [node, state] : joint_src.values) used_joints.setBit(node);
+    for (const auto& [node, state] : joint_joint.values) used_joints.setBit(node);
+    for (const auto& [node, state] : joint_local.values) used_joints.setBit(node);
+
+    std::map<uint16_t, uint16_t> src_joints, dst_joints;
+    for (const auto& [src, dst] : pairs) {
+        const int index = (~used_joints).firstSetBit();
+        PNR_ASSERT(index >= 0, "no joint slot for internal wire in '{}'", name);
+        const auto joint = static_cast<uint16_t>(index);
+        used_joints.setBit(joint);
+        src_joints.emplace(src, joint);
+        dst_joints.emplace(dst, joint);
+
+        const auto move_incoming = [&](auto& jumps, auto& joints) {
+            for (auto& [node, state] : jumps.values.write()) {
+                if (state.jump.testBit(src)) {
+                    state.jump.clearBit(src);
+                    joints[node].joint.setBit(joint);
+                }
+            }
+        };
+        const auto outward = std::as_const(*this).src_joint[src].joint;
+        move_incoming(local_src, local_joint);
+        move_incoming(dst_src, dst_joint);
+        move_incoming(joint_src, joint_joint);
+        const CBType& view = *this;
+        if (view.dst_src[dst].jump != NodeMask{}) joint_src[joint].jump |= view.dst_src[dst].jump;
+        if (view.dst_local[dst].local != NodeMask{}) joint_local[joint].local |= view.dst_local[dst].local;
+        const NodeMask onward = view.dst_joint[dst].joint | outward;
+        if (onward != NodeMask{}) joint_joint[joint].joint |= onward;
+        dst_src.values.erase(dst);
+        dst_local.values.erase(dst);
+        dst_joint.values.erase(dst);
+        src_joint.values.erase(src);
+        dst_by_src.values.erase(src);
+        src_priority_deltas.erase(src);
+
+        if (const auto* wire = nodeName(CB_NODE_SRC, src))
+            rememberNodeName(CB_NODE_JOINT, joint, *wire);
+        node_names.erase({CB_NODE_SRC, src});
+        node_names.erase({CB_NODE_JUMP, src});
+        node_names.erase({CB_NODE_DST, dst});
+    }
+    const auto move_names = [&](auto& names, const auto& joints) {
+        std::erase_if(names.write(), [&](const auto& item) {
+            const auto found = joints.find(item.second);
+            if (found == joints.end()) return false;
+            joint_nodes_by_name.try_emplace(item.first, found->second);
+            return true;
+        });
+    };
+    move_names(src_nodes_by_name, src_joints);
+    move_names(dst_nodes_by_name, dst_joints);
+    auto& annotations = conn_names.write();
+    std::vector<decltype(annotations.extract(annotations.begin()))> moved;
+    const auto reclassify_endpoint = [&](uint16_t& type, uint16_t& node) {
+        if (type != CB_NODE_SRC && type != CB_NODE_DST) return;
+        const auto& joints = type == CB_NODE_SRC ? src_joints : dst_joints;
+        if (auto found = joints.find(node); found != joints.end()) {
+            type = CB_NODE_JOINT;
+            node = found->second;
+        }
+    };
+    for (auto it = annotations.begin(); it != annotations.end();) {
+        auto key = it->first;
+        reclassify_endpoint(key.from_type, key.from_value);
+        reclassify_endpoint(key.to_type, key.to_value);
+        if (key == it->first) {
+            ++it;
+            continue;
+        }
+        auto item = annotations.extract(it++);
+        item.key() = key;
+        moved.push_back(std::move(item));
+    }
+    for (auto& item : moved) {
+        auto result = annotations.insert(std::move(item));
+        if (!result.inserted)
+            for (const auto& alias : result.node.mapped())
+                rememberConnName(CBNodeNameType(result.position->first.from_type),
+                    result.position->first.from_value, CBNodeNameType(result.position->first.to_type),
+                    result.position->first.to_value, alias.from.str(), alias.to.str());
+    }
+    rebuildOutgoingSrcs();
+}
+// Replace each selected same-wire continuation with a JOINT and preserve its PIP annotations.
+// Called by Device during final Crossbar subtype population.
+
 // Build reachability and angle indexes for CBType::loadFromSpec and
 // Device::applyTileConnSubtypes; ensureDerivedMasks calls it when stale.
 void CBType::rebuildOutgoingSrcs()

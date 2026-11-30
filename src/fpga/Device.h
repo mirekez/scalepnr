@@ -122,7 +122,7 @@ struct Device
     void rebuildLocalTransitions();
     void activateDeferredCBTypes();
     void applyTileConnSubtypes();
-    void rebuildIncomingDstMasks();
+    void rebuildIncomingDstMasks(bool reclassify_internal_jumps = false);
     // Classify physical crossbar neighborhoods and propagate to attached resource tiles.
     void rebuildSparseRoutingMap();
     Tile* getTile(int x, int y);

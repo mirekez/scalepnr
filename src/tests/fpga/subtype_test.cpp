@@ -796,6 +796,72 @@ void checkProgrammableBreakTransit(fpga::Device& device)
               << middle_in << " -> " << middle_out << " -> (12,51)/" << end << '\n';
 }
 
+void checkInternalWireRoles()
+{
+    using namespace fpga;
+    Device device;
+    device.size_width = device.grid_spec.size.x = 5;
+    device.size_height = device.grid_spec.size.y = 1;
+    device.tile_grid.resize(5);
+    device.cb_types.resize(3);
+    device.last_subtype_build.initial_types = device.cb_types.size();
+    auto& local = device.cb_types[0];
+    auto& jumper = device.cb_types[1];
+    local.type_id = local.base_type_id = 0;
+    jumper.type_id = jumper.base_type_id = 1;
+    constexpr int internal_src = 2, internal_dst = 3, terminal = 4;
+    local.rememberNodeName(CB_NODE_SRC, internal_src, "wire_0");
+    local.rememberNodeName(CB_NODE_DST, internal_dst, "wire_0");
+    local.local_src[1].jump.setBit(internal_src);
+    local.dst_joint[internal_dst].joint.setBit(0);
+    local.joint_local[0].local.setBit(terminal);
+    local.rememberConnName(CB_NODE_LOCAL, 1, CB_NODE_SRC, internal_src, "local_1", "wire_0");
+    local.rememberConnName(CB_NODE_DST, internal_dst, CB_NODE_JOINT, 0, "wire_0", "joint_0");
+    local.materializeIntraCbContinuations();
+    jumper.dst_by_src[5].push_back({.delta = {1, 0}, .target_cb_type_id = 0,
+        .dsts = {NodeMask{0, 1} << internal_dst}});
+    auto& outbound = device.cb_types[2];
+    outbound = local;
+    outbound.type_id = 2;
+    outbound.dst_by_src[internal_src].push_back({.delta = {-2, 0}, .target_cb_type_id = 0,
+        .dsts = {NodeMask{0, 1} << internal_dst}});
+    static constexpr int types[] = {0, 1, 0, 0, 2};
+    for (int x = 0; x < 5; ++x) {
+        auto& tile = *device.getTile(x, 0);
+        tile.coord = {x, 0};
+        tile.cb_coord = {x == 3 ? 0 : x, 0};
+        tile.cb_type = tile.cb.type = &device.cb_types[types[x]];
+    }
+    device.rebuildIncomingDstMasks(true);
+
+    const Tile& internal = *device.getTile(0, 0);
+    const Tile& landing = *device.getTile(2, 0);
+    const auto& converted = *internal.cb_type;
+    const int joint = converted.nodeNum(CB_NODE_JOINT, "wire_0");
+    require(joint > 0 && converted.local_joint.get(1).joint.testBit(joint) &&
+                converted.joint_joint.get(joint).joint.testBit(0),
+            "the internal wire did not join both directed PIPs");
+    require(!converted.valid_src_nodes.testBit(internal_src) &&
+                !converted.valid_dst_nodes.testBit(internal_dst) &&
+                converted.dst_by_src[internal_src].empty() && internal.incoming_dst_nodes == NodeMask{},
+            "the converted pair remained in the jump topology or presence masks");
+    require(converted.conn_names.contains({CB_NODE_LOCAL, 1, CB_NODE_JOINT, uint16_t(joint)}) &&
+                converted.conn_names.contains({CB_NODE_JOINT, uint16_t(joint), CB_NODE_JOINT, 0}) &&
+                !converted.conn_names.contains({CB_NODE_LOCAL, 1, CB_NODE_SRC, internal_src}),
+            "the converted PIPs did not retain their annotations under the JOINT role");
+    require(landing.cb_type != internal.cb_type && internal.cb_type == device.getTile(3, 0)->cb_type &&
+                landing.incoming_dst_nodes.testBit(internal_dst) &&
+                landing.cb_type->nodeNum(CB_NODE_JOINT, "wire_0") < 0 &&
+                !landing.cb_type->dst_by_src[internal_src].empty(),
+            "a physical jump arrival failed to keep the SRC/DST roles");
+    const auto& departure = *device.getTile(4, 0)->cb_type;
+    require(departure.nodeNum(CB_NODE_SRC, "wire_0") == internal_src &&
+                departure.dst_by_src[internal_src].size() == 2,
+            "a physical jump departure failed to keep both landings");
+}
+// Verify that an incoming physical jump can keep a wire's roles on one Tile without affecting its sibling subtype.
+// Called by main for the fpga.subtypes regression.
+
 void runA7SubtypeReverseTest()
 {
     const std::filesystem::path db =
@@ -984,6 +1050,7 @@ void runA7SubtypeReverseTest()
 int main()
 {
     try {
+        checkInternalWireRoles();
         runA7SubtypeReverseTest();
     }
     catch (const std::exception& error) {
@@ -992,3 +1059,5 @@ int main()
     }
     return 0;
 }
+// Run the synthetic wire-role case and the installed database topology audit.
+// Called by the fpga.subtypes CTest entry.

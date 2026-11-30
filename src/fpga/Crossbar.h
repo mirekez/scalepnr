@@ -45,6 +45,7 @@
 #include <array>
 #include <map>
 #include <set>
+#include <span>
 #include <unordered_map>
 #include <vector>
 #include <memory>
@@ -429,6 +430,10 @@ struct CBType
     // Materialize same-wire SRC/DST roles during loadFromSpec.
     // Return the SRC mask without expanding forks.
     NodeMask materializeIntraCbContinuations();
+    // Find same-wire continuations without an outgoing physical jump, ordered by SRC.
+    std::vector<std::pair<uint16_t, uint16_t>> internalJumpCandidates() const;
+    // Replace selected same-wire SRC/DST pairs with JOINTs.
+    void reclassifyInternalJumps(std::span<const std::pair<uint16_t, uint16_t>> pairs);
     // Refresh derived topology masks before routing queries when invalidated.
     void ensureDerivedMasks();
     // Combine resolved landing bits for one SRC during jump inspection.

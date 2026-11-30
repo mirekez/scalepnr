@@ -2825,6 +2825,13 @@ void Device::applyTileConnSubtypes()
         cb_type.shareCommonData(shared_data);
     }
 
+    rebuildIncomingDstMasks(true);
+    created_subtypes = cb_types.size() - last_subtype_build.initial_types;
+    specialized_tiles = std::ranges::count_if(tile_grid, [&](const Tile& tile) {
+        return tile.cb_type && tile.cb_type->type_id >= last_subtype_build.initial_types
+            && tile.coord == tile.cb_coord;
+    });
+
     size_t invalid_src_count = 0;
     for (const CBType& cb_type : cb_types) {
         NodeMask used_srcs = jumpSourcesUsedByRouteMasks(cb_type);
@@ -2877,8 +2884,9 @@ void Device::applyTileConnSubtypes()
     last_subtype_build.elapsed_seconds = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - subtype_start).count();
 
-    rebuildIncomingDstMasks();
 }
+// Resolve physical jump links and group Tiles by their final numeric Crossbar topology.
+// Called by Device::loadFromSpec().
 
 void Device::rebuildSparseRoutingMap()
 {
@@ -2940,9 +2948,14 @@ void Device::rebuildSparseRoutingMap()
         crossbars, sparse_crossbars, sparse_resources, SPARSE_ROUTING_TILE_LOAD_MAX);
 }
 
-void Device::rebuildIncomingDstMasks()
+void Device::rebuildIncomingDstMasks(bool reclassify_internal_jumps)
 {
-    // Materialize exact physical arrivals once, after every route tile has its final subtype.
+    using JumpPair = std::pair<uint16_t, uint16_t>;
+    std::vector<std::vector<JumpPair>> candidates(cb_types.size());
+    if (reclassify_internal_jumps)
+        for (const CBType& type : cb_types)
+            candidates[type.type_id] = type.internalJumpCandidates();
+
     for (Tile& tile : tile_grid) {
         tile.incoming_dst_nodes = {};
     }
@@ -2954,22 +2967,92 @@ void Device::rebuildIncomingDstMasks()
             if (entries.empty()) {
                 continue;
             }
-            for (const TileJumpTarget& target : resolveJumpTargets(source, src)) {
+            JumpTargetCursor cursor;
+            TileJumpTarget target;
+            while (nextJumpTarget(source, src, cursor, target)) {
                 if (!target.tile || target.dst_node < 0) {
                     continue;
                 }
                 Tile* target_route = routeTile(*target.tile);
                 if (target_route) {
-                    target_route->incoming_dst_nodes |= NodeMask{0, 1} << target.dst_node;
+                    if (reclassify_internal_jumps && target_route == &source) {
+                        const auto& local = candidates[source.cb_type->type_id];
+                        if (std::binary_search(local.begin(), local.end(),
+                                JumpPair{src, static_cast<uint16_t>(target.dst_node)}))
+                            continue;
+                    }
+                    target_route->incoming_dst_nodes.setBit(target.dst_node);
                 }
             }
         }
     }
+
+    if (reclassify_internal_jumps) {
+        // Tiles with equal outbound subtypes can have different inbound links.
+        // Split only the types whose Tiles need a different JOINT conversion.
+        std::vector<std::map<std::vector<JumpPair>, uint16_t>> variants(cb_types.size());
+        std::vector<uint16_t> tile_types_by_index(tile_grid.size(), CB_INVALID_TYPE_ID);
+        std::vector<std::pair<uint16_t, const std::vector<JumpPair>*>> copies;
+        std::vector<JumpPair> joints;
+        for (size_t index = 0; index < tile_grid.size(); ++index) {
+            auto& tile = tile_grid[index];
+            if (!tile.cb_type) continue;
+            const auto id = tile.cb_type->type_id;
+            tile_types_by_index[index] = id;
+            if (candidates[id].empty() || routeTile(tile) != &tile) continue;
+            joints.clear();
+            for (const auto& pair : candidates[id])
+                if (!tile.incoming_dst_nodes.testBit(pair.second)) joints.push_back(pair);
+            auto& types = variants[id];
+            auto [variant, inserted] = types.try_emplace(joints, id);
+            const bool reuse_id = id < last_subtype_build.initial_types ? joints.empty() : types.size() == 1;
+            if (inserted && !reuse_id) {
+                const size_t next_type_id = cb_types.size() + copies.size();
+                PNR_ASSERT(next_type_id < CB_INVALID_TYPE_ID, "too many CB subtypes: {}", next_type_id);
+                variant->second = static_cast<uint16_t>(next_type_id);
+                copies.emplace_back(id, &variant->first);
+            }
+            tile_types_by_index[index] = variant->second;
+        }
+
+        const auto original_types = cb_types.size();
+        for (size_t index = 0; index < tile_grid.size(); ++index) {
+            auto& tile = tile_grid[index];
+            if (!tile.cb_type || candidates[tile.cb_type->type_id].empty()) continue;
+            if (Tile* owner = routeTile(tile); owner && owner != &tile)
+                tile_types_by_index[index] = tile_types_by_index[owner->coord.y * size_width + owner->coord.x];
+        }
+
+        CBType::SharedDataPool shared_data;
+        for (const auto& [id, joints] : copies) {
+            CBType copy = cb_types[id];
+            copy.type_id = static_cast<uint16_t>(cb_types.size());
+            if (!joints->empty()) copy.reclassifyInternalJumps(*joints);
+            copy.shareCommonData(shared_data);
+            cb_types.push_back(std::move(copy));
+        }
+        for (uint16_t id = 0; id < original_types; ++id) {
+            for (const auto& [joints, variant] : variants[id]) {
+                if (variant != id || joints.empty()) continue;
+                cb_types[id].reclassifyInternalJumps(joints);
+                cb_types[id].shareCommonData(shared_data);
+            }
+        }
+        for (size_t index = 0; index < tile_grid.size(); ++index) {
+            const auto id = tile_types_by_index[index];
+            if (id == CB_INVALID_TYPE_ID) continue;
+            auto& tile = tile_grid[index];
+            tile.cb_type = tile.cb.type = &cb_types[id];
+        }
+    }
+
     for (Tile& tile : tile_grid) {
         tile.packing_input_limit = packingInputCapacity(countBits(tile.incoming_dst_nodes));
         tile.input_joint_reservations_initialized = false;
     }
 }
+// Record physical arrivals and classify same-wire continuations during subtype population.
+// Called by Device::applyTileConnSubtypes().
 
 void Device::loadTypeFromSpec(const std::string& spec_name, TechMap& map)
 {

@@ -798,6 +798,13 @@ lookups, without allocating entries or detaching shared storage. No hashing,
 text matching, or table interning is added to routing searches. Dynamic leases
 and deadend masks remain independent in each tile's `CBState`.
 
+During device loading, a wire with both SRC and DST roles can appear as a
+same-Crossbar continuation. Once physical jump arrivals and departures are
+resolved, the loader represents a wire used solely inside that Crossbar as
+one JOINT. It moves the programmable connections and their annotations to the
+JOINT. A Tile with a real jump on that wire keeps the jump roles, so its
+Crossbar subtype can differ from another Tile with the same base type.
+
 ## Sparse Routing Neighborhoods And Placement
 
 Database loading builds a numeric crossbar-presence map after assigning the
