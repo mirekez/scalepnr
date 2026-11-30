@@ -2617,7 +2617,7 @@ fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
 // Collect bindings affected by cuts of the requested typed nodes.
 // Called by preemptTakeoff(), preemptGroundingTerminal() and the preemption fixtures.
 
-// Select whole CB visits around the actual conflicting resources.
+// Select whole CB visits to remove while keeping a source prefix and any downstream island.
 // Called by previewNetRouteCuts() and unrouteNetRoutesFromNodes().
 //
 // The two neighboring visits keep their local paths, including a retained suffix DST.
@@ -2669,6 +2669,9 @@ static size_t transitCutEnd(std::span<const Wire> route, size_t &first,
         --first;
     if (end < route.size() && route[end].type == Wire::WIRE_GAP)
         ++end;
+    // A cut through the last visit of a detached prefix leaves no island.
+    if (first > 0 && first < end && end == route.size() && route.back().landing_unrouted)
+        return end;
     if (first == 0 || end <= first || end >= route.size() ||
         from_dst(route[first]) < 0 || from_dst(route[end]) < 0)
         return first;
@@ -2737,6 +2740,7 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
     {
         const auto *route = suffix.route;
         const size_t cut = suffix.cut;
+        const bool keeps_island = suffix.end < route->size();
         if (cut > 0)
         {
             auto departure = (*route)[cut - 1];
@@ -2759,8 +2763,7 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
                     add(fragment.from,
                         static_cast<CBNodeNameType>(fragment.from_node_type),
                         fragment.from_node);
-                if (fragment.owns_dst &&
-                    !(preserve_downstream && i + 1 == suffix.end))
+                if (fragment.owns_dst && !(keeps_island && i + 1 == suffix.end))
                     add(fragment.to,
                         static_cast<CBNodeNameType>(fragment.to_node_type),
                         fragment.to_node);
@@ -2775,8 +2778,7 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
                     add(fragment.from, CB_NODE_LOCAL, fragment.local);
                 else if (fragment.owns_dst)
                     add(fragment.from, CB_NODE_DST, fragment.local);
-                if (fragment.owns_landing &&
-                    !(preserve_downstream && i + 1 == suffix.end))
+                if (fragment.owns_landing && !(keeps_island && i + 1 == suffix.end))
                     add(fragment.to, CB_NODE_DST, fragment.dst);
             }
 
@@ -3065,7 +3067,7 @@ bool fpga::unrouteNetRoutesFromNodes(const std::vector<NetRouteRef> &victims,
         if (r.removed.empty())
             continue;
 
-        if (preserve_downstream)
+        if (r.end < r.route->size())
         {
             const auto &first = r.removed.front();
             Wire gap;
@@ -4653,9 +4655,12 @@ bool RouteDesign::preemptTakeoff(
             }
 
             rtl::NetRouteBinding &binding = ref.net->routes[ref.binding_index];
+            // A relocated driver can land on transit of its own detached input.
+            const bool protects_sink = bindingToTile(binding, *tile) &&
+                (binding.to != task.from || bindingGroundsInTile(binding, *tile));
             if (!binding.from || !binding.to || binding.route_name.empty() ||
                 bindingFromTile(binding, *tile) ||
-                bindingToTile(binding, *tile) ||
+                protects_sink ||
                 (ref.net == current_net &&
                  binding.route_name == current_route_name) ||
                 pnr::preemptionOwnerIsCurrentTree(

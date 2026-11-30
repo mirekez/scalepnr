@@ -917,7 +917,7 @@ bool bindingToTile(const rtl::NetRouteBinding &binding, const Tile &tile)
 }
 
 // Check whether the binding's final Grounding protects an endpoint on this Tile.
-// Called by RouteDesign::preemptGroundingTerminal().
+// Called by RouteDesign::preemptGroundingTerminal() and preemptTakeoff().
 bool bindingGroundsInTile(rtl::NetRouteBinding &binding, const Tile &tile)
 {
     std::vector<Wire> *route = fpga::routeBindingStorage(binding);
