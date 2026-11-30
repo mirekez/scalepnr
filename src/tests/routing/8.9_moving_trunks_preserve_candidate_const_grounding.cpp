@@ -7,7 +7,7 @@ void case89()
 {
     using namespace fpga;
     Mesh mesh;
-    const Coord old{2, 2}, target{5, 4};
+    const Coord old{2, 2}, target{5, 4}, relay{6, 4};
     constexpr int root = 100, required = 101, ordinary_input = 102;
     constexpr int alternate_pos = 11, alternate_input = 103, alternate_joint = 104;
     constexpr int decoy = 33, typed_entry = 34, first = 35, last = 36;
@@ -44,9 +44,10 @@ void case89()
     target_tile.tile_type->pin_map.output_nodes[target_tile.getNodeNum("LUT6", "O", alternate_pos)].setBit(output_local);
     mesh.arc(target, CB_NODE_LOCAL, root, CB_NODE_JOINT, alternate_joint);
     mesh.arc(target, CB_NODE_JOINT, alternate_joint, CB_NODE_LOCAL, alternate_input);
-    mesh.jump(target, target, ordinary_input, decoy, 0, true);
+    mesh.jump({5, 5}, target, ordinary_input, decoy, 0, true);
     mesh.arc(target, CB_NODE_DST, decoy, CB_NODE_LOCAL, input_local);
-    const auto takeoff = mesh.jump(target, target, output_local, typed_entry, 1, true);
+    const auto takeoff = mesh.jump(target, relay, output_local, typed_entry, 1, true);
+    const auto landing = mesh.jump(relay, target, typed_entry, typed_entry, 1);
     mesh.arc(target, CB_NODE_DST, typed_entry, CB_NODE_JOINT, first);
     mesh.arc(target, CB_NODE_JOINT, first, CB_NODE_JOINT, required);
     mesh.arc(target, CB_NODE_JOINT, required, CB_NODE_JOINT, last);
@@ -59,7 +60,7 @@ void case89()
     require(complete, reason);
     require(driver.coord == target && driver.pos == alternate_pos && sink.coord == target,
             "Moving selected a candidate whose Const input is blocked by its own Grounding");
-    expectPath(mesh.route(task), {takeoff, mesh.pin(target, input_local, false)});
+    expectPath(mesh.route(task), {takeoff, landing, mesh.pin(target, input_local, false)});
     require(mesh.router.routeTaskIsComplete(load) &&
                 mesh.route(load).front().from == target &&
                 mesh.route(load).front().to_node == alternate_joint &&

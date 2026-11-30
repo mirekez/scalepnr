@@ -62,6 +62,7 @@ void checkTakeoffGrounding(Grounding grounding, bool delay_cut_repair = false)
     Mesh m;
     const bool same_crossbar = grounding == Grounding::alternate_joint;
     const Coord source{3, 3}, selected = same_crossbar ? source : Coord{4, 3}, old{9, 3};
+    const Coord takeoff_landing{4, 3};
     const int driver_pos = same_crossbar ? 11 : 3;
     auto &driver = m.cell(source, "driver", {{"O", true}}, false, "LUT6", driver_pos);
     auto &source_tile = m.tile(source);
@@ -73,9 +74,12 @@ void checkTakeoffGrounding(Grounding grounding, bool delay_cut_repair = false)
     m.packable(selected);
     constexpr int shared_joint = 50, alternate_joint = 51;
     Route proposed{m.pin(source, output_local, true),
-                   m.jump(source, selected, output_local, landing_node, 0, true,
+                   m.jump(source, takeoff_landing, output_local, landing_node, 0, true,
                           same_crossbar ? shared_joint : -1)};
     Transit owner = occupyJump(m, proposed[1]);
+    if (same_crossbar)
+        proposed.push_back(m.jump(takeoff_landing, selected, landing_node,
+                                  landing_node, 2));
     if (grounding != Grounding::free)
     {
         Route alternate;
@@ -95,8 +99,8 @@ void checkTakeoffGrounding(Grounding grounding, bool delay_cut_repair = false)
             m.ground(alternate, selected, alternate_dst);
         }
         auto &contested = owner.original[same_crossbar ? 3 : 4];
-        m.arc(selected, CB_NODE_DST, contested.local, CB_NODE_JOINT, shared_joint);
-        m.arc(selected, CB_NODE_JOINT, shared_joint, CB_NODE_SRC, contested.jump);
+        m.arc(contested.from, CB_NODE_DST, contested.local, CB_NODE_JOINT, shared_joint);
+        m.arc(contested.from, CB_NODE_JOINT, shared_joint, CB_NODE_SRC, contested.jump);
         contested.joint = shared_joint;
     }
     else
