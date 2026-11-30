@@ -4110,8 +4110,9 @@ bool RouteDesign::sinkMoving(
                 {
                     if (reached_tile->isPinNodeLeased(pin))
                     {
-                        borrowed_terminal = borrowCompleteRepairTerminal(
-                            route_task, *reached_tile, reached_dst, pin, moved_endpoint);
+                        if (!takeoff)
+                            borrowed_terminal = borrowCompleteRepairTerminal(
+                                route_task, *reached_tile, reached_dst, pin, moved_endpoint);
                         if (!borrowed_terminal.empty())
                             return true;
                         packing_note([&]
@@ -4780,16 +4781,39 @@ bool RouteDesign::sinkMoving(
                     forward.cancelled = true;
             }
 
-            // Try a blocked first jump only when its exact landing can host
-            // the new sink and Ground to the selected input LOCAL.
-            auto find_takeoff = [&](const RouteStartNodes &starts)
+            auto trace_takeoff_suffix = [&](Tile &landing, const LandingTakeoff &takeoff,
+                                            size_t &work_left, std::vector<Wire> &terminal)
+            {
+                Docking suffix_docking{[&](Tile &tile, int dst, bool owned, std::vector<Wire> &path)
+                {
+                    return (&tile != &landing || dst != takeoff.jump.dst) &&
+                           probe(tile, dst, owned, path, &takeoff);
+                }};
+                suffix_docking.search_cancel = &move_search_cancelled;
+                suffix_docking.placement_allowed = docking.placement_allowed;
+                TraceRouteForward suffix;
+                suffix.docking = &suffix_docking;
+                suffix.engine = RouteSearchEngine::moving_destination;
+                suffix.max_expansions = work_left;
+                suffix.max_hops = 2 * dockingHopLimit(fpga::GROUNDING_RADIUS);
+                const bool found = suffix.run(&landing, fpga::CB_NODE_DST, takeoff.jump.dst,
+                                              old_coord, 1);
+                work_left -= std::min(work_left, suffix.expansions_used);
+                forward.expanded += suffix.expanded;
+                terminal = std::move(suffix.fragments);
+                return found;
+            };
+            // Trace a free continuation from the validated Takeoff's exact landing.
+            // Called by find_takeoff() after direct destination placement exhausts.
+
+            auto find_takeoff = [&](const RouteStartNodes &starts, size_t *suffix_work_left = nullptr)
             {
                 if (forward.success || forward.cancelled || replaying ||
                     !route_preemption_enabled || !canCutRoutes())
                     return;
                 for (size_t anchor = 0; anchor < starts.size(); ++anchor)
                 {
-                    if (move_search_cancelled())
+                    if (move_search_cancelled() || (suffix_work_left && *suffix_work_left == 0))
                         return;
                     const auto [tile, node, type] = starts[anchor];
                     if (!tile || (type == fpga::CB_NODE_DST && !fanout_preemption_enabled))
@@ -4797,18 +4821,20 @@ bool RouteDesign::sinkMoving(
                     if (!visitTakeoffJumps(*this, *tile, node, type, old_coord,
                         [&](const Wire &takeoff, Tile &landing)
                         {
-                            if (!docking.canPlaceIn(landing))
+                            if (suffix_work_left ? *suffix_work_left == 0 : !docking.canPlaceIn(landing))
                                 return false;
                             std::vector<fpga::RouteCutNode> released;
                             if (!preemptTakeoff(this, takeoff, route_task, true, &released))
                                 return false;
                             std::vector<Wire> terminal;
                             const LandingTakeoff proof{takeoff, released};
-                            if (!probe(landing, takeoff.dst,
-                                       landing.cb.dst_busy.jump.testBit(takeoff.dst), terminal,
-                                       &proof))
+                            const bool grounded = suffix_work_left
+                                ? trace_takeoff_suffix(landing, proof, *suffix_work_left, terminal)
+                                : probe(landing, takeoff.dst,
+                                        landing.cb.dst_busy.jump.testBit(takeoff.dst), terminal, &proof);
+                            if (!grounded && !new_tile)
                                 return false;
-                            if (terminal.empty())
+                            if (!grounded || terminal.empty())
                             {
                                 unplace_detached_passthroughs("takeoff-needs-its-own-grounding");
                                 unplace_move_cluster("takeoff-needs-its-own-grounding");
@@ -4817,8 +4843,13 @@ bool RouteDesign::sinkMoving(
                                 return false;
                             }
 
-                            terminal.front().pos = ROUTE_POS_TRANSIT;
-                            terminal.front().owns_dst = true;
+                            if (terminal.front().type == Wire::WIRE_ROUTE_EDGE)
+                                terminal.front().owns_from = false;
+                            else
+                            {
+                                terminal.front().pos = ROUTE_POS_TRANSIT;
+                                terminal.front().owns_dst = true;
+                            }
                             forward.fragments = {takeoff};
                             forward.fragments.insert(forward.fragments.end(),
                                                      terminal.begin(), terminal.end());
@@ -4830,11 +4861,13 @@ bool RouteDesign::sinkMoving(
                     active_starts = &starts;
                     forward.anchor = anchor;
                     forward.success = true;
-                    remember_scan("takeoff");
+                    remember_scan(suffix_work_left ? "takeoff_suffix" : "takeoff");
                     return;
                 }
 
             };
+            // Prove and pack the destination on an eligible occupied Takeoff's route.
+            // Called for retained and driver starts, first at the landing and then on free suffixes.
 
             find_takeoff(anchors);
             if (!forward.success && move_search_cancelled())
@@ -4869,6 +4902,13 @@ bool RouteDesign::sinkMoving(
                     find_takeoff(source_starts);
                 }
 
+            }
+
+            if (!forward.success && !forward.cancelled && !move_search_cancelled())
+            {
+                size_t suffix_work_left = moving_trace_budget;
+                find_takeoff(anchors, &suffix_work_left);
+                find_takeoff(source_starts, &suffix_work_left);
             }
 
             move_scan_timed_out = move_scan_timed_out || forward.cancelled;
@@ -5922,7 +5962,7 @@ bool RouteDesign::sinkMoving(
     }
 
 }
-// Relocate a destination by proving its Grounding and collect its incident connections.
+// Relocate a destination through proved Takeoff and Grounding, then collect its incident connections.
 // Called by RouteDesign::moveUnfinishedCell().
 
 // Try a physical Takeoff from the input driver's placed output.

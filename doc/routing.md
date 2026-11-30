@@ -440,6 +440,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      jump. Its placement probe checks Grounding from the exact landing to the
      new input LOCAL before the cut. The same probe is used if the move starts
      from a mapped driver LOCAL. A branch keeps its existing branch point.
+     When direct placement fails, the trace can continue through free jumps
+     from an eligible Takeoff landing. It checks packing and Grounding at a
+     later arrival before cutting the Takeoff. These attempts share the
+     ordinary Moving trace allowance.
      The requester finishes its displaced routes through item 5.1.
    9.4. preempt_placed_moving_connection: **Preempt while connecting placed endpoints.**
      `routeNetTask()`, `routeFanoutConnection()`, and Moving output repair
