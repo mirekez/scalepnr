@@ -1,0 +1,75 @@
+#include "Mesh.h"
+
+#include <chrono>
+#include <thread>
+
+namespace routing_engines
+{
+
+void case12RootTimeout()
+{
+    using namespace fpga;
+    using namespace std::chrono_literals;
+    Mesh mesh;
+    const Coord slow{1, 3}, alternate{9, 4}, sink{9, 3};
+    auto task = connection(mesh, alternate, sink);
+    const auto slow_jump = mesh.jump(slow, sink, output_local, landing_node, 0, true);
+    constexpr int alternate_dst = 1;
+    Route expected{mesh.pin(alternate, output_local, true),
+                   mesh.jump(alternate, sink, output_local, alternate_dst, 0, true)};
+    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+    mesh.ground(expected, sink, alternate_dst);
+    mesh.finalize();
+
+    bool cancel_on_slow = false, stage_cancelled = false;
+    size_t slow_probes = 0, alternate_probes = 0;
+    const auto search = [&]
+    {
+        auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+        return pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local, slow, index,
+            [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+            {
+                choice.local = output_local;
+                if (tile.coord == slow && src == slow_jump.jump)
+                {
+                    ++slow_probes;
+                    std::this_thread::sleep_for(1100ms);
+                    stage_cancelled = cancel_on_slow;
+                    return true;
+                }
+                if (tile.coord != alternate || src != expected[1].jump)
+                    return false;
+                ++alternate_probes;
+                return true;
+            },
+            [&] { return stage_cancelled; }, nullptr, nullptr, 8);
+    };
+    // Trace two Grounding ingresses with separate timers and one expansion allowance.
+    // Called by case12RootTimeout() for a root timeout and a stage cancellation.
+
+    const auto recovered = search();
+    require(recovered.success && recovered.source_tile == &mesh.tile(alternate) &&
+                slow_probes == 1 && alternate_probes == 1 &&
+                recovered.expansions_used == 2 && !recovered.expansion_limit_reached,
+            "a reverse root timeout prevented the alternate Grounding ingress");
+    expectPath(recovered.fragments, expected);
+    require(!mesh.tile(sink).isPinNodeLeased(input_local) &&
+            !mesh.tile(sink).cb.dst_busy.jump.testBit(landing_node),
+            "an expired ingress kept its search leases");
+
+    cancel_on_slow = true;
+    const auto stopped = search();
+    require(stage_cancelled && !stopped.success && stopped.fragments.empty() &&
+                slow_probes == 2 && alternate_probes == 1,
+            "stage cancellation allowed another Grounding ingress to start");
+
+    Route complete{expected.front()};
+    complete.insert(complete.end(), recovered.fragments.begin(), recovered.fragments.end());
+    mesh.store(task, std::move(complete));
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Resume reverse routing from a fresh Grounding ingress after a search-root timeout.
+// Called by runRoutingEngineRegression() for 1.2_trace_backward_root_timeout.
+
+} // namespace routing_engines

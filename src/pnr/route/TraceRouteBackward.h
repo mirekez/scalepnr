@@ -203,7 +203,7 @@ struct TraceRouteBackward
               fpga::Coord source_hint, BackwardResolveIndex &index,
               std::ostream *decisions, BackwardTakeoffRoute &result,
               bool &stopped, const TerminalIngress &ingress, size_t depth,
-              bool entering_tile, RouteSearchBudget *net_budget);
+              bool entering_tile, RouteSearchBudget *root_budget);
 
     // Finish only at the driver on an occupied first jump.
     // Called by TraceRouteBackward::next().

@@ -259,10 +259,6 @@ bool TraceRouteBackward::nearFixedDriver(const fpga::Tile &anchor) const
     return false;
 }
 
-// Complete a fully traced suffix from a fixed driver's mapped output LOCAL.
-// Called by TraceRouteBackward::next().
-//
-// Each physical mapping names a different Tile, and the selected path identifies its first SRC.
 bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
                                                BackwardTakeoffRoute &result,
                                                const TerminalIngress &ingress)
@@ -319,12 +315,15 @@ bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
         result.fragments.insert(result.fragments.end(), reverse_edges.rbegin(), reverse_edges.rend());
         result.fragments.insert(result.fragments.end(), ingress.suffix.begin(), ingress.suffix.end());
         markGraphArrivals(result.fragments);
+        result.used_fixed_takeoff = true;
         result.success = true;
         return true;
     }
 
     return false;
 }
+// Complete and identify a Takeoff from the fixed driver's mapped output LOCAL.
+// Called by TraceRouteBackward::next().
 
 bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               fpga::Coord source_hint,
@@ -332,7 +331,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               std::ostream *decisions,
                               BackwardTakeoffRoute &result, bool &stopped,
                               const TerminalIngress &ingress, size_t depth,
-                              bool entering_tile, RouteSearchBudget *net_budget)
+                              bool entering_tile, RouteSearchBudget *root_budget)
 {
     const RouteTileVisit visit{entering_tile ? &arrival_tile : nullptr};
     if (!visit.accepted)
@@ -341,10 +340,10 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         return false;
     }
 
-    if (!RouteSearchBudget::enterSearch(net_budget) || docking->searchStopped() || remaining_expansions == 0)
+    stopped = docking->searchStopped() || remaining_expansions == 0;
+    if (stopped || !RouteSearchBudget::enterSearch(root_budget))
     {
         result.expansion_limit_reached = remaining_expansions == 0;
-        stopped = true;
         retain_failure(result, arrival_tile, arrival_dst, reverse_edges,
                        ingress);
         return true;
@@ -389,7 +388,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
     // Each iteration consumes one physical source, DST, LOCAL or JOINT bit.
     // Only the physical jump below invokes this function recursively.
-    while (!stopped && !RouteSearchBudget::expired(net_budget))
+    while (!stopped && !RouteSearchBudget::expired(root_budget))
     {
         if (!source)
         {
@@ -576,7 +575,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                                               result, ingress)
                          : next(tile, dst, source_hint, index, decisions,
                                 result, stopped, ingress, depth + 1,
-                                &tile != &arrival_tile, net_budget))
+                                &tile != &arrival_tile, root_budget))
             return true;
         reverse_edges.resize(path_size);
     }
@@ -586,8 +585,6 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 // Check the root timer and trace one reverse hop through unreserved Crossbar transit.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
-// Docking leases terminal ingress; each visitor starts one Tile-hop trace.
-// Passed by TraceRouteBackward::run() to Docking::visitBackwardTerminals().
 bool TraceRouteBackward::IngressVisitor::operator()(
     const BackwardTerminalIngress &ingress) const
 {
@@ -599,10 +596,18 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     if (!RouteSearchBudget::expired(&budget))
         return joined;
     result.success = false;
+    result.source_tile = nullptr;
+    result.source_src = -1;
+    result.takeoff = {};
+    result.used_fixed_takeoff = false;
+    result.takeoff_needs_preemption = false;
     result.fragments.clear();
-    stopped = true;
-    return true;
+    result.expansion_limit_reached = trace.remaining_expansions == 0;
+    stopped = result.expansion_limit_reached || trace.docking->searchStopped();
+    return stopped;
 }
+// Discard an expired ingress proof and continue if the stage and shared expansion allowance permit it.
+// Passed by TraceRouteBackward::run() to Docking::visitLeasedIngress() and Docking::visitBackwardTerminals().
 
 // Establish one attempt context with the sink's packing reservations.
 // Called by traceBackwardToTakeoff().

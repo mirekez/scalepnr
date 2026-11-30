@@ -332,6 +332,8 @@ struct BackwardTakeoffRoute
     fpga::Tile *source_tile = nullptr;
     int source_src = -1;
     BackwardTakeoffChoice takeoff;
+    // Driver-originated Docking completed the route at the fixed placement.
+    bool used_fixed_takeoff = false;
     bool takeoff_needs_preemption = false;
     std::vector<fpga::Wire> fragments;
     // Unleased attempted path from the last blocked hop (or deepest free

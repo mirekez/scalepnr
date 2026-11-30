@@ -8338,11 +8338,12 @@ bool RouteDesign::driverMoving(
 
             }
 
-            if (backward_route.success && !selected_resource && !fixed_takeoffs.empty())
+            if (backward_route.success && backward_route.used_fixed_takeoff)
             {
                 docked_fixed_driver = true;
                 selected_resource = old_tile;
                 selected_pos = old_pos;
+                selected_placements.clear();
                 for (rtl::Inst *member : cluster)
                     selected_placements.push_back({member, member->pos});
             }
@@ -9215,7 +9216,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward to a legal driver placement whose local Const paths survive the trunk.
+// Trace backward to a legal driver placement or keep the old placement for a fixed Takeoff.
 // Called by RouteDesign::routeWithDriverMoving().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
