@@ -2233,9 +2233,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     };
 
     bool takeoff_leased = false;
-    // A first jump may land outside the sink CB. Prove the free suffix from
-    // that exact landing, then lease the proven route through the Takeoff gate.
-    auto try_takeoff = [&](const RouteStartNodes &starts, TraceRouteForward &result)
+    // Prove a suffix from the exact landing before cutting an occupied Takeoff.
+    // Called for retained branches and mapped driver LOCALs in traceMovingConnection().
+    auto try_takeoff = [&](const RouteStartNodes &starts, TraceRouteForward &result,
+                           bool direct_grounding_only)
     {
         if (!router.route_preemption_enabled || !router.canCutRoutes() ||
             (forward_expansion_limit && !forward_expansions_left))
@@ -2257,15 +2258,21 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (!RouteDesign::visitTakeoffJumps(router, *tile, node, type,
                     sink_aim, [&](const Wire &takeoff, Tile &landing)
                     {
+                        const bool needs_terminal_landing = direct_grounding_only ||
+                            tile->cb.src_deadend.jump.testBit(takeoff.jump);
                         if (suffix.cancelled ||
-                            (tile->cb.src_deadend.jump.testBit(takeoff.jump) &&
+                            (needs_terminal_landing &&
                              std::ranges::find(targets, &landing) == targets.end()))
                             return false;
                         std::vector<fpga::RouteCutNode> released;
                         if (!RouteDesign::preemptTakeoff(&router, takeoff, task,
-                                allow_complete_victim, &released) ||
-                            !suffix.run(&landing, fpga::CB_NODE_DST, takeoff.dst,
-                                        sink_aim, 1) || suffix.fragments.empty())
+                                allow_complete_victim, &released))
+                            return false;
+                        const bool grounded = direct_grounding_only
+                            ? probe_terminal(landing, takeoff.dst,
+                                landing.cb.dst_busy.jump.testBit(takeoff.dst), suffix.fragments)
+                            : suffix.run(&landing, fpga::CB_NODE_DST, takeoff.dst, sink_aim, 1);
+                        if (!grounded || suffix.fragments.empty())
                             return false;
                         auto &first = suffix.fragments.front();
                         if (first.type == Wire::WIRE_ROUTE_EDGE)
@@ -2380,7 +2387,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         result = trace("after_cut", anchors, prefixes);
     }
     if (!result.success && !result.cancelled)
-        try_takeoff(anchors, result);
+        try_takeoff(anchors, result, false);
 
     // A spent retained allowance still permits a short Takeoff if it has not
     // already been tried while this connection's leases were unchanged.
@@ -2400,8 +2407,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             while (!result.success && !result.cancelled &&
                    !router.routeStageSearchCancelled() && preempt_terminal())
                 result = trace("source_after_cut", source_starts, source_prefixes);
-            if (!result.success && !result.cancelled)
-                try_takeoff(source_starts, result);
+            // A physical exit into the sink Crossbar can Ground without
+            // spending the forward work needed for a remote suffix.
+            if (!result.success && !result.cancelled &&
+                !try_takeoff(source_starts, result, true))
+                try_takeoff(source_starts, result, false);
         }
     }
 
@@ -2445,7 +2455,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp,
 // 7.14_moving_checks_later_grounding_before_detour.cpp,
 // 7.15_moving_branches_from_intra_crossbar_jump.cpp, 7.20_moving_validates_retained_prefix_once.cpp,
-// 7.21_moving_keeps_driver_probe_after_retained_limit.cpp and
+// 7.21_moving_keeps_driver_probe_after_retained_limit.cpp,
+// 7.30_moving_grounds_occupied_takeoff_before_detour.cpp and
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
