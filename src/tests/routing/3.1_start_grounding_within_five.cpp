@@ -5,9 +5,16 @@
 namespace routing_engines
 {
 
+enum class MiddleJoint
+{
+    free,
+    reserved,
+    occupied,
+};
+
 // Ground through three consecutive JOINTs only while the entire chain is usable.
-// Used by case31() to check the full search from an adjacent trace anchor.
-static void groundThroughThreeJoints()
+// Called by case31() for each independent middle JOINT state.
+static void groundThroughThreeJoints(MiddleJoint state)
 {
     using namespace fpga;
     Mesh mesh;
@@ -29,18 +36,25 @@ static void groundThroughThreeJoints()
     const auto before = target.cb.joint_busy.jump;
     NodeMask pins, reserved;
     pins.setBit(input_local);
-    reserved.setBit(middle);
     const auto dock = [&](const NodeMask &blocked)
     {
         size_t budget = 24;
         return pnr::dockGrounding(mesh.tile(anchor), landing_node, {}, target, pins,
                                   5, 5, false, blocked, nullptr, false, false, &budget);
     };
-    require(!dock(reserved).success, "reserved middle JOINT used for Grounding");
-    target.cb.joint_busy.jump.setBit(middle);
-    require(!dock({}).success && target.cb.joint_busy.jump.testBit(middle),
-            "Grounding used or released an occupied middle JOINT");
-    target.cb.joint_busy.jump.clearBit(middle);
+    if (state == MiddleJoint::reserved)
+    {
+        reserved.setBit(middle);
+        require(!dock(reserved).success, "reserved middle JOINT used for Grounding");
+        return;
+    }
+    if (state == MiddleJoint::occupied)
+    {
+        target.cb.joint_busy.jump.setBit(middle);
+        require(!dock({}).success && target.cb.joint_busy.jump.testBit(middle),
+                "Grounding used or released an occupied middle JOINT");
+        return;
+    }
 
     const auto route = dock({});
     require(route.success && route.fragments.size() == 6, "long Grounding chain was omitted");
@@ -108,7 +122,9 @@ static void groundTypedAcrossTwoRelays()
 
 void case31()
 {
-    groundThroughThreeJoints();
+    groundThroughThreeJoints(MiddleJoint::reserved);
+    groundThroughThreeJoints(MiddleJoint::occupied);
+    groundThroughThreeJoints(MiddleJoint::free);
     groundTypedAcrossTwoRelays();
     Mesh m;
     const Coord start{0, 2}, outside{3, 2}, boundary{4, 2}, sink{9, 2};
