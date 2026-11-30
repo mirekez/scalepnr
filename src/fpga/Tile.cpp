@@ -1658,6 +1658,23 @@ enum class BlockerStatus
     incompatible,
 };
 
+bool unusedSourcePassthroughMuxLane(rtl::Inst& mux, ElementType mux_type, int mux_bit,
+                                   ElementType driver_type, int driver_bit)
+{
+    if (!strictLocalChainPair(driver_type, mux_type)
+        || generatedPassthroughKind(&mux) != "source" || mux.cnt_inputs != 1) {
+        return false;
+    }
+    rtl::Conn* input = firstInputConn(mux);
+    if (!input || !strictLocalChainInput(driver_type, mux_type, input->port_ref.peer)) {
+        return false;
+    }
+    const std::string_view unused_port = input->port_ref->name == "I0" ? "I1" : "I0";
+    return strictLocalChainLaneMatches(driver_type, driver_bit, mux_type, mux_bit, unused_port);
+}
+// Identify the opposite data lane of a source passthrough with a single modeled mux input.
+// Called by linkedElementStatus() when examining either side of a dedicated mux link.
+
 BlockerStatus linkedElementStatus(Tile& tile, rtl::Inst* inst, ElementType type, int bit, bool left_side,
                                   std::array<std::array<bool, ELEMENT_BITMAP_BITS>, ELEMENT_TYPE_COUNT>& visited)
 {
@@ -1700,6 +1717,10 @@ BlockerStatus linkedElementStatus(Tile& tile, rtl::Inst* inst, ElementType type,
                 PNR_ASSERT((tile.elements_pos[neighbor_type] & bit16(neighbor_bit)) != 0,
                     "element {} bit {} references missing neighbor {} bit {} in tile type {}",
                     elementTypeName(type), bit, elementTypeName(neighbor_type), neighbor_bit, tile.tile_type->name);
+                if (left_side
+                    && unusedSourcePassthroughMuxLane(*inst, type, bit, neighbor_type, neighbor_bit)) {
+                    continue;
+                }
                 if ((tile.elements_free[neighbor_type] & bit16(neighbor_bit)) != 0) {
                     // A free strict-chain lane may belong to a temporarily unplaced
                     // consumer; follow that cell rather than bypassing it logically.
@@ -1752,6 +1773,9 @@ BlockerStatus linkedElementStatus(Tile& tile, rtl::Inst* inst, ElementType type,
                         return BlockerStatus::incompatible;
                     }
                 }
+                else if (unusedSourcePassthroughMuxLane(*neighbor, neighbor_type, neighbor_bit, type, bit)) {
+                    continue;
+                }
                 else if (!connectedInOrder(*inst, *neighbor)) {
                     if (packDebugEnabled()) {
                         std::fprintf(packDebugOutput(), "pack debug: %s bit %d (%s) is not connected to right blocker %s bit %d (%s)\n",
@@ -1775,6 +1799,8 @@ BlockerStatus linkedElementStatus(Tile& tile, rtl::Inst* inst, ElementType type,
     }
     return covered_lanes ? BlockerStatus::compatible : BlockerStatus::clear;
 }
+// Verify that occupied neighbors on the selected resource chain agree with the netlist.
+// Called by neighborsCompatible() and recursively for free linked elements.
 
 NodeMask outputNodesForElement(Tile& tile, ElementType type, int bit, rtl::Inst* inst)
 {
