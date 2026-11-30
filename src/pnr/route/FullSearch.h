@@ -159,10 +159,6 @@ struct TypedGroundingPath
     BackwardTerminalNode node;
     const TypedGroundingPath *parent;
     size_t size = parent ? parent->size + 1 : 1;
-
-    // Exclude reuse of the same typed node along this Grounding path.
-    // Called by fullSearch() and recursively by contains().
-    bool contains(const BackwardTerminalNode &candidate) const;
 };
 
 // Docking supplies the endpoint, lease and budget rules for the typed reverse search.

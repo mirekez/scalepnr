@@ -149,6 +149,45 @@ void checkJointDstDeadend(bool reserved_predecessor)
             "Grounding reused a learned JOINT deadend after removing the blocker");
 }
 
+// Verify the two node banks and cycle detection in both mask widths.
+// Called by case32() for compact and wide Crossbar types.
+void checkTypedSearchNodeBanks(bool wide)
+{
+    using namespace fpga;
+    CBType type;
+    Tile tile;
+    tile.coord = {0, 0};
+    tile.cb_type = tile.cb.type = &type;
+    constexpr int sink = 4094, relay = 1000, dst = 3500, first = 60, second = 61;
+    if (wide)
+        for (int node = 0; node < 270; ++node)
+            type.local_input_nodes.setBit(node);
+    type.dst_local[dst].local.setBit(relay);
+    type.local_local[sink].local.setBit(relay);
+    for (int joint : {first, second})
+    {
+        type.local_joint[relay].joint.setBit(joint);
+        type.joint_local[joint].local.setBit(sink);
+    }
+
+    int arrivals = 0;
+    const auto enter = [&](const pnr::TypedGroundingPath &path)
+    {
+        if (path.node.type != CB_NODE_DST)
+            return pnr::SearchStep::full;
+        require(path.size == 4, "typed node bank failed to cut the active-path cycle");
+        ++arrivals;
+        return pnr::SearchStep::stop;
+    };
+    const pnr::TypedGroundingSearch search{tile.coord, 0, nullptr, enter,
+        [](const auto &, const auto &) { return true; }, [](const auto &) {}, false};
+    require(!pnr::fullSearch(search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}) && arrivals == 2,
+            "a node visited on one sibling path remained marked on the next path");
+    require(type.size == wide && type.bankNodeNumber(CB_NODE_DST, dst) == 0 &&
+                type.bankNodeNumber(CB_NODE_LOCAL, relay) == (wide ? 270 : 0),
+            "typed Grounding assigned the wrong mask width or mixed node banks");
+}
+
 } // namespace
 
 void case32()
@@ -160,6 +199,8 @@ void case32()
     checkResolvedLocalGrounding();
     checkJointDstDeadend(false);
     checkJointDstDeadend(true);
+    checkTypedSearchNodeBanks(false);
+    checkTypedSearchNodeBanks(true);
 }
 // Verify local and resolved LOCAL Grounding and protect existing leases.
 // Called by runRoutingEngineRegression() for 3.2_grounding_via_local_relay.

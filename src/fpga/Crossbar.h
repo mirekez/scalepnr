@@ -47,6 +47,7 @@
 #include <set>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <memory>
 
@@ -178,9 +179,17 @@ using CBConnNameTable = SharedMap<
 
 struct CBType
 {
+    uint8_t size = 0;
+    uint8_t first_joint_num = 0;
+    uint8_t first_src_num = 0;
     std::string name;
     uint16_t type_id = CB_INVALID_TYPE_ID;
     uint16_t base_type_id = CB_INVALID_TYPE_ID;
+
+    CBType() = default;
+    // Create an empty named Crossbar before loading its topology.
+    // Called by Device::loadCBFromSpec() and named routing fixtures.
+    explicit CBType(std::string type_name) : name(std::move(type_name)) {}
 
     struct ResolvedJump
     {
@@ -362,6 +371,9 @@ struct CBType
     std::unordered_map<uint16_t, std::vector<TerminalEntry>> terminal_entries_by_local;
     TechMap annotation_map;
     bool derived_masks_valid = false;
+    bool node_banks_valid = false;
+    SharedMap<std::unordered_map<uint16_t, uint8_t>> small_node_numbers;
+    SharedMap<std::unordered_map<uint16_t, uint16_t>> large_node_numbers;
 
     // Pools live only during loading; equal containers remain shared afterwards.
     struct SharedDataPool
@@ -376,6 +388,8 @@ struct CBType
         decltype(local_nodes_by_name)::Pool lookups;
         decltype(jump_lane_keys_by_role_delta)::Pool lanes;
         decltype(conn_names)::Pool connections;
+        decltype(small_node_numbers)::Pool small_nodes;
+        decltype(large_node_numbers)::Pool large_nodes;
     };
     // Share equal immutable tables while Device groups loaded CB types.
     void shareCommonData(SharedDataPool& pool);
@@ -436,6 +450,12 @@ struct CBType
     void reclassifyInternalJumps(std::span<const std::pair<uint16_t, uint16_t>> pairs);
     // Refresh derived topology masks before routing queries when invalidated.
     void ensureDerivedMasks();
+    // Prepare dense search IDs for the two independent Crossbar node banks.
+    // Called by rebuildOutgoingSrcs() and the typed path search.
+    void rebuildNodeBanks();
+    // Return the in-bank ID of a node named by a database or replay.
+    // Called by the typed path search.
+    int bankNodeNumber(CBNodeNameType type, int node) const;
     // Combine resolved landing bits for one SRC during jump inspection.
     NodeMask dstMaskForSrc(int src) const;
     // Compare resolved jumps while Device groups routing subtypes.

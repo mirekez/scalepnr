@@ -4,46 +4,62 @@
 #include <format>
 #include <string>
 
-struct NodeMask
+template<int Bits>
+struct FixedNodeMask
 {
-    static constexpr int words_count = 32;
+    static_assert(Bits >= 256 && Bits % 128 == 0);
+    static constexpr int words_count = Bits / 128;
     static constexpr int bit_count = words_count * 128;
     std::array<__uint128_t, words_count> words{};
 
-    NodeMask(__uint128_t hi = 0, __uint128_t lo = 0)
+    // Place optional initial bits in the first two words.
+    // Called by mask expressions and search state initialization.
+    FixedNodeMask(__uint128_t hi = 0, __uint128_t lo = 0)
     {
         words[0] = lo;
         words[1] = hi;
     }
 
-    NodeMask operator&(const NodeMask& v) const
+    // Return the bits shared by the two masks.
+    // Called by occupancy and connectivity filters.
+    // Each word holds a separate portion of the bit range.
+    FixedNodeMask operator&(const FixedNodeMask& v) const
     {
-        NodeMask out;
+        FixedNodeMask out;
         for (int i = 0; i < words_count; ++i) {
             out.words[i] = words[i] & v.words[i];
         }
         return out;
     }
 
-    NodeMask operator|(const NodeMask& v) const
+    // Return the union of two node masks.
+    // Called by the loader, routing and diagnostics.
+    // Each word holds a separate portion of the bit range.
+    FixedNodeMask operator|(const FixedNodeMask& v) const
     {
-        NodeMask out;
+        FixedNodeMask out;
         for (int i = 0; i < words_count; ++i) {
             out.words[i] = words[i] | v.words[i];
         }
         return out;
     }
 
-    NodeMask operator~() const
+    // Invert every bit within this mask's capacity.
+    // Called by occupancy and path filters.
+    // Each word holds a separate portion of the bit range.
+    FixedNodeMask operator~() const
     {
-        NodeMask out;
+        FixedNodeMask out;
         for (int i = 0; i < words_count; ++i) {
             out.words[i] = ~words[i];
         }
         return out;
     }
 
-    NodeMask& operator&=(const NodeMask& v)
+    // Keep only the bits common to both masks.
+    // Called by routing and mask construction.
+    // Each word holds a separate portion of the bit range.
+    FixedNodeMask& operator&=(const FixedNodeMask& v)
     {
         for (int i = 0; i < words_count; ++i) {
             words[i] &= v.words[i];
@@ -51,7 +67,10 @@ struct NodeMask
         return *this;
     }
 
-    NodeMask& operator|=(const NodeMask& v)
+    // Add the bits from another mask.
+    // Called by routing and mask construction.
+    // Each word holds a separate portion of the bit range.
+    FixedNodeMask& operator|=(const FixedNodeMask& v)
     {
         for (int i = 0; i < words_count; ++i) {
             words[i] |= v.words[i];
@@ -59,7 +78,10 @@ struct NodeMask
         return *this;
     }
 
-    NodeMask operator<<(int s) const
+    // Shift bits toward higher node IDs.
+    // Called by routing and fixtures that construct a mask from a node index.
+    // A shift can move bits between adjacent words.
+    FixedNodeMask operator<<(int s) const
     {
         if (s <= 0) {
             return *this;
@@ -67,7 +89,7 @@ struct NodeMask
         if (s >= bit_count) {
             return {};
         }
-        NodeMask out;
+        FixedNodeMask out;
         int word_shift = s / 128;
         int bit_shift = s % 128;
         for (int i = words_count - 1; i >= word_shift; --i) {
@@ -79,7 +101,10 @@ struct NodeMask
         return out;
     }
 
-    NodeMask operator>>(int s) const
+    // Shift bits toward lower node IDs.
+    // Called by numeric mask operations.
+    // A shift can move bits between adjacent words.
+    FixedNodeMask operator>>(int s) const
     {
         if (s <= 0) {
             return *this;
@@ -87,7 +112,7 @@ struct NodeMask
         if (s >= bit_count) {
             return {};
         }
-        NodeMask out;
+        FixedNodeMask out;
         int word_shift = s / 128;
         int bit_shift = s % 128;
         for (int i = 0; i + word_shift < words_count; ++i) {
@@ -99,12 +124,16 @@ struct NodeMask
         return out;
     }
 
-    bool operator==(const NodeMask& v) const
+    // Compare both masks over their full bit range.
+    // Called by topology deduplication, availability checks and regressions.
+    bool operator==(const FixedNodeMask& v) const
     {
         return words == v.words;
     }
 
-    bool operator!=(const NodeMask& v) const
+    // Check whether the two masks differ.
+    // Called by topology, routing and diagnostic checks.
+    bool operator!=(const FixedNodeMask& v) const
     {
         return !(*this == v);
     }
@@ -212,3 +241,11 @@ struct NodeMask
         return out;
     }
 };
+
+using NodeMask256 = FixedNodeMask<256>;
+using NodeMask1024 = FixedNodeMask<1024>;
+// Sparse numeric IDs in database loading, saved routes and existing lookups.
+using NodeMask = FixedNodeMask<4096>;
+
+static_assert(sizeof(NodeMask256) == 32);
+static_assert(sizeof(NodeMask1024) == 128);

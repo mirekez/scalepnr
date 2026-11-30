@@ -2,6 +2,7 @@
 #include "JumpEncoding.h"
 
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cstdlib>
 #include <limits>
@@ -598,6 +599,8 @@ void CBType::shareCommonData(SharedDataPool& pool)
     pool.priorities.share(src_priority_deltas, hash);
     pool.names.share(node_names, hash);
     pool.connections.share(conn_names, hash);
+    pool.small_nodes.share(small_node_numbers, hash);
+    pool.large_nodes.share(large_node_numbers, hash);
     pool.lanes.share(jump_lane_keys_by_role_delta, hash);
     for (auto* lookup : {&local_nodes_by_name, &src_nodes_by_name, &dst_nodes_by_name,
                          &joint_nodes_by_name, &jump_nodes_by_lane_key}) {
@@ -618,6 +621,7 @@ void CBType::rememberNodeName(CBNodeNameType type, int value, const std::string&
     }
     CBNodeNameKey key{static_cast<uint16_t>(type), static_cast<uint16_t>(value)};
     auto [it, inserted] = node_names.try_emplace(key, display_name);
+    if (inserted) node_banks_valid = false;
     if (!inserted && techMapAnnotationScore(display_name, annotation_map) < techMapAnnotationScore(it->second, annotation_map)) {
         it->second = display_name;
     }
@@ -730,6 +734,7 @@ int CBType::ensureExactLocalNode(const std::string& wire_name)
             continue;
         }
         node_names.emplace(key, display_name);
+        node_banks_valid = false;
         local_nodes_by_name.insert_or_assign(wire_name, static_cast<uint16_t>(value));
         local_nodes_by_name.insert_or_assign(display_name, static_cast<uint16_t>(value));
         return value;
@@ -1111,7 +1116,92 @@ void CBType::rebuildOutgoingSrcs()
         add_joint_srcs(CB_NODE_JOINT, joint, self.joint_joint[joint].joint);
     }
 
+    rebuildNodeBanks();
     derived_masks_valid = true;
+}
+
+// Assign dense IDs within the LOCAL/JOINT and DST/SRC banks without changing saved node numbers.
+// Called by rebuildOutgoingSrcs() and typed path search when a dedicated LOCAL was added.
+void CBType::rebuildNodeBanks()
+{
+    std::array<NodeMask, CB_NODE_DST + 1> used;
+    const auto add_arcs = [&](CBNodeNameType from, CBNodeNameType to,
+                              const auto& table, auto bits)
+    {
+        for (const auto& [node, row] : table.values) {
+            used[from].setBit(node);
+            used[to] |= row.*bits;
+        }
+    };
+    add_arcs(CB_NODE_LOCAL, CB_NODE_LOCAL, local_local, &CBLocalState::local);
+    add_arcs(CB_NODE_LOCAL, CB_NODE_JOINT, local_joint, &CBJointState::joint);
+    add_arcs(CB_NODE_LOCAL, CB_NODE_SRC, local_src, &CBJumpState::jump);
+    add_arcs(CB_NODE_JOINT, CB_NODE_LOCAL, joint_local, &CBLocalState::local);
+    add_arcs(CB_NODE_JOINT, CB_NODE_JOINT, joint_joint, &CBJointState::joint);
+    add_arcs(CB_NODE_JOINT, CB_NODE_SRC, joint_src, &CBJumpState::jump);
+    add_arcs(CB_NODE_SRC, CB_NODE_JOINT, src_joint, &CBJointState::joint);
+    add_arcs(CB_NODE_DST, CB_NODE_LOCAL, dst_local, &CBLocalState::local);
+    add_arcs(CB_NODE_DST, CB_NODE_JOINT, dst_joint, &CBJointState::joint);
+    add_arcs(CB_NODE_DST, CB_NODE_SRC, dst_src, &CBJumpState::jump);
+    used[CB_NODE_LOCAL] |= local_input_nodes | local_output_nodes |
+                           constant_one_nodes | constant_zero_nodes;
+    used[CB_NODE_SRC] |= valid_src_nodes;
+    used[CB_NODE_DST] |= valid_dst_nodes;
+    for (const auto& [key, label] : node_names)
+        if (key.type <= CB_NODE_DST) used[key.type].setBit(key.value);
+    for (const auto& [node, links] : local_by_local.values)
+        if (!links.empty()) used[CB_NODE_LOCAL].setBit(node);
+
+    const auto count = [&](CBNodeNameType type)
+    {
+        int result = 0;
+        for (auto word : used[type].words)
+            result += std::popcount(static_cast<uint64_t>(word)) +
+                      std::popcount(static_cast<uint64_t>(word >> 64));
+        return result;
+    };
+    const int locals = count(CB_NODE_LOCAL), dsts = count(CB_NODE_DST);
+    const int local_bank = locals + count(CB_NODE_JOINT);
+    const int jump_bank = dsts + count(CB_NODE_SRC);
+    size = std::max(local_bank, jump_bank) > NodeMask256::bit_count;
+    first_joint_num = locals < NodeMask256::bit_count ? static_cast<uint8_t>(locals) : 0;
+    first_src_num = dsts < NodeMask256::bit_count ? static_cast<uint8_t>(dsts) : 0;
+    small_node_numbers.clear();
+    large_node_numbers.clear();
+    const auto fill = [&](auto& table, int capacity)
+    {
+        table.reserve(std::min(local_bank, capacity) + std::min(jump_bank, capacity));
+        const auto assign = [&](CBNodeNameType type, int first)
+        {
+            used[type].for_each_set_bit([&](int node)
+            {
+                if (first == capacity) return true;
+                table.emplace((int(type) << 12) | node, first++);
+                return false;
+            });
+        };
+        assign(CB_NODE_LOCAL, 0);
+        if (locals < capacity) assign(CB_NODE_JOINT, locals);
+        assign(CB_NODE_DST, 0);
+        if (dsts < capacity) assign(CB_NODE_SRC, dsts);
+    };
+    if (size == 0) fill(small_node_numbers.write(), NodeMask256::bit_count);
+    else fill(large_node_numbers.write(), NodeMask1024::bit_count);
+    node_banks_valid = true;
+}
+
+// Resolve a sparse typed node ID to its dense in-bank bit.
+// Called by the typed path search when it checks or records membership.
+int CBType::bankNodeNumber(CBNodeNameType type, int node) const
+{
+    if (node < 0 || node >= CB_MAX_NODES) return -1;
+    const auto key = static_cast<uint16_t>((int(type) << 12) | node);
+    if (size == 0) {
+        const auto found = small_node_numbers.find(key);
+        return found == small_node_numbers.end() ? -1 : found->second;
+    }
+    const auto found = large_node_numbers.find(key);
+    return found == large_node_numbers.end() ? -1 : found->second;
 }
 
 // Refresh stale masks for orderedSrcNodes, terminalEntries, Tile's

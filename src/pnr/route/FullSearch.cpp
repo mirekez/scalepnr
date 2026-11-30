@@ -71,13 +71,58 @@ bool fullSearch(const NodeMask &mask, int begin, int end,
 }
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
-// Exclude reuse of the same typed node along this Grounding path.
-// Called by fullSearch() and recursively by contains().
-bool TypedGroundingPath::contains(const BackwardTerminalNode &candidate) const
+// Track typed node visits in two independently sized banks for each Tile.
+// Created by fullSearch() and markJointDstDeadend().
+class TypedSearchNodes
 {
-    return (candidate.tile == node.tile && candidate.type == node.type &&
-            candidate.node == node.node) || (parent && parent->contains(candidate));
-}
+    std::unordered_map<const Tile *, std::array<NodeMask256, 2>> small;
+    std::unordered_map<const Tile *, std::array<NodeMask1024, 2>> large;
+    std::unordered_map<const Tile *, std::unordered_set<uint64_t>> sparse;
+
+public:
+    using Banks = std::array<__uint128_t *, 2>;
+
+    // Get stable mask storage for the Tile's two banks.
+    // Called by fullSearch(), visitTypedGroundingPath() and markJointDstDeadend().
+    Banks banks(Tile &tile)
+    {
+        auto &type = *tile.cb_type;
+        if (!type.node_banks_valid) type.rebuildNodeBanks();
+        if (type.size == 0)
+        {
+            auto &masks = small[&tile];
+            return {masks[0].words.data(), masks[1].words.data()};
+        }
+        auto &masks = large[&tile];
+        return {masks[0].words.data(), masks[1].words.data()};
+    }
+
+    // Visit an exact typed node once along a path or across a whole predecessor component.
+    // Called by fullSearch(), visitTypedGroundingPath() and markJointDstDeadend().
+    template<bool ClearOnReturn = true, typename Visit>
+    bool visit(const BackwardTerminalNode &node, const Banks &masks, Visit &&then)
+    {
+        const int index = node.tile->cb_type->bankNodeNumber(node.type, node.node);
+        if (index < 0)
+        {
+            // Old replay fixtures can introduce nodes outside the declared topology.
+            auto &legacy = sparse[node.tile];
+            const auto key = (uint64_t(node.type) << 32) | uint32_t(node.node);
+            if (!legacy.insert(key).second) return false;
+            const bool found = then();
+            if constexpr (ClearOnReturn) legacy.erase(key);
+            return found;
+        }
+        const bool jump = node.type == CB_NODE_SRC || node.type == CB_NODE_DST;
+        auto &word = masks[jump][index / 128];
+        const auto bit = __uint128_t{1} << (index % 128);
+        if (word & bit) return false;
+        word |= bit;
+        const bool found = then();
+        if constexpr (ClearOnReturn) word &= ~bit;
+        return found;
+    }
+};
 
 // Mark a reverse JOINT dead end after checking its remaining predecessor component.
 // Called by visitTypedGroundingPath(), TraceRouteBackward::next(), routeBackwardToTakeoff() and traceMovingConnection().
@@ -93,44 +138,42 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
         return;
     const auto &incoming = index->shared_cache ? index->shared_cache->local_incoming
                                               : index->local_incoming;
-    std::array<NodeMask, CB_NODE_DST> visited_here;
-    std::unordered_set<BackwardLocalKey, BackwardLocalKeyHash> visited_remote;
+    TypedSearchNodes visited;
     const auto may_reach_dst = [&](const auto &self, Tile &current,
-                                   CBNodeNameType type, int node) -> bool
+                                   CBNodeNameType type, int node,
+                                   const TypedSearchNodes::Banks &banks) -> bool
     {
         // A landed DST can be the retained anchor or an endpoint eligible for a cut.
         if (type == CB_NODE_DST || RouteSearchBudget::expired(budget))
             return true;
         const auto at = current.coord;
         const bool start_tile = &current == &tile;
-        if (start_tile)
+        return visited.visit<false>({&current, type, node}, banks, [&]
         {
-            if (visited_here[type].testBit(node))
+            const auto &known_deadends = current.cb.joint_dst_deadend.joint;
+            if (type == CB_NODE_JOINT && known_deadends.testBit(node))
                 return false;
-            visited_here[type].setBit(node);
-        }
-        else if (!visited_remote.emplace(BackwardLocalKey{at.x, at.y, type, node}).second)
-            return false;
-        const auto &known_deadends = current.cb.joint_dst_deadend.joint;
-        if (type == CB_NODE_JOINT && known_deadends.testBit(node))
-            return false;
-        const bool occupied_by_path = current.route_visits > (start_tile ? typed_visits : 0);
-        const auto *reserved = start_tile ? reserved_joints : nullptr;
-        if (!occupied_by_path &&
-            (congestionNodeMask(current.cb, type).testBit(node) ||
-             (type == CB_NODE_LOCAL && (current.isPinNodeLeased(node) || inputLocalReserved(current, node))) ||
-             (type == CB_NODE_JOINT && (reserved ? reserved->testBit(node) : inputJointReserved(current, node)))))
-            return false;
-        if (FullSearch::predecessors(*current.cb_type, type, node,
-                [&](CBNodeNameType previous_type, int previous)
-                { return self(self, current, previous_type, previous); }, known_deadends))
-            return true;
-        const auto links = incoming.find({at.x, at.y, type, node});
-        return links != incoming.end() &&
-            std::ranges::any_of(links->second, [&](const auto &source)
-            { return self(self, *source.tile, CB_NODE_LOCAL, source.local); });
+            const bool occupied_by_path = current.route_visits > (start_tile ? typed_visits : 0);
+            const auto *reserved = start_tile ? reserved_joints : nullptr;
+            if (!occupied_by_path &&
+                (congestionNodeMask(current.cb, type).testBit(node) ||
+                 (type == CB_NODE_LOCAL && (current.isPinNodeLeased(node) || inputLocalReserved(current, node))) ||
+                 (type == CB_NODE_JOINT && (reserved ? reserved->testBit(node) : inputJointReserved(current, node)))))
+                return false;
+            if (FullSearch::predecessors(*current.cb_type, type, node,
+                    [&](CBNodeNameType previous_type, int previous)
+                    { return self(self, current, previous_type, previous, banks); }, known_deadends))
+                return true;
+            const auto links = incoming.find({at.x, at.y, type, node});
+            return links != incoming.end() &&
+                std::ranges::any_of(links->second, [&](const auto &source)
+                {
+                    const auto source_banks = source.tile == &current ? banks : visited.banks(*source.tile);
+                    return self(self, *source.tile, CB_NODE_LOCAL, source.local, source_banks);
+                });
+        });
     };
-    if (!may_reach_dst(may_reach_dst, tile, CB_NODE_JOINT, joint))
+    if (!may_reach_dst(may_reach_dst, tile, CB_NODE_JOINT, joint, visited.banks(tile)))
         deadends.setBit(joint);
 }
 
@@ -138,7 +181,8 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
 // Called by fullSearch() and recursively by visitTypedGroundingPath().
 static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                                     const TypedGroundingPath &path, RouteSearchBudget &budget,
-                                    bool &reached_dst)
+                                    bool &reached_dst, TypedSearchNodes &active,
+                                    const TypedSearchNodes::Banks &banks)
 {
     if (RouteSearchBudget::expired(&budget))
         return false;
@@ -160,10 +204,16 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
 
     const auto follow = [&](const BackwardTerminalNode &previous)
     {
-        return previous.tile && previous.tile->cb_type &&
-               withinSearchWindow(previous.tile->coord, search.target, search.radius) &&
-               !path.contains(previous) && search.available(path, previous) &&
-               visitTypedGroundingPath(search, {previous, &path}, budget, found_dst);
+        if (!previous.tile || !previous.tile->cb_type ||
+            !withinSearchWindow(previous.tile->coord, search.target, search.radius))
+            return false;
+        const auto next_banks = previous.tile == current.tile ? banks : active.banks(*previous.tile);
+        return active.visit(previous, next_banks, [&]
+        {
+            return search.available(path, previous) &&
+                   visitTypedGroundingPath(search, {previous, &path}, budget,
+                                           found_dst, active, next_banks);
+        });
     };
     const auto visit = [&](CBNodeNameType kind, int id)
     {
@@ -216,7 +266,25 @@ bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &pa
     RouteSearchBudget budget{search.forward ? "fullSearchLocalForward" : "fullSearchLocalBackward"};
     RouteSearchBudget::enterSearch(&budget);
     bool reached_dst = false;
-    const bool joined = visitTypedGroundingPath(search, path, budget, reached_dst);
+    TypedSearchNodes active;
+    const auto with_prefix = [&](const auto &self, const TypedGroundingPath &prefix,
+                                 absl::FunctionRef<bool()> next) -> bool
+    {
+        const auto with_node = [&]
+        {
+            return active.visit(prefix.node, active.banks(*prefix.node.tile), next);
+        };
+        return prefix.parent ? self(self, *prefix.parent, with_node) : with_node();
+    };
+    const auto banks = active.banks(*path.node.tile);
+    const auto start = [&]
+    {
+        return active.visit(path.node, banks, [&]
+        {
+            return visitTypedGroundingPath(search, path, budget, reached_dst, active, banks);
+        });
+    };
+    const bool joined = path.parent ? with_prefix(with_prefix, *path.parent, start) : start();
     return !RouteSearchBudget::expired(&budget) && joined;
 }
 
