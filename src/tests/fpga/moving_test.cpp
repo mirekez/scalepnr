@@ -2370,13 +2370,19 @@ void moving_remote_local_reservation()
             "cold packed LOCAL reservation was bypassed by remote arrival");
 }
 
+// Follow a JOINT bridge and probe placement only on physically reached Tiles.
+// Called by the forward_growth dispatcher and the aggregate Moving regression.
 void moving_forward_growth_visits_only_reached_tiles() {
     ForwardMovingMesh mesh(5);
     mesh.tile(0).cb.dst_busy.nodes = bit(7);
     mesh.edge(0, 7, 10, 2, 8); // Tile 1 is nearby but disconnected.
-    mesh.edge(2, 8, 11, 2, 9); // Two same-CB continuations are not reentries.
-    mesh.edge(2, 9, 12, 2, 10);
-    mesh.edge(2, 10, 13, 4, 11);
+    constexpr int relay_joint = 20;
+    mesh.edge(2, 8, 13, 4, 11);
+    auto &relay = mesh.types[2];
+    relay.dst_src[8].nodes.clearBit(13);
+    relay.dst_joint[8].nodes.setBit(relay_joint);
+    relay.joint_src[relay_joint].nodes.setBit(13);
+    relay.rebuildOutgoingSrcs();
     mesh.tile(0).cb.src_deadend.nodes = bit(10);
     mesh.tile(2).cb.src_deadend.nodes = bit(99);
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -2399,6 +2405,9 @@ void moving_forward_growth_visits_only_reached_tiles() {
             require(mesh.tile(0).cb.src_busy.nodes.testBit(10) &&
                     mesh.tile(2).cb.src_busy.nodes.testBit(13),
                     "placement probe did not see its connected prefix leases");
+            require(mesh.tile(2).route_visits == 1 &&
+                        mesh.tile(2).cb.joint_busy.nodes.testBit(relay_joint),
+                    "the JOINT bridge did not stay inside its one Tile entrance");
             require(!baseline.empty() && baseline.front().first == &mesh.tile(0) &&
                         !baseline.front().second.src_busy.nodes.testBit(10),
                     "diagnostic baseline confused prefix leases with committed routes");
@@ -2406,9 +2415,9 @@ void moving_forward_growth_visits_only_reached_tiles() {
                         tilePin(tile.coord, 21)};
             return true;
         }}, {}, nullptr, [&](const auto& saved) { baseline = saved; });
-    require(result.success && result.fragments.size() == 6 &&
-                std::find(reached.begin(), reached.end(), 1) == reached.end() &&
-                std::find(reached.begin(), reached.end(), 3) == reached.end(),
+    require(result.success && result.fragments.size() == 4 &&
+                result.fragments[1].joint == relay_joint &&
+                reached == std::vector<int>{0, 2, 4},
             "Moving forward reachability: success=" + std::to_string(result.success) +
             " fragments=" + std::to_string(result.fragments.size()) +
             " expanded=" + std::to_string(result.expanded));
