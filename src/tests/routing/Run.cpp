@@ -80,6 +80,7 @@ void case735();
 void case736();
 void case737();
 void case738();
+void case739();
 void case81();
 void case82();
 void case83();
@@ -187,6 +188,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.36_moving_relocates_driver_after_sink_exhaustion", case736},
         Test{"7.37_moving_follows_occupied_takeoff_to_later_sink", case737},
         Test{"7.38_moving_checks_occupied_takeoffs_before_deep_trace", case738},
+        Test{"7.39_moving_rejoins_retained_branch_through_typed_grounding", case739},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

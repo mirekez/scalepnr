@@ -2232,7 +2232,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         return false;
     };
 
-    bool takeoff_leased = false;
+    bool suffix_leased = false;
     // Prove a suffix from the exact landing before cutting an occupied Takeoff.
     // Called for retained branches and mapped driver LOCALs in traceMovingConnection().
     auto try_takeoff = [&](const RouteStartNodes &starts, TraceRouteForward &result,
@@ -2307,7 +2307,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 result.anchor = anchor;
                 result.success = true;
                 result.fragments = std::move(suffix.fragments);
-                takeoff_leased = true;
+                suffix_leased = true;
                 charge_forward_work(suffix.expansions_used);
                 return true;
             }
@@ -2320,6 +2320,64 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     };
     // Prove occupied Takeoffs through exact Grounding or short traces before deeper searches.
     // Called for retained branches and mapped driver outputs in traceMovingConnection().
+
+    const auto join_retained_grounding = [&](TraceRouteForward &result)
+    {
+        constexpr int retained_radius = 12;
+        for (Tile *tile : targets)
+        {
+            if (!tile || !tile->cb_type || docking_expansions == 0 || stop_trace())
+                continue;
+            const auto reserved = fpga::packedInputJointReservations(*tile, task.to, task.to_port);
+            NodeMask pins;
+            pins_for(*tile).for_each_set_bit([&](int pin)
+            {
+                if (terminal_available(*tile, pin) &&
+                    std::ranges::none_of(localSearchEntries(*tile->cb_type, pin), [&](const auto &entry)
+                    {
+                        return !reserved.testBit(entry.joint) && !reserved.testBit(entry.joint2) &&
+                            (tile->incoming_dst_nodes == NodeMask{} || tile->incoming_dst_nodes.testBit(entry.dst)) &&
+                            canUseLocalInput(tile->cb, entry.dst, pin, {entry.joint, entry.joint2});
+                    }))
+                    pins.setBit(pin);
+                return false;
+            });
+            if (pins == NodeMask{})
+                continue;
+
+            RouteLandingOffsets retained;
+            for (size_t index = 0; index < anchors.size(); ++index)
+            {
+                const auto [anchor, dst, type] = anchors[index];
+                if (type == fpga::CB_NODE_DST && withinSearchWindow(anchor->coord, tile->coord, retained_radius) &&
+                    anchor->cb.dst_busy.jump.testBit(dst))
+                    retained.emplace(std::pair{anchor, dst}, index);
+            }
+            if (retained.empty())
+                continue;
+
+            auto index = router.backwardDockingIndex(tile->coord, retained_radius);
+            auto suffix = routeBackwardToAnchors(*tile, pins, retained, movingSourceSearchDepth(),
+                retained_radius, &index, stop_trace, docking_expansions, reserved);
+            docking_expansions -= std::min(docking_expansions, suffix.expanded);
+            if (!suffix.success || !suffix.completed_from_anchor || suffix.fragments.empty() ||
+                suffix.fragments.back().type != Wire::WIRE_TILE_PIN || stop_trace())
+                continue;
+            suffix.fragments.back() = endpoint(*tile, suffix.fragments.back().local);
+            if (!commitPreparedRoute(suffix.fragments))
+                continue;
+            suffix_leased = true;
+            result.success = true;
+            result.anchor = suffix.anchor_id;
+            result.fragments = std::move(suffix.fragments);
+            PNR_LOG1("ROUT", "Moving retained Grounding: net='{}', anchors={}, expanded={}, fragments={}",
+                     task.net_name, retained.size(), suffix.expanded, result.fragments.size());
+            return true;
+        }
+        return false;
+    };
+    // Rejoin a retained numeric DST from a sink whose free Grounding is typed.
+    // Called after immediate branch and driver checks in traceMovingConnection().
 
     RouteStartNodes source_starts;
     decltype(prefixes) source_prefixes;
@@ -2391,7 +2449,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 result_prefixes = &source_prefixes;
             }
         }
-        if (!result.success && !result.cancelled)
+        if (!result.success && !result.cancelled && !join_retained_grounding(result))
             result = trace("retained_tree", anchors, prefixes, false, std::move(result));
     }
 
@@ -2441,7 +2499,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     if (!result.success || result.fragments.empty())
         return false;
-    if (!takeoff_leased)
+    if (!suffix_leased)
     {
         if (std::get<2>((*result_starts)[result.anchor]) == fpga::CB_NODE_LOCAL)
             prependSourceEndpoint(result.fragments, *task.from, task.from_port);
@@ -2481,6 +2539,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.17_moving_checks_single_anchor_exits.cpp, 7.20_moving_validates_retained_prefix_once.cpp,
 // 7.21_moving_keeps_driver_probe_after_retained_limit.cpp, 7.25_moving_claims_typed_grounding_arrival.cpp,
 // 7.30_moving_grounds_occupied_takeoff_before_detour.cpp, 7.38_moving_checks_occupied_takeoffs_before_deep_trace.cpp,
+// 7.39_moving_rejoins_retained_branch_through_typed_grounding.cpp,
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp and 9.1_const_repair_during_preemption.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.

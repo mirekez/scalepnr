@@ -107,6 +107,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      after the shared nearby Docking allowance is spent.
      The I/O window is described in item 3.4.
      A learned transit dead end may still Ground on any mapped terminal Tile.
+     When a placed Moving Fanout has no free compact Grounding, Docking can
+     trace backward from a typed ingress to a live retained branch after the
+     one-hop checks. The backward join shares the existing Docking allowance.
+     A join keeps both placements and reuses the proved prefix.
 
 3. Docking.cpp forward Grounding from a placed sink back to the forward trace
 

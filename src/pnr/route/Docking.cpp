@@ -372,9 +372,9 @@ bool visitWithGroundingLeases(const TypedGroundingPath &path,
 }
 
 // Walk from the sink input through typed arcs to a non-compact ingress DST.
-// Called by dockGroundingFromSink().
+// Called by dockGroundingFromSink() and routeBackwardToTakeoff().
 bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
-                                const DockingOptions &options, DockingResult &result,
+                                const DockingOptions &options, int &backward_pop_count,
                                 absl::FunctionRef<bool(const DockingHop &)> visit)
 {
     using namespace fpga;
@@ -407,7 +407,7 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
         {
             if (!options.expand())
                 return SearchStep::done;
-            ++result.backward_pop_count;
+            ++backward_pop_count;
             countRouteSearchExpansion(RouteSearchEngine::docking_backward);
         }
 
@@ -854,7 +854,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         {
             if (target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.local.testBit(pin))
                 return false;
-            return visitTypedGroundingEntries(target_tile, pin, options, result, [&](const DockingHop &root)
+            return visitTypedGroundingEntries(target_tile, pin, options, result.backward_pop_count, [&](const DockingHop &root)
                 {
                     const bool anchor_here = !options.source_local && &anchor_tile == root.tile &&
                                              anchor_node == root.dst;
@@ -2030,7 +2030,8 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                            const BackwardTakeoffStateView *state_view,
                            const RouteLandingOffsets *anchors,
                            const BackwardTakeoffProbe &preferred_probe,
-                           const BackwardTakeoffPathProbe &path_probe)
+                           const BackwardTakeoffPathProbe &path_probe,
+                           const NodeMask &reserved_terminal_joints)
 {
     BackwardTakeoffRoute result;
     // This reads the active per-net trace dynamically: the deadline window may
@@ -2648,7 +2649,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
     fullSearch(pin_nodes, 0, CB_MAX_NODES, [&](int pin)
     {
         const auto &entries = localSearchEntries(*target_tile.cb_type, pin);
-        return fullSearch(0, entries.size(), [&](size_t at)
+        const bool compact_finished = fullSearch(0, entries.size(), [&](size_t at)
         {
             const auto &entry = entries[at];
             if (target_tile.incoming_dst_nodes != NodeMask{} &&
@@ -2658,6 +2659,8 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             if (result.diagnostic_fragments.empty())
                 result.diagnostic_fragments.assign(terminal.begin(), terminal.end());
             if (target_tile.isPinNodeLeased(pin) ||
+                reserved_terminal_joints.testBit(entry.joint) ||
+                reserved_terminal_joints.testBit(entry.joint2) ||
                 !canUseLocalInput(state(target_tile), entry.dst, pin,
                                   {entry.joint, entry.joint2}))
                 return false;
@@ -2665,7 +2668,36 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                                   nullptr, {}, terminal};
             return walk(walk, root);
         });
+        if (compact_finished || result.success || !anchors_only || state_view || stopped_by_caller() ||
+            target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.local.testBit(pin))
+            return compact_finished;
+
+        // The typed chain stays on the recursion stack while its free ingress
+        // is traced to a retained branch. Charge both searches to the same allowance.
+        size_t work_left = max_expansions - std::min(max_expansions, result.expanded);
+        const DockingOptions grounding{.radius = 0,
+            .reserved_terminal_joints = reserved_terminal_joints,
+            .expansions_left = max_expansions ? &work_left : nullptr, .net_budget = &budget};
+        int ingress_expansions = 0;
+        const bool typed_finished = visitTypedGroundingEntries(target_tile, pin, grounding, ingress_expansions,
+            [&](const DockingHop &arrival)
+            {
+                result.expanded += ingress_expansions;
+                ingress_expansions = 0;
+                if (arrival.tile->cb.dst_busy.jump.testBit(arrival.dst))
+                    return false;
+                const bool finished = walk(walk, arrival);
+                work_left = max_expansions - std::min(max_expansions, result.expanded);
+                return finished;
+            });
+        result.expanded += ingress_expansions;
+        return typed_finished;
     });
+    if (!result.success && max_expansions && result.expanded >= max_expansions)
+    {
+        result.expansion_limit_reached = true;
+        result.remaining_frontier = 1;
+    }
     if (RouteSearchBudget::expired(&budget))
     {
         result.success = false;
@@ -2692,19 +2724,20 @@ BackwardTakeoffRoute routeBackwardToAnchor(fpga::Tile &target_tile,
                                   max_expansions);
 }
 
-// Search in breadth-first hop order for a reachable retained prefix landing.
-// Called by RouteDesign::tryCompleteMovingSourcePrefix() and routeBackwardToAnchor(), with calls in docking_test.cpp and moving_test.cpp.
+// Trace backward through compact or typed Grounding to a reachable retained prefix landing.
+// Called by traceMovingConnection(), RouteDesign::tryCompleteMovingSourcePrefix() and routeBackwardToAnchor(),
+// with calls in docking_test.cpp and moving_test.cpp.
 BackwardTakeoffRoute routeBackwardToAnchors(
     fpga::Tile &target_tile, NodeMask pin_nodes,
     const RouteLandingOffsets &anchors, int max_depth, int radius,
     BackwardResolveIndex *backward_index, const BackwardTakeoffCancel &cancel,
-    size_t max_expansions)
+    size_t max_expansions, const NodeMask &reserved_terminal_joints)
 {
     return routeBackwardToTakeoff(
         target_tile, pin_nodes,
         target_tile.coord,
         max_depth, radius, -1, {}, backward_index, cancel, max_expansions, 0, 0,
-        nullptr, &anchors);
+        nullptr, &anchors, {}, {}, reserved_terminal_joints);
 }
 
 // Ground a trace at an I/O sink using its larger radius.

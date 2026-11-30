@@ -718,7 +718,8 @@ BackwardTakeoffRoute routeBackwardToTakeoff(
     const BackwardTakeoffStateView *state_view = nullptr,
     const RouteLandingOffsets *anchors = nullptr,
     const BackwardTakeoffProbe &preferred_probe = {},
-    const BackwardTakeoffPathProbe &path_probe = {});
+    const BackwardTakeoffPathProbe &path_probe = {},
+    const NodeMask &reserved_terminal_joints = {});
 
 // Prove an input using its fixed driver or retained tree, with an optional hop-depth limit and caller cancellation, but no expansion/probe count limit.
 // Used in docking_test.cpp, moving_test.cpp and source_candidate_inputs.cpp.
@@ -737,15 +738,17 @@ BackwardTakeoffRoute routeBackwardToAnchor(
     BackwardResolveIndex *backward_index = nullptr,
     const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768);
 
-// Search in breadth-first hop order for a reachable retained prefix landing.
-// Called by RouteDesign::tryCompleteMovingSourcePrefix() and routeBackwardToAnchor(), with calls in docking_test.cpp and moving_test.cpp.
+// Trace backward to the shortest reachable retained prefix landing.
+// Called by traceMovingConnection(), RouteDesign::tryCompleteMovingSourcePrefix() and routeBackwardToAnchor(),
+// with calls in docking_test.cpp and moving_test.cpp.
 //
 // For duplicate numeric anchors, keep the first (newest) prefix entry.
 BackwardTakeoffRoute routeBackwardToAnchors(
     fpga::Tile &target_tile, NodeMask pin_nodes,
     const RouteLandingOffsets &anchors, int max_depth, int radius,
     BackwardResolveIndex *backward_index = nullptr,
-    const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768);
+    const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768,
+    const NodeMask &reserved_terminal_joints = {});
 
 // Join the already-proven free forward and backward paths through one exact bridge after its transit owners have been removed.
 // Called by traceFixedConnection(), with calls in 3.3_endpoint_preemption_proof.cpp and docking_test.cpp.
