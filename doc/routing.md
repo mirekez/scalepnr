@@ -111,6 +111,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      trace backward from a typed ingress to a live retained branch after the
      one-hop checks. The backward join shares the existing Docking allowance.
      A join keeps both placements and reuses the proved prefix.
+     A placed Generic trunk with its own retained prefix also checks compact
+     Grounding from the sink back to a live prefix DST before the deeper trace.
+     The join completes its existing binding and releases the replaced tip.
 
 3. Docking.cpp forward Grounding from a placed sink back to the forward trace
 

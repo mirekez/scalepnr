@@ -2321,7 +2321,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Prove occupied Takeoffs through exact Grounding or short traces before deeper searches.
     // Called for retained branches and mapped driver outputs in traceMovingConnection().
 
-    const auto join_retained_grounding = [&](TraceRouteForward &result)
+    const auto join_retained_grounding = [&](TraceRouteForward &result, bool include_compact)
     {
         constexpr int retained_radius = 12;
         for (Tile *tile : targets)
@@ -2332,13 +2332,16 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             NodeMask pins;
             pins_for(*tile).for_each_set_bit([&](int pin)
             {
-                if (terminal_available(*tile, pin) &&
-                    std::ranges::none_of(localSearchEntries(*tile->cb_type, pin), [&](const auto &entry)
+                if (!terminal_available(*tile, pin))
+                    return false;
+                const bool free_compact = !include_compact &&
+                    std::ranges::any_of(localSearchEntries(*tile->cb_type, pin), [&](const auto &entry)
                     {
                         return !reserved.testBit(entry.joint) && !reserved.testBit(entry.joint2) &&
                             (tile->incoming_dst_nodes == NodeMask{} || tile->incoming_dst_nodes.testBit(entry.dst)) &&
                             canUseLocalInput(tile->cb, entry.dst, pin, {entry.joint, entry.joint2});
-                    }))
+                    });
+                if (!free_compact)
                     pins.setBit(pin);
                 return false;
             });
@@ -2376,7 +2379,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         return false;
     };
-    // Rejoin a retained numeric DST from a sink whose free Grounding is typed.
+    // Rejoin a retained numeric DST through typed Grounding or a Generic trunk's compact Grounding.
     // Called after immediate branch and driver checks in traceMovingConnection().
 
     RouteStartNodes source_starts;
@@ -2428,28 +2431,34 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const RouteStartNodes *result_starts = &anchors;
     const auto *result_prefixes = &prefixes;
     const bool probe_nearby_source = task.fanout && has_relocation_fallback;
-    auto result = trace(probe_nearby_source ? "retained_nearby" : "retained_tree",
-                        anchors, prefixes, probe_nearby_source);
+    const bool resume_retained_prefix = !task.fanout && has_relocation_fallback &&
+        !anchors.empty() && existing.index < task.net->routes.size();
+    const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix;
+    auto result = trace(probe_nearby_retained ? "retained_nearby" : "retained_tree",
+                        anchors, prefixes, probe_nearby_retained);
     bool source_gathered = false;
     bool source_nearby_tried = false;
-    if (probe_nearby_source && !result.success && !result.cancelled)
+    if (probe_nearby_retained && !result.success && !result.cancelled)
     {
-        // Try a free one-jump Takeoff after immediate branch Grounding and
-        // before a retained branch can spend the shared Moving attempt budget.
-        gather_source_starts();
-        source_gathered = true;
-        if (!source_starts.empty())
+        if (probe_nearby_source)
         {
-            auto nearby = trace("source_nearby", source_starts, source_prefixes, true);
-            source_nearby_tried = true;
-            if (nearby.success || nearby.cancelled)
+            // Try a free one-jump Takeoff after immediate branch Grounding and
+            // before a retained branch can spend the shared Moving attempt budget.
+            gather_source_starts();
+            source_gathered = true;
+            if (!source_starts.empty())
             {
-                result = std::move(nearby);
-                result_starts = &source_starts;
-                result_prefixes = &source_prefixes;
+                auto nearby = trace("source_nearby", source_starts, source_prefixes, true);
+                source_nearby_tried = true;
+                if (nearby.success || nearby.cancelled)
+                {
+                    result = std::move(nearby);
+                    result_starts = &source_starts;
+                    result_prefixes = &source_prefixes;
+                }
             }
         }
-        if (!result.success && !result.cancelled && !join_retained_grounding(result))
+        if (!result.success && !result.cancelled && !join_retained_grounding(result, resume_retained_prefix))
             result = trace("retained_tree", anchors, prefixes, false, std::move(result));
     }
 
@@ -2540,6 +2549,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.21_moving_keeps_driver_probe_after_retained_limit.cpp, 7.25_moving_claims_typed_grounding_arrival.cpp,
 // 7.30_moving_grounds_occupied_takeoff_before_detour.cpp, 7.38_moving_checks_occupied_takeoffs_before_deep_trace.cpp,
 // 7.39_moving_rejoins_retained_branch_through_typed_grounding.cpp,
+// 7.40_moving_rejoins_retained_generic_trunk.cpp,
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp and 9.1_const_repair_during_preemption.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
