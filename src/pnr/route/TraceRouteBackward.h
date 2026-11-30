@@ -15,6 +15,7 @@ namespace pnr
 {
 
 struct RouteSearchBudget;
+struct FixedTakeoffReachability;
 
 struct FixedDriverTakeoff
 {
@@ -195,7 +196,8 @@ struct TraceRouteBackward
     // Called by TraceRouteBackward::next().
     bool tryFixedDriverDocking(fpga::Tile &anchor, int dst,
                                BackwardTakeoffRoute &result,
-                               const TerminalIngress &ingress);
+                               const TerminalIngress &ingress,
+                               std::span<const FixedTakeoffReachability> reachability);
 
     // Recurse for one physical reverse hop, using direct inverse masks.
     // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
@@ -203,7 +205,8 @@ struct TraceRouteBackward
               fpga::Coord source_hint, BackwardResolveIndex &index,
               std::ostream *decisions, BackwardTakeoffRoute &result,
               bool &stopped, const TerminalIngress &ingress, size_t depth,
-              bool entering_tile, RouteSearchBudget *root_budget);
+              bool entering_tile, RouteSearchBudget *root_budget,
+              std::span<const FixedTakeoffReachability> reachability);
 
     // Finish only at the driver on an occupied first jump.
     // Called by TraceRouteBackward::next().
@@ -223,6 +226,7 @@ struct TraceRouteBackward
         std::ostream *decisions;
         BackwardTakeoffRoute &result;
         bool &stopped;
+        std::span<const FixedTakeoffReachability> reachability;
         // Docking leases terminal ingress; each visitor starts one Tile-hop trace.
         // Passed by TraceRouteBackward::run() to Docking::visitBackwardTerminals().
         bool operator()(const BackwardTerminalIngress &ingress) const;

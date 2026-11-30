@@ -150,6 +150,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      and physical connections inside the driver's five-Tile square. The search
      joins the exact DST of the existing sink suffix and shares the trace's
      expansion allowance. If it fails, the trace can try its next reverse hop.
+     Before tracing Grounding entries, inspect each fixed driver's free typed
+     component under the projected leases. A closed component rules out Docking
+     to an absent DST for this attempt. A capped walk leaves the usual search
+     available, and occupied Takeoff proof still runs independently.
    4.2. docking_driver_preemption: **Occupied driver Takeoff.** After the free
      trace fails, `dockTakeoffFromDriver()` can prove a complete approach from
      the output LOCAL through a first jump with an occupied JOINT, SRC or

@@ -25,6 +25,7 @@ void case42();
 void case43();
 void case44();
 void case45();
+void case46();
 void case51();
 void case52();
 void case53();
@@ -133,6 +134,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"4.3_docking_driver_io", case43},
         Test{"4.4_secondary_register_takeoff", case44},
         Test{"4.5_prepared_takeoff_local_ownership", case45},
+        Test{"4.6_fixed_takeoff_skips_disconnected_anchors", case46},
         Test{"5.1_repair_after_cut", case51},
         Test{"5.2_join_retained_fragment", case52},
         Test{"5.3_failed_repair_preserves_other_bus_drivers", case53},

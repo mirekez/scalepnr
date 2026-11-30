@@ -19,6 +19,7 @@ set(routing_engine_cases
     4.3_docking_driver_io
     4.4_secondary_register_takeoff
     4.5_prepared_takeoff_local_ownership
+    4.6_fixed_takeoff_skips_disconnected_anchors
     5.1_repair_after_cut
     5.2_join_retained_fragment
     5.3_failed_repair_preserves_other_bus_drivers
