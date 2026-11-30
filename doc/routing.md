@@ -34,7 +34,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Grounding window within the shared Tile visit limits. The typed ingress
      probe uses the standard Grounding expansion allowance so the remaining
      trace can try an occupied entrance. The backward trace continues from
-     the selected DST toward the driver.
+     the selected DST toward the driver. If an occupied Grounding cannot
+     reach the driver, retry it with the exact incoming SRC when the same
+     eligible transit owner holds both ends of that jump.
      See item 3.1 for
      Basic's Grounding to an anchor outside the sink Crossbar.
    1.2. trace_backward: **Fast transit through a Crossbar.** `TraceRouteBackward::next()` uses

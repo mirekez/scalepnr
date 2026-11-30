@@ -959,7 +959,8 @@ struct RouteDesign
         const GroundingTerminalPath &required_path,
         std::vector<fpga::RouteCutNode> *preview_releases = nullptr,
         bool allow_complete_victim = true,
-        std::span<const fpga::Wire> requester = {});
+        std::span<const fpga::Wire> requester = {},
+        const fpga::RouteCutNode *incoming_cut = nullptr);
     // Release a privately owned local Const branch for a proven endpoint path.
     // Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff().
     bool preemptLocalConstBranch(fpga::Tile &tile,

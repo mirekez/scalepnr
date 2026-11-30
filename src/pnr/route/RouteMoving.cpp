@@ -7184,17 +7184,14 @@ struct TrunkGrounding
 {
     BackwardTerminalIngress ingress;
     GroundingTerminalPath path;
+    std::optional<fpga::RouteCutNode> incoming_cut;
 };
 
-// Visit exact compact Grounding entries with a physical predecessor and legal owners.
-// Called by RouteDesign::driverMoving() and moveTrunkSink().
-// Each candidate terminal entry has different LOCAL or JOINT requirements.
-//
-// Used to select a sink placement and to start the backward trace at a busy entry. Entries with the same DST
-// may use different JOINTs and therefore different owners.
 static bool visitTrunkGrounding(
     RouteDesign &router, const RouteDesign::RouteTask &task, Tile &target,
-    NodeMask pins, bool occupied_only, const std::function<bool(TrunkGrounding &)> &accept)
+    NodeMask pins, bool occupied_only,
+    const std::function<bool(TrunkGrounding &)> &accept,
+    BackwardResolveIndex *incoming_index = nullptr)
 {
     const NodeMask incoming = incomingDstMaskForRouteTile(target);
     const NodeMask reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
@@ -7215,8 +7212,28 @@ static bool visitTrunkGrounding(
                                                {entry.joint, entry.joint2});
             if (free && occupied_only)
                 continue;
-            TrunkGrounding grounding{Docking::compactIngress(target, pin, entry), path};
+            TrunkGrounding grounding{Docking::compactIngress(target, pin, entry), path, std::nullopt};
             std::vector<fpga::RouteCutNode> releases;
+            if (incoming_index)
+            {
+                if (!target.cb.dst_busy.jump.testBit(entry.dst))
+                    continue;
+                const auto *sources = resolveBackwardSources(*incoming_index,
+                    {target.coord.x, target.coord.y, entry.dst}, true);
+                if (!sources)
+                    continue;
+                for (const auto &source : *sources)
+                {
+                    if (!source.tile->cb.src_busy.jump.testBit(source.src))
+                        continue;
+                    grounding.incoming_cut = {source.tile->coord, fpga::CB_NODE_SRC, source.src};
+                    if (router.preemptGroundingTerminal(target, pin, incoming, reserved, task, path,
+                            &releases, true, grounding.ingress.suffix, &*grounding.incoming_cut).dst >= 0 &&
+                        accept(grounding))
+                        return true;
+                }
+                continue;
+            }
             if (!free && router.preemptGroundingTerminal(
                     target, pin, incoming, reserved, task, path, &releases,
                     true, grounding.ingress.suffix).dst < 0)
@@ -7228,6 +7245,9 @@ static bool visitTrunkGrounding(
         return false;
     });
 }
+// Visit compact Grounding cut footprints, including their incoming SRC for a transit retry.
+// Called by RouteDesign::driverMoving() and moveTrunkSink().
+// Entries with the same DST can use different JOINTs and owners.
 
 // Visit nearby resource Tiles in square spiral order, starting at the old sink.
 // Called by moveTrunkSink().
@@ -8291,49 +8311,65 @@ bool RouteDesign::driverMoving(
                 if (!backward_route.success && remaining &&
                     !routeStageSearchCancelled())
                 {
-                    // Expose only the selected terminal during the proof. All
-                    // other leases stay in force until both endpoints succeed.
-                    visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
-                        [&](TrunkGrounding &grounding)
+                    const auto trace_occupied_grounding = [&](TrunkGrounding &grounding)
+                    {
+                        struct GroundingLeaseView
                         {
+                            Tile *tile;
+                            fpga::CBNodeNameType type;
+                            int node;
+                            bool added_view;
+                        };
+                        std::array<GroundingLeaseView, 4> changed;
+                        size_t changed_count = 0;
+                        const auto release = [&](Tile *tile, fpga::CBNodeNameType type, int node)
+                        {
+                            if (node < 0)
+                                return;
+                            auto [view, added] = route_first_states.try_emplace(tile, tile->cb);
+                            auto &mask = Docking::terminalMask(view->second, type);
+                            if (added || mask.testBit(node))
                             {
-                                const auto old = route_first_states.find(target_tile);
-                                const bool had_override = old != route_first_states.end();
-                                auto &state = state_for(target_tile);
-                                const int dst = grounding.path.dst;
-                                const int joint = grounding.path.joint;
-                                const int joint2 = grounding.path.joint2;
-                                const bool dst_busy = state.dst_busy.jump.testBit(dst);
-                                const bool joint_busy = state.joint_busy.jump.testBit(joint);
-                                const bool joint2_busy = state.joint_busy.jump.testBit(joint2);
-                                state.dst_busy.jump.clearBit(dst);
-                                state.joint_busy.jump.clearBit(joint);
-                                state.joint_busy.jump.clearBit(joint2);
-                                projected_grounding = &grounding.ingress;
-                                auto endpoint = run_backward(
-                                    remaining, blocked_takeoff, &grounding.ingress);
-                                projected_grounding = nullptr;
-                                if (had_override)
-                                {
-                                    if (dst_busy)
-                                        state.dst_busy.jump.setBit(dst);
-                                    if (joint_busy)
-                                        state.joint_busy.jump.setBit(joint);
-                                    if (joint2_busy)
-                                        state.joint_busy.jump.setBit(joint2);
-                                }
-
-                                else
-                                    route_first_states.erase(target_tile);
-                                remaining -= endpoint.expansions_used;
-                                if (!endpoint.success)
-                                    return remaining == 0;
-                                backward_route = std::move(endpoint);
+                                mask.clearBit(node);
+                                changed[changed_count++] = {tile, type, node, added};
                             }
-
-                            occupied_grounding.emplace(std::move(grounding));
-                            return true;
-                        });
+                        };
+                        // Present one validated lease release to the existing Docking view.
+                        // Called for the Grounding DST, its JOINTs and the optional incoming SRC.
+                        release(target_tile, fpga::CB_NODE_DST, grounding.path.dst);
+                        release(target_tile, fpga::CB_NODE_JOINT, grounding.path.joint);
+                        release(target_tile, fpga::CB_NODE_JOINT, grounding.path.joint2);
+                        if (grounding.incoming_cut)
+                        {
+                            const auto &cut = *grounding.incoming_cut;
+                            release(fpga->getTile(cut.tile.x, cut.tile.y), cut.type, cut.node);
+                        }
+                        projected_grounding = &grounding.ingress;
+                        auto endpoint = run_backward(remaining, blocked_takeoff, projected_grounding);
+                        projected_grounding = nullptr;
+                        while (changed_count)
+                        {
+                            const auto &lease = changed[--changed_count];
+                            if (lease.added_view)
+                                route_first_states.erase(lease.tile);
+                            else
+                                Docking::terminalMask(route_first_states.at(lease.tile), lease.type)
+                                    .setBit(lease.node);
+                        }
+                        remaining -= endpoint.expansions_used;
+                        if (!endpoint.success)
+                            return remaining == 0;
+                        backward_route = std::move(endpoint);
+                        occupied_grounding.emplace(std::move(grounding));
+                        return true;
+                    };
+                    // Search one Grounding with the validated terminal and incoming lease releases.
+                    // Called by visitTrunkGrounding() for each eligible occupied entry.
+                    // The released resources belong to distinct Tiles and node masks.
+                    visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, trace_occupied_grounding);
+                    if (!backward_route.success && remaining && !routeStageSearchCancelled())
+                        visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
+                            trace_occupied_grounding, &backward_index);
                 }
 
             }
@@ -8552,7 +8588,8 @@ bool RouteDesign::driverMoving(
                 return preemptGroundingTerminal(
                     tile, grounding.ingress.pin, incomingDstMaskForRouteTile(tile),
                     fpga::packedInputJointReservations(tile, task.to, task.to_port),
-                    task, grounding.path, releases, true, backward_route.fragments).dst >= 0;
+                    task, grounding.path, releases, true, backward_route.fragments,
+                    grounding.incoming_cut ? &*grounding.incoming_cut : nullptr).dst >= 0;
             };
             std::vector<fpga::RouteCutNode> released, ground_releases;
             if (!cut_takeoff(&released))
@@ -9216,7 +9253,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward to a legal driver placement or keep the old placement for a fixed Takeoff.
+// Trace backward through Grounding to a legal driver placement or the existing Takeoff.
 // Called by RouteDesign::routeWithDriverMoving().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

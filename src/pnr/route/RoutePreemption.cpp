@@ -4383,15 +4383,13 @@ bool preemptionOwnerIsProtected(const RouteDesign *router, const rtl::Net &net,
 
 using TakeoffVictim = fpga::NetRouteRef;
 
-// Compare the stable net/binding identity used while checking a Takeoff.
-// Called by RouteDesign::preemptTakeoff().
-//
-// This keeps shared-node owner enumeration from scheduling duplicate cuts.
-bool sameTakeoffVictim(const TakeoffVictim &left,
-                             const fpga::NetRouteRef &right)
+bool samePreemptionVictim(const fpga::NetRouteRef &left,
+                          const fpga::NetRouteRef &right)
 {
     return left.net == right.net && left.binding_index == right.binding_index;
 }
+// Compare the stable binding identity of two preemption owners.
+// Called by RouteDesign::preemptTakeoff() and RouteDesign::preemptGroundingTerminal().
 
 } // namespace
 
@@ -4597,7 +4595,7 @@ bool RouteDesign::preemptTakeoff(
             const bool owns_node =
                 std::any_of(physical_owners.begin(), physical_owners.end(),
                             [&](const auto &owner)
-                            { return sameTakeoffVictim(owner, ref); });
+                            { return samePreemptionVictim(owner, ref); });
             if ((!is_transit && owns_node) || !ref.net ||
                 ref.binding_index >= ref.net->routes.size() ||
                 !ref.net->routeCanBePreempted())
@@ -4691,7 +4689,7 @@ bool RouteDesign::preemptTakeoff(
             bool duplicate =
                 std::any_of(victims.begin(), victims.end(),
                             [&](const TakeoffVictim &old)
-                            { return sameTakeoffVictim(old, ref); });
+                            { return samePreemptionVictim(old, ref); });
             if (!duplicate)
             {
                 victims.push_back({ref.net, ref.binding_index});
@@ -5042,15 +5040,12 @@ bool RouteDesign::preemptLocalConstBranch(
     return true;
 }
 
-// Release only the proven sink-CB DST and JOINTs after validating every owner.
-// Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
-// traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and
-// partial_preemption.cpp.
 GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
     Tile &tile, int local, NodeMask incoming_dsts, NodeMask unavailable_joints,
     const RouteTask &task, const GroundingTerminalPath &required_path,
     std::vector<fpga::RouteCutNode> *preview_releases,
-    bool allow_complete_victim, std::span<const Wire> requester)
+    bool allow_complete_victim, std::span<const Wire> requester,
+    const fpga::RouteCutNode *incoming_cut)
 {
     if (!route_preemption_enabled || routeStageSearchCancelled() ||
         (!preview_releases && !canCutRoutes()) ||
@@ -5097,7 +5092,30 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 return false;
             }
 
-            const auto cuts = groundingTerminalCuts(tile, path);
+            auto cuts = groundingTerminalCuts(tile, path);
+            if (incoming_cut)
+            {
+                const fpga::RouteCutNode landing{tile.coord, fpga::CB_NODE_DST, path.dst};
+                Wire jump;
+                jump.from = incoming_cut->tile;
+                jump.to = tile.coord;
+                jump.from_node_type = fpga::CB_NODE_SRC;
+                jump.to_node_type = fpga::CB_NODE_DST;
+                jump.from_node = incoming_cut->node;
+                jump.to_node = path.dst;
+                if (incoming_cut->type != fpga::CB_NODE_SRC ||
+                    !tile.cb.dst_busy.jump.testBit(path.dst) || !numericRouteEdgeExists(jump))
+                    return false;
+                const auto landing_users = fpga::findNetRouteCutVictims({landing});
+                const auto incoming_users = fpga::findNetRouteCutVictims({*incoming_cut});
+                if (incoming_users.empty() || !std::ranges::all_of(incoming_users, [&](const auto &user)
+                    {
+                        return std::ranges::any_of(landing_users, [&](const auto &owner)
+                        { return samePreemptionVictim(owner, user); });
+                    }))
+                    return false;
+                cuts.push_back(*incoming_cut);
+            }
             if (!requester.empty() && allow_complete_victim && active_route_repair &&
                 preemptLocalConstBranch(tile, cuts, requester, preview_releases))
                 return true;
@@ -5222,8 +5240,9 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
 
             for (const fpga::RouteCutNode &cut : cuts)
             {
+                const auto *cut_tile = fpga::Device::current().getTile(cut.tile.x, cut.tile.y);
                 PNR_ASSERT(
-                    !fpga::congestionNodeMask(tile.cb, cut.type)
+                    cut_tile && !fpga::congestionNodeMask(cut_tile->cb, cut.type)
                          .testBit(cut.node),
                     "grounding retained contested node ({},{}) type={} node={}",
                     tile.coord.x, tile.coord.y, static_cast<int>(cut.type),
@@ -5238,9 +5257,17 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                      "dst={}, joint={}, joint2={}, local={}, victims={}",
                      task.net_name, tile.coord.x, tile.coord.y, path.dst,
                      path.joint, path.joint2, local, victims.size());
+            if (incoming_cut)
+                PNR_LOG1("ROUT", "routeDesign grounding ingress released: net='{}', "
+                    "tile=({},{}) src={} landing=({},{}) dst={}", task.net_name,
+                    incoming_cut->tile.x, incoming_cut->tile.y, incoming_cut->node,
+                    tile.coord.x, tile.coord.y, path.dst);
             return true;
         });
 }
+// Release a proved Grounding path and, when requested, the same transit owner's incoming SRC.
+// Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
+// traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and partial_preemption.cpp.
 
 } // namespace pnr
 #endif

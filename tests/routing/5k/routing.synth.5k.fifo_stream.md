@@ -31,3 +31,7 @@ Introduced for the 5k single-clock routing tier.
 A released `slice$7308.CE` trunk exhausted its options while Moving was focused
 on an unrelated cell. Regression `5.8_repair_defers_external_moving_restart`
 covers deferral. The physical replay routed the CE after the focus ended.
+The recursive `slice$6567.D` input mapped to `BYP6` at both tried placements.
+Each compact Grounding had a busy incoming SRC. Regression
+`8.13_moving_uses_ingress_freed_by_grounding` covers cutting the same transit
+owner at the SRC and DST of that jump and repairing the displaced binding.
