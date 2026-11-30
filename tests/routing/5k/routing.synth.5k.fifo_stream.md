@@ -28,3 +28,6 @@ ctest --test-dir build -R '^routing\.synth\.5k\.fifo_stream$' --output-on-failur
 ## History
 
 Introduced for the 5k single-clock routing tier.
+A released `slice$7308.CE` trunk exhausted its options while Moving was focused
+on an unrelated cell. Regression `5.8_repair_defers_external_moving_restart`
+covers deferral. The physical replay routed the CE after the focus ended.

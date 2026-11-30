@@ -28,3 +28,6 @@ ctest --test-dir build -R '^routing\.synth\.5k\.compare_exchange$' --output-on-f
 ## History
 
 Introduced for the 5k single-clock routing tier.
+Moving Trunks relocated `slice$5511` onto transit of its own detached input.
+Regression `8.12_moving_cuts_transit_of_detached_input` covers the cut.
+The physical replay completed the formerly rejected Takeoff.

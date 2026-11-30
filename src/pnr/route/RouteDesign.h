@@ -415,7 +415,8 @@ struct RouteDesign
 
     RouteBatchResult routeRepairRestarts(std::string_view stage, int attempt_budget,
                                          bool moving, std::vector<RouteTask> *deferred,
-                                         std::vector<RouteTask> &moving_source_retries);
+                                         std::vector<RouteTask> &moving_source_retries,
+                                         MovingStageState<RouteTask> *moving_state = nullptr);
 
     struct DebugRouteWatch
     {
@@ -619,7 +620,7 @@ struct RouteDesign
     bool movingFocusContainsEndpoint(MovingStageState<RouteTask> &moving,
                                     rtl::Inst *endpoint);
     // Decide whether the task belongs to the current source or destination Moving focus.
-    // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
+    // Called by RouteDesign::performMovingRelocation(), RouteDesign::routeDesign() and routeRepairRestarts().
     bool taskMatchesMovingFocus(MovingStageState<RouteTask> &moving,
                                 const RouteTask &task);
     // Find the unfinished task across the router's active and deferred queues.

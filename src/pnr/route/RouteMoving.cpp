@@ -9448,7 +9448,7 @@ bool RouteDesign::movingFocusContainsEndpoint(MovingStageState<RouteTask> &movin
 }
 
 // Decide whether the task belongs to the current source or destination Moving focus.
-// Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
+// Called by RouteDesign::performMovingRelocation(), routeDesign() and routeRepairRestarts().
 bool RouteDesign::taskMatchesMovingFocus(MovingStageState<RouteTask> &moving,
                                         const RouteTask &task)
 {
