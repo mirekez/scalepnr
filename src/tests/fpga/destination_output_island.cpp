@@ -51,6 +51,7 @@ void arc(SourceInputFixture& f,N a,N b) {
   else if(k==4 && l==1)cb.dst_joint[n].nodes.setBit(m);
   else if(k==4 && l==0)cb.dst_local[n].nodes.setBit(m);
   else if(k==1 && l==1)cb.joint_joint[n].nodes.setBit(m);
+  else if(k==1 && l==3)cb.joint_src[n].nodes.setBit(m);
   else if(k==1 && l==0)cb.joint_local[n].nodes.setBit(m);
   else require(false,"unsupported captured arc");
 }
@@ -456,7 +457,7 @@ void destination_output_retarget_regression()
         ++edges;
     }
 
-    require(edges == 3527, "captured output retarget frontier lost edges");
+    require(edges == 3526, "captured output retarget frontier lost edges");
     const auto &closed = *f.tile({49, 3}).cb_type;
     require(closed.dst_by_src.values.empty() &&
                 closed.local_by_local.values.empty(),

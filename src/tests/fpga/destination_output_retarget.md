@@ -2,7 +2,8 @@
 
 Preserve a relocated driver's usable output when routing its loads.
 
-- Load the captured numeric frontier with 3,527 physical arcs.
+- Load the captured numeric frontier with 3,526 directed arcs.
+- Use a JOINT at (36,4) to continue toward the nearby load.
 - Keep resource Tiles distinct from their routing CB Tiles.
 - Install a LUT with six inputs and two output loads.
 - Keep the nearby load and distant load at their original positions.
