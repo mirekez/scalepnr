@@ -2687,32 +2687,37 @@ void backward_anchor_chooses_short_route(unsigned seed, int rotation,
   }
 }
 
-void docking_preserves_intra_cb_continuity(int local_hops) {
+void docking_rejects_same_tile_jump(int relay_hops) {
   fpga::CBType cb;
   cb.name = "RELAY_MATRIX";
   cb.type_id = 0;
   const int enter_src = encodedJump(1, 0, 0);
   const int exit_src = encodedJump(1, 0, 1);
-  const int terminal_dst = local_hops + 2;
+  const int terminal_dst = relay_hops + 2;
+  constexpr int self_landing = 40;
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, 20, "sink_q");
   for (int dst = 0; dst <= terminal_dst; ++dst)
     cb.rememberNodeName(fpga::CB_NODE_DST, dst, "arrival_" + std::to_string(dst));
   cb.rememberNodeName(fpga::CB_NODE_SRC, enter_src, "launch_q");
   cb.rememberNodeName(fpga::CB_NODE_SRC, exit_src, "launch_r");
+  cb.rememberNodeName(fpga::CB_NODE_DST, self_landing, "arrival_40");
   cb.dst_src[0].jump = bit(enter_src);
   rememberJumpTarget(cb, enter_src, 1, {1, 0});
   rememberConn(cb, fpga::CB_NODE_DST, 0, fpga::CB_NODE_SRC, enter_src);
-  for (int i = 0; i < local_hops; ++i) {
+  for (int i = 0; i < relay_hops; ++i) {
     int src = 16 + i;
     cb.rememberNodeName(fpga::CB_NODE_SRC, src, "relay_" + std::to_string(i));
     cb.rememberNodeName(fpga::CB_NODE_DST, i + 2, "relay_" + std::to_string(i));
     cb.dst_src[i + 1].jump = bit(src);
-    rememberJumpTarget(cb, src, i + 2, {0, 0});
+    rememberJumpTarget(cb, src, self_landing, {0, 0});
+    rememberJumpTarget(cb, src, i + 2, {1, 0});
     rememberConn(cb, fpga::CB_NODE_DST, i + 1, fpga::CB_NODE_SRC, src);
   }
-  cb.dst_src[local_hops + 1].jump = bit(exit_src);
+  cb.dst_src[relay_hops + 1].jump = bit(exit_src);
   rememberJumpTarget(cb, exit_src, terminal_dst, {1, 0});
-  rememberConn(cb, fpga::CB_NODE_DST, local_hops + 1, fpga::CB_NODE_SRC, exit_src);
+  rememberConn(cb, fpga::CB_NODE_DST, relay_hops + 1, fpga::CB_NODE_SRC, exit_src);
+  cb.dst_local[self_landing].local = bit(20);
+  rememberConn(cb, fpga::CB_NODE_DST, self_landing, fpga::CB_NODE_LOCAL, 20);
   cb.rememberNodeName(fpga::CB_NODE_JOINT, 11, "joint_q");
   cb.rememberNodeName(fpga::CB_NODE_JOINT, 12, "joint_r");
   cb.dst_joint[terminal_dst].joint = bit(11);
@@ -2722,37 +2727,48 @@ void docking_preserves_intra_cb_continuity(int local_hops) {
   rememberConn(cb, fpga::CB_NODE_JOINT, 11, fpga::CB_NODE_JOINT, 12);
   rememberConn(cb, fpga::CB_NODE_JOINT, 12, fpga::CB_NODE_LOCAL, 20);
   cb.rebuildOutgoingSrcs();
-  resetGrid(3, 1, cb);
+  resetGrid(relay_hops + 3, 1, cb);
   auto &device = fpga::Device::current();
   auto &start = *device.getTile(0, 0);
   auto &middle = *device.getTile(1, 0);
-  auto &target = *device.getTile(2, 0);
+  auto &next = *device.getTile(2, 0);
+  auto &target = *device.getTile(relay_hops + 2, 0);
+  auto landings = device.resolveJumpTargets(middle, 16);
+  require(landings.size() == 1 && landings.front().tile == &next &&
+              landings.front().dst_node == 2,
+          "forward lookup resolved a same-Tile landing or lost the inter-Tile alternative");
   auto index = pnr::buildBackwardResolveIndex(device, target.coord, 5);
-  auto incoming = pnr::resolveBackwardSources(index, {1, 0, 2});
+  auto self_sources = pnr::resolveBackwardSources(index, {1, 0, self_landing});
+  require(!self_sources || self_sources->empty(),
+          "reverse lookup indexed the same-Tile landing");
+  auto incoming = pnr::resolveBackwardSources(index, {2, 0, 2});
   require(incoming && incoming->size() == 1 && incoming->front().tile == &middle &&
               incoming->front().src == 16,
-          "reverse index lost the intra-CB continuation");
+          "reverse index lost the inter-Tile relay");
   auto forward = pnr::dockGrounding(start, 0, "arrival_0", target, bit(20), 12, 5);
-  require(forward.success && forward.fragments.size() == size_t(local_hops + 4),
-          "forward docking lost an intra-CB continuation");
+  require(forward.success && forward.fragments.size() == size_t(relay_hops + 4),
+          "forward Docking lost the inter-Tile relay");
   auto reverse = pnr::routeBackwardToAnchor(target, bit(20), start, 0, 12, 5);
   require(reverse.success && reverse.fragments.size() == forward.fragments.size(),
-          "reverse docking discarded a zero-direction intra-CB continuation");
+          "reverse Docking lost the inter-Tile relay");
   require(reverse.fragments[reverse.fragments.size() - 2].joint == 12 &&
               reverse.fragments[reverse.fragments.size() - 2].joint2 == 11,
           "continuity route lost its two terminal joints");
-  // Either occupied role must prevent a competing route through this wire.
+  // Either role of the physical jump can prevent a competing route.
   for (int role = 0; role < 2; ++role) {
     middle.cb = {};
+    next.cb = {};
     if (role == 0) middle.cb.src_busy.jump = bit(16);
-    else middle.cb.dst_busy.jump = bit(2);
+    else next.cb.dst_busy.jump = bit(2);
     auto blocked = pnr::routeBackwardToAnchor(target, bit(20), start, 0, 12, 5);
     require(!blocked.success, "continuity search ignored an occupied wire role");
     require(middle.cb.src_busy.jump == (role == 0 ? bit(16) : NodeMask{}) &&
-                middle.cb.dst_busy.jump == (role == 1 ? bit(2) : NodeMask{}),
+                next.cb.dst_busy.jump == (role == 1 ? bit(2) : NodeMask{}),
             "speculative continuity search changed occupancy");
   }
 }
+// Reject different-ID SRC-to-DST self-landings and trace the legal inter-Tile relay.
+// Called by the Docking regression executable for one and two relay hops.
 
 // Check an inbound jump or relay at the edge of the fixed Grounding window.
 // Called by the aggregate Docking test and the outside_deadend dispatch.
@@ -3331,8 +3347,8 @@ int main(int argc, char **argv) {
             for (bool outside_window : {false, true})
               docking_respects_incoming_window(rotation, relay, shared,
                                                busy_local_terminal, outside_window);
-    docking_preserves_intra_cb_continuity(1);
-    docking_preserves_intra_cb_continuity(2);
+    docking_rejects_same_tile_jump(1);
+    docking_rejects_same_tile_jump(2);
     backward_failure_report_explains_incoming_blockers();
     backward_failure_report_prints_second_terminal_joint();
     for (unsigned seed : {17u, 93u, 511u})

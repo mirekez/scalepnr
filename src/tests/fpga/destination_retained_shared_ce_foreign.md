@@ -27,4 +27,4 @@ Together the two cases tie reuse to the electrical source rather than pin equali
 ## History
 
 Updated with the same Repair entry as the positive reuse check.
-The fixture records leases for each disputed routing node.
+The shared fixture now routes its fourth jump through a neighboring Tile.

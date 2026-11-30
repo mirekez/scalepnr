@@ -6,13 +6,11 @@
 
 namespace routing_tests {
 
-// Build a source-placement fixture with an optional off-angle fallback slot.
-// Used by the Moving Trunks, input routing, and preemption regression fixtures.
 SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,size_t net_capacity,
                                        int width,int requested_height,fpga::Coord fallback) {
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
     device.route_wire_graph.clear(); device.local_route_wire_mappings.clear();
-    const int height=requested_height>0?requested_height:current_wire==135?18:current_wire==119?16:current_wire==80?7:3;
+    const int height=requested_height>0?requested_height:current_wire==135?18:current_wire==117?16:current_wire==80?7:3;
     device.size_width=width; device.size_height=height; device.grid_spec.size={width,height};
     device.tile_grid.resize(width*height); device.tile_types.reserve(width*height); device.cb_types.reserve(width*height);
     for(int y=0;y<height;++y) for(int x=0;x<width;++x) {
@@ -69,7 +67,7 @@ SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,siz
     // The resolved-link case needs a real occupied ordinary input approach,
     // alongside its free dedicated approach. Detour this existing owner
     // through that CB instead of manufacturing a busy bit without a route.
-    if(current_wire==119 || current_wire==135) path.insert(path.end()-1,{0,0});
+    if(current_wire==117 || current_wire==135) path.insert(path.end()-1,{0,0});
     std::vector<fpga::Wire> route{pin(path.front(),169,true)};
     for(size_t n=0;n+1<path.size();++n) {
       const int input=n==0?169:710+int(n)-1;
@@ -96,7 +94,7 @@ SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,siz
     }
     if(current_wire==53) capturedWire();
     if(current_wire==80) capturedWideWire();
-    if(current_wire==119) capturedResolvedLocalWire();
+    if(current_wire==117) capturedResolvedLocalWire();
     if(current_wire==135) capturedDispatcherWire();
     for(auto &cb:device.cb_types) cb.rebuildOutgoingSrcs();
     device.rebuildIncomingDstMasks();
@@ -107,6 +105,8 @@ SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,siz
     tech.route.indexSourceRoute(enable,control,"O");
     audit();
   }
+// Build a source-placement and retained control-input fixture with an optional off-angle fallback.
+// Called by the Moving Trunks, input routing, and preemption regression cases.
 
 void SourceInputFixture::capturedWire() {
     // Exact 53-node / 21-jump free witness from the second real source
@@ -266,22 +266,19 @@ void SourceInputFixture::capturedDispatcherWire() {
 }
 
 void SourceInputFixture::capturedResolvedLocalWire() {
-  // The final real failure still had this FREE 119-node / 96-Tile-hop path.
-  // Its 86 cross-Tile LOCAL links are loader-resolved physical transitions,
-  // not CB.local_local arcs. The first bidirectional regression accidentally
-  // represented every LOCAL link with that intra-CB table, hiding this gap.
-  // Preserve node kinds, adjacency, the same-Tile jump and JOINT pair. Remap
-  // coordinates and use abstract labels, then scale the competing frontier.
+  // Remap the captured free completion to 117 nodes and 96 inter-Tile hops.
+  // Enter the original JOINT pair directly from the incoming DST. The 86
+  // cross-Tile LOCAL links remain loader-resolved physical transitions.
   std::vector<fpga::Coord> locations{{7,0}};
   for(int x=3;x<=5;++x) locations.push_back({x,0});
   for(int y=2;y<15;++y) for(int x=0;x<8;++x) locations.push_back({x,y});
   locations.resize(96); locations.push_back({0,0});
   struct Node {int tile,kind,id;};
-  const std::array<Node,119> nodes{{
+  const std::array<Node,117> nodes{{
       {0,0,145},{0,3,1025},{1,4,1028},{1,3,96},{2,4,96},{2,3,544},
       {3,4,544},{3,3,1024},{4,4,1024},{4,3,816},{5,4,816},{5,3,816},
       {6,4,816},{6,3,1025},{7,4,1028},{7,3,976},{8,4,976},{8,3,3536},
-      {9,4,3536},{9,3,160},{10,4,160},{10,3,245},{10,4,240},{10,1,62},
+      {9,4,3536},{9,3,160},{10,4,160},{10,1,62},
       {10,1,47},{10,0,30},{11,0,80},{12,0,360},{12,0,296},{12,0,345},
       {12,0,281},{12,0,121},{13,0,9},{14,0,37},{15,0,1},{16,0,9},
       {17,0,9},{18,0,9},{19,0,37},{20,0,1},{21,0,9},{22,0,9},
@@ -336,6 +333,8 @@ void SourceInputFixture::capturedResolvedLocalWire() {
   resolvedLocal({7,15},3400,{6,15},fpga::CB_NODE_SRC,3330);
   resolvedLocal({7,15},3400,{6,15},fpga::CB_NODE_JOINT,3330);
 }
+// Build a long resolved LOCAL continuation with a JOINT bridge and a dead SRC frontier.
+// Called by SourceInputFixture::SourceInputFixture for fpga.source_resolved_local.
 
 } // namespace routing_tests
 
@@ -508,7 +507,7 @@ void moving_source_resolved_local_regression()
     // Omitting a reverse-index callback does not remove links from forward
     // tracing.
     {
-        SourceInputFixture blocked(false, 119);
+        SourceInputFixture blocked(false, 117);
         for (auto &cb : blocked.device.cb_types)
             cb.local_by_local.values.clear();
         rtl::NetRouteBinding endpoints;
@@ -516,7 +515,7 @@ void moving_source_resolved_local_regression()
         endpoints.to = blocked.sink;
         endpoints.from_port = "Q";
         endpoints.to_port = "I0";
-        endpoints.route_name = "disconnected_local_119";
+        endpoints.route_name = "disconnected_local_117";
         require(!fpga::routeUnboundNetFromSource(
                     *blocked.signal, endpoints, blocked.pin({7, 0}, 145, true),
                     blocked.pin({0, 0}, 87, false), {}, 256, 200) &&
@@ -525,7 +524,7 @@ void moving_source_resolved_local_regression()
         blocked.audit();
     }
 
-    SourceInputFixture f(false, 119);
+    SourceInputFixture f(false, 117);
     // A LOCAL bridge may also offer a dead ordinary SRC. Selecting that SRC
     // must not hide the bridge's resolved continuation after it fails.
     f.edge({6, 2}, {7, 2}, 30, 3000, 3000, true);
@@ -538,7 +537,7 @@ void moving_source_resolved_local_regression()
     endpoints.to = f.sink;
     endpoints.from_port = "Q";
     endpoints.to_port = "I0";
-    endpoints.route_name = "current_wire_119";
+    endpoints.route_name = "current_wire_117";
     const auto from = SourceInputFixture::pin({7, 0}, 145, true),
                to = SourceInputFixture::pin({0, 0}, 87, false);
     std::ostringstream connectivity;
@@ -551,7 +550,7 @@ void moving_source_resolved_local_regression()
     require(
         fpga::auditRouteCompletion(*f.signal, endpoints, from, to, witness, {},
                                    4096, 4096, 200) &&
-            witness.str().find("SOURCE_DIAGNOSTIC_COMPLETE nodes=119 cuts=0") !=
+            witness.str().find("SOURCE_DIAGNOSTIC_COMPLETE nodes=117 cuts=0") !=
                 std::string::npos,
         "captured resolved-local path was not reproduced");
     f.audit();
@@ -623,7 +622,7 @@ void moving_source_resolved_local_regression()
     std::cout << "captured resolved-local wire complete=" << done
               << " state_budget=256\n";
     require(done, "source search omitted physical LOCAL transitions in the "
-                  "119-node path");
+                  "117-node path");
     require(f.sink->wires.size() == 1 &&
                 fpga::isRouteComplete(f.sink->wires[0]),
             "resolved-local search left an incomplete route");
@@ -667,6 +666,8 @@ void moving_source_resolved_local_regression()
             "source-stage replay altered the control tree");
     f.audit();
 }
+// Check physical LOCAL reachability, ownership, and replay from the original driver.
+// Called by grounding_preemption for fpga.source_resolved_local.
 
 
 // Trace an ordinary branch from a retained seed after checking the captured LOCAL chain.

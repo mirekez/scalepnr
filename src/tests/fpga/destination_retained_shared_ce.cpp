@@ -91,13 +91,12 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* source,rtl::Inst* si
 }
 
 
-// Example 1, chunk 6: a register moved with its local logic to a Tile where
-// another register already has the same CE. Its old 17-fragment route is still
-// a source-connected prefix, not a GAP. Focused Moving continued that prefix
-// before checking the completed sibling's terminal and failed. Reproduce the
-// recorded prefix geometry and IDs with abstract node names. The completed
-// sibling's unrelated detour is shortened; its shared prefix and private
-// DST -> JOINT -> CE terminal remain. No anonymous occupancy is introduced.
+// In Example 1, chunk 6, a register moved to a Tile where another register
+// already had the same CE. Focused Moving failed after trying to continue the
+// old source-connected prefix before checking the completed sibling's terminal.
+// The fixture keeps the 17-fragment prefix, the portion shared with the
+// sibling, and its DST -> JOINT -> CE terminal. Route bindings own the
+// occupied nodes.
 void destination_retained_shared_ce_regression(bool foreign) {
   SourceInputFixture f(false,0,16,45,27);
   slots(f,{42,17}); init(f,{35,11}); init(f,{36,11});init(f,{41,17});
@@ -119,12 +118,13 @@ void destination_retained_shared_ce_regression(bool foreign) {
   auto& in=SourceInputFixture::port(*sink,"CE");
   in.set(&rtl::Conn::fromBase(SourceInputFixture::port(*driver,"O")));
   in.port_ref->designator=SourceInputFixture::port(*driver,"O").port_ref->designator;
-  // The real retained prefix includes a same-Tile crossbar jump and a private
-  // detour returning to a different DST on an already visited Tile.
+  // Route the recorded retained prefix through a neighboring Tile at its
+  // fourth jump. The private detour still returns to a different DST on
+  // the previously visited Tile at (37,19).
   const std::vector<std::tuple<C,C,int,int,int>> hops={
     {{41,17},{37,17},157,3077,3074},{{37,17},{37,18},3074,22,26},
-    {{37,18},{37,19},26,19,22},{{37,19},{37,19},22,23,23},
-    {{37,19},{37,20},23,16,19},{{37,20},{37,22},19,64,64},
+    {{37,18},{37,19},26,19,22},{{37,19},{38,19},22,23,23},
+    {{38,19},{37,20},23,16,19},{{37,20},{37,22},19,64,64},
     {{37,22},{37,23},64,20,24},{{37,23},{37,24},24,17,20},
     {{37,24},{40,24},20,258,262},{{40,24},{41,25},262,546,546},
     {{41,25},{41,19},546,162,162},{{41,19},{37,19},162,3076,3073},

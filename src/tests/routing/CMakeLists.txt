@@ -52,7 +52,7 @@ set(routing_engine_cases
     7.12_moving_reports_rejected_destination
     7.13_moving_preserves_deadline_cancellation
     7.14_moving_checks_later_grounding_before_detour
-    7.15_moving_branches_from_intra_crossbar_jump
+    7.15_moving_branches_from_inter_tile_jump
     7.16_start_fanouts_from_retained_trunks
     7.17_moving_checks_single_anchor_exits
     7.18_moving_rechecks_takeoff_after_packing

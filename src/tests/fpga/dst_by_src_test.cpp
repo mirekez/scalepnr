@@ -199,10 +199,11 @@ void runSparseRoutingLookupsRegression()
         "sparse lookup changed the resolved destination");
 }
 
-void runIntraCbContinuitySurvivesSubtypingRegression()
+void runInternalWireBecomesJointRegression()
 {
     fpga::Device device;
-    device.size_width = device.size_height = 1;
+    device.size_width = device.grid_spec.size.x = 1;
+    device.size_height = device.grid_spec.size.y = 1;
     device.tile_grid.resize(1);
     device.cb_types.emplace_back();
     auto& cb = device.cb_types.front();
@@ -223,22 +224,30 @@ void runIntraCbContinuitySurvivesSubtypingRegression()
     auto& tile = device.tile_grid[0];
     tile.coord = tile.cb_coord = {0, 0};
     tile.cb_type = tile.cb.type = &cb;
-    // Enter the normal subtype-building path, with no outgoing physical edge
-    // from this boundary tile. The internal continuation must survive clearing.
+    require(device.resolveJumpTargets(tile, 17).empty() && !device.resolveJump(tile, 17).tile,
+            "raw intra-Crossbar jump escaped the target lookup");
+    fpga::Device::JumpTargetCursor cursor;
+    fpga::TileJumpTarget target;
+    require(!device.nextJumpTarget(tile, 17, cursor, target),
+            "raw intra-Crossbar jump escaped the target cursor");
+
+    // Enter the regular importer with an internal wire at a boundary Tile.
     device.tileconn_rules.push_back({"QBOX", "QBOX", {1, 0}, {}});
     device.applyTileConnSubtypes();
-    const auto targets = device.resolveJumpTargets(tile, 17);
-    require(targets.size() == 1 && targets[0].tile == &tile && targets[0].dst_node == 23,
-            "tileconn subtyping erased intra-CB continuity");
-    require(tile.incoming_dst_nodes.testBit(23),
-            "intra-CB continuation missing from incoming DST mask");
+    const auto& type = *tile.cb_type;
+    const int joint = type.nodeNum(fpga::CB_NODE_JOINT, "relay_q");
+    require(joint >= 0 && type.local_joint[0].joint.testBit(joint) && type.joint_local[joint].local.testBit(1),
+            "the internal wire lost its local path during JOINT conversion");
+    require(type.dst_by_src[17].empty() && !tile.incoming_dst_nodes.testBit(23),
+            "the internal wire remained in the forward or incoming jump tables");
     require(device.resolveJumpTargets(tile, 41).empty() &&
                 !tile.incoming_dst_nodes.testBit(41),
             "unrelated same-number roles were joined");
     const auto directed = device.resolveJumpToward(tile, 17, {1, 0});
-    require(directed.tile == &tile && directed.dst_node == 23,
-            "direction-driven lookup discarded an intra-CB continuation");
+    require(!directed.tile, "direction-driven jump lookup returned an internal wire");
 }
+// Verify that an internal wire remains usable as a JOINT at a boundary Tile.
+// Called by main for the fpga.dst_by_src regression.
 
 }
 
@@ -249,6 +258,8 @@ int main()
     runWideResolvedDeltaDoesNotDropSourceRegression();
     runPrefixedWireFamilyRegression();
     runSparseRoutingLookupsRegression();
-    runIntraCbContinuitySurvivesSubtypingRegression();
+    runInternalWireBecomesJointRegression();
     return 0;
 }
+// Run the jump import and lookup regressions.
+// Called by the fpga.dst_by_src CTest entry.

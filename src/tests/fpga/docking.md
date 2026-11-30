@@ -5,7 +5,7 @@ Exercise bounded combinatorial Grounding and Takeoff.
 ## Fixture
 
 The aggregate covers boundaries, cycles, ownership and endpoints.
-In-window corridors check hop budget and late selection after numeric decoys.
+Inter-Tile relay corridors also reject synthetic SRC-to-DST self-landings.
 
 ## Checks
 

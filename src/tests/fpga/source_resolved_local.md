@@ -2,7 +2,7 @@
 
 Physical LOCAL transitions in source routing.
 
-- Use the abstract captured 119-node physical connection.
+- Use a 117-node physical connection adapted from the captured route.
 - Its continuation includes many cross-Tile LOCAL links.
 - Also retain zero-displacement and differently typed LOCAL targets.
 - The resource Tile and routing Tile can be distinct identities.
@@ -19,12 +19,12 @@ Physical LOCAL transitions in source routing.
 - The control-input tree must remain unchanged.
 - Audit every live node after both failure and completion.
 
-History:
+## History
 
-- Updated the existing case for recursive routing.
+- Connected the ingress DST to the JOINT pair and kept all 96 inter-Tile hops.
 - Cover a LOCAL bridge that also offers an unusable ordinary SRC.
 
-Implementation:
+## Implementation
 
 - Moving Trunks must complete the same route at the original driver placement.
 Fixture connectivity and node names are vendor-agnostic.

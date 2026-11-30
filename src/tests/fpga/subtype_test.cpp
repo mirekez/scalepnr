@@ -852,17 +852,19 @@ void checkInternalWireRoles()
     require(landing.cb_type != internal.cb_type && internal.cb_type == device.getTile(3, 0)->cb_type &&
                 landing.incoming_dst_nodes.testBit(internal_dst) &&
                 landing.cb_type->nodeNum(CB_NODE_JOINT, "wire_0") < 0 &&
-                !landing.cb_type->dst_by_src[internal_src].empty(),
-            "a physical jump arrival failed to keep the SRC/DST roles");
+                landing.cb_type->nodeNum(CB_NODE_DST, "wire_0") == internal_dst &&
+                landing.cb_type->dst_by_src[internal_src].empty(),
+            "a physical arrival lost its DST role or acquired a local jump");
     const auto& departure = *device.getTile(4, 0)->cb_type;
     require(departure.nodeNum(CB_NODE_SRC, "wire_0") == internal_src &&
-                departure.dst_by_src[internal_src].size() == 2,
-            "a physical jump departure failed to keep both landings");
+                departure.dst_by_src[internal_src].size() == 1 &&
+                departure.dst_by_src[internal_src][0].delta == Coord{-2, 0},
+            "a physical departure lost its jump or retained a local landing");
 }
 // Verify that an incoming physical jump can keep a wire's roles on one Tile without affecting its sibling subtype.
 // Called by main for the fpga.subtypes regression.
 
-void checkFixedWireReturnsToSourceCrossbar()
+void checkFixedWireHasOnlyInterTileLandings()
 {
     using namespace fpga;
     Device device;
@@ -912,9 +914,9 @@ void checkFixedWireReturnsToSourceCrossbar()
             return target.tile == &tile && target.dst_node == dst;
         });
     };
-    require(targets.size() == 2 && has_landing(first_landing, 0) && has_landing(source, 1),
-            "the fixed wire lost a physical landing or retained a self-landing");
-    require(!source.incoming_dst_nodes.testBit(0) && source.incoming_dst_nodes.testBit(1)
+    require(targets.size() == 1 && has_landing(first_landing, 0),
+            "the fixed wire lost its inter-Tile landing or exposed an intra-Tile jump");
+    require(!source.incoming_dst_nodes.testBit(0) && !source.incoming_dst_nodes.testBit(1)
                 && first_landing.incoming_dst_nodes.testBit(0),
             "incoming DST masks disagree with the filtered fixed wire");
     auto backward = pnr::buildBackwardResolveIndex(device, source.coord, 2);
@@ -925,11 +927,11 @@ void checkFixedWireReturnsToSourceCrossbar()
             return edge.tile == &source && edge.src == 0;
         });
     };
-    require(!has_predecessor(source, 0) && has_predecessor(source, 1)
+    require(!has_predecessor(source, 0) && !has_predecessor(source, 1)
                 && has_predecessor(first_landing, 0),
-            "reverse search lost a physical jump or retained the self-landing");
+            "reverse search lost the inter-Tile jump or exposed an intra-Tile predecessor");
 }
-// Verify that a fixed wire has two physical landings and no self-landing in either direction.
+// Verify that fixed-wire imports expose only inter-Tile landings in either search direction.
 // Called by main for the fpga.subtypes regression.
 
 void runA7SubtypeReverseTest()
@@ -987,26 +989,7 @@ void runA7SubtypeReverseTest()
     size_t checked_sources = 0;
     size_t changed_sources = 0;
     size_t checked_connections = 0;
-    size_t checked_internal_connections = 0;
     size_t provenance_lines = 0;
-    std::unordered_map<std::string, std::unordered_set<std::string>> internal_wires;
-    auto declared_internal_wire = [&](const std::string& type, const std::string& wire) {
-        auto [it, inserted] = internal_wires.try_emplace(type);
-        if (inserted) {
-            std::ifstream input(db / ("tile_type_" + type + ".json"));
-            Json::Value root;
-            Json::Reader reader;
-            require(input && reader.parse(input, root), "cannot read physical PIPs for " + type);
-            std::unordered_set<std::string> inputs, outputs;
-            for (const auto& pip : root["pips"]) {
-                inputs.insert(pip["dst_wire"].asString());
-                outputs.insert(pip["src_wire"].asString());
-            }
-            for (const auto& name : inputs)
-                if (outputs.contains(name)) it->second.insert(name);
-        }
-        return it->second.contains(wire);
-    };
     for (const fpga::CBType& subtype : device.cb_types) {
         if (subtype.type_id < stats.initial_types) {
             continue;
@@ -1038,31 +1021,9 @@ void runA7SubtypeReverseTest()
                         + std::to_string(src_node) + " has no target tile for delta ("
                         + std::to_string(entry.delta.x) + "," + std::to_string(entry.delta.y) + ")");
                 const fpga::CBType& target_base = device.cb_types[entry.target_cb_type_id];
+                require(target != source && entry.delta != fpga::Coord{0, 0},
+                        "a populated Crossbar retains an intra-Tile jump");
                 entry.dsts.jump.for_each_set_bit([&](int dst_node) {
-                    require(target != source || src_node != dst_node,
-                            "a populated Crossbar retains a same-ID self-landing");
-                    if (entry.delta.x == 0 && entry.delta.y == 0) {
-                        // Identity within a CB has no tileconn source line.
-                        // Independently prove both PIP roles use the SAME raw
-                        // physical wire, not merely equal numeric node IDs.
-                        bool physical_identity = false;
-                        for (const auto& [wire, src] : base.src_nodes_by_name) {
-                            auto dst = target_base.dst_nodes_by_name.find(wire);
-                            if (src == src_node && dst != target_base.dst_nodes_by_name.end() &&
-                                dst->second == dst_node && declared_internal_wire(base.name, wire)) {
-                                physical_identity = true;
-                                break;
-                            }
-                        }
-                        if (physical_identity) {
-                            require(target == source && base.type_id == target_base.type_id,
-                                    "same-wire continuation crossed Crossbar types");
-                            ++checked_internal_connections;
-                            ++checked_connections;
-                            return false;
-                        }
-                        // Distinct wires in one Crossbar may be connected by a returning Tileconn path.
-                    }
                     ProvenancePath path = findRawPath(device, raw, *source, base,
                         src_node, *target, target_base, dst_node);
                     const std::string* source_name =
@@ -1103,7 +1064,6 @@ void runA7SubtypeReverseTest()
               << " sources=" << checked_sources
               << " changed_sources=" << changed_sources
               << " connections=" << checked_connections
-              << " internal_connections=" << checked_internal_connections
               << " provenance_lines=" << provenance_lines
               << " signature_hits=" << stats.signature_hits
               << " signature_misses=" << stats.signature_misses
@@ -1112,8 +1072,7 @@ void runA7SubtypeReverseTest()
               << stats.target_search_seconds << ','
               << stats.dedup_seconds
               << " build_seconds=" << stats.elapsed_seconds << '\n';
-    // Keep the performance requirement, but do not let a slow database load
-    // prevent checking the provenance of every new internal connection.
+    // Check the runtime limit after proving the provenance of the imported jumps.
     require(construction_seconds <= 300.0,
         "subtype construction took " + std::to_string(construction_seconds) + " seconds");
 }
@@ -1126,7 +1085,7 @@ int main()
 {
     try {
         checkInternalWireRoles();
-        checkFixedWireReturnsToSourceCrossbar();
+        checkFixedWireHasOnlyInterTileLandings();
         runA7SubtypeReverseTest();
     }
     catch (const std::exception& error) {

@@ -1319,33 +1319,20 @@ be left borrowing an unleased DST.
 ## Inter-Tile Physical Forks: Intentional Simplification
 
 The loader retains the first inter-CB landing along each fixed-wire chain.
-It also keeps a switchable tap where that wire returns to its source CB.
-Both landings use the same SRC lease. The search follows fixed connections
-past the first landing to find return taps while omitting further inter-CB
-landings along that chain.
-
-This limitation concerns physical wire forks, not logical net fanouts: the
-Fanout stage must still route every sink. It also does not justify losing
-continuity through a wire inside one CB merely because that same wire appears
-as both a `SRC` and a `DST` in the model.
+The Fanout stage uses the supported physical jumps and programmable
+Crossbar paths to route each logical sink.
 
 ## Intra-CB Wire Continuity
 
-When the same physical wire name has both `SRC` and switchable `DST` roles in
-one CB, the loader connects those roles with a zero-displacement numeric
-continuation. Their numeric IDs may differ. The final subtype uses one JOINT
-if that wire has only internal programmable connections. A fixed wire that
-leaves and returns to its source CB can connect distinct SRC and DST IDs
-through a zero-displacement jump. After JOINT conversion, population removes
-landings with the same numeric ID as their SRC on the same CB. Reverse
-search indexes use the filtered links. Jumps to another CB can keep the
-same lane ID at both ends.
+Programmable connections within a Crossbar use its directed LOCAL and JOINT
+paths, with SRC departures and DST arrivals at the boundary. A physical wire
+used solely within the Crossbar becomes one JOINT during subtype population.
 
-Forward and backward routing must traverse these continuations. A same-CB
-step has no compass direction and does not count as leaving and revisiting a
-tile. Ordinary SRC/DST lease checks still apply to the zero-displacement
-jump, and the route keeps both roles in its fragments so ownership and
-unrouting remain explicit.
+A routing jump must connect different Crossbars, including when its numeric
+SRC and DST lane IDs match. Population removes all zero-displacement
+entries from `dst_by_src` after JOINT conversion. Forward and reverse
+resolution also check the owning Crossbar, including for attached resource
+Tile views.
 
 ## Tile Routed Nets
 

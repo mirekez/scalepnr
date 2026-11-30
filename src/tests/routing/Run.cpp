@@ -170,7 +170,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.12_moving_reports_rejected_destination", case712},
         Test{"7.13_moving_preserves_deadline_cancellation", case713},
         Test{"7.14_moving_checks_later_grounding_before_detour", case714},
-        Test{"7.15_moving_branches_from_intra_crossbar_jump", case715},
+        Test{"7.15_moving_branches_from_inter_tile_jump", case715},
         Test{"7.16_start_fanouts_from_retained_trunks", case716},
         Test{"7.17_moving_checks_single_anchor_exits", case717},
         Test{"7.18_moving_rechecks_takeoff_after_packing", case718},

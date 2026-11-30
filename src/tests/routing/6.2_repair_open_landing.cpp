@@ -48,7 +48,7 @@ static void checkOpenLanding(bool occupy_landing)
     mesh.audit();
 }
 
-static void checkSmallFreeComponent(bool same_crossbar, bool reaches_island,
+static void checkSmallFreeComponent(bool has_leased_exit, bool reaches_island,
                                     std::initializer_list<fpga::Coord> extra_arrivals = {})
 {
     using namespace fpga;
@@ -59,16 +59,16 @@ static void checkSmallFreeComponent(bool same_crossbar, bool reaches_island,
     const auto binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, original[2].jump);
     mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
-    const Coord first_landing = same_crossbar ? cut : Coord{2, 1};
+    const Coord first_landing = has_leased_exit ? Coord{2, 2} : Coord{2, 1};
     const auto first_jump = mesh.jump(cut, first_landing, landing_node, 47, 1);
-    if (same_crossbar)
+    if (has_leased_exit)
     {
-        const int background_exit = jumpIndexForDelta((cut.x ^ 1) - cut.x, 0, 15);
-        mesh.arc(cut, CB_NODE_DST, 47, CB_NODE_SRC, background_exit);
+        const int background_exit = jumpIndexForDelta((first_landing.x ^ 1) - first_landing.x, 0, 15);
+        mesh.arc(first_landing, CB_NODE_DST, 47, CB_NODE_SRC, background_exit);
     }
     mesh.jump({4, 3}, finish, 80);
     Route expected{original[0], original[1], first_jump};
-    if (!same_crossbar || reaches_island)
+    if (!has_leased_exit || reaches_island)
         expected.push_back(mesh.jump(first_landing, relay, 47, 48, 2));
     if (reaches_island)
     {
@@ -104,7 +104,7 @@ static void checkSmallFreeComponent(bool same_crossbar, bool reaches_island,
     mesh.audit();
 }
 // Check small free components before spending reverse GAP work at a retained arrival.
-// Called by case62OpenLanding() for local and inter-Tile jumps with and without a path to the island.
+// Called by case62OpenLanding() for inter-Tile paths with and without a leased exit or a path to the island.
 // Each additional Tile has its own physical jump and DST in the expected path.
 
 void case62OpenLanding()

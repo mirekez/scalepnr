@@ -8,7 +8,7 @@ Two Tiles share the same initial Crossbar type and same-wire continuation.
 One Tile has an actual jump landing on that wire from a neighboring Tile.
 The other Tile can use the wire only through its internal programmable arcs.
 An attached resource Tile shares the Crossbar of the internal wire.
-A second fixture returns a fixed wire to its source CB after a switchable tap.
+A second fixture includes a fixed wire that returns to its source CB.
 
 ## Checks
 
@@ -17,8 +17,8 @@ Its annotations follow the new typed endpoints.
 The old SRC and DST disappear from jump topology and presence masks.
 Physical arrivals and departures keep their jump roles and connectivity.
 The attached resource Tile follows the converted subtype.
-The self-landing disappears from jump masks and reverse search.
-The external same-ID landing and the distinct return tap remain valid.
+All intra-CB jump landings disappear from jump masks and reverse search.
+The inter-Tile landing remains valid with a matching numeric ID.
 The database audit verifies fixed-wire provenance for generated subtypes.
 It checks focused incoming jumps, termination, and dedicated LOCAL links.
 
@@ -27,4 +27,4 @@ It checks focused incoming jumps, termination, and dedicated LOCAL links.
 Build `subtype_test` and run `ctest -R '^fpga.subtypes$'` with the prepared device database.
 
 ## History
-Added after Grounding exposed a same-wire relay and a missing return tap.
+Added after Grounding exposed a same-wire relay and an invalid intra-CB jump.

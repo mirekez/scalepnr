@@ -7,7 +7,7 @@ Repair a moved register input by reusing a completed same-source route.
 - Two placed register inputs map to the same LOCAL in the new Crossbar.
 - One input already has a complete route from the shared physical driver.
 - The other has a retained prefix aimed at its old placement.
-- The retained prefix includes a same-Tile jump and a private detour.
+- The retained prefix crosses a neighboring Tile and has a private detour.
 - Real route bindings own the occupied resources.
 
 ## Checks
@@ -27,4 +27,4 @@ The foreign-source case uses the same fabric and a different driver identity.
 
 ## History
 
-Updated for the Repair entry that handles reuse before a separate placed search.
+Rerouted the fourth jump through a neighboring Tile, preserving the prefix and detour.

@@ -846,7 +846,7 @@ struct RouteDesign
     // Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::performMovingRelocation(), with
     // calls in 7.0_moving_destination_find_branch.cpp, 7.2_moving_destination_preempt_place.cpp,
     // 7.3_moving_destination_fix_other_inputs.cpp, 7.13_moving_preserves_deadline_cancellation.cpp,
-    // 7.14_moving_checks_later_grounding_before_detour.cpp, 7.15_moving_branches_from_intra_crossbar_jump.cpp,
+    // 7.14_moving_checks_later_grounding_before_detour.cpp, 7.15_moving_branches_from_inter_tile_jump.cpp,
     // destination_direct_move.cpp, destination_input_order.cpp,
     // destination_input_preemption.cpp, destination_output_island.cpp, destination_triangle.cpp,
     // moving_completed_retirement.cpp, moving_local_gap_routing.cpp, moving_partial_routing.cpp,
@@ -1197,7 +1197,7 @@ void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks);
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
 // moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp,
 // 7.14_moving_checks_later_grounding_before_detour.cpp,
-// 7.15_moving_branches_from_intra_crossbar_jump.cpp and
+// 7.15_moving_branches_from_inter_tile_jump.cpp and
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim = true,
