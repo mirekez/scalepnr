@@ -7041,13 +7041,13 @@ void RouteDesign::queueMovedDriverOutputs(const RouteTask &trigger, std::vector<
     }
 }
 
-// Move the upstream driver and restore the connections affected by the accepted placement.
+// Route backward from Grounding and finish the connections affected by any relocation.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), routeWithSinkMoving(),
 // performMovingRelocation() and routeTaskOrFail().
 bool RouteDesign::routeWithDriverMoving(
     RouteTask &task, std::vector<RouteTask> *moved_tasks, std::string *fail_reason,
     size_t *released_prefixes, bool *source_moved, bool *candidate_retryable,
-    MovingConnectionFailure *parent_failure)
+    MovingConnectionFailure *parent_failure, bool fixed_endpoints)
 {
     canonicalizeRouteTaskSource(task);
     BlockingRouteRepair repair(*this, task, true);
@@ -7060,7 +7060,7 @@ bool RouteDesign::routeWithDriverMoving(
         fail_reason = &local_reason;
     bool completed = false;
     bool driver_moved = false;
-    const bool allow_sink_move = parent_failure == nullptr;
+    const bool allow_sink_move = parent_failure == nullptr && !fixed_endpoints;
     if (!source_moved)
         source_moved = &driver_moved;
     *source_moved = false;
@@ -7070,7 +7070,7 @@ bool RouteDesign::routeWithDriverMoving(
         MovedRouteConnections connections;
         completed = driverMoving(
             task, fail_reason, released_prefixes, &moved_driver, candidate_retryable,
-            sink_move, connections, recursive_input_failure, allow_sink_move);
+            sink_move, connections, recursive_input_failure, allow_sink_move, fixed_endpoints);
         *source_moved |= moved_driver;
         if (completed && connections.trigger_net)
         {
@@ -7188,6 +7188,9 @@ bool RouteDesign::routeWithDriverMoving(
     }
     return true;
 }
+// Route backward from Grounding, preserve fixed endpoints and finish blocking Repair.
+// Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), moveUnfinishedDestinationImpl(),
+// performMovingRelocation() and routeTaskOrFail().
 
 struct TrunkGrounding
 {
@@ -7458,7 +7461,7 @@ bool RouteDesign::driverMoving(
     std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
     bool *candidate_retryable, TrunkSinkMove &sink_move,
     MovedRouteConnections &connections, const std::string &recursive_input_failure,
-    bool allow_sink_move)
+    bool allow_sink_move, bool fixed_endpoints)
 {
     if (route_stage_failed)
         return false;
@@ -7592,6 +7595,7 @@ bool RouteDesign::driverMoving(
     // A feedback connection can still route to an active driver. Its parent
     // owns that placement and will finish the driver's inputs.
     const bool active_driver = !moving_input_cells.insert(source).second;
+    const bool reconnect_driver_inputs = !active_driver && !fixed_endpoints;
 
     struct ActiveInputCell
     {
@@ -7631,14 +7635,14 @@ bool RouteDesign::driverMoving(
             if (!member || !member->tile.peer ||
                 isIoBuffer(*member, Tech::current().buffers_ports))
                 return fail("source cluster contains a non-movable member");
-            if (!active_driver)
+            if (reconnect_driver_inputs)
             {
                 if (const auto invalid = movingInputEndpointFailure(movingInputTasks(*member));
                     !invalid.empty())
                     return fail(invalid);
             }
         }
-        const bool keep_driver_placement = active_driver || enclosingRepairUsesDriverFrom(*this, cluster);
+        const bool keep_driver_placement = !reconnect_driver_inputs || enclosingRepairUsesDriverFrom(*this, cluster);
         const bool fixed_driver = keep_driver_placement || std::ranges::any_of(cluster, [](const rtl::Inst *member)
         {
             return member->outline.fixed;
@@ -8687,14 +8691,14 @@ bool RouteDesign::driverMoving(
             fpga::registerNetRouteTiles(*task.net, owner->wires[route_index],
                                         binding_index);
             route_changed = route_progress = true;
-            if (!active_driver)
+            if (reconnect_driver_inputs)
                 for (auto *member : cluster)
                     for (auto &input : movingInputTasks(*member))
                         appendUniqueRouteTask(connections.inputs, input);
-            connections.cell = active_driver ? nullptr : source;
+            connections.cell = reconnect_driver_inputs ? source : nullptr;
             connections.trigger_net = task.net;
             connections.trigger_route_id = task.net->routes[binding_index].route_id;
-            connections.driver_stays_placed = !active_driver;
+            connections.driver_stays_placed = reconnect_driver_inputs;
             PNR_LOG1("ROUT",
                      "routeDesign source route completed in place: net='{}', "
                      "source='{}' ({},{})/{}, reverse_expanded={}, trunk_fragments={}",
@@ -9262,7 +9266,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward through Grounding to a legal driver placement or the existing Takeoff.
+// Trace backward through Grounding to the existing Takeoff or an allowed driver placement.
 // Called by RouteDesign::routeWithDriverMoving().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
@@ -10312,9 +10316,16 @@ bool RouteDesign::performMovingRelocation(
             if (!moving_trunks_stage && moved_tasks.empty() && route_preemption_enabled &&
                 !routeStageSearchCancelled())
             {
-                BlockingRouteRepair repair(*this, task, true);
                 TaskCongestionDiagnostic diagnostic(*this, task, "Moving placed recovery");
-                if (repair.finish(traceMovingConnection(*this, task, true)))
+                bool recovered;
+                {
+                    BlockingRouteRepair repair(*this, task, true);
+                    recovered = repair.finish(traceMovingConnection(*this, task, true));
+                }
+                // A backward trunk can prove both occupied endpoint jumps together.
+                if (recovered || (!routeStageSearchCancelled() && routeWithDriverMoving(
+                        task, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                        /*fixed_endpoints=*/true)))
                 {
                     PNR_LOG1("ROUT", "Moving scheduler placed recovery: net='{}'", task.net_name);
                     already_complete = true;
@@ -10757,8 +10768,9 @@ bool RouteDesign::performMovingRelocation(
 
     return true;
 }
-// Route fixed I/O trunks, relocate eligible endpoints and recover connections at their placed sinks.
-// Called by RouteDesign::routeDesign() and routing-engine relocation fixtures including 7.32_moving_scheduler_recovers_placed_fanout.cpp.
+// Route fixed I/O trunks, relocate eligible endpoints and recover connections at their placed endpoints.
+// Called by RouteDesign::routeDesign(), 7.32_moving_scheduler_recovers_placed_fanout.cpp
+// and 7.35_moving_rechecks_occupied_endpoints_backward.cpp.
 
 // Canonicalize Moving source endpoints and normalize trunk and sibling queue roles.
 // Called by RouteDesign::routeDesign().

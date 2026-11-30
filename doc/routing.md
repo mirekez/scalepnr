@@ -451,6 +451,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `TraceRouteForward::run()`, and uses `preemptTakeoff()` through
      `commitPreparedRouteWithPreemption()`. Both paths finish through the
      blocking repair in item 5.1.
+     After a destination scan exhausts and the placed forward proof fails,
+     the Moving destinations scheduler checks the same endpoints backward.
+     Moving Trunks can prove an occupied Takeoff and Grounding together,
+     then finish Repair without changing either placement.
 10. Const routing inside the Crossbar
    10.1. **Competing local paths.** Search compact paths from the available
      constant roots before taking a longer detour. A JOINT on the detour may
