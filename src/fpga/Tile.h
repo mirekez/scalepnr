@@ -172,6 +172,12 @@ std::optional<ElementType> elementTypeForInst(const rtl::Inst& inst);
 bool inputLocalReservedByDriver(Tile& route_tile, int local,
                                 rtl::Conn* driver);
 
+bool constantInputsAvailableForPlacement(Tile& resource_tile, rtl::Inst& inst, int pos,
+                                         const Tile& takeoff_tile, const NodeMask& takeoff_locals,
+                                         const NodeMask& takeoff_joints);
+// Check mapped Const paths against live routing and the selected Takeoff.
+// Called by RouteDesign::driverMoving().
+
 // Insert tile-local passthrough resources when a fabric route starts or ends
 // inside a packed chain; the caller owns atomic route unlease and retargeting.
 bool preparePassthroughRouteEndpoints(rtl::Inst*& from, std::string& from_port,

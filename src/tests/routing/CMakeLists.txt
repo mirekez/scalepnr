@@ -68,6 +68,7 @@ set(routing_engine_cases
     8.6_moving_trunks_find_typed_only_grounding
     8.7_moving_trunks_bounds_fixed_forward_probe
     8.8_nested_trunk_allows_parent_retry
+    8.9_moving_trunks_preserve_candidate_const_grounding
     9.1_const_repair_during_preemption
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

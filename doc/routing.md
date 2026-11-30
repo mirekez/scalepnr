@@ -50,6 +50,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `Docking::visitLocalEndpoint()` and `fullSearch()` to connect the mapped
      output LOCAL to that exact SRC in the candidate Crossbar. Success completes the
      trunk by joining this Takeoff to the suffix already traced from the sink.
+     Before accepting a new placement, verify that its Const inputs remain
+     reachable with the chosen suffix and Takeoff using their Crossbar nodes.
      Use the Takeoff's registered output endpoint to check driver LOCAL ownership.
      If the Takeoff fails, the trace can continue through the Crossbar.
    1.4. trace_backwards_docking_5x5: **Occupied Takeoff.** Moving Trunks can

@@ -8086,6 +8086,35 @@ bool RouteDesign::driverMoving(
                         continue;
                     }
 
+                    NodeMask takeoff_locals, takeoff_joints;
+                    takeoff_locals.setBit(candidate_takeoff.local);
+                    takeoff_joints.setBit(candidate_takeoff.joint);
+                    takeoff_joints.setBit(candidate_takeoff.joint2);
+                    for (const Wire &edge : candidate_takeoff.local_edges)
+                    {
+                        if (edge.to_node_type == fpga::CB_NODE_LOCAL)
+                            takeoff_locals.setBit(edge.to_node);
+                        else if (edge.to_node_type == fpga::CB_NODE_JOINT)
+                            takeoff_joints.setBit(edge.to_node);
+                    }
+
+                    // Packing choices survive several reverse paths. Check
+                    // their Const inputs against the suffix leased right now.
+                    if (!std::ranges::all_of(candidate_pos.placements, [&](const auto &placement)
+                        {
+                            return fpga::constantInputsAvailableForPlacement(
+                                *candidate_pos.tile, *placement.inst, placement.pos,
+                                route_tile, takeoff_locals, takeoff_joints);
+                        }))
+                    {
+                        last_probe_failure = "candidate Const input blocked by trunk";
+                        if (debug_source())
+                            PNR_LOG1("ROUT", "source placement rejected: net='{}' resource=({},{})/{} reason='{}'",
+                                task.net_name, candidate_pos.tile->coord.x, candidate_pos.tile->coord.y,
+                                candidate_pos.source_pos, last_probe_failure);
+                        continue;
+                    }
+
                     if (takeoff_landing)
                     {
                         Wire first;
@@ -9120,7 +9149,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward to a legal driver placement, reporting any rejection when leasing the trunk.
+// Trace backward to a legal driver placement whose local Const paths survive the trunk.
 // Called by RouteDesign::routeWithDriverMoving().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
