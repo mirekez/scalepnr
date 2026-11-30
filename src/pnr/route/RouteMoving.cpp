@@ -2248,55 +2248,69 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         suffix.docking = &docking;
         suffix.engine = RouteSearchEngine::moving_destination;
         suffix.max_hops = fixed_trace_budget;
-        if (forward_expansion_limit)
-            suffix.max_expansions = forward_expansions_left;
-        for (size_t anchor = 0; anchor < starts.size(); ++anchor)
+        const size_t work_limit = forward_expansion_limit ? forward_expansions_left
+                                                          : suffix.max_expansions;
+        for (bool short_probe : {true, false})
         {
-            const auto [tile, node, type] = starts[anchor];
-            if (type == fpga::CB_NODE_DST && !router.fanout_preemption_enabled)
+            if (short_probe && direct_grounding_only)
                 continue;
-            if (!RouteDesign::visitTakeoffJumps(router, *tile, node, type,
-                    sink_aim, [&](const Wire &takeoff, Tile &landing)
-                    {
-                        const bool needs_terminal_landing = direct_grounding_only ||
-                            tile->cb.src_deadend.jump.testBit(takeoff.jump);
-                        if (suffix.cancelled ||
-                            (needs_terminal_landing &&
-                             std::ranges::find(targets, &landing) == targets.end()))
-                            return false;
-                        std::vector<fpga::RouteCutNode> released;
-                        if (!RouteDesign::preemptTakeoff(&router, takeoff, task,
-                                allow_complete_victim, &released))
-                            return false;
-                        const bool grounded = direct_grounding_only
-                            ? probe_terminal(landing, takeoff.dst,
-                                landing.cb.dst_busy.jump.testBit(takeoff.dst), suffix.fragments)
-                            : suffix.run(&landing, fpga::CB_NODE_DST, takeoff.dst, sink_aim, 1);
-                        if (!grounded || suffix.fragments.empty())
-                            return false;
-                        auto &first = suffix.fragments.front();
-                        if (first.type == Wire::WIRE_ROUTE_EDGE)
-                            first.owns_from = false;
-                        else
+            for (size_t anchor = 0; anchor < starts.size(); ++anchor)
+            {
+                if (suffix.expansions_used >= work_limit ||
+                    (suffix.cancelled && !suffix.budget_exhausted))
+                    break;
+                const auto [tile, node, type] = starts[anchor];
+                if (type == fpga::CB_NODE_DST && !router.fanout_preemption_enabled)
+                    continue;
+                if (!RouteDesign::visitTakeoffJumps(router, *tile, node, type,
+                        sink_aim, [&](const Wire &takeoff, Tile &landing)
                         {
-                            first.pos = ROUTE_POS_TRANSIT;
-                            first.owns_dst = true;
-                        }
+                            const bool needs_terminal_landing = direct_grounding_only ||
+                                tile->cb.src_deadend.jump.testBit(takeoff.jump);
+                            if (suffix.expansions_used >= work_limit ||
+                                (suffix.cancelled && !suffix.budget_exhausted) ||
+                                (needs_terminal_landing &&
+                                 std::ranges::find(targets, &landing) == targets.end()))
+                                return false;
+                            std::vector<fpga::RouteCutNode> released;
+                            if (!RouteDesign::preemptTakeoff(&router, takeoff, task,
+                                    allow_complete_victim, &released))
+                                return false;
+                            // Let every exact landing try a short trace before one
+                            // landing can spend the remaining shared allowance.
+                            const size_t remaining = work_limit - suffix.expansions_used;
+                            suffix.max_expansions = suffix.expansions_used +
+                                (short_probe ? std::min(remaining, fixed_trace_budget) : remaining);
+                            const bool grounded = direct_grounding_only
+                                ? probe_terminal(landing, takeoff.dst,
+                                    landing.cb.dst_busy.jump.testBit(takeoff.dst), suffix.fragments)
+                                : suffix.run(&landing, fpga::CB_NODE_DST, takeoff.dst, sink_aim, 1);
+                            if (!grounded || suffix.fragments.empty())
+                                return false;
+                            auto &first = suffix.fragments.front();
+                            if (first.type == Wire::WIRE_ROUTE_EDGE)
+                                first.owns_from = false;
+                            else
+                            {
+                                first.pos = ROUTE_POS_TRANSIT;
+                                first.owns_dst = true;
+                            }
 
-                        suffix.fragments.insert(suffix.fragments.begin(), takeoff);
-                        if (type == fpga::CB_NODE_LOCAL)
-                            prependSourceEndpoint(suffix.fragments, *task.from, task.from_port);
-                        return commitPreparedRouteWithPreemption(suffix.fragments, released,
-                            [&] { return RouteDesign::preemptTakeoff(
-                                &router, takeoff, task, allow_complete_victim); });
-                    }))
-                continue;
-            result.anchor = anchor;
-            result.success = true;
-            result.fragments = std::move(suffix.fragments);
-            takeoff_leased = true;
-            charge_forward_work(suffix.expansions_used);
-            return true;
+                            suffix.fragments.insert(suffix.fragments.begin(), takeoff);
+                            if (type == fpga::CB_NODE_LOCAL)
+                                prependSourceEndpoint(suffix.fragments, *task.from, task.from_port);
+                            return commitPreparedRouteWithPreemption(suffix.fragments, released,
+                                [&] { return RouteDesign::preemptTakeoff(
+                                    &router, takeoff, task, allow_complete_victim); });
+                        }))
+                    continue;
+                result.anchor = anchor;
+                result.success = true;
+                result.fragments = std::move(suffix.fragments);
+                takeoff_leased = true;
+                charge_forward_work(suffix.expansions_used);
+                return true;
+            }
         }
 
         charge_forward_work(suffix.expansions_used);
@@ -2304,6 +2318,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             result.cancelled = true;
         return false;
     };
+    // Prove occupied Takeoffs through exact Grounding or short traces before deeper searches.
+    // Called for retained branches and mapped driver outputs in traceMovingConnection().
 
     RouteStartNodes source_starts;
     decltype(prefixes) source_prefixes;
@@ -2457,16 +2473,15 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     return true;
 }
 // Finish a placed Moving connection from a retained branch or a mapped driver Takeoff.
-// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection() and
-// RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
-// destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
-// moving_terminal_ownership.cpp, 7.11_moving_prefers_nearby_branch.cpp,
-// 7.14_moving_checks_later_grounding_before_detour.cpp,
-// 7.15_moving_branches_from_intra_crossbar_jump.cpp, 7.20_moving_validates_retained_prefix_once.cpp,
-// 7.21_moving_keeps_driver_probe_after_retained_limit.cpp,
-// 7.30_moving_grounds_occupied_takeoff_before_detour.cpp,
-// 7.34_moving_checks_short_held_sink_detours.cpp and
-// 8.7_moving_trunks_bounds_fixed_forward_probe.cpp.
+// Called by RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
+// RouteDesign::routeTaskOrFail() and RouteDesign::performMovingRelocation().
+// Also called by SourceInputFixture.h, destination_prefix_output.cpp, fanout_gap_replay.cpp,
+// moving_input_crossbar_replay.cpp, moving_terminal_ownership.cpp,
+// 7.14_moving_checks_later_grounding_before_detour.cpp, 7.15_moving_branches_from_intra_crossbar_jump.cpp,
+// 7.17_moving_checks_single_anchor_exits.cpp, 7.20_moving_validates_retained_prefix_once.cpp,
+// 7.21_moving_keeps_driver_probe_after_retained_limit.cpp, 7.25_moving_claims_typed_grounding_arrival.cpp,
+// 7.30_moving_grounds_occupied_takeoff_before_detour.cpp, 7.38_moving_checks_occupied_takeoffs_before_deep_trace.cpp,
+// 8.7_moving_trunks_bounds_fixed_forward_probe.cpp and 9.1_const_repair_during_preemption.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving() and RouteDesign::driverMoving().

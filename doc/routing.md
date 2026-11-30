@@ -453,7 +453,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      entry and retraces the connection after a cut. Its Takeoff path calls
      `visitTakeoffJumps()`, proves the suffix from the exact landing with
      `TraceRouteForward::run()`, and uses `preemptTakeoff()` through
-     `commitPreparedRouteWithPreemption()`. Both paths finish through the
+     `commitPreparedRouteWithPreemption()`. Give each eligible landing a
+     short forward trace before using the remaining shared allowance for
+     deeper continuations. Both paths finish through the
      blocking repair in item 5.1.
      After a destination scan exhausts and the placed forward proof fails,
      Moving destinations checks the same endpoints backward during both
