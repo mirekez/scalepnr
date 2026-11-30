@@ -10309,12 +10309,12 @@ bool RouteDesign::performMovingRelocation(
 
         if (already_complete)
             break;
-        if (!move_succeeded)
+        if (!move_succeeded && !moving_trunks_stage && moved_tasks.empty() &&
+            !routeStageSearchCancelled())
         {
             // A scan with no published move leaves the sink at its existing
             // placement. Try the same placed proof as the task dispatcher.
-            if (!moving_trunks_stage && moved_tasks.empty() && route_preemption_enabled &&
-                !routeStageSearchCancelled())
+            if (route_preemption_enabled)
             {
                 TaskCongestionDiagnostic diagnostic(*this, task, "Moving placed recovery");
                 bool recovered;
@@ -10332,6 +10332,44 @@ bool RouteDesign::performMovingRelocation(
                     break;
                 }
             }
+
+            // Try another driver placement after the current source tree is exhausted.
+            // Keep the sink in place and pass the moved source to the ordinary focus handoff.
+            auto *source = movingSourcePlacementOwner(task.from);
+            if (!routeStageSearchCancelled() && task.to && is_movable_inst(source) &&
+                !source->outline.fixed && !move_blocked(source))
+            {
+                auto held_sink_members = destinationMoveCluster(*task.to);
+                std::erase_if(held_sink_members, [&](rtl::Inst *member)
+                    { return !moving_input_cells.insert(member).second; });
+                const on_return release_sink([&]
+                {
+                    for (auto *member : held_sink_members)
+                        moving_input_cells.erase(member);
+                });
+                // Release the sink cluster's protection after reconnecting the moved driver.
+                // Runs on exit from this source relocation attempt.
+                // Each newly protected member has its own active-input entry.
+                bool source_moved = false;
+                std::string source_reason;
+                MovingConnectionFailure source_failure;
+                move_succeeded = routeWithDriverMoving(task, &moved_tasks, &source_reason,
+                    nullptr, &source_moved, nullptr, &source_failure);
+                if (move_succeeded)
+                {
+                    if (!source_moved)
+                    {
+                        already_complete = true;
+                        break;
+                    }
+                    moved_inst = source;
+                }
+                else if (source_failure.published_move)
+                    move_fail_reason = std::move(source_reason);
+            }
+        }
+        if (!move_succeeded)
+        {
             if (route_stage_deadline_expired || route_stage_watchdog_expired)
                 return false;
             ++move_failed;
@@ -10357,8 +10395,7 @@ bool RouteDesign::performMovingRelocation(
                                "complete current connection");
         }
 
-        // Rebuild endpoint membership after relocation or a source-to-sink
-        // focus switch before partitioning the active and deferred work.
+        // Rebuild endpoint membership after relocation before partitioning work.
         pnr::invalidateMovingEndpointCache(moving.cached_focus,
                                            moving.cached_endpoints);
         if (moving_focus_inst != moved_inst)
@@ -10367,8 +10404,7 @@ bool RouteDesign::performMovingRelocation(
             {
                 PNR_LOG1("ROUT",
                          "routeDesign moving: switching focus '{}' -> '{}' "
-                         "for destination of net='{}'; preserving source "
-                         "placement and prefix",
+                         "after relocating for net='{}'",
                          instNameForDump(moving_focus_inst),
                          instNameForDump(moved_inst), task.net_name);
             }
@@ -10770,7 +10806,8 @@ bool RouteDesign::performMovingRelocation(
 }
 // Route fixed I/O trunks, relocate eligible endpoints and recover connections at their placed endpoints.
 // Called by RouteDesign::routeDesign(), 7.32_moving_scheduler_recovers_placed_fanout.cpp
-// and 7.35_moving_rechecks_occupied_endpoints_backward.cpp.
+// 7.35_moving_rechecks_occupied_endpoints_backward.cpp and
+// 7.36_moving_relocates_driver_after_sink_exhaustion.cpp.
 
 // Canonicalize Moving source endpoints and normalize trunk and sibling queue roles.
 // Called by RouteDesign::routeDesign().

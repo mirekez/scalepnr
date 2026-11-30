@@ -455,6 +455,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      the Moving destinations scheduler checks the same endpoints backward.
      Moving Trunks can prove an occupied Takeoff and Grounding together,
      then finish Repair without changing either placement.
+     If the placed endpoints still fail, the scheduler can move an eligible
+     driver while holding the sink. The moved driver becomes the focus and
+     its displaced output bindings stay queued for routing.
 10. Const routing inside the Crossbar
    10.1. **Competing local paths.** Search compact paths from the available
      constant roots before taking a longer detour. A JOINT on the detour may
