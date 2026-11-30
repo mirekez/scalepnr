@@ -74,6 +74,7 @@ void case729();
 void case730();
 void case731();
 void case732();
+void case733();
 void case81();
 void case82();
 void case83();
@@ -175,6 +176,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.30_moving_grounds_occupied_takeoff_before_detour", case730},
         Test{"7.31_moving_recovers_blocked_adapter_takeoff", case731},
         Test{"7.32_moving_scheduler_recovers_placed_fanout", case732},
+        Test{"7.33_moving_traces_driver_to_held_sink", case733},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

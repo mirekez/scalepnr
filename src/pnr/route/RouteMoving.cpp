@@ -2389,10 +2389,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     if (!result.success && !result.cancelled)
         try_takeoff(anchors, result, false);
 
-    // A spent retained allowance still permits a short Takeoff if it has not
-    // already been tried while this connection's leases were unchanged.
-    const bool immediate_source_only = task.fanout && result.budget_exhausted;
-    if (!result.success && (!result.cancelled || immediate_source_only) &&
+    const bool retained_limit_reached = task.fanout && result.budget_exhausted;
+    const bool sink_held_by_parent = retained_limit_reached && !has_relocation_fallback &&
+        router.active_route_repair && enclosingRepairUsesDriverFrom(
+            router, destinationMoveCluster(*task.to), true);
+    // Give a held sink the ordinary multi-jump driver trace. A relocation
+    // probe keeps its existing immediate Takeoff after the retained limit.
+    const bool immediate_source_only = retained_limit_reached && !sink_held_by_parent;
+    if (!result.success && (!result.cancelled || retained_limit_reached) &&
         !router.routeStageSearchCancelled() &&
         (!immediate_source_only || !source_nearby_tried))
     {
@@ -2448,7 +2452,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection and report forward transit and Grounding work.
+// Finish a placed Moving connection from a retained branch or a mapped driver Takeoff.
 // Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection() and
 // RouteDesign::routeNetTaskImpl(), with calls in 9.1_const_repair_during_preemption.cpp, SourceInputFixture.h,
 // destination_prefix_output.cpp, fanout_gap_replay.cpp, moving_input_crossbar_replay.cpp and
