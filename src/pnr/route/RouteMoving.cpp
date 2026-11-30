@@ -2432,6 +2432,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const auto *result_prefixes = &prefixes;
     const bool probe_nearby_source = task.fanout && has_relocation_fallback;
     const bool resume_retained_prefix = !task.fanout && has_relocation_fallback &&
+        router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
         !anchors.empty() && existing.index < task.net->routes.size();
     const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix;
     auto result = trace(probe_nearby_retained ? "retained_nearby" : "retained_tree",

@@ -4,8 +4,10 @@
 
 namespace routing_engines
 {
+namespace
+{
 
-void case740()
+void checkRetainedGenericTrunk(size_t stage)
 {
     using namespace fpga;
     Mesh mesh;
@@ -49,9 +51,20 @@ void case740()
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = stage;
     const auto before = work(Engine::moving_destination);
-    require(pnr::route_detail::traceMovingConnection(router, request),
-            "the Generic trunk could not resume from its retained prefix");
+    const bool complete = pnr::route_detail::traceMovingConnection(router, request);
+    if (stage == pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX)
+    {
+        require(!complete && !router.routeTaskIsComplete(request),
+                "recursive Moving destinations changed the Generic trunk's search order");
+        require(mesh.tile(old_tip).cb.dst_busy.jump.testBit(landing_node),
+                "the unsuccessful trace lost the original tip's lease");
+        mesh.audit();
+        return;
+    }
+
+    require(complete, "the Generic trunk could not resume from its retained prefix");
     require(work(Engine::moving_destination) - before < 100,
             "the placed proof explored the disconnected corridor before checking Grounding");
     expectPath(mesh.route(request), expected);
@@ -68,8 +81,17 @@ void case740()
     require(router.route_stats.preempt_success == 0, "the free proof cut an existing route");
     mesh.audit();
 }
+// Compare the Generic Grounding path in each enclosing stage.
+// Called by case740() for Moving Trunks and for nested Moving destinations.
+
+} // namespace
+
+void case740()
+{
+    checkRetainedGenericTrunk(pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX);
+    checkRetainedGenericTrunk(pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX);
+}
 // Complete an incomplete Generic trunk through Grounding at its placed sink.
 // Called by runRoutingEngineRegression() for 7.40_moving_rejoins_retained_generic_trunk.
-// The two-lane corridor models many distinct forward choices that cannot reach the sink.
 
 } // namespace routing_engines
