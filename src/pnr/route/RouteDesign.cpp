@@ -2395,7 +2395,7 @@ bool traceFixedConnection(
                 !canUseLocalInput(to.cb, dst, pin, {}, owns_dst))
                 return false;
             const auto entry = localSearch(*to.cb_type, LocalSearchDirection::input,
-                                           pin, dst, reserved_joints | to.cb.joint_busy.jump);
+                pin, dst, reserved_joints | to.cb.joint_busy.jump | to.cb.joint_dst_deadend.joint);
             if (!entry)
                 return false;
 

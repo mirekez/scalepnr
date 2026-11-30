@@ -2195,7 +2195,7 @@ bool RouteRepair::searchFromDriver(
             if (append_dst)
                 tail.push_back(repairNode(sink_tile->coord, CB_NODE_DST, dst));
             return pnr::localSearch(cb, pnr::LocalSearchDirection::input,
-                local, dst, {}, [&](pnr::LocalPath path)
+                local, dst, sink_tile->cb.joint_dst_deadend.joint, [&](pnr::LocalPath path)
                 {
                     if (path.joint2 >= 0 && path.joint2 == path.joint)
                         return false;
@@ -3685,7 +3685,8 @@ pnr::SearchStep RouteRepair::enterGap(GapSearch &search, const pnr::SearchPositi
     if (terminal_tail && step.tile == finish)
     {
         const auto path = pnr::localSearch(type, pnr::LocalSearchDirection::input,
-            gap.to_node, step.dst, step.tile->cb.joint_busy.jump | limits.used_joints | reserved_terminal_joints);
+            gap.to_node, step.dst, step.tile->cb.joint_busy.jump | limits.used_joints |
+                reserved_terminal_joints | step.tile->cb.joint_dst_deadend.joint);
         if (path)
         {
             search.grounding.from = search.grounding.to = finish->coord;

@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "RouteTileVisit.h"
 
 #include <algorithm>
 
@@ -97,6 +98,57 @@ void checkResolvedLocalGrounding()
 // Prove Grounding on another Tile through a resolved LOCAL when the anchor has no free SRC.
 // Called by case32() for the cross-Tile typed path.
 
+// Verify that an exhausted JOINT learns from a lease outside the current path.
+// Called by case32() for a leased LOCAL and a reserved JOINT.
+void checkJointDstDeadend(bool reserved_predecessor)
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{4, 3}, sink{5, 4};
+    constexpr int relay = 150, joint = 61, predecessor_joint = 62;
+    mesh.jump(source, sink, output_local, landing_node, 0, true);
+    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay);
+    if (reserved_predecessor)
+    {
+        mesh.arc(sink, CB_NODE_LOCAL, relay, CB_NODE_JOINT, predecessor_joint);
+        mesh.arc(sink, CB_NODE_JOINT, predecessor_joint, CB_NODE_JOINT, joint);
+    }
+    else
+    {
+        mesh.arc(sink, CB_NODE_LOCAL, relay, CB_NODE_JOINT, joint);
+    }
+    mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+
+    auto &tile = mesh.tile(sink);
+    const auto free_state = tile.cb;
+    NodeMask reserved;
+    if (reserved_predecessor)
+        reserved.setBit(predecessor_joint);
+    else
+        tile.cb.local_busy.local.setBit(relay);
+    NodeMask pins;
+    pins.setBit(input_local);
+    auto probe = [&](size_t allowance)
+    {
+        return pnr::dockGrounding(mesh.tile(source), output_local, {}, tile, pins,
+            -1, GROUNDING_RADIUS, false, reserved, nullptr, true, false, &allowance);
+    };
+    require(!probe(1).success && !tile.cb.joint_dst_deadend.joint.testBit(joint),
+            "exhausted Grounding marked a JOINT without completing its visit");
+    {
+        const pnr::RouteTileVisit prior_hop{&tile};
+        require(!probe(64).success && !tile.cb.joint_dst_deadend.joint.testBit(joint),
+                "a JOINT was marked while a previous hop could own its predecessor");
+    }
+    require(!probe(64).success && tile.cb.joint_dst_deadend.joint.testBit(joint),
+            "an exhausted JOINT with an unavailable predecessor was not marked");
+    tile.cb.restoreLeases(free_state);
+    reserved = {};
+    require(tile.cb.joint_dst_deadend.joint.testBit(joint) && !probe(64).success,
+            "Grounding reused a learned JOINT deadend after removing the blocker");
+}
+
 } // namespace
 
 void case32()
@@ -106,6 +158,8 @@ void case32()
     checkLocalRelayGrounding(true, 64);
     checkLocalRelayGrounding(true, 0);
     checkResolvedLocalGrounding();
+    checkJointDstDeadend(false);
+    checkJointDstDeadend(true);
 }
 // Verify local and resolved LOCAL Grounding and protect existing leases.
 // Called by runRoutingEngineRegression() for 3.2_grounding_via_local_relay.

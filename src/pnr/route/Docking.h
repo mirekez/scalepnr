@@ -132,6 +132,7 @@ using BackwardLocalSources =
 struct BackwardTraceIndex
 {
     bool prepared = false;
+    bool complete_local_topology = false;
     std::unordered_map<BackwardResolveKey, BackwardHopChoices,
                        BackwardResolveKeyHash>
         hops;
@@ -834,7 +835,9 @@ GroundingTerminalPath groundingPreemptionPath(fpga::CBType &type,
 
     for (const fpga::CBType::TerminalEntry &entry : entries)
     {
-        if (incoming_dsts.testBit(entry.dst) && !leased(entry))
+        if (incoming_dsts.testBit(entry.dst) &&
+            terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
+                                              state.joint_dst_deadend.joint) && !leased(entry))
         {
             return none;
         }
@@ -843,7 +846,9 @@ GroundingTerminalPath groundingPreemptionPath(fpga::CBType &type,
 
     for (const fpga::CBType::TerminalEntry &entry : entries)
     {
-        if (!incoming_dsts.testBit(entry.dst) || !leased(entry))
+        if (!incoming_dsts.testBit(entry.dst) ||
+            !terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
+                                               state.joint_dst_deadend.joint) || !leased(entry))
         {
             continue;
         }

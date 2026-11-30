@@ -1886,7 +1886,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     const auto reserved =
                         fpga::packedInputJointReservations(tile, task.to, task.to_port);
                     if (localSearch(*tile.cb_type, LocalSearchDirection::input,
-                        pin, dst, reserved, [&](LocalPath entry)
+                        pin, dst, reserved | tile.cb.joint_dst_deadend.joint, [&](LocalPath entry)
                         {
                             if (!canUseLocalInput(tile.cb, dst, pin, entry, owned))
                             {
@@ -2041,7 +2041,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 const auto reserved =
                     fpga::packedInputJointReservations(tile, task.to, task.to_port);
                 return localSearch(*tile.cb_type, LocalSearchDirection::input,
-                    pin, dst, reserved, [&](LocalPath entry)
+                    pin, dst, reserved | tile.cb.joint_dst_deadend.joint, [&](LocalPath entry)
                     {
                         remember_terminal(tile, pin, dst, entry);
                         return false;
@@ -2412,7 +2412,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             countRouteSearchExpansion(RouteSearchEngine::docking_backward);
             if (FullSearch::predecessors(*tile.cb_type, type, node,
                     [&](CBNodeNameType previous, int from)
-                    { return self(self, tile, previous, from, false); }))
+                    { return self(self, tile, previous, from, false); },
+                    tile.cb.joint_dst_deadend.joint))
                 return true;
             bool reachable = false;
             visitBackwardPhysicalSources(index, tile.coord, type, node,
@@ -2422,6 +2423,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         if (auto *source = device.getTile(at.x, at.y))
                             reachable = self(self, *source, previous, from, false);
                 });
+            if (!reachable && type == CB_NODE_JOINT && !stop_trace())
+                markJointDstDeadend(tile, node, &index, &budget);
             return reachable;
         };
         // Stop on a retained DST or an incomplete proof while walking a typed predecessor component.
@@ -7412,7 +7415,8 @@ static bool visitTrunkGrounding(
     BackwardResolveIndex *incoming_index = nullptr)
 {
     const NodeMask incoming = incomingDstMaskForRouteTile(target);
-    const NodeMask reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
+    const NodeMask reserved = fpga::packedInputJointReservations(target, task.to, task.to_port) |
+                              target.cb.joint_dst_deadend.joint;
     return pins.for_each_set_bit([&](int pin)
     {
         if (target.isPinNodeLeased(pin) || target.cb.local_busy.local.testBit(pin))

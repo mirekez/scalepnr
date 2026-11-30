@@ -201,7 +201,7 @@ bool canUseLocalInput(const fpga::CBState &state, int dst, int local,
     return (reuse_dst || !state.dst_busy.jump.testBit(dst)) &&
            !state.local_busy.local.testBit(local) &&
            terminalEntryAvoidsReservedJoints(path.joint, path.joint2,
-                                             state.joint_busy.jump);
+               state.joint_busy.jump | state.joint_dst_deadend.joint);
 }
 
 // Apply an available DST-to-LOCAL lease in place.
@@ -254,7 +254,8 @@ bool targetDstCanEnterPin(const fpga::Tile &tile, int dst, NodeMask pins,
             [&](int pin)
             {
                 return localSearch(*tile.cb_type, LocalSearchDirection::input,
-                                   pin, dst, tile.cb.joint_busy.jump).has_value();
+                                   pin, dst, tile.cb.joint_busy.jump |
+                                      tile.cb.joint_dst_deadend.joint).has_value();
             });
 }
 
@@ -268,6 +269,7 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
         return false;
 
     const NodeMask &incoming = tile.incoming_dst_nodes;
+    const NodeMask unavailable = reserved_joints | tile.cb.joint_dst_deadend.joint;
     return pins.for_each_set_bit(
         [&](int pin)
         {
@@ -275,7 +277,7 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
             {
                 if ((incoming == NodeMask{} || incoming.testBit(entry.dst)) &&
                     terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
-                                                      reserved_joints))
+                                                      unavailable))
                     return true;
             }
 
@@ -283,11 +285,11 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
                 return true;
 
             // Full Grounding checks the entire chain when the forward trace is in range.
-            const auto last = tile.cb_type->local_reachable_joints.get(pin).joint & ~reserved_joints;
+            const auto last = tile.cb_type->local_reachable_joints.get(pin).joint & ~unavailable;
             if (last != NodeMask{})
             {
                 for (const auto &[joint, row] : tile.cb_type->joint_joint.values)
-                    if (!reserved_joints.testBit(joint) && (row.joint & last) != NodeMask{})
+                    if (!unavailable.testBit(joint) && (row.joint & last) != NodeMask{})
                         return true;
                 for (const auto &[local, row] : tile.cb_type->local_joint.values)
                     if ((row.joint & last) != NodeMask{})

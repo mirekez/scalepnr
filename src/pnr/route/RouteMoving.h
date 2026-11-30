@@ -1474,6 +1474,7 @@ inline void printMovingCandidateState(std::ostream &out, fpga::Tile &tile,
     mask("PIN", tile.pin_state.leased_nodes);
     mask("DEADEND", tile.cb.src_deadend.jump);
     mask("DST_DEADEND", tile.cb.dst_deadend.jump);
+    mask("JOINT_DST_DEADEND", tile.cb.joint_dst_deadend.joint);
     mask("INCOMING", tile.incoming_dst_nodes);
 }
 

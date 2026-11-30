@@ -465,15 +465,19 @@ struct CBState
     CBJumpState dst_busy;
     CBJumpState src_deadend;
     CBJumpState dst_deadend;
+    CBJointState joint_dst_deadend;
     CBType* type;
 
-    // Restore occupancy while retaining both directional deadend masks.
+    // Restore occupancy while retaining the deadends learned since the snapshot.
+    // Called by route repair, Moving and Docking when restoring leases.
     void restoreLeases(const CBState& saved) {
         NodeMask learned = src_deadend.jump;
         NodeMask learned_dst = dst_deadend.jump;
+        NodeMask learned_joints = joint_dst_deadend.joint;
         *this = saved;
         src_deadend.jump |= learned;
         dst_deadend.jump |= learned_dst;
+        joint_dst_deadend.joint |= learned_joints;
     }
 
     // No production callers for iterateSrcMask or iterate.

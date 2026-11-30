@@ -1492,7 +1492,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             return pins.for_each_set_bit([&](int pin)
             {
                 return localSearch(*tile->cb_type, LocalSearchDirection::input,
-                                   pin, arrival.dst, unavailable).has_value();
+                    pin, arrival.dst, unavailable | tile->cb.joint_dst_deadend.joint).has_value();
             });
         });
         if (usable_arrival == at->second.end())
@@ -1522,7 +1522,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         route_preemption_enabled && fanout_preemption_enabled && !isIOBEndpoint(*task.to))
     {
         Tile &tile = *sink_crossbar;
-        const auto unavailable = tile.cb.joint_busy.jump |
+        const auto unavailable = tile.cb.joint_busy.jump | tile.cb.joint_dst_deadend.joint |
             fpga::packedInputJointReservations(tile, task.to, task.to_port);
         const NodeMask pins = routeTileInputNodes(tile, *task.to, task.to_port) &
             ~(tile.pin_state.leased_nodes | tile.cb.local_busy.local);

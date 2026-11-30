@@ -600,6 +600,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
         if (dst < 0)
         {
+            joints &= ~tile.cb.joint_dst_deadend.joint;
             const auto bridge = fastSearch(bridges, locals, joints);
             if (bridge.type == fpga::CB_NODE_LOCAL)
             {
@@ -624,6 +625,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             exits.reset();
             local = -1;
             destinations = &masks->joint_dsts.get(joint).jump;
+            if (*destinations == NodeMask{})
+                markJointDstDeadend(tile, joint, &index, root_budget);
             blocked_destinations = *destinations & tile.cb.dst_busy.jump;
             continue;
         }

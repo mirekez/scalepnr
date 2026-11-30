@@ -375,7 +375,8 @@ bool visitWithGroundingLeases(const TypedGroundingPath &path,
 // Called by dockGroundingFromSink() and routeBackwardToTakeoff().
 bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
                                 const DockingOptions &options, int &backward_pop_count,
-                                absl::FunctionRef<bool(const DockingHop &)> visit)
+                                absl::FunctionRef<bool(const DockingHop &)> visit,
+                                uint8_t unleased_target_visits = 0)
 {
     using namespace fpga;
     const auto enter = [&](const TypedGroundingPath &path)
@@ -427,8 +428,10 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
                                        : packedInputJointReservations(owner)).testBit(node.node);
         return node.type == CB_NODE_SRC;
     };
+    const auto stopped = [&] { return options.stopped(); };
     const TypedGroundingSearch search{tile.coord, options.radius, options.prebuilt_backward_index,
-        enter, available, [](const TypedGroundingPath &) {}, false};
+        enter, available, [](const TypedGroundingPath &) {}, false, false, stopped,
+        &options.reserved_terminal_joints, unleased_target_visits};
     return fullSearch(search, {{&tile, CB_NODE_LOCAL, pin}, nullptr});
 }
 
@@ -775,6 +778,9 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 if (options.stopped())
                     return true;
                 const auto &entry = entries[index];
+                if (!terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
+                                                       target_tile.cb.joint_dst_deadend.joint))
+                    return false;
                 const auto terminal = terminalWires(target_tile, pin, entry);
                 const bool reserved =
                     options.reserved_terminal_joints.testBit(entry.joint) ||
@@ -879,7 +885,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                     else
                         walk(walk, root, false);
                     return result.success || options.stopped();
-                });
+                }, target_visit.tile ? 1 : 0);
         });
     };
 
@@ -1789,6 +1795,10 @@ BackwardResolveIndex buildBackwardResolveIndex(
 
     }
 
+    if (!include_source &&
+        withinSearchWindow({0, 0}, center, radius) &&
+        withinSearchWindow({device.size_width - 1, device.size_height - 1}, center, radius))
+        (shared_cache ? shared_cache->trace : result.trace).complete_local_topology = true;
     return result;
 }
 // Index numeric jumps from each physical source and resolved LOCAL links by destination node.
@@ -2291,9 +2301,9 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                 return false;
 
             const auto &choices = predecessors->second;
-            return fullSearch(0, choices.size(), [&](size_t index)
+            const bool found = fullSearch(0, choices.size(), [&](size_t choice)
             {
-                const auto [kind, node] = choices[index];
+                const auto [kind, node] = choices[choice];
                 const InternalNode prior{kind, node};
                 if (current.contains([&](const InternalNode &active)
                     { return active == prior; }))
@@ -2303,7 +2313,8 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                      tile.isPinNodeLeased(node) || inputLocalReserved(tile, node)))
                     return false;
                 if (kind == fpga::CB_NODE_JOINT &&
-                    (live.joint_busy.jump.testBit(node) || reserved.testBit(node)))
+                    (tile.cb.joint_dst_deadend.joint.testBit(node) ||
+                     live.joint_busy.jump.testBit(node) || reserved.testBit(node)))
                     return false;
                 if (kind == fpga::CB_NODE_SRC && live.src_busy.jump.testBit(node))
                     return false;
@@ -2312,6 +2323,10 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                     return has_local && !live.dst_busy.jump.testBit(node) && visit(child);
                 return self(self, child, has_local || kind == fpga::CB_NODE_LOCAL);
             });
+            if (!found && &live == &tile.cb && current.value.first == fpga::CB_NODE_JOINT &&
+                !(cancel && cancel()))
+                markJointDstDeadend(tile, current.value.second, index, &budget);
+            return found;
         };
 
         return search(search, InternalPath{{fpga::CB_NODE_SRC, src}, nullptr}, false);
@@ -2874,8 +2889,14 @@ bool Docking::TerminalSearch::run(
     // A resolved LOCAL link can leave the ordinary Grounding window.
     const auto &device = fpga::Device::current();
     const int device_radius = std::max(device.size_width, device.size_height);
+    const auto stop_learning = [&]
+    {
+        return docking->searchStopped() || remaining_ingress_expansions == 0 ||
+               remaining_expansions == 0;
+    };
     const TypedGroundingSearch search{
-        target.coord, device_radius, &index, enter_path, can_follow, exhausted};
+        target.coord, device_radius, &index, enter_path, can_follow, exhausted,
+        true, false, stop_learning, &reserved_terminal_joints};
     const bool joined = fullSearch(search, {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr});
     if (!joined && result.success)
     {
@@ -3104,7 +3125,7 @@ void Docking::visitBackwardTerminals(
             for (auto entry = first; entry != end; ++entry)
             {
                 if (!terminalEntryAvoidsReservedJoints(entry->joint, entry->joint2,
-                                                       reserved_terminal_joints))
+                        reserved_terminal_joints | target.cb.joint_dst_deadend.joint))
                     continue;
                 auto ingress = compactIngress(target, pin, *entry);
                 if (visitLeasedIngress(ingress, target, visitor))
