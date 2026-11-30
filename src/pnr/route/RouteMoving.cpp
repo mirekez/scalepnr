@@ -6881,13 +6881,24 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             continue;
         }
 
+        if (probe == MovingForwardProbe::before_endpoint_relocation &&
+            route_preemption_enabled && !routeStageSearchCancelled())
+        {
+            logRouteTaskDecision("moving.output.placed_recovery", output);
+            if (reconnectPlacedConnection(output, MovingForwardProbe::normal))
+            {
+                index = 0;
+                continue;
+            }
+        }
+
         return fail_output(relocation_reason.empty() ? "relocation failed" : relocation_reason);
     }
 
     return true;
 }
-// Reconnect each displaced output and reserve placement search only for a sink that can move.
-// Called by RouteDesign::routeWithDriverMoving() and RouteDesign::sinkMoving().
+// Reconnect each displaced output, allowing a full placed proof after downstream placement exhausts.
+// Called by RouteDesign::routeWithDriverMoving() and RouteDesign::sinkMoving(), with a call in 7.27_moving_recovers_displaced_output_in_place.cpp.
 
 struct RouteDesign::TrunkSinkMove
 {

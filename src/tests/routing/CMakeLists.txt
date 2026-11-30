@@ -59,6 +59,7 @@ set(routing_engine_cases
     7.24_moving_retries_after_displaced_output
     7.25_moving_claims_typed_grounding_arrival
     7.26_moving_recovers_placed_fanout
+    7.27_moving_recovers_displaced_output_in_place
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

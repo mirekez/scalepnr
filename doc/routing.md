@@ -359,7 +359,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      supply other starts. With no retained branch, the backward search can
      find a Takeoff or move the driver. When Trunks Moving moves the sink, its displaced
      outputs follow the same Repair and fixed-placement order before
-     `sinkMoving()` searches for a downstream placement.
+     `sinkMoving()` searches for a downstream placement. If that search
+     exhausts, try the full placed output proof before rejecting the parent.
    8.3. moving_trunks_move_grounding_preemption: **Find Grounding before moving the driver.**
      `moveUnfinishedTrunk()` first checks the sink's current placement. If
      it cannot start backward there, `moveTrunkSink()` visits resource Tiles
