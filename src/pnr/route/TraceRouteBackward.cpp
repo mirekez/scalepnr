@@ -326,8 +326,6 @@ bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
     return false;
 }
 
-// Check the root search timer and trace one reverse physical hop through the Crossbar.
-// Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               fpga::Coord source_hint,
                               BackwardResolveIndex &index,
@@ -516,10 +514,10 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
         if (dst < 0)
         {
-            exits.reset();
             const auto bridge = fastSearch(bridges, locals, joints);
             if (bridge.type == fpga::CB_NODE_LOCAL)
             {
+                exits.reset();
                 local = bridge.node;
                 joint = -1;
                 destinations = inputLocalReserved(tile, local)
@@ -535,6 +533,9 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 continue;
             }
 
+            if (inputJointReserved(tile, joint))
+                continue;
+            exits.reset();
             local = -1;
             destinations = &masks->joint_dsts.get(joint).jump;
             blocked_destinations = *destinations & tile.cb.dst_busy.jump;
@@ -582,6 +583,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
     return false;
 }
+// Check the root timer and trace one reverse hop through unreserved Crossbar transit.
+// Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 // Docking leases terminal ingress; each visitor starts one Tile-hop trace.
 // Passed by TraceRouteBackward::run() to Docking::visitBackwardTerminals().

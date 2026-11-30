@@ -39,9 +39,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      Basic's Grounding to an anchor outside the sink Crossbar.
    1.2. trace_backward: **Fast transit through a Crossbar.** `TraceRouteBackward::next()` uses
      `fastSearch()` to find a predecessor DST through a direct arc, one JOINT,
-     or one LOCAL. On exhaustion it advances to the next physical predecessor
-     or returns to the parent hop. At an anchor within five Tiles of a fixed
-     driver's output Tile, it can try driver-originated Docking as in item 4.1.
+     or one LOCAL. It skips bridges reserved by packed inputs, including
+     mandatory JOINTs for pending Const loads. On exhaustion it advances to
+     the next physical predecessor or returns to the parent hop. Within five
+     Tiles of a fixed driver's output, it can try Docking as in item 4.1.
    1.3. trace_backward_moving_source: **Only for moving: Takeoff at the driver.** When the trace reaches an SRC
      at a Tile that can host the driver, `TraceRouteBackward::next()` calls
      `Docking::tryDriver()`.
@@ -76,6 +77,7 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      DST. For a new Fanout branch, `routeFanoutTask()` calls
      `routeFanoutConnection()`, which passes a source-connected branch point to
      `traceFixedConnection()`. The first jump of the new branch is a Takeoff.
+     Forward transit preserves the same packed input reservations as item 1.2.
    2.3. trace_forward_moving_destination: **Angle-guided trace for Destination Moving.**
      `moveUnfinishedCell()` passes a selected branch DST or mapped driver LOCAL
      to `routeForwardToPlacement()`, using the sink's old position to rank

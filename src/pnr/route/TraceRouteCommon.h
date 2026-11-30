@@ -4,6 +4,7 @@
 
 #include "Device.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -27,6 +28,19 @@ inline bool inputLocalReserved(fpga::Tile &tile, int node)
         fpga::packedInputJointReservations(tile);
     return tile.input_local_reservations.contains(node);
 }
+
+inline bool inputJointReserved(fpga::Tile &tile, int node)
+{
+    if (!tile.input_joint_reservations_initialized)
+        fpga::packedInputJointReservations(tile);
+    return std::ranges::any_of(tile.input_joint_reservations, [&](const auto &reservation)
+    {
+        return reservation.second.testBit(node);
+    });
+}
+// Detect a mandatory JOINT for a packed input before a transit hop leases it.
+// Called by TraceRouteForward::next() and TraceRouteBackward::next().
+// Multiple packed inputs own separate masks and any one can reserve this JOINT.
 
 // Check that the SRC, DST and bridge JOINTs permit this physical jump.
 // Called by TraceRouteBackward::next(), canLeaseJump(), dockGroundingFromSink(), dumpBackwardTerminalReport() and routeBackwardToTakeoff().
