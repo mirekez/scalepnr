@@ -845,9 +845,9 @@ void distributed_passthrough_preserves_global_control(bool one, bool blocked)
     controls.pin_map.input_nodes[4095].setBit(41);
     auto cb = std::make_unique<fpga::CBType>("control_matrix");
     (one ? cb->constant_one_nodes : cb->constant_zero_nodes).setBit(197);
-    cb->local_joint[197].joint.setBit(64);
-    cb->joint_local[64].local.setBit(41);
-    cb->dst_joint[21].joint.setBit(64);
+    cb->local_joint[197].nodes.setBit(64);
+    cb->joint_local[64].nodes.setBit(41);
+    cb->dst_joint[21].nodes.setBit(64);
     cb->rememberNodeName(fpga::CB_NODE_LOCAL, 197, "supply");
     cb->rememberNodeName(fpga::CB_NODE_JOINT, 64, "control_gate");
     cb->rememberNodeName(fpga::CB_NODE_LOCAL, 41, "enable");

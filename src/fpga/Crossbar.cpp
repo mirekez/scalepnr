@@ -51,9 +51,7 @@ size_t commonDataHash(const T& value)
         }
         return hash;
     }
-    else if constexpr (std::is_same_v<T, CBJumpState>) return commonDataHash(value.jump);
-    else if constexpr (std::is_same_v<T, CBLocalState>) return commonDataHash(value.local);
-    else if constexpr (std::is_same_v<T, CBJointState>) return commonDataHash(value.joint);
+    else if constexpr (std::is_same_v<T, CBNodeState>) return commonDataHash(value.nodes);
     else if constexpr (std::is_same_v<T, Coord>) {
         return combineCommonHash(commonDataHash(value.x), commonDataHash(value.y));
     }
@@ -403,56 +401,6 @@ void rememberNodeName(CBType& type, CBNodeNameType node_type, int value, const s
     }
 }
 
-// Dispatch a parsed endpoint to the typed name table during loading.
-void rememberParsedNode(CBType& type, int parsed_type,
-                        const CBLocalNode& local_node, const CBJumpNode& src_node,
-                        const CBJumpNode& dst_node, const CBJointNode& joint_node,
-                        const std::string& name, const TechMap& map)
-{
-    if (parsed_type == 0) {
-        rememberNodeName(type, CB_NODE_LOCAL, local_node.local, name, map);
-    }
-    if (parsed_type == 1) {
-        rememberNodeName(type, CB_NODE_SRC, src_node.jump, name, map);
-        rememberNodeName(type, CB_NODE_JUMP, src_node.jump, name, map);
-    }
-    if (parsed_type == 2) {
-        rememberNodeName(type, CB_NODE_DST, dst_node.jump, name, map);
-    }
-    if (parsed_type == 3) {
-        rememberNodeName(type, CB_NODE_JOINT, joint_node.joint, name, map);
-    }
-}
-
-// Convert a parsed endpoint into a typed key for PIP annotations.
-bool parsedNodeKey(int parsed_type,
-                   const CBLocalNode& local_node, const CBJumpNode& src_node,
-                   const CBJumpNode& dst_node, const CBJointNode& joint_node,
-                   CBNodeNameType& type, int& value)
-{
-    if (parsed_type == 0) {
-        type = CB_NODE_LOCAL;
-        value = local_node.local;
-        return true;
-    }
-    if (parsed_type == 1) {
-        type = CB_NODE_SRC;
-        value = src_node.jump;
-        return true;
-    }
-    if (parsed_type == 2) {
-        type = CB_NODE_DST;
-        value = dst_node.jump;
-        return true;
-    }
-    if (parsed_type == 3) {
-        type = CB_NODE_JOINT;
-        value = joint_node.joint;
-        return true;
-    }
-    return false;
-}
-
 // Retain a directed PIP alias and direct SRC reachability during loading.
 void rememberConnName(CBType& type, CBNodeNameType from_type, int from_value,
                       CBNodeNameType to_type, int to_value,
@@ -544,17 +492,17 @@ void rememberOutgoingSrc(CBType& type, CBNodeNameType from_type, int from_value,
 
 // Merge equal physical jump landings in loaded numeric topology.
 void addResolvedJump(std::vector<CBType::ResolvedJump>& entries, Coord delta,
-                     uint16_t target_cb_type_id, const CBJumpState& dsts,
+                     uint16_t target_cb_type_id, const CBNodeState& dsts,
                      bool target_tile_coord = false)
 {
-    if (target_cb_type_id == CB_INVALID_TYPE_ID || dsts.jump == NodeMask{}) {
+    if (target_cb_type_id == CB_INVALID_TYPE_ID || dsts.nodes == NodeMask{}) {
         return;
     }
     for (CBType::ResolvedJump& entry : entries) {
         if (entry.target_cb_type_id == target_cb_type_id
             && entry.delta.x == delta.x && entry.delta.y == delta.y
             && entry.target_tile_coord == target_tile_coord) {
-            entry.dsts.jump |= dsts.jump;
+            entry.dsts.nodes |= dsts.nodes;
             return;
         }
     }
@@ -816,7 +764,7 @@ void CBType::rebuildPrioritySrcsByDelta()
 
             priority_srcs_by_delta[jumpIndexForDelta(priority_delta.x,
                                                      priority_delta.y, 0)]
-                .jump |= src_bit;
+                .nodes |= src_bit;
             bool known = false;
             for (const Coord &delta : deltas)
             {
@@ -850,11 +798,11 @@ NodeMask CBType::materializeIntraCbContinuations()
         if (match == dst_nodes_by_name.end()) continue;
         const int dst = match->second;
         // A name-only segment alias is not a switchable destination.
-        if (view.dst_src[dst].jump == NodeMask{} &&
-            view.dst_local[dst].local == NodeMask{} &&
-            view.dst_joint[dst].joint == NodeMask{}) continue;
-        CBJumpState arrival{};
-        arrival.jump.setBit(dst);
+        if (view.dst_src[dst].nodes == NodeMask{} &&
+            view.dst_local[dst].nodes == NodeMask{} &&
+            view.dst_joint[dst].nodes == NodeMask{}) continue;
+        CBNodeState arrival{};
+        arrival.nodes.setBit(dst);
         addResolvedJump(dst_by_src[src], {0, 0},
                         base_type_id != CB_INVALID_TYPE_ID ? base_type_id : type_id,
                         arrival);
@@ -876,7 +824,7 @@ std::vector<std::pair<uint16_t, uint16_t>> CBType::internalJumpCandidates() cons
         if (entries.empty() || !std::ranges::all_of(entries, [&](const ResolvedJump& entry) {
                 return entry.delta == Coord{0, 0}
                     && entry.target_cb_type_id == (base_type_id == CB_INVALID_TYPE_ID ? type_id : base_type_id)
-                    && entry.dsts.jump == (NodeMask{0, 1} << dst);
+                    && entry.dsts.nodes == (NodeMask{0, 1} << dst);
             })) continue;
         if (seen_dsts.testBit(dst)) shared_dsts.setBit(dst);
         seen_dsts.setBit(dst);
@@ -895,7 +843,7 @@ void CBType::reclassifyInternalJumps(std::span<const std::pair<uint16_t, uint16_
     for (const auto& [key, name] : node_names)
         if (key.type == CB_NODE_JOINT) used_joints.setBit(key.value);
     for (const auto* table : {&local_joint, &src_joint, &dst_joint, &joint_joint})
-        for (const auto& [node, state] : table->values) used_joints |= state.joint;
+        for (const auto& [node, state] : table->values) used_joints |= state.nodes;
     for (const auto& [node, state] : joint_src.values) used_joints.setBit(node);
     for (const auto& [node, state] : joint_joint.values) used_joints.setBit(node);
     for (const auto& [node, state] : joint_local.values) used_joints.setBit(node);
@@ -911,21 +859,21 @@ void CBType::reclassifyInternalJumps(std::span<const std::pair<uint16_t, uint16_
 
         const auto move_incoming = [&](auto& jumps, auto& joints) {
             for (auto& [node, state] : jumps.values.write()) {
-                if (state.jump.testBit(src)) {
-                    state.jump.clearBit(src);
-                    joints[node].joint.setBit(joint);
+                if (state.nodes.testBit(src)) {
+                    state.nodes.clearBit(src);
+                    joints[node].nodes.setBit(joint);
                 }
             }
         };
-        const auto outward = std::as_const(*this).src_joint[src].joint;
+        const auto outward = std::as_const(*this).src_joint[src].nodes;
         move_incoming(local_src, local_joint);
         move_incoming(dst_src, dst_joint);
         move_incoming(joint_src, joint_joint);
         const CBType& view = *this;
-        if (view.dst_src[dst].jump != NodeMask{}) joint_src[joint].jump |= view.dst_src[dst].jump;
-        if (view.dst_local[dst].local != NodeMask{}) joint_local[joint].local |= view.dst_local[dst].local;
-        const NodeMask onward = view.dst_joint[dst].joint | outward;
-        if (onward != NodeMask{}) joint_joint[joint].joint |= onward;
+        if (view.dst_src[dst].nodes != NodeMask{}) joint_src[joint].nodes |= view.dst_src[dst].nodes;
+        if (view.dst_local[dst].nodes != NodeMask{}) joint_local[joint].nodes |= view.dst_local[dst].nodes;
+        const NodeMask onward = view.dst_joint[dst].nodes | outward;
+        if (onward != NodeMask{}) joint_joint[joint].nodes |= onward;
         dst_src.values.erase(dst);
         dst_local.values.erase(dst);
         dst_joint.values.erase(dst);
@@ -1004,57 +952,57 @@ void CBType::rebuildOutgoingSrcs()
     const CBType& self = *this;
 
     for (const auto &[node, row] : local_src.values)
-        valid_src_nodes |= row.jump;
+        valid_src_nodes |= row.nodes;
     for (const auto &[node, row] : joint_src.values)
-        valid_src_nodes |= row.jump;
+        valid_src_nodes |= row.nodes;
     for (const auto &[node, row] : dst_src.values)
-        valid_src_nodes |= row.jump;
+        valid_src_nodes |= row.nodes;
     for (const auto &[node, row] : src_joint.values)
         valid_src_nodes.setBit(node);
     for (const auto &[node, row] : dst_by_src.values)
         valid_src_nodes.setBit(node);
 
     for (int joint = 0; joint < CB_MAX_NODES; ++joint) {
-        self.joint_src[joint].jump.for_each_set_bit([&](int src) {
-            joint_reachable_srcs[joint].jump |= NodeMask{0,1} << src;
-            src_reachable_joints[src].joint |= NodeMask{0,1} << joint;
+        self.joint_src[joint].nodes.for_each_set_bit([&](int src) {
+            joint_reachable_srcs[joint].nodes |= NodeMask{0,1} << src;
+            src_reachable_joints[src].nodes |= NodeMask{0,1} << joint;
             return false;
         });
-        self.joint_local[joint].local.for_each_set_bit([&](int local) {
-            local_reachable_joints[local].joint |= NodeMask{0,1} << joint;
+        self.joint_local[joint].nodes.for_each_set_bit([&](int local) {
+            local_reachable_joints[local].nodes |= NodeMask{0,1} << joint;
             return false;
         });
     }
 
     for (int src = 0; src < CB_MAX_NODES; ++src) {
-        self.src_joint[src].joint.for_each_set_bit([&](int joint) {
-            joint_reachable_srcs[joint].jump |= NodeMask{0,1} << src;
-            src_reachable_joints[src].joint |= NodeMask{0,1} << joint;
+        self.src_joint[src].nodes.for_each_set_bit([&](int joint) {
+            joint_reachable_srcs[joint].nodes |= NodeMask{0,1} << src;
+            src_reachable_joints[src].nodes |= NodeMask{0,1} << joint;
             return false;
         });
     }
 
     auto add_dst_to_src = [&](int dst, NodeMask srcs) {
         srcs.for_each_set_bit([&](int src) {
-            dsts_reaching_src[src].jump |= NodeMask{0,1} << dst;
+            dsts_reaching_src[src].nodes |= NodeMask{0,1} << dst;
             return false;
         });
     };
 
     auto add_dst_to_local = [&](int dst, NodeMask locals) {
         locals.for_each_set_bit([&](int local) {
-            dsts_reaching_local[local].jump |= NodeMask{0,1} << dst;
+            dsts_reaching_local[local].nodes |= NodeMask{0,1} << dst;
             return false;
         });
     };
 
     auto add_dst_through_joints = [&](int dst, NodeMask joints) {
         joints.for_each_set_bit([&](int joint) {
-            add_dst_to_src(dst, self.joint_reachable_srcs[joint].jump);
-            add_dst_to_local(dst, self.joint_local[joint].local);
-            self.joint_joint[joint].joint.for_each_set_bit([&](int next_joint) {
-                add_dst_to_src(dst, self.joint_reachable_srcs[next_joint].jump);
-                add_dst_to_local(dst, self.joint_local[next_joint].local);
+            add_dst_to_src(dst, self.joint_reachable_srcs[joint].nodes);
+            add_dst_to_local(dst, self.joint_local[joint].nodes);
+            self.joint_joint[joint].nodes.for_each_set_bit([&](int next_joint) {
+                add_dst_to_src(dst, self.joint_reachable_srcs[next_joint].nodes);
+                add_dst_to_local(dst, self.joint_local[next_joint].nodes);
                 return false;
             });
             return false;
@@ -1062,12 +1010,12 @@ void CBType::rebuildOutgoingSrcs()
     };
 
     for (int dst = 0; dst < CB_MAX_NODES; ++dst) {
-        if (self.dst_src[dst].jump != NodeMask{} || self.dst_local[dst].local != NodeMask{} || self.dst_joint[dst].joint != NodeMask{}) {
+        if (self.dst_src[dst].nodes != NodeMask{} || self.dst_local[dst].nodes != NodeMask{} || self.dst_joint[dst].nodes != NodeMask{}) {
             valid_dst_nodes |= NodeMask{0,1} << dst;
         }
-        add_dst_to_src(dst, self.dst_src[dst].jump);
-        add_dst_to_local(dst, self.dst_local[dst].local);
-        add_dst_through_joints(dst, self.dst_joint[dst].joint);
+        add_dst_to_src(dst, self.dst_src[dst].nodes);
+        add_dst_to_local(dst, self.dst_local[dst].nodes);
+        add_dst_through_joints(dst, self.dst_joint[dst].nodes);
 
     }
 
@@ -1077,12 +1025,12 @@ void CBType::rebuildOutgoingSrcs()
 
     auto add_joint_srcs = [&](CBNodeNameType from_type, int from_value, NodeMask joints) {
         joints.for_each_set_bit([&](int joint) {
-            self.joint_reachable_srcs[joint].jump.for_each_set_bit([&](int src) {
+            self.joint_reachable_srcs[joint].nodes.for_each_set_bit([&](int src) {
                 add_src(from_type, from_value, src);
                 return false;
             });
-            self.joint_joint[joint].joint.for_each_set_bit([&](int next_joint) {
-                self.joint_reachable_srcs[next_joint].jump.for_each_set_bit([&](int src) {
+            self.joint_joint[joint].nodes.for_each_set_bit([&](int next_joint) {
+                self.joint_reachable_srcs[next_joint].nodes.for_each_set_bit([&](int src) {
                     add_src(from_type, from_value, src);
                     return false;
                 });
@@ -1093,27 +1041,27 @@ void CBType::rebuildOutgoingSrcs()
     };
 
     for (int local = 0; local < CB_MAX_NODES; ++local) {
-        self.local_src[local].jump.for_each_set_bit([&](int src) {
+        self.local_src[local].nodes.for_each_set_bit([&](int src) {
             add_src(CB_NODE_LOCAL, local, src);
             return false;
         });
-        add_joint_srcs(CB_NODE_LOCAL, local, self.local_joint[local].joint);
+        add_joint_srcs(CB_NODE_LOCAL, local, self.local_joint[local].nodes);
     }
 
     for (int dst = 0; dst < CB_MAX_NODES; ++dst) {
-        self.dst_src[dst].jump.for_each_set_bit([&](int src) {
+        self.dst_src[dst].nodes.for_each_set_bit([&](int src) {
             add_src(CB_NODE_DST, dst, src);
             return false;
         });
-        add_joint_srcs(CB_NODE_DST, dst, self.dst_joint[dst].joint);
+        add_joint_srcs(CB_NODE_DST, dst, self.dst_joint[dst].nodes);
     }
 
     for (int joint = 0; joint < CB_MAX_NODES; ++joint) {
-        self.joint_src[joint].jump.for_each_set_bit([&](int src) {
+        self.joint_src[joint].nodes.for_each_set_bit([&](int src) {
             add_src(CB_NODE_JOINT, joint, src);
             return false;
         });
-        add_joint_srcs(CB_NODE_JOINT, joint, self.joint_joint[joint].joint);
+        add_joint_srcs(CB_NODE_JOINT, joint, self.joint_joint[joint].nodes);
     }
 
     rebuildNodeBanks();
@@ -1126,23 +1074,23 @@ void CBType::rebuildNodeBanks()
 {
     std::array<NodeMask, CB_NODE_DST + 1> used;
     const auto add_arcs = [&](CBNodeNameType from, CBNodeNameType to,
-                              const auto& table, auto bits)
+                              const StateTable& table)
     {
         for (const auto& [node, row] : table.values) {
             used[from].setBit(node);
-            used[to] |= row.*bits;
+            used[to] |= row.nodes;
         }
     };
-    add_arcs(CB_NODE_LOCAL, CB_NODE_LOCAL, local_local, &CBLocalState::local);
-    add_arcs(CB_NODE_LOCAL, CB_NODE_JOINT, local_joint, &CBJointState::joint);
-    add_arcs(CB_NODE_LOCAL, CB_NODE_SRC, local_src, &CBJumpState::jump);
-    add_arcs(CB_NODE_JOINT, CB_NODE_LOCAL, joint_local, &CBLocalState::local);
-    add_arcs(CB_NODE_JOINT, CB_NODE_JOINT, joint_joint, &CBJointState::joint);
-    add_arcs(CB_NODE_JOINT, CB_NODE_SRC, joint_src, &CBJumpState::jump);
-    add_arcs(CB_NODE_SRC, CB_NODE_JOINT, src_joint, &CBJointState::joint);
-    add_arcs(CB_NODE_DST, CB_NODE_LOCAL, dst_local, &CBLocalState::local);
-    add_arcs(CB_NODE_DST, CB_NODE_JOINT, dst_joint, &CBJointState::joint);
-    add_arcs(CB_NODE_DST, CB_NODE_SRC, dst_src, &CBJumpState::jump);
+    add_arcs(CB_NODE_LOCAL, CB_NODE_LOCAL, local_local);
+    add_arcs(CB_NODE_LOCAL, CB_NODE_JOINT, local_joint);
+    add_arcs(CB_NODE_LOCAL, CB_NODE_SRC, local_src);
+    add_arcs(CB_NODE_JOINT, CB_NODE_LOCAL, joint_local);
+    add_arcs(CB_NODE_JOINT, CB_NODE_JOINT, joint_joint);
+    add_arcs(CB_NODE_JOINT, CB_NODE_SRC, joint_src);
+    add_arcs(CB_NODE_SRC, CB_NODE_JOINT, src_joint);
+    add_arcs(CB_NODE_DST, CB_NODE_LOCAL, dst_local);
+    add_arcs(CB_NODE_DST, CB_NODE_JOINT, dst_joint);
+    add_arcs(CB_NODE_DST, CB_NODE_SRC, dst_src);
     used[CB_NODE_LOCAL] |= local_input_nodes | local_output_nodes |
                            constant_one_nodes | constant_zero_nodes;
     used[CB_NODE_SRC] |= valid_src_nodes;
@@ -1168,15 +1116,29 @@ void CBType::rebuildNodeBanks()
     first_src_num = dsts < NodeMask256::bit_count ? static_cast<uint8_t>(dsts) : 0;
     small_node_numbers.clear();
     large_node_numbers.clear();
+    bank_node_ids[0].clear();
+    bank_node_ids[1].clear();
+    node_to_deltanum.clear();
     const auto fill = [&](auto& table, int capacity)
     {
         table.reserve(std::min(local_bank, capacity) + std::min(jump_bank, capacity));
+        bank_node_ids[0].reserve(std::min(local_bank, capacity));
+        bank_node_ids[1].reserve(std::min(jump_bank, capacity));
+        node_to_deltanum.reserve(std::min(jump_bank, capacity));
         const auto assign = [&](CBNodeNameType type, int first)
         {
+            const bool jump = type == CB_NODE_SRC || type == CB_NODE_DST;
+            auto& bank = bank_node_ids[jump];
             used[type].for_each_set_bit([&](int node)
             {
                 if (first == capacity) return true;
                 table.emplace((int(type) << 12) | node, first++);
+                bank.push_back(static_cast<uint16_t>(node));
+                if (jump) {
+                    const auto delta = jumpDeltaFromIndex(node);
+                    node_to_deltanum.push_back({static_cast<int8_t>(delta.x), static_cast<int8_t>(delta.y),
+                                               static_cast<uint8_t>(node & 0xf)});
+                }
                 return false;
             });
         };
@@ -1191,7 +1153,7 @@ void CBType::rebuildNodeBanks()
 }
 
 // Resolve a sparse typed node ID to its dense in-bank bit.
-// Called by the typed path search when it checks or records membership.
+// Called by the typed path search and the fast, local and full mask projections.
 int CBType::bankNodeNumber(CBNodeNameType type, int node) const
 {
     if (node < 0 || node >= CB_MAX_NODES) return -1;
@@ -1202,6 +1164,13 @@ int CBType::bankNodeNumber(CBNodeNameType type, int node) const
     }
     const auto found = large_node_numbers.find(key);
     return found == large_node_numbers.end() ? -1 : found->second;
+}
+
+// Recover the saved numeric identity from a bit in the selected bank.
+// Called by the fast, local and full searches when emitting a mask candidate.
+int CBType::externalNodeNumber(CBNodeNameType type, int bit) const
+{
+    return bank_node_ids[type == CB_NODE_SRC || type == CB_NODE_DST][bit];
 }
 
 // Refresh stale masks for orderedSrcNodes, terminalEntries, Tile's
@@ -1222,7 +1191,7 @@ NodeMask CBType::dstMaskForSrc(int src) const
         return mask;
     }
     for (const ResolvedJump& entry : dst_by_src[src]) {
-        mask |= entry.dsts.jump;
+        mask |= entry.dsts.nodes;
     }
     return mask;
 }
@@ -1250,7 +1219,7 @@ bool CBType::sameDstBySrc(const CBType& other) const
             if (lhs[i].delta.x != rhs[i].delta.x
                 || lhs[i].delta.y != rhs[i].delta.y
                 || lhs[i].target_cb_type_id != rhs[i].target_cb_type_id
-                || lhs[i].dsts.jump != rhs[i].dsts.jump
+                || lhs[i].dsts.nodes != rhs[i].dsts.nodes
                 || lhs[i].dst_wires != rhs[i].dst_wires
                 || lhs[i].target_tile_coord != rhs[i].target_tile_coord) {
                 return false;
@@ -1285,38 +1254,31 @@ bool CBType::sameRoutingSubtype(const CBType& other) const
             }
         }
     }
-    auto same_sparse_table = []<typename State, typename GetMask>(
-                                 const StateTable<State>& lhs,
-                                 const StateTable<State>& rhs,
-                                 GetMask get_mask) {
+    const auto same_sparse_table = [](const StateTable& lhs, const StateTable& rhs) {
         size_t lhs_nonempty = 0;
         size_t rhs_nonempty = 0;
         for (const auto& [node, state] : lhs.values) {
-            auto mask = get_mask(state);
+            const auto& mask = state.nodes;
             if (mask == NodeMask{}) {
                 continue;
             }
             ++lhs_nonempty;
             auto rhs_it = rhs.values.find(node);
-            if (rhs_it == rhs.values.end() || get_mask(rhs_it->second) != mask) {
+            if (rhs_it == rhs.values.end() || rhs_it->second.nodes != mask) {
                 return false;
             }
         }
         for (const auto& [node, state] : rhs.values) {
             (void)node;
-            rhs_nonempty += get_mask(state) != NodeMask{};
+            rhs_nonempty += state.nodes != NodeMask{};
         }
         return lhs_nonempty == rhs_nonempty;
     };
     if (!same_sparse_table(priority_srcs_by_delta,
-                           other.priority_srcs_by_delta,
-                           [](const CBJumpState& state) { return state.jump; })
-        || !same_sparse_table(dst_src, other.dst_src,
-                             [](const CBJumpState& state) { return state.jump; })
-        || !same_sparse_table(dst_local, other.dst_local,
-                             [](const CBLocalState& state) { return state.local; })
-        || !same_sparse_table(dst_joint, other.dst_joint,
-                             [](const CBJointState& state) { return state.joint; })) {
+                           other.priority_srcs_by_delta)
+        || !same_sparse_table(dst_src, other.dst_src)
+        || !same_sparse_table(dst_local, other.dst_local)
+        || !same_sparse_table(dst_joint, other.dst_joint)) {
         return false;
     }
 
@@ -1440,10 +1402,9 @@ void CBType::preParseNode(std::string name, TechMap& map, bool finish)
 
 // Classify and number PIP endpoints, including the nominal jump offset.
 // Used by CBType::loadFromSpec to classify and connect PIP endpoints.
-int /*0-3*/ CBType::parseNode(std::string name, TechMap& map,
-                     CBLocalNode& local_node, CBJumpNode& src_node, CBJumpNode& dst_node, CBJointNode& joint_node,
-                     CBLocalState& local_state, CBJumpState& src_state, CBJumpState& dst_state, CBJointState& joint_state,
-                     CBNodeNameType one_number_jump_role, bool classify_only, bool force_jump_role)
+std::optional<CBNodeNameKey> CBType::parseNode(std::string name, TechMap& map,
+                                             CBNodeNameType one_number_jump_role,
+                                             bool classify_only, bool force_jump_role)
 {
     std::string orig_name = name;
     name = stripTypePrefix(std::move(name), this->name);
@@ -1509,20 +1470,13 @@ int /*0-3*/ CBType::parseNode(std::string name, TechMap& map,
     if (nums == 1 && !jump_name) {
         auto it = nodes_enum.find(base);
         if (it == nodes_enum.end()) {
-            return -1;
+            return std::nullopt;
         }
-        if (name.find("JOINT") != (size_t)-1) {  // joint
-            joint_node.joint = it->second.start_num + first_id - it->second.base_id;
-            joint_state.joint = NodeMask{0,1} << joint_node.joint;
-            PNR_LOG2("CBAR", "for name '{}' found joint num {} with base {}", name, it->second.start_num + first_id - it->second.base_id, it->second.start_num);
-            return 3;
-        }
-        else {  // local
-            local_node.local = it->second.start_num + first_id - it->second.base_id;
-            local_state.local = NodeMask{0,1} << local_node.local;
-            PNR_LOG2("CBAR", "for name '{}' found local num {} with base {}", name, it->second.start_num + first_id - it->second.base_id, it->second.start_num);
-            return 0;
-        }
+        const int node = it->second.start_num + first_id - it->second.base_id;
+        const auto role = name.find("JOINT") != std::string::npos ? CB_NODE_JOINT : CB_NODE_LOCAL;
+        PNR_LOG2("CBAR", "for name '{}' found node type {} num {} with base {}",
+            name, static_cast<int>(role), node, it->second.start_num);
+        return CBNodeNameKey{role, static_cast<uint16_t>(node)};
     }
     else {  // jump marker remains authoritative even when only one number remains
         if (map.size() > 1) { // 2 lines
@@ -1530,7 +1484,6 @@ int /*0-3*/ CBType::parseNode(std::string name, TechMap& map,
                 if (expr.size() > 1) {  // expr has 2 equals
                     if (expr[1].size() > 1 && expr[1][1].size() >= 4) {
                         if (name.compare(0, expr[0][0][0].length(), expr[0][0][0]) == 0) {
-                            CBJumpNode node = {};
                             PNR_ASSERT(expr[0].size() && expr[0][0].size(), "empty left equal in expr");
                             int length = mappedJumpLength(first_id, expr[1][1]);
                             int dir = atoi(expr[1][0][0].c_str());
@@ -1556,20 +1509,20 @@ int /*0-3*/ CBType::parseNode(std::string name, TechMap& map,
                                 : (source_name ? CB_NODE_SRC : CB_NODE_DST);
                             // Inspect PIP roles without consuming lanes that may need the opposite role.
                             if (classify_only) {
-                                return lane_role == CB_NODE_SRC ? 1 : 2;
+                                return CBNodeNameKey{lane_role, 0};
                             }
                             std::string lane_key = std::to_string(static_cast<int>(lane_role)) + ":" + jumpLaneKey(name);
                             uint16_t exact_key = static_cast<uint16_t>((jumpDeltaKey(delta.x, delta.y) << 4) | (second_id & 0xf));
                             auto node_it = jump_nodes_by_lane_key.find(lane_key);
+                            int lane;
                             if (node_it != jump_nodes_by_lane_key.end()) {
-                                node.jump = node_it->second;
-                                node.num = node.jump & 0xf;
+                                lane = node_it->second & 0xf;
                             }
                             else {
                                 uint32_t role_delta_key =
                                     (static_cast<uint32_t>(lane_role) << 16) | jumpDeltaKey(delta.x, delta.y);
                                 auto& lanes = jump_lane_keys_by_role_delta[role_delta_key];
-                                int lane = -1;
+                                lane = -1;
                                 if (second_id >= 0 && second_id < 16
                                     && (lanes[second_id].empty() || lanes[second_id] == lane_key)) {
                                     lane = second_id;
@@ -1595,29 +1548,13 @@ int /*0-3*/ CBType::parseNode(std::string name, TechMap& map,
                                         this->name, name, delta.x, delta.y, second_id, exact_key, used);
                                 }
                                 lanes[lane] = lane_key;
-                                node.num = lane;
-                                node.jump = jumpIndexForDelta(delta.x, delta.y, node.num);
-                                jump_nodes_by_lane_key.emplace(lane_key, static_cast<uint16_t>(node.jump));
+                                jump_nodes_by_lane_key.emplace(
+                                    lane_key, jumpIndexForDelta(delta.x, delta.y, lane));
                             }
-                            node.jump = jumpIndexForDelta(delta.x, delta.y, node.num);
-                            node.delta_x = encodeSigned4(delta.x);
-                            node.delta_y = encodeSigned4(delta.y);
-                            CBJumpState state = {};
-                            state.jump = NodeMask{0,1} << node.jump;
-                            if (lane_role == CB_NODE_SRC) {
-                                src_node = node;
-                                src_state = state;
-                                PNR_LOG2("CBAR", "for name '{}' found rule '{}', it's src jump num={} dx={} dy={} index={}",
-                                    name, expr[0][0][0], static_cast<int>(node.num), delta.x, delta.y, static_cast<int>(node.jump));
-                                return 1;
-                            }
-                            if (lane_role == CB_NODE_DST) {
-                                dst_node = node;
-                                dst_state = state;
-                                PNR_LOG2("CBAR", "for name '{}' found rule '{}', it's dst jump num={} dx={} dy={} index={}",
-                                    name, expr[0][0][0], static_cast<int>(node.num), delta.x, delta.y, static_cast<int>(node.jump));
-                                return 2;
-                            }
+                            const auto node = static_cast<uint16_t>(jumpIndexForDelta(delta.x, delta.y, lane));
+                            PNR_LOG2("CBAR", "for name '{}' found rule '{}', jump type {} num={} dx={} dy={} index={}",
+                                name, expr[0][0][0], static_cast<int>(lane_role), lane, delta.x, delta.y, node);
+                            return CBNodeNameKey{lane_role, node};
                         }
                     }
                 }
@@ -1625,7 +1562,7 @@ int /*0-3*/ CBType::parseNode(std::string name, TechMap& map,
         }
     }
     PNR_ASSERT(0, "unknown node type: {}", name);
-    return -1;
+    return std::nullopt;
 }
 
 // Build typed connectivity from the Crossbar's PIP endpoints.
@@ -1677,130 +1614,124 @@ void CBType::loadFromSpec(const CBTypeSpec& spec, TechMap& map)
     }
     preParseNode("", map, true);
     for (const auto& pair : spec.nodes) {
-        CBJumpNode a_src_node = {}, b_src_node = {};
-        CBJumpNode a_dst_node = {}, b_dst_node = {};
-        CBLocalNode a_local_node = {}, b_local_node = {};
-        CBJointNode a_joint_node = {}, b_joint_node = {};
-        CBJumpState a_src_state = {}, b_src_state = {};
-        CBJumpState a_dst_state = {}, b_dst_state = {};
-        CBLocalState a_local_state = {}, b_local_state = {};
-        CBJointState a_joint_state = {}, b_joint_state = {};
-
-        int type_a = parseNode(pair.first, map, a_local_node, a_src_node, a_dst_node, a_joint_node,
-                               a_local_state, a_src_state, a_dst_state, a_joint_state, CB_NODE_DST, true);
-        int type_b = parseNode(pair.second, map, b_local_node, b_src_node, b_dst_node, b_joint_node,
-                               b_local_state, b_src_state, b_dst_state, b_joint_state, CB_NODE_SRC, true);
+        auto from = parseNode(pair.first, map, CB_NODE_DST, true);
+        auto to = parseNode(pair.second, map, CB_NODE_SRC, true);
+        if (!from || !to) {
+            PNR_ASSERT(false, "cant classify node type: {} {}\n", pair.first, pair.second);
+            continue;
+        }
 
         // Transit PIPs can inherit two SRC or two DST spellings from neighboring CBs.
         // Within this CB their directed PIP is an incoming DST -> outgoing SRC.
-        const bool transit_pip = type_a == type_b && (type_a == 1 || type_a == 2);
-        if (type_a == 1 || type_a == 2) {
-            type_a = parseNode(pair.first, map, a_local_node, a_src_node, a_dst_node, a_joint_node,
-                              a_local_state, a_src_state, a_dst_state, a_joint_state, CB_NODE_DST, false, transit_pip);
+        const auto is_jump = [](CBNodeNameKey node) {
+            return node.type == CB_NODE_SRC || node.type == CB_NODE_DST;
+        };
+        const bool transit_pip = from->type == to->type && is_jump(*from);
+        if (is_jump(*from)) {
+            from = parseNode(pair.first, map, CB_NODE_DST, false, transit_pip);
         }
-        if (type_b == 1 || type_b == 2) {
-            type_b = parseNode(pair.second, map, b_local_node, b_src_node, b_dst_node, b_joint_node,
-                              b_local_state, b_src_state, b_dst_state, b_joint_state, CB_NODE_SRC, false, transit_pip);
+        if (is_jump(*to)) {
+            to = parseNode(pair.second, map, CB_NODE_SRC, false, transit_pip);
+        }
+        if (!from || !to) {
+            PNR_ASSERT(false, "cant number node: {} {}\n", pair.first, pair.second);
+            continue;
         }
 
-        PNR_ASSERT(type_a != -1 && type_b != -1, "cant parse node type: {} {}: {}, {}\n", pair.first, pair.second, type_a, type_b);
-        bool debug_pair = debugCBPairMatches(pair.first, pair.second);
+        const auto from_type = static_cast<CBNodeNameType>(from->type);
+        const auto to_type = static_cast<CBNodeNameType>(to->type);
+        const auto from_node = from->value, to_node = to->value;
+        const bool debug_pair = debugCBPairMatches(pair.first, pair.second);
         if (debug_pair) {
-            PNR_LOG1("CBAR", "debug pair cb='{}' '{} -> {}' type_a={} type_b={} a_local={} a_src={} a_dst={} a_joint={} b_local={} b_src={} b_dst={} b_joint={} a_src_state={} a_dst_state={} b_local_state={} b_src_state={} b_dst_state={}",
-                name, pair.first, pair.second, type_a, type_b,
-                static_cast<int>(a_local_node.local), static_cast<int>(a_src_node.jump),
-                static_cast<int>(a_dst_node.jump), static_cast<int>(a_joint_node.joint),
-                static_cast<int>(b_local_node.local), static_cast<int>(b_src_node.jump),
-                static_cast<int>(b_dst_node.jump), static_cast<int>(b_joint_node.joint),
-                a_src_state.jump.str(), a_dst_state.jump.str(), b_local_state.local.str(), b_src_state.jump.str(), b_dst_state.jump.str());
+            PNR_LOG1("CBAR", "debug pair cb='{}' '{} -> {}' from={}:{} to={}:{}",
+                name, pair.first, pair.second, from->type, from_node, to->type, to_node);
         }
-        rememberParsedNode(*this, type_a, a_local_node, a_src_node, a_dst_node, a_joint_node, pair.first, map);
-        rememberParsedNode(*this, type_b, b_local_node, b_src_node, b_dst_node, b_joint_node, pair.second, map);
-        CBNodeNameType a_name_type = CB_NODE_LOCAL;
-        CBNodeNameType b_name_type = CB_NODE_LOCAL;
-        int a_value = -1;
-        int b_value = -1;
-        if (parsedNodeKey(type_a, a_local_node, a_src_node, a_dst_node, a_joint_node, a_name_type, a_value)
-            && parsedNodeKey(type_b, b_local_node, b_src_node, b_dst_node, b_joint_node, b_name_type, b_value)) {
-            ::rememberConnName(*this, a_name_type, a_value, b_name_type, b_value, pair.first, pair.second, map);
-        }
+        const auto remember = [&](CBNodeNameType role, int node, const std::string& name) {
+            ::rememberNodeName(*this, role, node, name, map);
+            if (role == CB_NODE_SRC) {
+                ::rememberNodeName(*this, CB_NODE_JUMP, node, name, map);
+            }
+        };
+        remember(from_type, from_node, pair.first);
+        remember(to_type, to_node, pair.second);
+        ::rememberConnName(*this, from_type, from_node, to_type, to_node, pair.first, pair.second, map);
 
-        if (type_a == 0) {  // local
-            if (type_b == 0) {  // local
-                local_local[a_local_node.local].local |= b_local_state.local;
-                local_output_nodes |= a_local_state.local;
-                local_input_nodes |= b_local_state.local;
+        if (from_type == CB_NODE_LOCAL) {  // local
+            if (to_type == CB_NODE_LOCAL) {  // local
+                local_local[from_node].nodes.setBit(to_node);
+                local_output_nodes.setBit(from_node);
+                local_input_nodes.setBit(to_node);
             }
-            if (type_b == 1) {  // src
-                local_src[a_local_node.local].jump |= b_src_state.jump;
-                local_output_nodes |= a_local_state.local;
+            if (to_type == CB_NODE_SRC) {  // src
+                local_src[from_node].nodes.setBit(to_node);
+                local_output_nodes.setBit(from_node);
             }
-            if (type_b == 2) {  // dst
-                local_output_nodes |= a_local_state.local;
+            if (to_type == CB_NODE_DST) {  // dst
+                local_output_nodes.setBit(from_node);
                 PNR_ASSERT(0, "wire from local to dst {}\n", pair.first, pair.second);
             }
-            if (type_b == 3) {  // joint
-                local_joint[a_local_node.local].joint |= b_joint_state.joint;
-                local_output_nodes |= a_local_state.local;
+            if (to_type == CB_NODE_JOINT) {  // joint
+                local_joint[from_node].nodes.setBit(to_node);
+                local_output_nodes.setBit(from_node);
             }
         }
-        if (type_a == 1) {  // src
-            if (type_b == 0) {  // local
-                local_input_nodes |= b_local_state.local;
+        if (from_type == CB_NODE_SRC) {  // src
+            if (to_type == CB_NODE_LOCAL) {  // local
+                local_input_nodes.setBit(to_node);
                 PNR_ASSERT(0, "wire from src to local: {} - {}\n", pair.first, pair.second);
             }
-            if (type_b == 1) {  // src
+            if (to_type == CB_NODE_SRC) {  // src
                 PNR_ASSERT(0, "wire from src to src: {} - {}\n", pair.first, pair.second);
             }
-            if (type_b == 2) {  // dst
-                addResolvedJump(dst_by_src[a_src_node.jump],
-                                jumpDeltaFromIndex(a_src_node.jump),
-                                type_id, b_dst_state);
+            if (to_type == CB_NODE_DST) {  // dst
+                addResolvedJump(dst_by_src[from_node],
+                                jumpDeltaFromIndex(from_node),
+                                type_id, CBNodeState{NodeMask{0,1} << to_node});
             }
-            if (type_b == 3) {  // joint
-                src_joint[a_src_node.jump].joint |= b_joint_state.joint;
+            if (to_type == CB_NODE_JOINT) {  // joint
+                src_joint[from_node].nodes.setBit(to_node);
             }
         }
-        if (type_a == 2) {  // dst
-            if (type_b == 0) {  // local
-                dst_local[a_dst_node.jump].local |= b_local_state.local;
-                local_input_nodes |= b_local_state.local;
+        if (from_type == CB_NODE_DST) {  // dst
+            if (to_type == CB_NODE_LOCAL) {  // local
+                dst_local[from_node].nodes.setBit(to_node);
+                local_input_nodes.setBit(to_node);
                 if (debug_pair) {
                     PNR_LOG1("CBAR", "debug pair loaded dst_local cb='{}' cb_ptr={} dst={} local_mask={} dst_local={}",
-                        name, static_cast<const void*>(this), static_cast<int>(a_dst_node.jump), b_local_state.local.str(), dst_local[a_dst_node.jump].local.str());
+                        name, static_cast<const void*>(this), static_cast<int>(from_node), (NodeMask{0,1} << to_node).str(), dst_local[from_node].nodes.str());
                 }
             }
-            if (type_b == 1) {  // src
-                dst_src[a_dst_node.jump].jump |= b_src_state.jump;
+            if (to_type == CB_NODE_SRC) {  // src
+                dst_src[from_node].nodes.setBit(to_node);
             }
-            if (type_b == 2) {  // dst
+            if (to_type == CB_NODE_DST) {  // dst
                 PNR_ASSERT(0, "wire from dst to dst: {} - {}\n", pair.first, pair.second);
             }
-            if (type_b == 3) {  // joint
-                dst_joint[a_dst_node.jump].joint |= b_joint_state.joint;
+            if (to_type == CB_NODE_JOINT) {  // joint
+                dst_joint[from_node].nodes.setBit(to_node);
             }
         }
-        if (type_a == 3) {  // joint
-            if (type_b == 0) {  // local
-                joint_local[a_joint_node.joint].local |= b_local_state.local;
-                local_input_nodes |= b_local_state.local;
+        if (from_type == CB_NODE_JOINT) {  // joint
+            if (to_type == CB_NODE_LOCAL) {  // local
+                joint_local[from_node].nodes.setBit(to_node);
+                local_input_nodes.setBit(to_node);
             }
-            if (type_b == 1) {  // src
-                joint_src[a_joint_node.joint].jump |= b_src_state.jump;
+            if (to_type == CB_NODE_SRC) {  // src
+                joint_src[from_node].nodes.setBit(to_node);
             }
-            if (type_b == 2) {  // dst
+            if (to_type == CB_NODE_DST) {  // dst
                 PNR_ASSERT(0, "wire from joint to dst: {} - {}\n", pair.first, pair.second);
             }
-            if (type_b == 3) {  // joint
-                joint_joint[a_joint_node.joint].joint |= b_joint_state.joint;
+            if (to_type == CB_NODE_JOINT) {  // joint
+                joint_joint[from_node].nodes.setBit(to_node);
             }
         }
     }
     const NodeMask internal_sources = materializeIntraCbContinuations();
     for (const auto& [name, src] : src_nodes_by_name) {
         if (src < CB_MAX_NODES && !internal_sources.testBit(src)) {
-            CBJumpState self_dst{};
-            self_dst.jump = NodeMask{0,1} << src;
+            CBNodeState self_dst{};
+            self_dst.nodes = NodeMask{0,1} << src;
             addResolvedJump(dst_by_src[src], jumpDeltaFromIndex(src), type_id, self_dst);
         }
     }
@@ -1809,21 +1740,21 @@ void CBType::loadFromSpec(const CBTypeSpec& spec, TechMap& map)
     int debug_local = debugEnvInt("SCALEPNR_DEBUG_CB_LOCAL");
     if (debug_dst >= 0 && debug_dst < CB_MAX_NODES) {
         bool local_bit = debug_local >= 0 && debug_local < CB_MAX_NODES
-            && (dst_local[debug_dst].local & (NodeMask{0,1} << debug_local)) != NodeMask{};
+            && (dst_local[debug_dst].nodes & (NodeMask{0,1} << debug_local)) != NodeMask{};
         PNR_LOG1("CBAR", "debug final cb='{}' cb_ptr={} dst={} local={} local_bit={} dst_local={}",
-            name, static_cast<const void*>(this), debug_dst, debug_local, local_bit, dst_local[debug_dst].local.str());
+            name, static_cast<const void*>(this), debug_dst, debug_local, local_bit, dst_local[debug_dst].nodes.str());
     }
     for (int pos=0; pos < CB_MAX_NODES; ++pos) {
-        PNR_LOG3("CBAR", "loadFromSpec, local_src[{}]: {}", pos, local_src[pos].jump.str());
-        PNR_LOG3("CBAR", "loadFromSpec, local_joint[{}]: {}", pos, local_joint[pos].joint.str());
-        PNR_LOG3("CBAR", "loadFromSpec, local_local[{}]: {}", pos, local_local[pos].local.str());
-        PNR_LOG3("CBAR", "loadFromSpec, src_joint[{}]: {}", pos, src_joint[pos].joint.str());
-        PNR_LOG3("CBAR", "loadFromSpec, joint_src[{}]: {}", pos, joint_src[pos].jump.str());
-        PNR_LOG3("CBAR", "loadFromSpec, joint_local[{}]: {}", pos, joint_local[pos].local.str());
-        PNR_LOG3("CBAR", "loadFromSpec, joint_joint[{}]: {}", pos, joint_joint[pos].joint.str());
-        PNR_LOG3("CBAR", "loadFromSpec, dst_src[{}]: {}", pos, dst_src[pos].jump.str());
-        PNR_LOG3("CBAR", "loadFromSpec, dst_local[{}]: {}", pos, dst_local[pos].local.str());
-        PNR_LOG3("CBAR", "loadFromSpec, dst_joint[{}]: {}", pos, dst_joint[pos].joint.str());
+        PNR_LOG3("CBAR", "loadFromSpec, local_src[{}]: {}", pos, local_src[pos].nodes.str());
+        PNR_LOG3("CBAR", "loadFromSpec, local_joint[{}]: {}", pos, local_joint[pos].nodes.str());
+        PNR_LOG3("CBAR", "loadFromSpec, local_local[{}]: {}", pos, local_local[pos].nodes.str());
+        PNR_LOG3("CBAR", "loadFromSpec, src_joint[{}]: {}", pos, src_joint[pos].nodes.str());
+        PNR_LOG3("CBAR", "loadFromSpec, joint_src[{}]: {}", pos, joint_src[pos].nodes.str());
+        PNR_LOG3("CBAR", "loadFromSpec, joint_local[{}]: {}", pos, joint_local[pos].nodes.str());
+        PNR_LOG3("CBAR", "loadFromSpec, joint_joint[{}]: {}", pos, joint_joint[pos].nodes.str());
+        PNR_LOG3("CBAR", "loadFromSpec, dst_src[{}]: {}", pos, dst_src[pos].nodes.str());
+        PNR_LOG3("CBAR", "loadFromSpec, dst_local[{}]: {}", pos, dst_local[pos].nodes.str());
+        PNR_LOG3("CBAR", "loadFromSpec, dst_joint[{}]: {}", pos, dst_joint[pos].nodes.str());
     }
 }
 
@@ -1880,27 +1811,27 @@ bool CBType::canJump(int dst, int src, int orig_curr, int& joint, int* first_joi
 {
     ensureDerivedMasks();
     PNR_LOG3("CBAR", "canJump, dst: {}, src: {}, dst_src[dst]: {}, dst_joint[dst]: {}, src_joint[src]: {},  intersect: {}",
-        dst, src, dst_src.get(dst).jump.str(), dst_joint.get(dst).joint.str(), src_joint.get(src).joint.str(), (dst_joint.get(dst).joint&src_joint.get(src).joint).str());
+        dst, src, dst_src.get(dst).nodes.str(), dst_joint.get(dst).nodes.str(), src_joint.get(src).nodes.str(), (dst_joint.get(dst).nodes&src_joint.get(src).nodes).str());
     joint = -1;
     if (first_joint) {
         *first_joint = -1;
     }
-    if (dst_src.get(dst).jump.testBit(src)) {  // direct path
+    if (dst_src.get(dst).nodes.testBit(src)) {  // direct path
         return true;
     }
     // trying joint
-    const NodeMask& dst_to_joints = dst_joint.get(dst).joint;
-    const NodeMask& joints_to_src = src_reachable_joints.get(src).joint;
+    const NodeMask& dst_to_joints = dst_joint.get(dst).nodes;
+    const NodeMask& joints_to_src = src_reachable_joints.get(src).nodes;
     if ((joint = firstCommonJoint(dst_to_joints, joints_to_src)) != -1) {
         return true;
     }
     return dst_to_joints.for_each_set_bit( [&](int index) {
-            if ((joint = firstCommonJoint(joints_to_src, joint_joint.get(index).joint)) != -1) {
+            if ((joint = firstCommonJoint(joints_to_src, joint_joint.get(index).nodes)) != -1) {
                 if (first_joint) {
                     *first_joint = index;
                 }
                 PNR_LOG3("CBAR", "canOut, found double joint {} for dst_to_joints {} and joint_joint[index] {} and joints_to_src {}",
-                    joint, dst_to_joints.str(), joint_joint.get(index).joint.str(), joints_to_src.str());
+                    joint, dst_to_joints.str(), joint_joint.get(index).nodes.str(), joints_to_src.str());
                 return true;
             }
             return false;
@@ -1917,12 +1848,12 @@ bool CBType::canInAvoidingJoint(int local, int blocked_joint)
         return false;
     }
     NodeMask blocked = NodeMask{0,1} << blocked_joint;
-    NodeMask direct_joints = local_reachable_joints.get(local).joint;
-    return dsts_reaching_local.get(local).jump.for_each_set_bit([&](int dst) {
-        if ((dst_local.get(dst).local & (NodeMask{0,1} << local)) != NodeMask{}) {
+    NodeMask direct_joints = local_reachable_joints.get(local).nodes;
+    return dsts_reaching_local.get(local).nodes.for_each_set_bit([&](int dst) {
+        if ((dst_local.get(dst).nodes & (NodeMask{0,1} << local)) != NodeMask{}) {
             return true;
         }
-        NodeMask first_joints = dst_joint.get(dst).joint;
+        NodeMask first_joints = dst_joint.get(dst).nodes;
         if ((first_joints & direct_joints & ~blocked) != NodeMask{}) {
             return true;
         }
@@ -1930,7 +1861,7 @@ bool CBType::canInAvoidingJoint(int local, int blocked_joint)
             if (first_joint == blocked_joint) {
                 return false;
             }
-            return (joint_joint.get(first_joint).joint & direct_joints & ~blocked) != NodeMask{};
+            return (joint_joint.get(first_joint).nodes & direct_joints & ~blocked) != NodeMask{};
         });
     });
 }
@@ -1944,7 +1875,7 @@ int CBState::iterateSrcMask(NodeMask candidates, const Coord& from, const Coord&
     if (!type) {
         return -1;
     }
-    candidates &= ~(src_busy.jump | src_deadend.jump);
+    candidates &= ~(src_busy.nodes | src_deadend.nodes);
 
     bool past_curr = curr < 0;
     for (uint16_t candidate : type->orderedSrcNodes(to - from)) {
@@ -1967,7 +1898,7 @@ int CBState::iterate(bool jump, int pos, const Coord& from, const Coord& to, int
     if (!type || pos < 0 || pos >= CB_MAX_NODES) {
         return -1;
     }
-    NodeMask candidates = jump ? type->dst_src.get(pos).jump : type->local_src.get(pos).jump;
+    NodeMask candidates = jump ? type->dst_src.get(pos).nodes : type->local_src.get(pos).nodes;
     return iterateSrcMask(candidates, from, to, curr);
 }
 #endif
@@ -1976,18 +1907,18 @@ int CBState::iterate(bool jump, int pos, const Coord& from, const Coord& to, int
 #if 0
 bool CBState::leaseOut(int pos, int curr, int orig_curr, int joint)
 {
-    NodeMask prev_local = local_busy.local;
-    NodeMask prev_src = src_busy.jump;
+    NodeMask prev_local = local_busy.nodes;
+    NodeMask prev_src = src_busy.nodes;
 
-    if ((src_deadend.jump & (NodeMask{0,1}<<curr)) != NodeMask{}) {
+    if ((src_deadend.nodes & (NodeMask{0,1}<<curr)) != NodeMask{}) {
         return false;
     }
-    local_busy.local |= NodeMask{0,1}<<pos;
-    src_busy.jump |= NodeMask{0,1}<<curr;
+    local_busy.nodes |= NodeMask{0,1}<<pos;
+    src_busy.nodes |= NodeMask{0,1}<<curr;
 
-    if (local_busy.local == prev_local || src_busy.jump == prev_src) {  // already busy
-        local_busy.local = prev_local;
-        src_busy.jump = prev_src;
+    if (local_busy.nodes == prev_local || src_busy.nodes == prev_src) {  // already busy
+        local_busy.nodes = prev_local;
+        src_busy.nodes = prev_src;
         return false;
     }
     return true;
@@ -1995,18 +1926,18 @@ bool CBState::leaseOut(int pos, int curr, int orig_curr, int joint)
 // Former DST and SRC transit lease.
 bool CBState::leaseJump(int pos, int curr, int orig_curr, int joint)
 {
-    NodeMask prev_dst = dst_busy.jump;
-    NodeMask prev_src = src_busy.jump;
+    NodeMask prev_dst = dst_busy.nodes;
+    NodeMask prev_src = src_busy.nodes;
 
-    if ((src_deadend.jump & (NodeMask{0,1}<<curr)) != NodeMask{}) {
+    if ((src_deadend.nodes & (NodeMask{0,1}<<curr)) != NodeMask{}) {
         return false;
     }
-    dst_busy.jump |= NodeMask{0,1}<<pos;
-    src_busy.jump |= NodeMask{0,1}<<curr;
+    dst_busy.nodes |= NodeMask{0,1}<<pos;
+    src_busy.nodes |= NodeMask{0,1}<<curr;
 
-    if (dst_busy.jump == prev_dst || src_busy.jump == prev_src) {  // already busy
-        dst_busy.jump = prev_dst;
-        src_busy.jump = prev_src;
+    if (dst_busy.nodes == prev_dst || src_busy.nodes == prev_src) {  // already busy
+        dst_busy.nodes = prev_dst;
+        src_busy.nodes = prev_src;
         return false;
     }
     return true;
@@ -2055,9 +1986,9 @@ NodeMask CBType::sourceMask(CBNodeNameType from_type, int from_value) const
         return {};
     switch (from_type)
     {
-    case CB_NODE_DST: return dst_src.get(from_value).jump;
-    case CB_NODE_LOCAL: return local_src.get(from_value).jump;
-    case CB_NODE_JOINT: return joint_src.get(from_value).jump;
+    case CB_NODE_DST: return dst_src.get(from_value).nodes;
+    case CB_NODE_LOCAL: return local_src.get(from_value).nodes;
+    case CB_NODE_JOINT: return joint_src.get(from_value).nodes;
     case CB_NODE_SRC: return NodeMask{0, 1} << from_value;
     default: return {};
     }

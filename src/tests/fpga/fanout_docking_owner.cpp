@@ -95,11 +95,11 @@ struct Fixture {
     auto &t=*device.getTile(a.x,a.y); auto &to=*device.getTile(b.x,b.y); auto &cb=*t.cb_type;
     auto role=takeoff?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST;
     name(t,role,local); name(t,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
-    if(takeoff) cb.local_src[local].jump.setBit(src); else cb.dst_src[local].jump.setBit(src);
+    if(takeoff) cb.local_src[local].nodes.setBit(src); else cb.dst_src[local].nodes.setBit(src);
     cb.rememberConnName(role,local,fpga::CB_NODE_SRC,src,
         *cb.nodeName(role,local),*cb.nodeName(fpga::CB_NODE_SRC,src));
     fpga::CBType::ResolvedJump jump{}; jump.delta=b-a; jump.target_tile_coord=true;
-    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.jump.setBit(dst);
+    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.nodes.setBit(dst);
     // Reusing a physical SRC must not duplicate its destination mapping.
     if(cb.dst_by_src[src].empty()) cb.dst_by_src[src].push_back(jump);
     fpga::Wire w; w.from=a; w.to=b; w.local=local; w.jump=w.route_jump=src; w.dst=dst;
@@ -110,7 +110,7 @@ struct Fixture {
   }
   fpga::Wire terminal(fpga::Coord c,int dst) {
     auto &t=*device.getTile(c.x,c.y); auto &cb=*t.cb_type; name(t,fpga::CB_NODE_DST,dst);
-    cb.dst_local[dst].local.setBit(input);
+    cb.dst_local[dst].nodes.setBit(input);
     cb.rememberConnName(fpga::CB_NODE_DST,dst,fpga::CB_NODE_LOCAL,input,
         *cb.nodeName(fpga::CB_NODE_DST,dst),*cb.nodeName(fpga::CB_NODE_LOCAL,input));
     fpga::Wire w; w.from=w.to=c; w.local=dst; w.pos=1;
@@ -199,7 +199,7 @@ struct Fixture {
   auto leases() const {
     std::vector<std::array<NodeMask,5>> result;
     for(const auto &t:device.tile_grid)
-      result.push_back({t.cb.src_busy.jump,t.cb.dst_busy.jump,t.cb.joint_busy.jump,t.cb.local_busy.local,t.pin_state.leased_nodes});
+      result.push_back({t.cb.src_busy.nodes,t.cb.dst_busy.nodes,t.cb.joint_busy.nodes,t.cb.local_busy.nodes,t.pin_state.leased_nodes});
     return result;
   }
   bool run() {
@@ -253,7 +253,7 @@ void fanout_docking_owner_regression(int mode) {
     const std::vector<fpga::RouteCutNode> cuts{{{5,7},fpga::CB_NODE_SRC,454}};
     require(fpga::unrouteNetRoutesFromNodes(fpga::findNetRouteCutVictims(cuts),cuts,true),
         "cannot cut old branch beyond the surviving fork");
-    f.device.getTile(5,7)->cb_type->dst_src[453].jump.clearBit(454);
+    f.device.getTile(5,7)->cb_type->dst_src[453].nodes.clearBit(454);
     f.edge({8,8},{0,8},Fixture::output,460,461,true);
     f.edge({0,8},{4,7},461,462,463); f.terminal({4,7},463);
     for (auto &cb:f.device.cb_types) cb.rebuildOutgoingSrcs();
@@ -266,11 +266,11 @@ void fanout_docking_owner_regression(int mode) {
         f.pin({8,8},true),f.pin({4,7},false)),"ordinary source replacement failed");
     require(fpga::isRouteComplete(a->wires.front()) && fpga::isRouteComplete(b->wires.front()),
         "source replacement disconnected a sibling");
-    require(f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),
+    require(f.device.getTile(6,7)->cb.dst_busy.nodes.testBit(451),
         "source replacement cleared the surviving fork's branching DST");
     f.audit();
     require(fpga::unrouteNetRoute(*f.signal,survivor),"cannot tear down surviving fork");
-    require(!f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),"surviving fork teardown leaked DST");
+    require(!f.device.getTile(6,7)->cb.dst_busy.nodes.testBit(451),"surviving fork teardown leaked DST");
     f.audit();
     std::puts("PASSED: source replacement transfers the next-fragment branching DST");
     return;
@@ -308,22 +308,22 @@ void fanout_docking_owner_regression(int mode) {
     require(retained[2].pos==2 && !retained[2].owns_dst &&
         !retained[2].owns_landing && retained[2].landing_unrouted &&
         retained[3].type==fpga::Wire::WIRE_GAP,"captured fork ownership shape not reproduced");
-    require(f.device.getTile(7,7)->cb.src_busy.jump.testBit(450) &&
-        !f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),
+    require(f.device.getTile(7,7)->cb.src_busy.nodes.testBit(450) &&
+        !f.device.getTile(6,7)->cb.dst_busy.nodes.testBit(451),
         "cut did not keep the fork's preceding CB and release its landing CB");
     f.audit();
     require(fpga::unrouteNetRoute(*f.signal,0),"cannot remove sibling trunk");
     f.audit();
-    require(f.device.getTile(7,7)->cb.src_busy.jump.testBit(450) &&
-        !f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),
+    require(f.device.getTile(7,7)->cb.src_busy.nodes.testBit(450) &&
+        !f.device.getTile(6,7)->cb.dst_busy.nodes.testBit(451),
         "sibling removal changed the retained departure or free landing");
     require(fpga::repairNetRouteGaps(*f.signal,1),"cannot repair retained fork through its free old path");
-    require(fpga::isRouteComplete(retained) && f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),
+    require(fpga::isRouteComplete(retained) && f.device.getTile(6,7)->cb.dst_busy.nodes.testBit(451),
         "repair did not reclaim the fork's released landing");
     f.audit();
     require(fpga::unrouteNetRoute(*f.signal,1),"cannot remove repaired fork");
     f.audit();
-    require(!f.device.getTile(6,7)->cb.dst_busy.jump.testBit(451),"repaired route teardown leaked landing");
+    require(!f.device.getTile(6,7)->cb.dst_busy.nodes.testBit(451),"repaired route teardown leaked landing");
     std::puts("PASSED: retained fork landing survives cut, sibling removal and repair");
     return;
   }
@@ -383,7 +383,7 @@ void fanout_docking_owner_regression(int mode) {
   if (mode!=1)
   {
     f.occupyTakeoff(mode==4);
-    f.device.getTile(7,7)->cb_type->dst_src[3079].jump.clearBit(97);
+    f.device.getTile(7,7)->cb_type->dst_src[3079].nodes.clearBit(97);
   }
   f.audit();
   const auto before=f.leases();
@@ -416,7 +416,7 @@ void fanout_docking_owner_regression(int mode) {
   if (mode==0)
   {
     require(f.tech.route.route_stats.preempt_takeoff_complete_victims==1 &&
-            f.device.getTile(7,7)->cb.src_busy.jump.testBit(890),
+            f.device.getTile(7,7)->cb.src_busy.nodes.testBit(890),
             "Fanout did not preempt and repair the owner of its first jump");
   }
   std::puts("PASSED: Fanout branch Takeoff and owner repair");

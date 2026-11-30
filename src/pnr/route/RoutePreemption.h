@@ -728,9 +728,9 @@ int groundingPreemptionDst(fpga::CBType &type, const fpga::CBState &state,
 
     type.ensureDerivedMasks();
     NodeMask candidates =
-        type.dsts_reaching_local.get(local).jump & incoming_dsts;
+        type.dsts_reaching_local.get(local).nodes & incoming_dsts;
     if (candidates == NodeMask{} ||
-        (candidates & ~state.dst_busy.jump) != NodeMask{})
+        (candidates & ~state.dst_busy.nodes) != NodeMask{})
     {
         return -1;
     }
@@ -763,7 +763,7 @@ int groundingPreemptionDst(fpga::CBType &type, const fpga::CBState &state,
 
     type.ensureDerivedMasks();
     return groundingPreemptionDst(
-        type, state, local, type.dsts_reaching_local.get(local).jump,
+        type, state, local, type.dsts_reaching_local.get(local).nodes,
         std::forward<IsTransitOwned>(is_transit_owned));
 }
 

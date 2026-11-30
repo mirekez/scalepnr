@@ -81,16 +81,16 @@ struct Fixture {
         static_cast<fpga::CBNodeNameType>(n.kind),n.id,"node_"+std::to_string(n.kind)+"_"+std::to_string(n.id));
     if(from.kind==3 && to.kind==4) {
       fpga::CBType::ResolvedJump j{};j.delta=to.tile-from.tile;j.target_tile_coord=true;
-      j.target_cb_type_id=target.cb_type->type_id;j.dsts.jump.setBit(to.id);cb.dst_by_src[from.id].push_back(j);
+      j.target_cb_type_id=target.cb_type->type_id;j.dsts.nodes.setBit(to.id);cb.dst_by_src[from.id].push_back(j);
     } else {
       check(from.tile.x==to.tile.x && from.tile.y==to.tile.y,"invalid intra-Tile arc");
-      if(from.kind==0 && to.kind==3)cb.local_src[from.id].jump.setBit(to.id);
-      else if(from.kind==4 && to.kind==3)cb.dst_src[from.id].jump.setBit(to.id);
-      else if(from.kind==4 && to.kind==1)cb.dst_joint[from.id].joint.setBit(to.id);
-      else if(from.kind==4 && to.kind==0)cb.dst_local[from.id].local.setBit(to.id);
-      else if(from.kind==1 && to.kind==1)cb.joint_joint[from.id].joint.setBit(to.id);
-      else if(from.kind==1 && to.kind==3)cb.joint_src[from.id].jump.setBit(to.id);
-      else if(from.kind==1 && to.kind==0)cb.joint_local[from.id].local.setBit(to.id);
+      if(from.kind==0 && to.kind==3)cb.local_src[from.id].nodes.setBit(to.id);
+      else if(from.kind==4 && to.kind==3)cb.dst_src[from.id].nodes.setBit(to.id);
+      else if(from.kind==4 && to.kind==1)cb.dst_joint[from.id].nodes.setBit(to.id);
+      else if(from.kind==4 && to.kind==0)cb.dst_local[from.id].nodes.setBit(to.id);
+      else if(from.kind==1 && to.kind==1)cb.joint_joint[from.id].nodes.setBit(to.id);
+      else if(from.kind==1 && to.kind==3)cb.joint_src[from.id].nodes.setBit(to.id);
+      else if(from.kind==1 && to.kind==0)cb.joint_local[from.id].nodes.setBit(to.id);
       else check(false,"unsupported fixture arc");
     }
   }
@@ -140,10 +140,10 @@ struct Fixture {
     for(auto &w:route) {
       auto &at=tile(w.from);
       if(w.type==Wire::WIRE_CROSSBAR) {
-        if(w.pos!=0)at.cb.dst_busy.jump.setBit(w.local);
-        if(w.jump>=0){at.cb.src_busy.jump.setBit(w.jump);tile(w.to).cb.dst_busy.jump.setBit(w.dst);}
-        if(w.joint>=0)at.cb.joint_busy.jump.setBit(w.joint);
-      } else if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT){at.cb.local_busy.local.setBit(w.local);at.pin_state.leased_nodes.setBit(w.local);}
+        if(w.pos!=0)at.cb.dst_busy.nodes.setBit(w.local);
+        if(w.jump>=0){at.cb.src_busy.nodes.setBit(w.jump);tile(w.to).cb.dst_busy.nodes.setBit(w.dst);}
+        if(w.joint>=0)at.cb.joint_busy.nodes.setBit(w.joint);
+      } else if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT){at.cb.local_busy.nodes.setBit(w.local);at.pin_state.leased_nodes.setBit(w.local);}
     }
     to->wires.push_back(std::move(route));auto index=to->wires.size()-1;
     auto binding=fpga::attachNetRoute(n,*to,index,from,to,"O","I0",name);fpga::registerNetRouteTiles(n,to->wires[index],binding);

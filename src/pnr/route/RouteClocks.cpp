@@ -456,13 +456,13 @@ bool nodeBusy(const RouteNode &node)
     switch (node.type)
     {
     case fpga::CB_NODE_LOCAL:
-        return (node.tile->cb.local_busy.local & bit) != NodeMask{};
+        return (node.tile->cb.local_busy.nodes & bit) != NodeMask{};
     case fpga::CB_NODE_JOINT:
-        return (node.tile->cb.joint_busy.jump & bit) != NodeMask{};
+        return (node.tile->cb.joint_busy.nodes & bit) != NodeMask{};
     case fpga::CB_NODE_SRC:
-        return (node.tile->cb.src_busy.jump & bit) != NodeMask{};
+        return (node.tile->cb.src_busy.nodes & bit) != NodeMask{};
     case fpga::CB_NODE_DST:
-        return (node.tile->cb.dst_busy.jump & bit) != NodeMask{};
+        return (node.tile->cb.dst_busy.nodes & bit) != NodeMask{};
     default:
         return true;
     }
@@ -477,16 +477,16 @@ void leaseNode(const RouteNode &node)
     switch (node.type)
     {
     case fpga::CB_NODE_LOCAL:
-        node.tile->cb.local_busy.local |= bit;
+        node.tile->cb.local_busy.nodes |= bit;
         break;
     case fpga::CB_NODE_JOINT:
-        node.tile->cb.joint_busy.jump |= bit;
+        node.tile->cb.joint_busy.nodes |= bit;
         break;
     case fpga::CB_NODE_SRC:
-        node.tile->cb.src_busy.jump |= bit;
+        node.tile->cb.src_busy.nodes |= bit;
         break;
     case fpga::CB_NODE_DST:
-        node.tile->cb.dst_busy.jump |= bit;
+        node.tile->cb.dst_busy.nodes |= bit;
         break;
     default:
         break;
@@ -502,16 +502,16 @@ void releaseNode(const RouteNode &node)
     switch (node.type)
     {
     case fpga::CB_NODE_LOCAL:
-        node.tile->cb.local_busy.local &= keep;
+        node.tile->cb.local_busy.nodes &= keep;
         break;
     case fpga::CB_NODE_JOINT:
-        node.tile->cb.joint_busy.jump &= keep;
+        node.tile->cb.joint_busy.nodes &= keep;
         break;
     case fpga::CB_NODE_SRC:
-        node.tile->cb.src_busy.jump &= keep;
+        node.tile->cb.src_busy.nodes &= keep;
         break;
     case fpga::CB_NODE_DST:
-        node.tile->cb.dst_busy.jump &= keep;
+        node.tile->cb.dst_busy.nodes &= keep;
         break;
     default:
         break;
@@ -548,11 +548,11 @@ std::vector<RouteNode> outgoing(fpga::Device &device, const RouteNode &node)
     switch (node.type)
     {
     case fpga::CB_NODE_LOCAL:
-        appendMask(type.local_local.get(node.value).local,
+        appendMask(type.local_local.get(node.value).nodes,
                    [&](int value) { same(fpga::CB_NODE_LOCAL, value); });
-        appendMask(type.local_joint.get(node.value).joint,
+        appendMask(type.local_joint.get(node.value).nodes,
                    [&](int value) { same(fpga::CB_NODE_JOINT, value); });
-        appendMask(type.local_src.get(node.value).jump,
+        appendMask(type.local_src.get(node.value).nodes,
                    [&](int value) { same(fpga::CB_NODE_SRC, value); });
         for (const fpga::TileLocalTarget &target :
              device.resolveLocalTargets(*node.tile, node.value))
@@ -563,23 +563,23 @@ std::vector<RouteNode> outgoing(fpga::Device &device, const RouteNode &node)
 
         break;
     case fpga::CB_NODE_DST:
-        appendMask(type.dst_local.get(node.value).local,
+        appendMask(type.dst_local.get(node.value).nodes,
                    [&](int value) { same(fpga::CB_NODE_LOCAL, value); });
-        appendMask(type.dst_joint.get(node.value).joint,
+        appendMask(type.dst_joint.get(node.value).nodes,
                    [&](int value) { same(fpga::CB_NODE_JOINT, value); });
-        appendMask(type.dst_src.get(node.value).jump,
+        appendMask(type.dst_src.get(node.value).nodes,
                    [&](int value) { same(fpga::CB_NODE_SRC, value); });
         break;
     case fpga::CB_NODE_JOINT:
-        appendMask(type.joint_local.get(node.value).local,
+        appendMask(type.joint_local.get(node.value).nodes,
                    [&](int value) { same(fpga::CB_NODE_LOCAL, value); });
-        appendMask(type.joint_joint.get(node.value).joint,
+        appendMask(type.joint_joint.get(node.value).nodes,
                    [&](int value) { same(fpga::CB_NODE_JOINT, value); });
-        appendMask(type.joint_src.get(node.value).jump,
+        appendMask(type.joint_src.get(node.value).nodes,
                    [&](int value) { same(fpga::CB_NODE_SRC, value); });
         break;
     case fpga::CB_NODE_SRC:
-        appendMask(type.src_joint.get(node.value).joint,
+        appendMask(type.src_joint.get(node.value).nodes,
                    [&](int value) { same(fpga::CB_NODE_JOINT, value); });
         for (const fpga::TileJumpTarget &target :
              device.resolveJumpTargets(*node.tile, node.value))
@@ -617,7 +617,7 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
     auto deadend = [&](const RouteNode &node)
     {
         if (node.type != fpga::CB_NODE_SRC ||
-            !node.tile->cb.src_deadend.jump.testBit(node.value))
+            !node.tile->cb.src_deadend.nodes.testBit(node.value))
             return false;
         for (const Endpoint &target : targets)
             if (target.route_tile &&
@@ -781,7 +781,7 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
             NodeMask target_bit = NodeMask{0, 1} << target.local;
             for (const auto &[local, state] : target_type.local_local.values)
             {
-                if ((state.local & target_bit) != NodeMask{})
+                if ((state.nodes & target_bit) != NodeMask{})
                 {
                     append_predecessor(RouteNode{target.route_tile,
                                                  fpga::CB_NODE_LOCAL, local});
@@ -791,7 +791,7 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
 
             for (const auto &[dst, state] : target_type.dst_local.values)
             {
-                if ((state.local & target_bit) != NodeMask{})
+                if ((state.nodes & target_bit) != NodeMask{})
                 {
                     append_predecessor(
                         RouteNode{target.route_tile, fpga::CB_NODE_DST, dst});
@@ -801,7 +801,7 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
 
             for (const auto &[joint, state] : target_type.joint_local.values)
             {
-                if ((state.local & target_bit) != NodeMask{})
+                if ((state.nodes & target_bit) != NodeMask{})
                 {
                     append_predecessor(RouteNode{target.route_tile,
                                                  fpga::CB_NODE_JOINT, joint});
@@ -877,7 +877,7 @@ std::optional<RouteNode> extendTree(fpga::Device &device, ClockTree &tree,
                 for (const auto &[local, state] :
                      wanted.tile->cb_type->local_local.values)
                 {
-                    if ((state.local & wanted_bit) != NodeMask{})
+                    if ((state.nodes & wanted_bit) != NodeMask{})
                     {
                         found.push_back(
                             RouteNode{wanted.tile, fpga::CB_NODE_LOCAL, local});
@@ -1815,7 +1815,7 @@ bool routeTaskTree(fpga::Device &device, const std::vector<ClockTask> &tasks,
                 continue;
             const fpga::CBType &type = *target.route_tile->cb_type;
             const NodeMask &dsts =
-                type.dsts_reaching_local.get(target.local).jump;
+                type.dsts_reaching_local.get(target.local).nodes;
             dsts.for_each_set_bit(
                 [&](int dst)
                 {

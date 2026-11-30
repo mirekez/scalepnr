@@ -32,13 +32,13 @@ NodeMask fpga::congestionNodeMask(const CBState &state, CBNodeNameType type)
     switch (type)
     {
     case CB_NODE_SRC:
-        return state.src_busy.jump;
+        return state.src_busy.nodes;
     case CB_NODE_DST:
-        return state.dst_busy.jump;
+        return state.dst_busy.nodes;
     case CB_NODE_JOINT:
-        return state.joint_busy.jump;
+        return state.joint_busy.nodes;
     case CB_NODE_LOCAL:
-        return state.local_busy.local;
+        return state.local_busy.nodes;
     default:
         return {};
     }
@@ -61,7 +61,7 @@ bool anyDstCanReachLocal(const fpga::CBType &cb_type, int local)
         return false;
     }
 
-    return cb_type.dsts_reaching_local.get(local).jump != NodeMask{};
+    return cb_type.dsts_reaching_local.get(local).nodes != NodeMask{};
 }
 
 // Find a DST-to-LOCAL path whose typed arcs exceed the compact terminal table.
@@ -69,7 +69,7 @@ bool anyDstCanReachLocal(const fpga::CBType &cb_type, int local)
 // Each predecessor changes the typed node to visit next and may lead back to a node already seen.
 bool hasTypedDstInputEntry(const CBType &cb, int local, const NodeMask *incoming)
 {
-    if (cb.local_reachable_joints.get(local).joint == NodeMask{} ||
+    if (cb.local_reachable_joints.get(local).nodes == NodeMask{} ||
         (incoming && *incoming == NodeMask{}))
         return false;
 
@@ -98,17 +98,17 @@ bool hasTypedDstInputEntry(const CBType &cb, int local, const NodeMask *incoming
 bool hasLocalInputEntry(const fpga::CBType &cb, int pin)
 {
     for (const auto &[local, row] : cb.local_local.values)
-        if (row.local.testBit(pin))
+        if (row.nodes.testBit(pin))
             return true;
-    const NodeMask last = cb.local_reachable_joints.get(pin).joint;
+    const NodeMask last = cb.local_reachable_joints.get(pin).nodes;
     for (const auto &[local, row] : cb.local_joint.values)
     {
-        if ((row.joint & last) != NodeMask{})
+        if ((row.nodes & last) != NodeMask{})
             return true;
-        if (row.joint.for_each_set_bit(
+        if (row.nodes.for_each_set_bit(
                 [&](int joint)
                 {
-                    return (cb.joint_joint.get(joint).joint & last) !=
+                    return (cb.joint_joint.get(joint).nodes & last) !=
                            NodeMask{};
                 }))
             return true;
@@ -878,7 +878,7 @@ bool routeTileHasIncomingForLocalNodes(Tile &tile, NodeMask local_nodes)
     local_nodes.for_each_set_bit(
         [&](int local)
         {
-            if ((tile.cb_type->dsts_reaching_local.get(local).jump &
+            if ((tile.cb_type->dsts_reaching_local.get(local).nodes &
                  incoming_dsts) != NodeMask{})
             {
                 reachable = true;
@@ -1025,34 +1025,34 @@ bool numericRouteEdgeExists(const Wire &wire)
         {
         case fpga::CB_NODE_DST:
             if (wire.to_node_type == fpga::CB_NODE_LOCAL)
-                return cb.dst_local.get(a).local.testBit(b);
+                return cb.dst_local.get(a).nodes.testBit(b);
             if (wire.to_node_type == fpga::CB_NODE_JOINT)
-                return cb.dst_joint.get(a).joint.testBit(b);
+                return cb.dst_joint.get(a).nodes.testBit(b);
             if (wire.to_node_type == fpga::CB_NODE_SRC)
-                return cb.dst_src.get(a).jump.testBit(b);
+                return cb.dst_src.get(a).nodes.testBit(b);
             break;
         case fpga::CB_NODE_LOCAL:
             if (wire.to_node_type == fpga::CB_NODE_LOCAL &&
-                cb.local_local.get(a).local.testBit(b))
+                cb.local_local.get(a).nodes.testBit(b))
                 return true;
             if (wire.to_node_type == fpga::CB_NODE_JOINT &&
-                cb.local_joint.get(a).joint.testBit(b))
+                cb.local_joint.get(a).nodes.testBit(b))
                 return true;
             if (wire.to_node_type == fpga::CB_NODE_SRC &&
-                cb.local_src.get(a).jump.testBit(b))
+                cb.local_src.get(a).nodes.testBit(b))
                 return true;
             break;
         case fpga::CB_NODE_JOINT:
             if (wire.to_node_type == fpga::CB_NODE_LOCAL)
-                return cb.joint_local.get(a).local.testBit(b);
+                return cb.joint_local.get(a).nodes.testBit(b);
             if (wire.to_node_type == fpga::CB_NODE_JOINT)
-                return cb.joint_joint.get(a).joint.testBit(b);
+                return cb.joint_joint.get(a).nodes.testBit(b);
             if (wire.to_node_type == fpga::CB_NODE_SRC)
-                return cb.joint_src.get(a).jump.testBit(b);
+                return cb.joint_src.get(a).nodes.testBit(b);
             break;
         case fpga::CB_NODE_SRC:
             if (wire.to_node_type == fpga::CB_NODE_JOINT)
-                return cb.src_joint.get(a).joint.testBit(b);
+                return cb.src_joint.get(a).nodes.testBit(b);
             break;
         }
 
@@ -1436,7 +1436,7 @@ size_t countDeadendBits()
     size_t count = 0;
     for (const auto &tile : fpga::Device::current().tile_grid)
     {
-        count += countSetBits(tile.cb.src_deadend.jump);
+        count += countSetBits(tile.cb.src_deadend.nodes);
     }
 
     return count;
@@ -1450,7 +1450,7 @@ size_t countDeadendTiles()
     size_t count = 0;
     for (const auto &tile : fpga::Device::current().tile_grid)
     {
-        count += tile.cb.src_deadend.jump != NodeMask{};
+        count += tile.cb.src_deadend.nodes != NodeMask{};
     }
 
     return count;

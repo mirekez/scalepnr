@@ -37,21 +37,21 @@ void arc(SourceInputFixture& f,N a,N b) {
   auto& cb=*f.tile({x,y}).cb_type;
   if(k==3 && l==4) {
     fpga::CBType::ResolvedJump j;j.delta={u-x,v-y};j.target_tile_coord=true;
-    j.target_cb_type_id=f.tile({u,v}).cb_type->type_id;j.dsts.jump.setBit(m);
+    j.target_cb_type_id=f.tile({u,v}).cb_type->type_id;j.dsts.nodes.setBit(m);
     auto& links=cb.dst_by_src[n];
     if(links.empty())links.push_back(j);
-    else require(links.front().delta==j.delta && links.front().dsts.jump==j.dsts.jump,"conflicting captured jump");
+    else require(links.front().delta==j.delta && links.front().dsts.nodes==j.dsts.nodes,"conflicting captured jump");
     return;
   }
   require(x==u && y==v,"unexpected non-jump captured arc");
-  if(k==0 && l==3)cb.local_src[n].jump.setBit(m);
-  else if(k==0 && l==1)cb.local_joint[n].joint.setBit(m);
-  else if(k==0 && l==0)cb.local_local[n].local.setBit(m);
-  else if(k==4 && l==3)cb.dst_src[n].jump.setBit(m);
-  else if(k==4 && l==1)cb.dst_joint[n].joint.setBit(m);
-  else if(k==4 && l==0)cb.dst_local[n].local.setBit(m);
-  else if(k==1 && l==1)cb.joint_joint[n].joint.setBit(m);
-  else if(k==1 && l==0)cb.joint_local[n].local.setBit(m);
+  if(k==0 && l==3)cb.local_src[n].nodes.setBit(m);
+  else if(k==0 && l==1)cb.local_joint[n].nodes.setBit(m);
+  else if(k==0 && l==0)cb.local_local[n].nodes.setBit(m);
+  else if(k==4 && l==3)cb.dst_src[n].nodes.setBit(m);
+  else if(k==4 && l==1)cb.dst_joint[n].nodes.setBit(m);
+  else if(k==4 && l==0)cb.dst_local[n].nodes.setBit(m);
+  else if(k==1 && l==1)cb.joint_joint[n].nodes.setBit(m);
+  else if(k==1 && l==0)cb.joint_local[n].nodes.setBit(m);
   else require(false,"unsupported captured arc");
 }
 void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* from,const char* output,
@@ -178,12 +178,12 @@ static void checkDestinationOutputIsland(int mode) {
     victim=f.connect(*a,"O",*b,"I0");
     auto transit=f.edge(load_cb,vb,3910,3911,3911);transit.joint=3904;
     auto& fabric=*f.tile(load_cb).cb_type;
-    fabric.dst_src[3910].jump.clearBit(3911);
-    fabric.dst_local[3903].local.clearBit(87);
+    fabric.dst_src[3910].nodes.clearBit(3911);
+    fabric.dst_local[3903].nodes.clearBit(87);
     arc(f,{63,17,4,3910},{63,17,1,3904});
     arc(f,{63,17,4,3903},{63,17,1,3904});
     arc(f,{63,17,1,3904},{63,17,0,87});
-    fabric.joint_src[3904].jump.setBit(3911);
+    fabric.joint_src[3904].nodes.setBit(3911);
     const int bypass_dst = exact_victim_gap ? 3911 : 3912;
     f.edge(load_cb, vb, 3910, 3912, bypass_dst);
     if (!exact_victim_gap)

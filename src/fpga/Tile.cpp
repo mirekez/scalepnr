@@ -2078,26 +2078,26 @@ NodeMask mandatoryInputJoints(const CBType& cb_type, int local, NodeMask incomin
     const_cast<CBType&>(cb_type).ensureDerivedMasks();
     NodeMask mandatory{};
     bool first_path = true;
-    NodeMask direct_to_local = cb_type.local_reachable_joints.get(local).joint;
+    NodeMask direct_to_local = cb_type.local_reachable_joints.get(local).nodes;
     auto include_path = [&](NodeMask path_joints) {
         mandatory = first_path ? path_joints : (mandatory & path_joints);
         first_path = false;
     };
-    NodeMask reachable_dsts = cb_type.dsts_reaching_local.get(local).jump;
+    NodeMask reachable_dsts = cb_type.dsts_reaching_local.get(local).nodes;
     if (incoming_dsts != NodeMask{}) {
         reachable_dsts &= incoming_dsts;
     }
     reachable_dsts.for_each_set_bit([&](int dst) {
-        if ((cb_type.dst_local.get(dst).local & (NodeMask{0,1} << local)) != NodeMask{}) {
+        if ((cb_type.dst_local.get(dst).nodes & (NodeMask{0,1} << local)) != NodeMask{}) {
             include_path({});
         }
-        NodeMask first_joints = cb_type.dst_joint.get(dst).joint;
+        NodeMask first_joints = cb_type.dst_joint.get(dst).nodes;
         (first_joints & direct_to_local).for_each_set_bit([&](int joint) {
             include_path(NodeMask{0,1} << joint);
             return false;
         });
         first_joints.for_each_set_bit([&](int first_joint) {
-            (cb_type.joint_joint.get(first_joint).joint & direct_to_local).for_each_set_bit([&](int second_joint) {
+            (cb_type.joint_joint.get(first_joint).nodes & direct_to_local).for_each_set_bit([&](int second_joint) {
                 include_path((NodeMask{0,1} << first_joint) | (NodeMask{0,1} << second_joint));
                 return false;
             });
@@ -2180,8 +2180,8 @@ bool constantLocalPath(const CBType& crossbar, const NodeMask& roots,
         const auto visit = [&](bool next_joint, const NodeMask& nodes) {
             return nodes.for_each_set_bit([&](int id) { return next(next, next_joint, id); });
         };
-        if (!visit(false, joint ? crossbar.joint_local[node].local : crossbar.local_local[node].local)
-            && !visit(true, joint ? crossbar.joint_joint[node].joint : crossbar.local_joint[node].joint))
+        if (!visit(false, joint ? crossbar.joint_local[node].nodes : crossbar.local_local[node].nodes)
+            && !visit(true, joint ? crossbar.joint_joint[node].nodes : crossbar.local_joint[node].nodes))
             return false;
         if (joint && path_joints) path_joints->setBit(node);
         return true;
@@ -2300,10 +2300,10 @@ bool inputMandatoryJointsAvailable(Tile& route_tile, NodeMask locals,
     // optionally, so mandatory-versus-mandatory reservations cannot detect
     // that it already blocks the new input. Inspect owners only when a
     // mandatory JOINT is actually occupied; no new occupancy cache is needed.
-    if (locals == NodeMask{} || route_tile.cb.joint_busy.jump == NodeMask{}) return true;
+    if (locals == NodeMask{} || route_tile.cb.joint_busy.nodes == NodeMask{}) return true;
     return locals.for_each_set_bit([&](int local) {
         NodeMask busy = mandatoryInputJointsForTile(route_tile, local)
-            & route_tile.cb.joint_busy.jump;
+            & route_tile.cb.joint_busy.nodes;
         bool blocked = busy.for_each_set_bit([&](int joint) {
             bool usable = fpga::allNetOwnersMatch(route_tile, CB_NODE_JOINT, joint,
                 [&](const fpga::NetRouteRef& owner) {
@@ -2347,8 +2347,8 @@ bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver,
     auto available = [&](bool joint, int node) {
         const auto* blocked = joint ? blocked_joints : blocked_locals;
         if (blocked && blocked->testBit(node)) return false;
-        const bool leased = joint ? tile.cb.joint_busy.jump.testBit(node)
-            : (tile.cb.local_busy.local.testBit(node) || tile.isPinNodeLeased(node));
+        const bool leased = joint ? tile.cb.joint_busy.nodes.testBit(node)
+            : (tile.cb.local_busy.nodes.testBit(node) || tile.isPinNodeLeased(node));
         if (!leased) return true;
         // The placement-time logical constant and its routed physical source
         // are different objects. Match distributed polarity, not driver identity.

@@ -15,7 +15,7 @@ void checkBlockedApproachToFreeFinalSrc()
     const size_t binding = mesh.store(victim, original);
     mesh.cut(victim, binding, cut, original[3].jump);
     auto &cut_cb = *mesh.tile(cut).cb_type;
-    cut_cb.dst_src[landing_node].jump.clearBit(original[3].jump);
+    cut_cb.dst_src[landing_node].nodes.clearBit(original[3].jump);
     cut_cb.dst_by_src[original[3].jump].clear();
 
     auto owner = connection(mesh, {8, 1}, {8, 6});
@@ -24,7 +24,7 @@ void checkBlockedApproachToFreeFinalSrc()
     const auto approach = mesh.jump(cut, relay, landing_node);
     const auto last = mesh.jump(relay, sink, landing_node, landing_node, 1);
     auto &relay_cb = *mesh.tile(relay).cb_type;
-    relay_cb.dst_src[landing_node].jump.clearBit(last.jump);
+    relay_cb.dst_src[landing_node].nodes.clearBit(last.jump);
     constexpr int local_relay = 112;
     mesh.arc(relay, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_LOCAL, local_relay);
     mesh.arc(relay, fpga::CB_NODE_LOCAL, local_relay, fpga::CB_NODE_SRC, last.jump);
@@ -43,8 +43,8 @@ void checkBlockedApproachToFreeFinalSrc()
     const auto cut_route = mesh.route(victim);
     const auto expanded = [] { return work(Engine::repair_fast) + work(Engine::repair_full); };
     const auto before = expanded();
-    require(!mesh.tile(relay).cb.src_busy.jump.testBit(last.jump) &&
-                mesh.tile(relay).cb.dst_busy.jump.testBit(landing_node),
+    require(!mesh.tile(relay).cb.src_busy.nodes.testBit(last.jump) &&
+                mesh.tile(relay).cb.dst_busy.nodes.testBit(landing_node),
             "fixture must leave the final SRC free and its approach foreign-owned");
     require(!repair(), "GAP Repair used a foreign DST to reach the free final SRC");
     require(expanded() == before, "a blocked last-hop approach launched GAP search");
@@ -76,7 +76,7 @@ void case62LastPhysicalHop()
     const auto original = m.line({source, branch, cut, sink});
     const size_t binding = m.store(task, original);
     m.cut(task, binding, cut, original[3].jump);
-    m.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    m.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
 
     // These physical exits reach a relay DST with no continuation to the sink.
     for (int lane = 0; lane < 12; ++lane)

@@ -36,7 +36,7 @@ void checkTypedOnlyGrounding(bool connected)
     {
         require(complete, "Moving Trunks rejected a mapped typed Grounding: " + failure);
         expectPath(mesh.route(task), {arrival, mesh.pin(target, input_local, false)});
-        const auto &busy = mesh.tile(target).cb.joint_busy.jump;
+        const auto &busy = mesh.tile(target).cb.joint_busy.nodes;
         require(busy.testBit(first_joint) && busy.testBit(middle_joint) &&
                     busy.testBit(last_joint),
                 "the route did not own all three terminal JOINTs");

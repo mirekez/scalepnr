@@ -93,7 +93,7 @@ struct ConstantFixture {
         cb->rememberNodeName(fpga::CB_NODE_DST, dst, "arrival_" + std::to_string(dst));
         cb->rememberNodeName(fpga::CB_NODE_SRC, src, "departure_" + std::to_string(src));
         fpga::CBType::ResolvedJump jump{};
-        jump.delta = {1, 0}; jump.target_cb_type_id = 0; jump.dsts.jump.setBit(dst);
+        jump.delta = {1, 0}; jump.target_cb_type_id = 0; jump.dsts.nodes.setBit(dst);
         cb->dst_by_src[src].push_back(jump);
         matrix().incoming_dst_nodes.setBit(dst);
     }
@@ -102,10 +102,10 @@ struct ConstantFixture {
                const std::string& input, int dst, int src, int local, bool via_gate)
     {
         int output = src - 700;
-        cb->local_src[output].jump.setBit(src);
+        cb->local_src[output].nodes.setBit(src);
         cb->rememberNodeName(fpga::CB_NODE_LOCAL, output, "output_" + std::to_string(output));
         cb->rememberNodeName(fpga::CB_NODE_LOCAL, local, "input_" + std::to_string(local));
-        if (!via_gate) cb->dst_local[dst].local.setBit(local);
+        if (!via_gate) cb->dst_local[dst].nodes.setBit(local);
         driver.tile.set(&source()); driver.coord = source().coord;
         if (!sink.tile.peer) { sink.tile.set(&resource()); sink.coord = resource().coord; }
         driver.outline.fixed = driver.pnr_completed = true;
@@ -123,11 +123,11 @@ struct ConstantFixture {
         pin.type = fpga::Wire::WIRE_TILE_PIN;
         pin.from = pin.to = matrix().coord; pin.local = local; pin.setPinDirection(0);
         sink.wires.push_back({out, hop, ground, pin});
-        source().cb.src_busy.jump.setBit(src);
-        matrix().cb.dst_busy.jump.setBit(dst);
-        matrix().cb.local_busy.local.setBit(local);
+        source().cb.src_busy.nodes.setBit(src);
+        matrix().cb.dst_busy.nodes.setBit(dst);
+        matrix().cb.local_busy.nodes.setBit(local);
         matrix().pin_state.leased_nodes.setBit(local);
-        if (via_gate) { matrix().cb.joint_busy.jump.setBit(gate); matrix().cb.joint_busy.jump.setBit(relay); }
+        if (via_gate) { matrix().cb.joint_busy.nodes.setBit(gate); matrix().cb.joint_busy.nodes.setBit(relay); }
         net.pnr_preserved = true;
         auto b = fpga::attachNetRoute(net, sink, 0, &driver, &sink, "O", input, net.name);
         fpga::registerNetRouteTiles(net, sink.wires[0], b);
@@ -163,16 +163,16 @@ struct ConstantFixture {
         cb->rememberNodeName(fpga::CB_NODE_JOINT, gate, "junction_63");
         cb->rememberNodeName(fpga::CB_NODE_JOINT, relay, "junction_48");
         cb->constant_one_nodes.setBit(root);
-        cb->local_joint[root].joint.setBit(gate);
-        cb->joint_local[gate].local.setBit(enable);
-        cb->joint_joint[gate].joint.setBit(relay);
-        cb->joint_local[relay].local.setBit(lut_input);
+        cb->local_joint[root].nodes.setBit(gate);
+        cb->joint_local[gate].nodes.setBit(enable);
+        cb->joint_joint[gate].nodes.setBit(relay);
+        cb->joint_local[relay].nodes.setBit(lut_input);
         for (size_t i = 0; i < arrivals.size(); ++i) {
             incoming(arrivals[i], 1000 + i);
-            cb->dst_joint[arrivals[i]].joint.setBit(gate);
+            cb->dst_joint[arrivals[i]].nodes.setBit(gate);
         }
         incoming(alternate, 1100);
-        cb->dst_local[alternate].local.setBit(lut_input);
+        cb->dst_local[alternate].nodes.setBit(lut_input);
         cb->rebuildOutgoingSrcs();
 
         auto* driver = cell("old_driver", "SOURCE", {{"O", rtl::Port::PORT_OUT}});
@@ -218,16 +218,16 @@ struct ConstantFixture {
     {
         require(device.routeTile(resource()) == &matrix(), "wrong resource-to-CB mapping");
         require(resource().getPinNodes("FDRE", "CE", 0) == bit(enable), "wrong CE mapping");
-        require(cb->constant_one_nodes == bit(root) && cb->local_joint[root].joint == bit(gate)
-                && cb->local_local[root].local == NodeMask{}, "wrong constant source topology");
+        require(cb->constant_one_nodes == bit(root) && cb->local_joint[root].nodes == bit(gate)
+                && cb->local_local[root].nodes == NodeMask{}, "wrong constant source topology");
         // Prove the unique final predecessor, including every LOCAL/JOINT,
         // rather than assuming the intended two-edge path has no bypass.
         for (int n = 0; n < CB_MAX_NODES; ++n) {
-            require(!cb->local_local[n].local.testBit(enable), "unexpected direct enable path");
-            require(cb->joint_local[n].local.testBit(enable) == (n == gate),
+            require(!cb->local_local[n].nodes.testBit(enable), "unexpected direct enable path");
+            require(cb->joint_local[n].nodes.testBit(enable) == (n == gate),
                     "unexpected enable JOINT predecessor");
         }
-        require(!matrix().isPinNodeLeased(enable) && !matrix().cb.local_busy.local.testBit(enable),
+        require(!matrix().isPinNodeLeased(enable) && !matrix().cb.local_busy.nodes.testBit(enable),
                 "CE itself must be free");
         require(fpga::packedInputJointReservations(matrix()) == NodeMask{},
                 "old LUT must not require a mandatory JOINT reservation");
@@ -242,7 +242,7 @@ struct ConstantFixture {
             auto i = found - arrivals.begin();
             auto landing = device.resolveJump(source(), 1000 + i);
             require(landing.tile == &matrix() && landing.dst_node == e.dst, "invalid incoming mapping");
-            free_dsts += !matrix().cb.dst_busy.jump.testBit(e.dst);
+            free_dsts += !matrix().cb.dst_busy.nodes.testBit(e.dst);
             auto trial = matrix().cb;
             free_paths += trial.leaseIn(e.dst, enable, e.joint);
         }
@@ -294,7 +294,7 @@ void incremental_constant_packing_regression(bool snapshot_only)
         if (mode < 2 || result < 0) require(!f.new_reg->tile.peer, "preview/rejection changed placement");
         require(f.old_lut->pos == 3 && f.old_lut->outline.fixed && f.old_lut->pnr_completed
                 && fpga::isRouteComplete(f.old_lut->wires[0])
-                && f.matrix().cb.joint_busy.jump.testBit(ConstantFixture::gate),
+                && f.matrix().cb.joint_busy.nodes.testBit(ConstantFixture::gate),
                 "packing damaged the earlier fixed Grounding");
         f.audit();
     }
@@ -314,8 +314,8 @@ void incremental_constant_packing_regression(bool snapshot_only)
         constexpr int other_root = 66, other_input = 41;
         int root = same_value ? ConstantFixture::root : other_root;
         if (!same_value) f.cb->constant_zero_nodes.setBit(root);
-        f.cb->local_joint[root].joint.setBit(ConstantFixture::gate);
-        f.cb->joint_local[ConstantFixture::gate].local.setBit(other_input);
+        f.cb->local_joint[root].nodes.setBit(ConstantFixture::gate);
+        f.cb->joint_local[ConstantFixture::gate].nodes.setBit(other_input);
         f.cb->rememberNodeName(fpga::CB_NODE_LOCAL, other_root, "supply_zero_66");
         f.cb->rememberNodeName(fpga::CB_NODE_LOCAL, other_input, "enable_41");
         sink->tile.set(&f.resource()); sink->coord = f.resource().coord;
@@ -331,8 +331,8 @@ void incremental_constant_packing_regression(bool snapshot_only)
         pin.type = fpga::Wire::WIRE_TILE_PIN; pin.from = pin.to = f.matrix().coord;
         pin.local = other_input; pin.setPinDirection(0);
         sink->wires.push_back({first, last, pin});
-        f.matrix().cb.joint_busy.jump.setBit(ConstantFixture::gate);
-        f.matrix().cb.local_busy.local.setBit(other_input);
+        f.matrix().cb.joint_busy.nodes.setBit(ConstantFixture::gate);
+        f.matrix().cb.local_busy.nodes.setBit(other_input);
         f.matrix().pin_state.leased_nodes.setBit(other_input);
         auto b = fpga::attachNetRoute(net, *sink, 0, physical, sink, "O", "I", net.name);
         fpga::registerNetRouteTiles(net, sink->wires[0], b);
@@ -349,10 +349,10 @@ void incremental_constant_packing_regression(bool snapshot_only)
         ConstantFixture f;
         // A longer available path must remain usable despite the busy shortest
         // path. Include a cycle to check bounded graph traversal.
-        f.cb->local_joint[ConstantFixture::root].joint.setBit(70);
-        f.cb->joint_joint[70].joint.setBit(71);
-        f.cb->joint_joint[71].joint.setBit(70);
-        f.cb->joint_local[71].local.setBit(ConstantFixture::enable);
+        f.cb->local_joint[ConstantFixture::root].nodes.setBit(70);
+        f.cb->joint_joint[70].nodes.setBit(71);
+        f.cb->joint_joint[71].nodes.setBit(70);
+        f.cb->joint_local[71].nodes.setBit(ConstantFixture::enable);
         f.cb->rememberNodeName(fpga::CB_NODE_JOINT, 70, "detour_70");
         f.cb->rememberNodeName(fpga::CB_NODE_JOINT, 71, "detour_71");
         require(f.resource().peekAdd(f.new_reg, false) == 0, "available constant bypass was ignored");
@@ -371,9 +371,9 @@ void incremental_constant_packing_regression(bool snapshot_only)
         ConstantFixture f(false);
         // Deliberately corrupt one lease: unknown ownership must not be
         // treated as same-constant sharing. Restore it before the audit.
-        f.matrix().cb.joint_busy.jump.setBit(ConstantFixture::gate);
+        f.matrix().cb.joint_busy.nodes.setBit(ConstantFixture::gate);
         require(f.resource().peekAdd(f.new_reg, false) < 0, "unowned constant-path lease was ignored");
-        f.matrix().cb.joint_busy.jump &= ~bit(ConstantFixture::gate);
+        f.matrix().cb.joint_busy.nodes &= ~bit(ConstantFixture::gate);
         f.audit();
     }
 }

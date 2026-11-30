@@ -1838,10 +1838,10 @@ void rejected_constellation_restores_all_original_slots(bool deferred_route_capa
         type.pin_map.rememberResourcePinName(fpga::TILE_PIN_INPUT, 2, "BX");
         type.pin_map.input_nodes[1].setBit(90);
         type.pin_map.input_nodes[2].setBit(91);
-        cb->dst_joint[10].joint.setBit(15);
-        cb->dst_joint[11].joint.setBit(15);
-        cb->joint_local[15].local.setBit(90);
-        cb->joint_local[15].local.setBit(91);
+        cb->dst_joint[10].nodes.setBit(15);
+        cb->dst_joint[11].nodes.setBit(15);
+        cb->joint_local[15].nodes.setBit(90);
+        cb->joint_local[15].nodes.setBit(91);
         cb->rebuildOutgoingSrcs();
     }
     fpga::TileType incompatible{"NO_REGISTER_SLOT", 1, 0};
@@ -2260,10 +2260,10 @@ void routing_pressure_tracks_identity_and_preview_rollback()
             "attached resource Tile hid the shared crossbar's occupants");
     grid[2].hasFreeElement(fpga::ELEMENT_FD);
     auto free_before = grid[2].elements_free;
-    grid[1].cb.src_busy.jump.setBit(17);
-    grid[1].cb.dst_busy.jump.setBit(23);
-    const auto src_before = grid[1].cb.src_busy.jump;
-    const auto dst_before = grid[1].cb.dst_busy.jump;
+    grid[1].cb.src_busy.nodes.setBit(17);
+    grid[1].cb.dst_busy.nodes.setBit(23);
+    const auto src_before = grid[1].cb.src_busy.nodes;
+    const auto dst_before = grid[1].cb.dst_busy.nodes;
     {
         fpga::ElementPackingPreview preview(grid[2]);
         require(preview.reserve(right, false) >= 0, "cannot reserve independent input");
@@ -2277,7 +2277,7 @@ void routing_pressure_tracks_identity_and_preview_rollback()
                 "failed preview left stale routing demand or element ownership");
     }
     // Check: placement scoring and rejected previews never edit routing leases.
-    require(grid[1].cb.src_busy.jump == src_before && grid[1].cb.dst_busy.jump == dst_before,
+    require(grid[1].cb.src_busy.nodes == src_before && grid[1].cb.dst_busy.nodes == dst_before,
             "placement pressure/preview changed occupied crossbar nodes");
 }
 

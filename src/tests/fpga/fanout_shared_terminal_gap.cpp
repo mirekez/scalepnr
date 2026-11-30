@@ -149,7 +149,7 @@ struct Fixture {
     edge({9,12},{0,12},3080,3075,3080);
     auto &cb=*tile({0,12}).cb_type;
     name({0,12},fpga::CB_NODE_LOCAL,184);
-    cb.dst_local[3080].local.setBit(184);
+    cb.dst_local[3080].nodes.setBit(184);
     edge({0,12},{4,11},184,818,977,true);
     edge({4,11},{4,5},977,161,161);
     edge({4,5},{9,1},161,977,977);
@@ -176,12 +176,12 @@ struct Fixture {
   Wire edge(Coord a,Coord b,int local,int src,int dst,bool takeoff=false) {
     auto &cb=*tile(a).cb_type; auto role=takeoff?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST;
     name(a,role,local); name(a,fpga::CB_NODE_SRC,src); name(b,fpga::CB_NODE_DST,dst);
-    if(takeoff) cb.local_src[local].jump.setBit(src); else cb.dst_src[local].jump.setBit(src);
+    if(takeoff) cb.local_src[local].nodes.setBit(src); else cb.dst_src[local].nodes.setBit(src);
     cb.rememberConnName(role,local,fpga::CB_NODE_SRC,src,
         *cb.nodeName(role,local),*cb.nodeName(fpga::CB_NODE_SRC,src));
     if(cb.dst_by_src[src].empty()) {
       fpga::CBType::ResolvedJump jump{}; jump.delta=b-a; jump.target_tile_coord=true;
-      jump.target_cb_type_id=tile(b).cb_type->type_id; jump.dsts.jump.setBit(dst);
+      jump.target_cb_type_id=tile(b).cb_type->type_id; jump.dsts.nodes.setBit(dst);
       cb.dst_by_src[src].push_back(jump);
     }
     Wire w; w.from=a; w.to=b; w.local=local; w.jump=w.route_jump=src; w.dst=dst;
@@ -189,10 +189,10 @@ struct Fixture {
   }
   Wire terminal(Coord c,int dst,int joint=-1) {
     auto &cb=*tile(c).cb_type; name(c,fpga::CB_NODE_DST,dst);
-    if(joint<0) cb.dst_local[dst].local.setBit(input);
+    if(joint<0) cb.dst_local[dst].nodes.setBit(input);
     else {
       name(c,fpga::CB_NODE_JOINT,joint);
-      cb.dst_joint[dst].joint.setBit(joint); cb.joint_local[joint].local.setBit(input);
+      cb.dst_joint[dst].nodes.setBit(joint); cb.joint_local[joint].nodes.setBit(input);
     }
     Wire w; w.from=w.to=c; w.pos=1; w.local=dst; w.joint=joint; return w;
   }

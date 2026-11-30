@@ -44,7 +44,7 @@ void runSegmentWireDoesNotResolveBeforeSwitchableEndpointRegression()
     cb.rememberNodeName(fpga::CB_NODE_SRC, src_beg, "ABC2BEG2");
     cb.rememberNodeName(fpga::CB_NODE_JUMP, src_beg, "ABC2BEG2");
     cb.rememberNodeName(fpga::CB_NODE_DST, dst_end, "ABC2END2");
-    cb.dst_src[dst_end].jump |= bit(src_beg);
+    cb.dst_src[dst_end].nodes |= bit(src_beg);
 
     // Intermediate segment names must be followed through tileconn, not
     // aliased to the endpoint before the switchbox is reached.
@@ -84,12 +84,12 @@ void runLocalEndpointIsNotTransitDstRegression()
     cb.rememberNodeName(fpga::CB_NODE_DST, shared_id, "ABC_REAL_END0");
     cb.rememberNodeName(fpga::CB_NODE_SRC, src_id, "ABC_REAL_BEG0");
     cb.rememberNodeName(fpga::CB_NODE_JUMP, src_id, "ABC_REAL_BEG0");
-    cb.dst_src[shared_id].jump |= NodeMask{0, 1} << src_id;
+    cb.dst_src[shared_id].nodes |= NodeMask{0, 1} << src_id;
 
     cb.rememberNodeName(fpga::CB_NODE_LOCAL, shared_id, "ABC_INPUT_MUX32");
     cb.rememberNodeName(fpga::CB_NODE_LOCAL, local_neighbor, "ABC_INPUT_PIN33");
-    cb.local_src[shared_id].jump |= NodeMask{0, 1} << src_id;
-    cb.local_local[shared_id].local |= NodeMask{0, 1} << local_neighbor;
+    cb.local_src[shared_id].nodes |= NodeMask{0, 1} << src_id;
+    cb.local_local[shared_id].nodes |= NodeMask{0, 1} << local_neighbor;
 
     int resolved_dst = fpga::testRouteDstNodeByPhysicalWireName(cb, "ABC_INPUT_MUX32");
     require(resolved_dst == -1,
@@ -101,9 +101,9 @@ void runLocalEndpointIsNotTransitDstRegression()
         std::string("local endpoint overwrote existing DST name, got '")
             + (dst_name ? *dst_name : std::string{}) + "'");
 
-    require((cb.dst_src[shared_id].jump & (NodeMask{0, 1} << src_id)) != NodeMask{},
+    require((cb.dst_src[shared_id].nodes & (NodeMask{0, 1} << src_id)) != NodeMask{},
         "existing real dst_src route was unexpectedly removed");
-    require((cb.dst_local[shared_id].local & (NodeMask{0, 1} << local_neighbor)) == NodeMask{},
+    require((cb.dst_local[shared_id].nodes & (NodeMask{0, 1} << local_neighbor)) == NodeMask{},
         "local endpoint leaked local_local into dst_local");
 }
 
@@ -119,17 +119,17 @@ void runWideResolvedDeltaDoesNotDropSourceRegression()
     cb.rememberNodeName(fpga::CB_NODE_SRC, src, "ABC_EAST_BEGIN0");
     cb.rememberNodeName(fpga::CB_NODE_JUMP, src, "ABC_EAST_BEGIN0");
     cb.rememberNodeName(fpga::CB_NODE_DST, dst, "ABC_EAST_ARRIVE0");
-    cb.dst_src[dst].jump |= bit(src);
+    cb.dst_src[dst].nodes |= bit(src);
 
-    fpga::CBJumpState dsts{};
-    dsts.jump = bit(dst);
+    fpga::CBNodeState dsts{};
+    dsts.nodes = bit(dst);
     cb.dst_by_src[src].push_back(fpga::CBType::ResolvedJump{{2, 0}, cb.type_id, dsts, {}, false});
     cb.rebuildOutgoingSrcs();
     cb.ensureDerivedMasks();
 
     require((cb.dstMaskForSrc(src) & bit(dst)) != NodeMask{},
         "lane-15 resolved delta was dropped from dst_by_src");
-    require((cb.priority_srcs_by_delta[jumpIndex(2, 0, 0)].jump & bit(src)) != NodeMask{},
+    require((cb.priority_srcs_by_delta[jumpIndex(2, 0, 0)].nodes & bit(src)) != NodeMask{},
         "lane-15 resolved delta did not keep the source in its encoded priority bucket");
 }
 
@@ -164,8 +164,8 @@ void runSparseRoutingLookupsRegression()
     const int src = jumpIndex(1, 0, 0);
     const int dst = jumpIndex(-1, 0, 0);
     cb.dst_by_src[src].push_back({{1, 0}, 0, {bit(dst)}, {}, true});
-    cb.local_src[5].jump = bit(src);
-    cb.dst_src[dst].jump = bit(src);
+    cb.local_src[5].nodes = bit(src);
+    cb.dst_src[dst].nodes = bit(src);
     cb.rebuildOutgoingSrcs();
 
     // Failed lookups must not allocate thousands of empty mappings in each subtype.
@@ -211,14 +211,14 @@ void runInternalWireBecomesJointRegression()
     cb.type_id = cb.base_type_id = 0;
     cb.rememberNodeName(fpga::CB_NODE_SRC, 17, "relay_q");
     cb.rememberNodeName(fpga::CB_NODE_DST, 23, "relay_q");
-    cb.local_src[0].jump = bit(17);
-    cb.dst_local[23].local = bit(1);
+    cb.local_src[0].nodes = bit(17);
+    cb.dst_local[23].nodes = bit(1);
     cb.dst_by_src[17].push_back({{0, 0}, 0, {bit(23)}, {}, true});
     // Equal numeric IDs alone must NOT create a physical connection.
     cb.rememberNodeName(fpga::CB_NODE_SRC, 41, "separate_r");
     cb.rememberNodeName(fpga::CB_NODE_DST, 41, "separate_s");
-    cb.local_src[0].jump |= bit(41);
-    cb.dst_local[41].local = bit(1);
+    cb.local_src[0].nodes |= bit(41);
+    cb.dst_local[41].nodes = bit(1);
     cb.dst_by_src[41].push_back({{1, 0}, 0, {bit(41)}, {}, true});
     cb.rebuildOutgoingSrcs();
     auto& tile = device.tile_grid[0];
@@ -236,7 +236,7 @@ void runInternalWireBecomesJointRegression()
     device.applyTileConnSubtypes();
     const auto& type = *tile.cb_type;
     const int joint = type.nodeNum(fpga::CB_NODE_JOINT, "relay_q");
-    require(joint >= 0 && type.local_joint[0].joint.testBit(joint) && type.joint_local[joint].local.testBit(1),
+    require(joint >= 0 && type.local_joint[0].nodes.testBit(joint) && type.joint_local[joint].nodes.testBit(1),
             "the internal wire lost its local path during JOINT conversion");
     require(type.dst_by_src[17].empty() && !tile.incoming_dst_nodes.testBit(23),
             "the internal wire remained in the forward or incoming jump tables");

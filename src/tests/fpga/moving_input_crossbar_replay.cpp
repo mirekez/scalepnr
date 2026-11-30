@@ -63,16 +63,16 @@ void loadArc(fpga::CBType &cb, const Json::Value &arc)
     const NodeMask bits = mask(arc[2]);
     switch (arc[0].asInt())
     {
-    case 0: cb.local_src[node].jump = bits; break;
-    case 1: cb.local_joint[node].joint = bits; break;
-    case 2: cb.local_local[node].local = bits; break;
-    case 3: cb.dst_src[node].jump = bits; break;
-    case 4: cb.dst_joint[node].joint = bits; break;
-    case 5: cb.dst_local[node].local = bits; break;
-    case 6: cb.joint_src[node].jump = bits; break;
-    case 7: cb.joint_joint[node].joint = bits; break;
-    case 8: cb.joint_local[node].local = bits; break;
-    case 9: cb.src_joint[node].joint = bits; break;
+    case 0: cb.local_src[node].nodes = bits; break;
+    case 1: cb.local_joint[node].nodes = bits; break;
+    case 2: cb.local_local[node].nodes = bits; break;
+    case 3: cb.dst_src[node].nodes = bits; break;
+    case 4: cb.dst_joint[node].nodes = bits; break;
+    case 5: cb.dst_local[node].nodes = bits; break;
+    case 6: cb.joint_src[node].nodes = bits; break;
+    case 7: cb.joint_joint[node].nodes = bits; break;
+    case 8: cb.joint_local[node].nodes = bits; break;
+    case 9: cb.src_joint[node].nodes = bits; break;
     default: throw std::runtime_error("invalid crossbar matrix");
     }
 
@@ -83,12 +83,12 @@ void loadArc(fpga::CBType &cb, const Json::Value &arc)
 // LOCAL reservations use a map, so each reserved bit needs its own entry.
 void installMasks(Tile &tile, const LeaseMasks &bits)
 {
-    tile.cb.src_busy.jump = bits[0];
-    tile.cb.dst_busy.jump = bits[1];
-    tile.cb.local_busy.local = bits[2];
-    tile.cb.joint_busy.jump = bits[3];
-    tile.cb.src_deadend.jump = bits[4];
-    tile.cb.dst_deadend.jump = bits[5];
+    tile.cb.src_busy.nodes = bits[0];
+    tile.cb.dst_busy.nodes = bits[1];
+    tile.cb.local_busy.nodes = bits[2];
+    tile.cb.joint_busy.nodes = bits[3];
+    tile.cb.src_deadend.nodes = bits[4];
+    tile.cb.dst_deadend.nodes = bits[5];
     tile.pin_state.leased_nodes = bits[6];
     tile.input_local_reservations.clear();
     tile.input_joint_reservations.clear();
@@ -148,7 +148,7 @@ struct ReplayMesh
                 jump.delta = coord(row, 1);
                 jump.target_cb_type_id = row[3].asUInt();
                 jump.target_tile_coord = row[4].asInt() != 0;
-                jump.dsts.jump = mask(row[5]);
+                jump.dsts.nodes = mask(row[5]);
                 cb.dst_by_src[row[0].asInt()].push_back(std::move(jump));
             }
 

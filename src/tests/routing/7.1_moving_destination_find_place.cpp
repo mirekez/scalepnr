@@ -18,7 +18,7 @@ static void checkFullSinkGrounding()
     mesh.packable(selected);
     auto proposed = mesh.line({source, selected});
     auto &tile = mesh.tile(selected);
-    tile.cb_type->dst_local[landing_node].local.clearBit(input_local);
+    tile.cb_type->dst_local[landing_node].nodes.clearBit(input_local);
     constexpr int first = 72, relay = 73, last = 74;
     mesh.arc(selected, CB_NODE_DST, landing_node, CB_NODE_JOINT, first);
     mesh.arc(selected, CB_NODE_JOINT, first, CB_NODE_LOCAL, relay);
@@ -112,7 +112,7 @@ void case71()
         packed.push_back(tile.coord);
         const int pin = tile.getPinNodes(sink.cell_ref->type, "I0", pos).firstSetBit();
         const auto path = pnr::localSearch(*tile.cb_type, pnr::LocalSearchDirection::input,
-                                          pin, dst, tile.cb.joint_busy.jump);
+                                          pin, dst, tile.cb.joint_busy.nodes);
         if (!path || !pnr::canUseLocalInput(tile.cb, dst, pin, *path, reuse_dst))
         {
             require(tile.unassign(&sink), "rejected arrival kept the sink packed");

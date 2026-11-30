@@ -83,8 +83,8 @@ void terminal_entry_cache_refreshes_after_topology_growth() {
           "empty terminal-entry cache setup failed");
 
   // Grow the numeric topology without rebuilding unrelated derived tables.
-  cb.dst_local[dst].local.setBit(local);
-  cb.dsts_reaching_local[local].jump.setBit(dst);
+  cb.dst_local[dst].nodes.setBit(local);
+  cb.dsts_reaching_local[local].nodes.setBit(dst);
 
   // Check: a formerly empty cache must expose the newly loaded direct path.
   const auto &entries = pnr::localSearchEntries(cb, local);
@@ -99,8 +99,8 @@ int encodedJump(int dx, int dy, int num = 0) {
 }
 
 void rememberJumpTarget(fpga::CBType &cb, int src, int dst, fpga::Coord delta) {
-  fpga::CBJumpState dsts{};
-  dsts.jump = bit(dst);
+  fpga::CBNodeState dsts{};
+  dsts.nodes = bit(dst);
   fpga::CBType::ResolvedJump entry{};
   entry.delta = delta;
   entry.target_cb_type_id = cb.type_id;
@@ -110,8 +110,8 @@ void rememberJumpTarget(fpga::CBType &cb, int src, int dst, fpga::Coord delta) {
 
 void rememberJumpTarget(fpga::CBType &cb, int src, int dst, fpga::Coord delta,
                         int target_cb_type_id) {
-  fpga::CBJumpState dsts{};
-  dsts.jump = bit(dst);
+  fpga::CBNodeState dsts{};
+  dsts.nodes = bit(dst);
   fpga::CBType::ResolvedJump entry{};
   entry.delta = delta;
   entry.target_cb_type_id = target_cb_type_id;
@@ -146,11 +146,11 @@ fpga::CBType makeDockingCrossbar() {
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, pin, "PIN0");
   for (const auto &[src, delta] : srcs) {
     cb.rememberNodeName(fpga::CB_NODE_SRC, src, "S" + std::to_string(src));
-    cb.dst_src[dst].jump |= bit(src);
+    cb.dst_src[dst].nodes |= bit(src);
     rememberJumpTarget(cb, src, dst, delta);
     rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, src);
   }
-  cb.dst_local[dst].local |= bit(pin);
+  cb.dst_local[dst].nodes |= bit(pin);
   rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_LOCAL, pin);
   cb.rebuildOutgoingSrcs();
   return cb;
@@ -167,10 +167,10 @@ fpga::CBType makeLinearDockingCrossbar() {
   cb.rememberNodeName(fpga::CB_NODE_DST, dst, "ENTRY");
   cb.rememberNodeName(fpga::CB_NODE_SRC, east, "EAST");
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, pin, "PIN");
-  cb.dst_src[dst].jump |= bit(east);
+  cb.dst_src[dst].nodes |= bit(east);
   rememberJumpTarget(cb, east, dst, fpga::Coord{1, 0});
   rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, east);
-  cb.dst_local[dst].local |= bit(pin);
+  cb.dst_local[dst].nodes |= bit(pin);
   rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_LOCAL, pin);
   cb.rebuildOutgoingSrcs();
   return cb;
@@ -205,12 +205,12 @@ fpga::CBType makeRevisitingBackwardCrossbar() {
   for (const Link &link : links) {
     cb.rememberNodeName(fpga::CB_NODE_SRC, link.src,
                         "SRC_" + std::to_string(link.src));
-    cb.dst_src[link.from_dst].jump |= bit(link.src);
+    cb.dst_src[link.from_dst].nodes |= bit(link.src);
     rememberJumpTarget(cb, link.src, link.target_dst, link.delta);
     rememberConn(cb, fpga::CB_NODE_DST, link.from_dst, fpga::CB_NODE_SRC,
                  link.src);
   }
-  cb.dst_local[0].local |= bit(pin);
+  cb.dst_local[0].nodes |= bit(pin);
   rememberConn(cb, fpga::CB_NODE_DST, 0, fpga::CB_NODE_LOCAL, pin);
   cb.rebuildOutgoingSrcs();
   return cb;
@@ -232,15 +232,15 @@ fpga::CBType makeTargetStepOutCrossbar() {
   cb.rememberNodeName(fpga::CB_NODE_SRC, east, "EAST");
   cb.rememberNodeName(fpga::CB_NODE_SRC, west, "WEST");
 
-  cb.dst_src[blocked_dst].jump |= bit(east);
+  cb.dst_src[blocked_dst].nodes |= bit(east);
   rememberJumpTarget(cb, east, blocked_dst, fpga::Coord{1, 0});
   rememberConn(cb, fpga::CB_NODE_DST, blocked_dst, fpga::CB_NODE_SRC, east);
 
-  cb.dst_src[blocked_dst].jump |= bit(west);
+  cb.dst_src[blocked_dst].nodes |= bit(west);
   rememberJumpTarget(cb, west, enter_dst, fpga::Coord{-1, 0});
   rememberConn(cb, fpga::CB_NODE_DST, blocked_dst, fpga::CB_NODE_SRC, west);
 
-  cb.dst_local[enter_dst].local |= bit(pin);
+  cb.dst_local[enter_dst].nodes |= bit(pin);
   rememberConn(cb, fpga::CB_NODE_DST, enter_dst, fpga::CB_NODE_LOCAL, pin);
   cb.rebuildOutgoingSrcs();
   return cb;
@@ -259,9 +259,9 @@ fpga::CBType makeTwoJointTerminalCrossbar() {
   cb.rememberNodeName(fpga::CB_NODE_JOINT, first_joint, "FIRST_JOINT");
   cb.rememberNodeName(fpga::CB_NODE_JOINT, second_joint, "SECOND_JOINT");
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, pin, "PIN");
-  cb.dst_joint[dst].joint |= bit(first_joint);
-  cb.joint_joint[first_joint].joint |= bit(second_joint);
-  cb.joint_local[second_joint].local |= bit(pin);
+  cb.dst_joint[dst].nodes |= bit(first_joint);
+  cb.joint_joint[first_joint].nodes |= bit(second_joint);
+  cb.joint_local[second_joint].nodes |= bit(pin);
   rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_JOINT, first_joint);
   rememberConn(cb, fpga::CB_NODE_JOINT, first_joint, fpga::CB_NODE_JOINT,
                second_joint);
@@ -280,9 +280,9 @@ fpga::CBType makeForwardNamespaceCrossbar() {
 
   cb.rememberNodeName(fpga::CB_NODE_DST, anchor_dst, "ANCHOR_DST");
   cb.rememberNodeName(fpga::CB_NODE_SRC, east, "EAST_SRC");
-  cb.dst_src[anchor_dst].jump |= bit(east);
-  fpga::CBJumpState target_dsts{};
-  target_dsts.jump = bit(target_dst);
+  cb.dst_src[anchor_dst].nodes |= bit(east);
+  fpga::CBNodeState target_dsts{};
+  target_dsts.nodes = bit(target_dst);
   cb.dst_by_src[east].push_back(
       fpga::CBType::ResolvedJump{fpga::Coord{1, 0}, 1, target_dsts, {}, false});
   rememberConn(cb, fpga::CB_NODE_DST, anchor_dst, fpga::CB_NODE_SRC, east);
@@ -299,7 +299,7 @@ fpga::CBType makeTargetNamespaceCrossbar() {
 
   cb.rememberNodeName(fpga::CB_NODE_DST, target_dst, "TARGET_DST");
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, pin, "TARGET_PIN");
-  cb.dst_local[target_dst].local |= bit(pin);
+  cb.dst_local[target_dst].nodes |= bit(pin);
   rememberConn(cb, fpga::CB_NODE_DST, target_dst, fpga::CB_NODE_LOCAL, pin);
   cb.rebuildOutgoingSrcs();
   return cb;
@@ -325,12 +325,12 @@ fpga::CBType makeRandomBackwardCrossbar(int type_id, int dst,
     cb.rememberNodeName(fpga::CB_NODE_SRC, src,
                         "S" + std::to_string(type_id) + "_" +
                             std::to_string(src));
-    cb.dst_src[dst].jump |= bit(src);
+    cb.dst_src[dst].nodes |= bit(src);
     rememberJumpTarget(cb, src, first_target_dst, delta, 0);
     rememberJumpTarget(cb, src, second_target_dst, delta, 1);
     rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, src);
   }
-  cb.dst_local[dst].local |= bit(pin);
+  cb.dst_local[dst].nodes |= bit(pin);
   rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_LOCAL, pin);
   cb.rebuildOutgoingSrcs();
   return cb;
@@ -463,10 +463,10 @@ std::vector<fpga::Coord> makeCorridor(fpga::Coord source, fpga::Coord target,
 }
 
 void occupyBlockedTile(fpga::Tile &tile) {
-  tile.cb.dst_busy.jump |= bit(0);
-  tile.cb.src_busy.jump |= bit(encodedJump(0, -1)) | bit(encodedJump(1, 0)) |
+  tile.cb.dst_busy.nodes |= bit(0);
+  tile.cb.src_busy.nodes |= bit(encodedJump(0, -1)) | bit(encodedJump(1, 0)) |
                       bit(encodedJump(0, 1)) | bit(encodedJump(-1, 0));
-  tile.cb.local_busy.local |= bit(20);
+  tile.cb.local_busy.nodes |= bit(20);
 }
 
 void docking_finds_one_random_free_path(unsigned seed) {
@@ -562,7 +562,7 @@ void docking_extends_from_existing_anchor_dst() {
 
   // A continued partial route already owns its anchor dst; docking must only
   // allocate the new outgoing src from that anchor instead of rejecting it.
-  source_tile->cb.dst_busy.jump |= bit(0);
+  source_tile->cb.dst_busy.nodes |= bit(0);
   pnr::DockingResult result =
       pnr::dockGrounding(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
   require(result.success,
@@ -588,8 +588,8 @@ void docking_reaches_direct_target_with_other_numeric_exit() {
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, pin, "PIN");
   cb.rememberNodeName(fpga::CB_NODE_SRC, north, "NORTH");
   cb.rememberNodeName(fpga::CB_NODE_SRC, west, "WEST");
-  cb.dst_src[dst].jump |= bit(north) | bit(west);
-  cb.dst_local[dst].local |= bit(pin);
+  cb.dst_src[dst].nodes |= bit(north) | bit(west);
+  cb.dst_local[dst].nodes |= bit(pin);
   rememberJumpTarget(cb, north, dst, {0, -1});
   rememberJumpTarget(cb, west, dst, {-1, 0});
   rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, north);
@@ -618,12 +618,12 @@ void docking_backward_meets_an_existing_anchor_dst() {
   int east = encodedJump(1, 0);
   cb.rememberNodeName(fpga::CB_NODE_SRC, east, "EAST_SRC");
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, pin, "TARGET_PIN");
-  cb.dst_src[dst].jump |= bit(east);
+  cb.dst_src[dst].nodes |= bit(east);
   rememberJumpTarget(cb, east, dst, fpga::Coord{1, 0});
   for (int entry = 0; entry < 8; ++entry) {
     cb.rememberNodeName(fpga::CB_NODE_DST, entry,
                         "ENTRY_" + std::to_string(entry));
-    cb.dst_local[entry].local |= bit(pin);
+    cb.dst_local[entry].nodes |= bit(pin);
     rememberConn(cb, fpga::CB_NODE_DST, entry, fpga::CB_NODE_LOCAL, pin);
   }
   rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, east);
@@ -639,7 +639,7 @@ void docking_backward_meets_an_existing_anchor_dst() {
 
   // Reproduce a continued route: its final destination node is already
   // leased by the same route before backward grounding starts.
-  source_tile->cb.dst_busy.jump |= bit(dst);
+  source_tile->cb.dst_busy.nodes |= bit(dst);
   pnr::DockingResult result = pnr::dockGrounding(
       *source_tile, dst, "ANCHOR_DST", *target_tile, bit(pin), 5, 5, true);
 
@@ -707,8 +707,8 @@ void docking_late_terminal_entry_meets_anchor_after_width_limit() {
   forward_cb.rememberNodeName(fpga::CB_NODE_DST, middle_dst, "MIDDLE");
   forward_cb.rememberNodeName(fpga::CB_NODE_SRC, anchor_src, "ANCHOR_SRC");
   forward_cb.rememberNodeName(fpga::CB_NODE_SRC, middle_src, "MIDDLE_SRC");
-  forward_cb.dst_src[anchor_dst].jump |= bit(anchor_src);
-  forward_cb.dst_src[middle_dst].jump |= bit(middle_src);
+  forward_cb.dst_src[anchor_dst].nodes |= bit(anchor_src);
+  forward_cb.dst_src[middle_dst].nodes |= bit(middle_src);
   rememberConn(forward_cb, fpga::CB_NODE_DST, anchor_dst, fpga::CB_NODE_SRC,
                anchor_src);
   rememberConn(forward_cb, fpga::CB_NODE_DST, middle_dst, fpga::CB_NODE_SRC,
@@ -717,7 +717,7 @@ void docking_late_terminal_entry_meets_anchor_after_width_limit() {
   for (int entry : {decoy_entry, useful_entry}) {
     target_cb.rememberNodeName(fpga::CB_NODE_DST, entry,
                                "ENTRY_" + std::to_string(entry));
-    target_cb.dst_local[entry].local |= bit(pin);
+    target_cb.dst_local[entry].nodes |= bit(pin);
     rememberConn(target_cb, fpga::CB_NODE_DST, entry, fpga::CB_NODE_LOCAL, pin);
   }
   for (int index = 0; index < decoy_count; ++index) {
@@ -727,7 +727,7 @@ void docking_late_terminal_entry_meets_anchor_after_width_limit() {
                                 "DECOY_DST_" + std::to_string(index));
     forward_cb.rememberNodeName(fpga::CB_NODE_SRC, decoy_src,
                                 "DECOY_SRC_" + std::to_string(index));
-    forward_cb.dst_src[decoy_dst].jump |= bit(decoy_src);
+    forward_cb.dst_src[decoy_dst].nodes |= bit(decoy_src);
     rememberConn(forward_cb, fpga::CB_NODE_DST, decoy_dst, fpga::CB_NODE_SRC,
                  decoy_src);
   }
@@ -766,7 +766,7 @@ void docking_late_terminal_entry_meets_anchor_after_width_limit() {
 
   // The first terminal entry has over 32 unusable branches. The second
   // entry is the only valid path and needs two physical hops.
-  source_tile->cb.dst_busy.jump |= bit(anchor_dst);
+  source_tile->cb.dst_busy.nodes |= bit(anchor_dst);
   pnr::DockingResult result =
       pnr::dockGrounding(*source_tile, anchor_dst, "ANCHOR", *target_tile,
                          bit(pin), 5, 5, false, {}, &backward_index);
@@ -804,14 +804,14 @@ void docking_reuses_beam_slots_from_dead_terminal_seeds() {
   route_cb.rememberNodeName(fpga::CB_NODE_DST, anchor_dst, "ANCHOR");
   route_cb.rememberNodeName(fpga::CB_NODE_SRC, anchor_src, "ANCHOR_SRC");
   route_cb.rememberNodeName(fpga::CB_NODE_SRC, landing_src, "LANDING_SRC");
-  route_cb.dst_src[anchor_dst].jump |= bit(anchor_src);
+  route_cb.dst_src[anchor_dst].nodes |= bit(anchor_src);
   rememberConn(route_cb, fpga::CB_NODE_DST, anchor_dst, fpga::CB_NODE_SRC,
                anchor_src);
   for (int index = 0; index < 7; ++index) {
     int predecessor = first_predecessor + index;
     route_cb.rememberNodeName(fpga::CB_NODE_DST, predecessor,
                               "PREDECESSOR_" + std::to_string(index));
-    route_cb.dst_src[predecessor].jump |= bit(landing_src);
+    route_cb.dst_src[predecessor].nodes |= bit(landing_src);
     rememberConn(route_cb, fpga::CB_NODE_DST, predecessor, fpga::CB_NODE_SRC,
                  landing_src);
   }
@@ -821,7 +821,7 @@ void docking_reuses_beam_slots_from_dead_terminal_seeds() {
   for (int entry = 0; entry < terminal_count; ++entry) {
     target_cb.rememberNodeName(fpga::CB_NODE_DST, entry,
                                "TERMINAL_" + std::to_string(entry));
-    target_cb.dst_local[entry].local |= bit(pin);
+    target_cb.dst_local[entry].nodes |= bit(pin);
     rememberConn(target_cb, fpga::CB_NODE_DST, entry, fpga::CB_NODE_LOCAL, pin);
   }
   target_cb.rebuildOutgoingSrcs();
@@ -848,7 +848,7 @@ void docking_reuses_beam_slots_from_dead_terminal_seeds() {
   // three slots each. Only seed zero has incoming arcs, and its valid seventh
   // predecessor was discarded after three dead predecessors consumed its
   // rigid quota. Dead seeds must release their reserved beam capacity.
-  source_tile->cb.dst_busy.jump |= bit(anchor_dst);
+  source_tile->cb.dst_busy.nodes |= bit(anchor_dst);
   pnr::DockingResult result = pnr::dockGrounding(
       *source_tile, anchor_dst, "ANCHOR", *target_tile, bit(pin), 5, 5, false,
       {}, &backward_index);
@@ -873,7 +873,7 @@ void docking_square_grounding_reuses_src_deadends() {
   fpga::Coord target{8, 4};
 
   for (fpga::Tile &tile : fpga::Device::current().tile_grid)
-    tile.cb.src_deadend.jump = tile.cb_type->dst_src[0].jump;
+    tile.cb.src_deadend.nodes = tile.cb_type->dst_src[0].nodes;
 
   fpga::Tile *source_tile = fpga::Device::current().getTile(source.x, source.y);
   fpga::Tile *target_tile = fpga::Device::current().getTile(target.x, target.y);
@@ -885,9 +885,9 @@ void docking_square_grounding_reuses_src_deadends() {
         pnr::dockGrounding(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
     require(bounded.success && bounded.backward_push_count > 0 &&
                 bounded.fragments.back().type == fpga::Wire::WIRE_TILE_PIN &&
-                source_tile->cb.src_deadend.jump != NodeMask{} &&
-                source_tile->cb.src_busy.jump == NodeMask{} &&
-                target_tile->cb.local_busy.local == NodeMask{},
+                source_tile->cb.src_deadend.nodes != NodeMask{} &&
+                source_tile->cb.src_busy.nodes == NodeMask{} &&
+                target_tile->cb.local_busy.nodes == NodeMask{},
             "square Grounding failed to reuse a marked free SRC or changed live leases");
   }
   const auto io = pnr::dockIOB(*source_tile, 0, "D0", *target_tile, bit(20));
@@ -895,7 +895,7 @@ void docking_square_grounding_reuses_src_deadends() {
               io.backward_push_count > 0,
           "I/O Docking must filter marked forward exits and use reverse DST search");
   for (fpga::Tile &tile : fpga::Device::current().tile_grid)
-    tile.cb.src_deadend.jump = {};
+    tile.cb.src_deadend.nodes = {};
   pnr::DockingResult result =
       pnr::dockGrounding(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
   require(result.success, "unmarked free Docking control did not route");
@@ -906,19 +906,19 @@ void docking_square_grounding_reuses_src_deadends() {
   const auto corridor = resetGrid(5, 1, linear);
   const int east = encodedJump(1, 0);
   const int forward_depth = 2;
-  corridor.front()->cb.dst_busy.jump.setBit(0);
-  corridor[1]->cb.src_deadend.jump.setBit(east);
+  corridor.front()->cb.dst_busy.nodes.setBit(0);
+  corridor[1]->cb.src_deadend.nodes.setBit(east);
   const auto reverse = pnr::dockGrounding(
       *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), forward_depth, 5);
   require(reverse.success && reverse.backward_push_count >= 3 &&
               reverse.forward_push_count == 0 &&
-              corridor[1]->cb.src_deadend.jump.testBit(east),
+              corridor[1]->cb.src_deadend.nodes.testBit(east),
           "reverse Grounding rejected a marked SRC beyond the forward depth");
 
-  corridor[2]->cb.dst_deadend.jump.setBit(0);
+  corridor[2]->cb.dst_deadend.nodes.setBit(0);
   const auto blocked = pnr::dockGrounding(
       *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), forward_depth, 5);
-  require(!blocked.success && corridor[2]->cb.dst_deadend.jump.testBit(0),
+  require(!blocked.success && corridor[2]->cb.dst_deadend.nodes.testBit(0),
           "reverse Grounding ignored or changed the marked transit DST");
 }
 
@@ -931,7 +931,7 @@ void docking_steps_out_from_non_enterable_target_dst() {
 
   // The forward route has already reached the destination tile, but on a dst
   // rail that cannot reach the required local pin. Docking must step out.
-  target_tile->cb.dst_busy.jump |= bit(1);
+  target_tile->cb.dst_busy.nodes |= bit(1);
   pnr::DockingResult result = pnr::dockGrounding(*target_tile, 1, "BLOCKED_DST",
                                                  *target_tile, bit(20), 5, 5);
   require(result.success,
@@ -1013,11 +1013,11 @@ void docking_backward_uses_resolved_target_dst_namespace() {
 
   // Check: the previous tile has only local dst 0 for the outgoing source,
   // while the resolved destination tile uses dst 7 for the target pin.
-  require((source_tile->cb_type->dsts_reaching_src[encodedJump(1, 0)].jump &
+  require((source_tile->cb_type->dsts_reaching_src[encodedJump(1, 0)].nodes &
            bit(0)) != NodeMask{},
           "namespace docking setup lost previous-tile dst 0");
   require(
-      (source_tile->cb_type->dsts_reaching_src[encodedJump(1, 0)].jump &
+      (source_tile->cb_type->dsts_reaching_src[encodedJump(1, 0)].nodes &
        bit(7)) == NodeMask{},
       "namespace docking setup accidentally made previous-tile dst 7 valid");
 
@@ -1048,7 +1048,7 @@ void docking_reports_only_the_reachable_blocked_terminal() {
   constexpr int pin = 20;
   target_cb.rememberNodeName(fpga::CB_NODE_DST, unreachable_dst,
                              "UNREACHABLE_DST");
-  target_cb.dst_local[unreachable_dst].local |= bit(pin);
+  target_cb.dst_local[unreachable_dst].nodes |= bit(pin);
   rememberConn(target_cb, fpga::CB_NODE_DST, unreachable_dst,
                fpga::CB_NODE_LOCAL, pin);
   target_cb.rebuildOutgoingSrcs();
@@ -1062,7 +1062,7 @@ void docking_reports_only_the_reachable_blocked_terminal() {
 
   // Both terminal rails are occupied, but dst_by_src physically reaches only
   // dst 7. Docking must report dst 7 rather than an arbitrary busy entry.
-  target_tile->cb.dst_busy.jump |= bit(reachable_dst) | bit(unreachable_dst);
+  target_tile->cb.dst_busy.nodes |= bit(reachable_dst) | bit(unreachable_dst);
   pnr::DockingResult result = pnr::dockGrounding(*source_tile, 0, "ANCHOR_DST",
                                                  *target_tile, bit(pin), 5, 5);
   require(!result.success,
@@ -1080,8 +1080,8 @@ void docking_reports_only_the_reachable_blocked_terminal() {
               result.blocked_terminal_fragments.back().type == fpga::Wire::WIRE_TILE_PIN &&
               result.blocked_terminal_fragments.back().local == pin,
           "blocked-terminal report lost the complete path needed for safe replacement validation");
-  require(target_tile->cb.dst_busy.jump.testBit(reachable_dst) &&
-              target_tile->cb.dst_busy.jump.testBit(unreachable_dst) &&
+  require(target_tile->cb.dst_busy.nodes.testBit(reachable_dst) &&
+              target_tile->cb.dst_busy.nodes.testBit(unreachable_dst) &&
               !target_tile->isPinNodeLeased(pin),
           "materializing a blocked terminal path changed live leases");
 }
@@ -1153,7 +1153,7 @@ void docking_builds_random_multi_hop_backward_routes(unsigned seed) {
         fpga::Device::current().getTile(fragment.to.x, fragment.to.y);
     require(from_tile && to_tile && from_tile->cb_type && to_tile->cb_type,
             "random backward route references a missing tile");
-    require((from_tile->cb_type->dsts_reaching_src[fragment.jump].jump &
+    require((from_tile->cb_type->dsts_reaching_src[fragment.jump].nodes &
              bit(fragment.local)) != NodeMask{},
             "random backward route used a source unreachable from its previous "
             "dst");
@@ -1187,7 +1187,7 @@ void docking_exhausts_backward_positions_without_negative_cache() {
 
   // Leave the west exit free outside the sink's search window. The anchor
   // can depart, but the backward search exhausts the in-window cyclic grid.
-  source_tile->cb.src_busy.jump = source_tile->cb_type->dst_src[0].jump &
+  source_tile->cb.src_busy.nodes = source_tile->cb_type->dst_src[0].nodes &
                                   ~bit(encodedJump(-1, 0));
   pnr::DockingResult result = pnr::dockGrounding(
       *source_tile, 0, "D0", *target_tile, bit(20), max_depth, radius);
@@ -1242,8 +1242,8 @@ void docking_reports_busy_bridge_at_committed_forward_anchor() {
   // A continued route already owns the anchor destination, while another
   // transit route owns its only exit. Docking must still resolve that exit's
   // numeric landing and expose it as the exact separator to the free target.
-  source->cb.dst_busy.jump |= bit(0);
-  source->cb.src_busy.jump |= bit(east);
+  source->cb.dst_busy.nodes |= bit(0);
+  source->cb.src_busy.nodes |= bit(east);
   pnr::DockingResult result =
       pnr::dockGrounding(*source, 0, "ENTRY", *target, bit(20), 5, 5, false, {}, nullptr, false, true);
   require(!result.success,
@@ -1315,8 +1315,8 @@ void docking_finds_blocked_bridge_after_full_backward_beam() {
   // The forward anchor's only edge is occupied. Backward search must inspect
   // all numeric incoming sources and retain the bridge landing even when no
   // additional backward queue slot remains.
-  source->cb.dst_busy.jump |= bit(0);
-  source->cb.src_busy.jump |= bit(east);
+  source->cb.dst_busy.nodes |= bit(0);
+  source->cb.src_busy.nodes |= bit(east);
   pnr::DockingResult result = pnr::dockGrounding(
       *source, 0, "ANCHOR", *target, bit(20), 5, 5, true, {},
       &backward_index, false, true);
@@ -1373,7 +1373,7 @@ void docking_preserves_and_checks_both_terminal_joints() {
     resetGrid(1, 1, cb);
     tile = fpga::Device::current().getTile(0, 0);
     require(tile, "occupied two-joint docking tile missing");
-    tile->cb.joint_busy.jump |= bit(occupied_joint);
+    tile->cb.joint_busy.nodes |= bit(occupied_joint);
     result = pnr::dockGrounding(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
     require(!result.success,
             "two-joint terminal route ignored an occupied intermediate node");
@@ -1389,7 +1389,7 @@ void docking_preserves_and_checks_both_terminal_joints() {
                 reverse.diagnostic_fragments.size() == 2 &&
                 reverse.diagnostic_fragments.front().joint == second_joint &&
                 reverse.diagnostic_fragments.front().joint2 == first_joint &&
-                tile->cb.joint_busy.jump == bit(occupied_joint),
+                tile->cb.joint_busy.nodes == bit(occupied_joint),
             "reverse input proof lost a busy joint or mutated its lease");
   }
 
@@ -1407,7 +1407,7 @@ void docking_preserves_and_checks_both_terminal_joints() {
       const bool blocked = reserved_joint == first_joint || reserved_joint == second_joint;
       require(result.success == !blocked,
               "two-joint docking reservation check changed terminal admission");
-      require(tile->cb.joint_busy.jump == NodeMask{},
+      require(tile->cb.joint_busy.nodes == NodeMask{},
               "reserved-joint docking changed the live joint leases");
     }
   }
@@ -1418,14 +1418,14 @@ void backward_input_avoids_proposed_output(bool input_can_alternate) {
   int east = encodedJump(1, 0), alternate = encodedJump(1, 0, 1);
   int return_src = encodedJump(-2, 0);
   auto cb = makeLinearDockingCrossbar();
-  cb.local_src[local].jump = bit(east) | bit(alternate);
-  cb.dst_src[0].jump |= bit(return_src);
-  cb.dst_src[1].jump = bit(return_src);
-  cb.dst_local[2].local = bit(input_pin);
+  cb.local_src[local].nodes = bit(east) | bit(alternate);
+  cb.dst_src[0].nodes |= bit(return_src);
+  cb.dst_src[1].nodes = bit(return_src);
+  cb.dst_local[2].nodes = bit(input_pin);
   if (!input_can_alternate) {
     // Only the output can avoid the collision; the placement itself is valid.
-    cb.dst_src[1].jump |= bit(alternate);
-    cb.dst_local[1].local |= bit(output_pin);
+    cb.dst_src[1].nodes |= bit(alternate);
+    cb.dst_local[1].nodes |= bit(output_pin);
   }
   cb.rememberNodeName(fpga::CB_NODE_DST, 1, "ALTERNATE_ENTRY");
   cb.rememberNodeName(fpga::CB_NODE_DST, 2, "INPUT_ENTRY");
@@ -1463,9 +1463,9 @@ void backward_input_avoids_proposed_output(bool input_can_alternate) {
   for (int x = 0; x < 4; ++x) {
     auto &state = device.getTile(x, 0)->cb;
     const auto &saved = independent_start[x];
-    require(state.src_busy.jump == saved.src_busy.jump && state.dst_busy.jump == saved.dst_busy.jump &&
-                state.joint_busy.jump == saved.joint_busy.jump &&
-                state.local_busy.local == saved.local_busy.local,
+    require(state.src_busy.nodes == saved.src_busy.nodes && state.dst_busy.nodes == saved.dst_busy.nodes &&
+                state.joint_busy.nodes == saved.joint_busy.nodes &&
+                state.local_busy.nodes == saved.local_busy.nodes,
         "independent incident proof changed live leases");
     state = saved;
   }
@@ -1493,10 +1493,10 @@ void backward_input_avoids_proposed_output(bool input_can_alternate) {
           auto *route_tile = device.getTile(wire.from.x, wire.from.y);
           auto &state = trial.try_emplace(route_tile, route_tile->cb).first->second;
           if (wire.type == fpga::Wire::WIRE_TILE_PIN) {
-            state.local_busy.local.setBit(wire.local);
+            state.local_busy.nodes.setBit(wire.local);
           } else {
-            if (wire.pos != 0) state.dst_busy.jump.setBit(wire.local);
-            if (wire.jump >= 0) state.src_busy.jump.setBit(wire.jump);
+            if (wire.pos != 0) state.dst_busy.nodes.setBit(wire.local);
+            if (wire.jump >= 0) state.src_busy.nodes.setBit(wire.jump);
           }
         }
         input = pnr::routeBackwardToTakeoff(
@@ -1513,17 +1513,17 @@ void backward_input_avoids_proposed_output(bool input_can_alternate) {
               " path_checks=" + std::to_string(full_path_checks) +
               " alternate=" + std::to_string(input_can_alternate) +
               " source_dead_east=" +
-              std::to_string(source->cb.src_deadend.jump.testBit(east)) +
+              std::to_string(source->cb.src_deadend.nodes.testBit(east)) +
               " source_dead_alternate=" +
-              std::to_string(source->cb.src_deadend.jump.testBit(alternate)) +
+              std::to_string(source->cb.src_deadend.nodes.testBit(alternate)) +
               " driver_dead_east=" +
-              std::to_string(input_driver->cb.src_deadend.jump.testBit(east)) +
+              std::to_string(input_driver->cb.src_deadend.nodes.testBit(east)) +
               " driver_dead_alternate=" +
-              std::to_string(input_driver->cb.src_deadend.jump.testBit(alternate)));
+              std::to_string(input_driver->cb.src_deadend.nodes.testBit(alternate)));
   for (int x = 0; x < 4; ++x) {
     const auto &state = device.getTile(x, 0)->cb;
-    require(state.src_busy.jump == NodeMask{} && state.dst_busy.jump == NodeMask{} &&
-                state.local_busy.local == NodeMask{},
+    require(state.src_busy.nodes == NodeMask{} && state.dst_busy.nodes == NodeMask{} &&
+                state.local_busy.nodes == NodeMask{},
             "incident proof changed live routing state");
   }
 }
@@ -1536,11 +1536,11 @@ void moving_source_explores_free_continuations()
   constexpr int local = 31;
   const int east = encodedJump(1, 0);
   fpga::CBType cb = makeLinearDockingCrossbar();
-  cb.local_src[local].jump |= bit(east);
+  cb.local_src[local].nodes |= bit(east);
   rememberConn(cb, fpga::CB_NODE_LOCAL, local, fpga::CB_NODE_SRC, east);
   cb.rebuildOutgoingSrcs();
   fpga::CBType branching = cb;
-  branching.dst_src[1].jump.setBit(east);
+  branching.dst_src[1].nodes.setBit(east);
   branching.rebuildOutgoingSrcs();
 
   // The first reverse layer has a busy alternative and a free continuation.
@@ -1553,7 +1553,7 @@ void moving_source_explores_free_continuations()
       auto *target = device.getTile(5, 0);
       auto *near = device.getTile(4, 0);
       near->cb_type = &branching;
-      near->cb.dst_busy.jump.setBit(1);
+      near->cb.dst_busy.nodes.setBit(1);
       size_t probes = 0;
       auto probe = [&](fpga::Tile &tile, int, pnr::BackwardTakeoffChoice &choice) {
         ++probes;
@@ -1602,9 +1602,9 @@ void moving_source_explores_free_continuations()
       for (int x = 0; x < 6; ++x) {
         const auto &state = device.getTile(x, 0)->cb;
         // Search is speculative: retain the busy owner and acquire no leases.
-        require(state.dst_busy.jump == (x == 4 ? bit(1) : NodeMask{}) &&
-                    state.src_busy.jump == NodeMask{} && state.local_busy.local == NodeMask{} &&
-                    state.joint_busy.jump == NodeMask{},
+        require(state.dst_busy.nodes == (x == 4 ? bit(1) : NodeMask{}) &&
+                    state.src_busy.nodes == NodeMask{} && state.local_busy.nodes == NodeMask{} &&
+                    state.joint_busy.nodes == NodeMask{},
                 "source free-continuation search changed live leases");
       }
     }
@@ -1615,13 +1615,13 @@ void backward_search_trace_records_free_busy_and_probe_results() {
   constexpr int pin = 20, local = 31;
   const int east = encodedJump(1, 0);
   fpga::CBType cb = makeLinearDockingCrossbar();
-  cb.local_src[local].jump |= bit(east);
-  cb.dst_src[1].jump.setBit(east);
+  cb.local_src[local].nodes |= bit(east);
+  cb.dst_src[1].nodes.setBit(east);
   rememberJumpTarget(cb, east, 1, {1, 0});
   cb.rebuildOutgoingSrcs();
   resetGrid(4, 1, cb);
   auto& device = fpga::Device::current();
-  device.getTile(2, 0)->cb.dst_busy.jump.setBit(0);
+  device.getTile(2, 0)->cb.dst_busy.nodes.setBit(0);
   auto probe = [&](fpga::Tile& tile, int, pnr::BackwardTakeoffChoice& choice) {
     choice = {local, -1, -1};
     return tile.coord.x == 1;
@@ -1651,8 +1651,8 @@ void backward_search_trace_records_free_busy_and_probe_results() {
             std::string("missing reverse trace evidence: ") + token);
   }
   // Speculative tracing cannot acquire or clear any real resource lease.
-  require(device.getTile(2, 0)->cb.dst_busy.jump == bit(0) &&
-              device.getTile(1, 0)->cb.src_busy.jump == NodeMask{} &&
+  require(device.getTile(2, 0)->cb.dst_busy.nodes == bit(0) &&
+              device.getTile(1, 0)->cb.src_busy.nodes == NodeMask{} &&
               !pnr::RouteCongestionTrace::current,
           "trace leaked occupancy or a dangling diagnostic scope");
 }
@@ -1670,10 +1670,10 @@ void backward_closed_cycle_preserves_deadend_masks() {
   cb.rememberNodeName(fpga::CB_NODE_SRC, west, "WEST_EXIT");
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, pin, "INPUT");
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, output, "OUTPUT");
-  cb.dst_local[0].local = bit(pin);
-  cb.dst_src[0].jump = bit(west);
-  cb.dst_src[1].jump = bit(east);
-  cb.local_src[output].jump = bit(east);
+  cb.dst_local[0].nodes = bit(pin);
+  cb.dst_src[0].nodes = bit(west);
+  cb.dst_src[1].nodes = bit(east);
+  cb.local_src[output].nodes = bit(east);
   rememberJumpTarget(cb, east, 0, {1, 0});
   rememberJumpTarget(cb, west, 1, {-1, 0});
   rememberConn(cb, fpga::CB_NODE_DST, 0, fpga::CB_NODE_LOCAL, pin);
@@ -1695,13 +1695,13 @@ void backward_closed_cycle_preserves_deadend_masks() {
   require(!exhausted.success && exhausted.remaining_frontier == 0 &&
               !exhausted.expansion_limit_reached && probes >= 2,
       "closed reverse cycle was truncated instead of fully exhausted");
-  require(left.cb.src_deadend.jump == NodeMask{} &&
-              right.cb.src_deadend.jump == NodeMask{} &&
-              left.cb.dst_deadend.jump == NodeMask{} &&
-              right.cb.dst_deadend.jump == NodeMask{},
+  require(left.cb.src_deadend.nodes == NodeMask{} &&
+              right.cb.src_deadend.nodes == NodeMask{} &&
+              left.cb.dst_deadend.nodes == NodeMask{} &&
+              right.cb.dst_deadend.nodes == NodeMask{},
       "full reverse cycle exhaustion wrote a deadend mask");
-  require(left.cb.src_busy.jump == NodeMask{} && right.cb.src_busy.jump == NodeMask{} &&
-              left.cb.dst_busy.jump == NodeMask{} && right.cb.dst_busy.jump == NodeMask{},
+  require(left.cb.src_busy.nodes == NodeMask{} && right.cb.src_busy.nodes == NodeMask{} &&
+              left.cb.dst_busy.nodes == NodeMask{} && right.cb.dst_busy.nodes == NodeMask{},
       "closed reverse cycle leaked speculative leases");
 
   int repeated_probe_calls = 0;
@@ -1714,10 +1714,10 @@ void backward_closed_cycle_preserves_deadend_masks() {
         return true;
       }, nullptr, {}, 0, 0, 0);
   require(repeated.success && repeated_probe_calls == 1 &&
-              left.cb.src_deadend.jump == NodeMask{} &&
-              right.cb.src_deadend.jump == NodeMask{} &&
-              left.cb.dst_deadend.jump == NodeMask{} &&
-              right.cb.dst_deadend.jump == NodeMask{},
+              left.cb.src_deadend.nodes == NodeMask{} &&
+              right.cb.src_deadend.nodes == NodeMask{} &&
+              left.cb.dst_deadend.nodes == NodeMask{} &&
+              right.cb.dst_deadend.nodes == NodeMask{},
       "full reverse exhaustion rejected a subsequently accepted placement");
 }
 
@@ -1729,7 +1729,7 @@ void moving_source_probes_before_exhausting_reverse_component()
   constexpr int local = 31;
   const int east = encodedJump(1, 0);
   fpga::CBType cb = makeLinearDockingCrossbar();
-  cb.local_src[local].jump |= bit(east);
+  cb.local_src[local].nodes |= bit(east);
   rememberConn(cb, fpga::CB_NODE_LOCAL, local, fpga::CB_NODE_SRC, east);
   cb.rebuildOutgoingSrcs();
   resetGrid(72, 1, cb);
@@ -1757,7 +1757,7 @@ void moving_source_probes_before_exhausting_reverse_component()
               route.expanded == 1 && probes == 1,
           "Moving Trunks exhausted reverse routing before trying placement");
 
-  near_target->cb.dst_busy.jump.setBit(0);
+  near_target->cb.dst_busy.nodes.setBit(0);
   probes = 0;
   route = pnr::routeBackwardToTakeoff(
       *target, bit(pin), source->coord, 0, 72, -1,
@@ -1769,7 +1769,7 @@ void moving_source_probes_before_exhausting_reverse_component()
   // A free local takeoff wins even beside a busy transit DST: do not evict
   // another route when the reached placement itself works.
   require(route.success &&
-              near_target->cb.dst_busy.jump.testBit(0),
+              near_target->cb.dst_busy.nodes.testBit(0),
           "Moving Trunks preempted before testing its free takeoff");
 
   restore_route();
@@ -1788,13 +1788,13 @@ void moving_source_probes_before_exhausting_reverse_component()
           "failed layer probes hid the next reachable placement");
   for (int x = 0; x < 72; ++x) {
     const auto &state = device.getTile(x, 0)->cb;
-    require(state.src_busy.jump == NodeMask{} && state.dst_busy.jump == NodeMask{} &&
-                state.local_busy.local == NodeMask{},
+    require(state.src_busy.nodes == NodeMask{} && state.dst_busy.nodes == NodeMask{} &&
+                state.local_busy.nodes == NodeMask{},
             "layer probing leaked speculative leases");
   }
 
   restore_route();
-  near_target->cb.dst_busy.jump.setBit(0);
+  near_target->cb.dst_busy.nodes.setBit(0);
   bool cancelled = false;
   route = pnr::routeBackwardToTakeoff(
       *target, bit(pin), source->coord, 0, 72, -1,
@@ -1804,7 +1804,7 @@ void moving_source_probes_before_exhausting_reverse_component()
       }, nullptr, [&] { return cancelled; }, 0, 0, 0, nullptr, nullptr);
   // A cancelled placement probe leaves the busy DST leased.
   require(!route.success &&
-              near_target->cb.dst_busy.jump.testBit(0),
+              near_target->cb.dst_busy.nodes.testBit(0),
           "cancelled source search released another route");
 }
 
@@ -1816,7 +1816,7 @@ void moving_source_reverse_search_depth_is_ten_hops() {
   require(depth == 10, "Moving Trunks depth policy changed");
   fpga::CBType cb = makeLinearDockingCrossbar();
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, local, "SOURCE_LOCAL");
-  cb.local_src[local].jump |= bit(east);
+  cb.local_src[local].nodes |= bit(east);
   rememberConn(cb, fpga::CB_NODE_LOCAL, local, fpga::CB_NODE_SRC, east);
   cb.rebuildOutgoingSrcs();
   resetGrid(12, 1, cb);
@@ -1860,9 +1860,9 @@ void moving_source_reverse_search_depth_is_ten_hops() {
         *target, bit(pin), source->coord, 12, source_probe, nullptr, {},
         nullptr, nullptr);
     require(unrestricted.success, "reference linear route is not connected");
-    require(source->cb.src_busy.jump == NodeMask{} &&
-                target->cb.dst_busy.jump == NodeMask{} &&
-                target->cb.local_busy.local == NodeMask{},
+    require(source->cb.src_busy.nodes == NodeMask{} &&
+                target->cb.dst_busy.nodes == NodeMask{} &&
+                target->cb.local_busy.nodes == NodeMask{},
             "reverse depth test changed live leases");
   }
 }
@@ -1873,7 +1873,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   int east = encodedJump(1, 0);
   fpga::CBType cb = makeLinearDockingCrossbar();
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, local, "SOURCE_LOCAL");
-  cb.local_src[local].jump |= bit(east);
+  cb.local_src[local].nodes |= bit(east);
   rememberConn(cb, fpga::CB_NODE_LOCAL, local, fpga::CB_NODE_SRC, east);
   cb.rebuildOutgoingSrcs();
   resetGrid(4, 1, cb);
@@ -1912,8 +1912,8 @@ void backward_route_stops_at_first_legal_takeoff() {
           "backward routing did not materialize the complete ordered trunk");
   require(probes > 0 && !probed_destination_side &&
               route.probe_calls == static_cast<size_t>(probes) &&
-              source->cb.src_busy.jump == NodeMask{} &&
-              target->cb.dst_busy.jump == NodeMask{} &&
+              source->cb.src_busy.nodes == NodeMask{} &&
+              target->cb.dst_busy.nodes == NodeMask{} &&
               target->pin_state.leased_nodes == NodeMask{},
           "backward placement probing changed live routing state");
 
@@ -1943,8 +1943,8 @@ void backward_route_stops_at_first_legal_takeoff() {
               bounded.diagnostic_fragments.back().type ==
                   fpga::Wire::WIRE_TILE_PIN &&
               bounded.diagnostic_fragments.back().from.x == target->coord.x &&
-              source->cb.src_busy.jump == NodeMask{} &&
-              target->cb.dst_busy.jump == NodeMask{},
+              source->cb.src_busy.nodes == NodeMask{} &&
+              target->cb.dst_busy.nodes == NodeMask{},
           "backward source search ignored its expansion budget");
 
   // Check: a deepest frontier stopped by max_depth still resolves and reports
@@ -1960,7 +1960,7 @@ void backward_route_stops_at_first_legal_takeoff() {
 
   // Check: a blocked destination that cannot seed reverse expansion still
   // reports its concrete DST-to-local attempt for terminal visualization.
-  target->cb.local_busy.local.setBit(pin);
+  target->cb.local_busy.nodes.setBit(pin);
   pnr::BackwardTakeoffRoute blocked_diagnostic =
       pnr::routeBackwardToTakeoff(
           *target, bit(pin), source->coord, 8, 4, 0,
@@ -1975,7 +1975,7 @@ void backward_route_stops_at_first_legal_takeoff() {
                   fpga::Wire::WIRE_TILE_PIN &&
               blocked_diagnostic.diagnostic_fragments.back().local == pin,
           "blocked backward endpoint lost its visualization path");
-  target->cb.local_busy.local.clearBit(pin);
+  target->cb.local_busy.nodes.clearBit(pin);
 
   // Check: a bounded reverse walk must not use its fallback to bypass the
   // requested source neighborhood. This used to move sources arbitrarily far.
@@ -2015,8 +2015,8 @@ void backward_route_stops_at_first_legal_takeoff() {
               frontier_route.source_tile == frontier_source &&
               frontier_route.fragments.size() == 3 && probes == 1,
           "bounded backward routing discarded an in-radius move site");
-  require(frontier_source->cb.src_busy.jump == NodeMask{} &&
-              target->cb.dst_busy.jump == NodeMask{},
+  require(frontier_source->cb.src_busy.nodes == NodeMask{} &&
+              target->cb.dst_busy.nodes == NodeMask{},
           "frontier placement probing changed live routing leases");
 
   // Check: an equally near frontier rejected by packing cannot hide another
@@ -2029,8 +2029,8 @@ void backward_route_stops_at_first_legal_takeoff() {
                             "BRANCH_SOURCE_LOCAL");
   branched.rememberNodeName(fpga::CB_NODE_SRC, north_east,
                             "NORTH_EAST");
-  branched.dst_src[0].jump |= bit(north_east);
-  branched.local_src[branch_local].jump |= bit(east) | bit(north_east);
+  branched.dst_src[0].nodes |= bit(north_east);
+  branched.local_src[branch_local].nodes |= bit(east) | bit(north_east);
   rememberJumpTarget(branched, north_east, 0, fpga::Coord{1, -1});
   rememberConn(branched, fpga::CB_NODE_DST, 0, fpga::CB_NODE_SRC,
                north_east);
@@ -2058,8 +2058,8 @@ void backward_route_stops_at_first_legal_takeoff() {
           nullptr, {}, 1);
   require(equal_frontier_route.success && probes == 2,
           "a rejected equal-distance frontier hid a legal sibling frontier");
-  require(equal_frontier_route.source_tile->cb.src_busy.jump == NodeMask{} &&
-              target->cb.dst_busy.jump == NodeMask{},
+  require(equal_frontier_route.source_tile->cb.src_busy.nodes == NodeMask{} &&
+              target->cb.dst_busy.nodes == NodeMask{},
           "equal-distance frontier probing changed live routing leases");
 
   // Check: unrestricted route-guided probing accepts the first legal
@@ -2175,7 +2175,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   source = fpga::Device::current().getTile(0, 0);
   target = fpga::Device::current().getTile(3, 0);
   require(source && target, "owned-prefix backward takeoff grid is incomplete");
-  source->cb.src_busy.jump |= bit(east);
+  source->cb.src_busy.nodes |= bit(east);
   pnr::BackwardTakeoffRoute self_blocked = pnr::routeBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, -1,
       [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice) {
@@ -2195,7 +2195,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   target = fpga::Device::current().getTile(3, 0);
   require(source && blocked_tile && target,
           "blocked reverse-frontier grid is incomplete");
-  blocked_tile->cb.dst_busy.jump.setBit(0);
+  blocked_tile->cb.dst_busy.nodes.setBit(0);
   pnr::BackwardTakeoffRoute blocked_frontier =
       pnr::routeBackwardToTakeoff(
           *target, bit(pin), source->coord, 8, 4, -1,
@@ -2203,8 +2203,8 @@ void backward_route_stops_at_first_legal_takeoff() {
             return false;
           });
   require(!blocked_frontier.success &&
-              !blocked_tile->cb.src_busy.jump.testBit(east) &&
-              blocked_tile->cb.dst_busy.jump.testBit(0),
+              !blocked_tile->cb.src_busy.nodes.testBit(east) &&
+              blocked_tile->cb.dst_busy.nodes.testBit(0),
           "backward Takeoff crossed or changed an occupied transit DST");
 
   // Check: a caller-confirmed current placement is accepted during reverse
@@ -2242,10 +2242,10 @@ void backward_route_stops_at_first_legal_takeoff() {
   target = fpga::Device::current().getTile(3, 0);
   require(source && target,
           "owned-prefix replacement grid is incomplete");
-  source->cb.src_busy.jump |= bit(east);
+  source->cb.src_busy.nodes |= bit(east);
   pnr::BackwardTakeoffStateView replacement_view;
   replacement_view.emplace(source, source->cb);
-  replacement_view.at(source).src_busy.jump &= ~bit(east);
+  replacement_view.at(source).src_busy.nodes &= ~bit(east);
   pnr::BackwardTakeoffRoute replaceable = pnr::routeBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 4, -1,
       [&](fpga::Tile &tile, int src, pnr::BackwardTakeoffChoice &choice) {
@@ -2258,7 +2258,7 @@ void backward_route_stops_at_first_legal_takeoff() {
       nullptr, {}, std::numeric_limits<size_t>::max(), 0,
       std::numeric_limits<size_t>::max(), &replacement_view);
   require(replaceable.success && replaceable.source_tile == source &&
-              (source->cb.src_busy.jump & bit(east)) != NodeMask{},
+              (source->cb.src_busy.nodes & bit(east)) != NodeMask{},
           "ownership-aware replacement changed live state or stayed blocked");
 
   // Check: reverse routing first docks to the exact live landing of a partial
@@ -2267,7 +2267,7 @@ void backward_route_stops_at_first_legal_takeoff() {
   fpga::Tile *anchor_tile = fpga::Device::current().getTile(1, 0);
   target = fpga::Device::current().getTile(3, 0);
   require(anchor_tile && target, "partial-anchor test grid is incomplete");
-  anchor_tile->cb.dst_busy.jump |= bit(0);
+  anchor_tile->cb.dst_busy.nodes |= bit(0);
   pnr::BackwardTakeoffRoute anchored = pnr::routeBackwardToAnchor(
       *target, bit(pin), *anchor_tile, 0, 8, 4);
   require(anchored.success && anchored.completed_from_anchor &&
@@ -2280,9 +2280,9 @@ void backward_route_stops_at_first_legal_takeoff() {
               !anchored.fragments.front().owns_dst &&
               anchored.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
           "reverse routing did not create the exact partial-trunk suffix");
-  require(anchor_tile->cb.dst_busy.jump.testBit(0) &&
-              anchor_tile->cb.src_busy.jump == NodeMask{} &&
-              target->cb.dst_busy.jump == NodeMask{},
+  require(anchor_tile->cb.dst_busy.nodes.testBit(0) &&
+              anchor_tile->cb.src_busy.nodes == NodeMask{} &&
+              target->cb.dst_busy.nodes == NodeMask{},
           "speculative partial-trunk completion changed live leases");
 
   // Check: one reverse traversal skips an unreachable newest landing and
@@ -2306,7 +2306,7 @@ void backward_route_seeds_only_physical_terminal_arrivals() {
   fpga::CBType cb = makeLinearDockingCrossbar();
   cb.rememberNodeName(fpga::CB_NODE_DST, subtype_only_dst,
                       "SUBTYPE_ONLY_DST");
-  cb.dst_local[subtype_only_dst].local |= bit(pin);
+  cb.dst_local[subtype_only_dst].nodes |= bit(pin);
   rememberConn(cb, fpga::CB_NODE_DST, subtype_only_dst,
                fpga::CB_NODE_LOCAL, pin);
   cb.rebuildOutgoingSrcs();
@@ -2317,7 +2317,7 @@ void backward_route_seeds_only_physical_terminal_arrivals() {
   require(source && target,
           "physical-terminal filtering grid is incomplete");
   target->incoming_dst_nodes = bit(physical_dst);
-  target->cb.dst_busy.jump.setBit(physical_dst);
+  target->cb.dst_busy.nodes.setBit(physical_dst);
 
   pnr::BackwardTakeoffRoute route = pnr::routeBackwardToTakeoff(
       *target, bit(pin), source->coord, 8, 2, -1,
@@ -2335,14 +2335,14 @@ void backward_anchor_search_does_not_starve_free_terminal_entries() {
   fpga::CBType cb = makeLinearDockingCrossbar();
   cb.rememberNodeName(fpga::CB_NODE_DST, 1, "LONG_ENTRY");
   cb.rememberNodeName(fpga::CB_NODE_SRC, long_src, "LONG_EXIT");
-  cb.dst_src[1].jump |= bit(long_src);
-  cb.dst_local[1].local |= bit(pin);
+  cb.dst_src[1].nodes |= bit(long_src);
+  cb.dst_local[1].nodes |= bit(pin);
   rememberJumpTarget(cb, long_src, 1, {1, 0});
   cb.rebuildOutgoingSrcs();
   resetGrid(12, 1, cb);
   auto *anchor = fpga::Device::current().getTile(10, 0);
   auto *target = fpga::Device::current().getTile(11, 0);
-  anchor->cb.dst_busy.jump.setBit(0);
+  anchor->cb.dst_busy.nodes.setBit(0);
   pnr::RouteLandingOffsets anchors{{{anchor, 0}, 7}};
 
   // Both target entries are free. Entry 1 leads down a long lane that cannot
@@ -2357,9 +2357,9 @@ void backward_anchor_search_does_not_starve_free_terminal_entries() {
   require(route.fragments.size() == 3 &&
               route.fragments.front().from == anchor->coord &&
               route.fragments.front().to == target->coord &&
-              anchor->cb.dst_busy.jump == bit(0) &&
-              anchor->cb.src_busy.jump == NodeMask{} &&
-              target->cb.dst_busy.jump == NodeMask{},
+              anchor->cb.dst_busy.nodes == bit(0) &&
+              anchor->cb.src_busy.nodes == NodeMask{} &&
+              target->cb.dst_busy.nodes == NodeMask{},
           "backward entry scheduling damaged the suffix or live leases");
 }
 
@@ -2385,7 +2385,7 @@ void moving_input_proof_reuses_private_prefix_after_sink_move() {
 
   // The old input has no sibling. Its driver takeoff stays occupied, so only
   // its own surviving fabric prefix can supply the new input suffix.
-  anchor_tile->cb.dst_busy.jump.setBit(0);
+  anchor_tile->cb.dst_busy.nodes.setBit(0);
   pnr::RouteLandingOffsets anchors;
   size_t prefix = fpga::retainedRoutePrefixSize(old_route, false, true);
   for (size_t i = 0; i < prefix; ++i) {
@@ -2408,9 +2408,9 @@ void moving_input_proof_reuses_private_prefix_after_sink_move() {
   require(proof.success && proof.completed_from_anchor && proof.anchor_id == 2 &&
               proof.fragments.front().from == anchor_tile->coord &&
               proof.fragments.back().local == pin &&
-              anchor_tile->cb.dst_busy.jump == bit(0) &&
-              anchor_tile->cb.src_busy.jump == NodeMask{} &&
-              target_tile->cb.dst_busy.jump == NodeMask{},
+              anchor_tile->cb.dst_busy.nodes == bit(0) &&
+              anchor_tile->cb.src_busy.nodes == NodeMask{} &&
+              target_tile->cb.dst_busy.nodes == NodeMask{},
           "moving input proof failed to reuse the sole surviving prefix");
 }
 
@@ -2421,7 +2421,7 @@ void moving_input_proof_does_not_mistake_expansion_limit_for_no_path() {
   resetGrid(width, 1, cb);
   auto *anchor = fpga::Device::current().getTile(0, 0);
   auto *target = fpga::Device::current().getTile(width - 1, 0);
-  anchor->cb.dst_busy.jump.setBit(0);
+  anchor->cb.dst_busy.nodes.setBit(0);
   pnr::RouteLandingOffsets anchors{{{anchor, 0}, 1}};
   // Reproduce the previous cutoff: the only path is valid, but its retained
   // anchor is beyond expansion 4096. A bounded miss is not exhausted topology.
@@ -2446,7 +2446,7 @@ void moving_input_proof_does_not_mistake_expansion_limit_for_no_path() {
       *target, bit(pin), anchor->coord, width, {}, nullptr,
       [&]() { return ++polls > 3; }, nullptr, &anchors);
   require(!cancelled.success && cancelled.expanded <= 3 &&
-              anchor->cb.dst_busy.jump == bit(0) && target->cb.dst_busy.jump == NodeMask{},
+              anchor->cb.dst_busy.nodes == bit(0) && target->cb.dst_busy.nodes == NodeMask{},
           "input proof ignored cancellation or modified live leases");
 }
 // Compare a capped walk, its deepest failure evidence, and the complete linear route.
@@ -2467,8 +2467,8 @@ void moving_input_proof_keeps_its_incomplete_owned_prefix() {
   partial[1].to = anchor->coord;
   partial[1].jump = src;
   partial[1].dst = 0;
-  driver->cb.src_busy.jump.setBit(src);
-  anchor->cb.dst_busy.jump.setBit(0);
+  driver->cb.src_busy.nodes.setBit(src);
+  anchor->cb.dst_busy.nodes.setBit(0);
 
   // Reproduce source-moving input validation: this input's takeoff and
   // landing are leased, but the route never reached its old destination.
@@ -2494,8 +2494,8 @@ void moving_input_proof_keeps_its_incomplete_owned_prefix() {
               proof.fragments.back().local == pin,
           "Moving ignored its incomplete input prefix and requested a second takeoff");
   // The proof is speculative: both old leases survive and no suffix is leased.
-  require(driver->cb.src_busy.jump == bit(src) && anchor->cb.dst_busy.jump == bit(0) &&
-              anchor->cb.src_busy.jump == NodeMask{} && target->cb.dst_busy.jump == NodeMask{},
+  require(driver->cb.src_busy.nodes == bit(src) && anchor->cb.dst_busy.nodes == bit(0) &&
+              anchor->cb.src_busy.nodes == NodeMask{} && target->cb.dst_busy.nodes == NodeMask{},
           "Moving input proof changed live ownership");
   // Do not extend this exception to incomplete siblings or moving drivers.
   require(!pnr::movingInputMayReuseRoute(false, false, false, false) &&
@@ -2512,7 +2512,7 @@ void backward_failure_reports_last_congestion_with_connected_path() {
   auto *blocked = device.getTile(1, 0);
   auto *target = device.getTile(4, 0);
   const int src = encodedJump(1, 0);
-  blocked->cb.src_busy.jump.setBit(src);
+  blocked->cb.src_busy.nodes.setBit(src);
   auto result = pnr::routeBackwardToTakeoff(
       *target, bit(20), {0, 0}, 0, 5, 0,
       [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; });
@@ -2526,8 +2526,8 @@ void backward_failure_reports_last_congestion_with_connected_path() {
           "backward failure lost its last congestion or connected suffix");
   // Failure diagnostics must not reserve speculative hops or clear blockers.
   for (auto &tile : device.tile_grid) {
-    require(tile.cb.src_busy.jump == (&tile == blocked ? bit(src) : NodeMask{}) &&
-                tile.cb.dst_busy.jump == NodeMask{},
+    require(tile.cb.src_busy.nodes == (&tile == blocked ? bit(src) : NodeMask{}) &&
+                tile.cb.dst_busy.nodes == NodeMask{},
             "backward failure visualization modified live leases");
   }
 }
@@ -2545,7 +2545,7 @@ void moving_source_backward_docking_preserves_partial_prefix() {
 
   // Emulate the useful landing owned by an incomplete Generic trunk. Moving
   // Sources must dock its destination-side search here without releasing it.
-  anchor_tile->cb.dst_busy.jump |= bit(dst);
+  anchor_tile->cb.dst_busy.nodes |= bit(dst);
   pnr::RouteLandingOffsets anchors{
       {{anchor_tile, dst}, 3}};
   pnr::BackwardTakeoffRoute suffix = pnr::routeBackwardToAnchors(
@@ -2563,9 +2563,9 @@ void moving_source_backward_docking_preserves_partial_prefix() {
 
   // Check: speculative backward docking does not release or duplicate the
   // live anchor lease before the suffix is committed by RouteDesign.
-  require(anchor_tile->cb.dst_busy.jump.testBit(dst) &&
-              anchor_tile->cb.src_busy.jump == NodeMask{} &&
-              target_tile->cb.dst_busy.jump == NodeMask{},
+  require(anchor_tile->cb.dst_busy.nodes.testBit(dst) &&
+              anchor_tile->cb.src_busy.nodes == NodeMask{} &&
+              target_tile->cb.dst_busy.nodes == NodeMask{},
           "Moving Trunks backward docking changed live prefix leases");
 }
 
@@ -2648,7 +2648,7 @@ void backward_anchor_chooses_short_route(unsigned seed, int rotation,
     auto &cb = *a->cb_type;
     int src = next_src++;
     cb.rememberNodeName(fpga::CB_NODE_SRC, src, "node_" + std::to_string(rng()));
-    cb.dst_src[dst].jump |= bit(src);
+    cb.dst_src[dst].nodes |= bit(src);
     rememberJumpTarget(cb, src, dst, b->coord - a->coord, b->cb_type->type_id);
     rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, src);
   };
@@ -2661,11 +2661,11 @@ void backward_anchor_chooses_short_route(unsigned seed, int rotation,
   edge({0,2}, {3,1});
   edge({3,1}, {3,2});
   auto *anchor = tile_at({0,2}), *target = tile_at({4,2});
-  target->cb_type->dst_local[dst].local |= bit(pin);
+  target->cb_type->dst_local[dst].nodes |= bit(pin);
   rememberConn(*target->cb_type, fpga::CB_NODE_DST, dst, fpga::CB_NODE_LOCAL, pin);
   for (auto &cb : device.cb_types) cb.rebuildOutgoingSrcs();
-  anchor->cb.dst_busy.jump |= bit(dst);
-  if (block_short_route) tile_at({3,1})->cb.dst_busy.jump |= bit(dst);
+  anchor->cb.dst_busy.nodes |= bit(dst);
+  if (block_short_route) tile_at({3,1})->cb.dst_busy.nodes |= bit(dst);
   auto limited = pnr::routeBackwardToAnchor(*target, bit(pin), *anchor, dst, 0, 6,
                                            nullptr, {}, 1);
   require(!limited.success && limited.expansion_limit_reached &&
@@ -2677,13 +2677,13 @@ void backward_anchor_chooses_short_route(unsigned seed, int rotation,
   require(result.fragments.size() == (block_short_route ? 10u : 5u),
           "reverse anchor search committed the long detour before the short free corridor");
   for (const auto &tile : device.tile_grid) {
-    require(tile.cb.src_busy.jump == NodeMask{} && tile.cb.joint_busy.jump == NodeMask{} &&
-                tile.cb.local_busy.local == NodeMask{} &&
+    require(tile.cb.src_busy.nodes == NodeMask{} && tile.cb.joint_busy.nodes == NodeMask{} &&
+                tile.cb.local_busy.nodes == NodeMask{} &&
                 tile.pin_state.leased_nodes == NodeMask{},
             "speculative anchor search modified live resource leases");
     NodeMask expected = &tile == anchor || (block_short_route && &tile == tile_at({3,1}))
                             ? bit(dst) : NodeMask{};
-    require(tile.cb.dst_busy.jump == expected, "anchor search changed a live destination lease");
+    require(tile.cb.dst_busy.nodes == expected, "anchor search changed a live destination lease");
   }
 }
 
@@ -2701,28 +2701,28 @@ void docking_rejects_same_tile_jump(int relay_hops) {
   cb.rememberNodeName(fpga::CB_NODE_SRC, enter_src, "launch_q");
   cb.rememberNodeName(fpga::CB_NODE_SRC, exit_src, "launch_r");
   cb.rememberNodeName(fpga::CB_NODE_DST, self_landing, "arrival_40");
-  cb.dst_src[0].jump = bit(enter_src);
+  cb.dst_src[0].nodes = bit(enter_src);
   rememberJumpTarget(cb, enter_src, 1, {1, 0});
   rememberConn(cb, fpga::CB_NODE_DST, 0, fpga::CB_NODE_SRC, enter_src);
   for (int i = 0; i < relay_hops; ++i) {
     int src = 16 + i;
     cb.rememberNodeName(fpga::CB_NODE_SRC, src, "relay_" + std::to_string(i));
     cb.rememberNodeName(fpga::CB_NODE_DST, i + 2, "relay_" + std::to_string(i));
-    cb.dst_src[i + 1].jump = bit(src);
+    cb.dst_src[i + 1].nodes = bit(src);
     rememberJumpTarget(cb, src, self_landing, {0, 0});
     rememberJumpTarget(cb, src, i + 2, {1, 0});
     rememberConn(cb, fpga::CB_NODE_DST, i + 1, fpga::CB_NODE_SRC, src);
   }
-  cb.dst_src[relay_hops + 1].jump = bit(exit_src);
+  cb.dst_src[relay_hops + 1].nodes = bit(exit_src);
   rememberJumpTarget(cb, exit_src, terminal_dst, {1, 0});
   rememberConn(cb, fpga::CB_NODE_DST, relay_hops + 1, fpga::CB_NODE_SRC, exit_src);
-  cb.dst_local[self_landing].local = bit(20);
+  cb.dst_local[self_landing].nodes = bit(20);
   rememberConn(cb, fpga::CB_NODE_DST, self_landing, fpga::CB_NODE_LOCAL, 20);
   cb.rememberNodeName(fpga::CB_NODE_JOINT, 11, "joint_q");
   cb.rememberNodeName(fpga::CB_NODE_JOINT, 12, "joint_r");
-  cb.dst_joint[terminal_dst].joint = bit(11);
-  cb.joint_joint[11].joint = bit(12);
-  cb.joint_local[12].local = bit(20);
+  cb.dst_joint[terminal_dst].nodes = bit(11);
+  cb.joint_joint[11].nodes = bit(12);
+  cb.joint_local[12].nodes = bit(20);
   rememberConn(cb, fpga::CB_NODE_DST, terminal_dst, fpga::CB_NODE_JOINT, 11);
   rememberConn(cb, fpga::CB_NODE_JOINT, 11, fpga::CB_NODE_JOINT, 12);
   rememberConn(cb, fpga::CB_NODE_JOINT, 12, fpga::CB_NODE_LOCAL, 20);
@@ -2758,12 +2758,12 @@ void docking_rejects_same_tile_jump(int relay_hops) {
   for (int role = 0; role < 2; ++role) {
     middle.cb = {};
     next.cb = {};
-    if (role == 0) middle.cb.src_busy.jump = bit(16);
-    else next.cb.dst_busy.jump = bit(2);
+    if (role == 0) middle.cb.src_busy.nodes = bit(16);
+    else next.cb.dst_busy.nodes = bit(2);
     auto blocked = pnr::routeBackwardToAnchor(target, bit(20), start, 0, 12, 5);
     require(!blocked.success, "continuity search ignored an occupied wire role");
-    require(middle.cb.src_busy.jump == (role == 0 ? bit(16) : NodeMask{}) &&
-                next.cb.dst_busy.jump == (role == 1 ? bit(2) : NodeMask{}),
+    require(middle.cb.src_busy.nodes == (role == 0 ? bit(16) : NodeMask{}) &&
+                next.cb.dst_busy.nodes == (role == 1 ? bit(2) : NodeMask{}),
             "speculative continuity search changed occupancy");
   }
 }
@@ -2790,7 +2790,7 @@ void docking_respects_incoming_window(int rotation, bool relay, bool shared,
     cb.rememberNodeName(fpga::CB_NODE_DST, dst, "arrival_" + std::to_string(dst));
   auto link = [&](int dst, int src, int next_dst, int dx) {
     cb.rememberNodeName(fpga::CB_NODE_SRC, src, "launch_" + std::to_string(src));
-    cb.dst_src[dst].jump = bit(src);
+    cb.dst_src[dst].nodes = bit(src);
     rememberJumpTarget(cb, src, next_dst, rotate({dx, 0}));
     rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, src);
   };
@@ -2798,15 +2798,15 @@ void docking_respects_incoming_window(int rotation, bool relay, bool shared,
   link(0, 30, 1, detour_offset + 1);
   link(1, 31, relay ? 2 : 3, (relay ? 1 : 0) - detour_offset);
   if (relay) link(2, 32, 3, -1); // relay (+1) -> terminal (0)
-  cb.dst_local[3].local = bit(20);
+  cb.dst_local[3].nodes = bit(20);
   rememberConn(cb, fpga::CB_NODE_DST, 3, fpga::CB_NODE_LOCAL, 20);
   if (busy_local_terminal) {
     cb.rememberNodeName(fpga::CB_NODE_DST, 4, "occupied_local_entry");
     cb.rememberNodeName(fpga::CB_NODE_SRC, 33, "local_exit");
-    cb.dst_src[0].jump |= bit(33);
+    cb.dst_src[0].nodes |= bit(33);
     rememberJumpTarget(cb, 33, 4, rotate({1, 0}));
     rememberConn(cb, fpga::CB_NODE_DST, 0, fpga::CB_NODE_SRC, 33);
-    cb.dst_local[4].local = bit(20);
+    cb.dst_local[4].nodes = bit(20);
     rememberConn(cb, fpga::CB_NODE_DST, 4, fpga::CB_NODE_LOCAL, 20);
   }
   cb.rebuildOutgoingSrcs();
@@ -2819,8 +2819,8 @@ void docking_respects_incoming_window(int rotation, bool relay, bool shared,
   auto &root = at(-1);
   auto &detour = at(detour_offset);
   auto &target = at(0);
-  root.cb.dst_busy.jump = bit(0); // reuse an existing routed arrival
-  if (busy_local_terminal) target.cb.dst_busy.jump = bit(4);
+  root.cb.dst_busy.nodes = bit(0); // reuse an existing routed arrival
+  if (busy_local_terminal) target.cb.dst_busy.nodes = bit(4);
   pnr::BackwardResolveCache cache;
   pnr::BackwardResolveIndex index;
   if (shared) {
@@ -2848,17 +2848,17 @@ void docking_respects_incoming_window(int rotation, bool relay, bool shared,
                 result.fragments.front().from == root.coord &&
                 result.fragments.front().to == detour.coord,
             "Grounding did not take the eligible boundary path");
-  detour.cb.src_busy.jump = bit(31);
+  detour.cb.src_busy.nodes = bit(31);
   require(!run(5).success, "Grounding ignored an occupied detour SRC");
-  require(root.cb.dst_busy.jump == bit(0) && detour.cb.src_busy.jump == bit(31) &&
-              target.cb.local_busy.local == NodeMask{} &&
-              target.cb.dst_busy.jump == (busy_local_terminal ? bit(4) : NodeMask{}),
+  require(root.cb.dst_busy.nodes == bit(0) && detour.cb.src_busy.nodes == bit(31) &&
+              target.cb.local_busy.nodes == NodeMask{} &&
+              target.cb.dst_busy.nodes == (busy_local_terminal ? bit(4) : NodeMask{}),
           "boundary search changed live routing leases");
-  detour.cb.src_busy.jump = {};
-  detour.cb.src_deadend.jump = bit(31);
-  require(run(5).success == !outside_window && detour.cb.src_deadend.jump.testBit(31) &&
-              root.cb.dst_busy.jump == bit(0) && detour.cb.src_busy.jump == NodeMask{} &&
-              target.cb.local_busy.local == NodeMask{},
+  detour.cb.src_busy.nodes = {};
+  detour.cb.src_deadend.nodes = bit(31);
+  require(run(5).success == !outside_window && detour.cb.src_deadend.nodes.testBit(31) &&
+              root.cb.dst_busy.nodes == bit(0) && detour.cb.src_busy.nodes == NodeMask{} &&
+              target.cb.local_busy.nodes == NodeMask{},
           "reverse Grounding changed leases or misapplied an SRC mark");
 }
 
@@ -2873,18 +2873,18 @@ void docking_preserves_local_path_when_outside_choices_grow(int outside_count,
   auto link = [&](int dst, int src, int next, fpga::Coord delta) {
     cb.rememberNodeName(fpga::CB_NODE_DST, dst, "entry_" + std::to_string(dst));
     cb.rememberNodeName(fpga::CB_NODE_SRC, src, "exit_" + std::to_string(src));
-    cb.dst_src[dst].jump |= bit(src);
+    cb.dst_src[dst].nodes |= bit(src);
     rememberJumpTarget(cb, src, next, delta);
     rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, src);
   };
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, 20, "terminal");
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, 21, "unused_terminal");
   cb.rememberNodeName(fpga::CB_NODE_DST, 80, "terminal_entry");
-  cb.dst_local[80].local = bit(20);
+  cb.dst_local[80].nodes = bit(20);
   rememberConn(cb, fpga::CB_NODE_DST, 80, fpga::CB_NODE_LOCAL, 20);
   for (int i = 0; i < 32; ++i) {
     cb.rememberNodeName(fpga::CB_NODE_DST, 100 + i, "dead_" + std::to_string(i));
-    cb.dst_local[100 + i].local = bit(21);
+    cb.dst_local[100 + i].nodes = bit(21);
     rememberConn(cb, fpga::CB_NODE_DST, 100 + i, fpga::CB_NODE_LOCAL, 21);
     link(0, 256 + i, 100 + i, {1, 0});
   }
@@ -2894,7 +2894,7 @@ void docking_preserves_local_path_when_outside_choices_grow(int outside_count,
   rememberJumpTarget(cb, 502, 80, {13, 0});
   for (int i = 0; i < outside_count; ++i) {
     cb.rememberNodeName(fpga::CB_NODE_DST, 40 + i, "outside_" + std::to_string(i));
-    cb.dst_src[40 + i].jump = bit(502);
+    cb.dst_src[40 + i].nodes = bit(502);
     rememberConn(cb, fpga::CB_NODE_DST, 40 + i, fpga::CB_NODE_SRC, 502);
   }
   cb.rebuildOutgoingSrcs();
@@ -2904,7 +2904,7 @@ void docking_preserves_local_path_when_outside_choices_grow(int outside_count,
   auto &middle = *device.getTile(10, 11);
   auto &target = *device.getTile(14, 10);
   auto &outside = *device.getTile(1, 10);
-  root.cb.dst_busy.jump = bit(0);
+  root.cb.dst_busy.nodes = bit(0);
   pnr::BackwardResolveCache cache;
   cache.incoming[{14, 10, 80}] = {{&outside, 502, 502}, {&middle, 501, 501}};
   if (local_first)
@@ -2923,13 +2923,13 @@ void docking_preserves_local_path_when_outside_choices_grow(int outside_count,
           "expanded choices displaced the existing two-hop free route");
   require(result.backward_push_count == 1,
           "local success unnecessarily explored the outside dead-end population");
-  root.cb.src_busy.jump = bit(500);
+  root.cb.src_busy.nodes = bit(500);
   auto blocked = pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
                                    5, 5, true, {}, &index, false, true);
   require(!blocked.success && !blocked.blocked_bridges.empty(),
           "widening ignored a lease or lost the local blocked-bridge proof");
-  require(root.cb.dst_busy.jump == bit(0) && root.cb.src_busy.jump == bit(500) &&
-              outside.cb.src_busy.jump == NodeMask{} && target.cb.local_busy.local == NodeMask{},
+  require(root.cb.dst_busy.nodes == bit(0) && root.cb.src_busy.nodes == bit(500) &&
+              outside.cb.src_busy.nodes == NodeMask{} && target.cb.local_busy.nodes == NodeMask{},
           "local/expanded comparison changed live leases");
 }
 
@@ -2950,21 +2950,21 @@ void docking_hop_budget_tracks_radius(int radius, bool beyond_limit) {
   for (int i = 0; i < hops; ++i) {
     const int src = 64 + i;
     cb.rememberNodeName(fpga::CB_NODE_SRC, src, "exit_" + std::to_string(i));
-    cb.dst_src[i].jump = bit(src);
+    cb.dst_src[i].nodes = bit(src);
     rememberJumpTarget(cb, src, i + 1,
                        {positions[i + 1].x - positions[i].x,
                         positions[i + 1].y - positions[i].y});
     rememberConn(cb, fpga::CB_NODE_DST, i, fpga::CB_NODE_SRC, src);
   }
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, 20, "terminal");
-  cb.dst_local[hops].local = bit(20);
+  cb.dst_local[hops].nodes = bit(20);
   rememberConn(cb, fpga::CB_NODE_DST, hops, fpga::CB_NODE_LOCAL, 20);
   cb.rebuildOutgoingSrcs();
   resetGrid(2 * radius + 5, 5, cb);
   auto &device = fpga::Device::current();
   auto &root = *device.getTile(positions.front().x, positions.front().y);
   auto &target = *device.getTile(positions.back().x, positions.back().y);
-  root.cb.dst_busy.jump = bit(0);
+  root.cb.dst_busy.nodes = bit(0);
   const auto bounded = pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
                                          radius, radius);
   require(bounded.success == !beyond_limit,
@@ -2980,11 +2980,11 @@ void docking_hop_budget_tracks_radius(int radius, bool beyond_limit) {
   require(result.fragments.size() == size_t(hops + 2),
           "docking returned an incomplete corridor");
   auto &middle = *device.getTile(positions[1].x, positions[1].y);
-  middle.cb.src_busy.jump = bit(65);
+  middle.cb.src_busy.nodes = bit(65);
   require(!pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
                               -1, radius).success,
           "larger hop budget ignored an occupied corridor");
-  require(root.cb.dst_busy.jump == bit(0) && target.cb.local_busy.local == NodeMask{},
+  require(root.cb.dst_busy.nodes == bit(0) && target.cb.local_busy.nodes == NodeMask{},
           "hop-budget probe changed terminal leases");
 }
 
@@ -3009,15 +3009,15 @@ void grounding_dense_source_local(int rotation, int width) {
     cb.rememberNodeName(fpga::CB_NODE_SRC, i, "exit_" + std::to_string(i));
     cb.rememberNodeName(fpga::CB_NODE_DST, i, "arrival_" + std::to_string(i));
     rememberJumpTarget(cb, i, i, rotate(deltas[i * 4 / width]));
-    cb.dst_local[i].local = bit(input);
+    cb.dst_local[i].nodes = bit(input);
     rememberConn(cb, fpga::CB_NODE_DST, i, fpga::CB_NODE_LOCAL, input);
   }
   for (int dst = 0; dst < width; ++dst)
     for (int src = 0; src < width; ++src) {
-      cb.dst_src[dst].jump.setBit(src);
+      cb.dst_src[dst].nodes.setBit(src);
       rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, src);
     }
-  cb.local_src[output].jump = bit(0);
+  cb.local_src[output].nodes = bit(0);
   rememberConn(cb, fpga::CB_NODE_LOCAL, output, fpga::CB_NODE_SRC, 0);
   cb.rebuildOutgoingSrcs();
   auto tiles = resetGrid(13, 13, cb);
@@ -3025,15 +3025,15 @@ void grounding_dense_source_local(int rotation, int width) {
   auto &source = *device.getTile(6, 6);
   auto delta = rotate({4, 4});
   auto &target = *device.getTile(6 + delta.x, 6 + delta.y);
-  source.cb.dst_busy.jump = bit(output); // LOCAL and DST namespaces must not alias.
-  source.cb.local_busy.local = bit(output); // A sibling already uses this output.
-  source.cb.src_deadend.jump = bit(0);
+  source.cb.dst_busy.nodes = bit(output); // LOCAL and DST namespaces must not alias.
+  source.cb.local_busy.nodes = bit(output); // A sibling already uses this output.
+  source.cb.src_deadend.nodes = bit(0);
   const auto marked = pnr::dockGrounding(source, output, "launch", target, bit(input),
       -1, 5, false, {}, nullptr, true);
   require(marked.success && marked.forward_push_count == 0 &&
-              source.cb.src_deadend.jump.testBit(0),
+              source.cb.src_deadend.nodes.testBit(0),
           "Grounding failed reverse completion or forward-filtered SRC handling");
-  source.cb.src_deadend.jump = {};
+  source.cb.src_deadend.nodes = {};
   auto result = pnr::dockGrounding(source, output, "launch", target, bit(input),
       -1, 5, false, {}, nullptr, true);
   require(result.success && result.fragments.size() == 4 &&
@@ -3048,9 +3048,9 @@ void grounding_dense_source_local(int rotation, int width) {
               std::to_string(result.backward_pop_count) + " pushes=" +
               std::to_string(result.backward_push_count));
   for (auto *tile : tiles)
-    require(tile->cb.src_busy.jump == NodeMask{} && tile->cb.joint_busy.jump == NodeMask{} &&
-                tile->cb.dst_busy.jump == (tile == &source ? bit(output) : NodeMask{}) &&
-                tile->cb.local_busy.local == (tile == &source ? bit(output) : NodeMask{}) &&
+    require(tile->cb.src_busy.nodes == NodeMask{} && tile->cb.joint_busy.nodes == NodeMask{} &&
+                tile->cb.dst_busy.nodes == (tile == &source ? bit(output) : NodeMask{}) &&
+                tile->cb.local_busy.nodes == (tile == &source ? bit(output) : NodeMask{}) &&
                 !tile->isPinNodeLeased(input),
             "dense source-local search changed live leases");
 }
@@ -3075,14 +3075,14 @@ void grounding_routes_backwards_to_source_local(int rotation, bool joints,
   cb.rememberNodeName(fpga::CB_NODE_DST, middle_dst, "arrival_10");
   cb.rememberNodeName(fpga::CB_NODE_DST, final_dst, "arrival_11");
   if (joints) {
-    cb.local_joint[output].joint = bit(30);
-    cb.joint_joint[30].joint = bit(31);
-    cb.joint_src[31].jump = bit(first_src);
+    cb.local_joint[output].nodes = bit(30);
+    cb.joint_joint[30].nodes = bit(31);
+    cb.joint_src[31].nodes = bit(first_src);
   } else {
-    cb.local_src[output].jump = bit(first_src);
+    cb.local_src[output].nodes = bit(first_src);
   }
-  cb.dst_src[middle_dst].jump = bit(second_src);
-  cb.dst_local[final_dst].local = bit(input);
+  cb.dst_src[middle_dst].nodes = bit(second_src);
+  cb.dst_local[final_dst].nodes = bit(input);
   const int first_length = outside_window ? 3 : 2;
   rememberJumpTarget(cb, first_src, middle_dst, rotate({first_length, 0}));
   rememberJumpTarget(cb, second_src, final_dst, rotate({3, 0}));
@@ -3094,8 +3094,8 @@ void grounding_routes_backwards_to_source_local(int rotation, bool joints,
   auto target_delta = rotate({first_length + 3, 0});
   auto &middle = *device.getTile(6 + middle_delta.x, 6 + middle_delta.y);
   auto &target = *device.getTile(6 + target_delta.x, 6 + target_delta.y);
-  source.cb.dst_busy.jump = bit(output);
-  source.cb.local_busy.local = bit(output); // Existing sibling's output.
+  source.cb.dst_busy.nodes = bit(output);
+  source.cb.local_busy.nodes = bit(output); // Existing sibling's output.
   auto run = [&](int requested_output = 7) {
     return pnr::dockGrounding(source, requested_output, "output_7", target,
                               bit(input), -1, 5, true, {}, nullptr, true);
@@ -3104,8 +3104,8 @@ void grounding_routes_backwards_to_source_local(int rotation, bool joints,
   require(result.success == !outside_window,
           "Grounding did not enforce the window for a source LOCAL");
   if (outside_window) {
-    require(source.cb.dst_busy.jump == bit(output) && source.cb.src_busy.jump == NodeMask{} &&
-                source.cb.local_busy.local == bit(output) && target.cb.local_busy.local == NodeMask{},
+    require(source.cb.dst_busy.nodes == bit(output) && source.cb.src_busy.nodes == NodeMask{} &&
+                source.cb.local_busy.nodes == bit(output) && target.cb.local_busy.nodes == NodeMask{},
             "out-of-window LOCAL rejection changed live leases");
     return;
   }
@@ -3131,29 +3131,29 @@ void grounding_routes_backwards_to_source_local(int rotation, bool joints,
   fresh();
   require(!run(output + 1).success, "Grounding connected an unrelated output LOCAL");
   fresh();
-  source.cb.src_busy.jump = bit(first_src);
+  source.cb.src_busy.nodes = bit(first_src);
   require(!run().success, "Grounding ignored an occupied Takeoff SRC");
   fresh();
-  middle.cb.src_busy.jump = bit(second_src);
+  middle.cb.src_busy.nodes = bit(second_src);
   require(!run().success, "Grounding ignored an occupied transit SRC");
   if (joints) {
     fresh();
-    source.cb.joint_busy.jump = bit(31);
+    source.cb.joint_busy.nodes = bit(31);
     require(!run().success, "Grounding ignored an occupied Takeoff JOINT");
   }
   fresh();
-  source.cb.src_deadend.jump.setBit(first_src);
-  require(run().success && source.cb.src_deadend.jump.testBit(first_src),
+  source.cb.src_deadend.nodes.setBit(first_src);
+  require(run().success && source.cb.src_deadend.nodes.testBit(first_src),
           "reverse source-local Takeoff incorrectly filtered SRC deadends");
   fresh();
   require(!pnr::dockGrounding(source, output, "output_7", target, bit(input)).success &&
-              !source.cb.src_deadend.jump.testBit(first_src),
+              !source.cb.src_deadend.nodes.testBit(first_src),
           "DST-only failure poisoned a source-local takeoff");
   require(!pnr::dockGrounding(source, output, "output_7", target, bit(input)).success &&
-              !source.cb.src_deadend.jump.testBit(first_src),
+              !source.cb.src_deadend.nodes.testBit(first_src),
           "repeated DST-only probe poisoned a source-local takeoff");
-  require(source.cb.dst_busy.jump == bit(output) && source.cb.src_busy.jump == NodeMask{} &&
-              source.cb.local_busy.local == bit(output) && target.cb.local_busy.local == NodeMask{},
+  require(source.cb.dst_busy.nodes == bit(output) && source.cb.src_busy.nodes == NodeMask{} &&
+              source.cb.local_busy.nodes == bit(output) && target.cb.local_busy.nodes == NodeMask{},
           "reverse Grounding probe changed live leases");
 }
 
@@ -3167,8 +3167,8 @@ void backward_failure_report_explains_incoming_blockers() {
   const int src = encodedJump(1, 0);
   for (int blocker = 0; blocker < 3; ++blocker) {
     source.cb = {};
-    if (blocker == 1) source.cb.src_busy.jump = bit(src);
-    if (blocker == 2) source.cb.dst_busy.jump = bit(0);
+    if (blocker == 1) source.cb.src_busy.nodes = bit(src);
+    if (blocker == 2) source.cb.dst_busy.nodes = bit(0);
     std::ostringstream out;
     pnr::dumpBackwardTerminalReport(target, bit(20), index, 0, {}, out);
     const auto text = out.str();
@@ -3182,9 +3182,9 @@ void backward_failure_report_explains_incoming_blockers() {
             "failure report misclassified the previous DST/SRC lease");
     require(!blocker || text.find("status=UNOWNED_LEASE") != std::string::npos,
             "failure report failed to verify a blocker with no live owner");
-    require(source.cb.src_busy.jump == (blocker == 1 ? bit(src) : NodeMask{}) &&
-                source.cb.dst_busy.jump == (blocker == 2 ? bit(0) : NodeMask{}) &&
-                target.cb.local_busy.local == NodeMask{},
+    require(source.cb.src_busy.nodes == (blocker == 1 ? bit(src) : NodeMask{}) &&
+                source.cb.dst_busy.nodes == (blocker == 2 ? bit(0) : NodeMask{}) &&
+                target.cb.local_busy.nodes == NodeMask{},
             "failure report mutated routing leases");
   }
 }
@@ -3193,7 +3193,7 @@ void backward_failure_report_prints_second_terminal_joint() {
   fpga::CBType cb = makeTwoJointTerminalCrossbar();
   resetGrid(1, 1, cb);
   auto &target = *fpga::Device::current().getTile(0, 0);
-  target.cb.joint_busy.jump = bit(11);
+  target.cb.joint_busy.nodes = bit(11);
   pnr::BackwardResolveIndex index;
   std::ostringstream out;
   pnr::dumpBackwardTerminalReport(target, bit(20), index, 5, {}, out);
@@ -3203,7 +3203,7 @@ void backward_failure_report_prints_second_terminal_joint() {
               text.find("terminal_free=0") != std::string::npos &&
               text.find("NO_INCOMING_SRC") != std::string::npos,
           "failure report omitted the second joint or absent incoming topology");
-  require(target.cb.joint_busy.jump == bit(11), "report changed the joint lease");
+  require(target.cb.joint_busy.nodes == bit(11), "report changed the joint lease");
 }
 
 } // namespace
@@ -3222,7 +3222,7 @@ void docking_checks_late_join_after_all_predecessors()
     constexpr int pin = 200;
     for (int dst = 0; dst < decoys; ++dst) {
       cb.rememberNodeName(fpga::CB_NODE_DST, dst, "DECOY_" + std::to_string(dst));
-      cb.dst_src[dst].jump.setBit(incoming_src);
+      cb.dst_src[dst].nodes.setBit(incoming_src);
       rememberConn(cb, fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, incoming_src);
     }
     cb.rememberNodeName(fpga::CB_NODE_DST, reached_dst, "REACHED_937");
@@ -3231,9 +3231,9 @@ void docking_checks_late_join_after_all_predecessors()
     cb.rememberNodeName(fpga::CB_NODE_SRC, incoming_src, "EXIT_419");
     cb.rememberNodeName(fpga::CB_NODE_SRC, continuation_src, "CONTINUATION_277");
     cb.rememberNodeName(fpga::CB_NODE_LOCAL, pin, "INPUT_613");
-    cb.dst_src[reached_dst].jump.setBit(incoming_src);
-    cb.dst_src[incoming_dst].jump.setBit(continuation_src);
-    cb.dst_local[terminal_dst].local.setBit(pin);
+    cb.dst_src[reached_dst].nodes.setBit(incoming_src);
+    cb.dst_src[incoming_dst].nodes.setBit(continuation_src);
+    cb.dst_local[terminal_dst].nodes.setBit(pin);
     rememberConn(cb, fpga::CB_NODE_DST, reached_dst, fpga::CB_NODE_SRC, incoming_src);
     rememberConn(cb, fpga::CB_NODE_DST, incoming_dst, fpga::CB_NODE_SRC, continuation_src);
     rememberConn(cb, fpga::CB_NODE_DST, terminal_dst, fpga::CB_NODE_LOCAL, pin);
@@ -3242,14 +3242,14 @@ void docking_checks_late_join_after_all_predecessors()
     cb.rebuildOutgoingSrcs();
     auto tiles = resetGrid(6, 1, cb);
     auto *source = tiles[0], *middle = tiles[1], *target = tiles.back();
-    source->cb.dst_busy.jump.setBit(reached_dst); // retained routed branch
+    source->cb.dst_busy.nodes.setBit(reached_dst); // retained routed branch
     const auto source_before = source->cb, target_before = target->cb;
     auto unchanged = [&]() {
-      require(source->cb.src_busy.jump == source_before.src_busy.jump &&
-                  source->cb.dst_busy.jump == source_before.dst_busy.jump &&
-                  target->cb.src_busy.jump == target_before.src_busy.jump &&
-                  target->cb.dst_busy.jump == target_before.dst_busy.jump &&
-                  target->cb.local_busy.local == target_before.local_busy.local &&
+      require(source->cb.src_busy.nodes == source_before.src_busy.nodes &&
+                  source->cb.dst_busy.nodes == source_before.dst_busy.nodes &&
+                  target->cb.src_busy.nodes == target_before.src_busy.nodes &&
+                  target->cb.dst_busy.nodes == target_before.dst_busy.nodes &&
+                  target->cb.local_busy.nodes == target_before.local_busy.nodes &&
                   !target->isPinNodeLeased(pin),
               "late-join probing mutated live leases");
     };
@@ -3282,8 +3282,8 @@ void docking_preserves_interned_edge_names() {
   cb.rememberNodeName(fpga::CB_NODE_DST, 0, incoming);
   cb.rememberNodeName(fpga::CB_NODE_SRC, src, outgoing);
   cb.rememberNodeName(fpga::CB_NODE_LOCAL, 20, terminal);
-  cb.dst_src[0].jump.setBit(src);
-  cb.dst_local[0].local.setBit(20);
+  cb.dst_src[0].nodes.setBit(src);
+  cb.dst_local[0].nodes.setBit(20);
   rememberJumpTarget(cb, src, 0, {1, 0});
   rememberConn(cb, fpga::CB_NODE_DST, 0, fpga::CB_NODE_SRC, src);
   rememberConn(cb, fpga::CB_NODE_DST, 0, fpga::CB_NODE_LOCAL, 20);

@@ -249,7 +249,7 @@ bool sameEntry(const fpga::CBType::ResolvedJump& left,
 {
     return left.delta.x == right.delta.x && left.delta.y == right.delta.y
         && left.target_cb_type_id == right.target_cb_type_id
-        && left.dsts.jump == right.dsts.jump
+        && left.dsts.nodes == right.dsts.nodes
         && left.dst_wires == right.dst_wires
         && left.target_tile_coord == right.target_tile_coord;
 }
@@ -561,7 +561,7 @@ void checkOneNumberBoundarySource(fpga::Device& device,
         "boundary landing lost its implicit row offset when parsed");
 
     source_base.ensureDerivedMasks();
-    require(source_base.dsts_reaching_src[source_src].jump != NodeMask{},
+    require(source_base.dsts_reaching_src[source_src].nodes != NodeMask{},
         "no switchbox destination can drive EL1BEG_N3");
 
     ProvenancePath raw_path = findRawPath(device, raw, *source, source_base,
@@ -780,9 +780,9 @@ void checkProgrammableBreakTransit(fpga::Device& device)
     // The programmable middle PIP must remain an independently leased DST -> SRC.
     require(arrival >= 0 && out >= 0 && middle_in >= 0 && middle_out >= 0 && end >= 0,
         "programmable break endpoint was not classified as a jump");
-    require(source->cb_type->dst_src[arrival].jump.testBit(out),
+    require(source->cb_type->dst_src[arrival].nodes.testBit(out),
         "source PIP was pruned before the programmable break");
-    require(bridge->cb_type->dst_src[middle_in].jump.testBit(middle_out),
+    require(bridge->cb_type->dst_src[middle_in].nodes.testBit(middle_out),
         "programmable break PIP missing from dst_src");
     auto first = device.resolveJumpTargets(*source, out);
     require(first.size() == 1 && first[0].tile == bridge && first[0].dst_node == middle_in,
@@ -812,9 +812,9 @@ void checkInternalWireRoles()
     constexpr int internal_src = 2, internal_dst = 3, terminal = 4;
     local.rememberNodeName(CB_NODE_SRC, internal_src, "wire_0");
     local.rememberNodeName(CB_NODE_DST, internal_dst, "wire_0");
-    local.local_src[1].jump.setBit(internal_src);
-    local.dst_joint[internal_dst].joint.setBit(0);
-    local.joint_local[0].local.setBit(terminal);
+    local.local_src[1].nodes.setBit(internal_src);
+    local.dst_joint[internal_dst].nodes.setBit(0);
+    local.joint_local[0].nodes.setBit(terminal);
     local.rememberConnName(CB_NODE_LOCAL, 1, CB_NODE_SRC, internal_src, "local_1", "wire_0");
     local.rememberConnName(CB_NODE_DST, internal_dst, CB_NODE_JOINT, 0, "wire_0", "joint_0");
     local.materializeIntraCbContinuations();
@@ -838,8 +838,8 @@ void checkInternalWireRoles()
     const Tile& landing = *device.getTile(2, 0);
     const auto& converted = *internal.cb_type;
     const int joint = converted.nodeNum(CB_NODE_JOINT, "wire_0");
-    require(joint > 0 && converted.local_joint.get(1).joint.testBit(joint) &&
-                converted.joint_joint.get(joint).joint.testBit(0),
+    require(joint > 0 && converted.local_joint.get(1).nodes.testBit(joint) &&
+                converted.joint_joint.get(joint).nodes.testBit(0),
             "the internal wire did not join both directed PIPs");
     require(!converted.valid_src_nodes.testBit(internal_src) &&
                 !converted.valid_dst_nodes.testBit(internal_dst) &&
@@ -886,13 +886,13 @@ void checkFixedWireHasOnlyInterTileLandings()
         tile.cb_type = tile.cb.type = &type;
         const int landing = x == 1 ? 0 : 1;
         type.rememberNodeName(CB_NODE_DST, landing, "wire_1");
-        type.dst_local[landing].local.setBit(2);
+        type.dst_local[landing].nodes.setBit(2);
     }
     auto& source_type = device.cb_types[0];
     source_type.rememberNodeName(CB_NODE_SRC, 0, "wire_0");
     source_type.rememberNodeName(CB_NODE_DST, 0, "wire_0");
-    source_type.local_src[0].jump.setBit(0);
-    source_type.dst_local[0].local.setBit(2);
+    source_type.local_src[0].nodes.setBit(0);
+    source_type.dst_local[0].nodes.setBit(2);
     device.tileconn_rules = {
         {"crossbar_0", "crossbar_1", {1, 0}, {{"wire_0", "wire_1"}, {"wire_1", "wire_1"}}},
         {"crossbar_1", "crossbar_2", {1, 0}, {{"wire_1", "wire_1"}}},
@@ -1023,7 +1023,7 @@ void runA7SubtypeReverseTest()
                 const fpga::CBType& target_base = device.cb_types[entry.target_cb_type_id];
                 require(target != source && entry.delta != fpga::Coord{0, 0},
                         "a populated Crossbar retains an intra-Tile jump");
-                entry.dsts.jump.for_each_set_bit([&](int dst_node) {
+                entry.dsts.nodes.for_each_set_bit([&](int dst_node) {
                     ProvenancePath path = findRawPath(device, raw, *source, base,
                         src_node, *target, target_base, dst_node);
                     const std::string* source_name =

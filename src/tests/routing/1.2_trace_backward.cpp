@@ -16,7 +16,7 @@ void case12()
                    m.jump({4, 3}, {6, 3}, landing_node),
                    m.jump({6, 3}, sink, landing_node)};
     auto &relay = m.tile({4, 3});
-    relay.cb_type->dst_src[landing_node].jump.clearBit(proposed[3].jump);
+    relay.cb_type->dst_src[landing_node].nodes.clearBit(proposed[3].jump);
     m.arc({4, 3}, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
     m.arc({4, 3}, CB_NODE_LOCAL, 306, CB_NODE_SRC, proposed[3].jump);
     m.ground(proposed, sink, landing_node);

@@ -96,7 +96,7 @@ FixedTakeoffReachability fixedTakeoffReachability(const FixedDriverTakeoff &driv
     // Called by fixedTakeoffReachability() and recursively for each physical successor.
     // Each SRC can resolve to several physical landings with independent leases.
 
-    proof.complete = !fullSearch(driver.output_locals, 0, CB_MAX_NODES, [&](int local)
+    proof.complete = !fullSearch(*driver.tile->cb_type, CB_NODE_LOCAL, driver.output_locals, [&](int local)
     {
         return visit(visit, *driver.tile, CB_NODE_LOCAL, local, 0);
     });
@@ -160,7 +160,7 @@ bool TraceRouteBackward::isDeadend(fpga::Tile &tile, int dst,
                                    fpga::Coord destination,
                                    BackwardResolveIndex &index)
 {
-    if (dst < 0 || !tile.cb.dst_deadend.jump.testBit(dst))
+    if (dst < 0 || !tile.cb.dst_deadend.nodes.testBit(dst))
         return false;
     Docking::prepareBackwardTrace(index);
     auto incoming =
@@ -180,7 +180,7 @@ bool TraceRouteBackward::isDeadend(fpga::Tile &tile, int dst,
 bool TraceRouteBackward::markDeadend(fpga::Tile &tile, int dst,
                                      const BackwardResolveIndex &index)
 {
-    if (dst < 0 || tile.cb.dst_deadend.jump.testBit(dst))
+    if (dst < 0 || tile.cb.dst_deadend.nodes.testBit(dst))
         return false;
 
     const auto &incoming = index.shared_cache ? index.shared_cache->incoming
@@ -199,13 +199,13 @@ bool TraceRouteBackward::markDeadend(fpga::Tile &tile, int dst,
         const NodeMask eligible = source.tile->cb_type->valid_dst_nodes |
                                   source.tile->incoming_dst_nodes;
         // Reverse occupancy can also unwind or change after preemption.
-        if ((eligible & ~source.tile->cb.dst_deadend.jump) != NodeMask{})
+        if ((eligible & ~source.tile->cb.dst_deadend.nodes) != NodeMask{})
             return false;
     }
 
     if (!reached)
         return false;
-    tile.cb.dst_deadend.jump.setBit(dst);
+    tile.cb.dst_deadend.nodes.setBit(dst);
     logBackwardDeadend(tile, dst);
     return true;
 }
@@ -500,7 +500,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             }
 
             const bool placement_allowed = docking->canPlaceIn(tile);
-            if (tile.cb.src_busy.jump.testBit(source->src))
+            if (tile.cb.src_busy.nodes.testBit(source->src))
             {
                 if (placement_allowed)
                 {
@@ -516,7 +516,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             }
 
             const bool marked =
-                arrival_tile.cb.dst_deadend.jump.testBit(arrival_dst);
+                arrival_tile.cb.dst_deadend.nodes.testBit(arrival_dst);
             if (marked && !placement_allowed)
             {
                 ++result.failure_cache_hits;
@@ -564,12 +564,12 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 continue;
             }
 
-            destinations = &masks->source_dsts.get(source->src).jump;
-            blocked_destinations = *destinations & tile.cb.dst_busy.jump;
-            locals = masks->source_locals.get(source->src).local &
-                     ~(tile.cb.local_busy.local | tile.pin_state.leased_nodes);
-            joints = masks->source_joints.get(source->src).joint &
-                     ~tile.cb.joint_busy.jump;
+            destinations = &masks->source_dsts.get(source->src).nodes;
+            blocked_destinations = *destinations & tile.cb.dst_busy.nodes;
+            locals = masks->source_locals.get(source->src).nodes &
+                     ~(tile.cb.local_busy.nodes | tile.pin_state.leased_nodes);
+            joints = masks->source_joints.get(source->src).nodes &
+                     ~tile.cb.joint_busy.nodes;
             exits.reset();
             bridges = {};
             local = joint = -1;
@@ -577,8 +577,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
         auto &tile = *source->tile;
         int dst =
-            fastSearch(backwardDirections(index, tile), source_hint - tile.coord,
-                       exits, *destinations, tile.cb.dst_busy.jump);
+            fastSearch(*tile.cb_type, backwardDirections(index, tile), source_hint - tile.coord,
+                       exits, *destinations, tile.cb.dst_busy.nodes);
         bool occupied_dst = false;
         if (dst < 0)
         {
@@ -600,16 +600,16 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
         if (dst < 0)
         {
-            joints &= ~tile.cb.joint_dst_deadend.joint;
-            const auto bridge = fastSearch(bridges, locals, joints);
+            joints &= ~tile.cb.joint_dst_deadend.nodes;
+            const auto bridge = fastSearch(*tile.cb_type, bridges, locals, joints);
             if (bridge.type == fpga::CB_NODE_LOCAL)
             {
                 exits.reset();
                 local = bridge.node;
                 joint = -1;
                 destinations = inputLocalReserved(tile, local)
-                    ? &empty : &masks->local_dsts.get(local).jump;
-                blocked_destinations = *destinations & tile.cb.dst_busy.jump;
+                    ? &empty : &masks->local_dsts.get(local).nodes;
+                blocked_destinations = *destinations & tile.cb.dst_busy.nodes;
                 continue;
             }
 
@@ -624,14 +624,14 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 continue;
             exits.reset();
             local = -1;
-            destinations = &masks->joint_dsts.get(joint).jump;
+            destinations = &masks->joint_dsts.get(joint).nodes;
             if (*destinations == NodeMask{})
                 markJointDstDeadend(tile, joint, &index, root_budget);
-            blocked_destinations = *destinations & tile.cb.dst_busy.jump;
+            blocked_destinations = *destinations & tile.cb.dst_busy.nodes;
             continue;
         }
 
-        if (tile.cb.dst_deadend.jump.testBit(dst) &&
+        if (tile.cb.dst_deadend.nodes.testBit(dst) &&
             !docking->canPlaceAtReverseLanding(tile, dst, index) &&
             !nearFixedDriver(tile))
         {
@@ -641,11 +641,11 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
         const size_t path_size = reverse_edges.size();
         HopLeases leases;
-        leases.lease(tile.cb.src_busy.jump, source->src);
-        leases.lease(tile.cb.dst_busy.jump, dst);
+        leases.lease(tile.cb.src_busy.nodes, source->src);
+        leases.lease(tile.cb.dst_busy.nodes, dst);
         if (local >= 0)
         {
-            leases.lease(tile.cb.local_busy.local, local);
+            leases.lease(tile.cb.local_busy.nodes, local);
             arc(reverse_edges, tile.coord, fpga::CB_NODE_SRC, source->src,
                 arrival_tile.coord, fpga::CB_NODE_DST, arrival_dst);
             arc(reverse_edges, tile.coord, fpga::CB_NODE_LOCAL, local,
@@ -656,7 +656,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
         else
         {
-            leases.lease(tile.cb.joint_busy.jump, joint);
+            leases.lease(tile.cb.joint_busy.nodes, joint);
             reverse_edges.push_back(EdgeBuilder{arrival_tile, arrival_dst,
                                                 *source}(dst, joint, -1));
         }

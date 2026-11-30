@@ -33,7 +33,7 @@ static void groundThroughThreeJoints(MiddleJoint state)
     mesh.finalize();
 
     auto &target = mesh.tile(sink);
-    const auto before = target.cb.joint_busy.jump;
+    const auto before = target.cb.joint_busy.nodes;
     NodeMask pins, reserved;
     pins.setBit(input_local);
     const auto dock = [&](const NodeMask &blocked)
@@ -50,8 +50,8 @@ static void groundThroughThreeJoints(MiddleJoint state)
     }
     if (state == MiddleJoint::occupied)
     {
-        target.cb.joint_busy.jump.setBit(middle);
-        require(!dock({}).success && target.cb.joint_busy.jump.testBit(middle),
+        target.cb.joint_busy.nodes.setBit(middle);
+        require(!dock({}).success && target.cb.joint_busy.nodes.testBit(middle),
                 "Grounding used or released an occupied middle JOINT");
         return;
     }
@@ -67,7 +67,7 @@ static void groundThroughThreeJoints(MiddleJoint state)
             path[4].from_node == last && path[4].to_node == input_local &&
             path.back().type == Wire::WIRE_TILE_PIN && path.back().local == input_local,
             "Grounding must return the exact physical jump and every sink Crossbar arc");
-    require(target.cb.joint_busy.jump == before, "Grounding left a branch leased");
+    require(target.cb.joint_busy.nodes == before, "Grounding left a branch leased");
     const auto same_crossbar = pnr::dockGrounding(target, landing_node, {}, target, pins);
     require(same_crossbar.success && same_crossbar.fragments.size() == 5,
             "a blocked departure hid typed Grounding on the anchor Crossbar");
@@ -112,7 +112,7 @@ static void groundTypedAcrossTwoRelays()
     route.insert(route.end(), docked.fragments.begin(), docked.fragments.end());
     mesh.store(task, std::move(route));
     for (int joint : joints)
-        require(mesh.tile(sink).cb.joint_busy.jump.testBit(joint),
+        require(mesh.tile(sink).cb.joint_busy.nodes.testBit(joint),
                 "the two-relay route omitted a terminal JOINT lease");
     mesh.audit();
 }
@@ -130,10 +130,10 @@ void case31()
     const Coord start{0, 2}, outside{3, 2}, boundary{4, 2}, sink{9, 2};
     auto task = connection(m, start, sink);
     const auto proposed = m.line({start, outside, boundary, {4, 5}, {6, 5}, {7, 4}, sink});
-    m.tile(outside).cb_type->dst_src[landing_node].jump.clearBit(proposed[2].jump);
+    m.tile(outside).cb_type->dst_src[landing_node].nodes.clearBit(proposed[2].jump);
     const auto &relay = proposed[5];
     constexpr int free_joint = background_joint + 1;
-    m.tile(relay.from).cb_type->dst_src[landing_node].jump.clearBit(relay.jump);
+    m.tile(relay.from).cb_type->dst_src[landing_node].nodes.clearBit(relay.jump);
     m.arc(relay.from, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_JOINT, background_joint);
     m.arc(relay.from, fpga::CB_NODE_JOINT, background_joint, fpga::CB_NODE_SRC, relay.jump);
     m.arc(relay.from, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_JOINT, free_joint);

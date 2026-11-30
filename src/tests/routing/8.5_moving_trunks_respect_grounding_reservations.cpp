@@ -53,14 +53,14 @@ void checkGroundingReservations(bool compact)
     std::string reason;
     const bool first_complete = router.moveUnfinishedTrunk(first, nullptr, &reason);
     require(first_complete, reason);
-    require(!tile.cb.joint_busy.jump.testBit(shared_joint),
+    require(!tile.cb.joint_busy.nodes.testBit(shared_joint),
             compact ? "compact Grounding borrowed another packed input's mandatory JOINT"
                     : "typed Grounding borrowed another packed input's mandatory JOINT");
     expectPath(mesh.route(first), {bypass, mesh.pin(target, input_local, false)});
     const bool second_complete = router.moveUnfinishedTrunk(second, nullptr, &reason);
     require(second_complete, reason);
     expectPath(mesh.route(second), {second_jump, mesh.pin(target, secondary_local, false)});
-    require(tile.cb.joint_busy.jump.testBit(shared_joint),
+    require(tile.cb.joint_busy.nodes.testBit(shared_joint),
             "the second input did not use its reserved JOINT");
     mesh.audit();
 }

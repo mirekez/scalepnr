@@ -86,34 +86,34 @@ struct Region
         switch (kind)
         {
         case 0:
-            cb.local_src[from].jump.setBit(to);
+            cb.local_src[from].nodes.setBit(to);
             break;
         case 1:
-            cb.local_joint[from].joint.setBit(to);
+            cb.local_joint[from].nodes.setBit(to);
             break;
         case 2:
-            cb.local_local[from].local.setBit(to);
+            cb.local_local[from].nodes.setBit(to);
             break;
         case 3:
-            cb.dst_src[from].jump.setBit(to);
+            cb.dst_src[from].nodes.setBit(to);
             break;
         case 4:
-            cb.dst_joint[from].joint.setBit(to);
+            cb.dst_joint[from].nodes.setBit(to);
             break;
         case 5:
-            cb.dst_local[from].local.setBit(to);
+            cb.dst_local[from].nodes.setBit(to);
             break;
         case 6:
-            cb.joint_src[from].jump.setBit(to);
+            cb.joint_src[from].nodes.setBit(to);
             break;
         case 7:
-            cb.joint_joint[from].joint.setBit(to);
+            cb.joint_joint[from].nodes.setBit(to);
             break;
         case 8:
-            cb.joint_local[from].local.setBit(to);
+            cb.joint_local[from].nodes.setBit(to);
             break;
         case 9:
-            cb.src_joint[from].joint.setBit(to);
+            cb.src_joint[from].nodes.setBit(to);
             break;
         }
 
@@ -190,12 +190,12 @@ struct Region
             else
                 t.cb_type = &device.cb_types[empty_id];
             t.cb.type = t.cb_type;
-            t.cb.local_busy.local = mask(row[5][0]);
-            t.cb.joint_busy.jump = mask(row[5][1]);
-            t.cb.src_busy.jump = mask(row[5][2]);
-            t.cb.dst_busy.jump = mask(row[5][3]);
+            t.cb.local_busy.nodes = mask(row[5][0]);
+            t.cb.joint_busy.nodes = mask(row[5][1]);
+            t.cb.src_busy.nodes = mask(row[5][2]);
+            t.cb.dst_busy.nodes = mask(row[5][3]);
             t.pin_state.leased_nodes = mask(row[6]);
-            t.cb.src_deadend.jump = mask(row[7]);
+            t.cb.src_deadend.nodes = mask(row[7]);
             t.incoming_dst_nodes = mask(row[8]);
         }
 
@@ -213,7 +213,7 @@ struct Region
                 link.delta = b.coord - a.coord;
                 link.target_tile_coord = true;
                 link.target_cb_type_id = b.cb_type->type_id;
-                link.dsts.jump.setBit(dst);
+                link.dsts.nodes.setBit(dst);
                 a.cb_type->dst_by_src[src].push_back(link);
             }
 
@@ -421,25 +421,25 @@ struct Region
         if (x != u || y != v)
             return false;
         if (k == 0 && l == 3)
-            return cb.local_src[n].jump.testBit(m);
+            return cb.local_src[n].nodes.testBit(m);
         if (k == 0 && l == 1)
-            return cb.local_joint[n].joint.testBit(m);
+            return cb.local_joint[n].nodes.testBit(m);
         if (k == 0 && l == 0)
-            return cb.local_local[n].local.testBit(m);
+            return cb.local_local[n].nodes.testBit(m);
         if (k == 4 && l == 3)
-            return cb.dst_src[n].jump.testBit(m);
+            return cb.dst_src[n].nodes.testBit(m);
         if (k == 4 && l == 1)
-            return cb.dst_joint[n].joint.testBit(m);
+            return cb.dst_joint[n].nodes.testBit(m);
         if (k == 4 && l == 0)
-            return cb.dst_local[n].local.testBit(m);
+            return cb.dst_local[n].nodes.testBit(m);
         if (k == 1 && l == 3)
-            return cb.joint_src[n].jump.testBit(m);
+            return cb.joint_src[n].nodes.testBit(m);
         if (k == 1 && l == 1)
-            return cb.joint_joint[n].joint.testBit(m);
+            return cb.joint_joint[n].nodes.testBit(m);
         if (k == 1 && l == 0)
-            return cb.joint_local[n].local.testBit(m);
+            return cb.joint_local[n].nodes.testBit(m);
         if (k == 3 && l == 1)
-            return cb.src_joint[n].joint.testBit(m);
+            return cb.src_joint[n].nodes.testBit(m);
         return false;
     }
 

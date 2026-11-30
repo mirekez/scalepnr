@@ -174,13 +174,13 @@ void moving_source_physical_tile_reentry() {
         } else {
             check(a.x == point.x && a.y == point.y, "unexpected cross-box internal arc");
             if (a.kind == fpga::CB_NODE_LOCAL && point.kind == fpga::CB_NODE_SRC)
-                cb.local_src[a.node].jump.setBit(point.node);
+                cb.local_src[a.node].nodes.setBit(point.node);
             else if (a.kind == fpga::CB_NODE_DST && point.kind == fpga::CB_NODE_SRC)
-                cb.dst_src[a.node].jump.setBit(point.node);
+                cb.dst_src[a.node].nodes.setBit(point.node);
             else if (a.kind == fpga::CB_NODE_DST && point.kind == fpga::CB_NODE_LOCAL)
-                cb.dst_local[a.node].local.setBit(point.node);
+                cb.dst_local[a.node].nodes.setBit(point.node);
             else if (a.kind == fpga::CB_NODE_LOCAL && point.kind == fpga::CB_NODE_LOCAL)
-                cb.local_local[a.node].local.setBit(point.node);
+                cb.local_local[a.node].nodes.setBit(point.node);
             else check(false, "unexpected captured internal arc");
         }
     }
@@ -239,7 +239,7 @@ void moving_source_physical_tile_reentry() {
     input.local = 3999;
     auto& grounding_cb = *device.getTile(input.from.x, input.from.y)->cb_type;
     grounding_cb.rememberNodeName(fpga::CB_NODE_LOCAL, input.local, "second_arrival_pin");
-    grounding_cb.dst_local[3848].local.setBit(input.local);
+    grounding_cb.dst_local[3848].nodes.setBit(input.local);
     grounding_cb.rebuildOutgoingSrcs();
     check(fpga::routeUnboundNetFromSource(net, endpoints, output, input, {}, 512, 200, {}, incoming),
           "Repair could not ground at the legal second Tile entrance");

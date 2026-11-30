@@ -1481,10 +1481,10 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         if (at == branch_index.branches_by_tile.end())
             continue;
         const NodeMask pins = routeTileInputNodes(*tile, *task.to, task.to_port) &
-            ~(tile->pin_state.leased_nodes | tile->cb.local_busy.local);
+            ~(tile->pin_state.leased_nodes | tile->cb.local_busy.nodes);
         if (pins == NodeMask{})
             continue;
-        const NodeMask unavailable = tile->cb.joint_busy.jump |
+        const NodeMask unavailable = tile->cb.joint_busy.nodes |
             fpga::packedInputJointReservations(*tile, task.to, task.to_port);
         const auto usable_arrival = std::ranges::find_if(at->second, [&](size_t index)
         {
@@ -1492,7 +1492,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             return pins.for_each_set_bit([&](int pin)
             {
                 return localSearch(*tile->cb_type, LocalSearchDirection::input,
-                    pin, arrival.dst, unavailable | tile->cb.joint_dst_deadend.joint).has_value();
+                    pin, arrival.dst, unavailable | tile->cb.joint_dst_deadend.nodes).has_value();
             });
         });
         if (usable_arrival == at->second.end())
@@ -1522,10 +1522,10 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         route_preemption_enabled && fanout_preemption_enabled && !isIOBEndpoint(*task.to))
     {
         Tile &tile = *sink_crossbar;
-        const auto unavailable = tile.cb.joint_busy.jump | tile.cb.joint_dst_deadend.joint |
+        const auto unavailable = tile.cb.joint_busy.nodes | tile.cb.joint_dst_deadend.nodes |
             fpga::packedInputJointReservations(tile, task.to, task.to_port);
         const NodeMask pins = routeTileInputNodes(tile, *task.to, task.to_port) &
-            ~(tile.pin_state.leased_nodes | tile.cb.local_busy.local);
+            ~(tile.pin_state.leased_nodes | tile.cb.local_busy.nodes);
         NodeMask occupied_entries;
         const bool free_entry = pins.for_each_set_bit([&](int pin)
         {
@@ -1533,7 +1533,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             {
                 if (unavailable.testBit(entry.joint) || unavailable.testBit(entry.joint2))
                     continue;
-                if (!tile.cb.dst_busy.jump.testBit(entry.dst))
+                if (!tile.cb.dst_busy.nodes.testBit(entry.dst))
                     return true;
                 occupied_entries.setBit(entry.dst);
             }

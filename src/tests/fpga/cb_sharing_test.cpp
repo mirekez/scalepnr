@@ -20,16 +20,16 @@ fpga::CBType makeType(bool reverse, unsigned seed)
     for (int i = 0; i < 16; ++i) {
         int node = reverse ? 15 - i : i;
         auto bit = NodeMask{0, 1} << (node * 239);
-        type.local_src[node].jump = bit;
-        type.local_joint[node].joint = bit;
-        type.local_local[node].local = bit;
-        type.src_joint[node].joint = bit;
-        type.joint_src[node].jump = bit;
-        type.joint_local[node].local = bit;
-        type.joint_joint[node].joint = bit;
-        type.dst_src[node].jump = bit;
-        type.dst_local[node].local = bit;
-        type.dst_joint[node].joint = bit;
+        type.local_src[node].nodes = bit;
+        type.local_joint[node].nodes = bit;
+        type.local_local[node].nodes = bit;
+        type.src_joint[node].nodes = bit;
+        type.joint_src[node].nodes = bit;
+        type.joint_local[node].nodes = bit;
+        type.joint_joint[node].nodes = bit;
+        type.dst_src[node].nodes = bit;
+        type.dst_local[node].nodes = bit;
+        type.dst_joint[node].nodes = bit;
         type.rememberNodeName(fpga::CB_NODE_SRC, node, "ABC_SOURCE_" + std::to_string(node));
         type.rememberNodeName(fpga::CB_NODE_DST, node, "XYZ_ARRIVAL_" + std::to_string(node));
         type.rememberConnName(fpga::CB_NODE_DST, node, fpga::CB_NODE_SRC, node,
@@ -38,7 +38,7 @@ fpga::CBType makeType(bool reverse, unsigned seed)
     fpga::CBType::ResolvedJump jump;
     jump.delta = {1, static_cast<int>(seed % 3)};
     jump.target_cb_type_id = static_cast<uint16_t>(seed);
-    jump.dsts.jump = NodeMask{0, 1} << 3000;
+    jump.dsts.nodes = NodeMask{0, 1} << 3000;
     jump.dst_wires[3000] = "XYZ_REMOTE_ARRIVAL";
     type.dst_by_src[0].push_back(jump);
     fpga::CBType::ResolvedLocal local;
@@ -82,11 +82,11 @@ void checkSubtypeSharing()
     }
     // Destroying the temporary hash index cannot destroy any published table.
     const auto& original = types[0];
-    require(original.dst_src[15].jump != NodeMask{}, "pool destruction lost routing data");
+    require(original.dst_src[15].nodes != NodeMask{}, "pool destruction lost routing data");
     auto changed = types[1];
     require(changed.dst_src.values.sharesStorageWith(original.dst_src.values), "subtype copying deep-copied masks");
-    changed.dst_src[15].jump = {};
-    require(original.dst_src[15].jump != NodeMask{}, "mask override corrupted another subtype");
+    changed.dst_src[15].nodes = {};
+    require(original.dst_src[15].nodes != NodeMask{}, "mask override corrupted another subtype");
     require(!changed.dst_src.values.sharesStorageWith(original.dst_src.values), "mask mutation failed to detach");
     require(changed.dst_local.values.sharesStorageWith(original.dst_local.values), "mask override detached unrelated tables");
     changed.conn_names[{fpga::CB_NODE_DST, 0, fpga::CB_NODE_SRC, 0}][0].to = "OVERRIDE";
@@ -162,7 +162,7 @@ void checkRebuildAndFullMaskEquality()
     copy.rebuildOutgoingSrcs();
     copy.shareCommonData(pool);
     require(copy.dsts_reaching_src.values.sharesStorageWith(base.dsts_reaching_src.values), "equal rebuilt masks did not share");
-    copy.dst_src[0].jump |= NodeMask{0, 1} << 4095;
+    copy.dst_src[0].nodes |= NodeMask{0, 1} << 4095;
     copy.shareCommonData(pool);
     require(!copy.dst_src.values.sharesStorageWith(base.dst_src.values), "highest mask bit was ignored");
     copy = base;

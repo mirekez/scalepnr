@@ -1,4 +1,6 @@
 #include "Mesh.h"
+#include "FastSearch.h"
+#include "LocalSearch.h"
 #include "RouteTileVisit.h"
 
 #include <algorithm>
@@ -59,7 +61,7 @@ void checkLocalRelayGrounding(bool owned_relay, size_t docking_budget)
                    edge.from_node_type == CB_NODE_LOCAL && edge.from_node == relay &&
                    edge.to_node_type == CB_NODE_LOCAL && edge.to_node == input_local;
         }), "route did not record the typed LOCAL-to-LOCAL arc");
-        require(mesh.tile(sink).cb.local_busy.local.testBit(relay), "route did not lease its LOCAL relay");
+        require(mesh.tile(sink).cb.local_busy.nodes.testBit(relay), "route did not lease its LOCAL relay");
         fpga::releaseRouteLeases(result);
         result.insert(result.begin(), mesh.pin(source, output_local, true));
         mesh.store(task, std::move(result));
@@ -126,7 +128,7 @@ void checkJointDstDeadend(bool reserved_predecessor)
     if (reserved_predecessor)
         reserved.setBit(predecessor_joint);
     else
-        tile.cb.local_busy.local.setBit(relay);
+        tile.cb.local_busy.nodes.setBit(relay);
     NodeMask pins;
     pins.setBit(input_local);
     auto probe = [&](size_t allowance)
@@ -134,22 +136,22 @@ void checkJointDstDeadend(bool reserved_predecessor)
         return pnr::dockGrounding(mesh.tile(source), output_local, {}, tile, pins,
             -1, GROUNDING_RADIUS, false, reserved, nullptr, true, false, &allowance);
     };
-    require(!probe(1).success && !tile.cb.joint_dst_deadend.joint.testBit(joint),
+    require(!probe(1).success && !tile.cb.joint_dst_deadend.nodes.testBit(joint),
             "exhausted Grounding marked a JOINT without completing its visit");
     {
         const pnr::RouteTileVisit prior_hop{&tile};
-        require(!probe(64).success && !tile.cb.joint_dst_deadend.joint.testBit(joint),
+        require(!probe(64).success && !tile.cb.joint_dst_deadend.nodes.testBit(joint),
                 "a JOINT was marked while a previous hop could own its predecessor");
     }
-    require(!probe(64).success && tile.cb.joint_dst_deadend.joint.testBit(joint),
+    require(!probe(64).success && tile.cb.joint_dst_deadend.nodes.testBit(joint),
             "an exhausted JOINT with an unavailable predecessor was not marked");
     tile.cb.restoreLeases(free_state);
     reserved = {};
-    require(tile.cb.joint_dst_deadend.joint.testBit(joint) && !probe(64).success,
+    require(tile.cb.joint_dst_deadend.nodes.testBit(joint) && !probe(64).success,
             "Grounding reused a learned JOINT deadend after removing the blocker");
 }
 
-// Verify the two node banks and cycle detection in both mask widths.
+// Verify candidate order, live occupancy and cycle detection in both mask widths.
 // Called by case32() for compact and wide Crossbar types.
 void checkTypedSearchNodeBanks(bool wide)
 {
@@ -159,15 +161,29 @@ void checkTypedSearchNodeBanks(bool wide)
     tile.coord = {0, 0};
     tile.cb_type = tile.cb.type = &type;
     constexpr int sink = 4094, relay = 1000, dst = 3500, first = 60, second = 61;
+    constexpr int local_pin = 4093, first_src = 2180, second_src = 2181, third_src = 2182;
     if (wide)
+    {
         for (int node = 0; node < 270; ++node)
+        {
             type.local_input_nodes.setBit(node);
-    type.dst_local[dst].local.setBit(relay);
-    type.local_local[sink].local.setBit(relay);
+            type.rememberNodeName(CB_NODE_DST, node, "DST_" + std::to_string(node));
+        }
+    }
+    type.dst_local[dst].nodes.setBit(relay);
+    constexpr int first_terminal = 63, second_terminal = 64;
+    type.dst_joint[dst].nodes.setBit(first_terminal);
+    type.dst_joint[dst].nodes.setBit(second_terminal);
+    type.joint_local[first_terminal].nodes.setBit(local_pin);
+    type.joint_local[second_terminal].nodes.setBit(local_pin);
+    auto &sources = type.local_src[local_pin].nodes;
+    for (int src : {first_src, second_src, third_src})
+        sources.setBit(src);
+    type.local_local[sink].nodes.setBit(relay);
     for (int joint : {first, second})
     {
-        type.local_joint[relay].joint.setBit(joint);
-        type.joint_local[joint].local.setBit(sink);
+        type.local_joint[relay].nodes.setBit(joint);
+        type.joint_local[joint].nodes.setBit(sink);
     }
 
     int arrivals = 0;
@@ -183,9 +199,39 @@ void checkTypedSearchNodeBanks(bool wide)
         [](const auto &, const auto &) { return true; }, [](const auto &) {}, false};
     require(!pnr::fullSearch(search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}) && arrivals == 2,
             "a node visited on one sibling path remained marked on the next path");
-    require(type.size == wide && type.bankNodeNumber(CB_NODE_DST, dst) == 0 &&
-                type.bankNodeNumber(CB_NODE_LOCAL, relay) == (wide ? 270 : 0),
+    require(type.size == wide && type.bankNodeNumber(CB_NODE_DST, dst) == (wide ? 270 : 0) &&
+                type.bankNodeNumber(CB_NODE_LOCAL, relay) == (wide ? 270 : 0) &&
+                type.bankNodeNumber(CB_NODE_SRC, first_src) == (wide ? 271 : 1),
             "typed Grounding assigned the wrong mask width or mixed node banks");
+
+    static_assert(sizeof(CBNode) == 1);
+    const auto &jump = type.node_to_deltanum[type.bankNodeNumber(CB_NODE_SRC, first_src)];
+    require(jump.delta_x == -8 && jump.delta_y == -8 && jump.num == 4,
+            "the compact SRC number did not resolve to its signed offsets and lane");
+
+    NodeMask blocked;
+    blocked.setBit(first_terminal);
+    const auto path = pnr::localSearch(type, pnr::LocalSearchDirection::input,
+                                      local_pin, dst, blocked);
+    require(path && path->joint == second_terminal && path->joint2 == -1,
+            "localSearch skipped the only free JOINT in its selected bank");
+
+    pnr::FastSearchCursor cursor;
+    NodeMask available = sources;
+    require(pnr::fastSearch(type, {0, 1}, cursor, available) == first_src,
+            "fastSearch did not preserve numeric lane order within one direction");
+    available.clearBit(second_src);
+    require(pnr::fastSearch(type, {0, 1}, cursor, available) == third_src &&
+                pnr::fastSearch(type, {0, 1}, cursor, available) == -1,
+            "fastSearch retried a consumed or newly occupied SRC");
+
+    std::vector<int> visited;
+    require(pnr::fullSearch(type, CB_NODE_SRC, sources, [&](int src)
+        {
+            visited.push_back(src);
+            return src == second_src;
+        }) && visited == std::vector<int>{first_src, second_src},
+        "fullSearch did not stop at the accepted SRC in its selected bank");
 }
 
 } // namespace

@@ -55,8 +55,8 @@ void case722()
     expectPath(mesh.route(trigger), expected_trigger);
     expectPath(mesh.route(other_input), expected_input);
     expectPath(mesh.route(trunk), trunk_route);
-    require(!mesh.tile(fork).cb.src_busy.jump.testBit(rejected_jump.jump) &&
-            !mesh.tile(rejected).cb.dst_busy.jump.testBit(landing_node) &&
+    require(!mesh.tile(fork).cb.src_busy.nodes.testBit(rejected_jump.jump) &&
+            !mesh.tile(rejected).cb.dst_busy.nodes.testBit(landing_node) &&
             !mesh.tile(rejected).isPinNodeLeased(input_local),
             "the rejected trigger left its private leases behind");
     mesh.audit();

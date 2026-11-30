@@ -2,6 +2,7 @@
 
 #include "Tile.h"
 #include "RouteSearchBudget.h"
+#include "SearchNodeMask.h"
 
 namespace pnr
 {
@@ -15,28 +16,30 @@ static bool visitCompactLocalPaths(fpga::CBType &type, LocalSearchDirection dire
 {
     const bool output = direction == LocalSearchDirection::output;
     type.ensureDerivedMasks();
-    const bool direct = output ? type.local_src.get(local).jump.testBit(jump)
-                               : type.dst_local.get(jump).local.testBit(local);
+    const bool direct = output ? type.local_src.get(local).nodes.testBit(jump)
+                               : type.dst_local.get(jump).nodes.testBit(local);
     if (direct && visit({}))
         return true;
 
-    const NodeMask &start = output ? type.local_joint.get(local).joint
-                                   : type.dst_joint.get(jump).joint;
-    const NodeMask &end = output ? type.src_reachable_joints.get(jump).joint
-                                 : type.local_reachable_joints.get(local).joint;
+    const NodeMask &start = output ? type.local_joint.get(local).nodes
+                                   : type.dst_joint.get(jump).nodes;
+    const NodeMask &end = output ? type.src_reachable_joints.get(jump).nodes
+                                 : type.local_reachable_joints.get(local).nodes;
     const NodeMask available_start = start & ~blocked_joints;
     const NodeMask available_end = end & ~blocked_joints;
     const bool shortest_first = order == LocalPathOrder::shortest_first;
-    if (shortest_first && (available_start & available_end).for_each_set_bit(
+    if (shortest_first && forEachSearchNode(type, fpga::CB_NODE_JOINT,
+            available_start & available_end,
             [&](int joint) { return visit({joint}); }))
         return true;
 
-    return available_start.for_each_set_bit(
+    return forEachSearchNode(type, fpga::CB_NODE_JOINT, available_start,
         [&](int first)
         {
             if (!shortest_first && available_end.testBit(first) && visit({first}))
                 return true;
-            return (type.joint_joint.get(first).joint & available_end).for_each_set_bit(
+            return forEachSearchNode(type, fpga::CB_NODE_JOINT,
+                type.joint_joint.get(first).nodes & available_end,
                 [&](int second) { return visit({second, first}); });
         });
 }
@@ -96,28 +99,30 @@ bool localSearch(const fpga::CBState &state, int local)
     RouteSearchBudget::enterSearch(&budget);
     state.type->ensureDerivedMasks();
     const fpga::CBType &type = *state.type;
-    const NodeMask unavailable = state.src_busy.jump | state.src_deadend.jump;
+    const NodeMask unavailable = state.src_busy.nodes | state.src_deadend.nodes;
     const auto has_free_jump = [&](NodeMask sources)
     {
-        return (sources & ~unavailable).for_each_set_bit(
+        return forEachSearchNode(type, fpga::CB_NODE_SRC, sources & ~unavailable,
             [&](int src)
             {
                 return RouteSearchBudget::expired(&budget) || !type.dst_by_src.get(src).empty();
             });
     };
-    if (has_free_jump(type.local_src.get(local).jump))
+    if (has_free_jump(type.local_src.get(local).nodes))
         return !RouteSearchBudget::expired(&budget);
 
-    const NodeMask free_joints = ~state.joint_busy.jump;
-    const bool found = (type.local_joint.get(local).joint & free_joints).for_each_set_bit(
+    const NodeMask free_joints = ~state.joint_busy.nodes;
+    const bool found = forEachSearchNode(type, fpga::CB_NODE_JOINT,
+        type.local_joint.get(local).nodes & free_joints,
         [&](int first)
         {
-            if (has_free_jump(type.joint_reachable_srcs.get(first).jump))
+            if (has_free_jump(type.joint_reachable_srcs.get(first).nodes))
                 return true;
-            return (type.joint_joint.get(first).joint & free_joints).for_each_set_bit(
+            return forEachSearchNode(type, fpga::CB_NODE_JOINT,
+                type.joint_joint.get(first).nodes & free_joints,
                 [&](int second)
                 {
-                    return has_free_jump(type.joint_reachable_srcs.get(second).jump);
+                    return has_free_jump(type.joint_reachable_srcs.get(second).nodes);
                 });
         });
     return !RouteSearchBudget::expired(&budget) && found;
@@ -159,8 +164,8 @@ localSearchEntries(fpga::CBType &type, int local)
     if (!paths.empty())
         return paths;
 
-    const NodeMask &incoming = type.dsts_reaching_local.get(local).jump;
-    incoming.for_each_set_bit(
+    const NodeMask &incoming = type.dsts_reaching_local.get(local).nodes;
+    forEachSearchNode(type, fpga::CB_NODE_DST, incoming,
         [&](int dst)
         {
             visitCompactLocalPaths(type, LocalSearchDirection::input, local, dst, {},
@@ -198,10 +203,10 @@ std::vector<LocalPath> localInputPaths(fpga::CBType &type, int local, int dst)
 bool canUseLocalInput(const fpga::CBState &state, int dst, int local,
                       LocalPath path, bool reuse_dst)
 {
-    return (reuse_dst || !state.dst_busy.jump.testBit(dst)) &&
-           !state.local_busy.local.testBit(local) &&
+    return (reuse_dst || !state.dst_busy.nodes.testBit(dst)) &&
+           !state.local_busy.nodes.testBit(local) &&
            terminalEntryAvoidsReservedJoints(path.joint, path.joint2,
-               state.joint_busy.jump | state.joint_dst_deadend.joint);
+               state.joint_busy.nodes | state.joint_dst_deadend.nodes);
 }
 
 // Apply an available DST-to-LOCAL lease in place.
@@ -212,12 +217,12 @@ bool leaseLocalInput(fpga::CBState &state, int dst, int local,
     if (!canUseLocalInput(state, dst, local, path, reuse_dst))
         return false;
 
-    state.dst_busy.jump.setBit(dst);
-    state.local_busy.local.setBit(local);
+    state.dst_busy.nodes.setBit(dst);
+    state.local_busy.nodes.setBit(local);
     if (path.joint >= 0)
-        state.joint_busy.jump.setBit(path.joint);
+        state.joint_busy.nodes.setBit(path.joint);
     if (path.joint2 >= 0)
-        state.joint_busy.jump.setBit(path.joint2);
+        state.joint_busy.nodes.setBit(path.joint2);
     return true;
 }
 
@@ -225,16 +230,16 @@ bool leaseLocalInput(fpga::CBState &state, int dst, int local,
 // Called by RouteDesign::routeOutTry().
 bool leaseLocalOutput(fpga::CBState &state, int src, LocalPath path)
 {
-    if (state.src_busy.jump.testBit(src) ||
+    if (state.src_busy.nodes.testBit(src) ||
         !terminalEntryAvoidsReservedJoints(path.joint, path.joint2,
-                                           state.joint_busy.jump))
+                                           state.joint_busy.nodes))
         return false;
 
-    state.src_busy.jump.setBit(src);
+    state.src_busy.nodes.setBit(src);
     if (path.joint >= 0)
-        state.joint_busy.jump.setBit(path.joint);
+        state.joint_busy.nodes.setBit(path.joint);
     if (path.joint2 >= 0)
-        state.joint_busy.jump.setBit(path.joint2);
+        state.joint_busy.nodes.setBit(path.joint2);
     return true;
 }
 
@@ -246,16 +251,16 @@ bool targetDstCanEnterPin(const fpga::Tile &tile, int dst, NodeMask pins,
                           bool reuse_dst)
 {
     if (!tile.cb_type || dst < 0 || dst >= CB_MAX_NODES ||
-        (!reuse_dst && tile.cb.dst_busy.jump.testBit(dst)))
+        (!reuse_dst && tile.cb.dst_busy.nodes.testBit(dst)))
         return false;
 
-    return (pins & ~(tile.pin_state.leased_nodes | tile.cb.local_busy.local))
-        .for_each_set_bit(
+    return forEachSearchNode(*tile.cb_type, fpga::CB_NODE_LOCAL,
+        pins & ~(tile.pin_state.leased_nodes | tile.cb.local_busy.nodes),
             [&](int pin)
             {
                 return localSearch(*tile.cb_type, LocalSearchDirection::input,
-                                   pin, dst, tile.cb.joint_busy.jump |
-                                      tile.cb.joint_dst_deadend.joint).has_value();
+                                   pin, dst, tile.cb.joint_busy.nodes |
+                                      tile.cb.joint_dst_deadend.nodes).has_value();
             });
 }
 
@@ -269,8 +274,8 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
         return false;
 
     const NodeMask &incoming = tile.incoming_dst_nodes;
-    const NodeMask unavailable = reserved_joints | tile.cb.joint_dst_deadend.joint;
-    return pins.for_each_set_bit(
+    const NodeMask unavailable = reserved_joints | tile.cb.joint_dst_deadend.nodes;
+    return forEachSearchNode(*tile.cb_type, fpga::CB_NODE_LOCAL, pins,
         [&](int pin)
         {
             for (const auto &entry : localSearchEntries(*tile.cb_type, pin))
@@ -285,14 +290,14 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
                 return true;
 
             // Full Grounding checks the entire chain when the forward trace is in range.
-            const auto last = tile.cb_type->local_reachable_joints.get(pin).joint & ~unavailable;
+            const auto last = tile.cb_type->local_reachable_joints.get(pin).nodes & ~unavailable;
             if (last != NodeMask{})
             {
                 for (const auto &[joint, row] : tile.cb_type->joint_joint.values)
-                    if (!unavailable.testBit(joint) && (row.joint & last) != NodeMask{})
+                    if (!unavailable.testBit(joint) && (row.nodes & last) != NodeMask{})
                         return true;
                 for (const auto &[local, row] : tile.cb_type->local_joint.values)
-                    if ((row.joint & last) != NodeMask{})
+                    if ((row.nodes & last) != NodeMask{})
                         return true;
             }
 
@@ -306,7 +311,7 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
 bool hasLocalGroundingPredecessor(const fpga::CBType &type, int pin)
 {
     for (const auto &[local, row] : type.local_local.values)
-        if (local != pin && row.local.testBit(pin))
+        if (local != pin && row.nodes.testBit(pin))
             return true;
     return false;
 }

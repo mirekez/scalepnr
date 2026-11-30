@@ -90,9 +90,9 @@ struct Fixture {
     edge({0,1},{1,1},300,100,200,true);
     edge({1,1},{2,1},200,246,20);
     auto &cross=*device.getTile(1,1)->cb_type;
-    cross.dst_src[200].jump.clearBit(246);
-    cross.dst_joint[200].joint.setBit(33);
-    cross.joint_src[33].jump.setBit(246);
+    cross.dst_src[200].nodes.clearBit(246);
+    cross.dst_joint[200].nodes.setBit(33);
+    cross.joint_src[33].nodes.setBit(246);
     name(*device.getTile(1,1),fpga::CB_NODE_JOINT,33);
     edge({2,1},{3,1},20,140,220); terminal({3,1},220);
     if(with_bypass) {
@@ -104,8 +104,8 @@ struct Fixture {
     edge({0,1},{4,2},300,102,222,true); terminal({4,2},222);
     edge({0,0},{1,0},300,110,210,true); terminal({1,0},210);
     edge({1,0},{1,1},210,111,201);
-    cross.dst_joint[201].joint.setBit(33);
-    cross.joint_local[33].local.setBit(80);
+    cross.dst_joint[201].nodes.setBit(33);
+    cross.joint_local[33].nodes.setBit(80);
     for (auto &cb:device.cb_types) cb.rebuildOutgoingSrcs();
     device.rebuildIncomingDstMasks();
   }
@@ -118,15 +118,15 @@ struct Fixture {
     auto &cb=*t.cb_type;
     name(t,takeoff?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST,input);
     name(t,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
-    if(takeoff) cb.local_src[input].jump.setBit(src);
-    else cb.dst_src[input].jump.setBit(src);
+    if(takeoff) cb.local_src[input].nodes.setBit(src);
+    else cb.dst_src[input].nodes.setBit(src);
     fpga::CBType::ResolvedJump jump{};
     jump.delta=b-a; jump.target_tile_coord=true;
-    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.jump.setBit(dst);
+    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.nodes.setBit(dst);
     cb.dst_by_src[src].push_back(jump);
   }
   void terminal(fpga::Coord c,int dst) {
-    device.getTile(c.x,c.y)->cb_type->dst_local[dst].local.setBit(80);
+    device.getTile(c.x,c.y)->cb_type->dst_local[dst].nodes.setBit(80);
   }
   rtl::Inst *cell(const std::string &label,fpga::Coord c,int pos=0) {
     auto &type=cells.emplace_back(); type.name=label; type.type="LUT6";
@@ -181,8 +181,8 @@ struct Fixture {
     require(complete(*signal,*owner) && complete(*signal,*stable) &&
             complete(*signal,*sibling) && complete(*request,*request_trunk) &&
             complete(*request,*request_sink),"shared-input dependency left an incomplete route");
-    require(device.getTile(1,1)->cb.src_busy.jump.testBit(180) &&
-            device.getTile(1,2)->cb.src_busy.jump.testBit(181),"owner repair did not use the bypass");
+    require(device.getTile(1,1)->cb.src_busy.nodes.testBit(180) &&
+            device.getTile(1,2)->cb.src_busy.nodes.testBit(181),"owner repair did not use the bypass");
     const auto &repaired=*route(*signal,*owner);
     const auto &reused=*route(*signal,*sibling);
     // Full-flow ownership reconciliation can promote shared fragments because
@@ -216,7 +216,7 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
   f.run({f.owner,f.stable});
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.stable),
           "initial routes did not complete");
-  require(f.device.getTile(1,1)->cb.joint_busy.jump.testBit(33),"initial owner did not use contested transit");
+  require(f.device.getTile(1,1)->cb.joint_busy.nodes.testBit(33),"initial owner did not use contested transit");
   f.audit();
   f.request=f.connect(*f.request_source,*f.request_trunk);
   f.connect(*f.source,*f.sibling); f.connect(*f.request_source,*f.request_sink);
@@ -248,7 +248,7 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
       const auto owners=fpga::findNetOwnersByNode(
           *f.device.getTile(3,1), fpga::CB_NODE_LOCAL, 80);
       require(!f.device.getTile(3,1)->isPinNodeLeased(80) &&
-              !f.device.getTile(3,1)->cb.dst_busy.jump.testBit(220) && owners.empty() &&
+              !f.device.getTile(3,1)->cb.dst_busy.nodes.testBit(220) && owners.empty() &&
               f.tech.route.repair_restart_todo.empty(),
               "failed fresh trace retained the displaced Grounding or another same-stage attempt");
       require(f.source->tile.peer==f.device.getTile(0,1) &&
@@ -328,9 +328,9 @@ void fanout_private_grounding_repair_regression(bool direct_input) {
   Fixture f(false);
   auto &sink=*f.device.getTile(3,1);
   if (!direct_input) {
-    sink.cb_type->dst_local[220].local.clearBit(80);
-    sink.cb_type->dst_joint[220].joint.setBit(56);
-    sink.cb_type->joint_local[56].local.setBit(80);
+    sink.cb_type->dst_local[220].nodes.clearBit(80);
+    sink.cb_type->dst_joint[220].nodes.setBit(56);
+    sink.cb_type->joint_local[56].nodes.setBit(80);
     Fixture::name(sink,fpga::CB_NODE_JOINT,56);
   }
   f.edge({0,1},{0,2},300,190,290,true);
@@ -338,15 +338,15 @@ void fanout_private_grounding_repair_regression(bool direct_input) {
   f.edge({1,2},{2,2},291,192,292);
   f.edge({2,2},{3,1},292,193,221);
   if (direct_input) f.terminal({3,1},221);
-  else sink.cb_type->dst_joint[221].joint.setBit(56);
+  else sink.cb_type->dst_joint[221].nodes.setBit(56);
   for (auto &cb:f.device.cb_types) cb.rebuildOutgoingSrcs();
   f.device.rebuildIncomingDstMasks();
 
   f.run({f.owner,f.stable});
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.stable),
           "private-grounding fixture: initial routes did not complete");
-  require(f.device.getTile(1,1)->cb.joint_busy.jump.testBit(33) &&
-          sink.cb.dst_busy.jump.testBit(220) && !sink.cb.dst_busy.jump.testBit(221),
+  require(f.device.getTile(1,1)->cb.joint_busy.nodes.testBit(33) &&
+          sink.cb.dst_busy.nodes.testBit(220) && !sink.cb.dst_busy.nodes.testBit(221),
           "private-grounding fixture: initial owner did not take the old approach");
   f.audit();
 
@@ -363,7 +363,7 @@ void fanout_private_grounding_repair_regression(bool direct_input) {
     require(f.complete(*f.request,*f.request_sink) &&
             f.complete(*f.request,*f.request_trunk) && f.complete(*f.signal,*f.stable),
             "preempting or unaffected routes did not remain complete");
-    require(!sink.cb.dst_busy.jump.testBit(221),"alternative approach is not free");
+    require(!sink.cb.dst_busy.nodes.testBit(221),"alternative approach is not free");
     auto owners=fpga::findNetOwnersByNode(sink,fpga::CB_NODE_LOCAL,80);
     require(owners.size()==1 && owners.front().net==f.signal &&
             f.signal->routes[owners.front().binding_index].to==f.owner,
@@ -393,8 +393,8 @@ void fanout_private_grounding_repair_regression(bool direct_input) {
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.sibling) &&
           f.complete(*f.signal,*f.stable) && f.complete(*f.request,*f.request_trunk) &&
           f.complete(*f.request,*f.request_sink),"private grounding repair left an incomplete route");
-  require(sink.cb.dst_busy.jump.testBit(221),"repair did not use the alternative approach");
-  require(!sink.cb.dst_busy.jump.testBit(220),"repair retained the obsolete private input approach");
+  require(sink.cb.dst_busy.nodes.testBit(221),"repair did not use the alternative approach");
+  require(!sink.cb.dst_busy.nodes.testBit(220),"repair retained the obsolete private input approach");
   require(f.source->tile.peer==f.device.getTile(0,1) &&
           f.owner->tile.peer==&sink && f.sibling->tile.peer==&sink &&
           f.owner->pos==0 && f.sibling->pos==1 &&

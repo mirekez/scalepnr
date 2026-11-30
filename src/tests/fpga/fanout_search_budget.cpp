@@ -128,19 +128,19 @@ struct Fixture {
     auto &cb=*t.cb_type;
     name(t,takeoff?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST,local);
     name(t,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,arrival);
-    if (takeoff) cb.local_src[local].jump.setBit(src);
-    else cb.dst_src[local].jump.setBit(src);
+    if (takeoff) cb.local_src[local].nodes.setBit(src);
+    else cb.dst_src[local].nodes.setBit(src);
     const auto role=takeoff?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST;
     cb.rememberConnName(role,local,fpga::CB_NODE_SRC,src,
         *cb.nodeName(role,local),*cb.nodeName(fpga::CB_NODE_SRC,src));
     fpga::CBType::ResolvedJump jump{};
     jump.delta=b-a; jump.target_tile_coord=true;
-    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.jump.setBit(arrival);
+    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.nodes.setBit(arrival);
     cb.dst_by_src[src].push_back(jump);
   }
   void terminal(fpga::Coord c) {
     auto &cb=*device.getTile(c.x,c.y)->cb_type;
-    cb.dst_local[arrival].local.setBit(input);
+    cb.dst_local[arrival].nodes.setBit(input);
     cb.rememberConnName(fpga::CB_NODE_DST,arrival,fpga::CB_NODE_LOCAL,input,
         *cb.nodeName(fpga::CB_NODE_DST,arrival),*cb.nodeName(fpga::CB_NODE_LOCAL,input));
   }
@@ -183,7 +183,7 @@ static void basic_soft_failure_scheduler_regression()
 {
     Fixture fixture(10, true);
     auto &source_cb = *fixture.source->tile->cb_type;
-    source_cb.local_src[Fixture::output].jump.clearBit(Fixture::trunk_exit);
+    source_cb.local_src[Fixture::output].nodes.clearBit(Fixture::trunk_exit);
     source_cb.dst_by_src[Fixture::trunk_exit].clear();
 
     auto *driver = fixture.cell("independent_driver", {0, 2});
@@ -239,7 +239,7 @@ void fanout_search_budget_regression(int mode)
         // No-solution control: distinguish a capped attempt from full
         // exhaustion of the finite misleading exit.
         auto &cb = *f.device.getTile(0, 1)->cb_type;
-        cb.local_src[Fixture::output].jump.clearBit(Fixture::good_exit);
+        cb.local_src[Fixture::output].nodes.clearBit(Fixture::good_exit);
         cb.rebuildOutgoingSrcs();
     }
 
@@ -288,7 +288,7 @@ void fanout_search_budget_regression(int mode)
                                                  &limited) &&
                     limited,
                 "small source budget did not stop the unfinished trap search");
-        require(!f.device.getTile(0, 1)->cb.src_deadend.jump.testBit(
+        require(!f.device.getTile(0, 1)->cb.src_deadend.nodes.testBit(
                     Fixture::trap_exit),
                 "capped search incorrectly marked the unexplored trap dead");
     }
@@ -375,11 +375,11 @@ void fanout_search_budget_regression(int mode)
         require(!f.complete(f.last),
                 "reported failure despite a complete fanout");
         require(
-            !f.device.getTile(0, 1)->cb.src_busy.jump.testBit(Fixture::trap_exit),
+            !f.device.getTile(0, 1)->cb.src_busy.nodes.testBit(Fixture::trap_exit),
             "failed wandering suffix was committed");
         if (mode >= 3)
         {
-            require(f.device.getTile(0, 1)->cb.src_deadend.jump.testBit(
+            require(f.device.getTile(0, 1)->cb.src_deadend.nodes.testBit(
                         Fixture::trap_exit),
                     "fully exhausted trap was not remembered as a deadend");
             std::puts("BLOCKED CONTROL PASSED: capped search preserves the "
@@ -398,7 +398,7 @@ void fanout_search_budget_regression(int mode)
 
     require(mode < 3, "no-solution control unexpectedly routed the sink");
     require(f.complete(f.last), "fanout did not complete");
-    require(f.device.getTile(0, 1)->cb.src_busy.jump.testBit(Fixture::good_exit),
+    require(f.device.getTile(0, 1)->cb.src_busy.nodes.testBit(Fixture::good_exit),
             "fanout did not use the reference alternate exit");
     std::puts("PASSED: trunk and alternate fanout complete; fixed positions "
               "and node audit intact");

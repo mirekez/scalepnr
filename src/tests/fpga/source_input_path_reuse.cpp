@@ -31,7 +31,7 @@ void source_input_path_reuse_regression(bool conflict, bool banks) {
   if(conflict) {
     // Q exit 100 leaves this CE path free. Q exit 101 leases its SRC and
     // landing; reusing the saved CE path blindly would double-allocate them.
-    f.tile({2,0}).cb_type->dst_src[1500].jump.setBit(101);
+    f.tile({2,0}).cb_type->dst_src[1500].nodes.setBit(101);
     f.edge({0,0},{2,0},501,1900,1901);
     f.terminal({2,0},1901,63);
   } else f.terminal({2,0},1500,63);
@@ -48,7 +48,7 @@ void source_input_path_reuse_regression(bool conflict, bool banks) {
     t.cb_type->local_input_nodes.setBit(64);t.cb_type->local_output_nodes.setBit(142);
     SourceInputFixture::name(t,fpga::CB_NODE_LOCAL,64);
     SourceInputFixture::name(t,fpga::CB_NODE_LOCAL,142);
-    for(int n=0;n<32;++n)t.cb_type->local_src[142].jump.setBit(100+n);
+    for(int n=0;n<32;++n)t.cb_type->local_src[142].nodes.setBit(100+n);
     f.edge({6,2},{2,0},169,1504,1504,true);f.terminal({2,0},1504,64);
   }
   // The early bank's D has free incoming fabric but no connected driver.

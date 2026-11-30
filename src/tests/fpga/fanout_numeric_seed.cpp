@@ -78,7 +78,7 @@ struct Fixture {
     other_sink->conns[0].set(&other_source->conns[1]);
     auto &work=bunches.emplace_front(); work.reg=other_sink; work.size=work.size_comb=1;
     edge({0,0},{1,0},output_local,104,204,true);
-    device.getTile(1,0)->cb_type->dst_local[204].local.setBit(80);
+    device.getTile(1,0)->cb_type->dst_local[204].nodes.setBit(80);
     edge({0,1},{1,1},output_local,100,200,true);
     edge({1,1},{2,1},200,101,201,false);
     edge({2,1},{3,1},201,102,202,false);
@@ -88,18 +88,18 @@ struct Fixture {
       // (54,29) to (0,1). Only names and unrelated surrounding nets differ.
       auto &t=*device.getTile(0,1); auto &cb=*t.cb_type;
       for(int j:{22,8,23}) name(t,fpga::CB_NODE_JOINT,j);
-      cb.local_joint[163].joint.setBit(22);
-      cb.joint_joint[22].joint.setBit(8);
-      cb.joint_joint[8].joint.setBit(23);
+      cb.local_joint[163].nodes.setBit(22);
+      cb.joint_joint[22].nodes.setBit(8);
+      cb.joint_joint[8].nodes.setBit(23);
       if(edge_seed) {
-        cb.local_src[163].jump.clearBit(100);
-        cb.joint_src[23].jump.setBit(100);
-        device.getTile(1,1)->cb_type->dst_local[200].local.setBit(80);
+        cb.local_src[163].nodes.clearBit(100);
+        cb.joint_src[23].nodes.setBit(100);
+        device.getTile(1,1)->cb_type->dst_local[200].nodes.setBit(80);
         edge({1,1},{4,1},200,105,203,false);
-      } else cb.joint_local[23].local.setBit(1);
+      } else cb.joint_local[23].nodes.setBit(1);
     }
     for(auto [c,dst]:{std::pair{Coord{3,1},202},std::pair{Coord{4,1},203}}) {
-      auto &t=*device.getTile(c.x,c.y); t.cb_type->dst_local[dst].local.setBit(80);
+      auto &t=*device.getTile(c.x,c.y); t.cb_type->dst_local[dst].nodes.setBit(80);
       t.cb_type->rememberConnName(fpga::CB_NODE_DST,dst,fpga::CB_NODE_LOCAL,80,
           *t.cb_type->nodeName(fpga::CB_NODE_DST,dst),*t.cb_type->nodeName(fpga::CB_NODE_LOCAL,80));
     }
@@ -113,10 +113,10 @@ struct Fixture {
     auto &t=*device.getTile(a.x,a.y); auto &to=*device.getTile(b.x,b.y); auto &cb=*t.cb_type;
     const auto kind=output?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST;
     name(t,kind,local); name(t,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
-    if(output) cb.local_src[local].jump.setBit(src); else cb.dst_src[local].jump.setBit(src);
+    if(output) cb.local_src[local].nodes.setBit(src); else cb.dst_src[local].nodes.setBit(src);
     cb.rememberConnName(kind,local,fpga::CB_NODE_SRC,src,*cb.nodeName(kind,local),*cb.nodeName(fpga::CB_NODE_SRC,src));
     fpga::CBType::ResolvedJump j{}; j.delta=b-a; j.target_tile_coord=true;
-    j.target_cb_type_id=to.cb_type->type_id; j.dsts.jump.setBit(dst); cb.dst_by_src[src].push_back(j);
+    j.target_cb_type_id=to.cb_type->type_id; j.dsts.nodes.setBit(dst); cb.dst_by_src[src].push_back(j);
   }
   rtl::Inst *cell(const std::string &name,Coord c,int pos=0) {
     auto &type=cells.emplace_back(); type.name=name; type.type="LUT6";
@@ -187,14 +187,14 @@ void fanout_numeric_terminal_regression() {
     f.second->tile.set(&f.device.tile_grid[1*5+3]);
     f.second->coord={3,1}; f.second->pos=1;
     auto &cb=*tile.cb_type;
-    cb.dst_local[202].local.clearBit(80);
-    cb.dst_joint[202].joint.setBit(40);
+    cb.dst_local[202].nodes.clearBit(80);
+    cb.dst_joint[202].nodes.setBit(40);
     for(int j=0;j<joints;++j) {
       Fixture::name(tile,fpga::CB_NODE_JOINT,40+j);
-      if(j+1<joints) cb.joint_joint[40+j].joint.setBit(41+j);
+      if(j+1<joints) cb.joint_joint[40+j].nodes.setBit(41+j);
     }
-    cb.joint_local[39+joints].local.setBit(80);
-    cb.joint_local[40].local.setBit(1);
+    cb.joint_local[39+joints].nodes.setBit(80);
+    cb.joint_local[40].nodes.setBit(1);
     cb.rebuildOutgoingSrcs();
     f.seed(false);
     // Short terminals may be compacted by the committer. Expand only their
@@ -242,13 +242,13 @@ void fanout_numeric_terminal_regression() {
         tail.from_node==40 && tail.to_node_type==fpga::CB_NODE_LOCAL && tail.to_node==1 && !tail.shared,
         "branch did not add exactly the required joint-to-new-pin edge");
     require(f.first->wires.front().size()==original.size() &&
-        tile.cb.src_busy.jump==leased.src_busy.jump && tile.cb.dst_busy.jump==leased.dst_busy.jump &&
-        tile.cb.joint_busy.jump==leased.joint_busy.jump,"terminal reuse changed trunk resources");
+        tile.cb.src_busy.nodes==leased.src_busy.nodes && tile.cb.dst_busy.nodes==leased.dst_busy.nodes &&
+        tile.cb.joint_busy.nodes==leased.joint_busy.nodes,"terminal reuse changed trunk resources");
     f.audit();
     // Removing this suffix must clear its pin, not the shared joint chain.
     require(fpga::unrouteNetRoute(*f.net,1),"cannot unroute new terminal branch");
-    require(!tile.cb.local_busy.local.testBit(1) && !tile.pin_state.leased_nodes.testBit(1) &&
-        tile.cb.joint_busy.jump==leased.joint_busy.jump && fpga::isRouteComplete(f.first->wires.front()),
+    require(!tile.cb.local_busy.nodes.testBit(1) && !tile.pin_state.leased_nodes.testBit(1) &&
+        tile.cb.joint_busy.nodes==leased.joint_busy.nodes && fpga::isRouteComplete(f.first->wires.front()),
         "suffix cleanup damaged the sibling or leaked the new local");
     f.audit();
   }
@@ -260,7 +260,7 @@ void fanout_numeric_seed_regression(int mode) {
   if(mode!=3) require(f.tech.route.sourceTreeHasCompleteExit(*f.source,"O"),
       "BUG: a complete numeric trunk is rejected because it has no CROSSBAR fragments");
   if(mode==2) {
-    f.device.getTile(2,1)->cb_type->dst_src[201].jump.clearBit(103);
+    f.device.getTile(2,1)->cb_type->dst_src[201].nodes.clearBit(103);
     f.device.getTile(2,1)->cb_type->dst_by_src[103].clear();
     f.device.rebuildIncomingDstMasks();
   }

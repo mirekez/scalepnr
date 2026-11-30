@@ -80,11 +80,11 @@ struct Fixture {
     // The owner's old path uses JOINT33, preempted by the next Basic run.
     edge({0,0},{0,1},154,17,20,true);
     auto &cross=*device.getTile(0,1)->cb_type;
-    cross.dst_joint[20].joint.setBit(33);
-    cross.joint_src[33].jump.setBit(246);
+    cross.dst_joint[20].nodes.setBit(33);
+    cross.joint_src[33].nodes.setBit(246);
     name(*device.getTile(0,1),fpga::CB_NODE_JOINT,33);
     edge({0,1},{2,1},20,246,120);
-    cross.dst_src[20].jump.clearBit(246);
+    cross.dst_src[20].nodes.clearBit(246);
     edge({2,1},{4,3},120,140,220); terminal({4,3},220);
     edge({0,0},{5,4},154,102,223,true); terminal({5,4},223);
 
@@ -108,8 +108,8 @@ struct Fixture {
 
     edge({1,0},{1,1},154,111,210,true);
     edge({1,1},{0,1},210,112,201);
-    cross.dst_joint[201].joint.setBit(33);
-    cross.joint_local[33].local.setBit(94);
+    cross.dst_joint[201].nodes.setBit(33);
+    cross.joint_local[33].nodes.setBit(94);
 
     if(protected_takeoff) {
       if (extended) edge({4,1},{5,2},154,66,240,true);
@@ -144,21 +144,21 @@ struct Fixture {
     auto &cb=*t.cb_type;
     name(t,takeoff?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST,input);
     name(t,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
-    if(takeoff) cb.local_src[input].jump.setBit(src);
-    else cb.dst_src[input].jump.setBit(src);
+    if(takeoff) cb.local_src[input].nodes.setBit(src);
+    else cb.dst_src[input].nodes.setBit(src);
     fpga::CBType::ResolvedJump jump{};
     jump.delta=b-a; jump.target_tile_coord=true;
-    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.jump.setBit(dst);
+    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.nodes.setBit(dst);
     auto &landings=cb.dst_by_src[src];
     if(landings.empty()) landings.push_back(jump);
     else require(landings.size()==1 && landings.front().delta.x==jump.delta.x &&
                  landings.front().delta.y==jump.delta.y &&
                  landings.front().target_cb_type_id==jump.target_cb_type_id &&
-                 landings.front().dsts.jump==jump.dsts.jump,
+                 landings.front().dsts.nodes==jump.dsts.nodes,
                  "one physical SRC was assigned two different landings");
   }
   void terminal(fpga::Coord c,int dst) {
-    device.getTile(c.x,c.y)->cb_type->dst_local[dst].local.setBit(94);
+    device.getTile(c.x,c.y)->cb_type->dst_local[dst].nodes.setBit(94);
   }
   rtl::Inst *cell(const std::string &label,fpga::Coord c,int pos=0) {
     auto &type=cells.emplace_back(); type.name=label; type.type="LUT6";
@@ -234,8 +234,8 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
   // old path, rather than consuming the contested alternative during setup.
   f.run({f.foreign_sink});
   require(f.complete(*f.foreign,*f.foreign_sink),"foreign reference route did not complete");
-  require(f.device.getTile(4,1)->cb.src_busy.jump.testBit(66) &&
-          f.device.getTile(4,3)->cb.dst_busy.jump.testBit(66),
+  require(f.device.getTile(4,1)->cb.src_busy.nodes.testBit(66) &&
+          f.device.getTile(4,3)->cb.dst_busy.nodes.testBit(66),
           "reference owner did not occupy both contested jump resources");
   const auto owners=fpga::findNetOwnersByNode(*f.device.getTile(4,1),fpga::CB_NODE_SRC,66);
   require(owners.size()==1 && owners.front().net==f.foreign,
@@ -246,7 +246,7 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
   f.run({f.owner,f.stable});
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.stable),
           "original owner and stable sibling did not complete");
-  require(f.device.getTile(0,1)->cb.joint_busy.jump.testBit(33),
+  require(f.device.getTile(0,1)->cb.joint_busy.nodes.testBit(33),
           "original owner did not use the primary contested JOINT");
   if (movable_owner) {
     // Example 1 tried relocating an unfixed LUT, rejected every reachable
@@ -294,12 +294,12 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
           f.tech.route.route_stage_failed && f.tech.route.moving_trunks_stage,
           "the requeued trunk did not reach its terminal Moving failure: "+failure);
   require(owner && owner->empty() &&
-          !f.device.getTile(0,0)->cb.src_busy.jump.testBit(17) &&
-          !f.device.getTile(0,1)->cb.dst_busy.jump.testBit(20) &&
-          !f.device.getTile(0,1)->cb.src_busy.jump.testBit(246) &&
-          !f.device.getTile(2,1)->cb.dst_busy.jump.testBit(120) &&
-          !f.device.getTile(2,1)->cb.src_busy.jump.testBit(140) &&
-          !f.device.getTile(4,3)->cb.dst_busy.jump.testBit(220) &&
+          !f.device.getTile(0,0)->cb.src_busy.nodes.testBit(17) &&
+          !f.device.getTile(0,1)->cb.dst_busy.nodes.testBit(20) &&
+          !f.device.getTile(0,1)->cb.src_busy.nodes.testBit(246) &&
+          !f.device.getTile(2,1)->cb.dst_busy.nodes.testBit(120) &&
+          !f.device.getTile(2,1)->cb.src_busy.nodes.testBit(140) &&
+          !f.device.getTile(4,3)->cb.dst_busy.nodes.testBit(220) &&
           !f.device.getTile(4,3)->isPinNodeLeased(94),
           "the failed restart kept the blocked trunk's Takeoff, transit or Grounding");
   require(sibling && fpga::isRouteComplete(*sibling) &&

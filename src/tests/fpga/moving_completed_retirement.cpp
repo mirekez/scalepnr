@@ -60,9 +60,9 @@ void retargetedCompletionRetiresOldTask() {
               !router.routeTaskIsComplete(unfinished),
           "retirement fixture did not retain distinct queued identities");
   const auto before_route = sink->wires[complete_storage];
-  const auto before_src = f.tile({7, 0}).cb.src_busy.jump;
-  const auto before_dst = f.tile({0, 0}).cb.dst_busy.jump;
-  const auto before_local = f.tile({0, 0}).cb.local_busy.local;
+  const auto before_src = f.tile({7, 0}).cb.src_busy.nodes;
+  const auto before_dst = f.tile({0, 0}).cb.dst_busy.nodes;
+  const auto before_local = f.tile({0, 0}).cb.local_busy.nodes;
   const auto before_pin = f.tile({0, 0}).pin_state.leased_nodes;
   std::vector<pnr::RouteDesign::RouteTask> queue{completed, unfinished};
   const size_t retired = router.retireCompletedMovingTasks(queue);
@@ -90,9 +90,9 @@ void retargetedCompletionRetiresOldTask() {
           "completed replacement performed routing or placement work");
   require(fpga::isRouteComplete(sink->wires[complete_storage]) &&
               sink->wires[complete_storage].size() == before_route.size() &&
-              f.tile({7, 0}).cb.src_busy.jump == before_src &&
-              f.tile({0, 0}).cb.dst_busy.jump == before_dst &&
-              f.tile({0, 0}).cb.local_busy.local == before_local &&
+              f.tile({7, 0}).cb.src_busy.nodes == before_src &&
+              f.tile({0, 0}).cb.dst_busy.nodes == before_dst &&
+              f.tile({0, 0}).cb.local_busy.nodes == before_local &&
               f.tile({0, 0}).pin_state.leased_nodes == before_pin,
           "retirement changed the completed physical route");
   f.auditAll();
@@ -123,9 +123,9 @@ void voidCompletionRetiresWithoutRoute() {
                                         "O", "D", "local_void_input"};
   pnr::RouteDesign::RouteTask unfinished{f.source, f.sink, f.signal,
                                          "Q", "I0", "unfinished_input"};
-  const auto before_src = f.tile({2, 0}).cb.src_busy.jump;
-  const auto before_dst = f.tile({2, 0}).cb.dst_busy.jump;
-  const auto before_local = f.tile({2, 0}).cb.local_busy.local;
+  const auto before_src = f.tile({2, 0}).cb.src_busy.nodes;
+  const auto before_dst = f.tile({2, 0}).cb.dst_busy.nodes;
+  const auto before_local = f.tile({2, 0}).cb.local_busy.nodes;
   const auto before_pin = f.tile({2, 0}).pin_state.leased_nodes;
   bool wire_only = false;
   std::string reason;
@@ -148,9 +148,9 @@ void voidCompletionRetiresWithoutRoute() {
               router.route_stats.preempt_success == 0,
           "void completion performed routing or placement work");
   require(local_sink->wires.front().empty() &&
-              f.tile({2, 0}).cb.src_busy.jump == before_src &&
-              f.tile({2, 0}).cb.dst_busy.jump == before_dst &&
-              f.tile({2, 0}).cb.local_busy.local == before_local &&
+              f.tile({2, 0}).cb.src_busy.nodes == before_src &&
+              f.tile({2, 0}).cb.dst_busy.nodes == before_dst &&
+              f.tile({2, 0}).cb.local_busy.nodes == before_local &&
               f.tile({2, 0}).pin_state.leased_nodes == before_pin,
           "void retirement invented a physical route");
   f.auditAll();

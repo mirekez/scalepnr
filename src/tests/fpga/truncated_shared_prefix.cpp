@@ -55,7 +55,7 @@ void truncated_shared_prefix_regression() {
         "truncation changed the wrong binding or retained the removed tail");
     require(std::none_of(owner.begin(),owner.end(),[](const auto& w){return w.shared;}),
         "truncation transferred ownership of the prefix that was not removed");
-    require(f.tile({2,1}).cb.src_busy.jump.testBit(915),
+    require(f.tile({2,1}).cb.src_busy.nodes.testBit(915),
         "truncation freed a shared SRC still used by completed siblings; keep="+std::to_string(keep));
     auto owners=fpga::findNetOwnersByNode(f.tile({2,1}),fpga::CB_NODE_SRC,915);
     require(owners.size()==1 && owners.front().net==f.enable && owners.front().binding_index!=0,
@@ -67,10 +67,10 @@ void truncated_shared_prefix_regression() {
     // Removing the promoted owner transfers the hop once more; removing the
     // last user releases it. Thus the fix cannot simply pin the busy bit forever.
     require(fpga::unrouteNetRoute(*f.enable,1),"cannot remove first sibling");
-    require(f.tile({2,1}).cb.src_busy.jump.testBit(915),"second sibling lost the shared hop");
+    require(f.tile({2,1}).cb.src_busy.nodes.testBit(915),"second sibling lost the shared hop");
     f.auditAll();
     require(fpga::unrouteNetRoute(*f.enable,2),"cannot remove last sibling");
-    require(!f.tile({2,1}).cb.src_busy.jump.testBit(915),"last user left an orphan SRC lease");
+    require(!f.tile({2,1}).cb.src_busy.nodes.testBit(915),"last user left an orphan SRC lease");
     f.auditAll();
   }
 }

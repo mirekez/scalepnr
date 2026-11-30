@@ -214,21 +214,21 @@ struct LocalInputFixture : SourceInputFixture {
     name(to,static_cast<fpga::CBNodeNameType>(b.kind),b.id);
     if(a.kind==fpga::CB_NODE_SRC && b.kind==fpga::CB_NODE_DST) {
       fpga::CBType::ResolvedJump e{};e.delta={b.x-a.x,b.y-a.y};e.target_tile_coord=true;
-      e.target_cb_type_id=to.cb_type->type_id;e.dsts.jump.setBit(b.id);cb.dst_by_src[a.id].push_back(e);return;
+      e.target_cb_type_id=to.cb_type->type_id;e.dsts.nodes.setBit(b.id);cb.dst_by_src[a.id].push_back(e);return;
     }
     if(a.kind==fpga::CB_NODE_LOCAL && (a.x!=b.x || a.y!=b.y)) {
       resolvedLocal({a.x,a.y},a.id,{b.x,b.y},static_cast<fpga::CBNodeNameType>(b.kind),b.id);return;
     }
     require(a.x==b.x && a.y==b.y,"non-LOCAL internal edge crossed a Tile");
-    if(a.kind==0 && b.kind==0)cb.local_local[a.id].local.setBit(b.id);
-    else if(a.kind==0 && b.kind==1)cb.local_joint[a.id].joint.setBit(b.id);
-    else if(a.kind==0 && b.kind==3)cb.local_src[a.id].jump.setBit(b.id);
-    else if(a.kind==1 && b.kind==0)cb.joint_local[a.id].local.setBit(b.id);
-    else if(a.kind==1 && b.kind==1)cb.joint_joint[a.id].joint.setBit(b.id);
-    else if(a.kind==1 && b.kind==3)cb.joint_src[a.id].jump.setBit(b.id);
-    else if(a.kind==4 && b.kind==0)cb.dst_local[a.id].local.setBit(b.id);
-    else if(a.kind==4 && b.kind==1)cb.dst_joint[a.id].joint.setBit(b.id);
-    else if(a.kind==4 && b.kind==3)cb.dst_src[a.id].jump.setBit(b.id);
+    if(a.kind==0 && b.kind==0)cb.local_local[a.id].nodes.setBit(b.id);
+    else if(a.kind==0 && b.kind==1)cb.local_joint[a.id].nodes.setBit(b.id);
+    else if(a.kind==0 && b.kind==3)cb.local_src[a.id].nodes.setBit(b.id);
+    else if(a.kind==1 && b.kind==0)cb.joint_local[a.id].nodes.setBit(b.id);
+    else if(a.kind==1 && b.kind==1)cb.joint_joint[a.id].nodes.setBit(b.id);
+    else if(a.kind==1 && b.kind==3)cb.joint_src[a.id].nodes.setBit(b.id);
+    else if(a.kind==4 && b.kind==0)cb.dst_local[a.id].nodes.setBit(b.id);
+    else if(a.kind==4 && b.kind==1)cb.dst_joint[a.id].nodes.setBit(b.id);
+    else if(a.kind==4 && b.kind==3)cb.dst_src[a.id].nodes.setBit(b.id);
     else require(false,"unrecognized captured numeric arc");
   }
 };

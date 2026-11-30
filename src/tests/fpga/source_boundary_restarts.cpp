@@ -24,14 +24,14 @@ struct RestartFixture {
     std::vector<rtl::Net*> victims;
 
     explicit RestartFixture(bool repeated_packable = false, bool repeated_input = false, bool growing_input = false) {
-        f.tile({1,0}).cb_type->local_src[141].jump.clearBit(300);
+        f.tile({1,0}).cb_type->local_src[141].nodes.clearBit(300);
         for (int n = 0; n < 32; ++n)
-            f.tile({2,0}).cb_type->local_src[141].jump.clearBit(100+n);
+            f.tile({2,0}).cb_type->local_src[141].nodes.clearBit(100+n);
 
         if (repeated_input || growing_input) {
             // This bank has a real data exit, but its CE ingress is disconnected
             // from the fixed control driver.
-            f.tile({2,0}).cb_type->local_src[141].jump.setBit(100);
+            f.tile({2,0}).cb_type->local_src[141].nodes.setBit(100);
         }
 
         std::vector<Coord> banks;
@@ -84,7 +84,7 @@ struct RestartFixture {
             // The bypass joins the intact Grounding at its existing DST.
             f.edge({3,2},sink,1000+n,3000+n,2300+n);
             // Every cut also exposes a dead exit at the old source.
-            f.tile({7,1}).cb_type->dst_local[3901].local.setBit(3600+n);
+            f.tile({7,1}).cb_type->dst_local[3901].nodes.setBit(3600+n);
             f.resolvedLocal({7,1},3600+n,{4,2},fpga::CB_NODE_SRC,2000+n);
             if (growing_input) {
                 // Each cut also opens a CE predecessor, while the retained
@@ -97,21 +97,21 @@ struct RestartFixture {
         // Takeoff at the CE-compatible replacement register location (1,0).
         f.edge({4,2},{0,0},1700,2900,2800);
         for (int n = 1; n < boundaries; ++n)
-            f.tile({4,2}).cb_type->dst_src[1700+n].jump.setBit(2900);
+            f.tile({4,2}).cb_type->dst_src[1700+n].nodes.setBit(2900);
         f.terminal({0,0},2800,87);
         f.edge({1,0},{4,2},141,600,1700+boundaries-1,true);
         if (repeated_packable) {
             // This bank packs the source and its CE, but its early exit is
             // driven by no register output.
             f.edge({1,0},{4,2},3999,601,3600,true);
-            f.tile({4,2}).cb_type->dst_src[3600].jump.setBit(2900);
+            f.tile({4,2}).cb_type->dst_src[3600].nodes.setBit(2900);
         }
 
         // A free reverse component is unrelated to every cut; no source pin
         // enters its predecessor leaves.
         f.edge({5,2},{0,0},3650,2900,2800);
         for (int n = 0; n < reverse_width; ++n) {
-            f.tile({5,2}).cb_type->dst_src[3650+n].jump.setBit(2900);
+            f.tile({5,2}).cb_type->dst_src[3650+n].nodes.setBit(2900);
             f.edge({6,2},{5,2},3900+n,3650+n,3650+n);
         }
         // A converging old-source component is unchanged across cuts.
@@ -119,8 +119,8 @@ struct RestartFixture {
         f.edge({7,1},{7,2},3901,3902,3903);
         for (int n = 0; n < 32; ++n) {
             SourceInputFixture::name(f.tile({7,1}),fpga::CB_NODE_JOINT,3950+n);
-            f.tile({7,1}).cb_type->dst_joint[3901].joint.setBit(3950+n);
-            f.tile({7,1}).cb_type->joint_src[3950+n].jump.setBit(3902);
+            f.tile({7,1}).cb_type->dst_joint[3901].nodes.setBit(3950+n);
+            f.tile({7,1}).cb_type->joint_src[3950+n].nodes.setBit(3902);
         }
         for (auto& cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
         f.device.rebuildIncomingDstMasks();
@@ -237,7 +237,7 @@ static void run_source_boundary_restarts(bool repeated_packable, bool repeated_i
         if (!uses_bypass)
             continue;
         ++repaired_victims;
-        require(!f.tile({4,2}).cb.src_busy.jump.testBit(2000+n),
+        require(!f.tile({4,2}).cb.src_busy.nodes.testBit(2000+n),
                 "cut did not release its occupied transit");
         const auto owners = fpga::findNetOwnersByNode(f.tile({3,2}),fpga::CB_NODE_DST,1000+n);
         require(std::any_of(owners.begin(),owners.end(),[&](const auto& held){return held.net == net;}),

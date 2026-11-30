@@ -14,7 +14,7 @@ void case55()
     const auto original = mesh.line({{0, 4}, {1, 4}, {2, 4}, {8, 4}, {9, 4}});
     const size_t binding = mesh.store(task, original);
     mesh.cut(task, binding, {2, 4}, original[3].jump);
-    mesh.tile({2, 4}).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    mesh.tile({2, 4}).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
 
     constexpr std::array detour{Coord{2, 4}, Coord{2, 3}, Coord{2, 2}, Coord{3, 2},
                                 Coord{4, 2}, Coord{5, 2}, Coord{6, 2}, Coord{7, 2},

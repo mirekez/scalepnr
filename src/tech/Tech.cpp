@@ -243,9 +243,9 @@ std::string connectionFeature(const std::string& tile, const std::string& dst, c
     return tile + "." + dst + "." + src;
 }
 
-bool hasJointPath(const fpga::CBJointState& from_joints, const fpga::CBJointState& to_joints)
+bool hasJointPath(const fpga::CBNodeState& from_joints, const fpga::CBNodeState& to_joints)
 {
-    return (from_joints.joint & to_joints.joint) != NodeMask{};
+    return (from_joints.nodes & to_joints.nodes) != NodeMask{};
 }
 
 bool hasLocalToSrcPath(const fpga::CBType* type, int local, int src)
@@ -253,7 +253,7 @@ bool hasLocalToSrcPath(const fpga::CBType* type, int local, int src)
     if (!type || local < 0 || local >= CB_MAX_NODES || src < 0 || src >= CB_MAX_NODES) {
         return false;
     }
-    if ((type->local_src.get(local).jump & (NodeMask{0,1} << src)) != NodeMask{}) {
+    if ((type->local_src.get(local).nodes & (NodeMask{0,1} << src)) != NodeMask{}) {
         return true;
     }
     return hasJointPath(type->local_joint.get(local), type->src_joint.get(src));
@@ -264,7 +264,7 @@ bool hasDstToSrcPath(const fpga::CBType* type, int dst, int src)
     if (!type || dst < 0 || dst >= CB_MAX_NODES || src < 0 || src >= CB_MAX_NODES) {
         return false;
     }
-    if ((type->dst_src.get(dst).jump & (NodeMask{0,1} << src)) != NodeMask{}) {
+    if ((type->dst_src.get(dst).nodes & (NodeMask{0,1} << src)) != NodeMask{}) {
         return true;
     }
     return hasJointPath(type->dst_joint.get(dst), type->src_joint.get(src));
@@ -1094,10 +1094,10 @@ void markBit(NodeMask& bits, int index)
     }
 }
 
-void markJump(fpga::CBJumpState& state, int index)
+void markJump(fpga::CBNodeState& state, int index)
 {
     if (index >= 0 && index < CB_MAX_NODES) {
-        state.jump = state.jump | (NodeMask{0,1} << index);
+        state.nodes = state.nodes | (NodeMask{0,1} << index);
     }
 }
 
@@ -1113,7 +1113,7 @@ void restoreWireState(const fpga::Wire& wire)
     if (wire.type == fpga::Wire::WIRE_TILE_PIN) {
         if (from && (wire.endpoint().pin_dir < 0 || wire.endpoint().pin_dir == fpga::TILE_PIN_INPUT)) {
             markBit(from->pin_state.leased_nodes, wire.local);
-            markBit(from->cb.local_busy.local, wire.local);
+            markBit(from->cb.local_busy.nodes, wire.local);
         }
         return;
     }
@@ -1123,7 +1123,7 @@ void restoreWireState(const fpga::Wire& wire)
             return;
         }
         switch (wire.to_node_type) {
-        case fpga::CB_NODE_LOCAL: markBit(to->cb.local_busy.local, wire.to_node); break;
+        case fpga::CB_NODE_LOCAL: markBit(to->cb.local_busy.nodes, wire.to_node); break;
         case fpga::CB_NODE_JOINT: markJump(to->cb.joint_busy, wire.to_node); break;
         case fpga::CB_NODE_SRC: markJump(to->cb.src_busy, wire.to_node); break;
         case fpga::CB_NODE_DST: markJump(to->cb.dst_busy, wire.to_node); break;
@@ -1133,7 +1133,7 @@ void restoreWireState(const fpga::Wire& wire)
     }
 
     if (from) {
-        markBit(from->cb.local_busy.local, wire.local);
+        markBit(from->cb.local_busy.nodes, wire.local);
         if (wire.owns_dst) {
             markJump(from->cb.dst_busy, wire.local);
         }

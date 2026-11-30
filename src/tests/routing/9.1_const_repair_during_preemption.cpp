@@ -40,7 +40,7 @@ void checkGroundingPreservesUnboundConst()
     tile.invalidatePlacementCaches();
     mesh.router.moving_trunks_stage = true;
 
-    require(!tile.cb.joint_busy.jump.testBit(required) &&
+    require(!tile.cb.joint_busy.nodes.testBit(required) &&
                 packedInputJointReservations(tile, &receiver, "I0").testBit(required),
             "the packed Const input must reserve its only JOINT before routing");
     require(!pnr::route_detail::traceMovingConnection(mesh.router, data, true),

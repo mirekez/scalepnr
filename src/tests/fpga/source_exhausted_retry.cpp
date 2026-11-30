@@ -94,10 +94,10 @@ void source_exhausted_budget_retry_regression() {
     // The sink has physically incoming alternatives, not a sealed LOCAL pin.
     f.edge({7,0}, {7,1}, 141, 3300, 3301, true);
     SourceInputFixture::name(f.tile({7,1}), fpga::CB_NODE_JOINT, 3302);
-    f.tile({7,1}).cb_type->dst_joint[3301].joint.setBit(3302);
+    f.tile({7,1}).cb_type->dst_joint[3301].nodes.setBit(3302);
     // The alternate register placements cannot receive CE from its driver.
     // Keep the old, fully routed CE tree untouched at the current placement.
-    f.tile({6,0}).cb_type->local_src[169].jump.clearBit(900);
+    f.tile({6,0}).cb_type->local_src[169].nodes.clearBit(900);
     finalize(f);
     f.auditAll();
 
@@ -114,12 +114,12 @@ void source_exhausted_budget_retry_regression() {
             auto& tile = f.device.tile_grid[i];
             auto& cb = tile.cb;
             auto& old = before[i];
-            require(cb.src_busy.jump == old.src_busy.jump && cb.dst_busy.jump == old.dst_busy.jump &&
-                    cb.joint_busy.jump == old.joint_busy.jump && cb.local_busy.local == old.local_busy.local &&
+            require(cb.src_busy.nodes == old.src_busy.nodes && cb.dst_busy.nodes == old.dst_busy.nodes &&
+                    cb.joint_busy.nodes == old.joint_busy.nodes && cb.local_busy.nodes == old.local_busy.nodes &&
                     tile.pin_state.leased_nodes == pins_before[i],
                     "failed source move changed leases at (" +
                         std::to_string(tile.coord.x) + "," + std::to_string(tile.coord.y) + ")");
-            require(cb.src_deadend.jump == old.src_deadend.jump,
+            require(cb.src_deadend.nodes == old.src_deadend.nodes,
                     "failed source move changed persistent deadends at (" +
                         std::to_string(tile.coord.x) + "," + std::to_string(tile.coord.y) + ")");
         }

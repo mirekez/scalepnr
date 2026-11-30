@@ -138,7 +138,7 @@ struct BackwardTraceIndex
         hops;
     std::unordered_map<const fpga::CBType *, BackwardCrossbarMasks> crossbars;
     std::unordered_map<const fpga::Tile *,
-                       fpga::CBType::StateTable<fpga::CBJumpState>>
+                       fpga::CBType::StateTable>
         dst_directions;
 };
 
@@ -824,12 +824,12 @@ GroundingTerminalPath groundingPreemptionPath(fpga::CBType &type,
         pnr::localSearchEntries(type, local);
     auto leased = [&](const fpga::CBType::TerminalEntry &entry)
     {
-        return state.dst_busy.jump.testBit(entry.dst) ||
+        return state.dst_busy.nodes.testBit(entry.dst) ||
                (entry.joint >= 0 &&
-                (state.joint_busy.jump.testBit(entry.joint) ||
+                (state.joint_busy.nodes.testBit(entry.joint) ||
                  unavailable_joints.testBit(entry.joint))) ||
                (entry.joint2 >= 0 &&
-                (state.joint_busy.jump.testBit(entry.joint2) ||
+                (state.joint_busy.nodes.testBit(entry.joint2) ||
                  unavailable_joints.testBit(entry.joint2)));
     };
 
@@ -837,7 +837,7 @@ GroundingTerminalPath groundingPreemptionPath(fpga::CBType &type,
     {
         if (incoming_dsts.testBit(entry.dst) &&
             terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
-                                              state.joint_dst_deadend.joint) && !leased(entry))
+                                              state.joint_dst_deadend.nodes) && !leased(entry))
         {
             return none;
         }
@@ -848,7 +848,7 @@ GroundingTerminalPath groundingPreemptionPath(fpga::CBType &type,
     {
         if (!incoming_dsts.testBit(entry.dst) ||
             !terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
-                                               state.joint_dst_deadend.joint) || !leased(entry))
+                                               state.joint_dst_deadend.nodes) || !leased(entry))
         {
             continue;
         }

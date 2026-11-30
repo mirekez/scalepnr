@@ -76,10 +76,10 @@ void cut_preview_work_regression() {
   auto lease = [&](fpga::Coord at, fpga::CBNodeNameType kind, int node) {
     if (node < 0) return;
     auto *t = device.getTile(at.x, at.y); check(t, "captured node outside grid");
-    if (kind == fpga::CB_NODE_LOCAL) t->cb.local_busy.local.setBit(node);
-    else if (kind == fpga::CB_NODE_JOINT) t->cb.joint_busy.jump.setBit(node);
-    else if (kind == fpga::CB_NODE_SRC) t->cb.src_busy.jump.setBit(node);
-    else if (kind == fpga::CB_NODE_DST) t->cb.dst_busy.jump.setBit(node);
+    if (kind == fpga::CB_NODE_LOCAL) t->cb.local_busy.nodes.setBit(node);
+    else if (kind == fpga::CB_NODE_JOINT) t->cb.joint_busy.nodes.setBit(node);
+    else if (kind == fpga::CB_NODE_SRC) t->cb.src_busy.nodes.setBit(node);
+    else if (kind == fpga::CB_NODE_DST) t->cb.dst_busy.nodes.setBit(node);
   };
   std::set<std::pair<int,int>> used_tiles;
   for (const auto &route : captured) for (const auto &w : route) {

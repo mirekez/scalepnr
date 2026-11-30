@@ -76,9 +76,9 @@ struct Fixture {
     edge({0,1},{1,1},300,100,200,true);
     edge({1,1},{2,1},200,246,20);
     auto &cross=*device.getTile(1,1)->cb_type;
-    cross.dst_src[200].jump.clearBit(246);
-    cross.dst_joint[200].joint.setBit(33);
-    cross.joint_src[33].jump.setBit(246);
+    cross.dst_src[200].nodes.clearBit(246);
+    cross.dst_joint[200].nodes.setBit(33);
+    cross.joint_src[33].nodes.setBit(246);
     name(*device.getTile(1,1),fpga::CB_NODE_JOINT,33);
     edge({2,1},{3,1},20,140,220); terminal({3,1},220);
     if(with_bypass) {
@@ -90,8 +90,8 @@ struct Fixture {
     edge({0,1},{4,2},300,102,222,true); terminal({4,2},222);
     edge({0,0},{1,0},300,110,210,true); terminal({1,0},210);
     edge({1,0},{1,1},210,111,201);
-    cross.dst_joint[201].joint.setBit(33);
-    cross.joint_local[33].local.setBit(80);
+    cross.dst_joint[201].nodes.setBit(33);
+    cross.joint_local[33].nodes.setBit(80);
     for (auto &cb:device.cb_types) cb.rebuildOutgoingSrcs();
     device.rebuildIncomingDstMasks();
   }
@@ -104,15 +104,15 @@ struct Fixture {
     auto &cb=*t.cb_type;
     name(t,takeoff?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST,input);
     name(t,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
-    if(takeoff) cb.local_src[input].jump.setBit(src);
-    else cb.dst_src[input].jump.setBit(src);
+    if(takeoff) cb.local_src[input].nodes.setBit(src);
+    else cb.dst_src[input].nodes.setBit(src);
     fpga::CBType::ResolvedJump jump{};
     jump.delta=b-a; jump.target_tile_coord=true;
-    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.jump.setBit(dst);
+    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.nodes.setBit(dst);
     cb.dst_by_src[src].push_back(jump);
   }
   void terminal(fpga::Coord c,int dst) {
-    device.getTile(c.x,c.y)->cb_type->dst_local[dst].local.setBit(80);
+    device.getTile(c.x,c.y)->cb_type->dst_local[dst].nodes.setBit(80);
   }
   rtl::Inst *cell(const std::string &label,fpga::Coord c,int pos=0) {
     auto &type=cells.emplace_back(); type.name=label; type.type="LUT6";
@@ -189,7 +189,7 @@ void fixed_endpoint_routing_regression(int mode) {
   f.run({f.owner,f.stable});
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.stable),
           "initial owner and stable branch did not route");
-  require(f.device.getTile(1,1)->cb.joint_busy.jump.testBit(33),
+  require(f.device.getTile(1,1)->cb.joint_busy.nodes.testBit(33),
           "owner did not occupy the real contested transit");
   f.audit();
   f.request=f.connect(*f.request_source,*f.request_sink);
@@ -209,12 +209,12 @@ void fixed_endpoint_routing_regression(int mode) {
             router.route_stage_failed && router.moving_trunks_stage &&
             !f.complete(*f.signal,*f.owner) && router.repair_restart_todo.empty(),
             "the failed fresh Basic trace did not hand off to a terminal Moving Trunks failure");
-    require(!f.device.getTile(0,1)->cb.src_busy.jump.testBit(100) &&
-            !f.device.getTile(1,1)->cb.dst_busy.jump.testBit(200) &&
-            !f.device.getTile(1,1)->cb.src_busy.jump.testBit(246) &&
-            !f.device.getTile(2,1)->cb.dst_busy.jump.testBit(20) &&
-            !f.device.getTile(2,1)->cb.src_busy.jump.testBit(140) &&
-            !f.device.getTile(3,1)->cb.dst_busy.jump.testBit(220) &&
+    require(!f.device.getTile(0,1)->cb.src_busy.nodes.testBit(100) &&
+            !f.device.getTile(1,1)->cb.dst_busy.nodes.testBit(200) &&
+            !f.device.getTile(1,1)->cb.src_busy.nodes.testBit(246) &&
+            !f.device.getTile(2,1)->cb.dst_busy.nodes.testBit(20) &&
+            !f.device.getTile(2,1)->cb.src_busy.nodes.testBit(140) &&
+            !f.device.getTile(3,1)->cb.dst_busy.nodes.testBit(220) &&
             !f.device.getTile(3,1)->isPinNodeLeased(80),
             "the blocked fixed owner kept its old Takeoff, transit, or Grounding");
   } else {
@@ -223,8 +223,8 @@ void fixed_endpoint_routing_regression(int mode) {
     require(failure.empty(),"fixed owner was rejected without wire-only routing: "+failure);
     require(f.complete(*f.signal,*f.owner),
             "free bypass did not repair the fixed owner's retained route");
-    require(f.device.getTile(1,1)->cb.src_busy.jump.testBit(180) &&
-            f.device.getTile(1,2)->cb.src_busy.jump.testBit(181),
+    require(f.device.getTile(1,1)->cb.src_busy.nodes.testBit(180) &&
+            f.device.getTile(1,2)->cb.src_busy.nodes.testBit(181),
             "owner routing did not use the proven bypass");
   }
   if (!blocked)

@@ -27,16 +27,16 @@ void arc(SourceInputFixture& f,Node a,Node b) {
   if(k==fpga::CB_NODE_SRC && l==fpga::CB_NODE_DST) {
     auto& targets=cb.dst_by_src[n];if(!targets.empty())return;
     fpga::CBType::ResolvedJump j;j.delta={u-x,v-y};j.target_tile_coord=true;
-    j.target_cb_type_id=f.tile({u,v}).cb_type->type_id;j.dsts.jump.setBit(m);targets.push_back(j);return;
+    j.target_cb_type_id=f.tile({u,v}).cb_type->type_id;j.dsts.nodes.setBit(m);targets.push_back(j);return;
   }
   require(x==u && y==v,"unexpected non-jump coordinate change");
-  if(k==0 && l==3)cb.local_src[n].jump.setBit(m);
-  else if(k==0 && l==0)cb.local_local[n].local.setBit(m);
-  else if(k==4 && l==3)cb.dst_src[n].jump.setBit(m);
-  else if(k==4 && l==0)cb.dst_local[n].local.setBit(m);
-  else if(k==4 && l==1)cb.dst_joint[n].joint.setBit(m);
-  else if(k==1 && l==1)cb.joint_joint[n].joint.setBit(m);
-  else if(k==1 && l==0)cb.joint_local[n].local.setBit(m);
+  if(k==0 && l==3)cb.local_src[n].nodes.setBit(m);
+  else if(k==0 && l==0)cb.local_local[n].nodes.setBit(m);
+  else if(k==4 && l==3)cb.dst_src[n].nodes.setBit(m);
+  else if(k==4 && l==0)cb.dst_local[n].nodes.setBit(m);
+  else if(k==4 && l==1)cb.dst_joint[n].nodes.setBit(m);
+  else if(k==1 && l==1)cb.joint_joint[n].nodes.setBit(m);
+  else if(k==1 && l==0)cb.joint_local[n].nodes.setBit(m);
   else require(false,"unsupported recorded edge");
 }
 Node node(C c,int kind,int id){return {c.x,c.y,kind,id};}
@@ -47,10 +47,10 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* source,rtl::Inst* si
   auto lease=[&](C c,int kind,int id) {
     if(id<0)return;
     init(f,c);auto& cb=f.tile(c).cb;
-    if(kind==0)cb.local_busy.local.setBit(id);
-    if(kind==1)cb.joint_busy.jump.setBit(id);
-    if(kind==3)cb.src_busy.jump.setBit(id);
-    if(kind==4)cb.dst_busy.jump.setBit(id);
+    if(kind==0)cb.local_busy.nodes.setBit(id);
+    if(kind==1)cb.joint_busy.nodes.setBit(id);
+    if(kind==3)cb.src_busy.nodes.setBit(id);
+    if(kind==4)cb.dst_busy.nodes.setBit(id);
   };
   for(auto& w:route) {
     init(f,w.from);init(f,w.to);
@@ -171,8 +171,8 @@ void destination_retained_shared_ce_regression(bool foreign) {
       "shared CE replacement performed unnecessary prefix search or preemption");
   require(sink->coord.x==35 && sink->coord.y==11 && sink->pos==8,
       "shared CE replacement moved the register again");
-  require(!f.tile({37,22}).cb.src_busy.jump.testBit(20) &&
-      !f.tile({37,20}).cb.dst_busy.jump.testBit(193),"obsolete private prefix leases survived");
+  require(!f.tile({37,22}).cb.src_busy.nodes.testBit(20) &&
+      !f.tile({37,20}).cb.dst_busy.nodes.testBit(193),"obsolete private prefix leases survived");
   f.auditAll();
 }
 // Verify that Moving Repair reuses a sibling's mapped CE only for the same physical source.

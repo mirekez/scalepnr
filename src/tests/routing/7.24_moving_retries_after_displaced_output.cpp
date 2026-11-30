@@ -48,9 +48,9 @@ void case724()
     expectPath(mesh.route(trigger), expected_trigger);
     expectPath(mesh.route(output), expected_output);
     expectPath(mesh.route(trunk), trunk_route);
-    require(!mesh.tile(fork).cb.src_busy.jump.testBit(rejected_jump.jump) &&
+    require(!mesh.tile(fork).cb.src_busy.nodes.testBit(rejected_jump.jump) &&
             !mesh.tile(rejected).isPinNodeLeased(input_local) &&
-            !mesh.tile(rejected).cb.src_busy.jump.testBit(isolated_jump.jump),
+            !mesh.tile(rejected).cb.src_busy.nodes.testBit(isolated_jump.jump),
             "the rejected parent position kept private route leases");
     require(router.pending_route_todo.empty() && router.repair_restart_todo.empty(),
             "the displaced output remained queued after reconnection");

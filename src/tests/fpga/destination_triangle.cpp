@@ -154,7 +154,7 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   if(source_moving) {
     // Unlike the captured Destination case's two-hop detour, this suite
     // starts with a genuinely internal connection and no leased Takeoff.
-    f.tile(original).cb_type->local_local[152].local.setBit(113);
+    f.tile(original).cb_type->local_local[152].nodes.setBit(113);
     fpga::Wire internal;internal.type=fpga::Wire::WIRE_ROUTE_EDGE;
     internal.from=internal.to=original;
     internal.from_node_type=internal.to_node_type=fpga::CB_NODE_LOCAL;

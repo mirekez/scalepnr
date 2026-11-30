@@ -63,7 +63,7 @@ struct Fixture {
       if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_DST) {
         fpga::CBType::ResolvedJump jump{}; jump.delta=Coord{nx,ny}-Coord{x,y};
         jump.target_tile_coord=true; jump.target_cb_type_id=to.cb_type->type_id;
-        jump.dsts.jump.setBit(nid); cb.dst_by_src[id].push_back(jump);
+        jump.dsts.nodes.setBit(nid); cb.dst_by_src[id].push_back(jump);
       } else if(kind==fpga::CB_NODE_LOCAL && (x!=nx || y!=ny)) {
         fpga::CBType::ResolvedLocal local{}; local.delta=Coord{nx,ny}-Coord{x,y};
         local.target_cb_type_id=to.cb_type->type_id;
@@ -71,16 +71,16 @@ struct Fixture {
         local.target_nodes.setBit(nid); cb.local_by_local[id].push_back(local);
       } else {
         require(x==nx && y==ny,"unexpected non-jump cross-Tile arc");
-        if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_SRC) cb.local_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_LOCAL) cb.local_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_JOINT) cb.local_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_SRC) cb.dst_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_LOCAL) cb.dst_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_JOINT) cb.dst_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_JOINT) cb.src_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_SRC) cb.joint_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_LOCAL) cb.joint_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_JOINT) cb.joint_joint[id].joint.setBit(nid);
+        if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_SRC) cb.local_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_LOCAL) cb.local_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_JOINT) cb.local_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_SRC) cb.dst_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_LOCAL) cb.dst_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_JOINT) cb.dst_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_JOINT) cb.src_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_SRC) cb.joint_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_LOCAL) cb.joint_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_JOINT) cb.joint_joint[id].nodes.setBit(nid);
         else require(false,"unexpected snapshot arc kind");
         cb.rememberConnName(static_cast<fpga::CBNodeNameType>(kind),id,
             static_cast<fpga::CBNodeNameType>(nkind),nid,
@@ -100,12 +100,12 @@ struct Fixture {
     require(bool(sources),"missing physical SRC priority metadata");
     while(sources>>x>>y>>src>>joint>>tx>>ty>>dst) {
       auto &at=tile({x,y});auto &cb=*at.cb_type;
-      if(joint && cb.src_joint[src].joint.firstSetBit()<0)cb.src_joint[src].joint.setBit(4092);
+      if(joint && cb.src_joint[src].nodes.firstSetBit()<0)cb.src_joint[src].nodes.setBit(4092);
       if(tx>=0 && cb.dst_by_src[src].empty()) {
         auto &landing=tile({tx,ty});
         fpga::CBType::ResolvedJump jump{};jump.delta=Coord{tx,ty}-Coord{x,y};
         jump.target_tile_coord=true;jump.target_cb_type_id=landing.cb_type->type_id;
-        jump.dsts.jump.setBit(available.count({tx,ty,fpga::CB_NODE_DST,dst})?dst:4091);
+        jump.dsts.nodes.setBit(available.count({tx,ty,fpga::CB_NODE_DST,dst})?dst:4091);
         cb.dst_by_src[src].push_back(jump);
       }
       ++source_rows;
@@ -115,8 +115,8 @@ struct Fixture {
     for(auto &at:device.tile_grid)if(at.cb_type)blocked_outlet(at);
     for(const auto &[px,py,pk,pid]:productive) {
       auto &at=tile({px,py});
-      if(pk==fpga::CB_NODE_LOCAL) at.cb_type->local_src[pid].jump.setBit(4095);
-      else at.cb_type->joint_src[pid].jump.setBit(4095);
+      if(pk==fpga::CB_NODE_LOCAL) at.cb_type->local_src[pid].nodes.setBit(4095);
+      else at.cb_type->joint_src[pid].nodes.setBit(4095);
     }
     for(auto &cb:device.cb_types) cb.rebuildOutgoingSrcs();
     device.rebuildIncomingDstMasks();
@@ -170,12 +170,12 @@ struct Fixture {
     at.tile_type->pin_map.nodes[{"FDRE","Q",1}].setBit(4094);
     at.tile_type->pin_map.nodes[{"LUT6","I1",2}].setBit(4093);
     cb.local_output_nodes.setBit(4094); cb.local_input_nodes.setBit(4093);
-    cb.local_src[4094].jump.setBit(4095);
+    cb.local_src[4094].nodes.setBit(4095);
     fpga::CBType::ResolvedJump jump{};jump.delta={0,0};jump.target_tile_coord=true;
-    jump.target_cb_type_id=cb.type_id;jump.dsts.jump.setBit(4091);
+    jump.target_cb_type_id=cb.type_id;jump.dsts.nodes.setBit(4091);
     cb.dst_by_src[4095].push_back(jump);
-    cb.dst_joint[4091].joint.setBit(4092);
-    cb.joint_local[4092].local.setBit(4093);
+    cb.dst_joint[4091].nodes.setBit(4092);
+    cb.joint_local[4092].nodes.setBit(4093);
     cb.derived_masks_valid=false;
     Wire from;
     from.type = Wire::WIRE_TILE_PIN;
@@ -196,8 +196,8 @@ struct Fixture {
       fpga::auditUnroutedReachability(foreign,endpoints,from,to,out,1000);
       require(false,"failed to route live obstruction at "+suffix+"\n"+out.str());
     }
-    require(at.cb.src_busy.jump.testBit(4095),"obstruction did not own its outlet");
-    require(at.cb.dst_busy.jump.testBit(4091),"obstruction did not own its landing");
+    require(at.cb.src_busy.nodes.testBit(4095),"obstruction did not own its outlet");
+    require(at.cb.dst_busy.nodes.testBit(4091),"obstruction did not own its landing");
   }
 
   void add_arc(Coord a,int kind,int id,Coord b,int nkind,int nid) {
@@ -208,21 +208,21 @@ struct Fixture {
       for(const auto &target:std::as_const(cb).dst_by_src[id])
         if(target.delta.x==b.x-a.x && target.delta.y==b.y-a.y &&
             target.target_cb_type_id==to.cb_type->type_id &&
-            target.dsts.jump.testBit(nid)) return;
+            target.dsts.nodes.testBit(nid)) return;
       fpga::CBType::ResolvedJump j{};j.delta=b-a;j.target_tile_coord=true;
-      j.target_cb_type_id=to.cb_type->type_id;j.dsts.jump.setBit(nid);
+      j.target_cb_type_id=to.cb_type->type_id;j.dsts.nodes.setBit(nid);
       cb.dst_by_src[id].push_back(j);
     } else {
       require(a==b,"non-jump victim arc crosses Tiles");
-      if(kind==0 && nkind==3)cb.local_src[id].jump.setBit(nid);
-      else if(kind==0 && nkind==0)cb.local_local[id].local.setBit(nid);
-      else if(kind==0 && nkind==1)cb.local_joint[id].joint.setBit(nid);
-      else if(kind==4 && nkind==3)cb.dst_src[id].jump.setBit(nid);
-      else if(kind==4 && nkind==0)cb.dst_local[id].local.setBit(nid);
-      else if(kind==4 && nkind==1)cb.dst_joint[id].joint.setBit(nid);
-      else if(kind==1 && nkind==3)cb.joint_src[id].jump.setBit(nid);
-      else if(kind==1 && nkind==0)cb.joint_local[id].local.setBit(nid);
-      else if(kind==1 && nkind==1)cb.joint_joint[id].joint.setBit(nid);
+      if(kind==0 && nkind==3)cb.local_src[id].nodes.setBit(nid);
+      else if(kind==0 && nkind==0)cb.local_local[id].nodes.setBit(nid);
+      else if(kind==0 && nkind==1)cb.local_joint[id].nodes.setBit(nid);
+      else if(kind==4 && nkind==3)cb.dst_src[id].nodes.setBit(nid);
+      else if(kind==4 && nkind==0)cb.dst_local[id].nodes.setBit(nid);
+      else if(kind==4 && nkind==1)cb.dst_joint[id].nodes.setBit(nid);
+      else if(kind==1 && nkind==3)cb.joint_src[id].nodes.setBit(nid);
+      else if(kind==1 && nkind==0)cb.joint_local[id].nodes.setBit(nid);
+      else if(kind==1 && nkind==1)cb.joint_joint[id].nodes.setBit(nid);
       else require(false,"unsupported victim arc");
       cb.rememberConnName(static_cast<fpga::CBNodeNameType>(kind),id,
         static_cast<fpga::CBNodeNameType>(nkind),nid,
@@ -233,10 +233,10 @@ struct Fixture {
   void lease(Coord c,int kind,int id) {
     auto &cb=tile(c).cb;
     switch(kind) {
-      case fpga::CB_NODE_LOCAL:cb.local_busy.local.setBit(id);break;
-      case fpga::CB_NODE_DST:cb.dst_busy.jump.setBit(id);break;
-      case fpga::CB_NODE_SRC:cb.src_busy.jump.setBit(id);break;
-      case fpga::CB_NODE_JOINT:cb.joint_busy.jump.setBit(id);break;
+      case fpga::CB_NODE_LOCAL:cb.local_busy.nodes.setBit(id);break;
+      case fpga::CB_NODE_DST:cb.dst_busy.nodes.setBit(id);break;
+      case fpga::CB_NODE_SRC:cb.src_busy.nodes.setBit(id);break;
+      case fpga::CB_NODE_JOINT:cb.joint_busy.nodes.setBit(id);break;
     }
   }
   void install_victim() {
@@ -346,7 +346,7 @@ void basic_grounding_detour_regression(int mode) {
   if(mode==2)f.victim->route_protected=true;
   if(mode==3) {
     auto &cb=*f.tile({37,36}).cb_type;
-    cb.joint_local[9].local.clearBit(83);cb.derived_masks_valid=false;
+    cb.joint_local[9].nodes.clearBit(83);cb.derived_masks_valid=false;
   }
   f.audit();
   std::ostringstream reach;

@@ -69,7 +69,7 @@ struct Fixture {
     if (mode!=2) {
       if (mode==1) edge({32,2},{26,6},3077,3376,3376);
       else {
-        bridge.cb_type->dst_local[3077].local.setBit(165);
+        bridge.cb_type->dst_local[3077].nodes.setBit(165);
         bridge.cb_type->rememberConnName(fpga::CB_NODE_DST,3077,fpga::CB_NODE_LOCAL,165,
             *bridge.cb_type->nodeName(fpga::CB_NODE_DST,3077),
             *bridge.cb_type->nodeName(fpga::CB_NODE_LOCAL,165));
@@ -119,18 +119,18 @@ struct Fixture {
     auto &t=tile(a); auto &to=tile(b); auto &cb=*t.cb_type;
     const auto kind=local?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST;
     name(t,kind,in); name(t,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
-    if(local) cb.local_src[in].jump.setBit(src); else cb.dst_src[in].jump.setBit(src);
+    if(local) cb.local_src[in].nodes.setBit(src); else cb.dst_src[in].nodes.setBit(src);
     cb.rememberConnName(kind,in,fpga::CB_NODE_SRC,src,*cb.nodeName(kind,in),
         *cb.nodeName(fpga::CB_NODE_SRC,src));
     fpga::CBType::ResolvedJump j{}; j.delta=b-a; j.target_tile_coord=true;
-    j.target_cb_type_id=to.cb_type->type_id; j.dsts.jump.setBit(dst); cb.dst_by_src[src].push_back(j);
+    j.target_cb_type_id=to.cb_type->type_id; j.dsts.nodes.setBit(dst); cb.dst_by_src[src].push_back(j);
     Wire w; w.from=a; w.to=b; w.local=in; w.jump=w.route_jump=src; w.dst=dst;
     w.pos=local?0:1; w.owns_landing=true; return w;
   }
   void terminal(Route &r,Coord c,int dst) {
     auto &t=tile(c); name(t,fpga::CB_NODE_DST,dst); name(t,fpga::CB_NODE_JOINT,56);
-    t.cb_type->dst_joint[dst].joint.setBit(56);
-    t.cb_type->joint_local[56].local.setBit(64);
+    t.cb_type->dst_joint[dst].nodes.setBit(56);
+    t.cb_type->joint_local[56].nodes.setBit(64);
     Wire w; w.from=w.to=c; w.pos=1; w.local=dst; w.joint=56;
     r.push_back(w); r.push_back(pin(c,64,false));
   }
@@ -152,11 +152,11 @@ struct Fixture {
     for(auto &w:r) {
       auto &cb=tile(w.from).cb;
       if(w.type==Wire::WIRE_CROSSBAR) {
-        if(w.pos!=0) cb.dst_busy.jump.setBit(w.local);
-        if(w.jump>=0) {cb.src_busy.jump.setBit(w.jump);tile(w.to).cb.dst_busy.jump.setBit(w.dst);}
-        if(w.joint>=0) cb.joint_busy.jump.setBit(w.joint);
+        if(w.pos!=0) cb.dst_busy.nodes.setBit(w.local);
+        if(w.jump>=0) {cb.src_busy.nodes.setBit(w.jump);tile(w.to).cb.dst_busy.nodes.setBit(w.dst);}
+        if(w.joint>=0) cb.joint_busy.nodes.setBit(w.joint);
       } else if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT) {
-        cb.local_busy.local.setBit(w.local); tile(w.from).pin_state.leased_nodes.setBit(w.local);
+        cb.local_busy.nodes.setBit(w.local); tile(w.from).pin_state.leased_nodes.setBit(w.local);
       }
     }
     first->wires.push_back(std::move(r));
@@ -205,7 +205,7 @@ void fanout_transit_local_regression(int mode) {
   require(failure.empty(),"BUG: free complete witness with internal LOCAL is not routable: "+failure);
   require(f.sink->wires.size()==1 && fpga::isRouteComplete(f.sink->wires[0]),"fanout incomplete");
   if(mode==0 || mode==3) {
-    require(f.tile({32,2}).cb.local_busy.local.testBit(165),"bridge LOCAL was not leased");
+    require(f.tile({32,2}).cb.local_busy.nodes.testBit(165),"bridge LOCAL was not leased");
     bool entry=false,exit=false;
     size_t hops=0;
     for(const auto &w:f.sink->wires[0]) {
@@ -221,12 +221,12 @@ void fanout_transit_local_regression(int mode) {
     require(entry && exit && hops==(mode==3?13U:10U),
         "numeric completion did not preserve the bridge and preferred source prefix");
   }
-  if(mode==3) require(!f.tile({63,6}).cb.src_busy.jump.testBit(3536),
+  if(mode==3) require(!f.tile({63,6}).cb.src_busy.nodes.testBit(3536),
       "BUG: numeric fallback opened another Takeoff despite a routable existing branch");
   require(f.source->coord==Coord{63,6} && f.sink->coord==Coord{36,29},"fixed endpoints moved");
   require(fpga::unrouteNetRoute(*f.net,1),"new route teardown failed");
   f.audit();
-  require(!f.tile({32,2}).cb.local_busy.local.testBit(165) && fpga::isRouteComplete(f.first->wires[0]),
+  require(!f.tile({32,2}).cb.local_busy.nodes.testBit(165) && fpga::isRouteComplete(f.first->wires[0]),
       "numeric route teardown leaked bridge or damaged trunk");
   std::puts("free witness routed; original trunk preserved; ownership clean");
 }

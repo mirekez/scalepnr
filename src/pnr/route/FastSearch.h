@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Crossbar.h"
+#include "SearchNodeMask.h"
 
 namespace pnr
 {
@@ -14,16 +14,14 @@ struct SearchJump;
 // Cursors are local to one recursive crossbar hop.
 struct FastSearchCursor
 {
-    NodeMask remaining;
-    uint32_t remaining_words = 0;
+    SearchNodeCandidates remaining;
     bool initialized = false;
 };
 
 struct BackwardDstCursor
 {
-    NodeMask remaining;
+    SearchNodeCandidates remaining;
     const NodeMask *bucket = nullptr;
-    uint32_t remaining_words = 0;
     uint16_t angle_rank = 0;
     bool initialized = false;
 
@@ -32,7 +30,6 @@ struct BackwardDstCursor
     void reset()
     {
         bucket = nullptr;
-        remaining_words = 0;
         angle_rank = 0;
         initialized = false;
     }
@@ -66,7 +63,7 @@ struct ForwardSearchMasks
 struct ForwardHopCursor
 {
     FastSearchCursor exits;
-    NodeMask transit_locals;
+    SearchNodeCandidates transit_locals;
     CrossbarBridgeCursor bridges_to_source;
     int first_local = CB_MAX_NODES;
     int first_joint = CB_MAX_NODES;
@@ -81,7 +78,7 @@ struct ForwardHopChoice
     CrossbarBridge bridge;
 };
 
-using DirectionMasks = fpga::CBType::StateTable<fpga::CBJumpState>;
+using DirectionMasks = fpga::CBType::StateTable;
 
 // Choose one angle-ranked exit, incoming link, or single intra-CB bridge.
 // Called by FullSearch::orderedSrcNodes(), RouteDesign::routeOutTry(), RouteDesign::visitTakeoffJumps(),
@@ -95,11 +92,11 @@ int fastSearch(fpga::CBType &type, fpga::Coord angle, FastSearchCursor &cursor,
                fpga::CBNodeNameType from_type, int from_node);
 // Select a reverse DST using an already filtered mask.
 // Called by Docking::visitBackwardTerminals().
-int fastSearch(const DirectionMasks *directions, fpga::Coord angle,
+int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga::Coord angle,
                BackwardDstCursor &cursor, const NodeMask &allowed);
 // Select a reverse DST by applying the live occupancy to its direct mask.
 // Called by TraceRouteBackward::next().
-int fastSearch(const DirectionMasks *directions, fpga::Coord angle,
+int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga::Coord angle,
                BackwardDstCursor &cursor, const NodeMask &connected,
                const NodeMask &occupied);
 // Read the next reverse physical source from the current angle bucket.
@@ -109,7 +106,7 @@ const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
                                         fpga::Coord angle);
 // Continue through caller-filtered LOCAL and JOINT masks.
 // Called by TraceRouteBackward::next().
-CrossbarBridge fastSearch(CrossbarBridgeCursor &cursor, const NodeMask &locals,
+CrossbarBridge fastSearch(const fpga::CBType &type, CrossbarBridgeCursor &cursor, const NodeMask &locals,
                           const NodeMask &joints);
 // Rank all one-bridge and direct SRC exits on the same angle table.
 // Called by TraceRouteForward::next(), with calls in angle_priority.cpp.
@@ -138,7 +135,7 @@ inline fpga::CBState sourceCandidateIterationState(const fpga::CBState &live,
     fpga::CBState result = live;
     if (include_leased_sources)
     {
-        result.src_busy.jump &= ~candidate_sources;
+        result.src_busy.nodes &= ~candidate_sources;
     }
 
     return result;
@@ -171,10 +168,10 @@ inline NodeMask availableSourceCandidates(NodeMask candidates,
                                           const fpga::CBState &live,
                                           bool include_leased_sources)
 {
-    NodeMask available = candidates & ~live.src_deadend.jump;
+    NodeMask available = candidates & ~live.src_deadend.nodes;
     if (!include_leased_sources)
     {
-        available &= ~live.src_busy.jump;
+        available &= ~live.src_busy.nodes;
     }
 
     return available;
@@ -197,7 +194,7 @@ inline bool routeStartReusesDestination(const fpga::CBState &state,
 {
     return branch_from_existing && start_from_dst && dst >= 0 &&
            dst < CB_MAX_NODES &&
-           (state.dst_busy.jump & (NodeMask{0, 1} << dst)) != NodeMask{};
+           (state.dst_busy.nodes & (NodeMask{0, 1} << dst)) != NodeMask{};
 }
 
 } // namespace pnr

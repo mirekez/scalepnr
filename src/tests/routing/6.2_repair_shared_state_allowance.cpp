@@ -15,7 +15,7 @@ void case62SharedRetainedAllowance()
     const auto original = mesh.line({source, transit, fork, cut, island, sink});
     const size_t binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, original[4].jump);
-    mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[4].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[4].jump);
 
     // Offer distinct exits from the cut DST into lanes that do not reach the retained island.
     const std::array<Coord, 9> decoy{{{2, 4}, {3, 4}, {4, 4}, {5, 4}, {6, 4},

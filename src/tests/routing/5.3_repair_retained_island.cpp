@@ -15,7 +15,7 @@ static void checkRetainedIsland(bool blocked, bool use_retained_dst)
     const auto original = mesh.line({driver, cut, island, sink});
     const size_t binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, original[2].jump);
-    mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
 
     const std::array<fpga::Coord, 9> corridor{{{2, 4}, {3, 4}, {4, 4}, {5, 4}, {6, 4},
                                                {7, 4}, {8, 4}, {9, 4}, {9, 3}}};

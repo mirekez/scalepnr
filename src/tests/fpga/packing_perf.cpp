@@ -174,8 +174,8 @@ struct AuditFixture {
             nets.push_back(net.get());
             objects.push_back(std::move(net));
         }
-        tile.cb.src_busy.jump.setBit(100);
-        tile.cb.src_busy.jump.setBit(999); // Deliberate orphan, independently detected.
+        tile.cb.src_busy.nodes.setBit(100);
+        tile.cb.src_busy.nodes.setBit(999); // Deliberate orphan, independently detected.
     }
     void check() {
         fpga::CongestionAuditIndex index(nets);
@@ -187,7 +187,7 @@ struct AuditFixture {
             require(reference.str() == indexed.str(), "indexed audit differs from exhaustive proof");
         }
         tile.coord = {0, 0};
-        tile.cb.src_busy.jump = {};
+        tile.cb.src_busy.nodes = {};
         std::ostringstream reference, indexed;
         fpga::auditTileCongestion(tile, reference, nets);
         fpga::auditTileCongestion(tile, indexed, index);
@@ -244,7 +244,7 @@ struct AuditFixture {
             fpga::CongestionAuditIndex index(nets);
             for (int x = -2; x <= 2; ++x) {
                 tile.coord = {x, int(random() % 5) - 2};
-                tile.cb.dst_busy.jump.setBit(random() % 32);
+                tile.cb.dst_busy.nodes.setBit(random() % 32);
                 std::ostringstream reference, indexed;
                 fpga::auditTileCongestion(tile, reference, nets);
                 fpga::auditTileCongestion(tile, indexed, index);

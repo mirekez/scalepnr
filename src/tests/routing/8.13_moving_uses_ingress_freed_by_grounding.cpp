@@ -28,8 +28,8 @@ void checkGroundingIngress(bool protected_owner)
     mesh.finalize();
     mesh.store(unrelated_task, unrelated);
 
-    require(mesh.tile(relay).cb.src_busy.jump.testBit(ingress.jump) &&
-                mesh.tile(sink).cb.dst_busy.jump.testBit(ingress.dst),
+    require(mesh.tile(relay).cb.src_busy.nodes.testBit(ingress.jump) &&
+                mesh.tile(sink).cb.dst_busy.nodes.testBit(ingress.dst),
             "the same transit jump must own the SRC and the Grounding DST");
     require(unrelated[2].jump == ingress.jump,
             "the sink Crossbar must also have an unrelated lease for this SRC number");

@@ -58,7 +58,7 @@ struct Fixture {
       if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_DST) {
         fpga::CBType::ResolvedJump jump{}; jump.delta=Coord{nx,ny}-Coord{x,y};
         jump.target_tile_coord=true; jump.target_cb_type_id=0;
-        jump.dsts.jump.setBit(nid); cb.dst_by_src[id].push_back(jump);
+        jump.dsts.nodes.setBit(nid); cb.dst_by_src[id].push_back(jump);
       } else if(kind==fpga::CB_NODE_LOCAL && (x!=nx || y!=ny)) {
         fpga::CBType::ResolvedLocal local{}; local.delta=Coord{nx,ny}-Coord{x,y};
         local.target_cb_type_id=0;
@@ -66,16 +66,16 @@ struct Fixture {
         local.target_nodes.setBit(nid); cb.local_by_local[id].push_back(local);
       } else {
         require(x==nx && y==ny,"unexpected non-jump cross-Tile arc");
-        if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_SRC) cb.local_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_LOCAL) cb.local_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_JOINT) cb.local_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_SRC) cb.dst_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_LOCAL) cb.dst_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_JOINT) cb.dst_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_JOINT) cb.src_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_SRC) cb.joint_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_LOCAL) cb.joint_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_JOINT) cb.joint_joint[id].joint.setBit(nid);
+        if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_SRC) cb.local_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_LOCAL) cb.local_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_JOINT) cb.local_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_SRC) cb.dst_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_LOCAL) cb.dst_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_JOINT) cb.dst_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_JOINT) cb.src_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_SRC) cb.joint_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_LOCAL) cb.joint_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_JOINT) cb.joint_joint[id].nodes.setBit(nid);
         else require(false,"unexpected snapshot arc kind");
         cb.rememberConnName(static_cast<fpga::CBNodeNameType>(kind),id,
             static_cast<fpga::CBNodeNameType>(nkind),nid,
@@ -91,8 +91,8 @@ struct Fixture {
       int lx,ly,id,count; size_t n=0;
       while(leaves>>lx>>ly>>id>>count) {
         auto &cb=*tile({lx,ly}).cb_type;
-        require(cb.local_src[id].jump.firstSetBit()<0 &&
-            cb.local_joint[id].joint.firstSetBit()<0 && cb.local_local[id].local.firstSetBit()<0,
+        require(cb.local_src[id].nodes.firstSetBit()<0 &&
+            cb.local_joint[id].nodes.firstSetBit()<0 && cb.local_local[id].nodes.firstSetBit()<0,
             "recorded unresolved LOCAL acquired an intra-CB continuation");
         for(int i=0;i<count;++i) {
           fpga::CBType::ResolvedLocal link{};
@@ -169,7 +169,7 @@ void basic_local_templates_regression(int mode)
     endpoints.to_port = "I2";
     endpoints.route_name = "connection_1701";
     if (mode == 2)
-        f.tile({15, 7}).cb_type->dst_local[1024].local.clearBit(97);
+        f.tile({15, 7}).cb_type->dst_local[1024].nodes.clearBit(97);
     std::ostringstream reach;
     require(fpga::auditUnroutedReachability(*f.net, endpoints, f.pin(true),
                                             f.pin(false), reach) == (mode != 2),

@@ -11,7 +11,7 @@ void numeric_transit_annotations_regression() {
     f.edge({12,2}, {0,0}, 201, 102, 202);
     f.terminal({0,0}, 202, 87);
     // Keeping node names and a resolved jump must not invent a missing CB edge.
-    if (!connected) f.tile({15,2}).cb_type->dst_src[200].jump.clearBit(101);
+    if (!connected) f.tile({15,2}).cb_type->dst_src[200].nodes.clearBit(101);
     for (auto &cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
     f.device.rebuildIncomingDstMasks();
     auto &router = f.tech.route;

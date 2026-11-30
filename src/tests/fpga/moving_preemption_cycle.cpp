@@ -51,25 +51,25 @@ void topology(SourceInputFixture& f,const Route& route) {
       if(w.jump>=0)f.edge(w.from,w.to,w.local,w.jump,w.dst,w.pos==0);
       else {
         auto& cb=*f.tile(w.from).cb_type;
-        if(w.joint<0)cb.dst_local[w.local].local.setBit(route.back().local);
+        if(w.joint<0)cb.dst_local[w.local].nodes.setBit(route.back().local);
         else {
-          cb.dst_joint[w.local].joint.setBit(w.joint2<0?w.joint:w.joint2);
-          if(w.joint2>=0)cb.joint_joint[w.joint2].joint.setBit(w.joint);
-          cb.joint_local[w.joint].local.setBit(route.back().local);
+          cb.dst_joint[w.local].nodes.setBit(w.joint2<0?w.joint:w.joint2);
+          if(w.joint2>=0)cb.joint_joint[w.joint2].nodes.setBit(w.joint);
+          cb.joint_local[w.joint].nodes.setBit(route.back().local);
         }
       }
     } else if(w.type==Wire::WIRE_ROUTE_EDGE) {
       auto& cb=*f.tile(w.from).cb_type;
       if(w.from_node_type==fpga::CB_NODE_DST && w.to_node_type==fpga::CB_NODE_LOCAL)
-        cb.dst_local[w.from_node].local.setBit(w.to_node);
+        cb.dst_local[w.from_node].nodes.setBit(w.to_node);
       else if(w.from_node_type==fpga::CB_NODE_LOCAL && w.to_node_type==fpga::CB_NODE_LOCAL && w.from==w.to)
-        cb.local_local[w.from_node].local.setBit(w.to_node);
+        cb.local_local[w.from_node].nodes.setBit(w.to_node);
       else if(w.from_node_type==fpga::CB_NODE_LOCAL && w.to_node_type==fpga::CB_NODE_SRC)
-        cb.local_src[w.from_node].jump.setBit(w.to_node);
+        cb.local_src[w.from_node].nodes.setBit(w.to_node);
       else if(w.from_node_type==fpga::CB_NODE_SRC && w.to_node_type==fpga::CB_NODE_DST) {
         auto& targets=cb.dst_by_src[w.from_node];
         fpga::CBType::ResolvedJump jump{};jump.delta=w.to-w.from;jump.target_tile_coord=true;
-        jump.target_cb_type_id=f.tile(w.to).cb_type->type_id;jump.dsts.jump.setBit(w.to_node);
+        jump.target_cb_type_id=f.tile(w.to).cb_type->type_id;jump.dsts.nodes.setBit(w.to_node);
         require(targets.empty(),"duplicate recorded explicit jump");targets.push_back(jump);
       } else require(false,"unsupported recorded cycle edge");
     }

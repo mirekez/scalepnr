@@ -86,20 +86,20 @@ struct SourceInputFixture {
     auto &from=tile(a); auto &to=tile(b); auto &cb=*from.cb_type;
     name(from,takeoff?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST,input);
     name(from,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
-    if(takeoff) cb.local_src[input].jump.setBit(src); else cb.dst_src[input].jump.setBit(src);
+    if(takeoff) cb.local_src[input].nodes.setBit(src); else cb.dst_src[input].nodes.setBit(src);
     fpga::CBType::ResolvedJump jump{}; jump.delta=b-a; jump.target_tile_coord=true;
-    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.jump.setBit(dst);
+    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.nodes.setBit(dst);
     auto &targets=cb.dst_by_src[src];
     if(targets.empty()) targets.push_back(jump);
     else require(targets.size()==1 && targets.front().delta.x==jump.delta.x &&
-        targets.front().delta.y==jump.delta.y && targets.front().dsts.jump==jump.dsts.jump,
+        targets.front().delta.y==jump.delta.y && targets.front().dsts.nodes==jump.dsts.nodes,
         "one source node has incompatible physical landings");
     fpga::Wire w; w.from=a; w.to=b; w.local=input; w.jump=src; w.dst=dst;
     w.pos=takeoff?0:1; w.owns_landing=true; return w;
   }
   fpga::Wire terminal(fpga::Coord c,int dst,int local) {
     auto &t=tile(c); name(t,fpga::CB_NODE_DST,dst); name(t,fpga::CB_NODE_LOCAL,local);
-    t.cb_type->dst_local[dst].local.setBit(local);
+    t.cb_type->dst_local[dst].nodes.setBit(local);
     fpga::Wire w; w.from=w.to=c; w.local=dst; w.jump=w.dst=-1; w.pos=1; return w;
   }
   static fpga::Wire pin(fpga::Coord c,int local,bool output) {

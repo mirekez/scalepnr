@@ -11,7 +11,7 @@ static void checkClosedGapStart()
     const auto original = mesh.line({source, cut, island, sink});
     const size_t binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, original[2].jump);
-    mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
     mesh.jump({4, 5}, {5, 4}, landing_node);
     mesh.jump({5, 4}, island, landing_node);
     mesh.finalize();
@@ -47,7 +47,7 @@ void case62DirectRetainedJoin()
     const auto original = m.line({source, cut, tail, sink});
     const size_t binding = m.store(task, original);
     m.cut(task, binding, cut, original[2].jump);
-    m.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    m.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
 
     for (int lane = 0; lane < 12; ++lane)
         m.jump(approach, detour, landing_node, 40 + lane, lane);

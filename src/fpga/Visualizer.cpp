@@ -305,12 +305,11 @@ void addMask(const NodeMask& mask, std::set<int>& nodes)
     });
 }
 
-template<typename Table, typename GetMask>
-void addTableValues(const Table& table, std::set<int>& nodes, GetMask get_mask)
+void addTableValues(const CBType::StateTable& table, std::set<int>& nodes)
 {
     for (const auto& [unused, state] : table.values) {
         (void)unused;
-        addMask(get_mask(state), nodes);
+        addMask(state.nodes, nodes);
     }
 }
 
@@ -318,14 +317,14 @@ bool occupied(const fpga::Tile& tile, CBNodeNameType type, int node)
 {
     switch (type) {
     case fpga::CB_NODE_LOCAL:
-        return tile.cb.local_busy.local.testBit(node)
+        return tile.cb.local_busy.nodes.testBit(node)
             || tile.pin_state.leased_nodes.testBit(node);
     case fpga::CB_NODE_JOINT:
-        return tile.cb.joint_busy.jump.testBit(node);
+        return tile.cb.joint_busy.nodes.testBit(node);
     case fpga::CB_NODE_SRC:
-        return tile.cb.src_busy.jump.testBit(node);
+        return tile.cb.src_busy.nodes.testBit(node);
     case fpga::CB_NODE_DST:
-        return tile.cb.dst_busy.jump.testBit(node);
+        return tile.cb.dst_busy.nodes.testBit(node);
     case fpga::CB_NODE_JUMP:
         return false;
     }
@@ -594,48 +593,33 @@ void fpga::Visualizer::drawTile(Tile& tile)
     // Names annotate numeric resources but do not establish physical presence:
     // specialized CBTypes retain names removed from their live topology.
     addTableKeys(cb.local_src, locals);
-    addTableValues(cb.local_src, srcs,
-                   [](const CBJumpState& state) -> const NodeMask& { return state.jump; });
+    addTableValues(cb.local_src, srcs);
     addTableKeys(cb.local_joint, locals);
-    addTableValues(cb.local_joint, joints,
-                   [](const CBJointState& state) -> const NodeMask& { return state.joint; });
+    addTableValues(cb.local_joint, joints);
     addTableKeys(cb.local_local, locals);
-    addTableValues(cb.local_local, locals,
-                   [](const CBLocalState& state) -> const NodeMask& { return state.local; });
+    addTableValues(cb.local_local, locals);
     addTableKeys(cb.src_joint, srcs);
-    addTableValues(cb.src_joint, joints,
-                   [](const CBJointState& state) -> const NodeMask& { return state.joint; });
+    addTableValues(cb.src_joint, joints);
     addTableKeys(cb.joint_src, joints);
-    addTableValues(cb.joint_src, srcs,
-                   [](const CBJumpState& state) -> const NodeMask& { return state.jump; });
+    addTableValues(cb.joint_src, srcs);
     addTableKeys(cb.joint_local, joints);
-    addTableValues(cb.joint_local, locals,
-                   [](const CBLocalState& state) -> const NodeMask& { return state.local; });
+    addTableValues(cb.joint_local, locals);
     addTableKeys(cb.joint_joint, joints);
-    addTableValues(cb.joint_joint, joints,
-                   [](const CBJointState& state) -> const NodeMask& { return state.joint; });
+    addTableValues(cb.joint_joint, joints);
     addTableKeys(cb.dst_src, dsts);
-    addTableValues(cb.dst_src, srcs,
-                   [](const CBJumpState& state) -> const NodeMask& { return state.jump; });
+    addTableValues(cb.dst_src, srcs);
     addTableKeys(cb.dst_local, dsts);
-    addTableValues(cb.dst_local, locals,
-                   [](const CBLocalState& state) -> const NodeMask& { return state.local; });
+    addTableValues(cb.dst_local, locals);
     addTableKeys(cb.dst_joint, dsts);
-    addTableValues(cb.dst_joint, joints,
-                   [](const CBJointState& state) -> const NodeMask& { return state.joint; });
+    addTableValues(cb.dst_joint, joints);
     addTableKeys(cb.joint_reachable_srcs, joints);
-    addTableValues(cb.joint_reachable_srcs, srcs,
-                   [](const CBJumpState& state) -> const NodeMask& { return state.jump; });
+    addTableValues(cb.joint_reachable_srcs, srcs);
     addTableKeys(cb.src_reachable_joints, srcs);
-    addTableValues(cb.src_reachable_joints, joints,
-                   [](const CBJointState& state) -> const NodeMask& { return state.joint; });
+    addTableValues(cb.src_reachable_joints, joints);
     addTableKeys(cb.local_reachable_joints, locals);
-    addTableValues(cb.local_reachable_joints, joints,
-                   [](const CBJointState& state) -> const NodeMask& { return state.joint; });
-    addTableValues(cb.dsts_reaching_src, dsts,
-                   [](const CBJumpState& state) -> const NodeMask& { return state.jump; });
-    addTableValues(cb.dsts_reaching_local, dsts,
-                   [](const CBJumpState& state) -> const NodeMask& { return state.jump; });
+    addTableValues(cb.local_reachable_joints, joints);
+    addTableValues(cb.dsts_reaching_src, dsts);
+    addTableValues(cb.dsts_reaching_local, dsts);
     for (const auto& [src, targets] : cb.dst_by_src.values) {
         if (!targets.empty()) {
             srcs.insert(src);
@@ -647,11 +631,11 @@ void fpga::Visualizer::drawTile(Tile& tile)
     addMask(cb.constant_one_nodes, locals);
     addMask(cb.valid_dst_nodes, dsts);
     addMask(tile.incoming_dst_nodes, dsts);
-    addMask(tile.cb.local_busy.local, locals);
+    addMask(tile.cb.local_busy.nodes, locals);
     addMask(tile.pin_state.leased_nodes, locals);
-    addMask(tile.cb.joint_busy.jump, joints);
-    addMask(tile.cb.src_busy.jump, srcs);
-    addMask(tile.cb.dst_busy.jump, dsts);
+    addMask(tile.cb.joint_busy.nodes, joints);
+    addMask(tile.cb.src_busy.nodes, srcs);
+    addMask(tile.cb.dst_busy.nodes, dsts);
 
     render_stats.local_nodes += locals.size();
     render_stats.joint_nodes += joints.size();

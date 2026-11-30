@@ -56,13 +56,13 @@ struct Fixture {
         cb.type_id = 0;
         cb.rememberNodeName(fpga::CB_NODE_LOCAL, endpoint, "drive_161");
         cb.rememberNodeName(fpga::CB_NODE_DST, endpoint, "arrival_161");
-        cb.local_src[endpoint].jump = mask(local_exits);
-        cb.dst_src[endpoint].jump = mask(arrival_exits);
+        cb.local_src[endpoint].nodes = mask(local_exits);
+        cb.dst_src[endpoint].nodes = mask(arrival_exits);
         for (int src : local_exits) addExit(src);
         for (int src : arrival_exits) addExit(src);
         cb.rebuildOutgoingSrcs();
         state.type = &cb;
-        state.src_busy.jump = mask(occupied_sources);
+        state.src_busy.nodes = mask(occupied_sources);
     }
 
     // Give one fixture SRC a landing at its encoded displacement.
@@ -71,8 +71,8 @@ struct Fixture {
     {
         cb.rememberNodeName(fpga::CB_NODE_SRC, src, std::format("exit_{}", src));
         cb.rememberNodeName(fpga::CB_NODE_DST, src, std::format("landing_{}", src));
-        fpga::CBJumpState landing{};
-        landing.jump.setBit(src);
+        fpga::CBNodeState landing{};
+        landing.nodes.setBit(src);
         cb.dst_by_src[src].push_back({fpga::jumpDeltaFromIndex(src),
                                       cb.type_id, landing, {}, false});
     }
@@ -84,8 +84,8 @@ struct Fixture {
 
     size_t active(const std::vector<uint16_t>& order, bool inspect_transit) const
     {
-        NodeMask available = cb.local_src[endpoint].jump & ~state.src_deadend.jump;
-        if (!inspect_transit) available &= ~state.src_busy.jump;
+        NodeMask available = cb.local_src[endpoint].nodes & ~state.src_deadend.nodes;
+        if (!inspect_transit) available &= ~state.src_busy.nodes;
         size_t count = 0;
         for (int src : order) {
             if (available.testBit(src) && !cb.dst_by_src[src].empty()) ++count;
@@ -102,9 +102,9 @@ void snapshot()
             "cold LOCAL order lost or duplicated reachable exits");
     require(local.active(order, true) == 24 && local.active(order, false) == 23,
             "snapshot must have 24 eligible exits, 23 free and one occupied");
-    require((mask(local_exits) & local.state.src_busy.jump) == mask(std::array{248}),
+    require((mask(local_exits) & local.state.src_busy.nodes) == mask(std::array{248}),
             "only exit_248 may be occupied among the source alternatives");
-    require(local.state.src_deadend.jump == NodeMask{}, "snapshot has a deadend");
+    require(local.state.src_deadend.nodes == NodeMask{}, "snapshot has a deadend");
     const auto* reachable = pnr::Docking::srcNodes(local.cb, fpga::CB_NODE_LOCAL, endpoint);
     require(reachable && reachable->size() == 24, "source topology is incomplete");
 

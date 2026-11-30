@@ -84,7 +84,7 @@ void checkDriverDocking()
     auto request = connection(mesh, source, sink);
     auto expected = mesh.line({source, first_relay, second_relay, sink});
     auto &takeoff = expected[1];
-    mesh.tile(source).cb_type->local_src[output_local].jump.clearBit(takeoff.jump);
+    mesh.tile(source).cb_type->local_src[output_local].nodes.clearBit(takeoff.jump);
     mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, first_joint);
     mesh.arc(source, CB_NODE_JOINT, first_joint, CB_NODE_JOINT, last_joint);
     mesh.arc(source, CB_NODE_JOINT, last_joint, CB_NODE_SRC, takeoff.jump);
@@ -99,8 +99,8 @@ void checkDriverDocking()
     require(work(Engine::docking_backward) > before,
             "the placed driver completed without bounded Grounding");
     expectPath(mesh.route(request), expected);
-    require(mesh.tile(source).cb.joint_busy.jump.testBit(first_joint) &&
-                mesh.tile(source).cb.joint_busy.jump.testBit(last_joint),
+    require(mesh.tile(source).cb.joint_busy.nodes.testBit(first_joint) &&
+                mesh.tile(source).cb.joint_busy.nodes.testBit(last_joint),
             "the driver Takeoff omitted one of its JOINT leases");
     mesh.audit();
 }

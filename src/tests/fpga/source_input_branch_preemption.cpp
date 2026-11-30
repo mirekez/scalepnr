@@ -46,21 +46,21 @@ void source_input_branch_preemption_regression(int mode) {
     fpga::Element e;e.name="distant_register_slot";e.type=fpga::ELEMENT_FD;
     target.tile_type->elements.push_back(e);
     f.tile({1,0}).tile_type->elements.clear();
-    f.tile({1,0}).cb_type->local_src[141].jump.clearBit(300);
+    f.tile({1,0}).cb_type->local_src[141].nodes.clearBit(300);
     f.edge(target_coord,{0,0},141,300,800,true);
   }
   target.tile_type->pin_map.input_nodes[target.getNodeNum("FDRE","CE",0)]={};
   target.tile_type->pin_map.input_nodes[target.getNodeNum("FDRE","CE",0)].setBit(40);
   target.cb_type->local_input_nodes.setBit(40);
-  f.tile({6,0}).cb_type->local_src[169].jump.clearBit(900);
+  f.tile({6,0}).cb_type->local_src[169].nodes.clearBit(900);
   f.edge({5,1},{3,0},711,3537,977);
   f.edge({3,0},{2,0},977,545,545);
   f.edge({2,0},target_coord,545,1026,1025);
-  if(blocked)f.tile({2,0}).cb_type->dst_src[545].jump.clearBit(1026);
+  if(blocked)f.tile({2,0}).cb_type->dst_src[545].nodes.clearBit(1026);
   SourceInputFixture::name(target,fpga::CB_NODE_JOINT,63);
   SourceInputFixture::name(target,fpga::CB_NODE_LOCAL,40);
-  target.cb_type->dst_joint[1025].joint.setBit(63);
-  target.cb_type->joint_local[63].local.setBit(40);
+  target.cb_type->dst_joint[1025].nodes.setBit(63);
+  target.cb_type->joint_local[63].nodes.setBit(40);
   if(mode==5) {
     // The next device failure admitted CE in the independent view, but its
     // candidate Q reservation isolated CE. Thousands of previews released
@@ -71,16 +71,16 @@ void source_input_branch_preemption_regression(int mode) {
     auto& cb=*f.tile({0,0}).cb_type;
     SourceInputFixture::name(f.tile({0,0}),fpga::CB_NODE_JOINT,65);
     for(int n=0;n<32;++n) {
-      cb.dst_local[500+n].local.clearBit(87);
-      cb.dst_joint[500+n].joint.setBit(65);
+      cb.dst_local[500+n].nodes.clearBit(87);
+      cb.dst_joint[500+n].nodes.setBit(65);
     }
-    cb.joint_local[65].local.setBit(87);
+    cb.joint_local[65].nodes.setBit(87);
     // Preserve a distinct potential grounding, so this JOINT is not a
     // mandatory packing reservation for the already placed data sink.
     f.terminal({0,0},1999,87);
     f.edge({5,1},{0,0},711,1980,1981);
-    cb.dst_joint[1981].joint.setBit(65);
-    cb.joint_local[65].local.setBit(186);
+    cb.dst_joint[1981].nodes.setBit(65);
+    cb.joint_local[65].nodes.setBit(186);
     f.resolvedLocal({0,0},186,{2,0},fpga::CB_NODE_LOCAL,63);
   }
   if(mode==6 || mode==7) {
@@ -91,15 +91,15 @@ void source_input_branch_preemption_regression(int mode) {
     // exact input proof must fail. Releasing the legal transit cut elsewhere
     // cannot connect this corridor to that retained tree.
     f.edge({5,1},{4,0},1990,1991,1992);
-    f.tile({4,0}).cb_type->dst_src[1992].jump.setBit(1000);
+    f.tile({4,0}).cb_type->dst_src[1992].nodes.setBit(1000);
     // Enlarge the disconnected reverse region with neutral-named joints.
     // Each real preview traverses these nodes; there is no test-side loop
     // calling the proof repeatedly to manufacture the observed work.
     auto& cb=*f.tile({4,0}).cb_type;
     for(int n=0;n<128;++n) {
       SourceInputFixture::name(f.tile({4,0}),fpga::CB_NODE_JOINT,2000+n);
-      cb.joint_src[2000+n].jump.setBit(1000+n%24);
-      if(n) cb.joint_joint[2000+n-1].joint.setBit(2000+n);
+      cb.joint_src[2000+n].nodes.setBit(1000+n%24);
+      if(n) cb.joint_joint[2000+n-1].nodes.setBit(2000+n);
     }
   }
   for(auto [at,type]:std::vector<std::pair<fpga::Coord,fpga::ElementType>>{
@@ -140,12 +140,12 @@ void source_input_branch_preemption_regression(int mode) {
         f.edge({30,1},{4,0},1800,1801,1801),
         f.edge({4,0},{6,2},1801,1802,1802),f.terminal({6,2},1802,87),
         SourceInputFixture::pin({6,2},87,false)};
-    f.tile({30,1}).cb_type->dst_src[1880].jump.setBit(1801);
+    f.tile({30,1}).cb_type->dst_src[1880].nodes.setBit(1801);
     f.edge({30,1},{6,2},1800,1803,1802);
     // This occupied landing is on the bad input's exact boundary. Its owner
     // is real transit, but releasing it does not bring the remote anchor
     // inside the configured radius. Every Q exit otherwise repeats the walk.
-    f.tile({4,0}).cb_type->dst_src[1801].jump.setBit(1000);
+    f.tile({4,0}).cb_type->dst_src[1801].nodes.setBit(1000);
     require(pnr::commitPreparedRoute(remote),"cannot install remote transit owner");
     remote_receiver->wires.push_back(std::move(remote));
     auto binding=fpga::attachNetRoute(*remote_victim,*remote_receiver,0,remote_driver,
@@ -156,7 +156,7 @@ void source_input_branch_preemption_regression(int mode) {
     // Input and output can coexist at the early bank, except when Q takes
     // source 100. A negative PRIVATE proof for that Q must not poison the
     // independent cut proof used by the next output choice.
-    f.tile({2,0}).cb_type->dst_src[545].jump.setBit(100);
+    f.tile({2,0}).cb_type->dst_src[545].nodes.setBit(100);
     f.edge({0,0},{2,0},500,1950,1960);
     f.terminal({2,0},1960,63);
   }

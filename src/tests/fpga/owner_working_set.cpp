@@ -31,11 +31,11 @@ void owner_working_set_regression() {
        {fpga::CB_NODE_SRC,101},{fpga::CB_NODE_SRC,301},
        {fpga::CB_NODE_DST,201},{fpga::CB_NODE_DST,401}})
     cb.rememberNodeName(kind,node,"pattern_node_"+std::to_string(kind)+"_"+std::to_string(node));
-  cb.local_src[100].jump.setBit(101);cb.dst_src[201].jump.setBit(301);
-  cb.dst_local[401].local.setBit(501);
+  cb.local_src[100].nodes.setBit(101);cb.dst_src[201].nodes.setBit(301);
+  cb.dst_local[401].nodes.setBit(501);
   for(auto [src,dst]:{std::pair{101,201},{301,401}}) {
     fpga::CBType::ResolvedJump j{};j.delta={0,1};j.target_tile_coord=true;
-    j.target_cb_type_id=0;j.dsts.jump.setBit(dst);cb.dst_by_src[src].push_back(j);
+    j.target_cb_type_id=0;j.dsts.nodes.setBit(dst);cb.dst_by_src[src].push_back(j);
   }
   cb.rebuildOutgoingSrcs();device.rebuildIncomingDstMasks();
   struct Signal {Referable<rtl::Net> net;Referable<rtl::Cell> source_cell,sink_cell;rtl::Inst source,sink;};
@@ -60,9 +60,9 @@ void owner_working_set_regression() {
     auto b=fpga::attachNetRoute(s.net,s.sink,0,&s.source,&s.sink,"OUT","IN",s.net.name);
     fpga::registerNetRouteTiles(s.net,s.sink.wires[0],b);nets.push_back(&s.net);
     auto &a=*device.getTile(x,0),&m=*device.getTile(x,1),&z=*device.getTile(x,2);
-    a.cb.local_busy.local.setBit(100);a.pin_state.leased_nodes.setBit(100);a.cb.src_busy.jump.setBit(101);
-    m.cb.dst_busy.jump.setBit(201);m.cb.src_busy.jump.setBit(301);
-    z.cb.dst_busy.jump.setBit(401);z.cb.local_busy.local.setBit(501);z.pin_state.leased_nodes.setBit(501);
+    a.cb.local_busy.nodes.setBit(100);a.pin_state.leased_nodes.setBit(100);a.cb.src_busy.nodes.setBit(101);
+    m.cb.dst_busy.nodes.setBit(201);m.cb.src_busy.nodes.setBit(301);
+    z.cb.dst_busy.nodes.setBit(401);z.cb.local_busy.nodes.setBit(501);z.pin_state.leased_nodes.setBit(501);
     auto jump=device.resolveJumpTargets(a,101);
     require(jump.size()==1 && jump[0].tile==&m && jump[0].dst_node==201,"invalid first physical hop");
     jump=device.resolveJumpTargets(m,301);

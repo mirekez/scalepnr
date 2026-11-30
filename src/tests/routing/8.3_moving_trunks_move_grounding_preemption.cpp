@@ -235,7 +235,7 @@ void checkOccupiedGroundingWithFreeIngress(bool typed_driver_approach,
     if (typed_driver_approach)
     {
         task.from->outline.fixed = true;
-        mesh.tile(relay).cb_type->dst_src[landing_node].jump.clearBit(proposed[2].jump);
+        mesh.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(proposed[2].jump);
         mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
         mesh.arc(relay, CB_NODE_LOCAL, 306, CB_NODE_LOCAL, 307);
         mesh.arc(relay, CB_NODE_LOCAL, 307, CB_NODE_SRC, proposed[2].jump);
@@ -265,7 +265,7 @@ void checkOccupiedGroundingWithFreeIngress(bool typed_driver_approach,
     mesh.jump(dangling, sink, disconnected_arrival, free_entry, 15);
     mesh.arc(sink, CB_NODE_DST, free_entry, CB_NODE_LOCAL, input_local);
     mesh.finalize();
-    require(!mesh.tile(sink).cb.dst_busy.jump.testBit(free_entry),
+    require(!mesh.tile(sink).cb.dst_busy.nodes.testBit(free_entry),
             "the disconnected Grounding entry must be free");
 
     mesh.router.route_preemption_enabled = true;

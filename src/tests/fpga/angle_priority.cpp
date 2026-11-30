@@ -114,9 +114,9 @@ fpga::CBType makeCrossbar(const std::vector<int> &sources, int local)
     {
         cb.rememberNodeName(fpga::CB_NODE_SRC, src, std::format("SRC_{}", src));
         cb.rememberNodeName(fpga::CB_NODE_DST, src, std::format("DST_{}", src));
-        cb.local_src[local].jump |= bit(src);
-        fpga::CBJumpState dsts{};
-        dsts.jump = bit(src);
+        cb.local_src[local].nodes |= bit(src);
+        fpga::CBNodeState dsts{};
+        dsts.nodes = bit(src);
         cb.dst_by_src[src].push_back(fpga::CBType::ResolvedJump{
             encodedJumpDelta(src), cb.type_id, dsts, {}, false});
     }
@@ -270,8 +270,8 @@ void testBusyAndDeadendAreSkipped()
     fpga::CBType cb = makeCrossbar(sources, local);
     fpga::CBState state{};
     state.type = &cb;
-    state.src_busy.jump |= bit(best);
-    state.src_deadend.jump |= bit(dead);
+    state.src_busy.nodes |= bit(best);
+    state.src_deadend.nodes |= bit(dead);
 
     int first = state.iterate(false, local, {0, 0}, {10, 0}, -1);
     require(first == next,
@@ -291,8 +291,8 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     int exact_north_but_unreachable = encodeJump(0, -1, 0);
     fpga::CBType cb = makeCrossbar(
         {west_long, exact_north_but_unreachable, west_short}, selected_local);
-    cb.local_src[selected_local].jump = bit(west_short) | bit(west_long);
-    cb.local_src[unrelated_local].jump = bit(exact_north_but_unreachable);
+    cb.local_src[selected_local].nodes = bit(west_short) | bit(west_long);
+    cb.local_src[unrelated_local].nodes = bit(exact_north_but_unreachable);
     cb.rebuildOutgoingSrcs();
 
     const std::vector<uint16_t> &ordered = pnr::Docking::orderedSrcNodes(
@@ -422,9 +422,9 @@ void testTypedAvailabilityMasks()
     const int unrelated = encodeJump(1, 0, 1);
     auto cb = makeCrossbar({east, north, west, unrelated}, entry);
     const NodeMask connected = bit(east) | bit(north) | bit(west);
-    cb.dst_src[entry].jump = connected;
-    cb.local_src[entry].jump = connected;
-    cb.joint_src[entry].jump = connected;
+    cb.dst_src[entry].nodes = connected;
+    cb.local_src[entry].nodes = connected;
+    cb.joint_src[entry].nodes = connected;
     cb.rebuildOutgoingSrcs();
     for (const auto type :
          {fpga::CB_NODE_DST, fpga::CB_NODE_LOCAL, fpga::CB_NODE_JOINT})
@@ -481,15 +481,15 @@ void testForwardBridgePriority()
     const int south_west = encodeJump(-4, 4, 0);
     const int reverse_only = encodeJump(-2, 0, 0);
     auto cb = makeCrossbar({east, west, south_west, reverse_only}, arrival);
-    cb.dst_src[arrival].jump = bit(east);
-    cb.dst_joint[arrival].joint = bit(west_joint) | bit(second_west_joint) |
+    cb.dst_src[arrival].nodes = bit(east);
+    cb.dst_joint[arrival].nodes = bit(west_joint) | bit(second_west_joint) |
                                   bit(reverse_only_joint) | bit(east_joint);
-    cb.joint_src[west_joint].jump = bit(west);
-    cb.joint_src[second_west_joint].jump = bit(west);
-    cb.joint_src[east_joint].jump = bit(east);
-    cb.src_joint[reverse_only].joint = bit(reverse_only_joint);
-    cb.dst_local[arrival].local = bit(south_local);
-    cb.local_src[south_local].jump = bit(south_west) | bit(east);
+    cb.joint_src[west_joint].nodes = bit(west);
+    cb.joint_src[second_west_joint].nodes = bit(west);
+    cb.joint_src[east_joint].nodes = bit(east);
+    cb.src_joint[reverse_only].nodes = bit(reverse_only_joint);
+    cb.dst_local[arrival].nodes = bit(south_local);
+    cb.local_src[south_local].nodes = bit(south_west) | bit(east);
     cb.rebuildOutgoingSrcs();
 
     const auto masks = pnr::forwardSearchMasks(cb, fpga::CB_NODE_DST, arrival);
@@ -520,12 +520,12 @@ void testForwardBridgePriority()
             "the cursor repeated the direct SRC through a bridge or followed a reverse-only arc");
 
     cursor = {};
-    state.joint_busy.jump = bit(west_joint);
+    state.joint_busy.nodes = bit(west_joint);
     require(next().bridge.node == second_west_joint,
             "an occupied JOINT hid a free path to the same westward SRC");
 
     cursor = {};
-    state.src_busy.jump = bit(west);
+    state.src_busy.nodes = bit(west);
     pin_leases = bit(south_local);
     require(next().node == east && next().node < 0,
             "occupied SRC or leased LOCAL prevented the free direct fallback");
@@ -551,7 +551,7 @@ void testDenseColdPriority()
     // The zero-displacement source appears once after the directional buckets.
     for (int lane = 0; lane < 16; ++lane)
         cb.dst_by_src.values.erase(encodeJump(4, 0, lane));
-    cb.local_src[0].jump.setBit(0);
+    cb.local_src[0].nodes.setBit(0);
     expected.push_back(0);
     for (int local = 1; local < 256; ++local)
         cb.local_src[local] = cb.local_src[0];
@@ -633,7 +633,7 @@ void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
         for (size_t i = 0; i < expected.size(); i += 2)
         {
             int src = expected[i];
-            cb.priority_srcs_by_delta[src & ~0xf].jump.setBit(src);
+            cb.priority_srcs_by_delta[src & ~0xf].nodes.setBit(src);
         }
 
         require(

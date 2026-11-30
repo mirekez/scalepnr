@@ -3,6 +3,7 @@
 #include "FastSearch.h"
 #include "Docking.h"
 #include "LocalSearch.h"
+#include "SearchNodeMask.h"
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
 #include "Device.h"
@@ -52,12 +53,10 @@ bool fullSearch(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit)
     return fullSearch(begin, middle, visit) || fullSearch(middle, end, visit);
 }
 
-// Visit set nodes in the requested index range until the visitor accepts one.
-// Called by Docking::visitBackwardTerminals(), dockGroundingFromSink(), dockPrivateInputInTile(),
-// dockTakeoffFromDriver(), fullSearch(), routeBackwardToTakeoff() and searchDockingLocalPath().
-// Set bits identify candidates, but success depends on visiting them in order and testing the callback.
-bool fullSearch(const NodeMask &mask, int begin, int end,
-                absl::FunctionRef<bool(int)> visit)
+// Visit set bits recursively within one mask range.
+// Called by both numeric fullSearch() overloads and recursively by itself.
+template<typename Mask, typename Visit>
+static bool searchMaskRange(const Mask &mask, int begin, int end, const Visit &visit)
 {
     const int first = mask.nextSetBit(begin);
     if (first < 0 || first >= end)
@@ -66,8 +65,28 @@ bool fullSearch(const NodeMask &mask, int begin, int end,
     if (second < 0 || second >= end)
         return visit(first);
     const int middle = first + (end - first) / 2;
-    return fullSearch(mask, first, middle, visit) ||
-           fullSearch(mask, middle, end, visit);
+    return searchMaskRange(mask, first, middle, visit) ||
+           searchMaskRange(mask, middle, end, visit);
+}
+
+// Search raw numeric mask ranges supplied without Crossbar type information.
+// Called by the compatibility numeric search and range-based tests.
+bool fullSearch(const NodeMask &mask, int begin, int end,
+                absl::FunctionRef<bool(int)> visit)
+{
+    return searchMaskRange(mask, begin, end, visit);
+}
+
+// Search the selected 256-bit or 1024-bit bank in external numeric order.
+// Called by FullSearch traversals, Docking and Repair.
+bool fullSearch(const CBType &type, CBNodeNameType kind, const NodeMask &mask,
+                absl::FunctionRef<bool(int)> visit)
+{
+    return visitSearchMask(type, kind, mask, 0, CB_MAX_NODES,
+        [&](const auto &packed, int begin, int end, const auto &decode)
+        {
+            return searchMaskRange(packed, begin, end, [&](int bit) { return visit(decode(bit)); });
+        });
 }
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
@@ -130,7 +149,7 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
                         RouteSearchBudget *budget, const NodeMask *reserved_joints,
                         uint8_t typed_visits)
 {
-    auto &deadends = tile.cb.joint_dst_deadend.joint;
+    auto &deadends = tile.cb.joint_dst_deadend.nodes;
     if (!index || deadends.testBit(joint) || RouteSearchBudget::expired(budget))
         return;
     const auto &trace = index->shared_cache ? index->shared_cache->trace : index->trace;
@@ -150,7 +169,7 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
         const bool start_tile = &current == &tile;
         return visited.visit<false>({&current, type, node}, banks, [&]
         {
-            const auto &known_deadends = current.cb.joint_dst_deadend.joint;
+            const auto &known_deadends = current.cb.joint_dst_deadend.nodes;
             if (type == CB_NODE_JOINT && known_deadends.testBit(node))
                 return false;
             const bool occupied_by_path = current.route_visits > (start_tile ? typed_visits : 0);
@@ -222,7 +241,7 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
     const auto &crossbar = *current.tile->cb_type;
     if (search.forward ? FullSearch::visitSuccessors(crossbar, current.type, current.node, visit)
                        : FullSearch::predecessors(crossbar, current.type, current.node, visit,
-                                                  current.tile->cb.joint_dst_deadend.joint))
+                                                  current.tile->cb.joint_dst_deadend.nodes))
         return true;
 
     if (search.incoming)
@@ -295,7 +314,7 @@ bool fullSearch(Tile &tile, int dst, const CrossbarSearchLimits &limits,
 {
     auto &type = *tile.cb_type;
     type.ensureDerivedMasks();
-    const NodeMask blocked = tile.cb.src_busy.jump | limits.used_sources;
+    const NodeMask blocked = tile.cb.src_busy.nodes | limits.used_sources;
     const auto offer = [&](NodeMask sources, CrossbarExit exit)
     {
         sources &= ~blocked;
@@ -305,39 +324,37 @@ bool fullSearch(Tile &tile, int dst, const CrossbarSearchLimits &limits,
             return sources.testBit(exact_src) && visit(exit);
         }
 
-        return fullSearch(sources, 0, CB_MAX_NODES, [&](int src)
+        return fullSearch(type, CB_NODE_SRC, sources, [&](int src)
         {
             exit.src = src;
             return visit(exit);
         });
     };
-    if (exact_src < 0 && fullSearch(limits.shared_sources & ~limits.used_sources,
-                                    0, CB_MAX_NODES, [&](int src) { return visit({src}); }))
+    if (exact_src < 0 && fullSearch(type, CB_NODE_SRC, limits.shared_sources & ~limits.used_sources, [&](int src) { return visit({src}); }))
         return true;
-    if (offer(type.dst_src.get(dst).jump, {-1}))
+    if (offer(type.dst_src.get(dst).nodes, {-1}))
         return true;
 
-    const NodeMask free_joints = ~(tile.cb.joint_busy.jump | limits.used_joints);
-    const NodeMask entry_joints = type.dst_joint.get(dst).joint & free_joints;
-    if (fullSearch(entry_joints, 0, CB_MAX_NODES, [&](int first)
+    const NodeMask free_joints = ~(tile.cb.joint_busy.nodes | limits.used_joints);
+    const NodeMask entry_joints = type.dst_joint.get(dst).nodes & free_joints;
+    if (fullSearch(type, CB_NODE_JOINT, entry_joints, [&](int first)
         {
-            if (offer(type.joint_src.get(first).jump, {-1, -1, first}))
+            if (offer(type.joint_src.get(first).nodes, {-1, -1, first}))
                 return true;
-            return fullSearch(type.joint_joint.get(first).joint & free_joints, 0,
-                CB_MAX_NODES, [&](int second)
+            return fullSearch(type, CB_NODE_JOINT, type.joint_joint.get(first).nodes & free_joints, [&](int second)
                 {
                     return second != first &&
-                           offer(type.joint_src.get(second).jump, {-1, -1, second, first});
+                           offer(type.joint_src.get(second).nodes, {-1, -1, second, first});
                 });
         }))
         return true;
 
-    const NodeMask locals = type.dst_local.get(dst).local &
-        ~(tile.cb.local_busy.local | tile.pin_state.leased_nodes | limits.used_locals);
-    return fullSearch(locals, 0, CB_MAX_NODES, [&](int local)
+    const NodeMask locals = type.dst_local.get(dst).nodes &
+        ~(tile.cb.local_busy.nodes | tile.pin_state.leased_nodes | limits.used_locals);
+    return fullSearch(type, CB_NODE_LOCAL, locals, [&](int local)
     {
         return !inputLocalReserved(tile, local) &&
-               offer(type.local_src.get(local).jump, {-1, local});
+               offer(type.local_src.get(local).nodes, {-1, local});
     });
 }
 
@@ -345,11 +362,11 @@ NodeMask candidateDstsForSrc(Tile &tile, int src)
 {
     auto &type = *tile.cb_type;
     type.ensureDerivedMasks();
-    NodeMask predecessors = type.dsts_reaching_src.get(src).jump;
+    NodeMask predecessors = type.dsts_reaching_src.get(src).nodes;
     for (const auto &[local, exits] : type.local_src.values)
-        if (exits.jump.testBit(src) && !tile.cb.local_busy.local.testBit(local) &&
+        if (exits.nodes.testBit(src) && !tile.cb.local_busy.nodes.testBit(local) &&
             !tile.isPinNodeLeased(local) && !inputLocalReserved(tile, local))
-            predecessors |= type.dsts_reaching_local.get(local).jump;
+            predecessors |= type.dsts_reaching_local.get(local).nodes;
     return predecessors;
 }
 // Gather the DST candidates for one SRC, accounting for unavailable LOCAL relays.
@@ -365,7 +382,7 @@ static bool visitReverseRoute(
         return false;
     if (search.join(landing, dst, suffix))
         return true;
-    if (hops == 0 || (suffix && landing.cb.dst_deadend.jump.testBit(dst)))
+    if (hops == 0 || (suffix && landing.cb.dst_deadend.nodes.testBit(dst)))
         return false;
     const RouteTileVisit entrance{suffix && &suffix->landing == &landing ? nullptr : &landing};
     if (!entrance.accepted)
@@ -385,7 +402,7 @@ static bool visitReverseRoute(
             if (joined || RouteSearchBudget::expired(&budget) || search.stopped() || kind != CB_NODE_SRC || src < 0)
                 return;
             auto *tile = Device::current().getTile(at.x, at.y);
-            if (tile && tile->cb_type && !tile->cb.src_busy.jump.testBit(src))
+            if (tile && tile->cb_type && !tile->cb.src_busy.nodes.testBit(src))
                 visit(*tile, src);
         });
     };
@@ -399,7 +416,7 @@ static bool visitReverseRoute(
             if (!arrivals)
                 return;
             const NodeMask matches = candidateDstsForSrc(tile, src) & *arrivals;
-            joined = fullSearch(matches, 0, CB_MAX_NODES, [&](int previous)
+            joined = fullSearch(*tile.cb_type, CB_NODE_DST, matches, [&](int previous)
             {
                 return fullSearch(tile, previous, {}, [&](CrossbarExit exit)
                 {
@@ -418,7 +435,7 @@ static bool visitReverseRoute(
             return fullSearch(tile, previous, {}, [&](CrossbarExit exit)
             {
                 const SearchJump hop{exit, landing, dst, suffix};
-                joined = tile.cb.dst_busy.jump.testBit(previous)
+                joined = tile.cb.dst_busy.nodes.testBit(previous)
                     ? search.join(tile, previous, &hop)
                     : visitReverseRoute(search, tile, previous, hops - 1, &hop, active, budget);
                 return joined;
@@ -446,12 +463,12 @@ static bool visitReverseRoute(
         {
             const Coord angle = search.anchor - tile.coord;
             BackwardDstCursor order;
-            for (int previous; (previous = fastSearch(directions, angle, order, predecessors)) >= 0;)
+            for (int previous; (previous = fastSearch(*tile.cb_type, directions, angle, order, predecessors)) >= 0;)
                 if (visit_previous(previous))
                     break;
         }
         else
-            fullSearch(predecessors, 0, CB_MAX_NODES, visit_previous);
+            fullSearch(*tile.cb_type, CB_NODE_DST, predecessors, visit_previous);
     };
     // Follow the angle-ranked predecessors after the exact joins have been checked.
     // Passed to visit_incoming() for the recursive phase of visitReverseRoute().
@@ -536,10 +553,10 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
                 if (target.tile != tile && !RouteTileVisit::available(target.tile))
                     continue;
                 if (arrival != last && (!target.tile->cb_type ||
-                    target.tile->cb.dst_busy.jump.testBit(target.dst_node) ||
-                    target.tile->cb.dst_deadend.jump.testBit(target.dst_node)))
+                    target.tile->cb.dst_busy.nodes.testBit(target.dst_node) ||
+                    target.tile->cb.dst_deadend.nodes.testBit(target.dst_node)))
                     continue;
-                if (target.tile != &finish && tile->cb.src_deadend.jump.testBit(exit.src))
+                if (target.tile != &finish && tile->cb.src_deadend.nodes.testBit(exit.src))
                     continue;
                 if (record(forward, backward, false, parent, arrival, exit))
                     return true;
@@ -559,18 +576,18 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
             if (meeting || full() || stopped() || kind != CB_NODE_SRC || src < 0 || src >= CB_MAX_NODES)
                 return;
             auto *tile = Device::current().getTile(at.x, at.y);
-            if (!tile || !tile->cb_type || tile->cb.src_busy.jump.testBit(src) ||
-                (landing != &finish && tile->cb.src_deadend.jump.testBit(src)))
+            if (!tile || !tile->cb_type || tile->cb.src_busy.nodes.testBit(src) ||
+                (landing != &finish && tile->cb.src_deadend.nodes.testBit(src)))
                 return;
             // An intermediate Tile must have an entrance left under the
             // retained path. The forward anchor already holds its own visit.
             if (tile != landing && tile != &start.tile && !RouteTileVisit::available(tile))
                 return;
             NodeMask predecessors = candidateDstsForSrc(*tile, src) &
-                ~(tile->cb.dst_busy.jump | tile->cb.dst_deadend.jump);
+                ~(tile->cb.dst_busy.nodes | tile->cb.dst_deadend.nodes);
             if (tile == &start.tile)
                 predecessors.setBit(start.dst);
-            fullSearch(predecessors, 0, CB_MAX_NODES, [&](int previous)
+            fullSearch(*tile->cb_type, CB_NODE_DST, predecessors, [&](int previous)
             {
                 const Arrival arrival{tile, previous};
                 if (backward.by_arrival.contains(arrival))
@@ -848,38 +865,38 @@ BackwardCrossbarMasks FullSearch::backwardMasks(const CBType &type)
 {
     BackwardCrossbarMasks result;
     for (const auto &[dst, row] : type.dst_src.values)
-        row.jump.for_each_set_bit(
+        row.nodes.for_each_set_bit(
             [&](int src)
             {
-                result.source_dsts[src].jump.setBit(dst);
+                result.source_dsts[src].nodes.setBit(dst);
                 return false;
             });
     for (const auto &[local, row] : type.local_src.values)
-        row.jump.for_each_set_bit(
+        row.nodes.for_each_set_bit(
             [&](int src)
             {
-                result.source_locals[src].local.setBit(local);
+                result.source_locals[src].nodes.setBit(local);
                 return false;
             });
     for (const auto &[joint, row] : type.joint_src.values)
-        row.jump.for_each_set_bit(
+        row.nodes.for_each_set_bit(
             [&](int src)
             {
-                result.source_joints[src].joint.setBit(joint);
+                result.source_joints[src].nodes.setBit(joint);
                 return false;
             });
     for (const auto &[dst, row] : type.dst_local.values)
-        row.local.for_each_set_bit(
+        row.nodes.for_each_set_bit(
             [&](int local)
             {
-                result.local_dsts[local].jump.setBit(dst);
+                result.local_dsts[local].nodes.setBit(dst);
                 return false;
             });
     for (const auto &[dst, row] : type.dst_joint.values)
-        row.joint.for_each_set_bit(
+        row.nodes.for_each_set_bit(
             [&](int joint)
             {
-                result.joint_dsts[joint].jump.setBit(dst);
+                result.joint_dsts[joint].nodes.setBit(dst);
                 return false;
             });
     return result;
@@ -895,25 +912,25 @@ bool FullSearch::visitSuccessors(
         return false;
     auto mask = [&](const NodeMask &bits, fpga::CBNodeNameType type)
     {
-        return bits.for_each_set_bit([&](int node) { return visit(type, node); });
+        return forEachSearchNode(cb, type, bits, [&](int node) { return visit(type, node); });
     };
 
     switch (kind)
     {
     case CB_NODE_LOCAL:
-        return mask(cb.local_src[id].jump, CB_NODE_SRC) ||
-               mask(cb.local_joint[id].joint, CB_NODE_JOINT) ||
-               mask(cb.local_local[id].local, CB_NODE_LOCAL);
+        return mask(cb.local_src[id].nodes, CB_NODE_SRC) ||
+               mask(cb.local_joint[id].nodes, CB_NODE_JOINT) ||
+               mask(cb.local_local[id].nodes, CB_NODE_LOCAL);
     case CB_NODE_DST:
-        return mask(cb.dst_src[id].jump, CB_NODE_SRC) ||
-               mask(cb.dst_joint[id].joint, CB_NODE_JOINT) ||
-               mask(cb.dst_local[id].local, CB_NODE_LOCAL);
+        return mask(cb.dst_src[id].nodes, CB_NODE_SRC) ||
+               mask(cb.dst_joint[id].nodes, CB_NODE_JOINT) ||
+               mask(cb.dst_local[id].nodes, CB_NODE_LOCAL);
     case CB_NODE_JOINT:
-        return mask(cb.joint_src[id].jump, CB_NODE_SRC) ||
-               mask(cb.joint_joint[id].joint, CB_NODE_JOINT) ||
-               mask(cb.joint_local[id].local, CB_NODE_LOCAL);
+        return mask(cb.joint_src[id].nodes, CB_NODE_SRC) ||
+               mask(cb.joint_joint[id].nodes, CB_NODE_JOINT) ||
+               mask(cb.joint_local[id].nodes, CB_NODE_LOCAL);
     case CB_NODE_SRC:
-        return mask(cb.src_joint[id].joint, CB_NODE_JOINT);
+        return mask(cb.src_joint[id].nodes, CB_NODE_JOINT);
     case CB_NODE_JUMP:
         break;
     }
@@ -955,11 +972,11 @@ bool FullSearch::predecessors(
     const std::function<bool(CBNodeNameType, int)> &visit,
     const NodeMask &excluded_joints)
 {
-    auto from = [&](const auto &table, auto mask, CBNodeNameType type)
+    auto from = [&](const CBType::StateTable &table, CBNodeNameType type)
     {
         for (const auto &[node, row] : table.values)
             if ((type != CB_NODE_JOINT || !excluded_joints.testBit(node)) &&
-                (row.*mask).testBit(id) && visit(type, node))
+                row.nodes.testBit(id) && visit(type, node))
                 return true;
         return false;
     };
@@ -967,20 +984,20 @@ bool FullSearch::predecessors(
     switch (kind)
     {
     case CB_NODE_SRC:
-        return from(cb.dst_src, &fpga::CBJumpState::jump, CB_NODE_DST) ||
-               from(cb.local_src, &fpga::CBJumpState::jump, CB_NODE_LOCAL) ||
-               from(cb.joint_src, &fpga::CBJumpState::jump, CB_NODE_JOINT);
+        return from(cb.dst_src, CB_NODE_DST) ||
+               from(cb.local_src, CB_NODE_LOCAL) ||
+               from(cb.joint_src, CB_NODE_JOINT);
     case CB_NODE_LOCAL:
-        return from(cb.dst_local, &fpga::CBLocalState::local, CB_NODE_DST) ||
-               from(cb.joint_local, &fpga::CBLocalState::local,
+        return from(cb.dst_local, CB_NODE_DST) ||
+               from(cb.joint_local,
                     CB_NODE_JOINT) ||
-               from(cb.local_local, &fpga::CBLocalState::local, CB_NODE_LOCAL);
+               from(cb.local_local, CB_NODE_LOCAL);
     case CB_NODE_JOINT:
-        return from(cb.dst_joint, &fpga::CBJointState::joint, CB_NODE_DST) ||
-               from(cb.joint_joint, &fpga::CBJointState::joint,
+        return from(cb.dst_joint, CB_NODE_DST) ||
+               from(cb.joint_joint,
                     CB_NODE_JOINT) ||
-               from(cb.local_joint, &fpga::CBJointState::joint, CB_NODE_LOCAL) ||
-               from(cb.src_joint, &fpga::CBJointState::joint, CB_NODE_SRC);
+               from(cb.local_joint, CB_NODE_LOCAL) ||
+               from(cb.src_joint, CB_NODE_SRC);
     case CB_NODE_DST:
     case CB_NODE_JUMP:
         return false;

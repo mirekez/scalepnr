@@ -592,12 +592,21 @@ check counts occupied resources and input reservations, while allowing for
 leases held by earlier hops on the current path. The mask persists through
 lease restoration and Moving. An interrupted search leaves the JOINT unmarked.
 
+Crossbar connectivity, occupancy and deadend masks use one `CBNodeState`
+type. The owning table or Tile field identifies the node role.
+
 Typed Grounding keeps active-path membership in two independent node masks
 per visited Tile. LOCALs precede JOINTs in one numbering, and DSTs precede SRCs
-in the other. `CBType::size` selects 256 bits or 1024 bits per mask. The
-numeric identities in device specifications and saved routes are translated
-to these dense search IDs. Recursive calls clear the membership bit when
-they return so sibling paths can use the same node.
+in the other. `CBType::size` selects 256 bits or 1024 bits per mask.
+`fastSearch()`, `localSearch()`, and `fullSearch()` use the same selected
+bank width when iterating typed candidates. In the 256-bit case, the
+in-bank ID is a one-byte `CBNode`. Each Crossbar stores jump geometry by
+DST/SRC bank number for angle ranking. The searches translate candidate numbers
+from device topology into dense search IDs and translate selected nodes back
+for lease checks and saved routes. Fast tracing preserves angle order, and
+the numeric searches visit each node type in numeric order. Recursive calls
+clear the active-path bit when they return so sibling paths can use the same
+node.
 A marked jump may be used when its next Tile is the destination routing CB and the connection finishes there without another jump. A resource Tile and its mapped CB refer to that same destination.
 Source and Destination moving keep a free next hop for transit even when its Tile cannot host the cell; extend the prefix/suffix without a placement attempt there. Skip an occupied or deadend exit when its next-hop Tile cannot host the cell. An eligible next-hop Tile permits an endpoint attempt, subject to normal ownership and preemption checks. Reverse Moving applies the same rule to DST exits.
 Completed-path validation checks ownership and reservations without rechecking deadends. Lease restoration, unrouting, and preemption dont remove deadend masks.

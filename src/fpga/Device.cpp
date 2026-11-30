@@ -63,15 +63,15 @@ void addResolvedJumpBit(std::vector<CBType::ResolvedJump>& entries, Coord delta,
         }
         if (entry.delta.x == delta.x && entry.delta.y == delta.y
             && entry.target_tile_coord == target_tile_coord) {
-            entry.dsts.jump |= bit;
+            entry.dsts.nodes |= bit;
             if (!dst_wire.empty()) {
                 entry.dst_wires[static_cast<uint16_t>(dst_node)] = dst_wire;
             }
             return;
         }
     }
-    CBJumpState dsts{};
-    dsts.jump = bit;
+    CBNodeState dsts{};
+    dsts.nodes = bit;
     CBType::ResolvedJump entry{delta, target_cb_type_id, dsts, {}, target_tile_coord};
     if (!dst_wire.empty()) {
         entry.dst_wires[static_cast<uint16_t>(dst_node)] = dst_wire;
@@ -97,7 +97,7 @@ void addSrcPriorityDelta(CBType& cb_type, int src_node, Coord delta)
     if (deltas.empty()) {
         NodeMask src_bit = NodeMask{0,1} << src_node;
         for (auto& [_, srcs] : cb_type.priority_srcs_by_delta.values.write()) {
-            srcs.jump &= ~src_bit;
+            srcs.nodes &= ~src_bit;
         }
     }
     for (const Coord& existing : deltas) {
@@ -106,7 +106,7 @@ void addSrcPriorityDelta(CBType& cb_type, int src_node, Coord delta)
         }
     }
     deltas.push_back(delta);
-    cb_type.priority_srcs_by_delta[jumpIndexForDeltaLocal(delta, 0)].jump |= NodeMask{0,1} << src_node;
+    cb_type.priority_srcs_by_delta[jumpIndexForDeltaLocal(delta, 0)].nodes |= NodeMask{0,1} << src_node;
 }
 
 int encodeSigned4Local(int value)
@@ -149,18 +149,18 @@ NodeMask jumpNodesStructurallyUsedAs(const CBType& cb_type, CBNodeNameType role)
             }
         }
         for (int pos = 0; pos < CB_MAX_NODES; ++pos) {
-            if (cb_type.src_joint[pos].joint != NodeMask{} || !cb_type.dst_by_src[pos].empty()) {
+            if (cb_type.src_joint[pos].nodes != NodeMask{} || !cb_type.dst_by_src[pos].empty()) {
                 used |= NodeMask{0,1} << pos;
             }
-            used |= cb_type.local_src[pos].jump;
-            used |= cb_type.joint_src[pos].jump;
-            used |= cb_type.dst_src[pos].jump;
+            used |= cb_type.local_src[pos].nodes;
+            used |= cb_type.joint_src[pos].nodes;
+            used |= cb_type.dst_src[pos].nodes;
         }
         return used;
     }
     if (role == CB_NODE_DST) {
         for (int pos = 0; pos < CB_MAX_NODES; ++pos) {
-            if ((cb_type.dst_src[pos].jump | cb_type.dst_joint[pos].joint) != NodeMask{}) {
+            if ((cb_type.dst_src[pos].nodes | cb_type.dst_joint[pos].nodes) != NodeMask{}) {
                 used |= NodeMask{0,1} << pos;
             }
             used |= cb_type.dstMaskForSrc(pos);
@@ -173,12 +173,12 @@ NodeMask jumpSourcesUsedByRouteMasks(const CBType& cb_type)
 {
     NodeMask used;
     for (int pos = 0; pos < CB_MAX_NODES; ++pos) {
-        if (cb_type.src_joint[pos].joint != NodeMask{} || !cb_type.dst_by_src[pos].empty()) {
+        if (cb_type.src_joint[pos].nodes != NodeMask{} || !cb_type.dst_by_src[pos].empty()) {
             used |= NodeMask{0,1} << pos;
         }
-        used |= cb_type.local_src[pos].jump;
-        used |= cb_type.joint_src[pos].jump;
-        used |= cb_type.dst_src[pos].jump;
+        used |= cb_type.local_src[pos].nodes;
+        used |= cb_type.joint_src[pos].nodes;
+        used |= cb_type.dst_src[pos].nodes;
     }
     return used;
 }
@@ -298,15 +298,15 @@ void pruneUnresolvedRouteSources(CBType& cb_type)
     }
     for (auto& [node, state] : cb_type.local_src.values.write()) {
         (void)node;
-        state.jump &= ~unresolved_srcs;
+        state.nodes &= ~unresolved_srcs;
     }
     for (auto& [node, state] : cb_type.dst_src.values.write()) {
         (void)node;
-        state.jump &= ~unresolved_srcs;
+        state.nodes &= ~unresolved_srcs;
     }
     for (auto& [node, state] : cb_type.joint_src.values.write()) {
         (void)node;
-        state.jump &= ~unresolved_srcs;
+        state.nodes &= ~unresolved_srcs;
     }
     cb_type.derived_masks_valid = false;
     cb_type.rebuildOutgoingSrcs();
@@ -436,7 +436,7 @@ std::size_t resolveJumpTopologyHash(const CBType& cb_type, int src_node)
         hashCombine(hash, static_cast<std::size_t>(static_cast<uint16_t>(entry.delta.x)));
         hashCombine(hash, static_cast<std::size_t>(static_cast<uint16_t>(entry.delta.y)));
         hashCombine(hash, entry.target_cb_type_id);
-        hashCombine(hash, nodeMaskHash(entry.dsts.jump));
+        hashCombine(hash, nodeMaskHash(entry.dsts.nodes));
         hashCombine(hash, entry.dst_wires.size());
         for (const auto& [dst, wire] : entry.dst_wires) {
             hashCombine(hash, dst);
@@ -447,15 +447,15 @@ std::size_t resolveJumpTopologyHash(const CBType& cb_type, int src_node)
     return hash;
 }
 
-template<typename State, typename MaskGetter>
-// Hash a sparse state table independently of unordered-map iteration order.
-void hashSparseStateTable(std::size_t& hash, const CBType::StateTable<State>& table,
-                          MaskGetter get_mask)
+// Hash a sparse node-mask table independently of unordered-map iteration order.
+// Called by routingSubtypeHash() for the priority and DST adjacency tables.
+// Each nonempty row contributes its own indexed mask.
+void hashSparseStateTable(std::size_t& hash, const CBType::StateTable& table)
 {
     std::vector<std::pair<uint16_t, std::size_t>> values;
     values.reserve(table.values.size());
     for (const auto& [node, state] : table.values) {
-        NodeMask mask = get_mask(state);
+        const NodeMask& mask = state.nodes;
         if (mask == NodeMask{}) {
             continue;
         }
@@ -505,14 +505,10 @@ std::size_t routingSubtypeHash(const CBType& cb_type)
         }
     }
 
-    hashSparseStateTable(hash, cb_type.priority_srcs_by_delta,
-        [](const CBJumpState& state) { return state.jump; });
-    hashSparseStateTable(hash, cb_type.dst_src,
-        [](const CBJumpState& state) { return state.jump; });
-    hashSparseStateTable(hash, cb_type.dst_local,
-        [](const CBLocalState& state) { return state.local; });
-    hashSparseStateTable(hash, cb_type.dst_joint,
-        [](const CBJointState& state) { return state.joint; });
+    hashSparseStateTable(hash, cb_type.priority_srcs_by_delta);
+    hashSparseStateTable(hash, cb_type.dst_src);
+    hashSparseStateTable(hash, cb_type.dst_local);
+    hashSparseStateTable(hash, cb_type.dst_joint);
 
     std::vector<std::pair<uint32_t, std::size_t>> names;
     names.reserve(cb_type.node_names.size());
@@ -694,9 +690,9 @@ int switchableRouteDstNodeByPhysicalWireName(const CBType& cb_type, const std::s
     if (dst < 0) {
         return -1;
     }
-    if (cb_type.dst_src[dst].jump == NodeMask{}
-        && cb_type.dst_joint[dst].joint == NodeMask{}
-        && cb_type.dst_local[dst].local == NodeMask{}) {
+    if (cb_type.dst_src[dst].nodes == NodeMask{}
+        && cb_type.dst_joint[dst].nodes == NodeMask{}
+        && cb_type.dst_local[dst].nodes == NodeMask{}) {
         return -1;
     }
     return dst;
@@ -736,17 +732,17 @@ bool cbHasRouteGraph(CBType& cb_type)
         return true;
     }
     for (int pos = 0; pos < CB_MAX_NODES; ++pos) {
-        if (view.local_src[pos].jump != NodeMask{}
-            || view.local_joint[pos].joint != NodeMask{}
-            || view.local_local[pos].local != NodeMask{}
-            || view.src_joint[pos].joint != NodeMask{}
+        if (view.local_src[pos].nodes != NodeMask{}
+            || view.local_joint[pos].nodes != NodeMask{}
+            || view.local_local[pos].nodes != NodeMask{}
+            || view.src_joint[pos].nodes != NodeMask{}
             || !view.dst_by_src[pos].empty()
-            || view.joint_src[pos].jump != NodeMask{}
-            || view.joint_local[pos].local != NodeMask{}
-            || view.joint_joint[pos].joint != NodeMask{}
-            || view.dst_src[pos].jump != NodeMask{}
-            || view.dst_local[pos].local != NodeMask{}
-            || view.dst_joint[pos].joint != NodeMask{}) {
+            || view.joint_src[pos].nodes != NodeMask{}
+            || view.joint_local[pos].nodes != NodeMask{}
+            || view.joint_joint[pos].nodes != NodeMask{}
+            || view.dst_src[pos].nodes != NodeMask{}
+            || view.dst_local[pos].nodes != NodeMask{}
+            || view.dst_joint[pos].nodes != NodeMask{}) {
             return true;
         }
     }
@@ -894,9 +890,9 @@ std::vector<LocalNodeMapping> resolveLocalNodeMappings(const std::vector<CBType>
         }
         const_cast<CBType&>(cb_type).ensureDerivedMasks();
         if (use == LocalNodeUse::input) {
-            return cb_type.dsts_reaching_local[node].jump != NodeMask{};
+            return cb_type.dsts_reaching_local[node].nodes != NodeMask{};
         }
-        return cb_type.local_src[node].jump != NodeMask{};
+        return cb_type.local_src[node].nodes != NodeMask{};
     };
     auto append_nodes = [&](const std::string& route_type, const CBType& cb_type, const std::string& cb_wire, Coord delta) {
         for (int node : resolveLocalNodesInCB(cb_type, cb_wire)) {
@@ -1897,18 +1893,18 @@ void Device::applyTileConnSubtypes()
         auto copy_jump_arc = [&](auto& table) {
             for (auto& [node, state] : table.values.write()) {
                 (void)node;
-                if ((state.jump & old_bit) == NodeMask{} || (state.jump & new_bit) != NodeMask{}) {
+                if ((state.nodes & old_bit) == NodeMask{} || (state.nodes & new_bit) != NodeMask{}) {
                     continue;
                 }
-                state.jump |= new_bit;
+                state.nodes |= new_bit;
                 changed_masks = true;
             }
         };
         copy_jump_arc(cb_type.local_src);
         copy_jump_arc(cb_type.dst_src);
         copy_jump_arc(cb_type.joint_src);
-        if (cb_type.src_joint[old_src].joint != NodeMask{}) {
-            cb_type.src_joint[new_src].joint |= cb_type.src_joint[old_src].joint;
+        if (cb_type.src_joint[old_src].nodes != NodeMask{}) {
+            cb_type.src_joint[new_src].nodes |= cb_type.src_joint[old_src].nodes;
             changed_masks = true;
         }
         if (changed_masks) {
@@ -2679,7 +2675,7 @@ void Device::applyTileConnSubtypes()
                             if (src_node < 0) {
                                 continue;
                             }
-                            candidate.dst_src[dst_node].jump |= NodeMask{0,1} << src_node;
+                            candidate.dst_src[dst_node].nodes |= NodeMask{0,1} << src_node;
                             candidate.rememberConnName(CB_NODE_DST, dst_node, CB_NODE_SRC, src_node,
                                 synthetic_node_name(tile.tile_type->name, landed_wire, landed_delta),
                                 synthetic_node_name(tile.tile_type->name, outgoing_wire, source_bucket_delta));
@@ -2742,7 +2738,7 @@ void Device::applyTileConnSubtypes()
                 for (const CBType::ResolvedJump& entry : candidate.dst_by_src[src_node]) {
                     PNR_LOG("FPGA", "tileconn candidate coord=({}, {}) src={} entry delta=({}, {}) target_cb_id={} dst_bits={}",
                         source_cb_coord.x, source_cb_coord.y, src_node, entry.delta.x, entry.delta.y,
-                        entry.target_cb_type_id, countBits(entry.dsts.jump));
+                        entry.target_cb_type_id, countBits(entry.dsts.nodes));
                 }
             }
         }
@@ -2937,13 +2933,13 @@ void Device::rebuildSparseRoutingMap()
                 return exits.firstSetBit() >= 0;
             };
             for (const auto& [dst, exits] : cb.dst_src.values) {
-                if (has_choices(exits.jump)) { entry->second = true; break; }
+                if (has_choices(exits.nodes)) { entry->second = true; break; }
             }
             if (!entry->second) for (const auto& [dst, joints] : cb.dst_joint.values) {
                 // Count distinct exits across direct and joint paths from the same input.
-                NodeMask exits = cb.dst_src[dst].jump;
-                joints.joint.for_each_set_bit([&](int joint) {
-                    exits |= cb.joint_reachable_srcs[joint].jump;
+                NodeMask exits = cb.dst_src[dst].nodes;
+                joints.nodes.for_each_set_bit([&](int joint) {
+                    exits |= cb.joint_reachable_srcs[joint].nodes;
                     return false;
                 });
                 entry->second = has_choices(exits);
@@ -3507,8 +3503,8 @@ void Device::loadCBFromSpec(const std::string& spec_name, TechMap& map,
         if (debug_dst >= 0 && debug_dst < CB_MAX_NODES) {
             for (const CBType& cb_type : cb_types) {
                 bool local_bit = debug_local >= 0 && debug_local < CB_MAX_NODES
-                    && (cb_type.dst_local[debug_dst].local & (NodeMask{0,1} << debug_local)) != NodeMask{};
-                NodeMask dst_local = cb_type.dst_local[debug_dst].local;
+                    && (cb_type.dst_local[debug_dst].nodes & (NodeMask{0,1} << debug_local)) != NodeMask{};
+                NodeMask dst_local = cb_type.dst_local[debug_dst].nodes;
                 PNR_LOG1("FPGA", "loadCBFromSpec debug cb_type '{}' ptr={} dst={} local={} local_bit={} dst_local={}",
                     cb_type.name, static_cast<const void*>(&cb_type), debug_dst, debug_local, local_bit,
                     dst_local.str());
@@ -3838,7 +3834,7 @@ TileJumpTarget Device::resolveJump(const Tile& from, int src_node) const
     if (!exact.empty()) {
         for (const CBType::ResolvedJump& entry : exact) {
             TileJumpTarget target = resolvedJumpTarget(*this, from, src_node, entry.delta,
-                                                       entry.target_cb_type_id, entry.dsts.jump,
+                                                       entry.target_cb_type_id, entry.dsts.nodes,
                                                        entry.target_tile_coord, &entry.dst_wires, debug);
             if (!target.tile) {
                 continue;
@@ -3865,7 +3861,7 @@ bool Device::nextJumpTarget(const Tile& from, int src_node,
     while (cursor.entry < entries.size())
     {
         const auto& entry = entries[cursor.entry];
-        const int dst = entry.dsts.jump.nextSetBit(cursor.next_dst);
+        const int dst = entry.dsts.nodes.nextSetBit(cursor.next_dst);
         if (dst < 0)
         {
             ++cursor.entry;
@@ -3875,7 +3871,7 @@ bool Device::nextJumpTarget(const Tile& from, int src_node,
 
         cursor.next_dst = dst + 1;
         target = resolvedJumpTarget(*this, from, src_node, entry.delta,
-            entry.target_cb_type_id, entry.dsts.jump, entry.target_tile_coord,
+            entry.target_cb_type_id, entry.dsts.nodes, entry.target_tile_coord,
             &entry.dst_wires, debugResolveJumpCoord(from.coord), dst);
         if (target.tile)
             return true;
@@ -3894,7 +3890,7 @@ std::vector<TileJumpTarget> Device::resolveJumpTargets(const Tile& from, int src
     bool debug = debugResolveJumpCoord(from.coord);
     for (const CBType::ResolvedJump& entry : exact) {
         appendResolvedJumpTargets(*this, from, src_node, entry.delta,
-                                  entry.target_cb_type_id, entry.dsts.jump,
+                                  entry.target_cb_type_id, entry.dsts.nodes,
                                   entry.target_tile_coord, &entry.dst_wires, debug, targets);
     }
     return targets;
@@ -3956,7 +3952,7 @@ TileJumpTarget Device::resolveJumpToward(const Tile& from, int src_node, const C
     if (exact.size() == 1) {
         const CBType::ResolvedJump& entry = exact.front();
         return resolvedJumpTarget(*this, from, src_node, entry.delta,
-                                  entry.target_cb_type_id, entry.dsts.jump,
+                                  entry.target_cb_type_id, entry.dsts.nodes,
                                   entry.target_tile_coord, &entry.dst_wires,
                                   debugResolveJumpCoord(from.coord));
     }
@@ -3987,7 +3983,7 @@ TileJumpTarget Device::resolveJumpToward(const Tile& from, int src_node, const C
     PriorityRank best_rank;
     for (const CBType::ResolvedJump& entry : exact) {
         TileJumpTarget candidate = resolvedJumpTarget(*this, from, src_node, entry.delta,
-                                                      entry.target_cb_type_id, entry.dsts.jump,
+                                                      entry.target_cb_type_id, entry.dsts.nodes,
                                                       entry.target_tile_coord, &entry.dst_wires, debug);
         if (!candidate.tile) {
             continue;

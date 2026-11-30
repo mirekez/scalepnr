@@ -38,12 +38,12 @@ void case45()
     expectPath(mesh.route(incoming), expected_first);
     expectPath(mesh.route(transit.task), transit.bypass);
     const auto foreign_owner = pnr::route_detail::sourceLocalOwnedByDifferentEndpoint;
-    require(!resource.cb.local_busy.local.testBit(output_local) &&
+    require(!resource.cb.local_busy.nodes.testBit(output_local) &&
                 foreign_owner(resource, output_local, second, "O", &alternate),
             "a prepared Takeoff's driver LOCAL must be found through its binding");
     require(!foreign_owner(resource, output_local, first, "O", &primary),
             "the first driver must be able to reuse its own Takeoff LOCAL");
-    require(!resource.cb.src_busy.jump.testBit(competing[1].jump),
+    require(!resource.cb.src_busy.nodes.testBit(competing[1].jump),
             "the competing SRC should remain free despite its occupied LOCAL");
     require(router.moveUnfinishedTrunk(independent, nullptr, &reason), reason);
     require(mesh.route(independent).front().local == second_local,

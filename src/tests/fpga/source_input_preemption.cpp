@@ -26,7 +26,7 @@ void source_input_preemption_regression(int mode) {
   // Rejoin the retained Grounding at the exact DST held by the victim.
   f.edge({6,0},{5,2},1503,1504,1502);
   if(control_only)f.edge({6,0},{1,0},169,901,700,true);
-  if(mode==2)f.tile({6,0}).cb_type->local_src[169].jump.clearBit(900);
+  if(mode==2)f.tile({6,0}).cb_type->local_src[169].nodes.clearBit(900);
   for(auto&cb:f.device.cb_types)cb.rebuildOutgoingSrcs();
   f.device.rebuildIncomingDstMasks();
   require(pnr::commitPreparedRoute(route),"cannot install CE transit obstruction");
@@ -70,7 +70,7 @@ void source_input_preemption_regression(int mode) {
           "hard routing failure lost the cut binding");
       const auto &retained = binding.owner->wires[binding.route_index];
       require(retained.size() >= 2 && retained.front().from == fpga::Coord{4,2} &&
-          f.tile({4,2}).cb.src_busy.jump.testBit(1500),
+          f.tile({4,2}).cb.src_busy.nodes.testBit(1500),
           "hard routing failure released the cut binding's Takeoff");
       return;
     }

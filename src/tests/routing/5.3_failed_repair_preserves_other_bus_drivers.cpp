@@ -39,7 +39,7 @@ void checkBusRelease(bool aliased_sibling, bool cut_independent)
     const auto independent_binding = mesh.store(independent, independent_path);
     mesh.store(request, request_path);
     mesh.cut(blocked, binding, cut_tile, closed_path[3].jump);
-    mesh.tile(cut_tile).cb_type->dst_src[landing_node].jump.clearBit(closed_path[3].jump);
+    mesh.tile(cut_tile).cb_type->dst_src[landing_node].nodes.clearBit(closed_path[3].jump);
     if (cut_independent)
         mesh.cut(independent, independent_binding, independent_cut, independent_path[3].jump);
     mesh.finalize();

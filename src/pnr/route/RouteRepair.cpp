@@ -230,16 +230,16 @@ static bool auditRouteReachability(rtl::Net &net, size_t binding_index,
         {
         case CB_NODE_LOCAL:
             l.busy =
-                tile->cb.local_busy.local.testBit(id) || tile->isPinNodeLeased(id);
+                tile->cb.local_busy.nodes.testBit(id) || tile->isPinNodeLeased(id);
             break;
         case CB_NODE_DST:
-            l.busy = tile->cb.dst_busy.jump.testBit(id);
+            l.busy = tile->cb.dst_busy.nodes.testBit(id);
             break;
         case CB_NODE_SRC:
-            l.busy = tile->cb.src_busy.jump.testBit(id);
+            l.busy = tile->cb.src_busy.nodes.testBit(id);
             break;
         case CB_NODE_JOINT:
-            l.busy = tile->cb.joint_busy.jump.testBit(id);
+            l.busy = tile->cb.joint_busy.nodes.testBit(id);
             break;
         default:
             l.foreign = true;
@@ -380,25 +380,25 @@ static bool auditRouteReachability(rtl::Net &net, size_t binding_index,
         switch (kind)
         {
         case CB_NODE_LOCAL:
-            mask(cb.local_src[id].jump, CB_NODE_SRC);
-            mask(cb.local_joint[id].joint, CB_NODE_JOINT);
-            mask(cb.local_local[id].local, CB_NODE_LOCAL);
+            mask(cb.local_src[id].nodes, CB_NODE_SRC);
+            mask(cb.local_joint[id].nodes, CB_NODE_JOINT);
+            mask(cb.local_local[id].nodes, CB_NODE_LOCAL);
             for (const auto &t : device.resolveLocalTargets(*tile, id))
                 if (t.tile)
                     add(node(t.tile->coord, t.node_type, t.node));
             break;
         case CB_NODE_DST:
-            mask(cb.dst_src[id].jump, CB_NODE_SRC);
-            mask(cb.dst_joint[id].joint, CB_NODE_JOINT);
-            mask(cb.dst_local[id].local, CB_NODE_LOCAL);
+            mask(cb.dst_src[id].nodes, CB_NODE_SRC);
+            mask(cb.dst_joint[id].nodes, CB_NODE_JOINT);
+            mask(cb.dst_local[id].nodes, CB_NODE_LOCAL);
             break;
         case CB_NODE_JOINT:
-            mask(cb.joint_src[id].jump, CB_NODE_SRC);
-            mask(cb.joint_joint[id].joint, CB_NODE_JOINT);
-            mask(cb.joint_local[id].local, CB_NODE_LOCAL);
+            mask(cb.joint_src[id].nodes, CB_NODE_SRC);
+            mask(cb.joint_joint[id].nodes, CB_NODE_JOINT);
+            mask(cb.joint_local[id].nodes, CB_NODE_LOCAL);
             break;
         case CB_NODE_SRC:
-            mask(cb.src_joint[id].joint, CB_NODE_JOINT);
+            mask(cb.src_joint[id].nodes, CB_NODE_JOINT);
             for (const auto &t : device.resolveJumpTargets(*tile, id))
                 if (t.tile && t.dst_node >= 0)
                     add(node(t.tile->coord, CB_NODE_DST, t.dst_node));
@@ -592,7 +592,7 @@ bool RouteRepair::RepairSuccessorSearch::sourceAvailable(
 {
     if (pnr::TraceRouteForward::isDeadend(tile, src, repairCoord(sink)))
         return false;
-    if (!tile.cb.src_busy.jump.testBit(src))
+    if (!tile.cb.src_busy.nodes.testBit(src))
         return true;
     const auto exit = repairNode(tile.coord, CB_NODE_SRC, src);
     if (protected_nodes.contains(exit) || detached.contains(exit))
@@ -667,12 +667,12 @@ std::optional<RouteRepair::RepairNode> RouteRepair::RepairSuccessorSearch::direc
 {
     const int retained_src = std::get<3>(retained_exit);
     if (kind == CB_NODE_DST && tile.coord == aim &&
-        tile.cb_type->dst_src.get(id).jump.testBit(retained_src))
+        tile.cb_type->dst_src.get(id).nodes.testBit(retained_src))
         return retained_exit;
 
     NodeMask exits;
     if (kind == CB_NODE_DST)
-        exits = tile.cb_type->dst_src.get(id).jump & ~tile.cb.src_busy.jump;
+        exits = tile.cb_type->dst_src.get(id).nodes & ~tile.cb.src_busy.nodes;
     else if (kind == CB_NODE_SRC)
         exits.setBit(id);
     else
@@ -685,8 +685,8 @@ std::optional<RouteRepair::RepairNode> RouteRepair::RepairSuccessorSearch::direc
         while (device.nextJumpTarget(tile, src, cursor, landing))
         {
             if (landing.tile->coord != aim ||
-                landing.tile->cb.dst_busy.jump.testBit(landing.dst_node) ||
-                !landing.tile->cb_type->dst_src.get(landing.dst_node).jump.testBit(retained_src))
+                landing.tile->cb.dst_busy.nodes.testBit(landing.dst_node) ||
+                !landing.tile->cb_type->dst_src.get(landing.dst_node).nodes.testBit(retained_src))
                 continue;
             return kind == CB_NODE_SRC ? repairNode(aim, CB_NODE_DST, landing.dst_node)
                                        : repairNode(tile.coord, CB_NODE_SRC, src);
@@ -1014,13 +1014,13 @@ bool RouteRepair::repairNodeLeased(const CBState &state, int kind, int id)
     switch (kind)
     {
     case CB_NODE_SRC:
-        return state.src_busy.jump.testBit(id);
+        return state.src_busy.nodes.testBit(id);
     case CB_NODE_DST:
-        return state.dst_busy.jump.testBit(id);
+        return state.dst_busy.nodes.testBit(id);
     case CB_NODE_JOINT:
-        return state.joint_busy.jump.testBit(id);
+        return state.joint_busy.nodes.testBit(id);
     case CB_NODE_LOCAL:
-        return state.local_busy.local.testBit(id);
+        return state.local_busy.nodes.testBit(id);
     default:
         return false;
     }
@@ -1034,13 +1034,13 @@ NodeMask &RouteRepair::RepairNodeLease::nodeMask(CBState &state, int kind)
     switch (kind)
     {
     case CB_NODE_SRC:
-        return state.src_busy.jump;
+        return state.src_busy.nodes;
     case CB_NODE_DST:
-        return state.dst_busy.jump;
+        return state.dst_busy.nodes;
     case CB_NODE_JOINT:
-        return state.joint_busy.jump;
+        return state.joint_busy.nodes;
     case CB_NODE_LOCAL:
-        return state.local_busy.local;
+        return state.local_busy.nodes;
     default:
         throw std::logic_error("invalid source trace node type");
     }
@@ -1472,14 +1472,14 @@ bool RouteRepair::searchFromDriver(
 
             if (kind == CB_NODE_JOINT)
             {
-                return cb.joint_src[id].jump.firstSetBit() >= 0 ||
-                       follow(cb.joint_joint[id].joint, CB_NODE_JOINT) ||
-                       follow(cb.joint_local[id].local, CB_NODE_LOCAL);
+                return cb.joint_src[id].nodes.firstSetBit() >= 0 ||
+                       follow(cb.joint_joint[id].nodes, CB_NODE_JOINT) ||
+                       follow(cb.joint_local[id].nodes, CB_NODE_LOCAL);
             }
 
-            if (cb.local_src[id].jump.firstSetBit() >= 0 ||
-                follow(cb.local_joint[id].joint, CB_NODE_JOINT) ||
-                follow(cb.local_local[id].local, CB_NODE_LOCAL))
+            if (cb.local_src[id].nodes.firstSetBit() >= 0 ||
+                follow(cb.local_joint[id].nodes, CB_NODE_JOINT) ||
+                follow(cb.local_local[id].nodes, CB_NODE_LOCAL))
                 return true;
             return device.visitLocalTargets(
                 *at, id, [&](const TileLocalTarget &target)
@@ -1633,7 +1633,7 @@ bool RouteRepair::searchFromDriver(
     if (unbound &&
         !(preview_relocated_source && protected_nodes.contains(sink)) &&
         (sink_tile->isPinNodeLeased(std::get<3>(sink)) ||
-         sink_tile->cb.local_busy.local.testBit(std::get<3>(sink))))
+         sink_tile->cb.local_busy.nodes.testBit(std::get<3>(sink))))
         return false;
     RepairSuccessorSearch node_search{device, source, sink, repairCoord(sink),
                                       protected_nodes, detached,
@@ -1781,7 +1781,7 @@ bool RouteRepair::searchFromDriver(
             return false;
         }
 
-        if (trace && goal >= 0 && tile.cb.src_deadend.jump.testBit(goal))
+        if (trace && goal >= 0 && tile.cb.src_deadend.nodes.testBit(goal))
         {
             ++stale_goal_expanded;
             if (stale_goal_expanded <= 10)
@@ -1902,7 +1902,7 @@ bool RouteRepair::searchFromDriver(
                     return false;
                 const bool terminal_landing =
                     jump && std::get<2>(step.node) == CB_NODE_SRC &&
-                    tile.cb.src_deadend.jump.testBit(std::get<3>(step.node));
+                    tile.cb.src_deadend.nodes.testBit(std::get<3>(step.node));
                 const int hops = step.hops + jump;
                 if (existing_takeoff_only && step.hops == 0 &&
                     std::get<2>(next) == CB_NODE_SRC &&
@@ -1950,7 +1950,7 @@ bool RouteRepair::searchFromDriver(
 
                 ++eligibility_checks;
                 if (std::get<2>(step.node) == CB_NODE_SRC &&
-                    tile.cb.src_deadend.jump.testBit(std::get<3>(step.node)) &&
+                    tile.cb.src_deadend.nodes.testBit(std::get<3>(step.node)) &&
                     repairCoord(next) != repairCoord(sink))
                     return false;
                 if (std::get<2>(next) == CB_NODE_SRC)
@@ -2195,7 +2195,7 @@ bool RouteRepair::searchFromDriver(
             if (append_dst)
                 tail.push_back(repairNode(sink_tile->coord, CB_NODE_DST, dst));
             return pnr::localSearch(cb, pnr::LocalSearchDirection::input,
-                local, dst, sink_tile->cb.joint_dst_deadend.joint, [&](pnr::LocalPath path)
+                local, dst, sink_tile->cb.joint_dst_deadend.nodes, [&](pnr::LocalPath path)
                 {
                     if (path.joint2 >= 0 && path.joint2 == path.joint)
                         return false;
@@ -2338,16 +2338,16 @@ bool RouteRepair::searchFromDriver(
             {
             case CB_NODE_LOCAL:
                 if (n != source)
-                    cb.local_busy.local.setBit(id);
+                    cb.local_busy.nodes.setBit(id);
                 break;
             case CB_NODE_JOINT:
-                cb.joint_busy.jump.setBit(id);
+                cb.joint_busy.nodes.setBit(id);
                 break;
             case CB_NODE_SRC:
-                cb.src_busy.jump.setBit(id);
+                cb.src_busy.nodes.setBit(id);
                 break;
             case CB_NODE_DST:
-                cb.dst_busy.jump.setBit(id);
+                cb.dst_busy.nodes.setBit(id);
                 break;
             }
 
@@ -2657,7 +2657,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                                         other.from, other.from_port);
         };
 
-        const bool new_start = !start->cb.dst_busy.jump.testBit(gap.from_node);
+        const bool new_start = !start->cb.dst_busy.nodes.testBit(gap.from_node);
         // The preceding Tile keeps the physical departure. A new owner
         // can claim its former landing before this binding is repaired.
         const bool open_start = gap_at != route->begin() &&
@@ -2712,9 +2712,9 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
         {
             finish->cb_type->ensureDerivedMasks();
             const auto entries =
-                finish->cb_type->dsts_reaching_local.get(gap.to_node).jump;
+                finish->cb_type->dsts_reaching_local.get(gap.to_node).nodes;
             if (entries != NodeMask{} &&
-                (entries & ~finish->cb.dst_busy.jump) == NodeMask{})
+                (entries & ~finish->cb.dst_busy.nodes) == NodeMask{})
             {
                 terminal_ingress_blocked = !entries.for_each_set_bit(
                     [&](int dst)
@@ -2756,12 +2756,12 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
             const auto has_approach = [&](Tile &tile, int src)
             {
                 const NodeMask predecessors = pnr::candidateDstsForSrc(tile, src);
-                return pnr::fullSearch(predecessors, 0, CB_MAX_NODES, [&](int dst)
+                return pnr::fullSearch(*tile.cb_type, CB_NODE_DST, predecessors, [&](int dst)
                 {
                     if (!pnr::fullSearch(tile, dst, {}, [](pnr::CrossbarExit) { return true; }, src))
                         return false;
                     return (&tile == start && dst == gap.from_node) ||
-                           !tile.cb.dst_busy.jump.testBit(dst) ||
+                           !tile.cb.dst_busy.nodes.testBit(dst) ||
                            !foreign_lease(tile, CB_NODE_DST, dst);
                 });
             };
@@ -2776,7 +2776,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                     auto *tile = Device::current().getTile(at.x, at.y);
                     if (kind != CB_NODE_SRC || !tile || !tile->cb_type || node < 0)
                         blocked = false;
-                    else if (tile->cb.src_busy.jump.testBit(node))
+                    else if (tile->cb.src_busy.nodes.testBit(node))
                         blocked = foreign_lease(*tile, kind, node);
                     else
                         blocked = !has_approach(*tile, node);
@@ -2915,9 +2915,9 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                               << " parent=" << step.parent
                               << " depth=" << step.depth
                               << " via_src=" << step.edge.jump;
-                    mask("src_busy", tile.cb.src_busy.jump);
-                    mask("dst_busy", tile.cb.dst_busy.jump);
-                    mask("joint_busy", tile.cb.joint_busy.jump);
+                    mask("src_busy", tile.cb.src_busy.nodes);
+                    mask("dst_busy", tile.cb.dst_busy.nodes);
+                    mask("joint_busy", tile.cb.joint_busy.nodes);
                     std::cout << '\n';
                     node(tile, CB_NODE_DST, step.dst);
                     if (!tile.cb_type)
@@ -3000,7 +3000,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                         continue;
                     for (int src : *sources)
                     {
-                        if (step.tile->cb.src_busy.jump.testBit(src))
+                        if (step.tile->cb.src_busy.nodes.testBit(src))
                             continue;
                         for (const auto &target :
                              Device::current().resolveJumpTargets(*step.tile,
@@ -3091,23 +3091,23 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
             if (w.type == Wire::WIRE_ROUTE_EDGE)
             {
                 if (w.owns_from)
-                    tile->cb.dst_busy.jump.setBit(w.from_node);
+                    tile->cb.dst_busy.nodes.setBit(w.from_node);
                 if (w.to_node_type == CB_NODE_LOCAL)
-                    tile->cb.local_busy.local.setBit(w.to_node);
+                    tile->cb.local_busy.nodes.setBit(w.to_node);
                 else if (w.to_node_type == CB_NODE_SRC)
-                    tile->cb.src_busy.jump.setBit(w.to_node);
+                    tile->cb.src_busy.nodes.setBit(w.to_node);
                 continue;
             }
             if (w.jump >= 0)
-                tile->cb.src_busy.jump.setBit(w.jump);
+                tile->cb.src_busy.nodes.setBit(w.jump);
             if (w.owns_landing)
-                Device::current().getTile(w.to.x, w.to.y)->cb.dst_busy.jump.setBit(w.dst);
+                Device::current().getTile(w.to.x, w.to.y)->cb.dst_busy.nodes.setBit(w.dst);
             if (w.owns_dst)
-                tile->cb.dst_busy.jump.setBit(w.local);
+                tile->cb.dst_busy.nodes.setBit(w.local);
             if (w.joint >= 0)
-                tile->cb.joint_busy.jump.setBit(w.joint);
+                tile->cb.joint_busy.nodes.setBit(w.joint);
             if (w.joint2 >= 0)
-                tile->cb.joint_busy.jump.setBit(w.joint2);
+                tile->cb.joint_busy.nodes.setBit(w.joint2);
         }
 
         for (auto &edit : edits)
@@ -3213,8 +3213,8 @@ static bool freeGapMayReachIsland(Tile &start, int dst, const Tile &finish, int 
                     return true;
                 if (target.tile == &finish && target.dst_node == finish_dst)
                     return true;
-                if (tile.cb.src_deadend.jump.testBit(exit.src) ||
-                    target.tile->cb.dst_busy.jump.testBit(target.dst_node))
+                if (tile.cb.src_deadend.nodes.testBit(exit.src) ||
+                    target.tile->cb.dst_busy.nodes.testBit(target.dst_node))
                     continue;
                 if (recurse(recurse, *target.tile, target.dst_node, hops_left - 1))
                     return true;
@@ -3254,10 +3254,10 @@ static bool collectSmallFreeGapComponent(Tile &landing, int dst,
             complete = false;
             return;
         }
-        if (tile->cb.src_busy.jump.testBit(src))
+        if (tile->cb.src_busy.nodes.testBit(src))
             return;
-        const NodeMask predecessors = pnr::candidateDstsForSrc(*tile, src) & ~tile->cb.dst_busy.jump;
-        complete = !pnr::fullSearch(predecessors, 0, CB_MAX_NODES, [&](int predecessor)
+        const NodeMask predecessors = pnr::candidateDstsForSrc(*tile, src) & ~tile->cb.dst_busy.nodes;
+        complete = !pnr::fullSearch(*tile->cb_type, CB_NODE_DST, predecessors, [&](int predecessor)
         {
             return pnr::fullSearch(*tile, predecessor, {}, [](pnr::CrossbarExit) { return true; }, src) &&
                    !collectSmallFreeGapComponent(*tile, predecessor, incoming, arrivals, stopped);
@@ -3283,7 +3283,7 @@ void RouteRepair::searchGap(GapSearch &search,
                                     const pnr::CrossbarSearchLimits &limits)
     {
         auto &tile = position.tile;
-        if (!tile.cb.dst_busy.jump.testBit(position.dst))
+        if (!tile.cb.dst_busy.nodes.testBit(position.dst))
         {
             if (freeGapMayReachIsland(tile, position.dst, search.finish, search.gap.to_node,
                                       limits, max_hops - position.depth, forward.stopped))
@@ -3299,14 +3299,14 @@ void RouteRepair::searchGap(GapSearch &search,
         {
             Device::JumpTargetCursor cursor;
             TileJumpTarget target;
-            const bool source_busy = tile.cb.src_busy.jump.testBit(exit.src);
+            const bool source_busy = tile.cb.src_busy.nodes.testBit(exit.src);
             const auto [first, last] = limits.shared_jumps.equal_range(exit.src);
             while (device.nextJumpTarget(tile, exit.src, cursor, target))
             {
                 if (!source_busy)
                 {
                     if ((target.tile == &search.finish && target.dst_node == search.gap.to_node) ||
-                        !target.tile->cb.dst_busy.jump.testBit(target.dst_node))
+                        !target.tile->cb.dst_busy.nodes.testBit(target.dst_node))
                         return true;
                     continue;
                 }
@@ -3339,7 +3339,7 @@ void RouteRepair::searchGap(GapSearch &search,
         // A free arrival can lead to the retained end only through other free
         // DSTs. Reuse the closed reverse component for all free local arrivals.
         if (prepared_trace && position.depth != 0 &&
-            !position.tile.cb.dst_busy.jump.testBit(position.dst))
+            !position.tile.cb.dst_busy.nodes.testBit(position.dst))
         {
             if (!free_component_checked)
             {
@@ -3443,9 +3443,9 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
             {
                 const bool retained = target.tile == &search.finish && target.dst_node == search.gap.to_node;
                 if (!retained && (!target.tile->cb_type ||
-                    target.tile->cb.dst_deadend.jump.testBit(target.dst_node) ||
-                    target.tile->cb.dst_busy.jump.testBit(target.dst_node) ||
-                    tile.cb.src_deadend.jump.testBit(exit.src)))
+                    target.tile->cb.dst_deadend.nodes.testBit(target.dst_node) ||
+                    target.tile->cb.dst_busy.nodes.testBit(target.dst_node) ||
+                    tile.cb.src_deadend.nodes.testBit(exit.src)))
                     continue;
                 const auto key = std::pair{target.tile, target.dst_node};
                 if (key == std::pair{&start, anchor.dst} || prefix_by_arrival.contains(key))
@@ -3475,7 +3475,7 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
         collect_forward_prefixes(collect_forward_prefixes, start, anchor.dst, -1, prefix_hops);
 
     absl::flat_hash_map<std::tuple<int, int, int>, std::span<const Wire>> shared_prefixes;
-    if (start.cb.dst_busy.jump.testBit(anchor.dst))
+    if (start.cb.dst_busy.nodes.testBit(anchor.dst))
     {
         visitRepairTileBindings(start, [&](rtl::Net &candidate, size_t index)
         {
@@ -3685,8 +3685,8 @@ pnr::SearchStep RouteRepair::enterGap(GapSearch &search, const pnr::SearchPositi
     if (terminal_tail && step.tile == finish)
     {
         const auto path = pnr::localSearch(type, pnr::LocalSearchDirection::input,
-            gap.to_node, step.dst, step.tile->cb.joint_busy.jump | limits.used_joints |
-                reserved_terminal_joints | step.tile->cb.joint_dst_deadend.joint);
+            gap.to_node, step.dst, step.tile->cb.joint_busy.nodes | limits.used_joints |
+                reserved_terminal_joints | step.tile->cb.joint_dst_deadend.nodes);
         if (path)
         {
             search.grounding.from = search.grounding.to = finish->coord;
@@ -3707,7 +3707,7 @@ pnr::SearchStep RouteRepair::enterGap(GapSearch &search, const pnr::SearchPositi
         const auto *previous = Device::current().getTile(
             step.edge.from.x, step.edge.from.y);
         if (previous &&
-            previous->cb.src_deadend.jump.testBit(step.edge.jump))
+            previous->cb.src_deadend.nodes.testBit(step.edge.jump))
             return SearchStep::stop;
     }
 
@@ -3719,13 +3719,13 @@ pnr::SearchStep RouteRepair::enterGap(GapSearch &search, const pnr::SearchPositi
     if (step.depth >= max_hops)
         return SearchStep::stop;
 
-    if (step.tile->cb.dst_busy.jump.testBit(step.dst) && step.tile->cb.src_busy.jump != NodeMask{})
+    if (step.tile->cb.dst_busy.nodes.testBit(step.dst) && step.tile->cb.src_busy.nodes != NodeMask{})
     {
         collectSharedRepairEdges(*step.tile, step.dst, search.binding, limits.shared_jumps);
         std::erase_if(limits.shared_jumps, [&](const auto &entry)
         {
             const auto &[src, edge] = entry;
-            if (!step.tile->cb.src_busy.jump.testBit(src) ||
+            if (!step.tile->cb.src_busy.nodes.testBit(src) ||
                 limits.used_joints.testBit(edge.joint) || limits.used_joints.testBit(edge.joint2) ||
                 limits.used_locals.testBit(edge.local))
                 return true;
@@ -3761,9 +3761,9 @@ std::optional<size_t> RouteRepair::visitGapHop(GapSearch &search, const pnr::Sea
 
     if (search.debug_repair)
         std::fprintf(stderr, "REPAIR src=%d busy=%d target=(%d,%d)/DST%d\n",
-                     src, tile.cb.src_busy.jump.testBit(src), target.tile->coord.x,
+                     src, tile.cb.src_busy.nodes.testBit(src), target.tile->coord.x,
                      target.tile->coord.y, target.dst_node);
-    if (tile.cb.src_deadend.jump.testBit(src) && target.tile != &search.finish)
+    if (tile.cb.src_deadend.nodes.testBit(src) && target.tile != &search.finish)
     {
         reject("persistent_src_deadend");
         return std::nullopt;
@@ -3774,7 +3774,7 @@ std::optional<size_t> RouteRepair::visitGapHop(GapSearch &search, const pnr::Sea
     // fragment, never a foreign lease or another incoming
     // connection to this SRC.
     const SharedRepairEdge *shared_edge = nullptr;
-    if (tile.cb.src_busy.jump.testBit(src))
+    if (tile.cb.src_busy.nodes.testBit(src))
     {
         timer.add(RepairCounter::shared_edge_checks);
         const auto [first, last] = limits.shared_jumps.equal_range(src);
@@ -3826,7 +3826,7 @@ std::optional<size_t> RouteRepair::visitGapHop(GapSearch &search, const pnr::Sea
     reject("exit_eligible");
     const bool terminal = !search.terminal_tail && target.tile == &search.finish && target.dst_node == gap.to_node;
     const auto trace_dst = repairNode(target.tile->coord, CB_NODE_DST, target.dst_node);
-    if (!terminal && !shared_edge && target.tile->cb.dst_busy.jump.testBit(target.dst_node))
+    if (!terminal && !shared_edge && target.tile->cb.dst_busy.nodes.testBit(target.dst_node))
     {
         timer.add(RepairCounter::gap_busy_dst);
         traceRepairDecision("gap_jump", trace_src, trace_dst, "busy_dst");
@@ -4415,7 +4415,7 @@ bool attachSharedDestinationLocalFanout(
                         {
                             NodeMask pin_bit = NodeMask{0, 1} << pin;
                             if (to_route_tile->isPinNodeLeased(pin) ||
-                                (to_route_tile->cb.local_busy.local & pin_bit) !=
+                                (to_route_tile->cb.local_busy.nodes & pin_bit) !=
                                     NodeMask{})
                             {
                                 return false;
@@ -4459,16 +4459,16 @@ bool attachSharedDestinationLocalFanout(
                         const CBType &cb = *to_route_tile->cb_type;
                         NodeMask reachable;
                         if (kind == fpga::CB_NODE_DST)
-                            reachable = cb.dst_local.get(node).local;
+                            reachable = cb.dst_local.get(node).nodes;
                         else if (kind == fpga::CB_NODE_JOINT)
-                            reachable = cb.joint_local.get(node).local;
+                            reachable = cb.joint_local.get(node).nodes;
                         else if (kind == fpga::CB_NODE_LOCAL)
-                            reachable = cb.local_local.get(node).local;
+                            reachable = cb.local_local.get(node).nodes;
                         else
                             continue;
                         NodeMask free_pins =
                             reachable & pin_nodes &
-                            ~to_route_tile->cb.local_busy.local &
+                            ~to_route_tile->cb.local_busy.nodes &
                             ~to_route_tile->pin_state.leased_nodes;
                         if (free_pins == NodeMask{} ||
                             !fpga::congestionNodeMask(to_route_tile->cb, kind)
@@ -4544,7 +4544,7 @@ bool attachSharedDestinationLocalFanout(
                     continue;
                 }
 
-                to_route_tile->cb.local_busy.local |= NodeMask{0, 1} << selected_pin;
+                to_route_tile->cb.local_busy.nodes |= NodeMask{0, 1} << selected_pin;
                 // This branch shares the terminal dst/joints and must not
                 // release them.
                 if (!append_numeric_terminal)
@@ -4760,7 +4760,7 @@ static bool reuseCompletedMovedInput(RouteDesign::RouteTask &task)
             continue;
         const NodeMask occupied =
             route_detail::routeTileInputNodes(*tile, *task.to, task.to_port) &
-            (tile->pin_state.leased_nodes | tile->cb.local_busy.local);
+            (tile->pin_state.leased_nodes | tile->cb.local_busy.nodes);
         occupied.for_each_set_bit(
             [&](int pin)
             {

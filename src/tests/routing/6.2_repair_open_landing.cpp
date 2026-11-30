@@ -13,13 +13,13 @@ static void checkOpenLanding(bool occupy_landing)
     const auto original = mesh.line({driver, cut, island, sink});
     const auto binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, original[2].jump);
-    mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
 
     Route expected{original[0], original[1],
                    mesh.jump(cut, relay, landing_node, 47, 1),
                    mesh.jump(relay, island, 47, original[2].dst, 2)};
     expected.insert(expected.end(), original.begin() + 3, original.end());
-    require(mesh.route(task)[1].landing_unrouted && !mesh.tile(cut).cb.dst_busy.jump.testBit(landing_node),
+    require(mesh.route(task)[1].landing_unrouted && !mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node),
             "the cut did not free its incoming physical landing");
     if (occupy_landing)
     {
@@ -41,7 +41,7 @@ static void checkOpenLanding(bool occupy_landing)
         mesh.finalize();
         require(mesh.router.repairTaskGaps(task, binding, 192), "Repair skipped the free cut landing");
         expectPath(mesh.route(task), expected);
-        require(!mesh.route(task)[1].landing_unrouted && mesh.tile(cut).cb.dst_busy.jump.testBit(landing_node),
+        require(!mesh.route(task)[1].landing_unrouted && mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node),
                 "the new transit has no owned entry");
     }
 
@@ -58,7 +58,7 @@ static void checkSmallFreeComponent(bool has_leased_exit, bool reaches_island,
     const auto original = mesh.line({source, cut, finish, sink});
     const auto binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, original[2].jump);
-    mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
     const Coord first_landing = has_leased_exit ? Coord{2, 2} : Coord{2, 1};
     const auto first_jump = mesh.jump(cut, first_landing, landing_node, 47, 1);
     if (has_leased_exit)

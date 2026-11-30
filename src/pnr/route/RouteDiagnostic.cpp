@@ -131,7 +131,7 @@ void RouteDiagnostic::busy_exits(size_t cursor, fpga::Tile &tile,
 {
     if (!decisions && !RouteCongestionTrace::current)
         return;
-    (connected & tile.cb.src_busy.jump).for_each_set_bit(
+    (connected & tile.cb.src_busy.nodes).for_each_set_bit(
         [&](int src)
         {
             edge(cursor, tile, src, joint, -1, false);
@@ -198,7 +198,7 @@ void RouteDiagnostic::target(size_t cursor, int src,
     describe(decisions, *target.tile, fpga::CB_NODE_DST, target.dst_node);
     *decisions << " busy="
                << (target.dst_node >= 0 &&
-                   target.tile->cb.dst_busy.jump.testBit(target.dst_node))
+                   target.tile->cb.dst_busy.nodes.testBit(target.dst_node))
                << '\n';
 }
 
@@ -223,7 +223,7 @@ void RouteDiagnostic::edge(size_t cursor, fpga::Tile &tile, int src,
     *decisions << "FORWARD_EDGE state=" << cursor;
     describe(decisions, tile, fpga::CB_NODE_SRC, src);
     *decisions << " joint=" << joint << " joint2=" << joint2
-               << " src_busy=" << tile.cb.src_busy.jump.testBit(src)
+               << " src_busy=" << tile.cb.src_busy.nodes.testBit(src)
                << " free=" << free << '\n';
 }
 
@@ -260,7 +260,7 @@ void RouteDiagnostic::local(size_t cursor, fpga::Tile &tile, int local)
         return;
     *decisions << "FORWARD_LOCAL state=" << cursor;
     describe(decisions, tile, fpga::CB_NODE_LOCAL, local);
-    *decisions << " busy=" << tile.cb.local_busy.local.testBit(local)
+    *decisions << " busy=" << tile.cb.local_busy.nodes.testBit(local)
                << " pin_busy=" << tile.isPinNodeLeased(local)
                << " reserved=" << inputLocalReserved(tile, local)
                << " enabled=1\n";
@@ -310,20 +310,20 @@ void RouteDiagnostic::enter(fpga::Tile &tile, fpga::CBNodeNameType type,
                     pnr::Docking::srcNodes(*(step.tile->cb_type), step.type, step.node);
                 const auto locals =
                     step.type == fpga::CB_NODE_DST
-                        ? step.tile->cb_type->dst_local.get(step.node).local
+                        ? step.tile->cb_type->dst_local.get(step.node).nodes
                     : step.type == fpga::CB_NODE_JOINT
-                        ? step.tile->cb_type->joint_local.get(step.node).local
+                        ? step.tile->cb_type->joint_local.get(step.node).nodes
                     : step.type == fpga::CB_NODE_LOCAL
-                        ? step.tile->cb_type->local_local.get(step.node).local
+                        ? step.tile->cb_type->local_local.get(step.node).nodes
                         : NodeMask{};
                 const auto joints =
                     step.type == fpga::CB_NODE_DST
-                        ? step.tile->cb_type->dst_joint.get(step.node).joint
+                        ? step.tile->cb_type->dst_joint.get(step.node).nodes
                     : step.type == fpga::CB_NODE_JOINT
-                        ? step.tile->cb_type->joint_joint.get(step.node).joint
+                        ? step.tile->cb_type->joint_joint.get(step.node).nodes
                     : step.type == fpga::CB_NODE_SRC
-                        ? step.tile->cb_type->src_joint.get(step.node).joint
-                        : step.tile->cb_type->local_joint.get(step.node).joint;
+                        ? step.tile->cb_type->src_joint.get(step.node).nodes
+                        : step.tile->cb_type->local_joint.get(step.node).nodes;
                 line << (i == begin ? "" : ";") << step_cursor << ':'
                      << static_cast<int>(step.type) << ':' << step.node
                      << "/src=" << (exits ? exits->size() : 0)
@@ -370,9 +370,9 @@ void RouteDiagnostic::enter(fpga::Tile &tile, fpga::CBNodeNameType type,
                        << " local_output="
                        << tile.cb_type->local_output_nodes.testBit(dst)
                        << " local_next="
-                       << tile.cb_type->local_local.get(dst).local.firstSetBit()
+                       << tile.cb_type->local_local.get(dst).nodes.firstSetBit()
                        << " joint_next="
-                       << tile.cb_type->local_joint.get(dst).joint.firstSetBit()
+                       << tile.cb_type->local_joint.get(dst).nodes.firstSetBit()
                        << " linked_targets="
                        << fpga::Device::current()
                               .resolveLocalTargets(tile, dst)
@@ -380,9 +380,9 @@ void RouteDiagnostic::enter(fpga::Tile &tile, fpga::CBNodeNameType type,
             else if (type == fpga::CB_NODE_JOINT)
                 *audit
                     << " local_next="
-                    << tile.cb_type->joint_local.get(dst).local.firstSetBit()
+                    << tile.cb_type->joint_local.get(dst).nodes.firstSetBit()
                     << " joint_next="
-                    << tile.cb_type->joint_joint.get(dst).joint.firstSetBit();
+                    << tile.cb_type->joint_joint.get(dst).nodes.firstSetBit();
             *audit << " path_tail=";
             const size_t begin = depth > 12 ? depth - 12 : 0;
             for (size_t i = begin; i < path.size(); ++i)
@@ -492,11 +492,11 @@ void RouteDiagnostic::source_choice(Step &step, fpga::Tile &tile,
     choice.joint = joint;
     choice.joint2 = joint2;
     choice.missing_topology = joint == -2;
-    choice.source_busy = tile.cb.src_busy.jump.testBit(src);
+    choice.source_busy = tile.cb.src_busy.nodes.testBit(src);
     choice.destination_busy =
-        !root && type == fpga::CB_NODE_DST && tile.cb.dst_busy.jump.testBit(dst);
-    choice.joint_busy = (joint >= 0 && tile.cb.joint_busy.jump.testBit(joint)) ||
-                        (joint2 >= 0 && tile.cb.joint_busy.jump.testBit(joint2));
+        !root && type == fpga::CB_NODE_DST && tile.cb.dst_busy.nodes.testBit(dst);
+    choice.joint_busy = (joint >= 0 && tile.cb.joint_busy.nodes.testBit(joint)) ||
+                        (joint2 >= 0 && tile.cb.joint_busy.nodes.testBit(joint2));
     choice.free = free;
 }
 

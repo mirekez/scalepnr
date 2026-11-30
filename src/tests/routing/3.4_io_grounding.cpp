@@ -10,7 +10,7 @@ void case34()
     auto task = connection(m, {0, 7}, sink);
     const auto proposed = m.line({{0, 7}, anchor, {3, 6}, {5, 6}, {7, 7}, sink});
     const Coord relay{3, 6};
-    m.tile(relay).cb_type->dst_src[landing_node].jump.clearBit(proposed[3].jump);
+    m.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(proposed[3].jump);
     m.arc(relay, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_JOINT, 305);
     m.arc(relay, fpga::CB_NODE_JOINT, 305, fpga::CB_NODE_JOINT, 306);
     m.arc(relay, fpga::CB_NODE_JOINT, 306, fpga::CB_NODE_SRC, proposed[3].jump);

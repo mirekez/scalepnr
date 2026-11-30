@@ -97,7 +97,7 @@ struct Fixture {
         cb->rememberNodeName(fpga::CB_NODE_DST, dst, "arrival_" + std::to_string(dst));
         cb->rememberNodeName(fpga::CB_NODE_SRC, src, "departure_" + std::to_string(src));
         fpga::CBType::ResolvedJump jump{};
-        jump.delta = {1, 0}; jump.target_cb_type_id = 0; jump.dsts.jump.setBit(dst);
+        jump.delta = {1, 0}; jump.target_cb_type_id = 0; jump.dsts.nodes.setBit(dst);
         cb->dst_by_src[src].push_back(jump);
         matrix().incoming_dst_nodes.setBit(dst);
     }
@@ -108,10 +108,10 @@ struct Fixture {
                const std::string& input, int dst, int src, int local, bool two_joints)
     {
         int output = src - 700;
-        cb->local_src[output].jump.setBit(src);
+        cb->local_src[output].nodes.setBit(src);
         cb->rememberNodeName(fpga::CB_NODE_LOCAL, output, "output_" + std::to_string(output));
         cb->rememberNodeName(fpga::CB_NODE_LOCAL, local, "input_" + std::to_string(local));
-        if (!two_joints) cb->dst_local[dst].local.setBit(local);
+        if (!two_joints) cb->dst_local[dst].nodes.setBit(local);
         driver.tile.set(&source()); driver.coord = source().coord;
         // The surrounding routes have endpoints in the same resource Tile but
         // need no packing slots in this reduced fixture; only the LUT/register
@@ -132,12 +132,12 @@ struct Fixture {
         pin.type = fpga::Wire::WIRE_TILE_PIN;
         pin.from = pin.to = matrix().coord; pin.local = local; pin.setPinDirection(0);
         sink.wires.push_back({out, hop, ground, pin});
-        source().cb.src_busy.jump.setBit(src);
-        matrix().cb.dst_busy.jump.setBit(dst);
-        matrix().cb.local_busy.local.setBit(local);
+        source().cb.src_busy.nodes.setBit(src);
+        matrix().cb.dst_busy.nodes.setBit(dst);
+        matrix().cb.local_busy.nodes.setBit(local);
         matrix().pin_state.leased_nodes.setBit(local);
         if (two_joints) {
-            matrix().cb.joint_busy.jump.setBit(gate); matrix().cb.joint_busy.jump.setBit(relay);
+            matrix().cb.joint_busy.nodes.setBit(gate); matrix().cb.joint_busy.nodes.setBit(relay);
         }
         net.pnr_preserved = true;
         auto binding = fpga::attachNetRoute(net, sink, 0, &driver, &sink, "O", input, net.name);
@@ -176,13 +176,13 @@ struct Fixture {
         cb->rememberNodeName(fpga::CB_NODE_LOCAL, reg_input, "input_1");
         for (size_t i = 0; i < arrivals.size(); ++i) {
             incoming(arrivals[i], 1000 + i);
-            cb->dst_joint[arrivals[i]].joint.setBit(gate);
+            cb->dst_joint[arrivals[i]].nodes.setBit(gate);
         }
         incoming(alternate, 1100);
-        cb->joint_local[gate].local.setBit(reg_input);
-        cb->joint_joint[gate].joint.setBit(relay);
-        cb->joint_local[relay].local.setBit(lut_input);
-        cb->dst_local[alternate].local.setBit(lut_input);
+        cb->joint_local[gate].nodes.setBit(reg_input);
+        cb->joint_joint[gate].nodes.setBit(relay);
+        cb->joint_local[relay].nodes.setBit(lut_input);
+        cb->dst_local[alternate].nodes.setBit(lut_input);
         cb->rebuildOutgoingSrcs();
 
         auto* old_driver = cell("old_driver", "SOURCE", {{"O", rtl::Port::PORT_OUT}});
@@ -218,12 +218,12 @@ struct Fixture {
         remote.tile_type = &resource_type;
         check(remote.tryAddAt(old_lut, 3, false) == 3, "control could not pack remote LUT");
         constexpr int exit = 1200, landing = 91;
-        cb->joint_src[relay].jump.setBit(exit);
-        cb->dst_local[landing].local.setBit(lut_input);
+        cb->joint_src[relay].nodes.setBit(exit);
+        cb->dst_local[landing].nodes.setBit(lut_input);
         cb->rememberNodeName(fpga::CB_NODE_SRC, exit, "departure_1200");
         cb->rememberNodeName(fpga::CB_NODE_DST, landing, "arrival_91");
         fpga::CBType::ResolvedJump jump{};
-        jump.delta = {2, 0}; jump.target_cb_type_id = 0; jump.dsts.jump.setBit(landing);
+        jump.delta = {2, 0}; jump.target_cb_type_id = 0; jump.dsts.nodes.setBit(landing);
         cb->dst_by_src[exit].push_back(jump);
         remote.incoming_dst_nodes.setBit(landing);
         auto& through = wires[2];
@@ -232,20 +232,20 @@ struct Fixture {
             driver->tile.set(&matrix()); driver->coord = matrix().coord;
             wires[0].from = wires[0].to = matrix().coord;
             through.pos = 0; through.local = wires[0].local;
-            cb->local_joint[through.local].joint.setBit(gate);
+            cb->local_joint[through.local].nodes.setBit(gate);
             wires.erase(wires.begin() + 1);
         } else {
-            source().cb.src_busy.jump.setBit(wires[1].jump);
-            matrix().cb.dst_busy.jump.setBit(23);
+            source().cb.src_busy.nodes.setBit(wires[1].jump);
+            matrix().cb.dst_busy.nodes.setBit(23);
         }
         fpga::Wire terminal;
         terminal.from = terminal.to = remote.coord; terminal.pos = 1; terminal.local = landing;
         wires.back().from = wires.back().to = remote.coord;
         wires.insert(wires.end() - 1, terminal);
         old_lut->wires[0] = std::move(wires);
-        matrix().cb.src_busy.jump.setBit(exit);
-        matrix().cb.joint_busy.jump.setBit(gate); matrix().cb.joint_busy.jump.setBit(relay);
-        remote.cb.dst_busy.jump.setBit(landing); remote.cb.local_busy.local.setBit(lut_input);
+        matrix().cb.src_busy.nodes.setBit(exit);
+        matrix().cb.joint_busy.nodes.setBit(gate); matrix().cb.joint_busy.nodes.setBit(relay);
+        remote.cb.dst_busy.nodes.setBit(landing); remote.cb.local_busy.nodes.setBit(lut_input);
         remote.pin_state.leased_nodes.setBit(lut_input);
         cb->rebuildOutgoingSrcs();
         auto binding = fpga::attachNetRoute(*old_net, *old_lut, 0, driver, old_lut,
@@ -306,7 +306,7 @@ struct Fixture {
             auto landing = device.resolveJump(source(), 1000 + index);
             check(landing.tile == &matrix() && landing.dst_node == e.dst,
                   "register terminal incoming mapping does not resolve");
-            free_dsts += !matrix().cb.dst_busy.jump.testBit(e.dst);
+            free_dsts += !matrix().cb.dst_busy.nodes.testBit(e.dst);
             auto trial = matrix().cb;
             free_paths += trial.leaseIn(e.dst, reg_input, e.joint);
         }
@@ -350,7 +350,7 @@ void incremental_grounding_packing_regression(bool snapshot_only)
         if (mode < 2) check(!f.new_reg->tile.peer, "preview unexpectedly placed the register");
         check(f.old_lut->pnr_completed && f.old_lut->outline.fixed && f.old_lut->pos == 3,
               "packing changed the earlier fixed LUT");
-        check(f.matrix().cb.joint_busy.jump.testBit(Fixture::gate) &&
+        check(f.matrix().cb.joint_busy.nodes.testBit(Fixture::gate) &&
               fpga::isRouteComplete(f.old_lut->wires[0]), "packing damaged the earlier Grounding");
         f.audit();
     }

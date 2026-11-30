@@ -42,7 +42,7 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
   f.terminal({5, 0}, 500, 87);
   if (busy_src) {
     // This SRC has two physical landings; only the owner's landing is busy.
-    f.tile({7, 0}).cb_type->dst_by_src[200].front().dsts.jump.setBit(500);
+    f.tile({7, 0}).cb_type->dst_by_src[200].front().dsts.nodes.setBit(500);
   }
   if (repairable) {
     f.edge({7, 0}, {6, 0}, 600, 305, 750);
@@ -65,8 +65,8 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
   const fpga::RouteCutNode cut{busy_src ? fpga::Coord{7, 0} : fpga::Coord{5, 0},
       busy_src ? fpga::CB_NODE_SRC : fpga::CB_NODE_DST,
       busy_src ? 200 : 500};
-  require(f.tile({7, 0}).cb.src_busy.jump.testBit(200) == busy_src &&
-          f.tile({5, 0}).cb.dst_busy.jump.testBit(500) == !busy_src,
+  require(f.tile({7, 0}).cb.src_busy.nodes.testBit(200) == busy_src &&
+          f.tile({5, 0}).cb.dst_busy.nodes.testBit(500) == !busy_src,
       "source SRC and landing DST are not independently blocked");
   require(fpga::findNetRouteCutVictims({cut}).size() == 1 &&
           fpga::canPreemptNetRouteFromNodes(*owner, owner_binding, {cut}) ==
@@ -129,10 +129,10 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
       require(owner_sink->wires.empty() || owner_sink->wires.front().empty(),
           "exhausted Repair retained part of the displaced binding");
       require(!f.tile({3, 0}).isPinNodeLeased(169) &&
-              !f.tile({3, 0}).cb.src_busy.jump.testBit(310) &&
-              !f.tile({7, 0}).cb.dst_busy.jump.testBit(600) &&
-              !f.tile({5, 0}).cb.src_busy.jump.testBit(400) &&
-              !f.tile({1, 0}).cb.dst_busy.jump.testBit(700) &&
+              !f.tile({3, 0}).cb.src_busy.nodes.testBit(310) &&
+              !f.tile({7, 0}).cb.dst_busy.nodes.testBit(600) &&
+              !f.tile({5, 0}).cb.src_busy.nodes.testBit(400) &&
+              !f.tile({1, 0}).cb.dst_busy.nodes.testBit(700) &&
               !f.tile({1, 0}).isPinNodeLeased(63),
           "exhausted Repair did not release the owner's Takeoff, transit, and Grounding");
       require(router.repair_restart_todo.size() == 1 &&

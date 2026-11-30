@@ -615,9 +615,9 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
     {
         if (saved.revision != fpga::routeMutationRevision() ||
             saved.pin != tile.pin_state.leased_nodes ||
-            saved.cb.src_deadend.jump != tile.cb.src_deadend.jump ||
-            saved.cb.dst_deadend.jump != tile.cb.dst_deadend.jump ||
-            saved.cb.joint_dst_deadend.joint != tile.cb.joint_dst_deadend.joint)
+            saved.cb.src_deadend.nodes != tile.cb.src_deadend.nodes ||
+            saved.cb.dst_deadend.nodes != tile.cb.dst_deadend.nodes ||
+            saved.cb.joint_dst_deadend.nodes != tile.cb.joint_dst_deadend.nodes)
             return false;
         for (auto type : {fpga::CB_NODE_SRC, fpga::CB_NODE_DST,
                           fpga::CB_NODE_JOINT, fpga::CB_NODE_LOCAL})

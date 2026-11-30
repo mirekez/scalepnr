@@ -30,7 +30,7 @@ void case57()
                              const Wire &hop)
     {
         mesh.cut(victim, binding, hop.from, hop.jump);
-        mesh.tile(hop.from).cb_type->dst_src[hop.local].jump.clearBit(hop.jump);
+        mesh.tile(hop.from).cb_type->dst_src[hop.local].nodes.clearBit(hop.jump);
         mesh.finalize();
         pnr::RouteDesign::BlockingRouteRepair repair(mesh.router, request, true);
         mesh.router.rememberCutRoute(*victim.net, binding);

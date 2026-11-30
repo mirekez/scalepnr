@@ -37,17 +37,17 @@ std::pair<rtl::Inst*,rtl::Inst*> routing_tests::SourceInputFixture::installCEFro
     retained.push_back(f.edge({3,1},{3,0},713,1917,1917));
     retained.push_back(f.terminal({3,0},1917,63));
     retained.push_back(SourceInputFixture::pin({3,0},63,false));
-    f.tile({6,0}).cb_type->local_src[169].jump.clearBit(900);
+    f.tile({6,0}).cb_type->local_src[169].nodes.clearBit(900);
 
     auto &candidate=f.tile(candidate_coord);auto &cb=*candidate.cb_type;
-    for(auto &[id,paths]:cb.dst_local.values.write()) paths.local.clearBit(63);
+    for(auto &[id,paths]:cb.dst_local.values.write()) paths.nodes.clearBit(63);
     f.edge({0,1},candidate_coord,1851,1799,700);
-    cb.dst_local[700].local.clearBit(63);
+    cb.dst_local[700].nodes.clearBit(63);
     SourceInputFixture::name(candidate,fpga::CB_NODE_JOINT,50);
-    cb.joint_local[50].local.setBit(63);
-    cb.dst_joint[700].joint.setBit(50);
+    cb.joint_local[50].nodes.setBit(63);
+    cb.dst_joint[700].nodes.setBit(50);
     f.edge({3,1},candidate_coord,connect_branch?713:1850,1800,1800);
-    cb.dst_joint[1800].joint.setBit(50);
+    cb.dst_joint[1800].nodes.setBit(50);
     // Use separate source Tiles so each register has an unambiguous physical
     // Q mapping; the background sinks use three distinct LUT lanes.
     const std::array<fpga::Coord,14> source_tiles{{{4,0},{5,0},{0,1},{1,1},
@@ -86,7 +86,7 @@ std::pair<rtl::Inst*,rtl::Inst*> routing_tests::SourceInputFixture::installCEFro
           f.edge(coord,candidate_coord,141,1500+n,1900+n,true),
           f.edge(candidate_coord,{7,2},1900+n,1600+n,2000+n),
           f.terminal({7,2},2000+n,200+n),SourceInputFixture::pin({7,2},200+n,false)};
-      cb.dst_joint[1900+n].joint.setBit(50);
+      cb.dst_joint[1900+n].nodes.setBit(50);
       require(pnr::commitPreparedRoute(route),"cannot install background transit");
       receiver->wires.push_back(std::move(route));
       const auto binding=fpga::attachNetRoute(*net,*receiver,receiver->wires.size()-1,
@@ -111,10 +111,10 @@ std::pair<rtl::Inst*,rtl::Inst*> routing_tests::SourceInputFixture::installCEFro
     int free=0,blocked=0;
     for(const auto &entry:pnr::localSearchEntries(cb, 63)) {
       require(candidate.incoming_dst_nodes.testBit(entry.dst),"CE alternative has no physical incoming jump");
-      (candidate.cb.dst_busy.jump.testBit(entry.dst)?blocked:free)++;
+      (candidate.cb.dst_busy.nodes.testBit(entry.dst)?blocked:free)++;
     }
-    require(free==2 && blocked==14 && !candidate.cb.joint_busy.jump.testBit(50) &&
-        !candidate.cb.local_busy.local.testBit(63),"fixture lost its two-free/fourteen-blocked CE approaches");
+    require(free==2 && blocked==14 && !candidate.cb.joint_busy.nodes.testBit(50) &&
+        !candidate.cb.local_busy.nodes.testBit(63),"fixture lost its two-free/fourteen-blocked CE approaches");
     auditAll();
     return {alias,sibling};
 }

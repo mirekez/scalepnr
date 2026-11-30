@@ -50,8 +50,8 @@ static void checkBackwardFallback(FallbackEntry entry)
         const auto original = mesh.line({corridor.front(), cut_tile, sink});
         const size_t binding = mesh.store(task, original);
         mesh.cut(task, binding, cut_tile, original[2].jump);
-        mesh.tile(cut_tile).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
-        mesh.tile(corridor.front()).cb_type->local_src[output_local].jump.clearBit(original[1].jump);
+        mesh.tile(cut_tile).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
+        mesh.tile(corridor.front()).cb_type->local_src[output_local].nodes.clearBit(original[1].jump);
         mesh.finalize();
         load.pnr_completed = true;
         require(!router.repairCutRoute(task, binding, true) && router.movingTrunkWasReleased(task),

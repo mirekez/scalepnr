@@ -158,10 +158,10 @@ struct TraceRouteForward
     // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
     static NodeMask &node_mask(fpga::Tile &tile, fpga::CBNodeNameType type)
     {
-        return type == fpga::CB_NODE_LOCAL   ? tile.cb.local_busy.local
-               : type == fpga::CB_NODE_JOINT ? tile.cb.joint_busy.jump
-               : type == fpga::CB_NODE_SRC   ? tile.cb.src_busy.jump
-                                             : tile.cb.dst_busy.jump;
+        return type == fpga::CB_NODE_LOCAL   ? tile.cb.local_busy.nodes
+               : type == fpga::CB_NODE_JOINT ? tile.cb.joint_busy.nodes
+               : type == fpga::CB_NODE_SRC   ? tile.cb.src_busy.nodes
+                                             : tile.cb.dst_busy.nodes;
     }
 
     // Check a learned dead end while allowing a jump that reaches the destination Tile.

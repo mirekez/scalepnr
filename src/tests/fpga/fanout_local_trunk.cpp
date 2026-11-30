@@ -61,16 +61,16 @@ struct Fixture {
     for(auto *sink:{local_sink,remote_sink}) {
       sink->conns[0].port_ref->designator=1; sink->conns[0].set(&source->conns[1]);
     }
-    device.getTile(8,9)->cb_type->local_local[144].local.setBit(127);
+    device.getTile(8,9)->cb_type->local_local[144].nodes.setBit(127);
     // Like a normal CB input, the local sink also has an incoming DST arc;
     // it is not the path used by this local-only trunk.
     name(*device.getTile(8,9),fpga::CB_NODE_DST,90);
-    device.getTile(8,9)->cb_type->dst_local[90].local.setBit(127);
+    device.getTile(8,9)->cb_type->dst_local[90].nodes.setBit(127);
     edge({7,9},{8,9},91,190,90,false);
     edge({8,9},{8,5},144,110,210,true);
-    device.getTile(8,5)->cb_type->dst_local[210].local.setBit(107);
+    device.getTile(8,5)->cb_type->dst_local[210].nodes.setBit(107);
     if(!blocked) edge({8,5},{3,1},210,120,220,false);
-    device.getTile(3,1)->cb_type->dst_local[220].local.setBit(107);
+    device.getTile(3,1)->cb_type->dst_local[220].nodes.setBit(107);
     for(auto &cb:device.cb_types) cb.rebuildOutgoingSrcs();
     device.rebuildIncomingDstMasks();
     // Start from the captured completed trunk, as in the incremental run.
@@ -87,7 +87,7 @@ struct Fixture {
     const auto route_name=local_sink->conns[0].makeNetName(nullptr,1000000);
     local_sink->wires.push_back({a,b,c});
     auto &tile=*device.getTile(8,9);
-    for(int local:{144,127}) {tile.cb.local_busy.local.setBit(local);tile.pin_state.leased_nodes.setBit(local);}
+    for(int local:{144,127}) {tile.cb.local_busy.nodes.setBit(local);tile.pin_state.leased_nodes.setBit(local);}
     const auto binding=fpga::attachNetRoute(*signal,*local_sink,0,source,local_sink,"O","I0",route_name);
     fpga::registerNetRouteTiles(*signal,local_sink->wires.front(),binding);
     audit();
@@ -99,9 +99,9 @@ struct Fixture {
     auto &t=*device.getTile(a.x,a.y); auto &to=*device.getTile(b.x,b.y); auto &cb=*t.cb_type;
     name(t,takeoff?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST,in);
     name(t,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
-    if(takeoff) cb.local_src[in].jump.setBit(src); else cb.dst_src[in].jump.setBit(src);
+    if(takeoff) cb.local_src[in].nodes.setBit(src); else cb.dst_src[in].nodes.setBit(src);
     fpga::CBType::ResolvedJump j{}; j.delta=b-a; j.target_tile_coord=true;
-    j.target_cb_type_id=to.cb_type->type_id; j.dsts.jump.setBit(dst); cb.dst_by_src[src].push_back(j);
+    j.target_cb_type_id=to.cb_type->type_id; j.dsts.nodes.setBit(dst); cb.dst_by_src[src].push_back(j);
   }
   rtl::Inst *cell(const std::string &name,fpga::Coord c,int pos) {
     auto &type=cells.emplace_back(); type.name=name; type.type="LUT6";
@@ -147,7 +147,7 @@ void fanout_local_trunk_regression(bool blocked) {
   f.audit();
   if(blocked) {
     require(!failure.empty() && (!remote || remote->empty()),"removed continuation unexpectedly routed");
-    require(!f.device.getTile(8,5)->cb.src_busy.jump.testBit(120),"failed search leaked a route lease");
+    require(!f.device.getTile(8,5)->cb.src_busy.nodes.testBit(120),"failed search leaked a route lease");
     return;
   }
   if(!failure.empty()) {
@@ -157,7 +157,7 @@ void fanout_local_trunk_regression(bool blocked) {
     throw std::runtime_error("BUG: complete local-only trunk provides no Fanouts source branch");
   }
   require(remote && fpga::isRouteComplete(*remote),"remote fanout incomplete");
-  require(f.device.getTile(8,9)->cb.src_busy.jump.testBit(110) && f.device.getTile(8,5)->cb.src_busy.jump.testBit(120),
+  require(f.device.getTile(8,9)->cb.src_busy.nodes.testBit(110) && f.device.getTile(8,5)->cb.src_busy.nodes.testBit(120),
       "fanout did not use the two-hop source exit");
   require(f.source->tile.peer==f.device.getTile(8,9) && f.local_sink->pos==1 &&
       f.remote_sink->tile.peer==f.device.getTile(3,1),"fixed endpoint moved");

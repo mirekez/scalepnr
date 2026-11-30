@@ -11,7 +11,7 @@ void case47()
     constexpr Coord first_target{4, 6}, second_target{4, 7};
     constexpr int first_dst = 40, second_dst = 41;
     const auto jump = mesh.jump(first_source, first_target, output_local, first_dst, 1, true);
-    mesh.tile(first_source).cb_type->dst_by_src[jump.jump].front().dsts.jump.setBit(second_dst);
+    mesh.tile(first_source).cb_type->dst_by_src[jump.jump].front().dsts.nodes.setBit(second_dst);
 
     auto &first = mesh.tile(first_target);
     auto &second = mesh.tile(second_target);

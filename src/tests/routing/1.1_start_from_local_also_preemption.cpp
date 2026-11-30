@@ -14,7 +14,7 @@ static void checkSourceJointIngress(bool occupied)
     Route expected{mesh.pin(driver, output_local, true),
                    mesh.jump(driver, sink, output_local, landing_node, 0, true)};
     expected.push_back(mesh.pin(sink, input_local, false));
-    const int relay = occupied ? mesh.tile(sink).cb.src_busy.jump.firstSetBit() : 304;
+    const int relay = occupied ? mesh.tile(sink).cb.src_busy.nodes.firstSetBit() : 304;
     mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_SRC, relay);
     mesh.arc(sink, CB_NODE_SRC, relay, CB_NODE_JOINT, 300);
     mesh.arc(sink, CB_NODE_JOINT, 300, CB_NODE_LOCAL, input_local);
@@ -42,7 +42,7 @@ static void checkSourceJointIngress(bool occupied)
         Route complete{expected.front()};
         complete.insert(complete.end(), found.fragments.begin(), found.fragments.end());
         mesh.store(task, std::move(complete));
-        require(mesh.tile(sink).cb.src_busy.jump.testBit(relay), "the internal SRC has no lease");
+        require(mesh.tile(sink).cb.src_busy.nodes.testBit(relay), "the internal SRC has no lease");
     }
     mesh.audit();
 }
@@ -83,7 +83,7 @@ void case11()
     {
         return wire.type == Wire::WIRE_ROUTE_EDGE && wire.to_node_type == CB_NODE_JOINT;
     }) == 3, "reverse ingress lost the longer JOINT chain");
-    require(m.tile(sink).cb.dst_busy.jump.testBit(background_dst) &&
+    require(m.tile(sink).cb.dst_busy.nodes.testBit(background_dst) &&
                 !m.tile(sink).isPinNodeLeased(input_local),
             "reverse ingress took an occupied entry or left a search lease");
     const auto owner = occupyJump(m, proposed[1]);

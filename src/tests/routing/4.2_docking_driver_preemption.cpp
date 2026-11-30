@@ -56,7 +56,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
     if (joint_only)
     {
         auto &type = *mesh.tile(source).cb_type;
-        type.local_src[output_local].jump.clearBit(proposed[1].jump);
+        type.local_src[output_local].nodes.clearBit(proposed[1].jump);
         mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, joint);
         mesh.arc(source, CB_NODE_JOINT, joint, CB_NODE_SRC, proposed[1].jump);
         proposed[1].joint = joint;
@@ -64,7 +64,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
 
     else
     {
-        mesh.tile(relay).cb_type->dst_src[landing_node].jump.clearBit(proposed[2].jump);
+        mesh.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(proposed[2].jump);
         mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
         mesh.arc(relay, CB_NODE_LOCAL, 306, CB_NODE_LOCAL, 307);
         if (blocker != TakeoffBlocker::disconnected)
@@ -90,14 +90,14 @@ void checkDriverPreemption(TakeoffBlocker blocker)
         require(mesh.router.routeFanoutTask(*sibling), "cannot seed the sibling at the upstream fork");
         mesh.router.fanout_stage = false;
         const auto &bypass = owner.bypass[owner.bypass.size() - 4];
-        mesh.tile(bypass.from).cb_type->dst_src[bypass.local].jump.clearBit(bypass.jump);
+        mesh.tile(bypass.from).cb_type->dst_src[bypass.local].nodes.clearBit(bypass.jump);
     }
 
     mesh.finalize();
     if (joint_only)
-        require(mesh.tile(source).cb.joint_busy.jump.testBit(joint) &&
-                    !mesh.tile(source).cb.src_busy.jump.testBit(proposed[1].jump) &&
-                    !mesh.tile(anchor).cb.dst_busy.jump.testBit(landing_node),
+        require(mesh.tile(source).cb.joint_busy.nodes.testBit(joint) &&
+                    !mesh.tile(source).cb.src_busy.nodes.testBit(proposed[1].jump) &&
+                    !mesh.tile(anchor).cb.dst_busy.nodes.testBit(landing_node),
                 "the JOINT fixture also blocked the requested physical jump");
     mesh.router.route_preemption_enabled = true;
     std::string reason;

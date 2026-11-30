@@ -318,7 +318,7 @@ void dumpBackwardTerminalReport(fpga::Tile &target, NodeMask pins,
                         << '\n';
                     tile.cb_type->ensureDerivedMasks();
                     const auto predecessors =
-                        tile.cb_type->dsts_reaching_src.get(source.src).jump;
+                        tile.cb_type->dsts_reaching_src.get(source.src).nodes;
                     if (predecessors == NodeMask{})
                         out << "    NO_PREVIOUS_DST\n";
                     predecessors.for_each_set_bit(
@@ -649,15 +649,15 @@ void dumpTargetCandidateSummaryLog(const RouteDesign::RouteTask &task,
             candidate && candidate->cb_type ? candidate->cb_type->name
                                             : std::string{},
             maskBitsForDump(pin_nodes),
-            candidate ? maskBitsForDump(candidate->cb.src_busy.jump) : std::string{},
-            candidate ? maskBitsForDump(candidate->cb.dst_busy.jump) : std::string{},
-            candidate ? maskBitsForDump(candidate->cb.joint_busy.jump)
+            candidate ? maskBitsForDump(candidate->cb.src_busy.nodes) : std::string{},
+            candidate ? maskBitsForDump(candidate->cb.dst_busy.nodes) : std::string{},
+            candidate ? maskBitsForDump(candidate->cb.joint_busy.nodes)
                       : std::string{},
-            candidate ? maskBitsForDump(candidate->cb.local_busy.local)
+            candidate ? maskBitsForDump(candidate->cb.local_busy.nodes)
                       : std::string{},
             candidate ? maskBitsForDump(candidate->pin_state.leased_nodes)
                       : std::string{},
-            candidate ? maskBitsForDump(candidate->cb.src_deadend.jump)
+            candidate ? maskBitsForDump(candidate->cb.src_deadend.nodes)
                       : std::string{});
         if (!candidate || !candidate->cb_type)
         {
@@ -669,7 +669,7 @@ void dumpTargetCandidateSummaryLog(const RouteDesign::RouteTask &task,
             {
                 candidate->cb_type->ensureDerivedMasks();
                 NodeMask dst_candidates =
-                    candidate->cb_type->dsts_reaching_local.get(pin).jump;
+                    candidate->cb_type->dsts_reaching_local.get(pin).nodes;
                 PNR_LOG1("ROUT",
                          "routeDesign unfinished[{}] target candidate[{}] pin: "
                          "local={} "
@@ -686,15 +686,15 @@ void dumpTargetCandidateSummaryLog(const RouteDesign::RouteTask &task,
                             const bool lease_ok =
                                 canUseLocalInput(candidate->cb, dst, pin, entry);
                             bool dst_leased =
-                                (candidate->cb.dst_busy.jump &
+                                (candidate->cb.dst_busy.nodes &
                                  (NodeMask{0, 1} << dst)) != NodeMask{};
                             bool joint_leased =
                                 entry.joint >= 0 &&
-                                (candidate->cb.joint_busy.jump &
+                                (candidate->cb.joint_busy.nodes &
                                  (NodeMask{0, 1} << entry.joint)) != NodeMask{};
                             bool local_leased =
                                 candidate->isPinNodeLeased(pin) ||
-                                (candidate->cb.local_busy.local &
+                                (candidate->cb.local_busy.nodes &
                                  (NodeMask{0, 1} << pin)) != NodeMask{};
                             PNR_LOG1(
                                 "ROUT",
@@ -787,13 +787,13 @@ void dumpTaskLastHopOptions(std::ostream &out, const char *queue_name,
         << nodeDebugName(*tile, fpga::CB_NODE_DST, endpoint_dst) << "'"
         << " dst_wire='" << endpoint_dst_wire << "'"
         << " direct_dst_src="
-        << maskString(tile->cb_type->dst_src.get(endpoint_dst).jump)
+        << maskString(tile->cb_type->dst_src.get(endpoint_dst).nodes)
         << " dst_joint="
-        << maskString(tile->cb_type->dst_joint.get(endpoint_dst).joint)
-        << " leased_src=" << maskString(tile->cb.src_busy.jump)
-        << " leased_dst=" << maskString(tile->cb.dst_busy.jump)
-        << " leased_joint=" << maskString(tile->cb.joint_busy.jump)
-        << " src_deadend=" << maskString(tile->cb.src_deadend.jump) << '\n';
+        << maskString(tile->cb_type->dst_joint.get(endpoint_dst).nodes)
+        << " leased_src=" << maskString(tile->cb.src_busy.nodes)
+        << " leased_dst=" << maskString(tile->cb.dst_busy.nodes)
+        << " leased_joint=" << maskString(tile->cb.joint_busy.nodes)
+        << " src_deadend=" << maskString(tile->cb.src_deadend.nodes) << '\n';
     if (task.to && task.to->cell_ref.peer)
     {
         NodeMask pin_nodes = routeTileInputNodes(*tile, *task.to, task.to_port);
@@ -817,30 +817,30 @@ void dumpTaskLastHopOptions(std::ostream &out, const char *queue_name,
     }
 
     tile->cb_type->dst_src.get(endpoint_dst)
-        .jump.for_each_set_bit(
+        .nodes.for_each_set_bit(
             [&](int src)
             {
                 out << "  possible_direct_src bit=" << src << " name='"
                     << nodeDebugName(*tile, fpga::CB_NODE_SRC, src) << "'"
                     << " leased="
-                    << ((tile->cb.src_busy.jump & (NodeMask{0, 1} << src)) !=
+                    << ((tile->cb.src_busy.nodes & (NodeMask{0, 1} << src)) !=
                         NodeMask{})
                     << '\n';
                 return false;
             });
     tile->cb_type->dst_joint.get(endpoint_dst)
-        .joint.for_each_set_bit(
+        .nodes.for_each_set_bit(
             [&](int joint)
             {
                 out << "  possible_joint bit=" << joint << " name='"
                     << nodeDebugName(*tile, fpga::CB_NODE_JOINT, joint) << "'"
                     << " leased="
-                    << ((tile->cb.joint_busy.jump & (NodeMask{0, 1} << joint)) !=
+                    << ((tile->cb.joint_busy.nodes & (NodeMask{0, 1} << joint)) !=
                         NodeMask{})
                     << " joint_src="
-                    << maskString(tile->cb_type->joint_src.get(joint).jump)
+                    << maskString(tile->cb_type->joint_src.get(joint).nodes)
                     << '\n';
-                tile->cb_type->joint_src.get(joint).jump.for_each_set_bit(
+                tile->cb_type->joint_src.get(joint).nodes.for_each_set_bit(
                     [&](int src)
                     {
                         out << "    possible_joint_src joint=" << joint
@@ -848,7 +848,7 @@ void dumpTaskLastHopOptions(std::ostream &out, const char *queue_name,
                             << nodeDebugName(*tile, fpga::CB_NODE_SRC, src)
                             << "'"
                             << " leased="
-                            << ((tile->cb.src_busy.jump & (NodeMask{0, 1} << src)) !=
+                            << ((tile->cb.src_busy.nodes & (NodeMask{0, 1} << src)) !=
                                 NodeMask{})
                             << '\n';
                         return false;
@@ -1025,11 +1025,11 @@ void dumpRouteTileStateLog(const char *prefix, Tile *tile)
              "dst={}, joint={}, local={}, src_deadend={}",
              prefix, tile->coord.x, tile->coord.y, tileNameForDump(tile),
              tile->cb_type ? tile->cb_type->name : std::string{},
-             maskBitsForDump(tile->cb.src_busy.jump),
-             maskBitsForDump(tile->cb.dst_busy.jump),
-             maskBitsForDump(tile->cb.joint_busy.jump),
-             maskBitsForDump(tile->cb.local_busy.local),
-             maskBitsForDump(tile->cb.src_deadend.jump));
+             maskBitsForDump(tile->cb.src_busy.nodes),
+             maskBitsForDump(tile->cb.dst_busy.nodes),
+             maskBitsForDump(tile->cb.joint_busy.nodes),
+             maskBitsForDump(tile->cb.local_busy.nodes),
+             maskBitsForDump(tile->cb.src_deadend.nodes));
 }
 
 // Log the nodes and ownership of route fragments.
@@ -1190,14 +1190,14 @@ void dumpContinuationOptionsLog(const RouteDesign::RouteTask &task,
         int joint = -1;
         bool can_jump =
             endpoint_tile->cb_type->canJump(endpoint_dst, src, src, joint);
-        bool src_leased = (endpoint_tile->cb.src_busy.jump &
+        bool src_leased = (endpoint_tile->cb.src_busy.nodes &
                            (NodeMask{0, 1} << src)) != NodeMask{};
-        bool dst_leased = (endpoint_tile->cb.dst_busy.jump &
+        bool dst_leased = (endpoint_tile->cb.dst_busy.nodes &
                            (NodeMask{0, 1} << endpoint_dst)) != NodeMask{};
         bool joint_leased =
-            joint >= 0 && (endpoint_tile->cb.joint_busy.jump &
+            joint >= 0 && (endpoint_tile->cb.joint_busy.nodes &
                            (NodeMask{0, 1} << joint)) != NodeMask{};
-        bool deadend = (endpoint_tile->cb.src_deadend.jump &
+        bool deadend = (endpoint_tile->cb.src_deadend.nodes &
                         (NodeMask{0, 1} << src)) != NodeMask{};
         fpga::TileJumpTarget target =
             fpga::Device::current().resolveJump(*endpoint_tile, src);
@@ -1589,11 +1589,11 @@ void dumpFullRoutingState(
             << (tile.tile_type ? tile.tile_type->name : std::string{}) << "'"
             << " cb_type='"
             << (tile.cb_type ? tile.cb_type->name : std::string{}) << "'"
-            << " src=" << maskString(tile.cb.src_busy.jump)
-            << " dst=" << maskString(tile.cb.dst_busy.jump)
-            << " joint=" << maskString(tile.cb.joint_busy.jump)
-            << " local=" << maskString(tile.cb.local_busy.local)
-            << " src_deadend=" << maskString(tile.cb.src_deadend.jump)
+            << " src=" << maskString(tile.cb.src_busy.nodes)
+            << " dst=" << maskString(tile.cb.dst_busy.nodes)
+            << " joint=" << maskString(tile.cb.joint_busy.nodes)
+            << " local=" << maskString(tile.cb.local_busy.nodes)
+            << " src_deadend=" << maskString(tile.cb.src_deadend.nodes)
             << " pin_leased=" << maskString(tile.pin_state.leased_nodes)
             << " routed_nets=" << tile.routedNets.size() << '\n';
         for (Ref<rtl::Net> &routed_net : tile.routedNets)

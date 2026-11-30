@@ -138,33 +138,33 @@ void runNamespaceRegression(unsigned seed)
 
     for (int local : ids) {
         for (int src : randomTargets(rng, ids, 3)) {
-            addBit(cb.local_src[local].jump, src);
+            addBit(cb.local_src[local].nodes, src);
             local_tokens[local].push_back(token("LS", src));
         }
         for (int joint : randomTargets(rng, ids, 2)) {
-            addBit(cb.local_joint[local].joint, joint);
+            addBit(cb.local_joint[local].nodes, joint);
             local_tokens[local].push_back(token("LJ", joint));
         }
     }
 
     for (int dst : ids) {
         for (int src : randomTargets(rng, ids, 3)) {
-            addBit(cb.dst_src[dst].jump, src);
+            addBit(cb.dst_src[dst].nodes, src);
             dst_tokens[dst].push_back(token("DS", src));
         }
         for (int local : randomTargets(rng, ids, 2)) {
-            addBit(cb.dst_local[dst].local, local);
+            addBit(cb.dst_local[dst].nodes, local);
             dst_tokens[dst].push_back(token("DL", local));
         }
         for (int joint : randomTargets(rng, ids, 2)) {
-            addBit(cb.dst_joint[dst].joint, joint);
+            addBit(cb.dst_joint[dst].nodes, joint);
             dst_tokens[dst].push_back(token("DJ", joint));
         }
     }
 
     for (int joint : ids) {
         for (int src : randomTargets(rng, ids, 3)) {
-            addBit(cb.joint_src[joint].jump, src);
+            addBit(cb.joint_src[joint].nodes, src);
             joint_tokens[joint].push_back(token("JS", src));
         }
     }
@@ -186,28 +186,28 @@ void runNamespaceRegression(unsigned seed)
     }
 
     for (int local : ids) {
-        checkMaskRelation(cb, cb.local_src[local].jump,
+        checkMaskRelation(cb, cb.local_src[local].nodes,
             fpga::CB_NODE_LOCAL, local, "LOCAL",
             fpga::CB_NODE_SRC, "SRC", "LS");
-        checkMaskRelation(cb, cb.local_joint[local].joint,
+        checkMaskRelation(cb, cb.local_joint[local].nodes,
             fpga::CB_NODE_LOCAL, local, "LOCAL",
             fpga::CB_NODE_JOINT, "JOINT", "LJ");
     }
 
     for (int dst : ids) {
-        checkMaskRelation(cb, cb.dst_src[dst].jump,
+        checkMaskRelation(cb, cb.dst_src[dst].nodes,
             fpga::CB_NODE_DST, dst, "DST",
             fpga::CB_NODE_SRC, "SRC", "DS");
-        checkMaskRelation(cb, cb.dst_local[dst].local,
+        checkMaskRelation(cb, cb.dst_local[dst].nodes,
             fpga::CB_NODE_DST, dst, "DST",
             fpga::CB_NODE_LOCAL, "LOCAL", "DL");
-        checkMaskRelation(cb, cb.dst_joint[dst].joint,
+        checkMaskRelation(cb, cb.dst_joint[dst].nodes,
             fpga::CB_NODE_DST, dst, "DST",
             fpga::CB_NODE_JOINT, "JOINT", "DJ");
     }
 
     for (int joint : ids) {
-        checkMaskRelation(cb, cb.joint_src[joint].jump,
+        checkMaskRelation(cb, cb.joint_src[joint].nodes,
             fpga::CB_NODE_JOINT, joint, "JOINT",
             fpga::CB_NODE_SRC, "SRC", "JS");
     }
@@ -227,7 +227,7 @@ void runEndpointDstIsNotJumpRegression()
     cb.rememberNodeName(fpga::CB_NODE_LOCAL, local_id, "LOCAL_PIN_ID:17|");
     cb.rememberNodeName(fpga::CB_NODE_SRC, src_id, "SRC_ID:129|");
     cb.rememberNodeName(fpga::CB_NODE_JUMP, src_id, "JUMP_ID:129|");
-    cb.dst_local[shared_id].local |= NodeMask{0, 1} << local_id;
+    cb.dst_local[shared_id].nodes |= NodeMask{0, 1} << local_id;
 
     const std::string* dst_name = cb.nodeName(fpga::CB_NODE_DST, shared_id);
     require(dst_name != nullptr && dst_name->find("PORTLIKE") != std::string::npos,
@@ -238,8 +238,8 @@ void runEndpointDstIsNotJumpRegression()
         std::string("endpoint-only DST leaked into jump namespace: '")
             + (jump_name ? *jump_name : std::string{}) + "'");
 
-    cb.dst_src[shared_id].jump |= NodeMask{0, 1} << src_id;
-    checkMaskRelation(cb, cb.dst_src[shared_id].jump,
+    cb.dst_src[shared_id].nodes |= NodeMask{0, 1} << src_id;
+    checkMaskRelation(cb, cb.dst_src[shared_id].nodes,
         fpga::CB_NODE_DST, shared_id, "DST",
         fpga::CB_NODE_SRC, "SRC", "DS");
 
@@ -284,7 +284,7 @@ void runOneNumberNormalizedJumpRegression()
         "normalized one-number boundary wire was not classified as SRC");
     require(cb.nodeNum(fpga::CB_NODE_LOCAL, "EL1BEG_N3") < 0,
         "normalized one-number boundary wire leaked into LOCAL nodes");
-    require(hasBit(cb.local_src[output].jump, boundary_src),
+    require(hasBit(cb.local_src[output].nodes, boundary_src),
         "normalized one-number boundary SRC was not connected to its local");
     require(ordinary_local >= 0,
         "ordinary local containing the letters SRC was misclassified as a jump");
@@ -312,7 +312,7 @@ void runIntraCbWireContinuityRegression()
             "continuity fixture did not separate the numeric roles");
     const auto& links = std::as_const(cb).dst_by_src[src];
     require(links.size() == 1 && links[0].delta.x == 0 && links[0].delta.y == 0 &&
-                links[0].dsts.jump == (NodeMask{0, 1} << dst),
+                links[0].dsts.nodes == (NodeMask{0, 1} << dst),
             "same physical wire lost its zero-distance SRC-to-DST continuity");
 }
 
@@ -344,7 +344,7 @@ void runTransitPipRolesRegression()
                     && cb.nodeNum(fpga::CB_NODE_LOCAL, output) < 0,
                 "transit PIP endpoints were classified as locals");
             // Check both the mask and typed names used by routing/export.
-            require(hasBit(cb.dst_src[dst].jump, src), "transit PIP missing from dst_src");
+            require(hasBit(cb.dst_src[dst].nodes, src), "transit PIP missing from dst_src");
             require(*cb.nodeName(fpga::CB_NODE_DST, dst) == input
                     && *cb.nodeName(fpga::CB_NODE_SRC, src) == output,
                 "transit PIP lost exact endpoint identities");
@@ -355,8 +355,8 @@ void runTransitPipRolesRegression()
 void addResolvedStep(fpga::CBType& from, int src, fpga::CBType& to, int dst, fpga::Coord delta)
 {
 
-    fpga::CBJumpState dsts{};
-    addBit(dsts.jump, dst);
+    fpga::CBNodeState dsts{};
+    addBit(dsts.nodes, dst);
     from.dst_by_src[src].push_back(fpga::CBType::ResolvedJump{
         delta,
         to.type_id,
@@ -381,7 +381,7 @@ void checkResolvedStep(const fpga::CBType& from, int src, const fpga::CBType& to
         if (entry.delta.x != delta.x || entry.delta.y != delta.y) {
             continue;
         }
-        if (!hasBit(entry.dsts.jump, dst)) {
+        if (!hasBit(entry.dsts.nodes, dst)) {
             continue;
         }
         found = true;
@@ -394,7 +394,7 @@ void checkResolvedStep(const fpga::CBType& from, int src, const fpga::CBType& to
 
 void checkDstSrcStep(const fpga::CBType& cb, int dst, int src, const char* label)
 {
-    require(hasBit(cb.dst_src[dst].jump, src),
+    require(hasBit(cb.dst_src[dst].nodes, src),
         std::string(label) + ": dst_src is missing dst " + std::to_string(dst)
             + " -> src " + std::to_string(src));
 }
@@ -442,12 +442,12 @@ void runStepwisePassThroughRegression()
     // Endpoint-only DST shares the numeric jump range but must not participate in pass-through checks.
     charlie.rememberNodeName(fpga::CB_NODE_DST, endpoint_dst, "DST_ENDPOINT_PORTLIKE_ID:" + std::to_string(endpoint_dst) + "|");
     charlie.rememberNodeName(fpga::CB_NODE_LOCAL, endpoint_local, "LOCAL_PIN_ID:" + std::to_string(endpoint_local) + "|");
-    addBit(charlie.dst_local[endpoint_dst].local, endpoint_local);
+    addBit(charlie.dst_local[endpoint_dst].nodes, endpoint_local);
 
     addResolvedStep(alpha, alpha_src, bravo, bravo_dst, east);
-    addBit(bravo.dst_src[bravo_dst].jump, bravo_src);
+    addBit(bravo.dst_src[bravo_dst].nodes, bravo_src);
     addResolvedStep(bravo, bravo_src, charlie, charlie_dst, east);
-    addBit(charlie.dst_src[charlie_dst].jump, charlie_src);
+    addBit(charlie.dst_src[charlie_dst].nodes, charlie_src);
     addResolvedStep(charlie, charlie_src, delta_cb, delta_dst, east);
 
     checkResolvedStep(alpha, alpha_src, bravo, bravo_dst, east, "step0 ALPHA->BRAVO");
@@ -456,7 +456,7 @@ void runStepwisePassThroughRegression()
     checkDstSrcStep(charlie, charlie_dst, charlie_src, "step1 CHARLIE internal pass-through");
     checkResolvedStep(charlie, charlie_src, delta_cb, delta_dst, east, "step2 CHARLIE->DELTA");
 
-    require(!hasBit(charlie.dst_src[endpoint_dst].jump, charlie_src),
+    require(!hasBit(charlie.dst_src[endpoint_dst].nodes, charlie_src),
         "endpoint-only DST was incorrectly usable as route-through dst_src");
     require(charlie.nodeName(fpga::CB_NODE_JUMP, endpoint_dst) == nullptr,
         "endpoint-only DST leaked into jump namespace in stepwise pass-through test");
@@ -473,10 +473,10 @@ void runSharedSubtypeNamesRegression()
     base.rememberNodeName(fpga::CB_NODE_SRC, 7, source_name);
     base.rememberNodeName(fpga::CB_NODE_DST, 9, target_name);
     base.rememberConnName(fpga::CB_NODE_DST, 9, fpga::CB_NODE_SRC, 7, target_name, source_name);
-    base.dst_src[9].jump = NodeMask{0, 1} << 7;
+    base.dst_src[9].nodes = NodeMask{0, 1} << 7;
     fpga::CBType::ResolvedJump jump;
     jump.delta = {1, 0};
-    jump.dsts.jump = NodeMask{0, 1} << 9;
+    jump.dsts.nodes = NodeMask{0, 1} << 9;
     jump.dst_wires[9] = target_name;
     base.dst_by_src[7].push_back(jump);
 
@@ -506,7 +506,7 @@ void runSharedSubtypeNamesRegression()
     require(pnr::Docking::connName(base, fpga::CB_NODE_DST, 9, fpga::CB_NODE_SRC, 7)->to == source_name,
         "subtype changed base connection name");
     require(!changed.sameRoutingSubtype(base), "subtype name override was ignored");
-    require(changed.dst_src[9].jump == base.dst_src[9].jump, "name override changed routing mask");
+    require(changed.dst_src[9].nodes == base.dst_src[9].nodes, "name override changed routing mask");
 
     // Base destruction, pool growth and subtype-vector relocation cannot invalidate published names.
     base = fpga::CBType{};

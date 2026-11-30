@@ -61,7 +61,7 @@ static void restoreTrunkWithFreeExit(bool deferred, bool focused = false)
     auto &router = mesh.router;
     router.moving_stage = true;
     router.unrouteFailedRepair(*task.net, task.from, task.from_port);
-    mesh.tile(source).cb_type->local_src[output_local].jump.clearBit(original[1].jump);
+    mesh.tile(source).cb_type->local_src[output_local].nodes.clearBit(original[1].jump);
     mesh.finalize();
     require(!router.movingSourceNeedsRelocation(task) && mesh.route(task).empty(),
             "the released trunk must have a usable exit from the original source");

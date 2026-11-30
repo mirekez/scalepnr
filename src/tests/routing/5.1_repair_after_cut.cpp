@@ -20,7 +20,7 @@ static void finishIndependentCuts(bool hard_failure)
     mesh.store(request, mesh.line({{2, 1}, {5, 1}}));
     mesh.cut(blocked, closed_id, {3, 3}, closed_path[3].jump);
     mesh.cut(open, open_id, {3, 5}, open_path[3].jump);
-    mesh.tile({3, 3}).cb_type->dst_src[landing_node].jump.clearBit(closed_path[3].jump);
+    mesh.tile({3, 3}).cb_type->dst_src[landing_node].nodes.clearBit(closed_path[3].jump);
     mesh.finalize();
     pnr::RouteDesign::BlockingRouteRepair repair(mesh.router, request, hard_failure);
     mesh.router.rememberCutRoute(*blocked.net, closed_id);
@@ -71,7 +71,7 @@ void checkRestart(bool fanouts, bool sole_trunk = false)
     const auto proposed = m.line({{3, 3}, {4, 3}, {7, 3}});
     const auto owner = occupyJump(m, proposed[1]);
     const auto &bypass = owner.bypass[owner.bypass.size() - 4];
-    m.tile(bypass.from).cb_type->dst_src[bypass.local].jump.clearBit(bypass.jump);
+    m.tile(bypass.from).cb_type->dst_src[bypass.local].nodes.clearBit(bypass.jump);
 
     const Coord sibling_tile{0, 4};
     auto &sink = m.cell(sibling_tile, "sibling_sink", {{"I0", false}});
@@ -141,7 +141,7 @@ void checkSeparateCutsRequeue()
     const auto second = mesh.line({{1, 5}, {2, 6}, {3, 6}, {5, 6}, {8, 5}});
     const auto first_binding = mesh.store(task, first);
     mesh.cut(task, first_binding, first[3].from, first[3].jump);
-    mesh.tile(first[3].from).cb_type->dst_src[landing_node].jump.clearBit(first[3].jump);
+    mesh.tile(first[3].from).cb_type->dst_src[landing_node].nodes.clearBit(first[3].jump);
     mesh.finalize();
 
     require(!mesh.router.repairCutRoute(task, first_binding, true) &&
@@ -158,7 +158,7 @@ void checkSeparateCutsRequeue()
     const auto binding = task.net->findRouteBinding(task.from, task.to, task.from_port,
                                                      task.to_port, task.net_name).index;
     mesh.cut(task, binding, second[3].from, second[3].jump);
-    mesh.tile(second[3].from).cb_type->dst_src[landing_node].jump.clearBit(second[3].jump);
+    mesh.tile(second[3].from).cb_type->dst_src[landing_node].nodes.clearBit(second[3].jump);
     mesh.finalize();
     require(!mesh.router.repairCutRoute(task, binding, true) &&
                 !mesh.router.route_stage_failed && mesh.route(task).empty() &&

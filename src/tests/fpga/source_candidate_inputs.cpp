@@ -80,15 +80,15 @@ SourceInputFixture::SourceInputFixture(bool output_conflict,int current_wire,siz
       // The unrestricted CE route exists but uses the first proposed Q exit.
       // Reject that output only; a later Q exit must still place the register
       // here. A placement-only cache of the original failed proof is unsafe.
-      tile({2,0}).cb_type->dst_local[640].local.clearBit(63);
-      tile({2,0}).cb_type->dst_src[640].jump.setBit(100);
+      tile({2,0}).cb_type->dst_local[640].nodes.clearBit(63);
+      tile({2,0}).cb_type->dst_src[640].nodes.setBit(100);
       edge({6,0},{2,0},169,901,640,true);
       edge({0,0},{2,0},500,750,641); terminal({2,0},641,63);
     } else {
       // This complete free fan-in is disconnected from the control driver and
       // its retained tree. No choice of Q exit can make CE routable here.
       for(int n=0;n<24;++n) {
-        tile({3,0}).cb_type->dst_src[650+n].jump.setBit(700);
+        tile({3,0}).cb_type->dst_src[650+n].nodes.setBit(700);
         edge({4,0},{3,0},1400+n,1000+n,650+n);
       }
     }
@@ -138,9 +138,9 @@ void SourceInputFixture::capturedWire() {
         const auto &before=nodes[n-1];
         edge(locations[a.tile],locations[b.tile],before.id,a.id,b.id,before.kind==fpga::CB_NODE_LOCAL);
       } else if(a.kind==fpga::CB_NODE_DST && b.kind==fpga::CB_NODE_LOCAL) {
-        t.cb_type->dst_local[a.id].local.setBit(b.id);
+        t.cb_type->dst_local[a.id].nodes.setBit(b.id);
       } else if(a.kind==fpga::CB_NODE_LOCAL && b.kind==fpga::CB_NODE_LOCAL) {
-        t.cb_type->local_local[a.id].local.setBit(b.id);
+        t.cb_type->local_local[a.id].nodes.setBit(b.id);
       } else if(b.kind!=fpga::CB_NODE_SRC) {
         require(false,"unexpected captured numeric arc");
       }
@@ -188,9 +188,9 @@ void SourceInputFixture::capturedWideWire() {
       const auto &before=nodes[n-1];
       edge(locations[a.tile],locations[b.tile],before.id,a.id,b.id,before.kind==fpga::CB_NODE_LOCAL);
     } else if(a.kind==fpga::CB_NODE_DST && b.kind==fpga::CB_NODE_LOCAL) {
-      t.cb_type->dst_local[a.id].local.setBit(b.id);
+      t.cb_type->dst_local[a.id].nodes.setBit(b.id);
     } else if(a.kind==fpga::CB_NODE_LOCAL && b.kind==fpga::CB_NODE_LOCAL) {
-      t.cb_type->local_local[a.id].local.setBit(b.id);
+      t.cb_type->local_local[a.id].nodes.setBit(b.id);
     } else require(b.kind==fpga::CB_NODE_SRC,"unexpected wide captured arc");
   }
   // A wide free branch cannot reach the sink. A source-only search fills its
@@ -242,7 +242,7 @@ void SourceInputFixture::capturedDispatcherWire() {
   // The real sink also has ordinary CB fan-in, all occupied. Preserve one
   // such approach with the existing control transit as its real owner; the
   // free completion must use the resolved-LOCAL approach instead.
-  sink_tile.cb_type->dst_local[717].local.setBit(115);
+  sink_tile.cb_type->dst_local[717].nodes.setBit(115);
   for(size_t n=0;n+1<nodes.size();++n) {
     const auto &a=nodes[n], &b=nodes[n+1]; auto &t=tile(locations[a.tile]);
     name(t,static_cast<fpga::CBNodeNameType>(a.kind),a.id);
@@ -252,9 +252,9 @@ void SourceInputFixture::capturedDispatcherWire() {
       edge(locations[a.tile],locations[b.tile],before.id,a.id,b.id,
           before.kind==fpga::CB_NODE_LOCAL);
     } else if(a.kind==fpga::CB_NODE_DST && b.kind==fpga::CB_NODE_LOCAL) {
-      t.cb_type->dst_local[a.id].local.setBit(b.id);
+      t.cb_type->dst_local[a.id].nodes.setBit(b.id);
     } else if(a.kind==fpga::CB_NODE_LOCAL && b.kind==fpga::CB_NODE_LOCAL) {
-      if(a.tile==b.tile) t.cb_type->local_local[a.id].local.setBit(b.id);
+      if(a.tile==b.tile) t.cb_type->local_local[a.id].nodes.setBit(b.id);
       else resolvedLocal(locations[a.tile],a.id,locations[b.tile],fpga::CB_NODE_LOCAL,b.id);
     } else require(b.kind==fpga::CB_NODE_SRC,"unexpected dispatcher witness arc");
   }
@@ -303,7 +303,7 @@ void SourceInputFixture::capturedResolvedLocalWire() {
   // control transit as an occupied ordinary approach; this signal's free
   // path must enter through the resolved LOCAL chain.
   tile({0,0}).cb_type->dst_local.clear();
-  tile({0,0}).cb_type->dst_local[717].local.setBit(87);
+  tile({0,0}).cb_type->dst_local[717].nodes.setBit(87);
   for(size_t n=0;n+1<nodes.size();++n) {
     const auto &a=nodes[n], &b=nodes[n+1]; auto &t=tile(locations[a.tile]);
     name(t,static_cast<fpga::CBNodeNameType>(a.kind),a.id);
@@ -314,11 +314,11 @@ void SourceInputFixture::capturedResolvedLocalWire() {
           "unexpected captured jump input");
       edge(locations[a.tile],locations[b.tile],before.id,a.id,b.id,before.kind==fpga::CB_NODE_LOCAL);
     } else if(a.kind==fpga::CB_NODE_DST && b.kind==fpga::CB_NODE_JOINT) {
-      t.cb_type->dst_joint[a.id].joint.setBit(b.id);
+      t.cb_type->dst_joint[a.id].nodes.setBit(b.id);
     } else if(a.kind==fpga::CB_NODE_JOINT && b.kind==fpga::CB_NODE_JOINT) {
-      t.cb_type->joint_joint[a.id].joint.setBit(b.id);
+      t.cb_type->joint_joint[a.id].nodes.setBit(b.id);
     } else if(a.kind==fpga::CB_NODE_JOINT && b.kind==fpga::CB_NODE_LOCAL) {
-      t.cb_type->joint_local[a.id].local.setBit(b.id);
+      t.cb_type->joint_local[a.id].nodes.setBit(b.id);
     } else if(a.kind==fpga::CB_NODE_LOCAL && b.kind==fpga::CB_NODE_LOCAL) {
       resolvedLocal(locations[a.tile],a.id,locations[b.tile],fpga::CB_NODE_LOCAL,b.id);
     } else require(b.kind==fpga::CB_NODE_SRC,"unexpected captured resolved-local arc");
@@ -412,9 +412,9 @@ void moving_source_current_wire_regression() {
       f.sink->wires.empty(),"short relocation bound unexpectedly finished the 21-jump route");
   f.audit();
   // Keep the 21 physical jumps, with one LOCAL bridge at each fast transit.
-  f.tile({4,2}).cb_type->dst_local[3376].local.setBit(184);
-  f.tile({1,1}).cb_type->dst_local[3536].local.setBit(140);
-  f.tile({6,1}).cb_type->dst_local[3845].local.setBit(165);
+  f.tile({4,2}).cb_type->dst_local[3376].nodes.setBit(184);
+  f.tile({1,1}).cb_type->dst_local[3536].nodes.setBit(140);
+  f.tile({6,1}).cb_type->dst_local[3845].nodes.setBit(165);
   for (auto &cb : f.device.cb_types)
     cb.rebuildOutgoingSrcs();
   f.device.rebuildIncomingDstMasks();
@@ -557,11 +557,11 @@ void moving_source_resolved_local_regression()
     f.tech.route.backwardDockingIndex({0, 0}, 16);
     const auto owners =
         fpga::findNetOwnersByNode(f.tile({0, 0}), fpga::CB_NODE_DST, 717);
-    require(f.tile({0, 0}).cb.dst_busy.jump.testBit(717) && owners.size() == 1 &&
+    require(f.tile({0, 0}).cb.dst_busy.nodes.testBit(717) && owners.size() == 1 &&
                 owners.front().net == f.enable,
             "ordinary input obstruction has no real control-route owner");
     require(
-        f.tile({0, 0}).cb_type->dsts_reaching_local.get(87).jump.testBit(717) &&
+        f.tile({0, 0}).cb_type->dsts_reaching_local.get(87).nodes.testBit(717) &&
             f.tile({0, 0}).incoming_dst_nodes.testBit(717),
         "resolved-local fixture omitted the input's ordinary physical CB "
         "approach");
@@ -835,7 +835,7 @@ void moving_source_generic_relocation_regression() {
       require(output && control,"whole-task relocation left an unfinished output or control input");
     }
     f.audit();
-    require(f.tile({7,2}).cb.dst_busy.jump==NodeMask{},"failed Takeoff search leaked its dead landing");
+    require(f.tile({7,2}).cb.dst_busy.nodes==NodeMask{},"failed Takeoff search leaked its dead landing");
   }
 }
 
@@ -919,7 +919,7 @@ void moving_destination_promoted_source_regression() {
     }
     require(!router.moving_trunks_stage && router.moving_focus_inst==saved_focus,
         "promoted source routing leaked Source-stage or placement focus state");
-    require(f.tile({7,2}).cb.dst_busy.jump==NodeMask{},"disconnected source exit leaked its landing");
+    require(f.tile({7,2}).cb.dst_busy.nodes==NodeMask{},"disconnected source exit leaked its landing");
     f.audit();
   }
 }
@@ -952,7 +952,7 @@ void moving_source_candidate_input_depth_regression() {
   sibling_route.push_back(f.edge({0,1},{3,0},716,1917,1917));
   sibling_route.push_back(f.terminal({3,0},1917,63));
   sibling_route.push_back(SourceInputFixture::pin({3,0},63,false));
-  f.tile({6,0}).cb_type->local_src[169].jump.clearBit(900);
+  f.tile({6,0}).cb_type->local_src[169].nodes.clearBit(900);
   const std::vector<fpga::Coord> path{{0,1},{0,2},{1,2},{2,2},{3,2},
       {4,2},{5,2},{6,2},{7,2},{5,0},{4,0},{3,0},{1,0}};
   for(size_t n=0;n+1<path.size();++n)
@@ -1078,7 +1078,7 @@ void moving_fixed_sink_task_relocation_regression() {
     // may leak a lease on the disconnected output landing.
     require(f.sink->tile.peer == &f.tile({0,0}) && f.sink->outline.fixed &&
             f.sink->pnr_completed && !router.moving_trunks_stage &&
-            f.tile({7,2}).cb.dst_busy.jump == NodeMask{},
+            f.tile({7,2}).cb.dst_busy.nodes == NodeMask{},
             "routing changed the frozen sink, stage, or disconnected landing");
     f.audit();
   }
@@ -1194,7 +1194,7 @@ void moving_source_disconnected_control_regression() {
     retained.push_back(f.edge({2,1},{3,0},714,1917,1917));
     retained.push_back(f.terminal({3,0},1917,63));
     retained.push_back(SourceInputFixture::pin({3,0},63,false));
-    f.tile({6,0}).cb_type->local_src[169].jump.clearBit(900);
+    f.tile({6,0}).cb_type->local_src[169].nodes.clearBit(900);
     if(open_control) {
       const std::vector<fpga::Coord> path{{2,1},{0,2},{1,2},{2,2},{3,2},
           {4,2},{5,2},{6,2},{7,2},{5,0},{4,0},{3,0},{1,0}};

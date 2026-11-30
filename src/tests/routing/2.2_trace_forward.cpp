@@ -44,7 +44,7 @@ void checkExhaustedTrace(bool fanout)
     const Coord source{0, 4}, relay{2, 4}, near_sink{6, 4}, sink{9, 4};
     auto task = connection(mesh, source, sink);
     const auto path = mesh.line({source, relay, near_sink, sink});
-    mesh.tile(relay).cb_type->dst_src[landing_node].jump.clearBit(path[2].jump);
+    mesh.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(path[2].jump);
     mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
     mesh.arc(relay, CB_NODE_LOCAL, 306, CB_NODE_LOCAL, 307);
     mesh.arc(relay, CB_NODE_LOCAL, 307, CB_NODE_SRC, path[2].jump);
@@ -101,7 +101,7 @@ void checkGroundingFromLaterSibling()
     mesh.arc(target, CB_NODE_JOINT, first_joint, CB_NODE_JOINT, last_joint);
     mesh.arc(target, CB_NODE_JOINT, last_joint, CB_NODE_LOCAL, secondary_local);
     mesh.ground(expected, target, sibling_dst, secondary_local, last_joint);
-    mesh.tile(target).cb_type->dst_joint[sibling_dst].joint.clearBit(last_joint);
+    mesh.tile(target).cb_type->dst_joint[sibling_dst].nodes.clearBit(last_joint);
 
     mesh.jump(trunk_sink, {5, 1}, landing_node);
     mesh.jump(trunk_sink, {5, 2}, landing_node);
@@ -118,8 +118,8 @@ void checkGroundingFromLaterSibling()
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(donor), sibling_path);
     expectPath(mesh.route(trunk), trunk_path);
-    require(mesh.tile(target).cb.joint_busy.jump.testBit(first_joint) &&
-                mesh.tile(target).cb.joint_busy.jump.testBit(last_joint),
+    require(mesh.tile(target).cb.joint_busy.nodes.testBit(first_joint) &&
+                mesh.tile(target).cb.joint_busy.nodes.testBit(last_joint),
             "Grounding omitted one of the two JOINT leases");
     mesh.audit();
 }

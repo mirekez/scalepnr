@@ -695,16 +695,16 @@ void dataRoutingTest(Fixture& f)
         fpga::CBType::ResolvedJump jump;
         jump.delta = directions[index / lanes];
         jump.target_cb_type_id = 0;
-        jump.dsts.jump = bit(node);
+        jump.dsts.nodes = bit(node);
         cb.dst_by_src[node].push_back(jump);
         arc(fpga::CB_NODE_SRC, node, fpga::CB_NODE_DST, node);
         for (int local : {1, 16}) {
-            cb.local_src[local].jump |= bit(node);
+            cb.local_src[local].nodes |= bit(node);
             cb.local_output_nodes |= bit(local);
             arc(fpga::CB_NODE_LOCAL, local, fpga::CB_NODE_SRC, node);
         }
         for (int local : {17, 18, 31}) {
-            cb.dst_local[node].local |= bit(local);
+            cb.dst_local[node].nodes |= bit(local);
             cb.local_input_nodes |= bit(local);
             arc(fpga::CB_NODE_DST, node, fpga::CB_NODE_LOCAL, local);
         }
@@ -713,7 +713,7 @@ void dataRoutingTest(Fixture& f)
     for (int dst : nodes)
         for (int src : nodes)
         {
-            cb.dst_src[dst].jump |= bit(src);
+            cb.dst_src[dst].nodes |= bit(src);
             arc(fpga::CB_NODE_DST, dst, fpga::CB_NODE_SRC, src);
         }
 

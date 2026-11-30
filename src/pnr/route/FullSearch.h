@@ -53,11 +53,11 @@ struct BackwardHopChoices
 // Direct inverse masks for one immutable CB type, built outside tracing.
 struct BackwardCrossbarMasks
 {
-    fpga::CBType::StateTable<fpga::CBJumpState> source_dsts;
-    fpga::CBType::StateTable<fpga::CBLocalState> source_locals;
-    fpga::CBType::StateTable<fpga::CBJointState> source_joints;
-    fpga::CBType::StateTable<fpga::CBJumpState> local_dsts;
-    fpga::CBType::StateTable<fpga::CBJumpState> joint_dsts;
+    fpga::CBType::StateTable source_dsts;
+    fpga::CBType::StateTable source_locals;
+    fpga::CBType::StateTable source_joints;
+    fpga::CBType::StateTable local_dsts;
+    fpga::CBType::StateTable joint_dsts;
 };
 
 // A departure and its optional in-Crossbar bridge.
@@ -243,6 +243,10 @@ bool fullSearch(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit)
 // Set bits identify candidates, but success depends on visiting them in order and testing the callback.
 bool fullSearch(const NodeMask &mask, int begin, int end,
                 absl::FunctionRef<bool(int)> visit);
+// Enumerate a typed numeric candidate set in the Crossbar's selected mask width.
+// Called by the forward and backward FullSearch traversals, Docking and Repair.
+bool fullSearch(const fpga::CBType &type, fpga::CBNodeNameType kind,
+                const NodeMask &mask, absl::FunctionRef<bool(int)> visit);
 // Enumerate each eligible direct, JOINT or LOCAL departure, with occupied reuse supplied by the caller.
 // Called by fastSearch() for a forward full-search step and by fullSearch() in reverse.
 bool fullSearch(fpga::Tile &tile, int dst, const CrossbarSearchLimits &limits,

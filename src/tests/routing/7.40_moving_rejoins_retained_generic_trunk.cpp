@@ -44,9 +44,9 @@ void checkRetainedGenericTrunk(size_t stage)
     mesh.finalize();
     const auto binding = mesh.store(request, prefix);
     // The stopped trace retains the last arrival with the original binding.
-    mesh.tile(old_tip).cb.dst_busy.jump.setBit(landing_node);
+    mesh.tile(old_tip).cb.dst_busy.nodes.setBit(landing_node);
     require(!mesh.router.routeTaskIsComplete(request), "fixture did not retain an incomplete trunk");
-    require(mesh.tile(branch).cb.dst_busy.jump.testBit(landing_node), "prefix lacks its branch lease");
+    require(mesh.tile(branch).cb.dst_busy.nodes.testBit(landing_node), "prefix lacks its branch lease");
     mesh.audit();
 
     auto &router = mesh.router;
@@ -58,7 +58,7 @@ void checkRetainedGenericTrunk(size_t stage)
     {
         require(!complete && !router.routeTaskIsComplete(request),
                 "recursive Moving destinations changed the Generic trunk's search order");
-        require(mesh.tile(old_tip).cb.dst_busy.jump.testBit(landing_node),
+        require(mesh.tile(old_tip).cb.dst_busy.nodes.testBit(landing_node),
                 "the unsuccessful trace lost the original tip's lease");
         mesh.audit();
         return;
@@ -72,11 +72,11 @@ void checkRetainedGenericTrunk(size_t stage)
                 request.net->routes.size() == binding + 1,
             "resuming the trunk did not complete the original binding");
     auto &tile = mesh.tile(sink);
-    require(tile.cb.joint_busy.jump.testBit(first_joint) &&
-                tile.cb.joint_busy.jump.testBit(second_joint) && tile.isPinNodeLeased(input_local),
+    require(tile.cb.joint_busy.nodes.testBit(first_joint) &&
+                tile.cb.joint_busy.nodes.testBit(second_joint) && tile.isPinNodeLeased(input_local),
             "Grounding did not claim both JOINTs and the input LOCAL");
-    require(!mesh.tile(old_tip).cb.dst_busy.jump.testBit(landing_node) &&
-                !mesh.tile(branch).cb.src_busy.jump.testBit(prefix.back().jump),
+    require(!mesh.tile(old_tip).cb.dst_busy.nodes.testBit(landing_node) &&
+                !mesh.tile(branch).cb.src_busy.nodes.testBit(prefix.back().jump),
             "the replaced tip retained one of its old leases");
     require(router.route_stats.preempt_success == 0, "the free proof cut an existing route");
     mesh.audit();

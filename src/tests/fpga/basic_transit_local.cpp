@@ -60,7 +60,7 @@ struct Fixture {
     edge({22,5},{22,11},3617,97,97);
     edge({22,11},{16,7},97,3538,3538);
     edge({16,7},{16,6},3538,248,242);
-    tile({16,6}).cb_type->dst_local[242].local.setBit(114);
+    tile({16,6}).cb_type->dst_local[242].nodes.setBit(114);
     for(auto &cb:device.cb_types) cb.rebuildOutgoingSrcs();
     device.rebuildIncomingDstMasks();
   }
@@ -83,18 +83,18 @@ struct Fixture {
     auto &t=tile(a); auto &to=tile(b); auto &cb=*t.cb_type;
     name(t,local?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST,input);
     name(t,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
-    if(local) cb.local_src[input].jump.setBit(src); else cb.dst_src[input].jump.setBit(src);
+    if(local) cb.local_src[input].nodes.setBit(src); else cb.dst_src[input].nodes.setBit(src);
     const auto kind=local?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST;
     cb.rememberConnName(kind,input,fpga::CB_NODE_SRC,src,*cb.nodeName(kind,input),
         *cb.nodeName(fpga::CB_NODE_SRC,src));
     fpga::CBType::ResolvedJump j{}; j.delta=b-a; j.target_tile_coord=true;
-    j.target_cb_type_id=to.cb_type->type_id; j.dsts.jump.setBit(dst); cb.dst_by_src[src].push_back(j);
+    j.target_cb_type_id=to.cb_type->type_id; j.dsts.nodes.setBit(dst); cb.dst_by_src[src].push_back(j);
   }
   void bridge(Coord a,Coord b,int dst,int local,int src,int landing,int mode) {
     if(mode==1) {edge(a,b,dst,src,landing);return;}
     auto &t=tile(a); name(t,fpga::CB_NODE_LOCAL,local);
     if(mode!=2) {
-      t.cb_type->dst_local[dst].local.setBit(local);
+      t.cb_type->dst_local[dst].nodes.setBit(local);
       t.cb_type->rememberConnName(fpga::CB_NODE_DST,dst,fpga::CB_NODE_LOCAL,local,
           *t.cb_type->nodeName(fpga::CB_NODE_DST,dst),*t.cb_type->nodeName(fpga::CB_NODE_LOCAL,local));
     }
@@ -183,13 +183,13 @@ void basic_transit_local_regression(int mode) {
           (w.from_node==196 || w.from_node==177);
     }
     require(hops==10 && local_entries==2 && local_exits==2,"completion did not use both witness bridges");
-    require(f.tile({31,7}).cb.local_busy.local.testBit(196) && f.tile({25,3}).cb.local_busy.local.testBit(177),
+    require(f.tile({31,7}).cb.local_busy.nodes.testBit(196) && f.tile({25,3}).cb.local_busy.nodes.testBit(177),
         "internal bridge LOCAL was not leased");
   }
   require(f.tech.route.route_stats.preempt_success==0,"free witness caused preemption");
   require(f.source->coord==Coord{50,4} && f.sink->coord==Coord{16,6},"fixed endpoints moved");
   require(fpga::unrouteNetRoute(*f.net,0),"Basic witness teardown failed"); f.audit();
-  require(!f.tile({31,7}).cb.local_busy.local.testBit(196) && !f.tile({25,3}).cb.local_busy.local.testBit(177),
+  require(!f.tile({31,7}).cb.local_busy.nodes.testBit(196) && !f.tile({25,3}).cb.local_busy.nodes.testBit(177),
       "teardown leaked internal bridge leases");
   std::puts("Basic ten-hop witness complete; no preemption; both internal bridges audited");
 }

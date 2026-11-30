@@ -226,10 +226,10 @@ void reference_vertical_misplacement_is_recovered(bool deferred_route_capacity =
         tile_type.pin_map.rememberResourcePinName(fpga::TILE_PIN_INPUT, 2, "BX");
         tile_type.pin_map.input_nodes[1].setBit(90);
         tile_type.pin_map.input_nodes[2].setBit(91);
-        cb_type->dst_joint[10].joint.setBit(15);
-        cb_type->dst_joint[11].joint.setBit(15);
-        cb_type->joint_local[15].local.setBit(90);
-        cb_type->joint_local[15].local.setBit(91);
+        cb_type->dst_joint[10].nodes.setBit(15);
+        cb_type->dst_joint[11].nodes.setBit(15);
+        cb_type->joint_local[15].nodes.setBit(90);
+        cb_type->joint_local[15].nodes.setBit(91);
         cb_type->rebuildOutgoingSrcs();
     }
     resetDevice(tile_type, 50, 50);
@@ -337,11 +337,11 @@ void reference_vertical_misplacement_is_recovered(bool deferred_route_capacity =
         for (auto& tile : fpga::Device::current().tile_grid) {
             tile.cb_type = tile.cb.type = cb_type.get();
             tile.cb_coord = tile.coord;
-            tile.cb.joint_busy.jump.setBit(0);
+            tile.cb.joint_busy.nodes.setBit(0);
         }
-        a->tile->cb.joint_busy.jump = {};
-        b->tile->cb.joint_busy.jump = {};
-        challenger_peer->tile->cb.joint_busy.jump = {};
+        a->tile->cb.joint_busy.nodes = {};
+        b->tile->cb.joint_busy.nodes = {};
+        challenger_peer->tile->cb.joint_busy.nodes = {};
         tech.place.routing.enabled = true;
     }
     pnr::PlaceSwappingResult result = swapping.run(timings, cells);

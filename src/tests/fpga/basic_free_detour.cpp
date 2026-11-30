@@ -64,7 +64,7 @@ struct Fixture {
       if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_DST) {
         fpga::CBType::ResolvedJump jump{}; jump.delta=Coord{nx,ny}-Coord{x,y};
         jump.target_tile_coord=true; jump.target_cb_type_id=to.cb_type->type_id;
-        jump.dsts.jump.setBit(nid); cb.dst_by_src[id].push_back(jump);
+        jump.dsts.nodes.setBit(nid); cb.dst_by_src[id].push_back(jump);
       } else if(kind==fpga::CB_NODE_LOCAL && (x!=nx || y!=ny)) {
         fpga::CBType::ResolvedLocal local{}; local.delta=Coord{nx,ny}-Coord{x,y};
         local.target_cb_type_id=to.cb_type->type_id;
@@ -72,16 +72,16 @@ struct Fixture {
         local.target_nodes.setBit(nid); cb.local_by_local[id].push_back(local);
       } else {
         require(x==nx && y==ny,"unexpected non-jump cross-Tile arc");
-        if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_SRC) cb.local_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_LOCAL) cb.local_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_JOINT) cb.local_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_SRC) cb.dst_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_LOCAL) cb.dst_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_JOINT) cb.dst_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_JOINT) cb.src_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_SRC) cb.joint_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_LOCAL) cb.joint_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_JOINT) cb.joint_joint[id].joint.setBit(nid);
+        if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_SRC) cb.local_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_LOCAL) cb.local_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_JOINT) cb.local_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_SRC) cb.dst_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_LOCAL) cb.dst_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_JOINT) cb.dst_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_JOINT) cb.src_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_SRC) cb.joint_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_LOCAL) cb.joint_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_JOINT) cb.joint_joint[id].nodes.setBit(nid);
         else require(false,"unexpected snapshot arc kind");
         cb.rememberConnName(static_cast<fpga::CBNodeNameType>(kind),id,
             static_cast<fpga::CBNodeNameType>(nkind),nid,
@@ -99,12 +99,12 @@ struct Fixture {
     int src,joint,tx,ty,dst;size_t source_rows=0;
     while(sources>>x>>y>>src>>joint>>tx>>ty>>dst) {
       auto &at=tile({x,y});auto &cb=*at.cb_type;
-      if(joint && cb.src_joint[src].joint.firstSetBit()<0)cb.src_joint[src].joint.setBit(4092);
+      if(joint && cb.src_joint[src].nodes.firstSetBit()<0)cb.src_joint[src].nodes.setBit(4092);
       if(tx>=0 && cb.dst_by_src[src].empty()) {
         auto &landing=tile({tx,ty});
         fpga::CBType::ResolvedJump jump{};jump.delta=Coord{tx,ty}-Coord{x,y};
         jump.target_tile_coord=true;jump.target_cb_type_id=landing.cb_type->type_id;
-        jump.dsts.jump.setBit(available.count({tx,ty,fpga::CB_NODE_DST,dst})?dst:4091);
+        jump.dsts.nodes.setBit(available.count({tx,ty,fpga::CB_NODE_DST,dst})?dst:4091);
         cb.dst_by_src[src].push_back(jump);
       }
       ++source_rows;
@@ -113,8 +113,8 @@ struct Fixture {
     for(auto &at:device.tile_grid)if(at.cb_type)blocked_outlet(at);
     for(const auto &[px,py,pk,pid]:productive) {
       auto &at=tile({px,py});
-      if(pk==fpga::CB_NODE_LOCAL) at.cb_type->local_src[pid].jump.setBit(4095);
-      else at.cb_type->joint_src[pid].jump.setBit(4095);
+      if(pk==fpga::CB_NODE_LOCAL) at.cb_type->local_src[pid].nodes.setBit(4095);
+      else at.cb_type->joint_src[pid].nodes.setBit(4095);
     }
     for(auto &cb:device.cb_types) cb.rebuildOutgoingSrcs();
     device.rebuildIncomingDstMasks();
@@ -167,12 +167,12 @@ struct Fixture {
     at.tile_type->pin_map.nodes[{"FDRE","Q",1}].setBit(4094);
     at.tile_type->pin_map.nodes[{"LUT6","I5",2}].setBit(4093);
     cb.local_output_nodes.setBit(4094); cb.local_input_nodes.setBit(4093);
-    cb.local_src[4094].jump.setBit(4095);
+    cb.local_src[4094].nodes.setBit(4095);
     fpga::CBType::ResolvedJump jump{};jump.delta={0,0};jump.target_tile_coord=true;
-    jump.target_cb_type_id=cb.type_id;jump.dsts.jump.setBit(4091);
+    jump.target_cb_type_id=cb.type_id;jump.dsts.nodes.setBit(4091);
     cb.dst_by_src[4095].push_back(jump);
-    cb.dst_joint[4091].joint.setBit(4092);
-    cb.joint_local[4092].local.setBit(4093);
+    cb.dst_joint[4091].nodes.setBit(4092);
+    cb.joint_local[4092].nodes.setBit(4093);
     Wire from;
     from.type = Wire::WIRE_TILE_PIN;
     from.from = from.to = c;
@@ -188,8 +188,8 @@ struct Fixture {
     rtl::NetRouteBinding endpoints;endpoints.from=driver;endpoints.to=consumer;
     endpoints.from_port="Q";endpoints.to_port="I5";endpoints.route_name=foreign.name;
     require(fpga::routeUnboundNetFromSource(foreign,endpoints,from,to),"failed to route live obstruction");
-    require(at.cb.src_busy.jump.testBit(4095),"obstruction did not own its outlet");
-    require(at.cb.dst_busy.jump.testBit(4091),"obstruction did not own its landing");
+    require(at.cb.src_busy.nodes.testBit(4095),"obstruction did not own its outlet");
+    require(at.cb.dst_busy.nodes.testBit(4091),"obstruction did not own its landing");
   }
   Wire pin(bool output) {
     Wire w; w.type=Wire::WIRE_TILE_PIN; w.from=w.to=output?Coord{75,1}:Coord{12,13};
@@ -220,7 +220,7 @@ void basic_free_detour_regression(bool disconnected) {
   endpoints.from=f.source; endpoints.to=f.sink;
   endpoints.from_port="Q"; endpoints.to_port="I5";
   endpoints.route_name="connection_165390";
-  if(disconnected) f.tile({12,13}).cb_type->dst_local[738].local.clearBit(84);
+  if(disconnected) f.tile({12,13}).cb_type->dst_local[738].nodes.clearBit(84);
   std::ostringstream reach;
   require(fpga::auditUnroutedReachability(*f.net,endpoints,f.pin(true),f.pin(false),reach)==!disconnected,
       reach.str());

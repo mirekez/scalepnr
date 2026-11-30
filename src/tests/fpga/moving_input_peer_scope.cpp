@@ -54,7 +54,7 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
       peer_required ? fpga::Coord{1, 0} : fpga::Coord{2, 0}, 63, false));
   f.edge({5, 0}, {3, 0}, 169, 101, 81, true);
   f.edge({3, 0}, {1, 0}, 81, 103, 90);
-  arrival.cb_type->dst_local[90].local.setBit(64);
+  arrival.cb_type->dst_local[90].nodes.setBit(64);
   for (fpga::Coord coord : {fpga::Coord{1, 0}, fpga::Coord{2, 0}, fpga::Coord{3, 0},
                             fpga::Coord{4, 0}, fpga::Coord{5, 0}})
     f.tile(coord).cb_type->rebuildOutgoingSrcs();
@@ -153,7 +153,7 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
             {
               return wire.from == fpga::Coord{3, 0} && wire.jump == 106;
             }) &&
-            f.tile({3, 0}).cb.src_busy.jump.testBit(106) &&
+            f.tile({3, 0}).cb.src_busy.nodes.testBit(106) &&
             router.pending_route_todo.empty(),
             "ordinary routing did not finish the foreign bypass");
     require(router.preemption_protected_source_keys.size() == 1 &&

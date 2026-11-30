@@ -56,9 +56,9 @@ void case739()
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(trunk_task), trunk);
     auto &tile = mesh.tile(sink);
-    require(tile.cb.joint_busy.jump.testBit(first_joint) &&
-                tile.cb.local_busy.local.testBit(relay_local) &&
-                tile.cb.joint_busy.jump.testBit(second_joint) && tile.isPinNodeLeased(input_local),
+    require(tile.cb.joint_busy.nodes.testBit(first_joint) &&
+                tile.cb.local_busy.nodes.testBit(relay_local) &&
+                tile.cb.joint_busy.nodes.testBit(second_joint) && tile.isPinNodeLeased(input_local),
             "the typed Grounding did not claim every intermediate node and the input LOCAL");
     require(router.route_stats.preempt_success == 0, "the free proof cut an existing route");
     mesh.audit();

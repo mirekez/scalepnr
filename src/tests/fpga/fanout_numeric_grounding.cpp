@@ -104,14 +104,14 @@ struct Fixture {
   }; name(t,a); name(to,b);
   if(a.kind==fpga::CB_NODE_SRC && b.kind==fpga::CB_NODE_DST) {
    fpga::CBType::ResolvedJump j{}; j.delta=Coord{b.x-a.x,b.y-a.y}; j.target_tile_coord=true;
-   j.target_cb_type_id=to.cb_type->type_id; j.dsts.jump.setBit(b.id); cb.dst_by_src[a.id].push_back(j);
+   j.target_cb_type_id=to.cb_type->type_id; j.dsts.nodes.setBit(b.id); cb.dst_by_src[a.id].push_back(j);
   } else {
    check(a.x==b.x && a.y==b.y,"unexpected cross-Tile intra-CB arc");
-   if(a.kind==0 && b.kind==3) cb.local_src[a.id].jump.setBit(b.id);
-   else if(a.kind==4 && b.kind==3) cb.dst_src[a.id].jump.setBit(b.id);
-   else if(a.kind==4 && b.kind==0) cb.dst_local[a.id].local.setBit(b.id);
-   else if(a.kind==4 && b.kind==1) cb.dst_joint[a.id].joint.setBit(b.id);
-   else if(a.kind==1 && b.kind==0) cb.joint_local[a.id].local.setBit(b.id);
+   if(a.kind==0 && b.kind==3) cb.local_src[a.id].nodes.setBit(b.id);
+   else if(a.kind==4 && b.kind==3) cb.dst_src[a.id].nodes.setBit(b.id);
+   else if(a.kind==4 && b.kind==0) cb.dst_local[a.id].nodes.setBit(b.id);
+   else if(a.kind==4 && b.kind==1) cb.dst_joint[a.id].nodes.setBit(b.id);
+   else if(a.kind==1 && b.kind==0) cb.joint_local[a.id].nodes.setBit(b.id);
    else check(false,"unsupported fixture arc");
    cb.rememberConnName(static_cast<fpga::CBNodeNameType>(a.kind),a.id,
      static_cast<fpga::CBNodeNameType>(b.kind),b.id,*cb.nodeName(static_cast<fpga::CBNodeNameType>(a.kind),a.id),
@@ -158,10 +158,10 @@ struct Fixture {
   for(auto &w:r) {
    auto &t=tile(w.from);
    if(w.type==Wire::WIRE_CROSSBAR) {
-    if(w.pos!=0) t.cb.dst_busy.jump.setBit(w.local);
-    if(w.jump>=0) {t.cb.src_busy.jump.setBit(w.jump);tile(w.to).cb.dst_busy.jump.setBit(w.dst);}
-    if(w.joint>=0) t.cb.joint_busy.jump.setBit(w.joint);
-   } else if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT) {t.cb.local_busy.local.setBit(w.local);t.pin_state.leased_nodes.setBit(w.local);}
+    if(w.pos!=0) t.cb.dst_busy.nodes.setBit(w.local);
+    if(w.jump>=0) {t.cb.src_busy.nodes.setBit(w.jump);tile(w.to).cb.dst_busy.nodes.setBit(w.dst);}
+    if(w.joint>=0) t.cb.joint_busy.nodes.setBit(w.joint);
+   } else if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT) {t.cb.local_busy.nodes.setBit(w.local);t.pin_state.leased_nodes.setBit(w.local);}
   }
   to->wires.push_back(std::move(r));
   auto b=fpga::attachNetRoute(n,*to,0,from,to,"O","I0",name); fpga::registerNetRouteTiles(n,to->wires[0],b);
@@ -238,7 +238,7 @@ void fanout_numeric_grounding_regression(int mode)
         return;
     }
 
-    check(!f.tile({63, 11}).cb.src_deadend.jump.testBit(261),
+    check(!f.tile({63, 11}).cb.src_deadend.nodes.testBit(261),
           "rejected same-net trunk lease was incorrectly marked as a deadend");
     check(failure.empty(), "BUG: reached numeric prefix cannot complete "
                            "through eligible Grounding transit: " +

@@ -62,8 +62,8 @@ struct RecursiveMovingFixture {
   }
   fpga::Wire edge(int x, int y, int local, int src, int dst, bool takeoff) {
     auto &cb = *tile(x).cb_type;
-    if (takeoff) cb.local_src[local].jump.setBit(src);
-    else cb.dst_src[local].jump.setBit(src);
+    if (takeoff) cb.local_src[local].nodes.setBit(src);
+    else cb.dst_src[local].nodes.setBit(src);
     cb.dst_by_src[src].push_back({{y-x, 0}, static_cast<uint16_t>(y),
                                   {NodeMask{0, 1} << dst}, {}, true});
     cb.rememberNodeName(takeoff ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST,
@@ -75,7 +75,7 @@ struct RecursiveMovingFixture {
     return wire;
   }
   fpga::Wire terminal(int x, int dst, int local) {
-    tile(x).cb_type->dst_local[dst].local.setBit(local);
+    tile(x).cb_type->dst_local[dst].nodes.setBit(local);
     fpga::Wire w; w.from=w.to={x,0}; w.local=dst; w.pos=1; return w;
   }
   fpga::Wire pin(int x, int local, bool out) {

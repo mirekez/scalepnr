@@ -18,7 +18,7 @@ void case61DisconnectedNearby()
             mesh.jump(decoy, decoy, dst, 100 + lane, lane);
     mesh.jump(disconnected_ingress, finish, 203);
     mesh.cut(task, binding, start, original[2].jump);
-    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    mesh.tile(start).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
     mesh.finalize();
 
     auto index = mesh.router.backwardDockingIndex(finish, 10);

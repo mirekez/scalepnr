@@ -60,7 +60,7 @@ struct Fixture {
       if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_DST) {
         fpga::CBType::ResolvedJump jump{}; jump.delta=Coord{nx,ny}-Coord{x,y};
         jump.target_tile_coord=true; jump.target_cb_type_id=to.cb_type->type_id;
-        jump.dsts.jump.setBit(nid); cb.dst_by_src[id].push_back(jump);
+        jump.dsts.nodes.setBit(nid); cb.dst_by_src[id].push_back(jump);
       } else if(kind==fpga::CB_NODE_LOCAL && (x!=nx || y!=ny)) {
         fpga::CBType::ResolvedLocal local{}; local.delta=Coord{nx,ny}-Coord{x,y};
         local.target_cb_type_id=to.cb_type->type_id;
@@ -68,16 +68,16 @@ struct Fixture {
         local.target_nodes.setBit(nid); cb.local_by_local[id].push_back(local);
       } else {
         require(x==nx && y==ny,"unexpected non-jump cross-Tile arc");
-        if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_SRC) cb.local_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_LOCAL) cb.local_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_JOINT) cb.local_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_SRC) cb.dst_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_LOCAL) cb.dst_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_JOINT) cb.dst_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_JOINT) cb.src_joint[id].joint.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_SRC) cb.joint_src[id].jump.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_LOCAL) cb.joint_local[id].local.setBit(nid);
-        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_JOINT) cb.joint_joint[id].joint.setBit(nid);
+        if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_SRC) cb.local_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_LOCAL) cb.local_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_LOCAL && nkind==fpga::CB_NODE_JOINT) cb.local_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_SRC) cb.dst_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_LOCAL) cb.dst_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_DST && nkind==fpga::CB_NODE_JOINT) cb.dst_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_JOINT) cb.src_joint[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_SRC) cb.joint_src[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_LOCAL) cb.joint_local[id].nodes.setBit(nid);
+        else if(kind==fpga::CB_NODE_JOINT && nkind==fpga::CB_NODE_JOINT) cb.joint_joint[id].nodes.setBit(nid);
         else require(false,"unexpected snapshot arc kind");
         cb.rememberConnName(static_cast<fpga::CBNodeNameType>(kind),id,
             static_cast<fpga::CBNodeNameType>(nkind),nid,
@@ -145,33 +145,33 @@ struct Fixture {
       if(w.type==Wire::WIRE_TILE_PIN) {
         w=pin(route.empty());
         if(w.endpoint().pin_dir==fpga::TILE_PIN_INPUT) {
-          at.cb.local_busy.local.setBit(w.local);
+          at.cb.local_busy.nodes.setBit(w.local);
           at.pin_state.leased_nodes.setBit(w.local);
         }
       } else if(w.type==Wire::WIRE_CROSSBAR) {
         name(at,w.pos==0?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST,local);
-        if(w.pos!=0) at.cb.dst_busy.jump.setBit(local);
+        if(w.pos!=0) at.cb.dst_busy.nodes.setBit(local);
         if(src>=0) {
           require(joint<0 && joint2<0,"unexpected joined transit in saved binding");
           name(at,fpga::CB_NODE_SRC,src); name(tile(w.to),fpga::CB_NODE_DST,dst);
-          if(w.pos==0) cb.local_src[local].jump.setBit(src);
-          else cb.dst_src[local].jump.setBit(src);
+          if(w.pos==0) cb.local_src[local].nodes.setBit(src);
+          else cb.dst_src[local].nodes.setBit(src);
           bool exists=false;
           for(const auto &j:cb.dst_by_src[src])
-            exists|=j.delta.x==tx-x && j.delta.y==ty-y && j.dsts.jump.testBit(dst);
+            exists|=j.delta.x==tx-x && j.delta.y==ty-y && j.dsts.nodes.testBit(dst);
           if(!exists) {
             fpga::CBType::ResolvedJump j{}; j.delta={tx-x,ty-y}; j.target_tile_coord=true;
-            j.target_cb_type_id=tile(w.to).cb_type->type_id; j.dsts.jump.setBit(dst);
+            j.target_cb_type_id=tile(w.to).cb_type->type_id; j.dsts.nodes.setBit(dst);
             cb.dst_by_src[src].push_back(j);
           }
-          at.cb.src_busy.jump.setBit(src); tile(w.to).cb.dst_busy.jump.setBit(dst);
+          at.cb.src_busy.nodes.setBit(src); tile(w.to).cb.dst_busy.nodes.setBit(dst);
           w.owns_landing=true;
         } else {
           require(joint==5 && joint2==19,"unexpected saved terminal chain");
           name(at,fpga::CB_NODE_JOINT,joint); name(at,fpga::CB_NODE_JOINT,joint2);
-          cb.dst_joint[local].joint.setBit(joint2); cb.joint_joint[joint2].joint.setBit(joint);
-          cb.joint_local[joint].local.setBit(119);
-          at.cb.joint_busy.jump.setBit(joint); at.cb.joint_busy.jump.setBit(joint2);
+          cb.dst_joint[local].nodes.setBit(joint2); cb.joint_joint[joint2].nodes.setBit(joint);
+          cb.joint_local[joint].nodes.setBit(119);
+          at.cb.joint_busy.nodes.setBit(joint); at.cb.joint_busy.nodes.setBit(joint2);
         }
       } else require(w.type==Wire::WIRE_GAP,"unexpected saved fragment type");
       route.push_back(w);
@@ -197,7 +197,7 @@ struct Fixture {
 // Called by the recorded Fanout frontier regressions in grounding_preemption.cpp.
 void fanout_source_priority_regression(int mode) {
   debug_level=1; Fixture f; f.install(); f.audit();
-  if(mode==2) f.tile({11,19}).cb_type->joint_local[5].local.clearBit(119);
+  if(mode==2) f.tile({11,19}).cb_type->joint_local[5].nodes.clearBit(119);
   std::ostringstream reach;
   require(fpga::auditNetRouteReachability(*f.net,0,reach)==(mode!=2),reach.str());
   std::ostringstream before; fpga::dumpNetRouteHistory(*f.net,before);

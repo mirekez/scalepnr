@@ -39,7 +39,7 @@ void checkTypedGroundingArrival(Arrival arrival)
         const auto binding = mesh.store(trigger, old_path);
         mesh.cut(trigger, binding, target, old_path[2].jump);
         require(mesh.route(trigger)[1].landing_unrouted &&
-                    !mesh.tile(target).cb.dst_busy.jump.testBit(landing_node),
+                    !mesh.tile(target).cb.dst_busy.nodes.testBit(landing_node),
                 "the cut did not release the retained arrival");
     }
     else if (arrival == Arrival::retained_owned)
@@ -53,7 +53,7 @@ void checkTypedGroundingArrival(Arrival arrival)
             "the typed Grounding did not complete at the reached Crossbar");
     const Route &route = mesh.route(trigger);
     expectPath(route, {old_path[0], old_path[1], mesh.pin(target, input_local, false)});
-    require(!route[1].landing_unrouted && mesh.tile(target).cb.dst_busy.jump.testBit(landing_node),
+    require(!route[1].landing_unrouted && mesh.tile(target).cb.dst_busy.nodes.testBit(landing_node),
             "the finished route kept the arrival open");
     const auto entry = std::ranges::find_if(route, [&](const Wire &wire)
     {
@@ -95,7 +95,7 @@ void checkPlacedTypedGroundingArrival()
     const auto binding = mesh.store(victim, original);
     mesh.cut(victim, binding, target, original[3].jump);
     require(mesh.route(victim)[2].landing_unrouted &&
-                !mesh.tile(target).cb.dst_busy.jump.testBit(landing_node),
+                !mesh.tile(target).cb.dst_busy.nodes.testBit(landing_node),
             "the cut did not open the second retained arrival");
 
     mesh.router.moving_stage = true;
@@ -104,7 +104,7 @@ void checkPlacedTypedGroundingArrival()
     const Route &route = mesh.route(task);
     expectPath(route, {original[0], original[1], original[2], mesh.pin(target, input_local, false)});
     require(route[3].type == Wire::WIRE_ROUTE_EDGE && route[3].owns_from &&
-                !route[2].landing_unrouted && mesh.tile(target).cb.dst_busy.jump.testBit(landing_node),
+                !route[2].landing_unrouted && mesh.tile(target).cb.dst_busy.nodes.testBit(landing_node),
             "the placed route did not transfer the open lease to the first typed arc");
     require(fpga::hasRouteGaps(mesh.route(victim)), "Grounding changed the original cut route");
     mesh.audit();

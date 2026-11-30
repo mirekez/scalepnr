@@ -50,6 +50,7 @@
 #include <utility>
 #include <vector>
 #include <memory>
+#include <optional>
 
 #include "DeviceFormat.h"
 #include "Types.h"
@@ -65,44 +66,17 @@ namespace fpga {
 
 typedef std::vector<std::vector<std::vector<std::vector<std::vector<std::string>>>>> TechMap;  // "aaa\nbbb;ccc=ddd,eee:fff" easy substitutions descriptions format
 
-struct CBJumpNode  // this is a jump in mesh
-{
-    union {
-        struct {
-            uint16_t num:4;
-            uint16_t delta_y:4;
-            uint16_t delta_x:4;
-        };
-        uint16_t jump;
-    }__attribute__((packed));
-}__attribute__((packed));
+// One node number in either bank of a 256-bit Crossbar.
+using CBNode = uint8_t;
 
-struct CBLocalNode  // this is a generic local node to a Tile
+// Bit set shared by Crossbar connectivity, occupancy, and deadend tables.
+struct CBNodeState
 {
-    uint16_t local;
-}__attribute__((packed));
+    NodeMask nodes;
 
-struct CBJointNode  // this is a joint node inside CB
-{
-    uint16_t joint;
-}__attribute__((packed));
-
-struct CBJumpState
-{  // [(delta_x << 8) + (delta_y << 4) + num]
-    NodeMask jump;
-    bool operator==(const CBJumpState&) const = default;
-};
-
-struct CBLocalState
-{
-    NodeMask local;
-    bool operator==(const CBLocalState&) const = default;
-};
-
-struct CBJointState
-{
-    NodeMask joint;
-    bool operator==(const CBJointState&) const = default;
+    // Compare mask values when sharing connectivity tables or checking Tile state.
+    // Called by StateTable comparisons and ResolvedJump::operator==().
+    bool operator==(const CBNodeState&) const = default;
 };
 
 enum CBNodeNameType : uint8_t
@@ -195,7 +169,7 @@ struct CBType
     {
         Coord delta;
         uint16_t target_cb_type_id = CB_INVALID_TYPE_ID;
-        CBJumpState dsts;
+        CBNodeState dsts;
         std::unordered_map<uint16_t, InternedString> dst_wires;
         bool target_tile_coord = false;
         // Compare resolved landings while Device shares equal type tables.
@@ -274,27 +248,26 @@ struct CBType
         }
     };
 
-    template<typename State>
     struct StateTable
     {
-        SharedMap<std::unordered_map<uint16_t, State>> values;
+        SharedMap<std::unordered_map<uint16_t, CBNodeState>> values;
 
         // Create a numeric node entry while loading connectivity.
-        State& operator[](int node)
+        CBNodeState& operator[](int node)
         {
             return values[static_cast<uint16_t>(node)];
         }
 
         // Read a node entry without inserting during routing.
-        const State& operator[](int node) const
+        const CBNodeState& operator[](int node) const
         {
             return get(node);
         }
 
         // Return an empty state for a missing node in mask queries.
-        const State& get(int node) const
+        const CBNodeState& get(int node) const
         {
-            static const State empty{};
+            static const CBNodeState empty{};
             auto it = values.find(static_cast<uint16_t>(node));
             return it == values.end() ? empty : it->second;
         }
@@ -306,28 +279,28 @@ struct CBType
         }
     };
 
-    StateTable<CBJumpState> local_src;
-    StateTable<CBJointState> local_joint;
-    StateTable<CBLocalState> local_local;
+    StateTable local_src;
+    StateTable local_joint;
+    StateTable local_local;
     // Dedicated fabrics use ordinary local nodes internally and resolve their
     // cross-tile continuations numerically through this table.
     ResolvedLocalTable local_by_local;
-    StateTable<CBJointState> src_joint;
+    StateTable src_joint;
     ResolvedJumpTable dst_by_src;  // maps a selected SRC bit to destination bits and target delta
     // Numeric routing-priority deltas loaded for this SRC bit.
     SharedMap<std::unordered_map<uint16_t, std::vector<Coord>>> src_priority_deltas;
-    StateTable<CBJumpState> priority_srcs_by_delta;  // loaded numeric delta -> SRC bits used for route priority
-    StateTable<CBJumpState> joint_src;
-    StateTable<CBLocalState> joint_local;
-    StateTable<CBJointState> joint_joint;
-    StateTable<CBJumpState> dst_src;
-    StateTable<CBLocalState> dst_local;
-    StateTable<CBJointState> dst_joint;
-    StateTable<CBJumpState> joint_reachable_srcs;
-    StateTable<CBJointState> src_reachable_joints;
-    StateTable<CBJointState> local_reachable_joints;
-    StateTable<CBJumpState> dsts_reaching_src;
-    StateTable<CBJumpState> dsts_reaching_local;
+    StateTable priority_srcs_by_delta;  // loaded numeric delta -> SRC bits used for route priority
+    StateTable joint_src;
+    StateTable joint_local;
+    StateTable joint_joint;
+    StateTable dst_src;
+    StateTable dst_local;
+    StateTable dst_joint;
+    StateTable joint_reachable_srcs;
+    StateTable src_reachable_joints;
+    StateTable local_reachable_joints;
+    StateTable dsts_reaching_src;
+    StateTable dsts_reaching_local;
     NodeMask local_input_nodes;
     NodeMask local_output_nodes;
     NodeMask valid_src_nodes;
@@ -372,8 +345,17 @@ struct CBType
     TechMap annotation_map;
     bool derived_masks_valid = false;
     bool node_banks_valid = false;
-    SharedMap<std::unordered_map<uint16_t, uint8_t>> small_node_numbers;
+    SharedMap<std::unordered_map<uint16_t, CBNode>> small_node_numbers;
     SharedMap<std::unordered_map<uint16_t, uint16_t>> large_node_numbers;
+    std::array<std::vector<uint16_t>, 2> bank_node_ids;
+
+    struct JumpDeltaNum
+    {
+        int8_t delta_x;
+        int8_t delta_y;
+        uint8_t num;
+    };
+    std::vector<JumpDeltaNum> node_to_deltanum; // Indexed by the DST/SRC bank number.
 
     // Pools live only during loading; equal containers remain shared afterwards.
     struct SharedDataPool
@@ -396,12 +378,11 @@ struct CBType
 
     // Collect numeric name ranges before loadFromSpec builds connection masks.
     void preParseNode(std::string name, TechMap& map, bool finish);
-    // Classify one loaded wire endpoint for directed PIP tables.
-    int /*0-3*/ parseNode(std::string name, TechMap& map,
-                         CBLocalNode& local_node, CBJumpNode& src_node, CBJumpNode& dst_node, CBJointNode& joint_node,
-                         CBLocalState& local_state, CBJumpState& src_state, CBJumpState& dst_state, CBJointState& joint_state,
-                         CBNodeNameType one_number_jump_role = CB_NODE_JUMP,
-                         bool classify_only = false, bool force_jump_role = false);
+    // Classify one loaded wire endpoint and find its external node number.
+    // Called by loadFromSpec() for the two endpoints of each directed PIP.
+    std::optional<CBNodeNameKey> parseNode(std::string name, TechMap& map,
+                                         CBNodeNameType one_number_jump_role,
+                                         bool classify_only, bool force_jump_role = false);
 
     // Build typed connectivity from a tile-type spec during Device loading.
     void loadFromSpec(const CBTypeSpec& spec, TechMap& map);
@@ -456,6 +437,9 @@ struct CBType
     // Return the in-bank ID of a node named by a database or replay.
     // Called by the typed path search.
     int bankNodeNumber(CBNodeNameType type, int node) const;
+    // Translate a bit from the specified node bank back to its external numeric ID.
+    // Called by the fast, local and full searches.
+    int externalNodeNumber(CBNodeNameType type, int bit) const;
     // Combine resolved landing bits for one SRC during jump inspection.
     NodeMask dstMaskForSrc(int src) const;
     // Compare resolved jumps while Device groups routing subtypes.
@@ -479,25 +463,25 @@ struct CBType
 
 struct CBState
 {
-    CBJumpState src_busy;
-    CBLocalState local_busy;
-    CBJumpState joint_busy;
-    CBJumpState dst_busy;
-    CBJumpState src_deadend;
-    CBJumpState dst_deadend;
-    CBJointState joint_dst_deadend;
+    CBNodeState src_busy;
+    CBNodeState local_busy;
+    CBNodeState joint_busy;
+    CBNodeState dst_busy;
+    CBNodeState src_deadend;
+    CBNodeState dst_deadend;
+    CBNodeState joint_dst_deadend;
     CBType* type;
 
     // Restore occupancy while retaining the deadends learned since the snapshot.
     // Called by route repair, Moving and Docking when restoring leases.
     void restoreLeases(const CBState& saved) {
-        NodeMask learned = src_deadend.jump;
-        NodeMask learned_dst = dst_deadend.jump;
-        NodeMask learned_joints = joint_dst_deadend.joint;
+        NodeMask learned = src_deadend.nodes;
+        NodeMask learned_dst = dst_deadend.nodes;
+        NodeMask learned_joints = joint_dst_deadend.nodes;
         *this = saved;
-        src_deadend.jump |= learned;
-        dst_deadend.jump |= learned_dst;
-        joint_dst_deadend.joint |= learned_joints;
+        src_deadend.nodes |= learned;
+        dst_deadend.nodes |= learned_dst;
+        joint_dst_deadend.nodes |= learned_joints;
     }
 
     // No production callers for iterateSrcMask or iterate.

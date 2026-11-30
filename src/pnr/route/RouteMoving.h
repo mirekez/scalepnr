@@ -1472,9 +1472,9 @@ inline void printMovingCandidateState(std::ostream &out, fpga::Tile &tile,
     }
 
     mask("PIN", tile.pin_state.leased_nodes);
-    mask("DEADEND", tile.cb.src_deadend.jump);
-    mask("DST_DEADEND", tile.cb.dst_deadend.jump);
-    mask("JOINT_DST_DEADEND", tile.cb.joint_dst_deadend.joint);
+    mask("DEADEND", tile.cb.src_deadend.nodes);
+    mask("DST_DEADEND", tile.cb.dst_deadend.nodes);
+    mask("JOINT_DST_DEADEND", tile.cb.joint_dst_deadend.nodes);
     mask("INCOMING", tile.incoming_dst_nodes);
 }
 
@@ -1525,12 +1525,12 @@ inline void printMovingTerminalAlternatives(
                 const bool incoming =
                     tile.incoming_dst_nodes.testBit(entry.dst);
                 const bool occupied = trial_pins.testBit(local) ||
-                                      trial.local_busy.local.testBit(local) ||
-                                      trial.dst_busy.jump.testBit(entry.dst) ||
+                                      trial.local_busy.nodes.testBit(local) ||
+                                      trial.dst_busy.nodes.testBit(entry.dst) ||
                                       (entry.joint >= 0 &&
-                                       trial.joint_busy.jump.testBit(entry.joint)) ||
+                                       trial.joint_busy.nodes.testBit(entry.joint)) ||
                                       (entry.joint2 >= 0 &&
-                                       trial.joint_busy.jump.testBit(entry.joint2));
+                                       trial.joint_busy.nodes.testBit(entry.joint2));
                 out << "TERMINAL_PATH local=" << local << " dst=" << entry.dst
                     << " joint=" << entry.joint << " joint2=" << entry.joint2
                     << " reason="

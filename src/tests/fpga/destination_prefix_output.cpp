@@ -28,16 +28,16 @@ void arc(SourceInputFixture& f,Node a,Node b) {
   if(k==fpga::CB_NODE_SRC && l==fpga::CB_NODE_DST) {
     auto& targets=cb.dst_by_src[n];if(!targets.empty())return;
     fpga::CBType::ResolvedJump j;j.delta={u-x,v-y};j.target_tile_coord=true;
-    j.target_cb_type_id=f.tile({u,v}).cb_type->type_id;j.dsts.jump.setBit(m);targets.push_back(j);return;
+    j.target_cb_type_id=f.tile({u,v}).cb_type->type_id;j.dsts.nodes.setBit(m);targets.push_back(j);return;
   }
   require(x==u && y==v,"unexpected non-jump coordinate change");
-  if(k==0 && l==3)cb.local_src[n].jump.setBit(m);
-  else if(k==0 && l==0)cb.local_local[n].local.setBit(m);
-  else if(k==4 && l==3)cb.dst_src[n].jump.setBit(m);
-  else if(k==4 && l==0)cb.dst_local[n].local.setBit(m);
-  else if(k==4 && l==1)cb.dst_joint[n].joint.setBit(m);
-  else if(k==1 && l==1)cb.joint_joint[n].joint.setBit(m);
-  else if(k==1 && l==0)cb.joint_local[n].local.setBit(m);
+  if(k==0 && l==3)cb.local_src[n].nodes.setBit(m);
+  else if(k==0 && l==0)cb.local_local[n].nodes.setBit(m);
+  else if(k==4 && l==3)cb.dst_src[n].nodes.setBit(m);
+  else if(k==4 && l==0)cb.dst_local[n].nodes.setBit(m);
+  else if(k==4 && l==1)cb.dst_joint[n].nodes.setBit(m);
+  else if(k==1 && l==1)cb.joint_joint[n].nodes.setBit(m);
+  else if(k==1 && l==0)cb.joint_local[n].nodes.setBit(m);
   else require(false,"unsupported recorded edge");
 }
 Node node(C c,int kind,int id){return {c.x,c.y,kind,id};}
@@ -48,10 +48,10 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* source,rtl::Inst* si
   auto lease=[&](C c,int kind,int id) {
     if(id<0)return;
     init(f,c);auto& cb=f.tile(c).cb;
-    if(kind==0)cb.local_busy.local.setBit(id);
-    if(kind==1)cb.joint_busy.jump.setBit(id);
-    if(kind==3)cb.src_busy.jump.setBit(id);
-    if(kind==4)cb.dst_busy.jump.setBit(id);
+    if(kind==0)cb.local_busy.nodes.setBit(id);
+    if(kind==1)cb.joint_busy.nodes.setBit(id);
+    if(kind==3)cb.src_busy.nodes.setBit(id);
+    if(kind==4)cb.dst_busy.nodes.setBit(id);
   };
   for(auto& w:route) {
     init(f,w.from);init(f,w.to);
@@ -82,8 +82,8 @@ void install(SourceInputFixture& f,rtl::Net& net,rtl::Inst* source,rtl::Inst* si
 }
 std::string state(SourceInputFixture& f,rtl::Net& a,rtl::Net& b) {
   std::ostringstream out;fpga::dumpNetRouteHistory(a,out);fpga::dumpNetRouteHistory(b,out);
-  for(auto& t:f.device.tile_grid)if(t.cb_type)out<<t.cb.local_busy.local.str()<<t.cb.dst_busy.jump.str()
-    <<t.cb.src_busy.jump.str()<<t.cb.joint_busy.jump.str()<<t.pin_state.leased_nodes.str();
+  for(auto& t:f.device.tile_grid)if(t.cb_type)out<<t.cb.local_busy.nodes.str()<<t.cb.dst_busy.nodes.str()
+    <<t.cb.src_busy.nodes.str()<<t.cb.joint_busy.nodes.str()<<t.pin_state.leased_nodes.str();
   return out.str();
 }
 }
@@ -181,7 +181,7 @@ void destination_prefix_alternate_output_regression(int mode)
     {54,28,0,101},
   };
   for(size_t i=1;i<path.size();++i)arc(f,path[i-1],path[i]);
-  if(mode==1)f.tile({40,30}).cb_type->local_local[128].local.clearBit(165);
+  if(mode==1)f.tile({40,30}).cb_type->local_local[128].nodes.clearBit(165);
   for(int copy=0;copy<2;++copy) {
     Route route;
     { W w;w.type=W::Type(1);w.local=156;w.pos=15;w.jump=-1;w.dst=-1;w.joint=-1;w.joint2=-1;w.from_node_type=-1;w.from_node=-1;w.to_node_type=-1;w.to_node=-1;w.shared=true;w.owns_dst=true;w.owns_landing=false;w.from={54,9};w.to={54,9};w.setEndpoint({.resource = {55,9}, .pin_dir = 1});route.push_back(w); }

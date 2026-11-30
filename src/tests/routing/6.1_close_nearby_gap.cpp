@@ -22,7 +22,7 @@ void checkNearbyGapStaysLocal()
     const auto exit = mesh.jump({5, 4}, finish, 61);
     require(decoy.jump < entry.jump, "the decoy must be enumerated before the local bridge");
     mesh.cut(task, binding, start, original[3].jump);
-    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    mesh.tile(start).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
     mesh.finalize();
 
     const auto before = work(Engine::repair_fast);
@@ -67,7 +67,7 @@ void checkReverseDepartureOrder(bool decoy_faces_anchor)
             mesh.jump(decoy_grandparent, decoy_parent, arrival, 80 + lane, lane);
     }
     mesh.cut(task, binding, start, original[3].jump);
-    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    mesh.tile(start).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
     mesh.finalize();
     auto index = mesh.router.backwardDockingIndex(finish, 10);
     pnr::Docking::prepareBackwardTrace(index);
@@ -112,7 +112,7 @@ void checkLocalSharedDepartureBeforeReverse()
     expectPath(mesh.route(sibling), sibling_path);
 
     mesh.cut(task, binding, start, original[3].jump);
-    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    mesh.tile(start).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
     mesh.finalize();
 
     auto index = pnr::buildBackwardResolveIndex(mesh.device, finish, 10);
@@ -166,7 +166,7 @@ void checkDisconnectedFreeWindowEntry()
     const auto first = mesh.jump(start, usable, landing_node, 61);
     const auto last = mesh.jump(usable, finish, 61);
     mesh.cut(task, binding, start, original[2].jump);
-    mesh.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    mesh.tile(start).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
     mesh.finalize();
 
     auto index = mesh.router.backwardDockingIndex(finish, 10);
@@ -234,7 +234,7 @@ void checkLongBridgeBehindReverseDecoy(bool enters_from_outside, bool saturated_
         }
     expected.insert(expected.end(), original.end() - 3, original.end());
     mesh.cut(task, binding, cut, cut_hop->jump);
-    mesh.tile(cut).cb_type->dst_src[landing_node].jump.clearBit(cut_hop->jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(cut_hop->jump);
     mesh.finalize();
 
     auto index = mesh.router.backwardDockingIndex(finish, 10);
@@ -315,7 +315,7 @@ void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
                 "the through branch must borrow the landing from its sibling");
         m.audit();
     }
-    m.tile(start).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    m.tile(start).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
     m.finalize();
     auto index = m.router.backwardDockingIndex({5, 5}, 10);
     size_t retained_dst_queries = 0;
@@ -448,7 +448,7 @@ void case61()
     const auto original = m.line({{1, 3}, {2, 3}, {4, 3}, {6, 3}, {7, 3}});
     const size_t binding = m.store(task, original);
     m.cut(task, binding, {4, 3}, original[3].jump);
-    m.tile({4, 3}).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    m.tile({4, 3}).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
     Route proposed{original[0], original[1], original[2],
                    m.jump({4, 3}, {5, 5}, landing_node, landing_node, 0, false, 310),
                    m.jump({5, 5}, {6, 3}, landing_node)};

@@ -1093,9 +1093,9 @@ void independent_inputs_must_not_alias_one_mandatory_joint()
     tile_type.pin_map.input_nodes[2] = NodeMask{0,1} << 91;
 
     auto cb_type = std::make_unique<fpga::CBType>("GENERIC_ROUTE");
-    cb_type->dst_joint[10].joint |= NodeMask{0,1} << 15;
-    cb_type->dst_joint[11].joint |= NodeMask{0,1} << 15;
-    cb_type->joint_local[15].local |= (NodeMask{0,1} << 90) | (NodeMask{0,1} << 91);
+    cb_type->dst_joint[10].nodes |= NodeMask{0,1} << 15;
+    cb_type->dst_joint[11].nodes |= NodeMask{0,1} << 15;
+    cb_type->joint_local[15].nodes |= (NodeMask{0,1} << 90) | (NodeMask{0,1} << 91);
     cb_type->rebuildOutgoingSrcs();
 
     fpga::Tile& tile = resetTile(tile_type);
@@ -1488,11 +1488,11 @@ void unreachable_entries_do_not_hide_mandatory_joint_in_either_order()
         auto cb_type = std::make_unique<fpga::CBType>("MATRIX_PHYSICAL_INPUTS");
         // Physical entries 10/11 require the shared joint. Unreachable entries
         // 12/13 are direct and must not make that joint appear optional.
-        cb_type->dst_joint[10].joint |= NodeMask{0,1} << 15;
-        cb_type->dst_joint[11].joint |= NodeMask{0,1} << 15;
-        cb_type->joint_local[15].local |= (NodeMask{0,1} << 90) | (NodeMask{0,1} << 91);
-        cb_type->dst_local[12].local |= NodeMask{0,1} << 90;
-        cb_type->dst_local[13].local |= NodeMask{0,1} << 91;
+        cb_type->dst_joint[10].nodes |= NodeMask{0,1} << 15;
+        cb_type->dst_joint[11].nodes |= NodeMask{0,1} << 15;
+        cb_type->joint_local[15].nodes |= (NodeMask{0,1} << 90) | (NodeMask{0,1} << 91);
+        cb_type->dst_local[12].nodes |= NodeMask{0,1} << 90;
+        cb_type->dst_local[13].nodes |= NodeMask{0,1} << 91;
         cb_type->rebuildOutgoingSrcs();
 
         fpga::Tile& tile = resetTile(tile_type);
@@ -1530,9 +1530,9 @@ void attached_resource_tiles_share_mandatory_joint_ownership()
     tile_type.pin_map.input_nodes[2] = NodeMask{0,1} << 91;
 
     auto cb_type = std::make_unique<fpga::CBType>("GENERIC_ROUTE");
-    cb_type->dst_joint[10].joint |= NodeMask{0,1} << 15;
-    cb_type->dst_joint[11].joint |= NodeMask{0,1} << 15;
-    cb_type->joint_local[15].local |= (NodeMask{0,1} << 90) | (NodeMask{0,1} << 91);
+    cb_type->dst_joint[10].nodes |= NodeMask{0,1} << 15;
+    cb_type->dst_joint[11].nodes |= NodeMask{0,1} << 15;
+    cb_type->joint_local[15].nodes |= (NodeMask{0,1} << 90) | (NodeMask{0,1} << 91);
     cb_type->rebuildOutgoingSrcs();
 
     auto [left, right] = resetTwoTiles(tile_type);
@@ -1573,9 +1573,9 @@ void exact_route_endpoint_cannot_be_hidden_by_other_route_locals()
         fpga::TILE_PIN_INPUT, 2, 101, "OTHER_MATRIX", {0, 1});
 
     auto cb_type = std::make_unique<fpga::CBType>("ROUTE_MATRIX");
-    cb_type->dst_joint[10].joint |= NodeMask{0,1} << 15;
-    cb_type->dst_joint[11].joint |= NodeMask{0,1} << 15;
-    cb_type->joint_local[15].local |= (NodeMask{0,1} << 90) | (NodeMask{0,1} << 91);
+    cb_type->dst_joint[10].nodes |= NodeMask{0,1} << 15;
+    cb_type->dst_joint[11].nodes |= NodeMask{0,1} << 15;
+    cb_type->joint_local[15].nodes |= (NodeMask{0,1} << 90) | (NodeMask{0,1} << 91);
     cb_type->rebuildOutgoingSrcs();
 
     fpga::Device& device = fpga::Device::current();
@@ -2127,9 +2127,9 @@ void first_fit_failure_restores_only_current_bunch()
 void sparse_routing_map_uses_physical_crossbar_neighbors()
 {
     fpga::CBType transit{"TRANSIT"};
-    transit.dst_src[3].jump = NodeMask{0, 3} << 7;
+    transit.dst_src[3].nodes = NodeMask{0, 3} << 7;
     fpga::CBType endpoint{"ENDPOINT_ONLY"};
-    endpoint.local_src[1].jump = NodeMask{0, 1} << 7;
+    endpoint.local_src[1].nodes = NodeMask{0, 1} << 7;
     fpga::TileType resource{"RESOURCE", 1, 0};
     resource.elements.push_back(makeElement("logic", fpga::ELEMENT_LUT5, 0));
 
@@ -2139,10 +2139,10 @@ void sparse_routing_map_uses_physical_crossbar_neighbors()
         transit.dst_joint.clear();
         transit.joint_reachable_srcs.clear();
         if (neighbors & 1) {
-            transit.dst_joint[3].joint = NodeMask{0, 1} << 2;
-            transit.joint_reachable_srcs[2].jump = NodeMask{0, 3} << 7;
+            transit.dst_joint[3].nodes = NodeMask{0, 1} << 2;
+            transit.joint_reachable_srcs[2].nodes = NodeMask{0, 3} << 7;
         } else {
-            transit.dst_src[3].jump = NodeMask{0, 3} << 7;
+            transit.dst_src[3].nodes = NodeMask{0, 3} << 7;
         }
         fpga::Device device;
         // Vary the size to invalidate the existing crossbar-owner lookup cache.
@@ -2263,18 +2263,18 @@ void sparse_bridge_preserves_packing_capacity()
                 }
                 for (int exit = 0; exit < 14; ++exit) {
                     if (via_joint && exit != lane) {
-                        switchbox.dst_joint[dst].joint.setBit(joint);
-                        switchbox.joint_src[joint].jump.setBit(200 + exit);
-                    } else switchbox.dst_src[dst].jump.setBit(200 + exit);
+                        switchbox.dst_joint[dst].nodes.setBit(joint);
+                        switchbox.joint_src[joint].nodes.setBit(200 + exit);
+                    } else switchbox.dst_src[dst].nodes.setBit(200 + exit);
                 }
                 if (via_joint) {
                     switchbox.rememberNodeName(fpga::CB_NODE_JOINT, joint, "FILL_SWITCH_LINK_" + std::to_string(lane));
                     bridge.rememberNodeName(fpga::CB_NODE_JOINT, joint, "FILL_LINK_" + std::to_string(lane));
-                    bridge.dst_joint[dst].joint.setBit(joint);
-                    bridge.joint_src[joint].jump.setBit(src);
+                    bridge.dst_joint[dst].nodes.setBit(joint);
+                    bridge.joint_src[joint].nodes.setBit(src);
                 }
                 // A redundant joint path to the same exit must not imply branching capacity.
-                bridge.dst_src[dst].jump.setBit(src);
+                bridge.dst_src[dst].nodes.setBit(src);
             }
             switchbox.ensureDerivedMasks();
             bridge.ensureDerivedMasks();
@@ -2351,9 +2351,9 @@ void sparse_bridge_preserves_packing_capacity()
             // The eventual fix must classify the bridge, not delete its routable lanes.
             for (int lane = 0; lane < 14; ++lane) {
                 const NodeMask expected = NodeMask{0, 1} << (200 + lane);
-                require((via_joint ? bridge.joint_src[300 + lane].jump : bridge.dst_src[100 + lane].jump) == expected,
+                require((via_joint ? bridge.joint_src[300 + lane].nodes : bridge.dst_src[100 + lane].nodes) == expected,
                     "sparse classification discarded or broadened a bridge lane");
-                if (via_joint) require(bridge.dst_joint[100 + lane].joint == (NodeMask{0, 1} << (300 + lane)),
+                if (via_joint) require(bridge.dst_joint[100 + lane].nodes == (NodeMask{0, 1} << (300 + lane)),
                     "sparse classification changed the bridge joint entrance");
             }
         }
@@ -2401,7 +2401,7 @@ void packing_input_demand_reservation(bool shared_crossbar)
     NodeMask arrivals;
     for (int dst = 0; dst < 9; ++dst) {
         arrivals.setBit(dst);
-        cb->dst_local[dst].local.setBit(90);
+        cb->dst_local[dst].nodes.setBit(90);
     }
     cb->dst_by_src[7].push_back({{1, 0}, 0, arrivals, {}, true});
     auto [left, right] = resetTwoTiles(type);

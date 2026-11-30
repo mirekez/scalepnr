@@ -87,7 +87,7 @@ void checkLaterGrounding(bool direct, bool relocate, bool typed = false)
     expectPath(mesh.route(retained), trunk);
     if (typed)
         for (int joint : grounding_joints)
-            require(mesh.tile(target).cb.joint_busy.jump.testBit(joint),
+            require(mesh.tile(target).cb.joint_busy.nodes.testBit(joint),
                     "the new Fanout branch must lease every typed Grounding JOINT");
     mesh.audit();
 }

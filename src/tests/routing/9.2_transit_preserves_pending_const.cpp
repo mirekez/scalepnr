@@ -37,7 +37,7 @@ void checkTransit(bool backward)
     mesh.finalize();
     tile.invalidatePlacementCaches();
     require(packedInputJointReservations(tile).testBit(required_joint) &&
-                !tile.cb.joint_busy.jump.testBit(required_joint),
+                !tile.cb.joint_busy.nodes.testBit(required_joint),
             "the unbound Const input must reserve its only JOINT without leasing it");
 
     if (backward)

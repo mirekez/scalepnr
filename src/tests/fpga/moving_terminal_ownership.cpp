@@ -11,7 +11,7 @@ void moving_foreign_terminal_reservation() {
   auto &target = f.tile({0, 0});
   f.edge({7, 0}, {0, 0}, 141, 2800, 2900, true);
   f.terminal({0, 0}, 2900, 90);
-  target.cb_type->local_local[90].local.setBit(87);
+  target.cb_type->local_local[90].nodes.setBit(87);
   for (auto &cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
   f.device.rebuildIncomingDstMasks();
 
@@ -50,7 +50,7 @@ void moving_root_local_input_pin_lease() {
   tile.cb_type->local_input_nodes.setBit(141);
   f.edge({7, 0}, {0, 0}, 141, 3301, 3302, true);
   f.terminal({0, 0}, 3302, 87);
-  tile.cb_type->dst_local[3300].local.setBit(141);
+  tile.cb_type->dst_local[3300].nodes.setBit(141);
   f.edge({1, 0}, {7, 0}, 3350, 3303, 3300);
   for (auto &cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
   f.device.rebuildIncomingDstMasks();
@@ -99,7 +99,7 @@ void moving_same_binding_fork_boundary_owner() {
       "same_binding_fork_boundary");
   fpga::registerNetRouteTiles(*f.signal, f.source->wires[old_storage], old_binding);
   auto &boundary = f.tile({1, 0});
-  require(boundary.cb.dst_busy.jump.testBit(220) &&
+  require(boundary.cb.dst_busy.nodes.testBit(220) &&
               f.source->wires[old_storage][2].owns_dst,
           "original TRANSIT does not own the boundary DST");
   f.auditAll();
@@ -126,7 +126,7 @@ void moving_same_binding_fork_boundary_owner() {
   require(replacement == old_binding && f.signal->routes.size() == 1 &&
               f.source->wires[old_storage].empty(),
           "replacement did not transfer the exact incomplete binding");
-  require(boundary.cb.dst_busy.jump.testBit(220),
+  require(boundary.cb.dst_busy.nodes.testBit(220),
           "same-binding replacement released the fork's incoming DST");
   auto owners = fpga::findNetOwnersByNode(boundary, fpga::CB_NODE_DST, 220);
   require(owners.size() == 1 && owners.front().net == f.signal &&

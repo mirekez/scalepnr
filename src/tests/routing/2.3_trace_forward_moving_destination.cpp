@@ -18,7 +18,7 @@ static void checkMarkedJumpToAlternateGrounding()
     mesh.ground(expected, alternate, arrival);
     mesh.finalize();
     auto &driver = mesh.tile(source);
-    driver.cb.src_deadend.jump.setBit(expected.front().jump);
+    driver.cb.src_deadend.nodes.setBit(expected.front().jump);
 
     Tile *mapped[] = {&mesh.tile(preferred), &mesh.tile(alternate)};
     pnr::Docking docking{[&](Tile &tile, int dst, bool owns_dst, Route &terminal)
@@ -35,7 +35,7 @@ static void checkMarkedJumpToAlternateGrounding()
         preferred, nullptr, nullptr, {}, Engine::moving_destination);
     require(traced.success, "learned transit mark blocked Grounding on the alternate mapped Crossbar");
     expectPath(traced.fragments, expected);
-    require(driver.cb.src_deadend.jump.testBit(expected.front().jump),
+    require(driver.cb.src_deadend.nodes.testBit(expected.front().jump),
             "Grounding changed the learned transit mark");
     mesh.audit();
 }
@@ -109,7 +109,7 @@ void case23()
 
     constexpr int selected_dst = 37;
     const auto preferred = m.jump(branch, rejected, landing_node);
-    const int occupied_exit = m.tile(rejected).cb.src_busy.jump.firstSetBit();
+    const int occupied_exit = m.tile(rejected).cb.src_busy.nodes.firstSetBit();
     require(occupied_exit >= 0, "the rejected Crossbar needs an occupied exit");
     m.arc(rejected, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_SRC, occupied_exit);
     Route proposed{m.jump(branch, detour, landing_node),

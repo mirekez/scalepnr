@@ -243,26 +243,26 @@ void Mesh::arc(Coord at, fpga::CBNodeNameType from_type, int from,
     switch (from_type)
     {
     case CB_NODE_LOCAL:
-        if (to_type == CB_NODE_SRC) cb.local_src[from].jump.setBit(to);
-        else if (to_type == CB_NODE_LOCAL) cb.local_local[from].local.setBit(to);
-        else if (to_type == CB_NODE_JOINT) cb.local_joint[from].joint.setBit(to);
+        if (to_type == CB_NODE_SRC) cb.local_src[from].nodes.setBit(to);
+        else if (to_type == CB_NODE_LOCAL) cb.local_local[from].nodes.setBit(to);
+        else if (to_type == CB_NODE_JOINT) cb.local_joint[from].nodes.setBit(to);
         else require(false, "unsupported LOCAL arc");
         break;
     case CB_NODE_DST:
-        if (to_type == CB_NODE_SRC) cb.dst_src[from].jump.setBit(to);
-        else if (to_type == CB_NODE_LOCAL) cb.dst_local[from].local.setBit(to);
-        else if (to_type == CB_NODE_JOINT) cb.dst_joint[from].joint.setBit(to);
+        if (to_type == CB_NODE_SRC) cb.dst_src[from].nodes.setBit(to);
+        else if (to_type == CB_NODE_LOCAL) cb.dst_local[from].nodes.setBit(to);
+        else if (to_type == CB_NODE_JOINT) cb.dst_joint[from].nodes.setBit(to);
         else require(false, "unsupported DST arc");
         break;
     case CB_NODE_JOINT:
-        if (to_type == CB_NODE_SRC) cb.joint_src[from].jump.setBit(to);
-        else if (to_type == CB_NODE_LOCAL) cb.joint_local[from].local.setBit(to);
-        else if (to_type == CB_NODE_JOINT) cb.joint_joint[from].joint.setBit(to);
+        if (to_type == CB_NODE_SRC) cb.joint_src[from].nodes.setBit(to);
+        else if (to_type == CB_NODE_LOCAL) cb.joint_local[from].nodes.setBit(to);
+        else if (to_type == CB_NODE_JOINT) cb.joint_joint[from].nodes.setBit(to);
         else require(false, "unsupported JOINT arc");
         break;
     case CB_NODE_SRC:
         require(to_type == CB_NODE_JOINT, "unsupported intra-Crossbar SRC arc");
-        cb.src_joint[from].joint.setBit(to);
+        cb.src_joint[from].nodes.setBit(to);
         break;
     default:
         require(false, "unsupported Crossbar arc");
@@ -302,12 +302,12 @@ Wire Mesh::jump(Coord from, Coord to, int input, int dst, int lane,
         mapping.delta = delta;
         mapping.target_tile_coord = true;
         mapping.target_cb_type_id = landing.cb_type->type_id;
-        mapping.dsts.jump.setBit(dst);
+        mapping.dsts.nodes.setBit(dst);
         mappings.push_back(std::move(mapping));
     }
 
     require(mappings.size() == 1 && mappings.front().delta == delta &&
-                mappings.front().dsts.jump.testBit(dst), "conflicting fixture jump");
+                mappings.front().dsts.nodes.testBit(dst), "conflicting fixture jump");
     Wire wire;
     wire.from = from;
     wire.to = to;
@@ -440,9 +440,9 @@ void Mesh::audit()
     for (auto &at : device.tile_grid)
     {
         const int lane = fpga::jumpIndexForDelta((at.coord.x ^ 1) - at.coord.x, 0, 15);
-        require(at.cb.src_busy.jump.testBit(lane) &&
-                    at.cb.dst_busy.jump.testBit(background_dst) &&
-                    at.cb.joint_busy.jump.testBit(background_joint) &&
+        require(at.cb.src_busy.nodes.testBit(lane) &&
+                    at.cb.dst_busy.nodes.testBit(background_dst) &&
+                    at.cb.joint_busy.nodes.testBit(background_joint) &&
                     at.isPinNodeLeased(background_input),
                 "the protected background route lost a lease");
         std::ostringstream detail;

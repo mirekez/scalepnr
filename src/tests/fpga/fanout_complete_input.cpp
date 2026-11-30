@@ -104,9 +104,9 @@ struct Fixture {
   void arc(const Node &a,const Node &b) {
     name(a);name(b);auto &cb=*tile(a.c).cb_type;
     if(a.kind==fpga::CB_NODE_SRC&&b.kind==fpga::CB_NODE_DST) {
-      for(const auto &j:cb.dst_by_src[a.id])if(j.delta.x==b.c.x-a.c.x&&j.delta.y==b.c.y-a.c.y&&j.dsts.jump.testBit(b.id))return;
+      for(const auto &j:cb.dst_by_src[a.id])if(j.delta.x==b.c.x-a.c.x&&j.delta.y==b.c.y-a.c.y&&j.dsts.nodes.testBit(b.id))return;
       fpga::CBType::ResolvedJump j{};j.delta=b.c-a.c;j.target_tile_coord=true;j.target_cb_type_id=0;
-      j.dsts.jump.setBit(b.id);cb.dst_by_src[a.id].push_back(j);return;
+      j.dsts.nodes.setBit(b.id);cb.dst_by_src[a.id].push_back(j);return;
     }
     if(a.kind==fpga::CB_NODE_LOCAL&&(a.c.x!=b.c.x||a.c.y!=b.c.y)) {
       fpga::CBType::ResolvedLocal j{};j.delta=b.c-a.c;j.target_cb_type_id=0;
@@ -114,16 +114,16 @@ struct Fixture {
       cb.local_by_local[a.id].push_back(j);return;
     }
     require(a.c.x==b.c.x&&a.c.y==b.c.y,"unexpected cross-Tile arc");
-    if(a.kind==0&&b.kind==3)cb.local_src[a.id].jump.setBit(b.id);
-    else if(a.kind==0&&b.kind==0)cb.local_local[a.id].local.setBit(b.id);
-    else if(a.kind==0&&b.kind==1)cb.local_joint[a.id].joint.setBit(b.id);
-    else if(a.kind==4&&b.kind==3)cb.dst_src[a.id].jump.setBit(b.id);
-    else if(a.kind==4&&b.kind==0)cb.dst_local[a.id].local.setBit(b.id);
-    else if(a.kind==4&&b.kind==1)cb.dst_joint[a.id].joint.setBit(b.id);
-    else if(a.kind==3&&b.kind==1)cb.src_joint[a.id].joint.setBit(b.id);
-    else if(a.kind==1&&b.kind==3)cb.joint_src[a.id].jump.setBit(b.id);
-    else if(a.kind==1&&b.kind==0)cb.joint_local[a.id].local.setBit(b.id);
-    else if(a.kind==1&&b.kind==1)cb.joint_joint[a.id].joint.setBit(b.id);
+    if(a.kind==0&&b.kind==3)cb.local_src[a.id].nodes.setBit(b.id);
+    else if(a.kind==0&&b.kind==0)cb.local_local[a.id].nodes.setBit(b.id);
+    else if(a.kind==0&&b.kind==1)cb.local_joint[a.id].nodes.setBit(b.id);
+    else if(a.kind==4&&b.kind==3)cb.dst_src[a.id].nodes.setBit(b.id);
+    else if(a.kind==4&&b.kind==0)cb.dst_local[a.id].nodes.setBit(b.id);
+    else if(a.kind==4&&b.kind==1)cb.dst_joint[a.id].nodes.setBit(b.id);
+    else if(a.kind==3&&b.kind==1)cb.src_joint[a.id].nodes.setBit(b.id);
+    else if(a.kind==1&&b.kind==3)cb.joint_src[a.id].nodes.setBit(b.id);
+    else if(a.kind==1&&b.kind==0)cb.joint_local[a.id].nodes.setBit(b.id);
+    else if(a.kind==1&&b.kind==1)cb.joint_joint[a.id].nodes.setBit(b.id);
     else require(false,"unexpected arc kind");
     cb.rememberConnName(static_cast<fpga::CBNodeNameType>(a.kind),a.id,
         static_cast<fpga::CBNodeNameType>(b.kind),b.id,
@@ -176,9 +176,9 @@ struct Fixture {
     auto lease=[&](Coord c,int kind,int id) {
       // The recorded source LOCAL is an unleased source reference.
       if(c.x==50&&c.y==8&&kind==0&&id==154)return;
-      auto &t=tile(c);if(kind==0)t.cb.local_busy.local.setBit(id);
-      else if(kind==1)t.cb.joint_busy.jump.setBit(id);
-      else if(kind==3)t.cb.src_busy.jump.setBit(id);else if(kind==4)t.cb.dst_busy.jump.setBit(id);
+      auto &t=tile(c);if(kind==0)t.cb.local_busy.nodes.setBit(id);
+      else if(kind==1)t.cb.joint_busy.nodes.setBit(id);
+      else if(kind==3)t.cb.src_busy.nodes.setBit(id);else if(kind==4)t.cb.dst_busy.nodes.setBit(id);
     };
     for(const auto &w:r) {
       if(w.type==Wire::WIRE_TILE_PIN&&w.endpoint().pin_dir==fpga::TILE_PIN_INPUT){lease(w.from,0,w.local);tile(w.from).pin_state.leased_nodes.setBit(w.local);}
@@ -203,7 +203,7 @@ struct Fixture {
 void fanout_complete_input_regression(int mode, int moving_context) {
   debug_level=1;Fixture f(mode);f.audit();
   require(f.sink->tile->getPinNodes("FDRE","CE",2).testBit(40),"fixture lost target pin mapping");
-  if(mode!=2)require(f.sink->tile->cb_type->dsts_reaching_local[40].jump.firstSetBit()>=0,
+  if(mode!=2)require(f.sink->tile->cb_type->dsts_reaching_local[40].nodes.firstSetBit()>=0,
       "fixture lost terminal entry topology");
   require(fpga::isRouteComplete(f.owner->wires.front())&&fpga::isRouteComplete(f.replica->wires.front()),"missing complete siblings");
   const Route owner_before=f.owner->wires.front(),replica_before=f.replica->wires.front();
@@ -272,7 +272,7 @@ void fanout_complete_input_regression(int mode, int moving_context) {
   require(fpga::isRouteComplete(route),"repair left a gap");
   require(f.net->routes.size()==3&&same_path(route,f.owner->wires.front()),"repair did not reuse the complete input path");
   require(fpga::isRouteComplete(f.owner->wires.front())&&fpga::isRouteComplete(f.replica->wires.front()),"repair damaged siblings");
-  require(!f.device.getTile(11,15)->cb.dst_busy.jump.testBit(3619),"abandoned private prefix lease remains");
+  require(!f.device.getTile(11,15)->cb.dst_busy.nodes.testBit(3619),"abandoned private prefix lease remains");
   require(f.source->coord==Coord{50,8}&&f.sink->coord==Coord{12,18}&&f.sink->pos==2,"fixed endpoint moved");
   std::ostringstream completed;fpga::dumpNetRouteHistory(*f.net,completed);
   const auto stored=f.sink->wires.size();

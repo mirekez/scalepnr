@@ -54,7 +54,7 @@ void case12RootTimeout()
             "a reverse root timeout prevented the alternate Grounding ingress");
     expectPath(recovered.fragments, expected);
     require(!mesh.tile(sink).isPinNodeLeased(input_local) &&
-            !mesh.tile(sink).cb.dst_busy.jump.testBit(landing_node),
+            !mesh.tile(sink).cb.dst_busy.nodes.testBit(landing_node),
             "an expired ingress kept its search leases");
 
     cancel_on_slow = true;

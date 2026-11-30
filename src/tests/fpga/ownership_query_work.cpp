@@ -74,16 +74,16 @@ struct Fixture {
       for (const auto &w : route) {
         auto &at = device.tile_grid[w.from.x];
         if (w.type == fpga::Wire::WIRE_CROSSBAR && w.owns_landing)
-          device.tile_grid[w.to.x].cb.dst_busy.jump.setBit(w.dst);
+          device.tile_grid[w.to.x].cb.dst_busy.nodes.setBit(w.dst);
         if (w.shared) continue;
         if (w.type == fpga::Wire::WIRE_ROUTE_EDGE) {
-          at.cb.local_busy.local.setBit(w.to_node);
+          at.cb.local_busy.nodes.setBit(w.to_node);
         } else {
-          at.cb.src_busy.jump.setBit(w.jump);
-          at.cb.joint_busy.jump.setBit(w.joint);
-          at.cb.joint_busy.jump.setBit(w.joint2);
-          if (!w.pos) at.cb.local_busy.local.setBit(w.local);
-          else if (w.owns_dst) at.cb.dst_busy.jump.setBit(w.local);
+          at.cb.src_busy.nodes.setBit(w.jump);
+          at.cb.joint_busy.nodes.setBit(w.joint);
+          at.cb.joint_busy.nodes.setBit(w.joint2);
+          if (!w.pos) at.cb.local_busy.nodes.setBit(w.local);
+          else if (w.owns_dst) at.cb.dst_busy.nodes.setBit(w.local);
         }
       }
     }
@@ -152,7 +152,7 @@ void ownership_query_work_regression() {
   // query object must not keep the released owner alive.
   require(fpga::unrouteNetRoute(f.net, 2), "test route was not unrouted");
   require(!mutation_queries.allMatch(tile, fpga::CB_NODE_SRC, 2, accept) &&
-          !tile.cb.src_busy.jump.testBit(2), "unroute left a cached owner or lease");
+          !tile.cb.src_busy.nodes.testBit(2), "unroute left a cached owner or lease");
   // Re-publication can change vector storage and binding lookup indexes.
   // An existing query must see the new owner without remembering pointers.
   f.sinks[2].wires[0] = f.sinks[3].wires[0];
@@ -202,11 +202,11 @@ void ownership_query_work_regression() {
   transit.to = f.device.tile_grid[65].coord;
   transit.jump = 117; transit.dst = 118;
   route.push_back(transit);
-  tile.cb.dst_busy.jump.setBit(110); tile.cb.dst_busy.jump.setBit(116);
-  tile.cb.joint_busy.jump.setBit(111); tile.cb.joint_busy.jump.setBit(114);
-  tile.cb.local_busy.local.setBit(112); tile.cb.local_busy.local.setBit(113);
-  tile.cb.src_busy.jump.setBit(115);
-  tile.cb.src_busy.jump.setBit(117);
+  tile.cb.dst_busy.nodes.setBit(110); tile.cb.dst_busy.nodes.setBit(116);
+  tile.cb.joint_busy.nodes.setBit(111); tile.cb.joint_busy.nodes.setBit(114);
+  tile.cb.local_busy.nodes.setBit(112); tile.cb.local_busy.nodes.setBit(113);
+  tile.cb.src_busy.nodes.setBit(115);
+  tile.cb.src_busy.nodes.setBit(117);
   fpga::registerNetRouteTilesFrom(f.net, route, first, 2);
   const auto transit_owners = fpga::findNetOwnersByNode(tile, fpga::CB_NODE_DST, 110, true);
   require(transit_owners.size() == 1 && transit_owners.front().binding_index == 2,

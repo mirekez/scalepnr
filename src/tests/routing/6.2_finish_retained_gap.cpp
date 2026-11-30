@@ -15,7 +15,7 @@ void checkGapDoesNotRestartAtDriver()
     const auto original = m.line({{0, 3}, {1, 3}, {3, 3}, {7, 3}, {9, 3}});
     const size_t binding = m.store(task, original);
     m.cut(task, binding, {3, 3}, original[3].jump);
-    m.tile({3, 3}).cb_type->dst_src[landing_node].jump.clearBit(original[3].jump);
+    m.tile({3, 3}).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
     m.jump({0, 3}, {2, 5}, output_local, landing_node, 1, true);
     m.jump({2, 5}, {5, 5}, landing_node);
     m.jump({5, 5}, {7, 3}, landing_node);
@@ -50,7 +50,7 @@ void checkSiblingLandingOutsideGap()
     const size_t binding = mesh.store(task, original);
     const size_t sibling_binding = mesh.store(sibling, through);
     mesh.cut(task, binding, fork, original[2].jump);
-    mesh.tile(fork).cb_type->dst_src[landing_node].jump.clearBit(original[2].jump);
+    mesh.tile(fork).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
     mesh.finalize();
 
     const Route cut_route = mesh.route(task);
@@ -74,7 +74,7 @@ void checkExactGapBypass()
     const auto original = mesh.line({{2, 3}, {3, 3}, {4, 3}, {7, 3}, {8, 3}});
     const size_t binding = mesh.store(task, original);
     mesh.cut(task, binding, {7, 3}, original[4].jump);
-    mesh.tile({7, 3}).cb_type->dst_src[landing_node].jump.clearBit(original[4].jump);
+    mesh.tile({7, 3}).cb_type->dst_src[landing_node].nodes.clearBit(original[4].jump);
 
     constexpr int bypass_joint = 44;
     Route bypass{original[0], original[1], original[2], original[3],
@@ -117,7 +117,7 @@ void checkGapDoesNotRewindPrefix(bool retain_island)
         : mesh.line({source, fork, {4, 2}, cut_tile, sink});
     const size_t binding = mesh.store(task, old);
     mesh.cut(task, binding, cut_tile, old[4].jump);
-    mesh.tile(cut_tile).cb_type->dst_src[landing_node].jump.clearBit(old[4].jump);
+    mesh.tile(cut_tile).cb_type->dst_src[landing_node].nodes.clearBit(old[4].jump);
     mesh.jump(fork, relay, landing_node, 42, 3);
     mesh.jump(relay, retain_island ? island : sink, 42,
               retain_island ? landing_node : 41, 4);

@@ -91,9 +91,9 @@ void repair_trace_snapshots_regression()
                 "ownership revision retained stale snapshot");
         // Persistent marks also belong in the snapshot, even without lease
         // edits.
-        require(!f.tile({7, 0}).cb.src_deadend.jump.testBit(4095),
+        require(!f.tile({7, 0}).cb.src_deadend.nodes.testBit(4095),
                 "diagnostic deadend bit was already set");
-        f.tile({7, 0}).cb.src_deadend.jump.setBit(4095);
+        f.tile({7, 0}).cb.src_deadend.nodes.setBit(4095);
         trace.snapshot(f.tile({7, 0}));
         require(count(out.str(), "SNAPSHOT_BEGIN") == snapshots + 2,
                 "changed deadend mask was hidden");

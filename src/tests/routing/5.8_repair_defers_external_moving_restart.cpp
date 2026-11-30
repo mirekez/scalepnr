@@ -24,7 +24,7 @@ void case58()
     router.moving_focus_inst = &focus;
     pnr::MovingStageState<Task> moving;
     require(router.queueRepairRestart(task), "the failed Repair did not release the source tree");
-    mesh.tile(old).cb_type->local_src[output_local].jump.clearBit(original[1].jump);
+    mesh.tile(old).cb_type->local_src[output_local].nodes.clearBit(original[1].jump);
     mesh.finalize();
     router.pending_route_todo.push_back(task);
 

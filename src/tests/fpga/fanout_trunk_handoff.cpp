@@ -93,9 +93,9 @@ struct Fixture {
     edge({1,1},{2,1},200,246,20);
     auto &cross=*device.getTile(1,1)->cb_type;
     if(!takeoff) {
-      cross.dst_src[200].jump.clearBit(246);
-      cross.dst_joint[200].joint.setBit(33);
-      cross.joint_src[33].jump.setBit(246);
+      cross.dst_src[200].nodes.clearBit(246);
+      cross.dst_joint[200].nodes.setBit(33);
+      cross.joint_src[33].nodes.setBit(246);
       name(*device.getTile(1,1),fpga::CB_NODE_JOINT,33);
     }
     edge({2,1},{3,1},20,140,220);
@@ -120,8 +120,8 @@ struct Fixture {
       edge({2,1},{6,1},20,142,222); terminal({6,1},222);
     } else {
       edge({0,0},{1,1},300,110,201,true);
-      cross.dst_joint[201].joint.setBit(33);
-      cross.joint_local[33].local.setBit(80);
+      cross.dst_joint[201].nodes.setBit(33);
+      cross.joint_local[33].nodes.setBit(80);
     }
     for (auto &cb:device.cb_types) cb.rebuildOutgoingSrcs();
     device.rebuildIncomingDstMasks();
@@ -136,15 +136,15 @@ struct Fixture {
     auto &cb=*t.cb_type;
     name(t,takeoff?fpga::CB_NODE_LOCAL:fpga::CB_NODE_DST,input);
     name(t,fpga::CB_NODE_SRC,src); name(to,fpga::CB_NODE_DST,dst);
-    if(takeoff) cb.local_src[input].jump.setBit(src);
-    else cb.dst_src[input].jump.setBit(src);
+    if(takeoff) cb.local_src[input].nodes.setBit(src);
+    else cb.dst_src[input].nodes.setBit(src);
     fpga::CBType::ResolvedJump jump{};
     jump.delta=b-a; jump.target_tile_coord=true;
-    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.jump.setBit(dst);
+    jump.target_cb_type_id=to.cb_type->type_id; jump.dsts.nodes.setBit(dst);
     cb.dst_by_src[src].push_back(jump);
   }
   void terminal(fpga::Coord c,int dst) {
-    device.getTile(c.x,c.y)->cb_type->dst_local[dst].local.setBit(80);
+    device.getTile(c.x,c.y)->cb_type->dst_local[dst].nodes.setBit(80);
   }
   rtl::Inst *cell(const std::string &name,fpga::Coord c) {
     auto &type=cells.emplace_back(); type.name=name; type.type="LUT6";
@@ -206,8 +206,8 @@ struct Fixture {
       auto *seed=route(*request,*request_seed);
       require(seed && fpga::isRouteComplete(*seed),"requester's seed was damaged");
     }
-    require(device.getTile(1,1)->cb.src_busy.jump.testBit(180) &&
-            device.getTile(1,2)->cb.src_busy.jump.testBit(181),"repair did not use the bypass");
+    require(device.getTile(1,1)->cb.src_busy.nodes.testBit(180) &&
+            device.getTile(1,2)->cb.src_busy.nodes.testBit(181),"repair did not use the bypass");
     require(source->tile.peer==device.getTile(0,1) && first->tile.peer==device.getTile(3,1) &&
             second->tile.peer==device.getTile(4,1) && request_source->tile.peer==device.getTile(takeoff?1:0,takeoff?1:0) &&
             request_sink->tile.peer==device.getTile(takeoff?6:1,1),"routing moved a fixed endpoint");

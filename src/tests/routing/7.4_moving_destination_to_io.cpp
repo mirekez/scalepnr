@@ -23,7 +23,7 @@ void routeToIo(bool has_takeoff)
     auto task = m.task(net, driver, sink, "I");
     const auto proposed = m.line({selected, {6, 2}, io});
     if (!has_takeoff)
-        m.tile(selected).cb_type->local_src[output_local].jump.clearBit(proposed[1].jump);
+        m.tile(selected).cb_type->local_src[output_local].nodes.clearBit(proposed[1].jump);
     m.finalize();
     m.router.moving_stage = true;
     const auto before = work(Engine::moving_trunk);

@@ -60,7 +60,7 @@ void checkDriverPlacement()
     const auto proposed = m.line({selected, {4, 5}, transit, sink});
     const auto &departure = proposed[1];
     auto &tile = m.tile(selected);
-    tile.cb_type->local_src[output_local].jump = {};
+    tile.cb_type->local_src[output_local].nodes = {};
     constexpr int first = 72, relay = 73, last = 74;
     m.arc(selected, fpga::CB_NODE_LOCAL, output_local, fpga::CB_NODE_JOINT, first);
     m.arc(selected, fpga::CB_NODE_JOINT, first, fpga::CB_NODE_LOCAL, relay);

@@ -90,7 +90,7 @@ void destination_input_preemption_regression(int mode) {
   else crossing.insert(crossing.end(),{contested,continuation,f.terminal(vb,3003,87)});
   crossing.push_back(f.pin(vb,87,false));
   if(disconnected || repeated) {
-    f.tile(good).cb_type->dst_local[1905].local.clearBit(132);
+    f.tile(good).cb_type->dst_local[1905].nodes.clearBit(132);
     f.edge(vb,good,2400,2401,2402);f.terminal(good,2402,132);
   }
   // Example 047: native samples caught repeated prepareInputRoute calls in
@@ -110,7 +110,7 @@ void destination_input_preemption_regression(int mode) {
       t.tile_type=&tt;t.cb_type=t.cb.type=&cb;
     }
     const int lanes=saturated?2048:128,base=saturated?0:2048;
-    if(saturated)f.tile(good).cb_type->dst_local[1905].local.clearBit(132);
+    if(saturated)f.tile(good).cb_type->dst_local[1905].nodes.clearBit(132);
     for(int lane=0;lane<lanes;++lane) {
       const int n=base+lane;
       // Preserve existing control/output jumps and do not recreate the
@@ -141,9 +141,9 @@ void destination_input_preemption_regression(int mode) {
     f.edge(good,region.front(),1905,2700,2000);
     for(size_t i=0;i<region.size();++i) {
       auto at=region[i];auto& cb=*f.tile(at).cb_type;
-      cb.dst_joint[2000].joint.setBit(100);SourceInputFixture::name(f.tile(at),fpga::CB_NODE_JOINT,100);
-      for(int j=100;j<111;++j){cb.joint_joint[j].joint.setBit(j+1);SourceInputFixture::name(f.tile(at),fpga::CB_NODE_JOINT,j+1);}
-      for(int local=200;local<210;++local){cb.joint_local[111].local.setBit(local);SourceInputFixture::name(f.tile(at),fpga::CB_NODE_LOCAL,local);}
+      cb.dst_joint[2000].nodes.setBit(100);SourceInputFixture::name(f.tile(at),fpga::CB_NODE_JOINT,100);
+      for(int j=100;j<111;++j){cb.joint_joint[j].nodes.setBit(j+1);SourceInputFixture::name(f.tile(at),fpga::CB_NODE_JOINT,j+1);}
+      for(int local=200;local<210;++local){cb.joint_local[111].nodes.setBit(local);SourceInputFixture::name(f.tile(at),fpga::CB_NODE_LOCAL,local);}
       if(i+1<region.size())f.edge(at,region[i+1],2000,2001,2000);
     }
     for(int y=3;y<=15;++y) {
@@ -212,7 +212,7 @@ void destination_input_preemption_regression(int mode) {
     require(binding.owner && complete(*victim,vs) && r.repair_restart_todo.empty(),
             "exact GAP Repair did not finish the displaced transit within the move");
     const auto &repaired = binding.owner->wires.at(binding.route_index);
-    require(f.tile(va).cb.src_busy.jump.testBit(3000) &&
+    require(f.tile(va).cb.src_busy.nodes.testBit(3000) &&
                 f.tile(vb).isPinNodeLeased(87) &&
                 std::ranges::any_of(repaired, [&](const fpga::Wire &wire) {
                     return wire.from == old && wire.to == vb && wire.jump == 3004 &&

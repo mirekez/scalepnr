@@ -63,8 +63,8 @@ void case728()
     mesh.tile(rejected).packing_input_limit = 3;
     mesh.tile(selected).packing_input_limit = 2;
     mesh.store(peer, peer_path);
-    require(peer_tile.cb.local_busy.local.testBit(occupied) &&
-                !peer_tile.cb.local_busy.local.testBit(required),
+    require(peer_tile.cb.local_busy.nodes.testBit(occupied) &&
+                !peer_tile.cb.local_busy.nodes.testBit(required),
             "fixture must leave exactly one free Const relay");
     require(mesh.router.routeDistributedLocalTask(reset) &&
                 mesh.router.routeDistributedLocalTask(remote_reset),
