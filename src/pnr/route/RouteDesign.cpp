@@ -6661,13 +6661,12 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                 "affected={}, reason='{}'",
                 task.net_name, task_complete, affected.size(), reason);
 
-            // The initial placed probe ran without preemption. After the sink
-            // search exhausts, a Fanout can keep both placements if it proves a cut.
-            if (!task_complete && task.fanout && route_preemption_enabled &&
-                !routeStageSearchCancelled())
+            // The first placed probe ran without preemption. After the sink
+            // search exhausts, keep both placements if we can prove a cut.
+            if (!task_complete && route_preemption_enabled && !routeStageSearchCancelled())
             {
                 task_complete = traceMovingConnection(*this, task, true);
-                PNR_LOG1("ROUT", "Whole task placed Fanout recovery: net='{}', complete={}",
+                PNR_LOG1("ROUT", "Whole task placed recovery: net='{}', complete={}",
                          task.net_name, task_complete);
             }
             if (task_complete)
@@ -6676,7 +6675,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                     findBoundRoute(task.net, task.from, task.to, task.from_port,
                                    task.to_port, task.net_name);
                 PNR_ASSERT(finished && routeIsComplete(*finished),
-                           "whole-task Fanout recovery or destination routing returned an "
+                           "whole-task placed recovery or destination routing returned an "
                            "unfinished connection");
                 task.search.clear();
                 route_changed = route_progress = true;
@@ -6772,9 +6771,10 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     return true;
 }
-// Complete a task through placed routing, eligible endpoint moves or placed Fanout recovery.
+// Complete a task through placed routing, eligible endpoint moves or placed recovery with preemption.
 // Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(), with
 // calls in 7.21_moving_keeps_driver_probe_after_retained_limit.cpp, 7.26_moving_recovers_placed_fanout.cpp,
+// 7.29_moving_recovers_placed_generic.cpp,
 // 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
 // 7.7_nested_trunk_displaced_fanout.cpp, 7.8_restore_takeoff_after_failed_repair.cpp, arena_test.cpp, basic_transit_local.cpp, fanout_local_trunk.cpp,
 // fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp, moving_foreign_victim.cpp,
