@@ -2592,8 +2592,21 @@ bool RouteDesign::movingTrunkWasReleased(const RouteTask &task) const
            !sourceTreeHasCompleteExit(*task.from, task.from_port);
 }
 
-// Check whether this driver has neither a committed nor a free Takeoff at its placement.
-// Called by performMovingRelocation() and routeTaskOrFail(), with calls in 7.8_restore_takeoff_after_failed_repair.cpp, moving_test.cpp and source_candidate_inputs.cpp.
+// Resolve the placement owner of a physical driver, including a generated passthrough.
+// Called by movingSourceNeedsRelocation(), moveInputSources(), driverMoving() and performMovingRelocation().
+static rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver)
+{
+    return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *
+    {
+        rtl::Inst *owner = nullptr;
+        std::string owner_port;
+        return passthroughInputSourceEndpoint(*endpoint, owner, owner_port) ? owner : nullptr;
+    });
+}
+
+// Check whether a driver cluster has neither a committed nor a free Takeoff for this physical output.
+// Called by performMovingRelocation() and routeTaskOrFail(), with calls in moving_test.cpp,
+// source_candidate_inputs.cpp and the numbered Moving destinations regressions.
 bool RouteDesign::movingSourceNeedsRelocation(const RouteTask &task) const
 {
     if (!task.from || !task.from->tile.peer || !task.from->cell_ref.peer)
@@ -2605,10 +2618,13 @@ bool RouteDesign::movingSourceNeedsRelocation(const RouteTask &task) const
         findBoundRoute(task.net, task.from, task.to, task.from_port,
                        task.to_port, task.net_name);
     bool has_committed_takeoff = routeHasFabricFragments(route);
-    // Generated passthroughs are route-local adapters, not movable drivers.
     if (isGeneratedPassthroughInst(task.from))
     {
-        return false;
+        // The route uses the adapter's output, while relocation moves its packed owner.
+        auto *owner = movingSourcePlacementOwner(task.from);
+        if (owner == task.from || isGeneratedPassthroughInst(owner) ||
+            owner->tile.peer != task.from->tile.peer)
+            return false;
     }
 
     // A moved or unstarted suffix need not contain the driver's takeoff. It
@@ -6762,18 +6778,6 @@ bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe 
     complete_routes_only = true;
     route_recursion_budget = route_suffix_depth_limit;
     return routeNetTask(task, 0, probe) && routeTaskIsComplete(task);
-}
-
-// Resolve the placement owner of a physical driver, including a generated passthrough.
-// Called by RouteDesign::moveInputSources(), RouteDesign::driverMoving() and RouteDesign::performMovingRelocation().
-static rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver)
-{
-    return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *
-    {
-        rtl::Inst *owner = nullptr;
-        std::string owner_port;
-        return passthroughInputSourceEndpoint(*endpoint, owner, owner_port) ? owner : nullptr;
-    });
 }
 
 bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
