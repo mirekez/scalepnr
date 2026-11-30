@@ -72,6 +72,7 @@ set(routing_engine_cases
     8.8_nested_trunk_allows_parent_retry
     8.9_moving_trunks_preserve_candidate_const_grounding
     8.10_recursive_input_reuses_active_driver
+    8.11_moving_uses_takeoff_freed_by_driver_move
     9.1_const_repair_during_preemption
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

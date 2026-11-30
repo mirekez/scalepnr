@@ -8500,14 +8500,33 @@ bool RouteDesign::driverMoving(
             const auto &takeoff = backward_route.fragments.front();
             const auto cut_takeoff = [&](std::vector<fpga::RouteCutNode> *releases)
             {
+                if (!backward_route.takeoff_needs_preemption)
+                    return true;
                 const bool grounding_cuts_landing = occupied_grounding &&
                     occupied_grounding->ingress.tile->coord == takeoff.to &&
                     occupied_grounding->ingress.dst == takeoff.dst;
-                return !backward_route.takeoff_needs_preemption ||
-                       preemptTakeoff(this, takeoff, task, true, releases, false,
-                                      grounding_cuts_landing,
-                                      backward_route.fragments);
+                auto *departure = fpga->getTile(takeoff.from.x, takeoff.from.y);
+                const auto *landing = fpga->getTile(takeoff.to.x, takeoff.to.y);
+                // Retiring the driver's old work or cutting Grounding can
+                // already release the exact Takeoff that the trace proved.
+                if (takeoff.type == Wire::WIRE_CROSSBAR && takeoff.pos == ROUTE_POS_SOURCE &&
+                    takeoff.jump >= 0 && takeoff.dst >= 0 && departure && landing &&
+                    !departure->cb.src_busy.jump.testBit(takeoff.jump) &&
+                    !departure->cb.joint_busy.jump.testBit(takeoff.joint) &&
+                    !departure->cb.joint_busy.jump.testBit(takeoff.joint2) &&
+                    ((releases && grounding_cuts_landing) ||
+                     !landing->cb.dst_busy.jump.testBit(takeoff.dst)))
+                {
+                    return routeTileEndpointNodes(*departure, *task.from, task.from_port, true)
+                               .testBit(takeoff.local) &&
+                           !sourceLocalOwnedByDifferentEndpoint(*departure, takeoff.local,
+                                                               *task.from, task.from_port, task.net);
+                }
+                return preemptTakeoff(this, takeoff, task, true, releases, false,
+                                      grounding_cuts_landing, backward_route.fragments);
             };
+            // Validate the chosen Takeoff against the published placement and live leases.
+            // Called before leasing the trunk and again after the Grounding cut.
             const auto cut_grounding = [&](std::vector<fpga::RouteCutNode> *releases)
             {
                 if (!occupied_grounding)
@@ -8521,7 +8540,7 @@ bool RouteDesign::driverMoving(
             };
             std::vector<fpga::RouteCutNode> released, ground_releases;
             if (!cut_takeoff(&released))
-                return log_trunk_lease_rejection("takeoff_preview", failed_fragment);
+                return log_trunk_lease_rejection("takeoff_preview", 0);
             if (!cut_grounding(&ground_releases))
                 return log_trunk_lease_rejection("grounding_preview", failed_fragment);
             released.insert(released.end(), ground_releases.begin(), ground_releases.end());
@@ -8532,18 +8551,6 @@ bool RouteDesign::driverMoving(
                 phase = "grounding_cut";
                 if (!cut_grounding(nullptr))
                     return false;
-                if (occupied_grounding && backward_route.takeoff_needs_preemption)
-                {
-                    const auto *departure = fpga->getTile(takeoff.from.x, takeoff.from.y);
-                    const auto *landing = fpga->getTile(takeoff.to.x, takeoff.to.y);
-                    if (departure && landing &&
-                        !departure->cb.src_busy.jump.testBit(takeoff.jump) &&
-                        !departure->cb.joint_busy.jump.testBit(takeoff.joint) &&
-                        !departure->cb.joint_busy.jump.testBit(takeoff.joint2) &&
-                        !landing->cb.dst_busy.jump.testBit(takeoff.dst))
-                        return true;
-                }
-
                 phase = "takeoff_cut";
                 if (cut_takeoff(nullptr))
                     return true;

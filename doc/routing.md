@@ -61,6 +61,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `TraceRouteBackward::tryBlockedTakeoff()` uses that probe to verify the
      output LOCAL connection and the exact first jump into the traced suffix.
      `preemptTakeoff()` cuts eligible transit or a proved local Const branch.
+     Retiring the moved driver's old route trees or cutting Grounding may
+     already free the proved first jump. Recheck its live leases before cutting.
      `BlockingRouteRepair::finish()` handles the cut routes after the requester
      takes ownership.
 
