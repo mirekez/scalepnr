@@ -6,16 +6,20 @@
 #include "RouteDesign.h"
 #include "Device.h"
 #include "Docking.h"
+#include "InputRepairBudget.h"
 #include "LocalSearch.h"
 #include "PinLookupCache.h"
 #include "RouteHelpers.h"
 #include "RouteRepair.h"
+#include "RouteSearchBudget.h"
 #include "RouteSource.h"
 #include "Tech.h"
 #include "TraceRouteBackward.h"
 #include "TraceRouteForward.h"
 #include "Visualizer.h"
 #include "on_return.h"
+
+#include <absl/container/flat_hash_set.h>
 
 #include <algorithm>
 #include <array>
@@ -1686,11 +1690,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     RouteStartNodes anchors;
     std::vector<std::pair<const std::vector<Wire> *, size_t>> prefixes;
+    std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash> retained_landings;
     {
         const bool profile_anchors =
             routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
         const std::clock_t started = profile_anchors ? std::clock() : 0;
-        std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash> seen;
         MovingPrefixOwnerProofs owner_proofs;
         auto append_route = [&](rtl::NetRouteBinding &binding)
         {
@@ -1713,7 +1717,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 auto *tile = fpga::Device::current().getTile(wire.to.x, wire.to.y);
                 if (!tile || !tile->cb_type ||
                     (wire.landing_unrouted && tile->cb.dst_busy.jump.testBit(dst)) ||
-                    !seen.insert({wire.to.x, wire.to.y, dst}).second)
+                    !retained_landings.insert({wire.to.x, wire.to.y, dst}).second)
                     continue;
                 // Copy only the selected prefix after tracing, not every prefix of
                 // a long tree. No live route is changed while these references are
@@ -2382,6 +2386,73 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Rejoin a retained numeric DST through typed Grounding or a Generic trunk's compact Grounding.
     // Called after immediate branch and driver checks in traceMovingConnection().
 
+    const auto retained_grounding_disconnected = [&]
+    {
+        auto &device = fpga::Device::current();
+        auto index = router.backwardDockingIndex(sink_aim,
+            std::max(device.size_width, device.size_height));
+        absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int>> visited;
+        const size_t limit = std::min(docking_expansions, fixed_trace_budget);
+        RouteSearchBudget budget{"fullSearchRetainedGroundingComponent"};
+        const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type,
+                              int node, bool compact_terminal) -> bool
+        {
+            if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
+                return false;
+            if (type == CB_NODE_DST && retained_landings.contains({tile.coord.x, tile.coord.y, node}))
+                return true;
+            if ((!compact_terminal && congestionNodeMask(tile.cb, type).testBit(node)) ||
+                (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) ||
+                visited.contains({&tile, type, node}))
+                return false;
+            if (visited.size() >= limit || stop_trace() ||
+                !RouteSearchBudget::enterSearch(&budget) || !InputRepairBudget::expand())
+                return true;
+            visited.emplace(&tile, type, node);
+            countRouteSearchExpansion(RouteSearchEngine::docking_backward);
+            if (FullSearch::predecessors(*tile.cb_type, type, node,
+                    [&](CBNodeNameType previous, int from)
+                    { return self(self, tile, previous, from, false); }))
+                return true;
+            bool reachable = false;
+            visitBackwardPhysicalSources(index, tile.coord, type, node,
+                [&](Coord at, CBNodeNameType previous, int from)
+                {
+                    if (!reachable)
+                        if (auto *source = device.getTile(at.x, at.y))
+                            reachable = self(self, *source, previous, from, false);
+                });
+            return reachable;
+        };
+        // Stop on a retained DST or an incomplete proof while walking a typed predecessor component.
+        // Called recursively and for each input LOCAL and compact Grounding DST below.
+
+        const bool reachable_or_incomplete = std::ranges::any_of(targets, [&](Tile *tile)
+        {
+            return tile && tile->cb_type && pins_for(*tile).for_each_set_bit([&](int pin)
+            {
+                if (!terminal_available(*tile, pin))
+                    return false;
+                if (walk(walk, *tile, CB_NODE_LOCAL, pin, false))
+                    return true;
+                // A normal trace may prove a Grounding cut at a compact terminal.
+                // Include every such DST as a root, even when its leases are busy.
+                return router.route_preemption_enabled &&
+                    std::ranges::any_of(localSearchEntries(*tile->cb_type, pin), [&](const auto &entry)
+                    { return walk(walk, *tile, CB_NODE_DST, entry.dst, true); });
+            });
+        });
+        docking_expansions -= visited.size();
+        if (reachable_or_incomplete || stop_trace() || RouteSearchBudget::expired(&budget))
+            return false;
+        connection_event(std::format(
+            "CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding net=\"{}\" anchors={} expanded={}",
+            task.net_name, anchors.size(), visited.size()));
+        return true;
+    };
+    // Rule out a free branch path and a free approach to any compact Grounding cut.
+    // Called after the bounded retained Grounding attempt for a placed Fanout.
+
     RouteStartNodes source_starts;
     decltype(prefixes) source_prefixes;
     const auto gather_source_starts = [&]
@@ -2459,8 +2530,18 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 }
             }
         }
-        if (!result.success && !result.cancelled && !join_retained_grounding(result, resume_retained_prefix))
-            result = trace("retained_tree", anchors, prefixes, false, std::move(result));
+        if (!result.success && !result.cancelled)
+        {
+            const size_t before_join = docking_expansions;
+            if (!join_retained_grounding(result, resume_retained_prefix))
+            {
+                if (probe_nearby_source && docking_expansions && docking_expansions < before_join &&
+                    retained_grounding_disconnected())
+                    blocked_terminals.clear();
+                else
+                    result = trace("retained_tree", anchors, prefixes, false, std::move(result));
+            }
+        }
     }
 
     // Free branch continuations still precede any Grounding or branch Takeoff cut.
@@ -2550,7 +2631,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.21_moving_keeps_driver_probe_after_retained_limit.cpp, 7.25_moving_claims_typed_grounding_arrival.cpp,
 // 7.30_moving_grounds_occupied_takeoff_before_detour.cpp, 7.38_moving_checks_occupied_takeoffs_before_deep_trace.cpp,
 // 7.39_moving_rejoins_retained_branch_through_typed_grounding.cpp,
-// 7.40_moving_rejoins_retained_generic_trunk.cpp,
+// 7.40_moving_rejoins_retained_generic_trunk.cpp, 7.41_moving_skips_disconnected_retained_grounding.cpp,
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp and 9.1_const_repair_during_preemption.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.

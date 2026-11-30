@@ -127,39 +127,6 @@ using BackwardLocalSources =
     std::unordered_map<BackwardLocalKey, std::vector<BackwardLocalSource>,
                        BackwardLocalKeyHash>;
 
-struct BackwardResolveSourceKey
-{
-    const fpga::CBType *type = nullptr;
-    int src = -1;
-
-    // Match a reverse source by Crossbar type and SRC number.
-    // Used for key equality in the SRC-to-landing lookup.
-    bool operator==(const BackwardResolveSourceKey &other) const
-    {
-        return type == other.type && src == other.src;
-    }
-
-};
-
-struct BackwardResolveSourceKeyHash
-{
-    // Hash the Crossbar type and SRC number for reverse-source lookup.
-    // Used by the physical landing index keyed by Crossbar type and SRC.
-    size_t operator()(const BackwardResolveSourceKey &key) const
-    {
-        return (reinterpret_cast<size_t>(key.type) >> 4) ^
-               (static_cast<size_t>(key.src) << 1);
-    }
-
-};
-
-struct BackwardResolveArc
-{
-    fpga::Coord delta;
-    int dst = -1;
-    int route_jump = -1;
-};
-
 // Read-only hop groups and direct reverse masks shared by angle traces.
 // Constructed by Docking outside the recursive search stack.
 struct BackwardTraceIndex
@@ -179,10 +146,6 @@ struct BackwardResolveCache
     BackwardTraceIndex trace;
     BackwardLocalSources local_incoming;
     std::unordered_set<fpga::Tile *> processed_local_tiles;
-    std::unordered_map<BackwardResolveSourceKey,
-                       std::vector<BackwardResolveArc>,
-                       BackwardResolveSourceKeyHash>
-        arcs;
     std::unordered_map<BackwardResolveKey, std::vector<BackwardResolveSource>,
                        BackwardResolveKeyHash>
         incoming;

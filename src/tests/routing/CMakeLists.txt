@@ -20,6 +20,7 @@ set(routing_engine_cases
     4.4_secondary_register_takeoff
     4.5_prepared_takeoff_local_ownership
     4.6_fixed_takeoff_skips_disconnected_anchors
+    4.7_backward_index_resolves_each_physical_source
     5.1_repair_after_cut
     5.2_join_retained_fragment
     5.3_failed_repair_preserves_other_bus_drivers
@@ -77,6 +78,7 @@ set(routing_engine_cases
     7.38_moving_checks_occupied_takeoffs_before_deep_trace
     7.39_moving_rejoins_retained_branch_through_typed_grounding
     7.40_moving_rejoins_retained_generic_trunk
+    7.41_moving_skips_disconnected_retained_grounding
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
