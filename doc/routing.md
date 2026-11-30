@@ -456,7 +456,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      `commitPreparedRouteWithPreemption()`. Both paths finish through the
      blocking repair in item 5.1.
      After a destination scan exhausts and the placed forward proof fails,
-     the Moving destinations scheduler checks the same endpoints backward.
+     Moving destinations checks the same endpoints backward during both
+     relocation selection and active task dispatch.
      Moving Trunks can prove an occupied Takeoff and Grounding together,
      then finish Repair without changing either placement.
      If the placed endpoints still fail, the scheduler can move an eligible

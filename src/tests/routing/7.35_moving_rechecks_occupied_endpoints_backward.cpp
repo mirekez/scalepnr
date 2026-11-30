@@ -31,7 +31,7 @@ Transit installVictim(Mesh &mesh, const char *name, const Wire &contested,
 // Lease a contested physical jump as transit and leave its owner an exact Repair bypass.
 // Called for the Fanout's Takeoff and Grounding victims by checkPlacedEndpoints().
 
-void checkPlacedEndpoints(bool protected_grounding)
+void checkPlacedEndpoints(bool protected_grounding, bool dispatch_active_task)
 {
     Mesh mesh;
     const Coord source{1, 4}, first{3, 4}, last{6, 4}, sink{8, 4}, peer{1, 6};
@@ -57,6 +57,14 @@ void checkPlacedEndpoints(bool protected_grounding)
         require(!router.routeWithDriverMoving(task, nullptr, nullptr, nullptr, nullptr,
                                               nullptr, nullptr, /*fixed_endpoints=*/true),
                 "the backward proof accepted a protected Grounding");
+    }
+    else if (dispatch_active_task)
+    {
+        router.moving_focus_inst = task.to;
+        require(router.routeTaskOrFail(task, "Moving destinations", 5, true, true, false),
+                "the active Fanout exhausted before the backward proof");
+        require(router.moving_focus_inst == task.to, "placed recovery changed the active focus");
+        router.moving_focus_inst = nullptr;
     }
     else
     {
@@ -91,14 +99,15 @@ void checkPlacedEndpoints(bool protected_grounding)
     mesh.audit();
 }
 // Check a placed Fanout with two occupied endpoint jumps and a protected-victim variant.
-// Called by case735().
+// Called by case735() for scheduler selection, active dispatch, and protected Grounding.
 
 } // namespace
 
 void case735()
 {
-    checkPlacedEndpoints(false);
-    checkPlacedEndpoints(true);
+    checkPlacedEndpoints(false, false);
+    checkPlacedEndpoints(false, true);
+    checkPlacedEndpoints(true, false);
 }
 // Recover a placed Fanout by letting Moving Trunks prove both endpoint cuts together.
 // Called by runRoutingEngineRegression() for 7.35_moving_rechecks_occupied_endpoints_backward.
