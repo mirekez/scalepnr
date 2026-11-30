@@ -3,6 +3,7 @@
 Exercise source Repair on a captured path through 45 physical jumps.
 Build separate Crossbar types from the witness's numeric arcs.
 Retain the physical order and all repeated Tile coordinates.
+Tile (4,21) uses a DST-to-LOCAL bridge to reach its outgoing SRC.
 Use mapped output and input LOCALs at the ends of the route.
 Leave the intervening nodes free of other owners.
 The path arrives in Tile (4,19) through three different DSTs.
@@ -28,3 +29,4 @@ Audit the full fixture again after route installation.
 
 Originally captured a free physical path with a necessary third arrival.
 Updated for the two-entrance search rule and added a legal terminal control.
+Replaced the zero-offset jump at (4,21) with the LOCAL bridge.

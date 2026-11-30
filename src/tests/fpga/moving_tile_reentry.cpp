@@ -19,12 +19,10 @@ void check(bool value, const std::string& message) {
     if (!value) throw std::runtime_error(message);
 }
 
-// Captured free-node witness from a real Moving-source failure. Keep every
-// numeric arc and coordinate, but give the synthetic boxes/nodes abstract
-// names. No placement or competitor is needed to reproduce the rejection:
-// all 99 nodes were free, and the 45-hop route must cross one box three times
-// through DIFFERENT nodes. These are port changes, not a physical node cycle.
-constexpr std::array<Point, 99> witness{{
+// Reproduce the free 45-hop Moving-source route with abstract node names.
+// The route enters Tile (4,19) three times through distinct DSTs.
+// Tile (4,21) uses a LOCAL bridge for its internal continuation.
+constexpr std::array<Point, 98> witness{{
     {70, 1, 0, 143},
     {70, 1, 3, 978},
     {75, 4, 4, 817},
@@ -74,8 +72,7 @@ constexpr std::array<Point, 99> witness{{
     {4, 22, 4, 242},
     {4, 22, 3, 247},
     {4, 21, 4, 241},
-    {4, 21, 3, 245},
-    {4, 21, 4, 240},
+    {4, 21, 0, 240},
     {4, 21, 3, 249},
     {4, 20, 4, 244},
     {4, 20, 3, 248},
@@ -167,6 +164,7 @@ void moving_source_physical_tile_reentry() {
         auto* to = device.getTile(point.x, point.y);
         auto& cb = *from->cb_type;
         if (a.kind == fpga::CB_NODE_SRC && point.kind == fpga::CB_NODE_DST) {
+            check(from != to, "physical jump must land in another Tile");
             NodeMask landing; landing.setBit(point.node);
             cb.dst_by_src[a.node].push_back({{point.x-a.x,point.y-a.y},
                 static_cast<uint16_t>(to->cb_type->type_id), {landing}, {}, true});
