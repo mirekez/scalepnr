@@ -27,6 +27,7 @@ set(routing_engine_cases
     5.7_repair_restarts_after_success
     5.8_repair_defers_external_moving_restart
     6.1_close_nearby_gap
+    6.1_repair_skips_disconnected_nearby_arrivals
     6.2_finish_retained_gap
     6.2_repair_last_physical_hop
     5.3_repair_retained_island

@@ -33,6 +33,7 @@ void case55();
 void case57();
 void case58();
 void case61();
+void case61DisconnectedNearby();
 void case62();
 void case62LastPhysicalHop();
 void case53RetainedIsland();
@@ -131,6 +132,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.7_repair_restarts_after_success", case57},
         Test{"5.8_repair_defers_external_moving_restart", case58},
         Test{"6.1_close_nearby_gap", case61},
+        Test{"6.1_repair_skips_disconnected_nearby_arrivals", case61DisconnectedNearby},
         Test{"6.2_finish_retained_gap", case62},
         Test{"6.2_repair_last_physical_hop", case62LastPhysicalHop},
         Test{"5.3_repair_retained_island", case53RetainedIsland},

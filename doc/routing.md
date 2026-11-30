@@ -207,9 +207,9 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      before starting a reverse search. If this exhausts the component without
      reaching the exact retained DST, close that search branch. If the probe
      reaches its bound, the usual search remains available.
-     After leaving the retained prefix through a free jump, skip a free
-     window entry if the reverse index exhausts the retained DST's small free
-     component without reaching it. An incomplete probe leaves the usual
+     After leaving the retained prefix through a free jump, skip each free
+     arrival inside the window that lies outside the retained DST's proved
+     closed free component. An incomplete reverse probe leaves the usual
      search available.
      When the anchor is the sole join, the
      last reverse hop checks its exact Tile and DST. The forward engine checks
