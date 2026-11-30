@@ -6655,23 +6655,36 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
             for (const RouteTask &replacement : affected)
                 if (!routeWasCut(replacement))
                     enqueueRouteTask(replacement, pending_route_todo);
+            PNR_LOG1(
+                "ROUT",
+                "Whole task destination relocation: net='{}', complete={}, "
+                "affected={}, reason='{}'",
+                task.net_name, task_complete, affected.size(), reason);
+
+            // Once the sink scan exhausts, prove the same placed endpoints
+            // forward or backward before rejecting the active connection.
+            if (!task_complete && route_preemption_enabled && !routeStageSearchCancelled())
+            {
+                task_complete = traceMovingConnection(*this, task, true);
+                if (!task_complete && !routeStageSearchCancelled())
+                    task_complete = routeWithDriverMoving(
+                        task, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                        /*fixed_endpoints=*/true);
+                PNR_LOG1("ROUT", "Whole task placed recovery: net='{}', complete={}",
+                         task.net_name, task_complete);
+            }
             if (task_complete)
             {
                 const auto *finished =
                     findBoundRoute(task.net, task.from, task.to, task.from_port,
                                    task.to_port, task.net_name);
                 PNR_ASSERT(finished && routeIsComplete(*finished),
-                           "whole-task destination routing returned an "
+                           "whole-task placed recovery or destination routing returned an "
                            "unfinished connection");
                 task.search.clear();
                 route_changed = route_progress = true;
             }
 
-            PNR_LOG1(
-                "ROUT",
-                "Whole task destination relocation: net='{}', complete={}, "
-                "affected={}, reason='{}'",
-                task.net_name, task_complete, affected.size(), reason);
         }
 
     }
@@ -6762,9 +6775,10 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     return true;
 }
-// Complete one task and hand an exhausted placed probe to the eligible backward or forward move.
+// Complete a task through placed routing, eligible endpoint moves or placed recovery with preemption.
 // Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(), with
-// calls in 7.21_moving_keeps_driver_probe_after_retained_limit.cpp,
+// calls in 7.21_moving_keeps_driver_probe_after_retained_limit.cpp, 7.26_moving_recovers_placed_fanout.cpp,
+// 7.29_moving_recovers_placed_generic.cpp, 7.35_moving_rechecks_occupied_endpoints_backward.cpp,
 // 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
 // 7.7_nested_trunk_displaced_fanout.cpp, 7.8_restore_takeoff_after_failed_repair.cpp, arena_test.cpp, basic_transit_local.cpp, fanout_local_trunk.cpp,
 // fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp, moving_foreign_victim.cpp,
@@ -6779,12 +6793,16 @@ bool RouteDesign::repairRestartQueued(const RouteTask &task) const
                        [&](const RouteTask &queued) { return sameRouteTask(task, queued); });
 }
 
-// Dispatch unrouted Repair victims at the current stage's safe pass boundary.
-// Used by routeDesign() and the routing-engine restart regression.
+// Dispatch unrouted Repair victims or defer them until an unrelated Moving focus ends.
+// Called by routeDesign() and routeReleasedTransit(), with calls in 4.2_docking_driver_preemption.cpp,
+// 5.1_repair_after_cut.cpp, 5.7_repair_restarts_after_success.cpp, 5.8_repair_defers_external_moving_restart.cpp,
+// 8.7_moving_trunks_bounds_fixed_forward_probe.cpp, destination_output_island.cpp, fanout_numeric_grounding.cpp,
+// moving_input_peer_scope.cpp, moving_source_exit_preemption.cpp, moving_test.cpp,
+// source_boundary_restarts.cpp and source_input_preemption.cpp.
 // Each physical binding needs a separate trace, which can enqueue further bindings.
 RouteDesign::RouteBatchResult RouteDesign::routeRepairRestarts(
     std::string_view stage, int attempt_budget, bool moving, std::vector<RouteTask> *deferred,
-    std::vector<RouteTask> &moving_source_retries)
+    std::vector<RouteTask> &moving_source_retries, MovingStageState<RouteTask> *moving_state)
 {
     RouteBatchResult result;
     for (size_t index = 0; index < repair_restart_todo.size(); ++index)
@@ -6798,6 +6816,15 @@ RouteDesign::RouteBatchResult RouteDesign::routeRepairRestarts(
             std::erase_if(*queue, stale);
 
         task.fanout = task.from && sourceTreeHasCompleteExit(*task.from, task.from_port);
+        if (moving && !moving_trunks_stage && moving_state && moving_focus_inst &&
+            !taskMatchesMovingFocus(*moving_state, task))
+        {
+            if (routeTaskDebugMatches(task))
+                PNR_LOG1("ROUT", "Moving defers Repair restart: net='{}', focus='{}'",
+                         task.net_name, moving_focus_inst->makeName(FULL_NAME_LIMIT));
+            moving_deferred_todo.push_back(std::move(task));
+            continue;
+        }
         ++result.attempted;
         if (routeTaskOrFail(task, stage, attempt_budget, moving, moving, deferred != nullptr))
         {
@@ -10026,7 +10053,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 deferred = &moving_destination_todo;
             const auto restarted = routeRepairRestarts(
                 routeStageName(pass_stage_index), route_recursion_limit, moving_stage,
-                deferred, moving.source_retry_todo);
+                deferred, moving.source_retry_todo, &moving);
             attempted_this_pass += restarted.attempted;
             completed_this_pass += restarted.completed;
             active_this_pass += restarted.completed;

@@ -3177,44 +3177,58 @@ void RouteRepair::GapSearch::buildBridge(std::vector<Wire> &bridge) const
 
 using FreeGapArrivals = absl::flat_hash_set<std::pair<Tile *, int>>;
 
-static bool freeGapMayLeaveCrossbar(Tile &tile, int dst, const Tile &finish, int finish_dst,
-                                   const pnr::CrossbarSearchLimits &limits, int remaining_hops,
-                                   absl::FunctionRef<bool()> stopped)
+static bool freeGapMayReachIsland(Tile &start, int dst, const Tile &finish, int finish_dst,
+                                 const pnr::CrossbarSearchLimits &start_limits, int remaining_hops,
+                                 absl::FunctionRef<bool()> stopped)
 {
-    NodeMask visited;
+    std::array<std::pair<const Tile *, int>, 8> visited;
+    size_t visited_count = 0;
+    const pnr::CrossbarSearchLimits unrestricted;
     const auto &device = Device::current();
-    const auto visit = [&](auto &recurse, int arrival, int hops_left) -> bool
+    const auto visit = [&](auto &recurse, Tile &tile, int arrival, int hops_left) -> bool
     {
-        if (visited.testBit(arrival))
-            return false;
-        if (hops_left == 0 || stopped())
+        if (stopped())
             return true;
-        visited.setBit(arrival);
+        const std::pair<const Tile *, int> key{&tile, arrival};
+        const auto end = visited.begin() + visited_count;
+        if (std::find(visited.begin(), end, key) != end)
+            return false;
+        if (visited_count == visited.size() || hops_left == 0 || !tile.cb_type)
+            return true;
+        visited[visited_count++] = key;
+
+        // Other Tiles use live leases alone, so ignored path claims can only add possible exits.
+        const auto &limits = &tile == &start ? start_limits : unrestricted;
+        NodeMask tested_sources;
         return pnr::fullSearch(tile, arrival, limits, [&](pnr::CrossbarExit exit)
         {
+            if (tested_sources.testBit(exit.src))
+                return false;
+            tested_sources.setBit(exit.src);
             Device::JumpTargetCursor cursor;
             TileJumpTarget target;
             while (device.nextJumpTarget(tile, exit.src, cursor, target))
             {
+                if (stopped())
+                    return true;
                 if (target.tile == &finish && target.dst_node == finish_dst)
                     return true;
                 if (tile.cb.src_deadend.jump.testBit(exit.src) ||
                     target.tile->cb.dst_busy.jump.testBit(target.dst_node))
                     continue;
-                if (target.tile != &tile || recurse(recurse, target.dst_node, hops_left - 1))
+                if (recurse(recurse, *target.tile, target.dst_node, hops_left - 1))
                     return true;
             }
             return false;
         });
     };
-    // Follow each free same-Tile arrival once and allow any departure we cannot rule out.
-    // Called by freeGapMayLeaveCrossbar() and recursively for each local physical jump.
+    // Follow each free arrival once and leave the search available when the proof is incomplete.
+    // Called by freeGapMayReachIsland() and recursively for each eligible physical jump.
     // Each resolved landing needs its own Tile, lease and reachability checks.
-    return visit(visit, dst, remaining_hops);
+    return visit(visit, start, dst, remaining_hops);
 }
-// Prove whether free jumps can leave one Crossbar or reach the exact retained DST there.
+// Rule out a join to the retained island when a small free component is exhausted.
 // Called by the departure classifier in RouteRepair::searchGap().
-// Each SRC can resolve to multiple physical DSTs with different leases and successors.
 
 static bool collectSmallFreeGapComponent(Tile &landing, int dst,
                                          const pnr::IncomingSources &incoming,
@@ -3271,12 +3285,12 @@ void RouteRepair::searchGap(GapSearch &search,
         auto &tile = position.tile;
         if (!tile.cb.dst_busy.jump.testBit(position.dst))
         {
-            if (freeGapMayLeaveCrossbar(tile, position.dst, search.finish, search.gap.to_node,
-                                        limits, max_hops - position.depth, forward.stopped))
+            if (freeGapMayReachIsland(tile, position.dst, search.finish, search.gap.to_node,
+                                      limits, max_hops - position.depth, forward.stopped))
                 return GapDeparture::reverse;
             traceRepairDecision("gap_window", repairNode(tile.coord, CB_NODE_DST, position.dst),
                                 repairNode(search.gap.to, CB_NODE_DST, search.gap.to_node),
-                                "closed_free_crossbar");
+                                "closed_free_component");
             return GapDeparture::blocked;
         }
         auto &device = Device::current();
@@ -3319,41 +3333,43 @@ void RouteRepair::searchGap(GapSearch &search,
                            pnr::CrossbarSearchLimits &limits, bool replaying)
     {
         const auto step = enterGap(search, position, limits);
+        if (step != pnr::SearchStep::full || replaying || search.terminal_tail || !incoming_sources)
+            return step;
+
+        // A free arrival can lead to the retained end only through other free
+        // DSTs. Reuse the closed reverse component for all free local arrivals.
+        if (prepared_trace && position.depth != 0 &&
+            !position.tile.cb.dst_busy.jump.testBit(position.dst))
+        {
+            if (!free_component_checked)
+            {
+                free_component_checked = true;
+                free_component_closed = collectSmallFreeGapComponent(
+                    search.finish, search.gap.to_node, incoming_sources, free_arrivals, forward.stopped);
+            }
+            if (free_component_closed && !free_arrivals.contains({&position.tile, position.dst}))
+            {
+                traceRepairDecision("gap_window", repairNode(position.tile.coord, CB_NODE_DST, position.dst),
+                                    repairNode(search.gap.to, CB_NODE_DST, search.gap.to_node),
+                                    "outside_free_end_component");
+                return pnr::SearchStep::stop;
+            }
+        }
+
         const auto &record = search.steps[position.label];
-        if (step == pnr::SearchStep::full && !replaying && !search.terminal_tail && incoming_sources &&
-            (record.parent < 0 || record.edge.shared ||
-             !withinRepairFullSearch(search.steps[record.parent].tile->coord, search.gap.to)))
+        if (record.parent < 0 || record.edge.shared ||
+            !withinRepairFullSearch(search.steps[record.parent].tile->coord, search.gap.to))
         {
             const auto departure = departure_kind(forward, position, limits);
             if (departure == GapDeparture::blocked)
                 return pnr::SearchStep::stop;
-            // A same-source jump already supplies the next forward frame. Follow
-            // it inside this window and reserve reverse work for a new departure.
-            if (departure == GapDeparture::reverse && prepared_trace && position.depth != 0 &&
-                !position.tile.cb.dst_busy.jump.testBit(position.dst))
-            {
-                // A free arrival can only leave through a free SRC. It cannot
-                // enter another leased DST except at the exact retained end.
-                if (!free_component_checked)
-                {
-                    free_component_checked = true;
-                    free_component_closed = collectSmallFreeGapComponent(
-                        search.finish, search.gap.to_node, incoming_sources, free_arrivals, forward.stopped);
-                }
-                if (free_component_closed && !free_arrivals.contains({&position.tile, position.dst}))
-                {
-                    traceRepairDecision("gap_window", repairNode(position.tile.coord, CB_NODE_DST, position.dst),
-                                        repairNode(search.gap.to, CB_NODE_DST, search.gap.to_node),
-                                        "outside_free_end_component");
-                    return pnr::SearchStep::stop;
-                }
-            }
+            // Follow a same-source jump inside this window before trying another reverse probe.
             if (departure == GapDeparture::reverse && joinGapBackward(search, position, forward, prepared_trace))
                 return pnr::SearchStep::done;
         }
         return step;
     };
-    // Walk a local shared-only prefix before searching backward from the retained GAP end.
+    // Skip disconnected free arrivals and preserve the eligible shared prefix.
     // Called by the shared forward engine for live GAP frames and exact replays.
     const auto visit = [&](const pnr::SearchPosition &position, const pnr::CrossbarSearchLimits &limits,
                            pnr::CrossbarExit exit, const TileJumpTarget &target)
@@ -3374,7 +3390,7 @@ void RouteRepair::searchGap(GapSearch &search,
     if (!pnr::fastSearch(forward, {*root.tile, root.dst, 0}))
         search.reached = -1;
 }
-// Connect the retained GAP to the shared engines and skip reverse work at a closed anchor.
+// Connect the retained GAP to the shared engines and skip free arrivals outside its closed end component.
 // Called by RouteRepair::run().
 
 // Supply exact retained and same-source joins for the reverse full search.

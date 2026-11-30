@@ -127,39 +127,6 @@ using BackwardLocalSources =
     std::unordered_map<BackwardLocalKey, std::vector<BackwardLocalSource>,
                        BackwardLocalKeyHash>;
 
-struct BackwardResolveSourceKey
-{
-    const fpga::CBType *type = nullptr;
-    int src = -1;
-
-    // Match a reverse source by Crossbar type and SRC number.
-    // Used for key equality in the SRC-to-landing lookup.
-    bool operator==(const BackwardResolveSourceKey &other) const
-    {
-        return type == other.type && src == other.src;
-    }
-
-};
-
-struct BackwardResolveSourceKeyHash
-{
-    // Hash the Crossbar type and SRC number for reverse-source lookup.
-    // Used by the physical landing index keyed by Crossbar type and SRC.
-    size_t operator()(const BackwardResolveSourceKey &key) const
-    {
-        return (reinterpret_cast<size_t>(key.type) >> 4) ^
-               (static_cast<size_t>(key.src) << 1);
-    }
-
-};
-
-struct BackwardResolveArc
-{
-    fpga::Coord delta;
-    int dst = -1;
-    int route_jump = -1;
-};
-
 // Read-only hop groups and direct reverse masks shared by angle traces.
 // Constructed by Docking outside the recursive search stack.
 struct BackwardTraceIndex
@@ -179,10 +146,6 @@ struct BackwardResolveCache
     BackwardTraceIndex trace;
     BackwardLocalSources local_incoming;
     std::unordered_set<fpga::Tile *> processed_local_tiles;
-    std::unordered_map<BackwardResolveSourceKey,
-                       std::vector<BackwardResolveArc>,
-                       BackwardResolveSourceKeyHash>
-        arcs;
     std::unordered_map<BackwardResolveKey, std::vector<BackwardResolveSource>,
                        BackwardResolveKeyHash>
         incoming;
@@ -332,6 +295,8 @@ struct BackwardTakeoffRoute
     fpga::Tile *source_tile = nullptr;
     int source_src = -1;
     BackwardTakeoffChoice takeoff;
+    // Driver-originated Docking completed the route at the fixed placement.
+    bool used_fixed_takeoff = false;
     bool takeoff_needs_preemption = false;
     std::vector<fpga::Wire> fragments;
     // Unleased attempted path from the last blocked hop (or deepest free
@@ -716,7 +681,8 @@ BackwardTakeoffRoute routeBackwardToTakeoff(
     const BackwardTakeoffStateView *state_view = nullptr,
     const RouteLandingOffsets *anchors = nullptr,
     const BackwardTakeoffProbe &preferred_probe = {},
-    const BackwardTakeoffPathProbe &path_probe = {});
+    const BackwardTakeoffPathProbe &path_probe = {},
+    const NodeMask &reserved_terminal_joints = {});
 
 // Prove an input using its fixed driver or retained tree, with an optional hop-depth limit and caller cancellation, but no expansion/probe count limit.
 // Used in docking_test.cpp, moving_test.cpp and source_candidate_inputs.cpp.
@@ -735,15 +701,17 @@ BackwardTakeoffRoute routeBackwardToAnchor(
     BackwardResolveIndex *backward_index = nullptr,
     const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768);
 
-// Search in breadth-first hop order for a reachable retained prefix landing.
-// Called by RouteDesign::tryCompleteMovingSourcePrefix() and routeBackwardToAnchor(), with calls in docking_test.cpp and moving_test.cpp.
+// Trace backward to the shortest reachable retained prefix landing.
+// Called by traceMovingConnection(), RouteDesign::tryCompleteMovingSourcePrefix() and routeBackwardToAnchor(),
+// with calls in docking_test.cpp and moving_test.cpp.
 //
 // For duplicate numeric anchors, keep the first (newest) prefix entry.
 BackwardTakeoffRoute routeBackwardToAnchors(
     fpga::Tile &target_tile, NodeMask pin_nodes,
     const RouteLandingOffsets &anchors, int max_depth, int radius,
     BackwardResolveIndex *backward_index = nullptr,
-    const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768);
+    const BackwardTakeoffCancel &cancel = {}, size_t max_expansions = 32768,
+    const NodeMask &reserved_terminal_joints = {});
 
 // Join the already-proven free forward and backward paths through one exact bridge after its transit owners have been removed.
 // Called by traceFixedConnection(), with calls in 3.3_endpoint_preemption_proof.cpp and docking_test.cpp.

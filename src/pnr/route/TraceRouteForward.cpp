@@ -360,8 +360,9 @@ bool TraceRouteForward::next(fpga::Coord aim,
             }
 
             bridge = choice.bridge;
-            if (bridge.node >= 0 && bridge.type == fpga::CB_NODE_LOCAL &&
-                inputLocalReserved(tile, bridge.node))
+            if (bridge.node >= 0 &&
+                (bridge.type == fpga::CB_NODE_LOCAL ? inputLocalReserved(tile, bridge.node)
+                                                    : inputJointReserved(tile, bridge.node)))
                 continue;
             src = choice.node;
             if (markedForTransit(tile, src) &&
@@ -497,7 +498,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return false;
 }
-// Check Grounding and follow each physical landing of the current Crossbar's angle-ranked exits.
+// Check Grounding and follow angle-ranked exits without borrowing another input's reserved bridge.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.

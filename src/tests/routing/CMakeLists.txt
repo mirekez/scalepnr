@@ -1,6 +1,7 @@
 set(routing_engine_cases
     1.1_start_from_local_also_preemption
     1.2_trace_backward
+    1.2_trace_backward_root_timeout
     1.3_trace_backward_moving_source
     1.4_trace_docking_5x5
     2.1_finish_to_local_also_preemption
@@ -18,13 +19,17 @@ set(routing_engine_cases
     4.3_docking_driver_io
     4.4_secondary_register_takeoff
     4.5_prepared_takeoff_local_ownership
+    4.6_fixed_takeoff_skips_disconnected_anchors
+    4.7_backward_index_resolves_each_physical_source
     5.1_repair_after_cut
     5.2_join_retained_fragment
     5.3_failed_repair_preserves_other_bus_drivers
     5.4_repair_deadline_identifies_cut_connection
     5.5_gap_indexes_active_tile_claims
     5.7_repair_restarts_after_success
+    5.8_repair_defers_external_moving_restart
     6.1_close_nearby_gap
+    6.1_repair_skips_disconnected_nearby_arrivals
     6.2_finish_retained_gap
     6.2_repair_last_physical_hop
     5.3_repair_retained_island
@@ -58,6 +63,22 @@ set(routing_engine_cases
     7.23_moving_checks_input_through_physical_net
     7.24_moving_retries_after_displaced_output
     7.25_moving_claims_typed_grounding_arrival
+    7.26_moving_recovers_placed_fanout
+    7.27_moving_recovers_displaced_output_in_place
+    7.28_moving_preserves_candidate_const_grounding
+    7.29_moving_recovers_placed_generic
+    7.30_moving_grounds_occupied_takeoff_before_detour
+    7.31_moving_recovers_blocked_adapter_takeoff
+    7.32_moving_scheduler_recovers_placed_fanout
+    7.33_moving_traces_driver_to_held_sink
+    7.34_moving_checks_short_held_sink_detours
+    7.35_moving_rechecks_occupied_endpoints_backward
+    7.36_moving_relocates_driver_after_sink_exhaustion
+    7.37_moving_follows_occupied_takeoff_to_later_sink
+    7.38_moving_checks_occupied_takeoffs_before_deep_trace
+    7.39_moving_rejoins_retained_branch_through_typed_grounding
+    7.40_moving_rejoins_retained_generic_trunk
+    7.41_moving_skips_disconnected_retained_grounding
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -66,7 +87,13 @@ set(routing_engine_cases
     8.6_moving_trunks_find_typed_only_grounding
     8.7_moving_trunks_bounds_fixed_forward_probe
     8.8_nested_trunk_allows_parent_retry
+    8.9_moving_trunks_preserve_candidate_const_grounding
+    8.10_recursive_input_reuses_active_driver
+    8.11_moving_uses_takeoff_freed_by_driver_move
+    8.12_moving_cuts_transit_of_detached_input
+    8.13_moving_uses_ingress_freed_by_grounding
     9.1_const_repair_during_preemption
+    9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
     11.1_clock_repair_batches_released_branches
 )

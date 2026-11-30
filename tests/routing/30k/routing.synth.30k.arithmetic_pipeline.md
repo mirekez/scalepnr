@@ -28,3 +28,5 @@ ctest --test-dir build -R '^routing\.synth\.30k\.arithmetic_pipeline$' --output-
 ## History
 
 Introduced for the 30k single-clock routing tier.
+Run ten stopped after destination relocation exhausted placements for `stream[245][8]`.
+Placed Fanout recovery used the retained DST at `(15,143)` and let the replay advance to run eleven.

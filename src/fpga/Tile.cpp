@@ -1658,6 +1658,23 @@ enum class BlockerStatus
     incompatible,
 };
 
+bool unusedSourcePassthroughMuxLane(rtl::Inst& mux, ElementType mux_type, int mux_bit,
+                                   ElementType driver_type, int driver_bit)
+{
+    if (!strictLocalChainPair(driver_type, mux_type)
+        || generatedPassthroughKind(&mux) != "source" || mux.cnt_inputs != 1) {
+        return false;
+    }
+    rtl::Conn* input = firstInputConn(mux);
+    if (!input || !strictLocalChainInput(driver_type, mux_type, input->port_ref.peer)) {
+        return false;
+    }
+    const std::string_view unused_port = input->port_ref->name == "I0" ? "I1" : "I0";
+    return strictLocalChainLaneMatches(driver_type, driver_bit, mux_type, mux_bit, unused_port);
+}
+// Identify the opposite data lane of a source passthrough with a single modeled mux input.
+// Called by linkedElementStatus() when examining either side of a dedicated mux link.
+
 BlockerStatus linkedElementStatus(Tile& tile, rtl::Inst* inst, ElementType type, int bit, bool left_side,
                                   std::array<std::array<bool, ELEMENT_BITMAP_BITS>, ELEMENT_TYPE_COUNT>& visited)
 {
@@ -1700,6 +1717,10 @@ BlockerStatus linkedElementStatus(Tile& tile, rtl::Inst* inst, ElementType type,
                 PNR_ASSERT((tile.elements_pos[neighbor_type] & bit16(neighbor_bit)) != 0,
                     "element {} bit {} references missing neighbor {} bit {} in tile type {}",
                     elementTypeName(type), bit, elementTypeName(neighbor_type), neighbor_bit, tile.tile_type->name);
+                if (left_side
+                    && unusedSourcePassthroughMuxLane(*inst, type, bit, neighbor_type, neighbor_bit)) {
+                    continue;
+                }
                 if ((tile.elements_free[neighbor_type] & bit16(neighbor_bit)) != 0) {
                     // A free strict-chain lane may belong to a temporarily unplaced
                     // consumer; follow that cell rather than bypassing it logically.
@@ -1752,6 +1773,9 @@ BlockerStatus linkedElementStatus(Tile& tile, rtl::Inst* inst, ElementType type,
                         return BlockerStatus::incompatible;
                     }
                 }
+                else if (unusedSourcePassthroughMuxLane(*neighbor, neighbor_type, neighbor_bit, type, bit)) {
+                    continue;
+                }
                 else if (!connectedInOrder(*inst, *neighbor)) {
                     if (packDebugEnabled()) {
                         std::fprintf(packDebugOutput(), "pack debug: %s bit %d (%s) is not connected to right blocker %s bit %d (%s)\n",
@@ -1775,6 +1799,8 @@ BlockerStatus linkedElementStatus(Tile& tile, rtl::Inst* inst, ElementType type,
     }
     return covered_lanes ? BlockerStatus::compatible : BlockerStatus::clear;
 }
+// Verify that occupied neighbors on the selected resource chain agree with the netlist.
+// Called by neighborsCompatible() and recursively for free linked elements.
 
 NodeMask outputNodesForElement(Tile& tile, ElementType type, int bit, rtl::Inst* inst)
 {
@@ -2307,7 +2333,9 @@ bool inputMandatoryJointsAvailable(Tile& route_tile, NodeMask locals,
     });
 }
 
-bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver)
+bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver,
+                                const NodeMask* blocked_locals = nullptr,
+                                const NodeMask* blocked_joints = nullptr)
 {
     const CBType& cb = *tile.cb_type;
     // Some abstract packing-only models declare no distribution fabric.
@@ -2317,6 +2345,8 @@ bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver)
     const bool one = driver.port_ref->designator == -2;
     const NodeMask roots = one ? cb.constant_one_nodes : cb.constant_zero_nodes;
     auto available = [&](bool joint, int node) {
+        const auto* blocked = joint ? blocked_joints : blocked_locals;
+        if (blocked && blocked->testBit(node)) return false;
         const bool leased = joint ? tile.cb.joint_busy.jump.testBit(node)
             : (tile.cb.local_busy.local.testBit(node) || tile.isPinNodeLeased(node));
         if (!leased) return true;
@@ -2336,7 +2366,7 @@ bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver)
     return false;
 }
 // Check whether the placed Const input can be reached through the live local leases.
-// Called by inputEndpointCompatible() when testing a constant input.
+// Called by inputEndpointCompatible() and constantInputsAvailableForPlacement().
 
 bool inputEndpointCompatible(Tile& tile, rtl::Inst& inst, int pos, const Element* element)
 {
@@ -3767,6 +3797,29 @@ bool fpga::inputLocalReservedByDriver(Tile& route_tile, int local,
     // Keep the public query numeric while the reservation cache stays internal.
     return inputLocalReservedByDriverImpl(route_tile, local, driver);
 }
+
+bool fpga::constantInputsAvailableForPlacement(Tile& resource_tile, rtl::Inst& inst, int pos,
+                                               const Tile& candidate_route_tile,
+                                               const NodeMask& blocked_locals,
+                                               const NodeMask& blocked_joints)
+{
+    auto* route_tile = Device::current().routeTile(resource_tile);
+    if (!route_tile || !route_tile->cb_type) return true;
+    const bool on_candidate_route = route_tile == &candidate_route_tile;
+    return std::ranges::all_of(inst.conns, [&](rtl::Conn& input) {
+        if (!input.port_ref.peer || input.port_ref->type != rtl::Port::PORT_IN) return true;
+        auto* driver = input.follow();
+        if (!driver || !driver->port_ref.peer || !driver->port_ref->is_global) return true;
+        const int literal = driver->port_ref->designator;
+        return (literal != -1 && literal != -2) || constantInputPathAvailable(
+            *route_tile, inputNodesForRouteTileAt(resource_tile, *route_tile, inst, input, pos),
+            *driver, on_candidate_route ? &blocked_locals : nullptr,
+            on_candidate_route ? &blocked_joints : nullptr);
+    });
+}
+// Ensure each candidate Const input can still reach its root with the chosen route.
+// Called by the placement probes in RouteDesign::driverMoving() and RouteDesign::sinkMoving().
+// Each port maps to different LOCALs, drivers and possibly constant polarities.
 
 const char* fpga::elementTypeName(ElementType type)
 {

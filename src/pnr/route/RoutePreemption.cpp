@@ -2617,7 +2617,7 @@ fpga::findNetRouteCutVictims(const std::vector<RouteCutNode> &cuts,
 // Collect bindings affected by cuts of the requested typed nodes.
 // Called by preemptTakeoff(), preemptGroundingTerminal() and the preemption fixtures.
 
-// Select whole CB visits around the actual conflicting resources.
+// Select whole CB visits to remove while keeping a source prefix and any downstream island.
 // Called by previewNetRouteCuts() and unrouteNetRoutesFromNodes().
 //
 // The two neighboring visits keep their local paths, including a retained suffix DST.
@@ -2669,6 +2669,9 @@ static size_t transitCutEnd(std::span<const Wire> route, size_t &first,
         --first;
     if (end < route.size() && route[end].type == Wire::WIRE_GAP)
         ++end;
+    // A cut through the last visit of a detached prefix leaves no island.
+    if (first > 0 && first < end && end == route.size() && route.back().landing_unrouted)
+        return end;
     if (first == 0 || end <= first || end >= route.size() ||
         from_dst(route[first]) < 0 || from_dst(route[end]) < 0)
         return first;
@@ -2737,6 +2740,7 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
     {
         const auto *route = suffix.route;
         const size_t cut = suffix.cut;
+        const bool keeps_island = suffix.end < route->size();
         if (cut > 0)
         {
             auto departure = (*route)[cut - 1];
@@ -2759,8 +2763,7 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
                     add(fragment.from,
                         static_cast<CBNodeNameType>(fragment.from_node_type),
                         fragment.from_node);
-                if (fragment.owns_dst &&
-                    !(preserve_downstream && i + 1 == suffix.end))
+                if (fragment.owns_dst && !(keeps_island && i + 1 == suffix.end))
                     add(fragment.to,
                         static_cast<CBNodeNameType>(fragment.to_node_type),
                         fragment.to_node);
@@ -2775,8 +2778,7 @@ fpga::previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
                     add(fragment.from, CB_NODE_LOCAL, fragment.local);
                 else if (fragment.owns_dst)
                     add(fragment.from, CB_NODE_DST, fragment.local);
-                if (fragment.owns_landing &&
-                    !(preserve_downstream && i + 1 == suffix.end))
+                if (fragment.owns_landing && !(keeps_island && i + 1 == suffix.end))
                     add(fragment.to, CB_NODE_DST, fragment.dst);
             }
 
@@ -3065,7 +3067,7 @@ bool fpga::unrouteNetRoutesFromNodes(const std::vector<NetRouteRef> &victims,
         if (r.removed.empty())
             continue;
 
-        if (preserve_downstream)
+        if (r.end < r.route->size())
         {
             const auto &first = r.removed.front();
             Wire gap;
@@ -4381,15 +4383,13 @@ bool preemptionOwnerIsProtected(const RouteDesign *router, const rtl::Net &net,
 
 using TakeoffVictim = fpga::NetRouteRef;
 
-// Compare the stable net/binding identity used while checking a Takeoff.
-// Called by RouteDesign::preemptTakeoff().
-//
-// This keeps shared-node owner enumeration from scheduling duplicate cuts.
-bool sameTakeoffVictim(const TakeoffVictim &left,
-                             const fpga::NetRouteRef &right)
+bool samePreemptionVictim(const fpga::NetRouteRef &left,
+                          const fpga::NetRouteRef &right)
 {
     return left.net == right.net && left.binding_index == right.binding_index;
 }
+// Compare the stable binding identity of two preemption owners.
+// Called by RouteDesign::preemptTakeoff() and RouteDesign::preemptGroundingTerminal().
 
 } // namespace
 
@@ -4595,7 +4595,7 @@ bool RouteDesign::preemptTakeoff(
             const bool owns_node =
                 std::any_of(physical_owners.begin(), physical_owners.end(),
                             [&](const auto &owner)
-                            { return sameTakeoffVictim(owner, ref); });
+                            { return samePreemptionVictim(owner, ref); });
             if ((!is_transit && owns_node) || !ref.net ||
                 ref.binding_index >= ref.net->routes.size() ||
                 !ref.net->routeCanBePreempted())
@@ -4653,9 +4653,12 @@ bool RouteDesign::preemptTakeoff(
             }
 
             rtl::NetRouteBinding &binding = ref.net->routes[ref.binding_index];
+            // A relocated driver can land on transit of its own detached input.
+            const bool protects_sink = bindingToTile(binding, *tile) &&
+                (binding.to != task.from || bindingGroundsInTile(binding, *tile));
             if (!binding.from || !binding.to || binding.route_name.empty() ||
                 bindingFromTile(binding, *tile) ||
-                bindingToTile(binding, *tile) ||
+                protects_sink ||
                 (ref.net == current_net &&
                  binding.route_name == current_route_name) ||
                 pnr::preemptionOwnerIsCurrentTree(
@@ -4686,7 +4689,7 @@ bool RouteDesign::preemptTakeoff(
             bool duplicate =
                 std::any_of(victims.begin(), victims.end(),
                             [&](const TakeoffVictim &old)
-                            { return sameTakeoffVictim(old, ref); });
+                            { return samePreemptionVictim(old, ref); });
             if (!duplicate)
             {
                 victims.push_back({ref.net, ref.binding_index});
@@ -5037,15 +5040,12 @@ bool RouteDesign::preemptLocalConstBranch(
     return true;
 }
 
-// Release only the proven sink-CB DST and JOINTs after validating every owner.
-// Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
-// traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and
-// partial_preemption.cpp.
 GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
     Tile &tile, int local, NodeMask incoming_dsts, NodeMask unavailable_joints,
     const RouteTask &task, const GroundingTerminalPath &required_path,
     std::vector<fpga::RouteCutNode> *preview_releases,
-    bool allow_complete_victim, std::span<const Wire> requester)
+    bool allow_complete_victim, std::span<const Wire> requester,
+    const fpga::RouteCutNode *incoming_cut)
 {
     if (!route_preemption_enabled || routeStageSearchCancelled() ||
         (!preview_releases && !canCutRoutes()) ||
@@ -5092,7 +5092,30 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 return false;
             }
 
-            const auto cuts = groundingTerminalCuts(tile, path);
+            auto cuts = groundingTerminalCuts(tile, path);
+            if (incoming_cut)
+            {
+                const fpga::RouteCutNode landing{tile.coord, fpga::CB_NODE_DST, path.dst};
+                Wire jump;
+                jump.from = incoming_cut->tile;
+                jump.to = tile.coord;
+                jump.from_node_type = fpga::CB_NODE_SRC;
+                jump.to_node_type = fpga::CB_NODE_DST;
+                jump.from_node = incoming_cut->node;
+                jump.to_node = path.dst;
+                if (incoming_cut->type != fpga::CB_NODE_SRC ||
+                    !tile.cb.dst_busy.jump.testBit(path.dst) || !numericRouteEdgeExists(jump))
+                    return false;
+                const auto landing_users = fpga::findNetRouteCutVictims({landing});
+                const auto incoming_users = fpga::findNetRouteCutVictims({*incoming_cut});
+                if (incoming_users.empty() || !std::ranges::all_of(incoming_users, [&](const auto &user)
+                    {
+                        return std::ranges::any_of(landing_users, [&](const auto &owner)
+                        { return samePreemptionVictim(owner, user); });
+                    }))
+                    return false;
+                cuts.push_back(*incoming_cut);
+            }
             if (!requester.empty() && allow_complete_victim && active_route_repair &&
                 preemptLocalConstBranch(tile, cuts, requester, preview_releases))
                 return true;
@@ -5217,8 +5240,9 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
 
             for (const fpga::RouteCutNode &cut : cuts)
             {
+                const auto *cut_tile = fpga::Device::current().getTile(cut.tile.x, cut.tile.y);
                 PNR_ASSERT(
-                    !fpga::congestionNodeMask(tile.cb, cut.type)
+                    cut_tile && !fpga::congestionNodeMask(cut_tile->cb, cut.type)
                          .testBit(cut.node),
                     "grounding retained contested node ({},{}) type={} node={}",
                     tile.coord.x, tile.coord.y, static_cast<int>(cut.type),
@@ -5233,9 +5257,17 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                      "dst={}, joint={}, joint2={}, local={}, victims={}",
                      task.net_name, tile.coord.x, tile.coord.y, path.dst,
                      path.joint, path.joint2, local, victims.size());
+            if (incoming_cut)
+                PNR_LOG1("ROUT", "routeDesign grounding ingress released: net='{}', "
+                    "tile=({},{}) src={} landing=({},{}) dst={}", task.net_name,
+                    incoming_cut->tile.x, incoming_cut->tile.y, incoming_cut->node,
+                    tile.coord.x, tile.coord.y, path.dst);
             return true;
         });
 }
+// Release a proved Grounding path and, when requested, the same transit owner's incoming SRC.
+// Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
+// traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and partial_preemption.cpp.
 
 } // namespace pnr
 #endif

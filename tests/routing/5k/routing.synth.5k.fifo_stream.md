@@ -28,3 +28,16 @@ ctest --test-dir build -R '^routing\.synth\.5k\.fifo_stream$' --output-on-failur
 ## History
 
 Introduced for the 5k single-clock routing tier.
+A released `slice$7308.CE` trunk exhausted its options while Moving was focused
+on an unrelated cell. Regression `5.8_repair_defers_external_moving_restart`
+covers deferral. The physical replay routed the CE after the focus ended.
+The recursive `slice$6567.D` input mapped to `BYP6` at both tried placements.
+Each compact Grounding had a busy incoming SRC. Regression
+`8.13_moving_uses_ingress_freed_by_grounding` covers cutting the same transit
+owner at the SRC and DST of that jump and repairing the displaced binding.
+The scoped replay connected the input through `(16,92)/SRC21` and
+`(16,93)/DST21`. The displaced binding returned to ordinary routing.
+The displaced `o127/I4` Fanout then spent the retained trace allowance while
+its sink was held by an enclosing repair. Its mapped driver had a free
+multi-jump path. Regression `7.33_moving_traces_driver_to_held_sink` checks
+that the driver can trace to the held Grounding after this limit.

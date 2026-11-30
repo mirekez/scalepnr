@@ -237,6 +237,56 @@ void source_passthrough_cases()
     }
 }
 
+void source_passthrough_rehomes_beside_unused_mux_input()
+{
+    auto type = makePassthroughTileType();
+    std::erase_if(type.elements, [](const fpga::Element& element) {
+        return element.type == fpga::ELEMENT_LUT1;
+    });
+    resetOneTileDevice(type);
+    auto& device = fpga::Device::current();
+    device.tile_grid.resize(2);
+    device.size_width = 2;
+    device.grid_spec.size = {2, 1};
+    auto& original = device.tile_grid[0];
+    auto& destination = device.tile_grid[1];
+    destination.coord = destination.name = {1, 0};
+    destination.tile_type = &type;
+    Fixture fixture;
+    fixture.parent_module.nets.reserve(16);
+    auto* driver = fixture.makeInst("driver", "LUT5", portsFor(fpga::ELEMENT_LUT5));
+    auto* sink = fixture.makeInst("sink", "FDRE", portsFor(fpga::ELEMENT_FD));
+    auto* independent = fixture.makeInst("independent", "LUT2", portsFor(fpga::ELEMENT_LUT5));
+    require(original.tryAddAt(driver, 3) == 3, "could not place the real source");
+    require(destination.tryAddAt(independent, 7) == 7, "could not occupy the independent LUT");
+
+    rtl::Inst* from = driver;
+    rtl::Inst* to = sink;
+    rtl::Net* net = fixture.connect(driver, "O", sink, "D");
+    rtl::Net* const external_net = net;
+    std::string from_port = "O", to_port = "D";
+    require(fpga::preparePassthroughRouteEndpoints(from, from_port, to, to_port, net) &&
+                from != driver && from->tile.peer == &original &&
+                from->cell_ref->type == "MUXF7" && (*from)["I1"] && !(*from)["I0"] &&
+                net == external_net,
+            "fixture did not insert a source endpoint on the lower mux input");
+
+    require(original.unassign(from) && original.unassign(driver), "could not detach the packed source");
+    require(destination.tryAddAt(driver, 3) == 3, "the real LUT placement should be legal");
+    std::string reason;
+    const bool rehomed = fpga::rehomeGeneratedPassthrough(*from, &reason);
+    require(rehomed, "source mux could not rehome beside its unused input: " + reason);
+    require(from->tile.peer == &destination && from->pos == 1 &&
+                independent->tile.peer == &destination && independent->pos == 7 &&
+                (*from)["I1"]->follow() == (*driver)["O"] &&
+                (*sink)["D"]->follow() == (*from)["O"],
+            "rehoming changed the independent LUT or source signal identity");
+    require(destination.unassign(independent) && destination.tryAddAt(independent, 7) == 7,
+            "an independent LUT should also pack after the mux is placed");
+}
+// Check that a source mux and an independent LUT can pack beside an unused data input.
+// Called by main() for fpga.passthrough_rehome_unused_mux_lane.
+
 void source_passthrough_invalidates_sink_joint_reservations()
 {
     fpga::TileType tile_type = makePassthroughTileType();
@@ -827,6 +877,10 @@ void distributed_passthrough_preserves_global_control(bool one, bool blocked)
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string(argv[1]) == "rehome_unused_mux_lane") {
+        source_passthrough_rehomes_beside_unused_mux_input();
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "global_control") {
         for (bool one : {false, true}) for (bool blocked : {false, true})
             distributed_passthrough_preserves_global_control(one, blocked);
@@ -847,3 +901,6 @@ int main(int argc, char** argv)
     equal_neighbor_bits_do_not_alias_element_types();
     return 0;
 }
+// Run all passthrough checks or dispatch one named packing regression.
+// Invoked by the fpga.passthrough CTests.
+// Each constant polarity and placement state needs a separate packing and wiring check.

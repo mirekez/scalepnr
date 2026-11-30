@@ -1,0 +1,104 @@
+#include "Mesh.h"
+
+#include <algorithm>
+#include <array>
+#include <optional>
+
+namespace routing_engines
+{
+namespace
+{
+
+void checkRetainedGrounding(bool occupied_approach)
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{0, 4}, branch{2, 4}, sibling{2, 2}, sink{9, 4};
+    constexpr Coord landing_approach{8, 4}, isolated_approach{9, 5};
+    constexpr int first_joint = 36, relay_local = 70, second_joint = 37;
+    constexpr int alternate_landing = 33, compact_landing = 34;
+    auto request = connection(mesh, driver, sink);
+    request.fanout = true;
+    request.from->outline.fixed = request.to->outline.fixed = true;
+    auto &other = mesh.cell(sibling, "sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", other, "I0", "request");
+    const auto trunk_task = mesh.task(*request.net, *request.from, other);
+    const auto trunk = mesh.line({driver, branch, sibling});
+
+    mesh.jump(isolated_approach, sink, output_local, landing_node, 1, true);
+    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, first_joint);
+    mesh.arc(sink, CB_NODE_JOINT, first_joint, CB_NODE_LOCAL, relay_local);
+    mesh.arc(sink, CB_NODE_LOCAL, relay_local, CB_NODE_JOINT, second_joint);
+    mesh.arc(sink, CB_NODE_JOINT, second_joint, CB_NODE_LOCAL, input_local);
+
+    std::optional<Transit> transit;
+    Route proposed{trunk[0], trunk[1]};
+    if (occupied_approach)
+    {
+        proposed.push_back(mesh.jump(branch, landing_approach, landing_node));
+        proposed.push_back(mesh.jump(landing_approach, sink, landing_node, compact_landing));
+        transit = occupyJump(mesh, proposed.back(), true);
+        mesh.ground(proposed, sink, compact_landing);
+    }
+    else
+    {
+        constexpr std::array corridor{
+            Coord{3, 4}, Coord{4, 4}, Coord{5, 4}, Coord{6, 4}, Coord{7, 4},
+            Coord{7, 5}, Coord{6, 5}, Coord{5, 5}, Coord{4, 5}, Coord{3, 5},
+            Coord{3, 6}, Coord{4, 6}, Coord{5, 6}, Coord{6, 6}, Coord{7, 6},
+            Coord{7, 7}, Coord{6, 7}, Coord{5, 7},
+        };
+        mesh.jump(branch, corridor.front(), landing_node);
+        mesh.jump(branch, corridor.front(), landing_node, alternate_landing, 1);
+        for (size_t index = 1; index < corridor.size(); ++index)
+            for (int dst : {landing_node, alternate_landing})
+            {
+                mesh.jump(corridor[index - 1], corridor[index], dst);
+                mesh.jump(corridor[index - 1], corridor[index], dst, alternate_landing, 1);
+            }
+    }
+    mesh.finalize();
+    mesh.store(trunk_task, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    const auto before = work(Engine::moving_destination);
+    pnr::RouteDesign::BlockingRouteRepair repair(router, request, true);
+    const bool routed = repair.finish(pnr::route_detail::traceMovingConnection(router, request));
+    const bool skipped = std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding");
+    });
+    require(routed == occupied_approach && skipped != occupied_approach,
+            "the retained trace did not distinguish disconnection from an occupied Grounding");
+    if (transit)
+    {
+        expectPath(mesh.route(request), proposed);
+        routeReleasedTransit(mesh, transit->task, transit->bypass, true);
+        expectPath(mesh.route(request), proposed);
+    }
+    else
+        require(work(Engine::moving_destination) - before < 100 &&
+                    request.net->findRouteBinding(request.from, request.to, request.from_port,
+                                                  request.to_port, request.net_name).index >=
+                        request.net->routes.size(),
+                "Moving traced the disconnected two-lane corridor");
+    expectPath(mesh.route(trunk_task), trunk);
+    require(router.route_stats.preempt_success == static_cast<size_t>(occupied_approach),
+            "Moving did not preserve the expected Grounding and Repair ownership");
+    mesh.audit();
+}
+// Check a closed Grounding component and a reachable occupied compact entry.
+// Called by case741() for the disconnected and Grounding preemption cases.
+
+} // namespace
+
+void case741()
+{
+    checkRetainedGrounding(false);
+    checkRetainedGrounding(true);
+}
+// Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.
+// Called by runRoutingEngineRegression() for 7.41_moving_skips_disconnected_retained_grounding.
+
+} // namespace routing_engines

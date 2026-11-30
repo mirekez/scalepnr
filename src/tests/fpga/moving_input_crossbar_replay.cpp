@@ -234,8 +234,6 @@ struct ReplayMesh
         nodes[pin] = locals;
     }
 
-    // Run the production Moving connection engine on one captured placement.
-    // Used by movingInputCrossbarReplay for each probe.
     void replayPlacement(const Json::Value &sample)
     {
         restoreBeforeProbe(sample["state"]);
@@ -319,6 +317,7 @@ struct ReplayMesh
         const auto event = tail.substr(0, tail.find('\n'));
         const auto forward = traceCounter(event, " docking_forward=");
         const auto backward = traceCounter(event, " docking_backward=");
+        const auto typed = traceCounter(event, " typed_grounding=");
         const auto spent = [&](RouteSearchEngine engine)
         {
             const auto index = static_cast<size_t>(engine);
@@ -330,9 +329,11 @@ struct ReplayMesh
                     forward + backward > 0,
                 "Moving must map both Takeoffs and reach bounded Grounding");
         require(spent(RouteSearchEngine::docking_forward) == forward &&
-                    spent(RouteSearchEngine::docking_backward) == backward,
+                    spent(RouteSearchEngine::docking_backward) == backward + typed,
                 "forward transit performed full search outside production Grounding");
     }
+    // Replay one placed connection and verify that all full-search work belongs to Grounding.
+    // Called by movingInputCrossbarReplay() for each captured placement.
 
 };
 }

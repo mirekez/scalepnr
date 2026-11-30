@@ -415,7 +415,8 @@ struct RouteDesign
 
     RouteBatchResult routeRepairRestarts(std::string_view stage, int attempt_budget,
                                          bool moving, std::vector<RouteTask> *deferred,
-                                         std::vector<RouteTask> &moving_source_retries);
+                                         std::vector<RouteTask> &moving_source_retries,
+                                         MovingStageState<RouteTask> *moving_state = nullptr);
 
     struct DebugRouteWatch
     {
@@ -619,7 +620,7 @@ struct RouteDesign
     bool movingFocusContainsEndpoint(MovingStageState<RouteTask> &moving,
                                     rtl::Inst *endpoint);
     // Decide whether the task belongs to the current source or destination Moving focus.
-    // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
+    // Called by RouteDesign::performMovingRelocation(), RouteDesign::routeDesign() and routeRepairRestarts().
     bool taskMatchesMovingFocus(MovingStageState<RouteTask> &moving,
                                 const RouteTask &task);
     // Find the unfinished task across the router's active and deferred queues.
@@ -888,12 +889,13 @@ struct RouteDesign
                               size_t *released_prefixes = nullptr,
                               bool *source_moved = nullptr,
                               bool *candidate_retryable = nullptr);
-    // Move an input's upstream driver or establish a Generic trunk.
+    // Establish a trunk from Grounding, relocating the driver when allowed.
     // Called by moveUnfinishedTrunk(), moveInputSources(), routeWithSinkMoving(), performMovingRelocation() and routeTaskOrFail().
     bool routeWithDriverMoving(RouteTask &task, std::vector<RouteTask> *moved_tasks = nullptr,
                       std::string *fail_reason = nullptr, size_t *released_prefixes = nullptr,
                       bool *source_moved = nullptr, bool *candidate_retryable = nullptr,
-                      MovingConnectionFailure *parent_failure = nullptr);
+                      MovingConnectionFailure *parent_failure = nullptr,
+                      bool fixed_endpoints = false);
     // Retain the most precise numeric frontier reached by an unsuccessful task.
     // Called by RouteDesign::repairCutRoute(), RouteDesign::repairTaskGapsImpl() and RouteDesign::routeNetTaskImpl().
     //
@@ -958,7 +960,8 @@ struct RouteDesign
         const GroundingTerminalPath &required_path,
         std::vector<fpga::RouteCutNode> *preview_releases = nullptr,
         bool allow_complete_victim = true,
-        std::span<const fpga::Wire> requester = {});
+        std::span<const fpga::Wire> requester = {},
+        const fpga::RouteCutNode *incoming_cut = nullptr);
     // Release a privately owned local Const branch for a proven endpoint path.
     // Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff().
     bool preemptLocalConstBranch(fpga::Tile &tile,
@@ -1031,14 +1034,14 @@ struct RouteDesign
         MovedRouteConnections &connections, const std::string &recursive_connection_failure);
 
     struct TrunkSinkMove;
-    // Trace backward to a legal driver placement and route the triggering trunk.
+    // Trace backward to the mapped driver or a legal replacement placement.
     // Called by RouteDesign::routeWithDriverMoving().
     bool driverMoving(
         RouteTask &task,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
         bool *candidate_retryable, TrunkSinkMove &sink_move,
         MovedRouteConnections &connections, const std::string &recursive_input_failure,
-        bool allow_sink_move);
+        bool allow_sink_move, bool fixed_endpoints);
 
     // Classify displaced driver outputs after reconnecting its inputs.
     // Called by routeWithDriverMoving().

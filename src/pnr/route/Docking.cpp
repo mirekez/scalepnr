@@ -372,9 +372,9 @@ bool visitWithGroundingLeases(const TypedGroundingPath &path,
 }
 
 // Walk from the sink input through typed arcs to a non-compact ingress DST.
-// Called by dockGroundingFromSink().
+// Called by dockGroundingFromSink() and routeBackwardToTakeoff().
 bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
-                                const DockingOptions &options, DockingResult &result,
+                                const DockingOptions &options, int &backward_pop_count,
                                 absl::FunctionRef<bool(const DockingHop &)> visit)
 {
     using namespace fpga;
@@ -407,7 +407,7 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
         {
             if (!options.expand())
                 return SearchStep::done;
-            ++result.backward_pop_count;
+            ++backward_pop_count;
             countRouteSearchExpansion(RouteSearchEngine::docking_backward);
         }
 
@@ -854,7 +854,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         {
             if (target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.local.testBit(pin))
                 return false;
-            return visitTypedGroundingEntries(target_tile, pin, options, result, [&](const DockingHop &root)
+            return visitTypedGroundingEntries(target_tile, pin, options, result.backward_pop_count, [&](const DockingHop &root)
                 {
                     const bool anchor_here = !options.source_local && &anchor_tile == root.tile &&
                                              anchor_node == root.dst;
@@ -1689,11 +1689,6 @@ static void insertBackwardSource(std::vector<BackwardResolveSource> &sources,
     sources.insert(position, source);
 }
 
-// Resolve every numeric SRC mapping in a bounded grid region and index it by the destination tile and DST node reached by that source.
-// Called by RouteDesign::backwardDockingIndex(), dockGrounding() and routeBackwardToTakeoff(), with calls in
-// 1.1_start_from_local_also_preemption.cpp, 1.2_trace_backward.cpp, 4.1_fixed_driver_takeoff.cpp,
-// backwards_resolve.cpp, docking_test.cpp, fanout_gap_replay.cpp, source_candidate_inputs.cpp and
-// subtype_test.cpp.
 BackwardResolveIndex buildBackwardResolveIndex(
     fpga::Device &device, fpga::Coord center, int radius,
     const std::function<bool(const fpga::Coord &)> &include_source,
@@ -1703,6 +1698,7 @@ BackwardResolveIndex buildBackwardResolveIndex(
     result.center = center;
     result.radius = radius;
     result.shared_cache = shared_cache;
+    auto &incoming_jumps = shared_cache ? shared_cache->incoming : result.sources;
     for (int y = center.y - radius; y <= center.y + radius; ++y)
     {
         for (int x = center.x - radius; x <= center.x + radius; ++x)
@@ -1764,105 +1760,29 @@ BackwardResolveIndex buildBackwardResolveIndex(
             if (shared_cache)
                 shared_cache->trace.prepared = false;
 
-            for (const auto &[src_key, entries] :
-                 source_tile->cb_type->dst_by_src.values)
+            for (const auto &[src, entries] : source_tile->cb_type->dst_by_src.values)
             {
                 ++result.mapping_scan_count;
                 if (entries.empty())
-                {
                     continue;
-                }
 
-                int src = src_key;
-                const std::vector<BackwardResolveArc> *arcs = nullptr;
-                std::vector<BackwardResolveArc> uncached_arcs;
-                BackwardResolveSourceKey source_key{source_tile->cb_type, src};
-                if (shared_cache)
+                // Matching source Crossbars can face different destination
+                // subtypes, each with its own valid numeric DSTs.
+                Device::JumpTargetCursor cursor;
+                TileJumpTarget target;
+                while (device.nextJumpTarget(*source_tile, src, cursor, target))
                 {
-                    auto known = shared_cache->arcs.find(source_key);
-                    if (known != shared_cache->arcs.end())
-                    {
-                        arcs = &known->second;
-                    }
-
-                }
-
-                if (!arcs)
-                {
-                    for (const fpga::TileJumpTarget &target :
-                         device.resolveJumpTargets(*source_tile, src))
-                    {
-                        if (!target.tile || !target.tile->cb_type ||
-                            target.dst_node < 0)
-                        {
-                            continue;
-                        }
-
-                        uncached_arcs.push_back(BackwardResolveArc{
-                            target.tile->coord - source_tile->coord,
-                            target.dst_node, target.jump_node});
-                    }
-
-                    // A source near the chip edge may have no physical landing.
-                    // That empty result is coordinate-specific, not proof that
-                    // this CB type has no such wire anywhere on the chip.
-                    if (shared_cache && !uncached_arcs.empty())
-                    {
-                        arcs =
-                            &shared_cache->arcs
-                                 .emplace(source_key, std::move(uncached_arcs))
-                                 .first->second;
-                    }
-
-                    else
-                    {
-                        arcs = &uncached_arcs;
-                    }
-
-                }
-
-                if (shared_cache)
-                {
-                    for (const BackwardResolveArc &arc : *arcs)
-                    {
-                        fpga::Coord target_coord =
-                            source_tile->coord + arc.delta;
-                        BackwardResolveKey target{target_coord.x,
-                                                  target_coord.y, arc.dst};
-                        insertBackwardSource(
-                            shared_cache->incoming[target],
-                            BackwardResolveSource{source_tile, src,
-                                                  arc.route_jump},
-                            target_coord);
-                    }
-
-                    continue;
-                }
-
-                std::unordered_set<BackwardResolveKey, BackwardResolveKeyHash>
-                    source_targets;
-                for (const BackwardResolveArc &arc : *arcs)
-                {
-                    fpga::Coord target_coord = source_tile->coord + arc.delta;
-                    if (!withinSearchWindow(target_coord, center, radius))
-                    {
+                    const Coord at = target.tile->coord;
+                    if (!shared_cache && !withinSearchWindow(at, center, radius))
                         continue;
-                    }
-
-                    BackwardResolveKey key{target_coord.x, target_coord.y,
-                                           arc.dst};
-                    if (!source_targets.insert(key).second)
-                    {
+                    auto &sources = incoming_jumps[{at.x, at.y, target.dst_node}];
+                    if (std::ranges::any_of(sources, [&](const auto &source)
+                        { return source.tile == source_tile && source.src == src; }))
                         continue;
-                    }
-
-                    insertBackwardSource(
-                        result.sources[key],
-                        BackwardResolveSource{source_tile, src, arc.route_jump},
-                        target_coord);
-                    ++result.mapping_reaches_count;
+                    insertBackwardSource(sources, {source_tile, int(src), target.jump_node}, at);
+                    if (!shared_cache)
+                        ++result.mapping_reaches_count;
                 }
-
             }
 
         }
@@ -1871,6 +1791,11 @@ BackwardResolveIndex buildBackwardResolveIndex(
 
     return result;
 }
+// Index numeric jumps from each physical source and resolved LOCAL links by destination node.
+// Called by RouteDesign::backwardDockingIndex(), dockGrounding() and routeBackwardToTakeoff(), with calls in
+// 1.1_start_from_local_also_preemption.cpp, 1.2_trace_backward.cpp, 4.1_fixed_driver_takeoff.cpp,
+// backwards_resolve.cpp, docking_test.cpp, fanout_gap_replay.cpp, source_candidate_inputs.cpp and
+// subtype_test.cpp.
 
 // Materialize one numeric destination's incoming sources from a shared cache into its bounded reverse-index view and return the resulting source list.
 // Called by Docking::TerminalSearch::enter(), Docking::visitBackwardTerminals(), dockGroundingFromSink(),
@@ -2030,7 +1955,8 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                            const BackwardTakeoffStateView *state_view,
                            const RouteLandingOffsets *anchors,
                            const BackwardTakeoffProbe &preferred_probe,
-                           const BackwardTakeoffPathProbe &path_probe)
+                           const BackwardTakeoffPathProbe &path_probe,
+                           const NodeMask &reserved_terminal_joints)
 {
     BackwardTakeoffRoute result;
     // This reads the active per-net trace dynamically: the deadline window may
@@ -2648,7 +2574,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
     fullSearch(pin_nodes, 0, CB_MAX_NODES, [&](int pin)
     {
         const auto &entries = localSearchEntries(*target_tile.cb_type, pin);
-        return fullSearch(0, entries.size(), [&](size_t at)
+        const bool compact_finished = fullSearch(0, entries.size(), [&](size_t at)
         {
             const auto &entry = entries[at];
             if (target_tile.incoming_dst_nodes != NodeMask{} &&
@@ -2658,6 +2584,8 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             if (result.diagnostic_fragments.empty())
                 result.diagnostic_fragments.assign(terminal.begin(), terminal.end());
             if (target_tile.isPinNodeLeased(pin) ||
+                reserved_terminal_joints.testBit(entry.joint) ||
+                reserved_terminal_joints.testBit(entry.joint2) ||
                 !canUseLocalInput(state(target_tile), entry.dst, pin,
                                   {entry.joint, entry.joint2}))
                 return false;
@@ -2665,7 +2593,36 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                                   nullptr, {}, terminal};
             return walk(walk, root);
         });
+        if (compact_finished || result.success || !anchors_only || state_view || stopped_by_caller() ||
+            target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.local.testBit(pin))
+            return compact_finished;
+
+        // The typed chain stays on the recursion stack while its free ingress
+        // is traced to a retained branch. Charge both searches to the same allowance.
+        size_t work_left = max_expansions - std::min(max_expansions, result.expanded);
+        const DockingOptions grounding{.radius = 0,
+            .reserved_terminal_joints = reserved_terminal_joints,
+            .expansions_left = max_expansions ? &work_left : nullptr, .net_budget = &budget};
+        int ingress_expansions = 0;
+        const bool typed_finished = visitTypedGroundingEntries(target_tile, pin, grounding, ingress_expansions,
+            [&](const DockingHop &arrival)
+            {
+                result.expanded += ingress_expansions;
+                ingress_expansions = 0;
+                if (arrival.tile->cb.dst_busy.jump.testBit(arrival.dst))
+                    return false;
+                const bool finished = walk(walk, arrival);
+                work_left = max_expansions - std::min(max_expansions, result.expanded);
+                return finished;
+            });
+        result.expanded += ingress_expansions;
+        return typed_finished;
     });
+    if (!result.success && max_expansions && result.expanded >= max_expansions)
+    {
+        result.expansion_limit_reached = true;
+        result.remaining_frontier = 1;
+    }
     if (RouteSearchBudget::expired(&budget))
     {
         result.success = false;
@@ -2692,19 +2649,20 @@ BackwardTakeoffRoute routeBackwardToAnchor(fpga::Tile &target_tile,
                                   max_expansions);
 }
 
-// Search in breadth-first hop order for a reachable retained prefix landing.
-// Called by RouteDesign::tryCompleteMovingSourcePrefix() and routeBackwardToAnchor(), with calls in docking_test.cpp and moving_test.cpp.
+// Trace backward through compact or typed Grounding to a reachable retained prefix landing.
+// Called by traceMovingConnection(), RouteDesign::tryCompleteMovingSourcePrefix() and routeBackwardToAnchor(),
+// with calls in docking_test.cpp and moving_test.cpp.
 BackwardTakeoffRoute routeBackwardToAnchors(
     fpga::Tile &target_tile, NodeMask pin_nodes,
     const RouteLandingOffsets &anchors, int max_depth, int radius,
     BackwardResolveIndex *backward_index, const BackwardTakeoffCancel &cancel,
-    size_t max_expansions)
+    size_t max_expansions, const NodeMask &reserved_terminal_joints)
 {
     return routeBackwardToTakeoff(
         target_tile, pin_nodes,
         target_tile.coord,
         max_depth, radius, -1, {}, backward_index, cancel, max_expansions, 0, 0,
-        nullptr, &anchors);
+        nullptr, &anchors, {}, {}, reserved_terminal_joints);
 }
 
 // Ground a trace at an I/O sink using its larger radius.

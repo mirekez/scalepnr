@@ -1,0 +1,47 @@
+#include "Mesh.h"
+
+namespace routing_engines
+{
+
+void case47()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord first_source{2, 6}, second_source{2, 7};
+    constexpr Coord first_target{4, 6}, second_target{4, 7};
+    constexpr int first_dst = 40, second_dst = 41;
+    const auto jump = mesh.jump(first_source, first_target, output_local, first_dst, 1, true);
+    mesh.tile(first_source).cb_type->dst_by_src[jump.jump].front().dsts.jump.setBit(second_dst);
+
+    auto &first = mesh.tile(first_target);
+    auto &second = mesh.tile(second_target);
+    second.cb_type->base_type_id = first.cb_type->base_type_id;
+    mesh.arc(first_target, CB_NODE_DST, first_dst, CB_NODE_LOCAL, input_local);
+    mesh.arc(second_target, CB_NODE_DST, second_dst, CB_NODE_LOCAL, input_local);
+
+    auto &source_type = *mesh.tile(first_source).cb_type;
+    auto &second_departure = mesh.tile(second_source);
+    second_departure.cb_type = second_departure.cb.type = &source_type;
+    mesh.finalize();
+
+    Device::JumpTargetCursor cursor;
+    TileJumpTarget target;
+    require(mesh.device.nextJumpTarget(second_departure, jump.jump, cursor, target) &&
+                target.tile == &second && target.dst_node == second_dst,
+            "the second source did not expose its distinct destination subtype");
+
+    auto index = mesh.router.backwardDockingIndex(second_target, GROUNDING_RADIUS);
+    const auto *incoming = pnr::resolveBackwardSources(index,
+        {second_target.x, second_target.y, second_dst}, true);
+    require(incoming && incoming->size() == 1 && incoming->front().tile == &second_departure &&
+                incoming->front().src == jump.jump,
+            "the shared backward index omitted the second physical landing");
+    const auto *wrong_landing = pnr::resolveBackwardSources(index,
+        {second_target.x, second_target.y, first_dst}, true);
+    require(!wrong_landing || wrong_landing->empty(),
+            "the shared backward index copied an invalid first-subtype landing");
+}
+// Check that shared source Crossbars resolve against each destination subtype.
+// Called by runRoutingEngineRegression() for 4.7_backward_index_resolves_each_physical_source.
+
+} // namespace routing_engines

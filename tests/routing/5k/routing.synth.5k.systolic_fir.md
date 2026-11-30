@@ -28,3 +28,5 @@ ctest --test-dir build -R '^routing\.synth\.5k\.systolic_fir$' --output-on-failu
 ## History
 
 Introduced for the 5k single-clock routing tier.
+A Moving destinations replay exposed a generated MUXF7 rehome blocked by the LUT on its unused input lane.
+After the packing fix, `$lut$aiger$o1273.stage[8].p0[8]` reconnected from a retained branch in run three.

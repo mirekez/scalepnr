@@ -28,3 +28,6 @@ ctest --test-dir build -R '^routing\.synth\.5k\.crossbar_switch$' --output-on-fa
 ## History
 
 Introduced for the 5k single-clock routing tier.
+A run-four Repair gap had five free reverse arrivals leading to its retained end.
+The nearby GAP regression now checks that Repair skips free arrivals outside that closed component.
+Replaying the same gap reduced its forward search from 61,039 labels to three.
