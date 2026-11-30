@@ -1,7 +1,6 @@
 # subtype_test
 
-Verify that each Crossbar subtype represents the wires available at its Tile.
-The test checks numeric topology against the physical switch and Tile data.
+Verify each Tile's Crossbar topology against switch and fixed-wire data.
 
 ## Internal wire fixture
 
@@ -9,6 +8,7 @@ Two Tiles share the same initial Crossbar type and same-wire continuation.
 One Tile has an actual jump landing on that wire from a neighboring Tile.
 The other Tile can use the wire only through its internal programmable arcs.
 An attached resource Tile shares the Crossbar of the internal wire.
+A second fixture returns a fixed wire to its source CB after a switchable tap.
 
 ## Checks
 
@@ -17,14 +17,14 @@ Its annotations follow the new typed endpoints.
 The old SRC and DST disappear from jump topology and presence masks.
 Physical arrivals and departures keep their jump roles and connectivity.
 The attached resource Tile follows the converted subtype.
-The database audit verifies physical provenance for the generated subtypes.
+The first external landing and the return tap both retain their DST roles.
+The database audit verifies fixed-wire provenance for generated subtypes.
 It checks focused incoming jumps, termination, and dedicated LOCAL links.
 It also checks separate register Takeoffs and shared subtype storage.
 
 ## Running
 
-Build the `subtype_test` target and run `ctest -R '^fpga.subtypes$'`.
-The database audit requires the prepared database under `tests/prjxray/db`.
+Build `subtype_test` and run `ctest -R '^fpga.subtypes$'` with the prepared device database.
 
 ## History
-Added the wire-role case after a same-Tile relay appeared as a jump in Grounding.
+Added after Grounding exposed a same-wire relay and a missing return tap.

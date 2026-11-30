@@ -1318,12 +1318,11 @@ be left borrowing an unleased DST.
 
 ## Inter-Tile Physical Forks: Intentional Simplification
 
-Routing intentionally ignores additional branches of fixed physical wires
-between tile crossbars (CBs). These physical forks are considered rare, and
-supporting every additional tap is not worth the added topology and ownership
-complexity at present. Keep the supported inter-CB connections without expanding
-these forks into extra routing alternatives, accepting the loss of those
-connection opportunities.
+The loader retains the first inter-CB landing along each fixed-wire chain.
+It also keeps a switchable tap where that wire returns to its source CB.
+Both landings use the same SRC lease. The search follows fixed connections
+past the first landing to find return taps while omitting further inter-CB
+landings along that chain.
 
 This limitation concerns physical wire forks, not logical net fanouts: the
 Fanout stage must still route every sink. It also does not justify losing
@@ -1334,15 +1333,16 @@ as both a `SRC` and a `DST` in the model.
 
 When the same physical wire name has both `SRC` and switchable `DST` roles in
 one CB, the loader connects those roles with a zero-displacement numeric
-continuation. Their numeric IDs may differ; equal IDs with different physical
-names do not establish continuity. Tile-specific topology rebuilding must
-preserve this connection even when the wire has no inter-tile connection.
+continuation. Their numeric IDs may differ. The final subtype uses one JOINT
+if that wire has only internal programmable connections. A fixed wire that
+leaves and returns to its source CB can connect distinct SRC and DST IDs
+through a zero-displacement jump.
 
 Forward and backward routing must traverse these continuations. A same-CB
 step has no compass direction and does not count as leaving and revisiting a
-tile. Ordinary SRC/DST lease checks still apply, and the route keeps both roles
-in its fragments so ownership and unrouting remain explicit. This does not
-expand the inter-CB physical forks intentionally omitted above.
+tile. Ordinary SRC/DST lease checks still apply to the zero-displacement
+jump, and the route keeps both roles in its fragments so ownership and
+unrouting remain explicit.
 
 ## Tile Routed Nets
 

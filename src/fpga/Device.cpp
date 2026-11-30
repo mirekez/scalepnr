@@ -2238,17 +2238,14 @@ void Device::applyTileConnSubtypes()
             return false;
         };
 
-        auto target_dst_for_edge = [&](const std::string& current_tile_type, const std::string& current_wire,
-                                       const IncidentRouteEdge& edge, Coord current_coord,
-                                       uint16_t& target_base_id, int& dst_node,
-                                       Coord& target_coord_out, std::string& target_wire_out,
-                                       const std::string& path) {
+        auto visit_target_dsts = [&](const std::string& current_tile_type, const std::string& current_wire,
+                                     const IncidentRouteEdge& edge, Coord current_coord,
+                                     absl::FunctionRef<bool(const IndexedRouteWire&, Coord)> visit) {
             const auto target_search_start = std::chrono::steady_clock::now();
             auto finish_target_search = [&](bool result) {
                 target_search_time += std::chrono::steady_clock::now() - target_search_start;
                 return result;
             };
-            (void)path;
             ++target_dst_calls;
 
             Coord next_coord{current_coord.x + edge.delta.x, current_coord.y + edge.delta.y};
@@ -2289,6 +2286,8 @@ void Device::applyTileConnSubtypes()
             remember_seen(seen_key(next_coord, *next_wire_id));
             queue.push_back(QueueItem{next_coord, *next_wire_id, 0});
 
+            bool found = false;
+            bool found_inter_tile_landing = false;
             constexpr int max_route_wire_depth = 64;
             while (queue_head < queue.size()) {
                 QueueItem item = queue[queue_head++];
@@ -2300,19 +2299,19 @@ void Device::applyTileConnSubtypes()
                     continue;
                 }
 
-                if (item_wire.target_dst >= 0) {
-                    target_base_id = item_wire.target_base_id;
-                    dst_node = item_wire.target_dst;
-                    target_coord_out = item.coord;
-                    target_wire_out = item_wire.wire;
-                    if (target_base_id != CB_INVALID_TYPE_ID && target_base_id < cb_types.size()) {
+                const bool same_crossbar = item.coord == current_coord;
+                if (item_wire.target_dst >= 0 && item_wire.target_base_id < cb_types.size()
+                    && (same_crossbar || !found_inter_tile_landing)) {
+                    found = true;
+                    found_inter_tile_landing |= !same_crossbar;
+                    if (visit(item_wire, item.coord)) {
                         ++target_dst_success;
                         return finish_target_search(true);
                     }
-                    ++target_dst_failed;
-                    return finish_target_search(false);
                 }
 
+                // A wire may return to a switchable tap on its source Crossbar.
+                // Keep following fixed edges after recording the first inter-Tile landing.
                 if (item.depth >= max_route_wire_depth) {
                     continue;
                 }
@@ -2337,9 +2336,29 @@ void Device::applyTileConnSubtypes()
                     queue.push_back(QueueItem{follow_coord, next_edge.to, item.depth + 1});
                 }
             }
-            ++target_dst_failed;
-            return finish_target_search(false);
+            target_dst_success += found;
+            target_dst_failed += !found;
+            return finish_target_search(found);
         };
+        // Visit the first inter-Tile landing and any same-Crossbar taps on the same fixed wire.
+        // Used by the SRC mapping pass and the first-landing probe for optional passthroughs.
+
+        auto target_dst_for_edge = [&](const std::string& current_tile_type, const std::string& current_wire,
+                                       const IncidentRouteEdge& edge, Coord current_coord,
+                                       uint16_t& target_base_id, int& dst_node,
+                                       Coord& target_coord_out, std::string& target_wire_out,
+                                       const std::string&) {
+            return visit_target_dsts(current_tile_type, current_wire, edge, current_coord,
+                [&](const IndexedRouteWire& landing, Coord at) {
+                    target_base_id = landing.target_base_id;
+                    dst_node = landing.target_dst;
+                    target_coord_out = at;
+                    target_wire_out = landing.wire;
+                    return true;
+                });
+        };
+        // Resolve the first landing for callers that expect a single passthrough endpoint.
+        // Used by apply_rule_side_resolved and the non-Crossbar passthrough subtype pass.
 
         const auto signature_start = std::chrono::steady_clock::now();
         std::vector<uint64_t> signature;
@@ -2471,43 +2490,32 @@ void Device::applyTileConnSubtypes()
                     Coord target_coord{source_cb_coord.x + edge.delta.x, source_cb_coord.y + edge.delta.y};
                     std::string path = route_path_node(base.name, source_cb_coord, src_wire)
                         + " -> " + route_path_node(edge.tile_type, target_coord, edge.wire);
-                    uint16_t final_target_base_id = CB_INVALID_TYPE_ID;
-                    int dst_node = -1;
-                    Coord final_target_coord{};
-                    std::string final_target_wire;
-                    if (!target_dst_for_edge(base.name, src_wire, edge, source_cb_coord,
-                                             final_target_base_id, dst_node,
-                                             final_target_coord, final_target_wire, path)) {
+                    const bool found = visit_target_dsts(base.name, src_wire, edge, source_cb_coord,
+                        [&](const IndexedRouteWire& landing, Coord at) {
+                            const Coord delta = at - source_cb_coord;
+                            const CBType& target_base = cb_types[landing.target_base_id];
+                            if (target_base.type_id == base_id) {
+                                remember_synthetic_node(candidate, CB_NODE_DST, target_base.name,
+                                    landing.wire, Coord{0, 0}, landing.target_dst);
+                            }
+                            const int resolved_src = source_node_for_resolved_delta(candidate, base_id,
+                                base, src_node, src_wire, delta, path);
+                            const NodeMask old_dst = candidate.dstMaskForSrc(src_node);
+                            const size_t old_entries = std::as_const(candidate).dst_by_src[src_node].size();
+                            add_mapping(candidate, overridden_src, resolved_src, target_base,
+                                landing.target_dst, delta, source_cb_coord, src_wire, landing.wire);
+                            changed |= resolved_src != src_node ||
+                                candidate.dstMaskForSrc(src_node) != old_dst ||
+                                std::as_const(candidate).dst_by_src[src_node].size() != old_entries;
+                            return false;
+                        });
+                    if (!found) {
                         if (debugTileConnCoord(source_cb_coord) || debugTileConnWire(src_wire)) {
                             PNR_LOG("FPGA",
                                 "tileconn resolve skip coord=({}, {}) source_cb='{}' src_wire='{}' first_hop='{}.{}' delta=({}, {}) path={}",
                                 source_cb_coord.x, source_cb_coord.y, base.name, src_wire,
                                 edge.tile_type, edge.wire, edge.delta.x, edge.delta.y, path);
                         }
-                        continue;
-                    }
-                    Coord final_delta{
-                        final_target_coord.x - source_cb_coord.x,
-                        final_target_coord.y - source_cb_coord.y,
-                    };
-                    if (final_delta.x == 0 && final_delta.y == 0) {
-                        continue;
-                    }
-                    const CBType& final_target_base = cb_types[final_target_base_id];
-                    if (final_target_base.type_id == base_id) {
-                        remember_synthetic_node(candidate, CB_NODE_DST, final_target_base.name,
-                            final_target_wire, Coord{0,0}, dst_node);
-                    }
-                    int resolved_src_node = source_node_for_resolved_delta(candidate, base_id, base,
-                        src_node, src_wire, final_delta, path);
-                    NodeMask old_dst = candidate.dstMaskForSrc(src_node);
-                    size_t old_entries = std::as_const(candidate).dst_by_src[src_node].size();
-                    add_mapping(candidate, overridden_src, resolved_src_node, final_target_base,
-                                dst_node, final_delta, source_cb_coord, src_wire, final_target_wire);
-                    if (resolved_src_node != src_node
-                        || candidate.dstMaskForSrc(src_node) != old_dst
-                        || std::as_const(candidate).dst_by_src[src_node].size() != old_entries) {
-                        changed = true;
                     }
                 }
                 }

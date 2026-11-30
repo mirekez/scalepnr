@@ -862,6 +862,61 @@ void checkInternalWireRoles()
 // Verify that an incoming physical jump can keep a wire's roles on one Tile without affecting its sibling subtype.
 // Called by main for the fpga.subtypes regression.
 
+void checkFixedWireReturnsToSourceCrossbar()
+{
+    using namespace fpga;
+    Device device;
+    device.size_width = device.grid_spec.size.x = 3;
+    device.size_height = device.grid_spec.size.y = 1;
+    device.tile_grid.resize(3);
+    device.cb_types.resize(3);
+    device.tile_types.resize(3);
+    for (int x = 0; x < 3; ++x) {
+        auto& type = device.cb_types[x];
+        type.type_id = type.base_type_id = uint16_t(x);
+        type.name = "crossbar_" + std::to_string(x);
+        auto& tile_type = device.tile_types[x];
+        tile_type.name = type.name;
+        tile_type.num = x;
+        auto& tile = *device.getTile(x, 0);
+        tile.coord = tile.cb_coord = {x, 0};
+        tile.tile_type = &tile_type;
+        tile.cb_type = tile.cb.type = &type;
+        type.rememberNodeName(CB_NODE_DST, 1, "wire_1");
+        type.dst_local[1].local.setBit(2);
+    }
+    auto& source_type = device.cb_types[0];
+    source_type.rememberNodeName(CB_NODE_SRC, 0, "wire_0");
+    source_type.local_src[0].jump.setBit(0);
+    device.tileconn_rules = {
+        {"crossbar_0", "crossbar_1", {1, 0}, {{"wire_0", "wire_1"}, {"wire_1", "wire_1"}}},
+        {"crossbar_1", "crossbar_2", {1, 0}, {{"wire_1", "wire_1"}}},
+    };
+    for (const auto& rule : device.tileconn_rules) {
+        for (const auto& pair : rule.wire_pairs) {
+            device.route_wire_graph[graphKey(rule.from_tile_type, pair.from_wire)].push_back(
+                {rule.to_tile_type, pair.to_wire, rule.delta, true});
+            device.route_wire_graph[graphKey(rule.to_tile_type, pair.to_wire)].push_back(
+                {rule.from_tile_type, pair.from_wire, {-rule.delta.x, -rule.delta.y}, true});
+        }
+    }
+    device.applyTileConnSubtypes();
+    const Tile& source = *device.getTile(0, 0);
+    const Tile& first_landing = *device.getTile(1, 0);
+    const auto targets = device.resolveJumpTargets(source, 0);
+    const auto has_landing = [&](const Tile& tile) {
+        return std::ranges::any_of(targets, [&](const TileJumpTarget& target) {
+            return target.tile == &tile && target.dst_node == 1;
+        });
+    };
+    require(targets.size() == 2 && has_landing(first_landing) && has_landing(source),
+            "the fixed wire lost its return tap or exposed an additional inter-Tile fork");
+    require(source.incoming_dst_nodes.testBit(1) && source.cb_type->valid_dst_nodes.testBit(1),
+            "the same-Crossbar physical tap disappeared from the DST masks");
+}
+// Verify that a fixed wire exposes a return tap beyond its first switchable landing.
+// Called by main for the fpga.subtypes regression.
+
 void runA7SubtypeReverseTest()
 {
     const std::filesystem::path db =
@@ -982,11 +1037,14 @@ void runA7SubtypeReverseTest()
                                 break;
                             }
                         }
-                        require(target == source && base.type_id == target_base.type_id && physical_identity,
-                                "same-tile continuation lacks physical PIP identity");
-                        ++checked_internal_connections;
-                        ++checked_connections;
-                        return false;
+                        if (physical_identity) {
+                            require(target == source && base.type_id == target_base.type_id,
+                                    "same-wire continuation crossed Crossbar types");
+                            ++checked_internal_connections;
+                            ++checked_connections;
+                            return false;
+                        }
+                        // Distinct wires in one Crossbar may be connected by a returning Tileconn path.
                     }
                     ProvenancePath path = findRawPath(device, raw, *source, base,
                         src_node, *target, target_base, dst_node);
@@ -1051,6 +1109,7 @@ int main()
 {
     try {
         checkInternalWireRoles();
+        checkFixedWireReturnsToSourceCrossbar();
         runA7SubtypeReverseTest();
     }
     catch (const std::exception& error) {
@@ -1059,5 +1118,5 @@ int main()
     }
     return 0;
 }
-// Run the synthetic wire-role case and the installed database topology audit.
+// Run the synthetic wire-role and return-tap cases and the installed database topology audit.
 // Called by the fpga.subtypes CTest entry.
