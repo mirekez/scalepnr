@@ -10261,6 +10261,20 @@ bool RouteDesign::performMovingRelocation(
             break;
         if (!move_succeeded)
         {
+            // A scan with no published move leaves the sink at its existing
+            // placement. Try the same placed proof as the task dispatcher.
+            if (!moving_trunks_stage && moved_tasks.empty() && route_preemption_enabled &&
+                !routeStageSearchCancelled())
+            {
+                BlockingRouteRepair repair(*this, task, true);
+                TaskCongestionDiagnostic diagnostic(*this, task, "Moving placed recovery");
+                if (repair.finish(traceMovingConnection(*this, task, true)))
+                {
+                    PNR_LOG1("ROUT", "Moving scheduler placed recovery: net='{}'", task.net_name);
+                    already_complete = true;
+                    break;
+                }
+            }
             if (route_stage_deadline_expired || route_stage_watchdog_expired)
                 return false;
             ++move_failed;
@@ -10697,8 +10711,8 @@ bool RouteDesign::performMovingRelocation(
 
     return true;
 }
-// Route fixed I/O trunks and process eligible relocations in the current Moving stage.
-// Called by RouteDesign::routeDesign() and routing-engine relocation fixtures.
+// Route fixed I/O trunks, relocate eligible endpoints and recover connections at their placed sinks.
+// Called by RouteDesign::routeDesign() and routing-engine relocation fixtures including 7.32_moving_scheduler_recovers_placed_fanout.cpp.
 
 // Canonicalize Moving source endpoints and normalize trunk and sibling queue roles.
 // Called by RouteDesign::routeDesign().

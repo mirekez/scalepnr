@@ -67,6 +67,7 @@ set(routing_engine_cases
     7.29_moving_recovers_placed_generic
     7.30_moving_grounds_occupied_takeoff_before_detour
     7.31_moving_recovers_blocked_adapter_takeoff
+    7.32_moving_scheduler_recovers_placed_fanout
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
