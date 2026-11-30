@@ -1008,9 +1008,11 @@ starts.
    selected Takeoff or Grounding before the requesting move returns.
 5. Reconstruct every live ordinary input, including inputs without a stored
    route binding. `moveInputSources()` first skips completed bindings and can
-   try normal angle-guided routing at the existing source location. For each
-   remaining input it calls the same `moveUnfinishedTrunk()` method, which
-   may move that driver and recursively process its own inputs.
+   try normal angle-guided routing at the existing source location. When an
+   enclosing move holds the input's driver in place, also try the fixed
+   Moving connection from its mapped output LOCAL before tracing backward.
+   For each remaining input it calls the same `moveUnfinishedTrunk()` method,
+   which may move that driver and recursively process its own inputs.
 6. Return success only after all of the moved cluster's inputs are complete.
    Recheck earlier inputs after a nested move because it may invalidate another
    connection. Preserve pending displaced branches and other affected work;

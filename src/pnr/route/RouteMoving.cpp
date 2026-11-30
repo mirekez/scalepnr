@@ -6712,6 +6712,18 @@ bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe 
     return routeNetTask(task, 0, probe) && routeTaskIsComplete(task);
 }
 
+// Resolve the placement owner of a physical driver, including a generated passthrough.
+// Called by RouteDesign::moveInputSources(), RouteDesign::driverMoving() and RouteDesign::performMovingRelocation().
+static rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver)
+{
+    return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *
+    {
+        rtl::Inst *owner = nullptr;
+        std::string owner_port;
+        return passthroughInputSourceEndpoint(*endpoint, owner, owner_port) ? owner : nullptr;
+    });
+}
+
 bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                                    std::string *reason, MovingConnectionFailure &failure)
 {
@@ -6775,8 +6787,9 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
             return fail_input("routing cancelled before reconnecting fixed placements");
         }
 
-        if (repairMovedConnection(input) ||
-            reconnectPlacedConnection(input, MovingForwardProbe::before_endpoint_relocation))
+        const auto probe = moving_input_cells.contains(movingSourcePlacementOwner(input.from))
+            ? MovingForwardProbe::normal : MovingForwardProbe::before_endpoint_relocation;
+        if (repairMovedConnection(input) || reconnectPlacedConnection(input, probe))
         {
             if (!repair.finish(true))
                 return false;
@@ -7472,17 +7485,7 @@ bool RouteDesign::driverMoving(
 
     }
 
-    rtl::Inst *source = pnr::movingSourcePlacementTarget(
-        task.from,
-        [](rtl::Inst *endpoint) -> rtl::Inst *
-        {
-            rtl::Inst *owner = nullptr;
-            std::string owner_port;
-            return endpoint && passthroughInputSourceEndpoint(*endpoint, owner,
-                                                              owner_port)
-                       ? owner
-                       : nullptr;
-        });
+    rtl::Inst *source = movingSourcePlacementOwner(task.from);
     auto fail = [&](const std::string &reason)
     {
         if (fail_reason)
@@ -9643,17 +9646,7 @@ bool RouteDesign::performMovingRelocation(
     {
         if (moving_trunks_stage)
         {
-            return pnr::movingSourcePlacementTarget(
-                task.from,
-                [](rtl::Inst *endpoint) -> rtl::Inst *
-                {
-                    rtl::Inst *owner = nullptr;
-                    std::string owner_port;
-                    return endpoint && passthroughInputSourceEndpoint(
-                                           *endpoint, owner, owner_port)
-                               ? owner
-                               : nullptr;
-                });
+            return movingSourcePlacementOwner(task.from);
         }
 
         rtl::Inst *sink = movingPlacementTarget(task.to);
