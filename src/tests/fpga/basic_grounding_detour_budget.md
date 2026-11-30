@@ -24,6 +24,8 @@ The disconnected variant removes the actual terminal continuation.
 The test supplies the search limit directly to the source-routing entry point.
 The fixture uses abstract numeric connectivity and registered owners.
 
+The fixture uses inter-Tile obstructions and JOINTs for its internal continuations.
+
 ## History
 
 Gave the victim a separate departure so the cut tests only the sink DST.

@@ -4,6 +4,8 @@ Route the recorded detour through an internal LOCAL input bridge.
 Keep the original numeric frontier and resolved SRC geometry.
 Use abstract node names, fixed endpoints and registered foreign owners.
 Missing captured exits terminate at real owned obstructions.
+Inter-Tile obstruction routes occupy an opaque SRC and DST per Tile.
+The captured same-Crossbar continuations use JOINTs.
 Independent reachability checks whether the sink is connected.
 
 ## Search contract

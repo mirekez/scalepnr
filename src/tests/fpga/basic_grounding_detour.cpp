@@ -1,3 +1,4 @@
+#include "BasicDetourObstructions.h"
 #include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
@@ -9,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <list>
+#include <map>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -31,6 +33,8 @@ struct Fixture {
   rtl::Inst *source,*sink;
   rtl::Net *net, *victim;
   rtl::Inst *victim_source, *victim_sink;
+  // Load the captured topology and give its opaque outlets real route owners.
+  // Called by the fixture's regression entry for each budget or ownership mode.
   Fixture() {
     device.tile_grid.clear(); device.tile_types.clear(); device.cb_types.clear();
     device.route_wire_graph.clear(); device.local_route_wire_mappings.clear();
@@ -52,6 +56,7 @@ struct Fixture {
     int x,y,kind,id,nx,ny,nkind,nid; size_t arcs=0;
     std::set<std::tuple<int,int,int,int>> productive;
     std::set<std::tuple<int,int,int,int>> available;
+    std::map<fpga::CBType *, std::vector<std::pair<uint16_t, uint16_t>>> internal;
     std::ifstream in(std::filesystem::path(__FILE__).replace_filename("basic_grounding_detour_frontier.txt"));
     require(bool(in),"missing recorded free-edge snapshot");
     while(in>>x>>y>>kind>>id>>nx>>ny>>nkind>>nid) {
@@ -61,6 +66,11 @@ struct Fixture {
       if(kind==fpga::CB_NODE_LOCAL || kind==fpga::CB_NODE_JOINT) productive.insert({x,y,kind,id});
       if(nkind==fpga::CB_NODE_LOCAL || nkind==fpga::CB_NODE_JOINT) productive.insert({nx,ny,nkind,nid});
       if(kind==fpga::CB_NODE_SRC && nkind==fpga::CB_NODE_DST) {
+        if (x == nx && y == ny) {
+          internal[&cb].emplace_back(id, nid);
+          ++arcs;
+          continue;
+        }
         fpga::CBType::ResolvedJump jump{}; jump.delta=Coord{nx,ny}-Coord{x,y};
         jump.target_tile_coord=true; jump.target_cb_type_id=to.cb_type->type_id;
         jump.dsts.nodes.setBit(nid); cb.dst_by_src[id].push_back(jump);
@@ -101,7 +111,7 @@ struct Fixture {
     while(sources>>x>>y>>src>>joint>>tx>>ty>>dst) {
       auto &at=tile({x,y});auto &cb=*at.cb_type;
       if(joint && cb.src_joint[src].nodes.firstSetBit()<0)cb.src_joint[src].nodes.setBit(4092);
-      if(tx>=0 && cb.dst_by_src[src].empty()) {
+      if(tx>=0 && (tx!=x || ty!=y) && cb.dst_by_src[src].empty()) {
         auto &landing=tile({tx,ty});
         fpga::CBType::ResolvedJump jump{};jump.delta=Coord{tx,ty}-Coord{x,y};
         jump.target_tile_coord=true;jump.target_cb_type_id=landing.cb_type->type_id;
@@ -112,7 +122,9 @@ struct Fixture {
     }
     require(sources.eof(),"invalid physical SRC metadata");
     require(source_rows>=12271,"incomplete physical SRC metadata");
-    for(auto &at:device.tile_grid)if(at.cb_type)blocked_outlet(at);
+    for (auto &[cb, pairs] : internal)
+      cb->reclassifyInternalJumps(pairs);
+    basic_detour_fixture::installObstructions(*this, "I1");
     for(const auto &[px,py,pk,pid]:productive) {
       auto &at=tile({px,py});
       if(pk==fpga::CB_NODE_LOCAL) at.cb_type->local_src[pid].nodes.setBit(4095);
@@ -152,52 +164,6 @@ struct Fixture {
     i.cnt_inputs=i.cnt_outputs=1; i.conns.reserve(2);
     for(auto &p:type.ports) {auto &conn=i.conns.emplace_back();conn.port_ref.set(&p);conn.inst_ref.set(&i);}
     tile(c).assign(&i); return &i;
-  }
-  void blocked_outlet(fpga::Tile &at) {
-    const auto c=at.coord;
-    const auto suffix=std::to_string(c.x)+"_"+std::to_string(c.y);
-    auto *driver=cell("obstruction_driver_"+suffix,c,true,1);
-    auto *consumer=cell("obstruction_sink_"+suffix,c,false,2);
-    auto &foreign=parent->nets.emplace_back(); foreign.name="obstruction_"+suffix;
-    const int designator=parent->nets.size(); foreign.designators.push_back(designator);
-    driver->conns[1].port_ref->designator=designator;
-    consumer->conns[0].port_ref->designator=designator;
-    consumer->conns[0].set(&driver->conns[1]);
-    auto &cb=*at.cb_type;
-    for(auto [kind,id]:{std::pair{fpga::CB_NODE_LOCAL,4094},
-                       {fpga::CB_NODE_LOCAL,4093},{fpga::CB_NODE_SRC,4095},
-                       {fpga::CB_NODE_JOINT,4092},{fpga::CB_NODE_DST,4091}}) name(at,kind,id);
-    at.tile_type->pin_map.nodes[{"FDRE","Q",1}].setBit(4094);
-    at.tile_type->pin_map.nodes[{"LUT6","I1",2}].setBit(4093);
-    cb.local_output_nodes.setBit(4094); cb.local_input_nodes.setBit(4093);
-    cb.local_src[4094].nodes.setBit(4095);
-    fpga::CBType::ResolvedJump jump{};jump.delta={0,0};jump.target_tile_coord=true;
-    jump.target_cb_type_id=cb.type_id;jump.dsts.nodes.setBit(4091);
-    cb.dst_by_src[4095].push_back(jump);
-    cb.dst_joint[4091].nodes.setBit(4092);
-    cb.joint_local[4092].nodes.setBit(4093);
-    cb.derived_masks_valid=false;
-    Wire from;
-    from.type = Wire::WIRE_TILE_PIN;
-    from.from = from.to = c;
-    from.local = 4094;
-    from.pos = 1;
-    from.setEndpoint({.resource = c, .pin_dir = fpga::TILE_PIN_OUTPUT,
-                      .cell_type = "FDRE", .port = "Q"});
-    Wire to = from;
-    to.local = 4093;
-    to.pos = 2;
-    to.setEndpoint({.resource = c, .pin_dir = fpga::TILE_PIN_INPUT,
-                    .cell_type = "LUT6", .port = "I1"});
-    rtl::NetRouteBinding endpoints;endpoints.from=driver;endpoints.to=consumer;
-    endpoints.from_port="Q";endpoints.to_port="I1";endpoints.route_name=foreign.name;
-    if(!fpga::routeUnboundNetFromSource(foreign,endpoints,from,to)) {
-      std::ostringstream out;
-      fpga::auditUnroutedReachability(foreign,endpoints,from,to,out,1000);
-      require(false,"failed to route live obstruction at "+suffix+"\n"+out.str());
-    }
-    require(at.cb.src_busy.nodes.testBit(4095),"obstruction did not own its outlet");
-    require(at.cb.dst_busy.nodes.testBit(4091),"obstruction did not own its landing");
   }
 
   void add_arc(Coord a,int kind,int id,Coord b,int nkind,int nid) {

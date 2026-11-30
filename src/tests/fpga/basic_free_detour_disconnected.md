@@ -3,7 +3,8 @@
 Verify that a captured free detour fails after its final input arc is removed.
 The source is (75,1)/LOCAL142 and the sink is (12,13)/LOCAL84.
 Load the recorded numeric alternatives and physical SRC priority data.
-Install registered obstructions on the fixture's unavailable outlets.
+Install registered inter-Tile obstructions on unavailable outlets.
+Represent the captured internal continuations as JOINTs.
 
 ## Required checks
 
