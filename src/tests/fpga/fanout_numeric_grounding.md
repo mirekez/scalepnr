@@ -5,7 +5,7 @@ The new sink lies eighteen physical hops from that source.
 The fixture retains the numeric arcs of the captured connection.
 All resource, matrix, net, and node names are abstract.
 Four internal LOCAL bridges belong to the required prefix.
-One SRC-to-DST transition stays inside a single Tile.
+On Tile (26,1), DST 67 reaches the outgoing SRC through LOCAL 165.
 The terminal approach contains foreign occupied transit.
 That transit has a complete installed route and real ownership.
 A free-only attempt must refuse the occupied terminal approach.
@@ -18,7 +18,7 @@ The later numeric continuation must still be able to reuse the trunk.
 Grounding may cut eligible transit only for a complete replacement.
 The accepted path must contain all required LOCAL bridges.
 Its physical hop count must remain eighteen.
-The same-Tile SRC-to-DST transition must remain present.
+The LOCAL bridge at (26,1) must be present in the stored route.
 The new sink must receive one complete route.
 The requester owns the victim's former GAP starting DST.
 The final jump must belong to the requesting net.
@@ -27,4 +27,5 @@ Both complete routes must pass the ownership audit.
 Removing the new suffix must preserve the trunk and repaired victim.
 Protected and disconnected controls must refuse completion and cuts.
 History: separated the departure SRCs so only the sink DST needs preemption.
-GAP-only Repair now queues the victim when the requester takes its boundary.
+GAP-only Repair queues the victim when the requester takes its boundary.
+The (26,1) continuation now uses direct DST-to-LOCAL connectivity.

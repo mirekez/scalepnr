@@ -16,12 +16,9 @@ using Route=std::vector<Wire>;
 void check(bool ok,const std::string &why) {if(!ok) throw std::runtime_error(why);}
 struct Node {int x,y,kind,id;};
 
-// Recorded source-completion prefix for run-5 signal 1869. Preserve all
-// coordinates, internal LOCAL bridges, and the zero-distance SRC/DST link.
-// The final occupied jump is a real transit, not an invented busy bitmap.
-// Other occupied sink approaches and unrelated branches cannot make this
-// particular complete witness invalid, and are omitted to isolate the gap
-// between numeric source search and Grounding preemption.
+// A Fanout completion prefix for run-5 signal 1869 with numeric LOCAL bridges.
+// The continuation in (26,1) is a LOCAL bridge within that Crossbar.
+// A live transit binding owns the final occupied jump.
 const Node prefix[]={
  {63,11,0,156},{63,11,3,261},{66,11,4,258},{66,11,3,1028},
  {70,11,4,1026},{70,11,3,66},{70,13,4,66},{70,13,3,3075},
@@ -31,7 +28,7 @@ const Node prefix[]={
  {50,14,3,3536},{45,10,4,3536},{45,10,3,3072},{37,10,4,3077},
  {37,10,3,160},{37,4,4,160},{37,4,3,192},{37,2,4,192},
  {37,2,3,3072},{26,2,4,3077},{26,2,3,192},{26,1,4,67},
- {26,1,3,23},{26,1,4,23},{26,1,0,165},{26,1,3,3376},
+ {26,1,0,165},{26,1,3,3376},
  {22,5,4,3376},{22,5,3,96},{22,11,4,96},{22,11,3,257},
  {25,11,4,261}
 };
@@ -246,7 +243,7 @@ void fanout_numeric_grounding_regression(int mode)
     check(f.sink->wires.size() == 1 && fpga::isRouteComplete(f.sink->wires[0]),
           "new suffix incomplete");
     size_t hops = 0;
-    bool internal_local = false, same_tile_jump = false;
+    bool internal_local = false, terminal_approach_local = false;
     for (const auto &w : f.sink->wires[0])
     {
         const bool moved = w.from.x != w.to.x || w.from.y != w.to.y;
@@ -256,12 +253,12 @@ void fanout_numeric_grounding_regression(int mode)
                           w.from.y == 12 &&
                           w.to_node_type == fpga::CB_NODE_LOCAL &&
                           w.to_node == 183;
-        same_tile_jump |= w.type == Wire::WIRE_CROSSBAR && w.from.x == 26 &&
-                          w.from.y == 1 && !moved && w.jump == 23 &&
-                          w.dst == 23;
+        terminal_approach_local |= w.type == Wire::WIRE_ROUTE_EDGE &&
+                          w.from == Coord{26, 1} && w.to == w.from &&
+                          w.to_node_type == fpga::CB_NODE_LOCAL && w.to_node == 165;
     }
 
-    check(hops == 18 && internal_local && same_tile_jump,
+    check(hops == 18 && internal_local && terminal_approach_local,
           "completion did not use the recorded 18-hop witness");
     auto &router = f.tech.route;
     const auto &restarts = router.repair_restart_todo;
