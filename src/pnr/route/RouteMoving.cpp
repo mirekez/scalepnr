@@ -4050,12 +4050,12 @@ bool RouteDesign::sinkMoving(
                 *reached_tile, route_task.to, route_task.to_port);
             // A cut can release JOINTs at this landing. JOINTs used by the
             // requesting Takeoff in the same Crossbar are still unavailable.
-            const bool uses_landing_joints = takeoff && takeoff->jump.from == reached_tile->coord;
+            const bool takeoff_in_landing = takeoff && takeoff->jump.from == reached_tile->coord;
             const auto joint_available = [&](int joint)
             {
                 if (joint < 0)
                     return true;
-                if (uses_landing_joints &&
+                if (takeoff_in_landing &&
                     (joint == takeoff->jump.joint || joint == takeoff->jump.joint2))
                     return false;
                 return !reached_tile->cb.joint_busy.jump.testBit(joint) ||
@@ -4145,6 +4145,47 @@ bool RouteDesign::sinkMoving(
                 return false;
             }
 
+            // The selected Grounding has not leased its LOCALs and JOINTs yet.
+            // A packed Const input must still have a path once it does.
+            NodeMask blocked_locals, blocked_joints;
+            if (borrowed_terminal.empty())
+            {
+                blocked_locals.setBit(terminal_pin);
+                blocked_joints.setBit(terminal_path.joint);
+                blocked_joints.setBit(terminal_path.joint2);
+                for (const auto &edge : typed_terminal)
+                {
+                    if (edge.to_node_type == CB_NODE_LOCAL)
+                        blocked_locals.setBit(edge.to_node);
+                    else if (edge.to_node_type == CB_NODE_JOINT)
+                        blocked_joints.setBit(edge.to_node);
+                }
+            }
+            if (takeoff_in_landing)
+            {
+                if (takeoff->jump.pos == ROUTE_POS_SOURCE)
+                    blocked_locals.setBit(takeoff->jump.local);
+                blocked_joints.setBit(takeoff->jump.joint);
+                blocked_joints.setBit(takeoff->jump.joint2);
+            }
+            if (!std::ranges::all_of(move_cluster, [&](rtl::Inst *member)
+                {
+                    return fpga::constantInputsAvailableForPlacement(
+                        *member->tile, *member, member->pos, *reached_tile,
+                        blocked_locals, blocked_joints);
+                }))
+            {
+                placement_reject_reason = "candidate Const input blocked by Grounding";
+                ++move_reject_route;
+                if (moving_debug)
+                    PNR_LOG1("ROUT", "Moving placement rejected: net='{}' resource=({},{})/{} "
+                             "route_tile=({},{}) dst={} reason='{}'",
+                             route_task.net_name, inst->coord.x, inst->coord.y, inst->pos,
+                             reached_tile->coord.x, reached_tile->coord.y, reached_dst,
+                             placement_reject_reason);
+                return false;
+            }
+
             // Receiving the trigger is insufficient if a connected output has
             // no local takeoff. This is a topology check, never an output-route
             // search.
@@ -4194,7 +4235,7 @@ bool RouteDesign::sinkMoving(
             }
             return true;
         };
-        // Prove exact Grounding with one check per reachable node, then verify the output LOCAL.
+        // Prove exact Grounding, preserve the candidate Const inputs, and check connected outputs.
         // Called by place_move_cluster on each packed leaf.
 
         auto move_progress_time = std::chrono::steady_clock::now();

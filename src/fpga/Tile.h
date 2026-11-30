@@ -173,10 +173,10 @@ bool inputLocalReservedByDriver(Tile& route_tile, int local,
                                 rtl::Conn* driver);
 
 bool constantInputsAvailableForPlacement(Tile& resource_tile, rtl::Inst& inst, int pos,
-                                         const Tile& takeoff_tile, const NodeMask& takeoff_locals,
-                                         const NodeMask& takeoff_joints);
-// Check mapped Const paths against live routing and the selected Takeoff.
-// Called by RouteDesign::driverMoving().
+                                         const Tile& route_tile, const NodeMask& blocked_locals,
+                                         const NodeMask& blocked_joints);
+// Check mapped Const paths against live leases and nodes in the candidate route.
+// Called by RouteDesign::driverMoving() and RouteDesign::sinkMoving().
 
 // Insert tile-local passthrough resources when a fabric route starts or ends
 // inside a packed chain; the caller owns atomic route unlease and retargeting.

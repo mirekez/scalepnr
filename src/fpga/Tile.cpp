@@ -2308,8 +2308,8 @@ bool inputMandatoryJointsAvailable(Tile& route_tile, NodeMask locals,
 }
 
 bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver,
-                                const NodeMask* takeoff_locals = nullptr,
-                                const NodeMask* takeoff_joints = nullptr)
+                                const NodeMask* blocked_locals = nullptr,
+                                const NodeMask* blocked_joints = nullptr)
 {
     const CBType& cb = *tile.cb_type;
     // Some abstract packing-only models declare no distribution fabric.
@@ -2319,8 +2319,8 @@ bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver,
     const bool one = driver.port_ref->designator == -2;
     const NodeMask roots = one ? cb.constant_one_nodes : cb.constant_zero_nodes;
     auto available = [&](bool joint, int node) {
-        const auto* takeoff = joint ? takeoff_joints : takeoff_locals;
-        if (takeoff && takeoff->testBit(node)) return false;
+        const auto* blocked = joint ? blocked_joints : blocked_locals;
+        if (blocked && blocked->testBit(node)) return false;
         const bool leased = joint ? tile.cb.joint_busy.jump.testBit(node)
             : (tile.cb.local_busy.local.testBit(node) || tile.isPinNodeLeased(node));
         if (!leased) return true;
@@ -3773,12 +3773,13 @@ bool fpga::inputLocalReservedByDriver(Tile& route_tile, int local,
 }
 
 bool fpga::constantInputsAvailableForPlacement(Tile& resource_tile, rtl::Inst& inst, int pos,
-                                               const Tile& takeoff_tile, const NodeMask& takeoff_locals,
-                                               const NodeMask& takeoff_joints)
+                                               const Tile& candidate_route_tile,
+                                               const NodeMask& blocked_locals,
+                                               const NodeMask& blocked_joints)
 {
     auto* route_tile = Device::current().routeTile(resource_tile);
     if (!route_tile || !route_tile->cb_type) return true;
-    const bool has_takeoff = route_tile == &takeoff_tile;
+    const bool on_candidate_route = route_tile == &candidate_route_tile;
     return std::ranges::all_of(inst.conns, [&](rtl::Conn& input) {
         if (!input.port_ref.peer || input.port_ref->type != rtl::Port::PORT_IN) return true;
         auto* driver = input.follow();
@@ -3786,11 +3787,12 @@ bool fpga::constantInputsAvailableForPlacement(Tile& resource_tile, rtl::Inst& i
         const int literal = driver->port_ref->designator;
         return (literal != -1 && literal != -2) || constantInputPathAvailable(
             *route_tile, inputNodesForRouteTileAt(resource_tile, *route_tile, inst, input, pos),
-            *driver, has_takeoff ? &takeoff_locals : nullptr, has_takeoff ? &takeoff_joints : nullptr);
+            *driver, on_candidate_route ? &blocked_locals : nullptr,
+            on_candidate_route ? &blocked_joints : nullptr);
     });
 }
-// Ensure each prospective Const input still reaches its root during a live traced suffix.
-// Called by the placement probe in RouteDesign::driverMoving().
+// Ensure each candidate Const input can still reach its root with the chosen route.
+// Called by the placement probes in RouteDesign::driverMoving() and RouteDesign::sinkMoving().
 // Each port maps to different LOCALs, drivers and possibly constant polarities.
 
 const char* fpga::elementTypeName(ElementType type)

@@ -247,6 +247,8 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
      reached DST to the mapped input LOCAL in the same Crossbar, or
      `borrowCompleteRepairTerminal()` supplies an existing connection.
      A fixed DST and pin pair checks each typed node once under the current leases.
+     Before accepting the candidate, verify that the selected Grounding still
+     leaves a path from each local Const root to its packed input.
      `anyRoutableOutputCandidate()` checks
      local Takeoff for the candidate's connected outputs. A rejected candidate
      leaves the trace free to try another hop.
