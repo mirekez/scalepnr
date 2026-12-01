@@ -260,8 +260,10 @@ which has a standard allowance of 20,000 states.
      Tile's retained jump can supply a free starting DST. A foreign owner at
      that DST blocks the GAP search. With a complete reverse index, check the
      retained destination's last physical jump first. A free SRC needs a
-     usable approach DST in its Crossbar. A completed sibling can also
-     supply the same mapped input through its existing route.
+     usable approach DST and a remaining visit to its Crossbar. When the
+     GAP start consumes the last visit there, check its exact starting DST.
+     A completed sibling can supply the same mapped input through its
+     existing route.
 
 7. RouteMoving.cpp moving Destination forward fast trace
 

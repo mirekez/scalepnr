@@ -45,6 +45,7 @@ void case54RetainedTerminal();
 void case62SharedRetainedAllowance();
 void case62DirectRetainedJoin();
 void case62OpenLanding();
+void case62RetainedIngressVisits();
 void case70();
 void case71();
 void case72();
@@ -162,6 +163,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"6.2_repair_shared_state_allowance", case62SharedRetainedAllowance},
         Test{"6.2_repair_direct_retained_join", case62DirectRetainedJoin},
         Test{"6.2_repair_open_landing", case62OpenLanding},
+        Test{"6.2_repair_checks_retained_ingress_visits", case62RetainedIngressVisits},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},
