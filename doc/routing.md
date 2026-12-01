@@ -141,7 +141,9 @@ which has a standard allowance of 20,000 states.
      Follow resolved physical links only inside the Grounding window. `fullSearch()`
      can follow any number of free intermediate LOCALs and JOINTs to the
      mapped input within the search budget. Check live occupancy and
-     packed input reservations for each intermediate node.
+     packed input reservations for each intermediate node. For an ordinary
+     packed input, reserve a JOINT only when every path from a physically
+     connected DST to the input LOCAL in that Crossbar uses it.
    3.3. docking_sink_preemption: **Endpoint preemption proof.** If free routing fails,
      `traceFixedConnection()` can preempt only after bounded Grounding proves
      a complete path. The proof identifies the occupied first jump for
