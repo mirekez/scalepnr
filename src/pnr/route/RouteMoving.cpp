@@ -3207,7 +3207,8 @@ bool RouteDesign::sourceTreeTouchesFinishedInst(
 bool RouteDesign::moveUnfinishedCell(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
     const RouteTask *trigger_task, std::string *fail_reason,
-    bool replay_failed_candidates, bool *already_complete)
+    bool replay_failed_candidates, bool *already_complete,
+    MovingConnectionFailure *parent_failure)
 {
     BlockingRouteRepair repair(*this, trigger_task ? *trigger_task : task, true);
     TaskCongestionDiagnostic diagnostic(*this, repair.request, "moveUnfinishedCell");
@@ -3216,6 +3217,7 @@ bool RouteDesign::moveUnfinishedCell(
     if (!fail_reason)
         fail_reason = &local_reason;
     bool completed = false;
+    bool published_move = false;
     for (;;)
     {
         MovedRouteConnections connections;
@@ -3223,6 +3225,7 @@ bool RouteDesign::moveUnfinishedCell(
             replay_failed_candidates, already_complete, connections, recursive_connection_failure);
         if (!completed || !connections.trigger_net)
             break;
+        published_move = true;
 
         const bool protect = moving_input_cells.insert(connections.cell).second;
         const on_return release([&]
@@ -3255,8 +3258,13 @@ bool RouteDesign::moveUnfinishedCell(
         if (index < net.routes.size())
             fpga::truncateNetRoute(net, index, *connections.retained_prefix);
     }
-    if (!completed && connection_failure.published_move && !route_stage_failed &&
-        !route_stage_deadline_expired && !route_stage_watchdog_expired)
+    if (!completed && parent_failure)
+    {
+        connection_failure.published_move |= published_move;
+        *parent_failure = std::move(connection_failure);
+    }
+    else if (!completed && connection_failure.published_move && !route_stage_failed &&
+             !route_stage_deadline_expired && !route_stage_watchdog_expired)
     {
         if (fail_reason)
             *fail_reason = connection_failure.reason;
@@ -3268,7 +3276,7 @@ bool RouteDesign::moveUnfinishedCell(
         repair_diagnostic.emplace(*this, repair.request, "Moving blocking Repair");
     return repair.finish(completed);
 }
-// Route a sink and try another placement when a required recursive connection fails.
+// Route a sink, retry its placement, and return a nested failure to the enclosing move.
 // Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::performMovingRelocation(), with calls
 // in 7.0_moving_destination_find_branch.cpp, 7.1_moving_destination_find_place.cpp,
 // 7.2_moving_destination_preempt_place.cpp, 7.3_moving_destination_fix_other_inputs.cpp,
@@ -3276,7 +3284,8 @@ bool RouteDesign::moveUnfinishedCell(
 // 7.15_moving_branches_from_inter_tile_jump.cpp, 7.17_moving_checks_single_anchor_exits.cpp,
 // 7.18_moving_rechecks_takeoff_after_packing.cpp, 7.19_moving_bounds_output_probe_before_relocation.cpp,
 // 7.22_moving_retries_from_original_branch.cpp, 7.23_moving_checks_input_through_physical_net.cpp,
-// 7.24_moving_retries_after_displaced_output.cpp, 8.2_moving_source_fix_inputs.cpp,
+// 7.24_moving_retries_after_displaced_output.cpp, 7.44_moving_returns_nested_destination_failure.cpp,
+// 8.2_moving_source_fix_inputs.cpp,
 // destination_direct_move.cpp, destination_input_order.cpp, destination_input_preemption.cpp,
 // destination_output_island.cpp, destination_triangle.cpp, moving_completed_retirement.cpp,
 // moving_local_gap_routing.cpp, moving_partial_routing.cpp, moving_preemption_cycle.cpp,
@@ -7432,12 +7441,24 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             return fail_output("placed reconnection failed with the sink held by an enclosing repair");
         }
         std::string relocation_reason;
+        MovingConnectionFailure downstream_failure;
         logRouteTaskDecision("moving.output.sink.begin", output);
-        if (routeWithSinkMoving(output, nullptr, &relocation_reason, false) && routeTaskIsComplete(output))
+        if (routeWithSinkMoving(output, nullptr, &relocation_reason, false, &downstream_failure) &&
+            routeTaskIsComplete(output))
         {
             // A sink move can invalidate an earlier sibling on this same driver.
             index = 0;
             continue;
+        }
+
+        if (downstream_failure.published_move)
+        {
+            if (!downstream_failure.task)
+                return fail_output(relocation_reason.empty() ? "downstream relocation failed" : relocation_reason);
+            failure = std::move(downstream_failure);
+            if (reason)
+                *reason = failure.reason;
+            return false;
         }
 
         if (probe == MovingForwardProbe::before_endpoint_relocation &&
@@ -9763,23 +9784,22 @@ bool RouteDesign::moveUnfinishedDestination(RouteTask &task,
     return routeWithSinkMoving(task, moved_tasks, fail_reason, allow_source_relocation);
 }
 
-// Move a downstream sink and finish the connections affected by its placement.
-// Called by RouteDesign::moveUnfinishedDestination(), rerouteMovedOutputs(),
-// performMovingRelocation() and routeTaskOrFail().
 bool RouteDesign::routeWithSinkMoving(RouteTask &task, std::vector<RouteTask> *moved_tasks,
-                             std::string *fail_reason, bool allow_source_relocation)
+                             std::string *fail_reason, bool allow_source_relocation,
+                             MovingConnectionFailure *parent_failure)
 {
     BlockingRouteRepair repair(*this, task, true);
     return repair.finish(moveUnfinishedDestinationImpl(
-        task, moved_tasks, fail_reason, allow_source_relocation));
+        task, moved_tasks, fail_reason, allow_source_relocation, parent_failure));
 }
+// Move a downstream sink, finish its cuts, and return unresolved connections to its parent.
+// Called by RouteDesign::moveUnfinishedDestination(), rerouteMovedOutputs(), performMovingRelocation() and routeTaskOrFail().
 
-// Dispatch sink relocation and handle upstream relocation for fixed endpoints.
-// Called by RouteDesign::moveUnfinishedDestination().
 bool RouteDesign::moveUnfinishedDestinationImpl(RouteTask &task,
                                                  std::vector<RouteTask> *moved_tasks,
                                                  std::string *fail_reason,
-                                                 bool allow_source_relocation)
+                                                 bool allow_source_relocation,
+                                                 MovingConnectionFailure *parent_failure)
 {
     if (routeTaskIsComplete(task))
         return true;
@@ -9816,8 +9836,10 @@ bool RouteDesign::moveUnfinishedDestinationImpl(RouteTask &task,
         return false;
     }
 
-    return moveUnfinishedCell(task, moved_tasks, &task, fail_reason);
+    return moveUnfinishedCell(task, moved_tasks, &task, fail_reason, false, nullptr, parent_failure);
 }
+// Dispatch sink relocation and propagate unresolved nested outputs to its caller.
+// Called by RouteDesign::routeWithSinkMoving().
 
 // Moving Trunks is complete when every source touched by the moved cluster owns one completed trunk; secondary bindings remain deferred fanouts.
 // Called by RouteDesign::movingFocusIsComplete().

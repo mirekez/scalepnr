@@ -82,6 +82,7 @@ set(routing_engine_cases
     7.41_moving_skips_disconnected_retained_grounding
     7.42_moving_preserves_requester_grounding_joint
     7.43_moving_joins_paired_grounding_from_retained_relay
+    7.44_moving_returns_nested_destination_failure
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

@@ -301,10 +301,10 @@ which has a standard allowance of 20,000 states.
      `sinkMoving()` handles an output. If a completed enclosing request
      holds the output's sink, try Grounding backward at both current
      placements so the engine can prove occupied endpoint jumps together.
-     If either recursive search exhausts
-     its placements, try the next parent position from the original branch
-     and keep successful nested moves live. Endpoint preemption cuts go through
-     `BlockingRouteRepair::finish()` as in item 5.1.
+     An exhausted recursive move returns its deepest unfinished connection
+     to the caller. Retry the next parent position from the original branch
+     with the current placements and queued Repair restarts. Endpoint
+     preemption cuts go through `BlockingRouteRepair::finish()` as in item 5.1.
    7.4. moving_destination_to_io: **Fixed or I/O sink.** `moveUnfinishedDestination()` can call
      `moveUnfinishedTrunk()` for an eligible upstream driver.
       Use fast tracing here and throw failed routing
