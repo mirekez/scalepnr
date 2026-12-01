@@ -34,7 +34,7 @@ void addMuxClusterSlots(Mesh &mesh, Coord at)
         .setBit(output_local);
 }
 
-// Route a mux and its dedicated input drivers at a new or retained placement.
+// Route a mux at a new placement or replace its unfinished branch in place.
 // Used by case81() to check driver placement after Grounding.
 void checkDriverPlacement(bool retain_placement)
 {
@@ -81,17 +81,26 @@ void checkDriverPlacement(bool retain_placement)
     }
 
     constexpr Coord retained_tip{0, 2};
-    Route prefix;
+    constexpr Coord sibling_sink{0, 6};
+    Route prefix, sibling_route;
+    Task sibling;
     if (retain_placement)
     {
         prefix = {m.pin(old, output_local, true),
                   m.jump(old, retained_tip, output_local, landing_node, 2, true)};
+        auto &sibling_load = m.cell(sibling_sink, "sibling", {{"I0", false}});
+        m.net(driver, "O", sibling_load, "I0", "source_move");
+        sibling = m.task(net, driver, sibling_load);
+        sibling_route = {m.pin(old, output_local, true),
+                         m.jump(old, sibling_sink, output_local, landing_node, 3, true)};
+        m.ground(sibling_route, sibling_sink, landing_node);
     }
 
     m.finalize();
     if (retain_placement)
     {
         m.store(task, std::move(prefix));
+        m.store(sibling, sibling_route);
         require(!m.router.routeTaskIsComplete(task), "fixture lost its unfinished trunk");
     }
 
@@ -115,8 +124,15 @@ void checkDriverPlacement(bool retain_placement)
                 route[5].from_node == departure.jump,
             "Moving Trunks omitted the typed driver LOCAL chain");
     if (retain_placement)
+    {
         require(!m.tile(retained_tip).cb.dst_busy.nodes.testBit(landing_node),
                 "replacing the trunk left the discarded DST leased");
+
+        require(m.router.routeTaskIsComplete(sibling),
+                "replacing an unfinished branch at the same lane discarded its completed sibling");
+        expectPath(m.route(sibling), sibling_route);
+    }
+
     else
     {
         const auto before_impossible = work(Engine::docking_forward);

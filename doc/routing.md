@@ -366,6 +366,8 @@ which has a standard allowance of 20,000 states.
      are packed before the members that consume them. `routeOutTry()` checks
      the exact Takeoff for the triggering output through `fullSearch()` in the
      reached Crossbar, and verifies access for the other outputs.
+     If all driver-cluster slots already match the selected placement,
+     replace only the requested branch and keep its completed siblings.
      At the reached driver candidate, a proved first jump may preempt
      transit or a Const JOINT. The cut and repair follow items 5.1 and 9.2.
      Exhausting the backward trace returns a routing failure for the trunk.

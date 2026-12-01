@@ -2396,9 +2396,24 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         auto &device = fpga::Device::current();
         auto index = router.backwardDockingIndex(sink_aim,
             std::max(device.size_width, device.size_height));
-        absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int>> visited;
+        absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int, bool>> visited;
         const size_t limit = std::min(docking_expansions, full_search_states_per_hop);
+        const bool may_cut_takeoff = router.route_preemption_enabled &&
+            router.fanout_preemption_enabled && router.canCutRoutes();
         RouteSearchBudget budget{"fullSearchRetainedGroundingComponent"};
+        const auto is_retained_takeoff = [&](Tile &tile, int src)
+        {
+            if (!tile.cb_type)
+                return false;
+            tile.cb_type->ensureDerivedMasks();
+            return tile.cb_type->dsts_reaching_src.get(src).nodes.for_each_set_bit([&](int dst)
+            {
+                return retained_landings.contains({tile.coord.x, tile.coord.y, dst});
+            });
+        };
+        // Recognize a physical SRC that a retained branch can use for Takeoff.
+        // Called by walk() at a blocked physical entrance.
+        // Test the exact retained landing keys for the SRC's sparse DST candidates.
         const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type,
                               int node, bool compact_terminal) -> bool
         {
@@ -2406,15 +2421,37 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 return false;
             if (type == CB_NODE_DST && retained_landings.contains({tile.coord.x, tile.coord.y, node}))
                 return true;
-            if ((!compact_terminal && congestionNodeMask(tile.cb, type).testBit(node)) ||
-                (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) ||
-                visited.contains({&tile, type, node}))
+            const bool occupied = congestionNodeMask(tile.cb, type).testBit(node);
+            // A busy compact Grounding starts its own cut check, even if the
+            // ordinary predecessor walk has already reached that DST.
+            const auto visit = std::tuple{&tile, type, node, compact_terminal && occupied};
+            if ((type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(visit))
+                return false;
+            const bool busy_node = !compact_terminal && occupied;
+            if (busy_node && (!may_cut_takeoff || (type != CB_NODE_DST && type != CB_NODE_SRC)))
                 return false;
             if (visited.size() >= limit || stop_trace() ||
                 !RouteSearchBudget::enterSearch(&budget) || !InputRepairBudget::expand())
                 return true;
-            visited.emplace(&tile, type, node);
+            visited.insert(visit);
             countRouteSearchExpansion(RouteSearchEngine::docking_backward);
+            if (busy_node)
+            {
+                if (type == CB_NODE_SRC)
+                    return is_retained_takeoff(tile, node);
+
+                // Let Takeoff validation check whether it can free both ends
+                // of this exact jump from a retained arrival.
+                bool retained_takeoff = false;
+                visitBackwardPhysicalSources(index, tile.coord, type, node,
+                    [&](Coord at, CBNodeNameType previous, int src)
+                    {
+                        if (!retained_takeoff && previous == CB_NODE_SRC)
+                            if (auto *source = device.getTile(at.x, at.y))
+                                retained_takeoff = is_retained_takeoff(*source, src);
+                    });
+                return retained_takeoff;
+            }
             if (FullSearch::predecessors(*tile.cb_type, type, node,
                     [&](CBNodeNameType previous, int from)
                     { return self(self, tile, previous, from, false); },
@@ -2430,7 +2467,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 });
             if (!reachable && type == CB_NODE_JOINT && !stop_trace())
                 markJointDstDeadend(tile, node, &index, &budget);
-            return reachable;
+            return reachable || (may_cut_takeoff && type == CB_NODE_SRC &&
+                                 is_retained_takeoff(tile, node));
         };
         // Stop on a retained DST or an incomplete proof while walking a typed predecessor component.
         // Called recursively and for each input LOCAL and compact Grounding DST below.
@@ -2458,7 +2496,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             task.net_name, anchors.size(), visited.size()));
         return true;
     };
-    // Rule out a free branch path and a free approach to any compact Grounding cut.
+    // Rule out a retained Grounding approach unless a retained Takeoff may free it.
     // Called before retained Grounding or a deeper forward trace for a placed Fanout.
 
     RouteStartNodes source_starts;
@@ -8002,7 +8040,6 @@ bool RouteDesign::driverMoving(
         int reverse_radius = std::max(12, search_distance + 12);
         BackwardTakeoffRoute backward_route;
         std::optional<TrunkGrounding> occupied_grounding;
-        bool docked_fixed_driver = false;
         size_t reverse_expanded = 0;
         size_t reverse_incoming_edges = 0;
         size_t reverse_near_source_edges = 0;
@@ -8608,7 +8645,6 @@ bool RouteDesign::driverMoving(
 
             if (backward_route.success && backward_route.used_fixed_takeoff)
             {
-                docked_fixed_driver = true;
                 selected_resource = old_tile;
                 selected_pos = old_pos;
                 selected_placements.clear();
@@ -8846,19 +8882,16 @@ bool RouteDesign::driverMoving(
             }, &failed_fragment) || log_trunk_lease_rejection(phase, failed_fragment);
         };
 
-        // Keeping placement still requires synchronous input routing; the
-        // takeoff probe deliberately proved only the selected trunk's local
-        // output access.
-        if (placement_unchanged && (keep_driver_placement || docked_fixed_driver ||
-                                    !sink_move.members.empty() || !existing_route ||
-                                    existing_route->empty()))
+        // The selected Takeoff uses the live placement. Replace only this branch
+        // and reconnect the driver's inputs in the caller before returning.
+        if (placement_unchanged)
         {
             if (existing_route && !existing_route->empty())
             {
                 const auto binding = task.net->findRouteBinding(
                     task.from, task.to, task.from_port, task.to_port, task.net_name);
                 if (!fpga::discardNetBranch(*task.net, binding.index))
-                    return fail("could not release the fixed driver's replaced route");
+                    return fail("could not release the driver's replaced route");
             }
 
             if (!backward_route.fragments.empty() &&
