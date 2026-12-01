@@ -620,11 +620,12 @@ Only `TraceRouteForward` writes SRC marks; only `TraceRouteBackward` writes DST 
 Forward tracing, driver-originated Docking and repair filter SRC deadends. Searches from the sink, including Docking Grounding, filter DST deadends.
 Reverse Grounding also filters `CBState::joint_dst_deadend`. A JOINT can
 be marked when a completed search finds zero DSTs behind it. Its predecessor
-check counts occupied resources and input reservations, while allowing for
-leases held by earlier hops on the current path. A lease or a reservation on
-the JOINT being classified leaves its predecessors unclassified, so the
-search does not write a mark. The mask persists through
-lease restoration and Moving. An interrupted search leaves the JOINT unmarked.
+check counts occupied resources and reservations belonging to other inputs.
+It allows the requesting input's own JOINT reservation and leases held by
+earlier hops on the current path. An unavailable root JOINT leaves its
+predecessors unclassified, so the search does not write a mark. The mask
+persists through lease restoration and Moving. An interrupted search leaves
+the JOINT unmarked.
 
 Crossbar connectivity, occupancy and deadend masks use one `CBNodeState`
 type. The owning table or Tile field identifies the node role.

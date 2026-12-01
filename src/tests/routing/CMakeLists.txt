@@ -80,6 +80,7 @@ set(routing_engine_cases
     7.39_moving_rejoins_retained_branch_through_typed_grounding
     7.40_moving_rejoins_retained_generic_trunk
     7.41_moving_skips_disconnected_retained_grounding
+    7.42_moving_preserves_requester_grounding_joint
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
