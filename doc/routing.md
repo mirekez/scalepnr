@@ -589,9 +589,11 @@ points in a Fanout attempt. The scheduled Fanouts stage tries up to 64
 branch and target pairs per attempt before deferral to Moving destinations.
 A Moving connection with fixed endpoints shares the
 same allowance across its Grounding probes and can still finish by a direct
-terminal connection after that allowance runs out. A recursive input whose
-driver is protected uses the bounded placed forward allowance so the parent
-can try another placement. Moving can skip deeper retained branch searches
+terminal connection after that allowance runs out. A recursive input with a
+protected driver and a displaced output with a protected sink use the bounded
+placed forward allowance so the parent can try another placement. A protected
+Fanout reserves part of that allowance for the driver Takeoff. Moving can
+skip deeper retained branch searches
 after exhausting the sink's reverse component with no path to a branch.
 The component includes eligible occupied compact Grounding entries.
 The angle-guided trace
