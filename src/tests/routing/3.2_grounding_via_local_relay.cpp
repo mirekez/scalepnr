@@ -158,7 +158,7 @@ void checkFastEndpointEffort(bool extra_joint)
     using namespace fpga;
     Mesh mesh;
     const Coord source{4, 3}, sink{5, 4};
-    const auto task = connection(mesh, source, sink);
+    connection(mesh, source, sink);
     constexpr int relay = 150, joint = 61, extra = 62;
     const auto jump = mesh.jump(source, sink, output_local, landing_node, 0, true);
     mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay);
@@ -173,14 +173,10 @@ void checkFastEndpointEffort(bool extra_joint)
     NodeMask pins;
     pins.setBit(input_local);
     Route route;
-    bool complete = false;
-    pnr::route_detail::traceFixedConnection(
-        driver, target, output_local, *task.to, task.to_port, route, 80, false, {},
-        &complete, &mesh.router.route_stats, &mesh.router, task.net, false,
-        task.from, task.from_port, task.net_name, pins, false, nullptr, false, false);
-    require(complete == !extra_joint, "fast Grounding must use at most two intermediate nodes");
-    if (complete)
-        fpga::releaseRouteLeases(route);
+    const auto fast = pnr::dockGrounding(driver, output_local, {}, target, pins, -1,
+        GROUNDING_RADIUS, false, {}, nullptr, true, false, nullptr, pnr::ROUTING_EFFORT);
+    require(fast.success == !extra_joint,
+            "fast Grounding must use at most two intermediate nodes");
     require(!target.cb.joint_dst_deadend.nodes.testBit(joint),
             "effort pruning learned a deadend for a reachable JOINT");
     require(pnr::dockGrounding(driver, output_local, {}, target, pins, -1,

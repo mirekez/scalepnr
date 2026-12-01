@@ -36,6 +36,7 @@ void fanout_source_priority_regression(int mode);
 void fanout_numeric_seed_regression(int mode);
 void fanout_fork_role_regression();
 void fanout_numeric_grounding_regression(int mode);
+void fanoutWindowReplay();
 void fanout_docking_owner_regression(int mode);
 void fanout_shared_input_repair_regression(bool repair_control, bool blocked_control=false);
 void fixed_endpoint_routing_regression(int mode);
@@ -1835,6 +1836,9 @@ int main(int argc, char **argv)
         }
         if (argc > 1 && std::string(argv[1]) == "numeric_grounding_disconnected") {
             fanout_numeric_grounding_regression(2); return 0;
+        }
+        if (argc > 1 && std::string(argv[1]) == "window_replay") {
+            fanoutWindowReplay(); return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "transit_local_direct") {
             fanout_transit_local_regression(1); return 0;

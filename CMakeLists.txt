@@ -363,6 +363,7 @@ add_executable(grounding_preemption
     src/tests/fpga/fanout_source_priority.cpp
     src/tests/fpga/fanout_numeric_seed.cpp
     src/tests/fpga/fanout_numeric_grounding.cpp
+    src/tests/fpga/fanout_window_replay.cpp
     src/tests/fpga/fanout_docking_owner.cpp
     src/tests/fpga/fanout_gap_replay.cpp
     libs/jsoncpp/src/lib_json/json_reader.cpp
@@ -519,7 +520,7 @@ foreach(mode cut_island cut_island_reverse)
 endforeach()
 add_test(NAME fpga.fanout_fork_role COMMAND grounding_preemption fork_role)
 set_tests_properties(fpga.fanout_fork_role PROPERTIES TIMEOUT 30)
-foreach(mode numeric_grounding numeric_grounding_protected numeric_grounding_disconnected)
+foreach(mode numeric_grounding numeric_grounding_protected numeric_grounding_disconnected window_replay)
     add_test(NAME fpga.fanout_${mode} COMMAND grounding_preemption ${mode})
     set_tests_properties(fpga.fanout_${mode} PROPERTIES TIMEOUT 30)
 endforeach()
@@ -565,7 +566,7 @@ add_test(NAME fpga.fanout_shared_input_repair_blocked COMMAND grounding_preempti
 set_tests_properties(fpga.fanout_shared_input_repair fpga.fanout_shared_input_repair_control fpga.fanout_shared_input_repair_blocked
     PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 foreach(case trunk_handoff trunk_handoff_control takeoff_handoff takeoff_handoff_control
-        numeric_grounding numeric_grounding_protected numeric_grounding_disconnected
+        numeric_grounding numeric_grounding_protected numeric_grounding_disconnected window_replay
         transit_local transit_local_direct transit_local_blocked transit_local_reuse
         shared_input_repair shared_input_repair_control shared_input_repair_blocked)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")

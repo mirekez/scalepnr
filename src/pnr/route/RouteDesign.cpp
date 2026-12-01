@@ -2439,10 +2439,13 @@ bool traceFixedConnection(
                               node == from_pos &&
                               (source_local || (start_from_dst && branch_from_existing));
         const bool check_takeoff = !use_io_docking && can_preempt && allow_takeoff_preempt && takeoff;
+        // The fast probe from the driver uses the endpoint effort. Once the
+        // trace has a physical landing, its approach uses full Grounding.
         DockingResult path = dockGrounding(arrival, node, arrival_wire, to, pins,
             dockingHopLimit(approach_radius), approach_radius,
             debug_attempt, reserved_joints, router ? &index : nullptr,
-            source_local, check_takeoff, &docking_expansions, ROUTING_EFFORT);
+            source_local, check_takeoff, &docking_expansions,
+            source_local ? std::optional{ROUTING_EFFORT} : std::nullopt);
         if (!path.success)
         {
             if (check_takeoff)
