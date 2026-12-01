@@ -53,6 +53,7 @@ enum class MovingForwardProbe
     before_endpoint_relocation,
     after_placed_driver_probe,
     protected_input_source,
+    retained_landing_only,
 };
 }
 
@@ -993,7 +994,8 @@ struct RouteDesign
         std::vector<fpga::RouteCutNode> *preview_releases = nullptr,
         bool preview_moving_placement = false,
         bool preview_traced_landing = false,
-        std::span<const fpga::Wire> requester = {});
+        std::span<const fpga::Wire> requester = {},
+        std::span<rtl::Inst *const> detached_source_cluster = {});
     // Visit physical first jumps in angle order.
     // Called by RouteDesign::sinkMoving(), RouteDesign::repairTaskGapsImpl(), repairThroughContinuedTakeoff() and traceMovingConnection().
     static bool visitTakeoffJumps(

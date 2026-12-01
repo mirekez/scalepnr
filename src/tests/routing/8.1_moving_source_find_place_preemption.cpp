@@ -34,14 +34,16 @@ void addMuxClusterSlots(Mesh &mesh, Coord at)
         .setBit(output_local);
 }
 
-// Find and route a new mux placement with its dedicated input drivers.
-// Used by case81() to check ordinary driver relocation after Grounding.
-void checkDriverPlacement()
+// Route a mux and its dedicated input drivers at a new or retained placement.
+// Used by case81() to check driver placement after Grounding.
+void checkDriverPlacement(bool retain_placement)
 {
     Mesh m;
-    const Coord old{0, 4}, selected{2, 4}, transit{6, 4}, sink{9, 4};
+    const Coord old{0, 4}, transit{6, 4}, sink{9, 4};
+    const Coord selected = retain_placement ? old : Coord{2, 4};
     addMuxClusterSlots(m, old);
-    addMuxClusterSlots(m, selected);
+    if (!retain_placement)
+        addMuxClusterSlots(m, selected);
     addMuxClusterSlots(m, transit);
     auto &lower = m.cell(old, "lower", {{"O", true}}, true, "LUT6", lower_position);
     auto &upper = m.cell(old, "upper", {{"O", true}}, true, "LUT6", upper_position);
@@ -67,15 +69,33 @@ void checkDriverPlacement()
     m.arc(selected, fpga::CB_NODE_LOCAL, relay, fpga::CB_NODE_JOINT, last);
     m.arc(selected, fpga::CB_NODE_JOINT, last, fpga::CB_NODE_SRC, departure.jump);
     constexpr int decoy = 150, layers = 13;
-    for (int branch : {0, 1})
-        m.arc(selected, fpga::CB_NODE_LOCAL, output_local, fpga::CB_NODE_JOINT, decoy + branch);
-    for (int layer = 0; layer + 1 < layers; ++layer)
-        for (int first_branch : {0, 1})
-            for (int next_branch : {0, 1})
-                m.arc(selected, fpga::CB_NODE_JOINT, decoy + 2 * layer + first_branch,
-                      fpga::CB_NODE_JOINT, decoy + 2 * (layer + 1) + next_branch);
+    if (!retain_placement)
+    {
+        for (int branch : {0, 1})
+            m.arc(selected, fpga::CB_NODE_LOCAL, output_local, fpga::CB_NODE_JOINT, decoy + branch);
+        for (int layer = 0; layer + 1 < layers; ++layer)
+            for (int first_branch : {0, 1})
+                for (int next_branch : {0, 1})
+                    m.arc(selected, fpga::CB_NODE_JOINT, decoy + 2 * layer + first_branch,
+                          fpga::CB_NODE_JOINT, decoy + 2 * (layer + 1) + next_branch);
+    }
+
+    constexpr Coord retained_tip{0, 2};
+    Route prefix;
+    if (retain_placement)
+    {
+        prefix = {m.pin(old, output_local, true),
+                  m.jump(old, retained_tip, output_local, landing_node, 2, true)};
+    }
+
     m.finalize();
-    require(!pnr::localSearchOutputs(*tile.cb_type, output_local) &&
+    if (retain_placement)
+    {
+        m.store(task, std::move(prefix));
+        require(!m.router.routeTaskIsComplete(task), "fixture lost its unfinished trunk");
+    }
+
+    require((retain_placement || !pnr::localSearchOutputs(*tile.cb_type, output_local)) &&
                 pnr::isRoutableOutputLocal(tile, output_local),
             "endpoint mapping dropped a Takeoff that needs typed Crossbar search");
     const auto before = work(Engine::moving_trunk);
@@ -94,12 +114,19 @@ void checkDriverPlacement()
                 route[3].to_node == last && route[4].to_node == departure.jump &&
                 route[5].from_node == departure.jump,
             "Moving Trunks omitted the typed driver LOCAL chain");
-    const auto before_impossible = work(Engine::docking_forward);
-    pnr::BackwardTakeoffChoice impossible;
-    require(!m.router.routeOutTry(driver, tile, mux_position, "O", tile, departure.jump + 1,
-                                 impossible) &&
-                work(Engine::docking_forward) - before_impossible == 2 * layers + 1,
-            "Takeoff to an unreachable SRC re-expanded reconverging JOINT paths");
+    if (retain_placement)
+        require(!m.tile(retained_tip).cb.dst_busy.nodes.testBit(landing_node),
+                "replacing the trunk left the discarded DST leased");
+    else
+    {
+        const auto before_impossible = work(Engine::docking_forward);
+        pnr::BackwardTakeoffChoice impossible;
+        require(!m.router.routeOutTry(driver, tile, mux_position, "O", tile, departure.jump + 1,
+                                     impossible) &&
+                    work(Engine::docking_forward) - before_impossible == 2 * layers + 1,
+                "Takeoff to an unreachable SRC re-expanded reconverging JOINT paths");
+    }
+
     m.audit();
 }
 
@@ -322,7 +349,8 @@ void checkDistributedConstMoveScope()
 // Used by runRoutingEngineRegression() for 8.1_moving_source_find_place_preemption.
 void case81()
 {
-    checkDriverPlacement();
+    checkDriverPlacement(false);
+    checkDriverPlacement(true);
     checkAlternateDriverLane();
     checkTransitTakeoff();
     checkRetryAfterTakeoffCut(false);

@@ -4459,7 +4459,8 @@ bool RouteDesign::preemptTakeoff(
     RouteDesign *router, const Wire &takeoff, const RouteTask &task,
     bool allow_complete_victim, std::vector<fpga::RouteCutNode> *released_nodes,
     bool preview_moving_placement, bool preview_traced_landing,
-    std::span<const Wire> requester)
+    std::span<const Wire> requester,
+    std::span<rtl::Inst *const> detached_source_cluster)
 {
     if (!router || !task.net || !task.from ||
         !router->route_preemption_enabled ||
@@ -4654,9 +4655,13 @@ bool RouteDesign::preemptTakeoff(
             }
 
             rtl::NetRouteBinding &binding = ref.net->routes[ref.binding_index];
-            // A relocated driver can land on transit of its own detached input.
+            // The moved input can still own transit through its new Tile
+            // while its old Grounding has already been detached.
+            const bool detached_input = binding.to == task.from ||
+                std::ranges::find(detached_source_cluster, binding.to) !=
+                    detached_source_cluster.end();
             const bool protects_sink = bindingToTile(binding, *tile) &&
-                (binding.to != task.from || bindingGroundsInTile(binding, *tile));
+                (!detached_input || bindingGroundsInTile(binding, *tile));
             if (!binding.from || !binding.to || binding.route_name.empty() ||
                 bindingFromTile(binding, *tile) ||
                 protects_sink ||
