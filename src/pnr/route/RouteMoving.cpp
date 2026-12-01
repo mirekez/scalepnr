@@ -2466,7 +2466,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                             reachable = self(self, *source, previous, from, false);
                 });
             if (!reachable && type == CB_NODE_JOINT && !stop_trace())
-                markJointDstDeadend(tile, node, &index, &budget);
+            {
+                const auto reserved = fpga::packedInputJointReservations(tile, task.to, task.to_port);
+                markJointDstDeadend(tile, node, &index, &budget, &reserved);
+            }
             return reachable || (may_cut_takeoff && type == CB_NODE_SRC &&
                                  is_retained_takeoff(tile, node));
         };
@@ -2686,6 +2689,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.30_moving_grounds_occupied_takeoff_before_detour.cpp, 7.38_moving_checks_occupied_takeoffs_before_deep_trace.cpp,
 // 7.39_moving_rejoins_retained_branch_through_typed_grounding.cpp,
 // 7.40_moving_rejoins_retained_generic_trunk.cpp, 7.41_moving_skips_disconnected_retained_grounding.cpp,
+// 7.42_moving_preserves_requester_grounding_joint.cpp,
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp and 9.1_const_repair_during_preemption.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
