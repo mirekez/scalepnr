@@ -521,9 +521,9 @@ The routing searches use 3 shared algo primitives:
 2. A trace failure in Moving Trunks or Moving destinations is hard. Report
    `routing failed`, write the full diagnostics and picture, and exit.
 3. A failed GAP repair releases the affected physical net and enqueues its
-   connections as ordinary tasks in the current stage. During Fanouts Moving,
-   temporarily report the failed Repair as a hard failure with the retained
-   GAP and its leases available for diagnosis.
+   connections as ordinary tasks in the current stage. Set
+   `SCALEPNR_DEBUG_FAIL_MOVING_FANOUT_REPAIR=1` to stop Fanouts Moving at its
+   first failed GAP repair and inspect the retained route and leases.
 
 The root of each fast, full and LOCAL search gets one second of elapsed
 time. Its recursive calls share that root's timer. Moving's recursive

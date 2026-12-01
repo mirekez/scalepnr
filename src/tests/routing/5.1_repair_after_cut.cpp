@@ -1,17 +1,32 @@
 #include "Mesh.h"
+#include "on_return.h"
+
+#include <cstdlib>
+#include <stdexcept>
 
 namespace routing_engines
 {
 namespace
 {
 
-// Drain a second cut after the first net exhausts all Repair paths.
-// Used by case51() for both soft and hard requester stages.
-static void finishIndependentCuts(bool hard_failure)
+static void finishIndependentCuts(size_t stage, bool diagnose, bool fail_fast)
 {
+    constexpr auto setting = "SCALEPNR_DEBUG_FAIL_MOVING_FANOUT_REPAIR";
+    const char *value = std::getenv(setting);
+    const auto previous = value ? std::optional<std::string>(value) : std::nullopt;
+    setenv(setting, diagnose ? "1" : "0", 1);
+    on_return restore([&]
+    {
+        if (previous)
+            setenv(setting, previous->c_str(), 1);
+        else
+            unsetenv(setting);
+    });
+
     Mesh mesh;
     auto request = connection(mesh, {2, 1}, {5, 1});
     auto blocked = connection(mesh, {1, 3}, {7, 3});
+    blocked.net_name = "unreachable_cut";
     auto open = connection(mesh, {1, 5}, {7, 5});
     const auto closed_path = mesh.line({{1, 3}, {2, 3}, {3, 3}, {5, 3}, {7, 3}});
     const auto open_path = mesh.line({{1, 5}, {2, 5}, {3, 5}, {5, 5}, {7, 5}});
@@ -22,24 +37,55 @@ static void finishIndependentCuts(bool hard_failure)
     mesh.cut(open, open_id, {3, 5}, open_path[3].jump);
     mesh.tile({3, 3}).cb_type->dst_src[landing_node].nodes.clearBit(closed_path[3].jump);
     mesh.finalize();
-    pnr::RouteDesign::BlockingRouteRepair repair(mesh.router, request, hard_failure);
+    mesh.router.route_progress_stage = stage;
+    // A nested source move must keep the outer stage's Repair failure policy.
+    mesh.router.moving_stage = mesh.router.moving_trunks_stage = true;
+    mesh.router.preserve_routes = fail_fast;
+    pnr::RouteDesign::BlockingRouteRepair repair(mesh.router, request, true);
     mesh.router.rememberCutRoute(*blocked.net, closed_id);
     mesh.router.rememberCutRoute(*open.net, open_id);
-    require(repair.finish(true) && !mesh.router.route_stage_failed && mesh.router.routeTaskIsComplete(request),
-            "one failed victim stopped the requesting connection");
+    bool finished = false;
+    bool reported = false;
+    try
+    {
+        finished = repair.finish(true);
+    }
+    catch (const std::runtime_error &error)
+    {
+        if (!fail_fast || std::string_view(error.what()) != "routing failed: Moving Fanouts: GAP repair failed")
+            throw;
+        reported = true;
+    }
     const auto &queue = mesh.router.repair_restart_todo;
-    require(mesh.route(blocked).empty() && queue.size() == 1 && queue.front().net == blocked.net,
-            "only the disconnected net should return as an ordinary task");
-    expectPath(mesh.route(open), open_path);
+    require(mesh.router.routeTaskIsComplete(request), "Repair changed the completed requester");
+    if (fail_fast)
+    {
+        require(reported && !finished && mesh.router.route_stage_failed && queue.empty(),
+                "Moving Fanouts did not stop on the failed Repair");
+        require(fpga::hasRouteGaps(mesh.route(blocked)) && fpga::hasRouteGaps(mesh.route(open)),
+                "the failed Repair or subsequent cut changed before diagnosis");
+        require(std::ranges::any_of(mesh.router.failure_decisions, [](const std::string &decision)
+        {
+            return decision.contains("unreachable_cut") &&
+                   decision.contains("Moving Fanouts: GAP repair failed");
+        }), "the stage failure did not identify the cut binding");
+    }
+    else
+    {
+        require(finished && !mesh.router.route_stage_failed,
+                "one failed victim stopped the requesting connection");
+        require(mesh.route(blocked).empty() && queue.size() == 1 && queue.front().net == blocked.net,
+                "only the disconnected net should return as an ordinary task");
+        expectPath(mesh.route(open), open_path);
+    }
+
     mesh.audit();
 }
+// Verify a search failure preserves both cut bindings in diagnostic mode and requeues normally otherwise.
+// Called by case51() for Moving Trunks and Moving Fanouts, with nested Moving flags set.
 
-// Complete the already-cut owner's GAP before the requester returns.
-// Used by case51() to check successful blocking Repair.
 void checkRepair()
 {
-    finishIndependentCuts(false);
-    finishIndependentCuts(true);
     Mesh m;
     auto requester = connection(m, {3, 3}, {7, 3});
     const auto proposed = m.line({{3, 3}, {4, 3}, {7, 3}});
@@ -61,6 +107,8 @@ void checkRepair()
     require(m.router.pending_route_todo.empty(), "repair deferred the cut binding");
     m.audit();
 }
+// Complete the already-cut owner's GAP before the requester returns.
+// Called by case51() to check successful blocking Repair.
 
 // Release a cut owner's complete source tree, then run the ordinary stage failure policy.
 // Used by case51() for Basic and Fanouts, including a Fanout with no remaining seed.
@@ -169,15 +217,18 @@ void checkSeparateCutsRequeue()
 
 } // namespace
 
-// Verify immediate Repair and ordinary requeue when a cut cannot be closed.
-// Used by runRoutingEngineRegression() for 5.1_repair_after_cut.
 void case51()
 {
     checkRepair();
+    finishIndependentCuts(pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX, true, false);
+    finishIndependentCuts(pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX, false, false);
+    finishIndependentCuts(pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX, true, true);
     checkRestart(false);
     checkRestart(true, true);
     checkRestart(true);
     checkSeparateCutsRequeue();
 }
+// Check blocking GAP Repair, same-stage requeue, and the scoped Moving Fanouts diagnostic.
+// Called by runRoutingEngineRegression() for 5.1_repair_after_cut.
 
 } // namespace routing_engines
