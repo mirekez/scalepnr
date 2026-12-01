@@ -384,7 +384,9 @@ which has a standard allowance of 20,000 states.
      for constants. Once `driverMoving()` or `sinkMoving()` returns an
      accepted placement, its caller reconnects the moved cell's inputs.
      `repairMovedConnection()` can reuse a completed same-source input
-     LOCAL or close a recorded GAP. If the input remains open,
+     LOCAL or close a recorded GAP. Different packing slots can share that
+     LOCAL. If its owning route is removed, a surviving route takes the lease.
+     If the input remains open,
      `reconnectPlacedConnection()` calls `routeNetTask()` at the current
      placements. If that attempt fails, `driverMoving()` searches for an
      upstream driver placement.

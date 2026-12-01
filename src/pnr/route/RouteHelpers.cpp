@@ -1139,16 +1139,19 @@ bool routeHasFabricFragments(const std::vector<Wire> *route)
                                 });
 }
 
-// Compare only routed resource identity; ownership and annotation fields may differ.
-// Called by attachNetRoute(), liveSharedPrefixLength() and preserveSurvivingSourcePrefix().
-//
-// FORK and TRANSIT both consume a DST at the same physical hop; their distinct pos values describe ownership,
-// not different connectivity.
 bool samePhysicalFragment(const Wire &left, const Wire &right)
 {
-    return left.type == right.type && sameCoord(left.from, right.from) &&
-           sameCoord(left.to, right.to) && left.local == right.local &&
-           (left.pos == right.pos || (left.type == Wire::WIRE_CROSSBAR &&
+    if (left.type != right.type || !sameCoord(left.from, right.from) ||
+        !sameCoord(left.to, right.to) || left.local != right.local)
+        return false;
+
+    // Two packed input slots can share the same physical Crossbar LOCAL.
+    if (left.type == Wire::WIRE_TILE_PIN && left.local >= 0 &&
+        left.endpoint().pin_dir == TILE_PIN_INPUT && right.endpoint().pin_dir == TILE_PIN_INPUT)
+        return true;
+
+    // FORK and TRANSIT describe ownership of the same physical hop.
+    return (left.pos == right.pos || (left.type == Wire::WIRE_CROSSBAR &&
                                       ((left.pos == 1 && right.pos == 2) ||
                                        (left.pos == 2 && right.pos == 1)))) &&
            left.jump == right.jump && left.route_jump == right.route_jump &&
@@ -1159,6 +1162,8 @@ bool samePhysicalFragment(const Wire &left, const Wire &right)
            left.to_node_type == right.to_node_type &&
            left.to_node == right.to_node;
 }
+// Compare routed resource identity, allowing packed input slots to share their LOCAL.
+// Called by attachNetRoute(), liveSharedPrefixLength() and preserveSurvivingSourcePrefix().
 
 // Query surviving geometry once per Tile, preserving shared and landing leases.
 // Called by afterTileVisit() and firstTileFragment().

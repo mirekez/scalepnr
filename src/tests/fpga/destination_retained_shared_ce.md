@@ -19,6 +19,8 @@ Repair a moved register input by reusing a completed same-source route.
 - Preserve the sibling's route and its leases.
 - Release the obsolete private prefix.
 - Finish without preemption or continuation from the obsolete prefix.
+- Remove the original receiver's route. The other slot's shared pin must
+  become the owner of the common Crossbar LOCAL and keep its lease.
 - Audit all Crossbar leases and owner registrations.
 
 ## Control
@@ -28,3 +30,4 @@ The foreign-source case uses the same fabric and a different driver identity.
 ## History
 
 Rerouted the fourth jump through a neighboring Tile, preserving the prefix and detour.
+Added ownership transfer across different register slots after a 50K CE failure.
