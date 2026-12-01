@@ -143,8 +143,6 @@ public:
     }
 };
 
-// Mark a reverse JOINT dead end after checking its remaining predecessor component.
-// Called by visitTypedGroundingPath(), TraceRouteBackward::next(), routeBackwardToTakeoff() and traceMovingConnection().
 void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *index,
                         RouteSearchBudget *budget, const NodeMask *reserved_joints,
                         uint8_t typed_visits)
@@ -178,7 +176,12 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
                 (congestionNodeMask(current.cb, type).testBit(node) ||
                  (type == CB_NODE_LOCAL && (current.isPinNodeLeased(node) || inputLocalReserved(current, node))) ||
                  (type == CB_NODE_JOINT && (reserved ? reserved->testBit(node) : inputJointReserved(current, node)))))
-                return false;
+            {
+                // The root's own lease or reservation cannot prove anything
+                // about its predecessors. Treat that proof as inconclusive.
+                return start_tile && type == CB_NODE_JOINT && node == joint;
+            }
+
             if (FullSearch::predecessors(*current.cb_type, type, node,
                     [&](CBNodeNameType previous_type, int previous)
                     { return self(self, current, previous_type, previous, banks); }, known_deadends))
@@ -195,6 +198,8 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
     if (!may_reach_dst(may_reach_dst, tile, CB_NODE_JOINT, joint, visited.banks(tile)))
         deadends.setBit(joint);
 }
+// Mark a reverse JOINT deadend after checking its remaining predecessor component.
+// Called by visitTypedGroundingPath(), TraceRouteBackward::next(), reverse Docking and traceMovingConnection().
 
 // Walk directed Crossbar arcs and resolved physical LOCAL arcs toward a Grounding join.
 // Called by fullSearch() and recursively by visitTypedGroundingPath().

@@ -621,7 +621,9 @@ Forward tracing, driver-originated Docking and repair filter SRC deadends. Searc
 Reverse Grounding also filters `CBState::joint_dst_deadend`. A JOINT can
 be marked when a completed search finds zero DSTs behind it. Its predecessor
 check counts occupied resources and input reservations, while allowing for
-leases held by earlier hops on the current path. The mask persists through
+leases held by earlier hops on the current path. A lease or a reservation on
+the JOINT being classified leaves its predecessors unclassified, so the
+search does not write a mark. The mask persists through
 lease restoration and Moving. An interrupted search leaves the JOINT unmarked.
 
 Crossbar connectivity, occupancy and deadend masks use one `CBNodeState`
