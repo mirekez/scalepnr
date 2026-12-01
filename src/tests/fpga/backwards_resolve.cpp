@@ -417,8 +417,10 @@ static void destinationForwardChildRetry()
                            std::vector<fpga::Wire> &)
     {
         approaches.push_back(tile.coord);
-        return false;
+        return pnr::Docking::ApproachResult::continue_trace;
     };
+    // Record each optional approach probe before allowing the trace to keep looking.
+    // Called by TraceRouteForward::finishApproach() during this test.
     auto result = pnr::routeForwardToPlacement(
         {{root, root_dst, fpga::CB_NODE_DST}}, docking,
         {}, &decisions, {}, target->coord);
@@ -453,6 +455,8 @@ static void destinationForwardChildRetry()
 
     std::cout << "destination forward child retry passed\n";
 }
+// Verify that a Moving placement probe can continue from a rejected child to another exit.
+// Called by main() for the forward_child_retry regression.
 
 // Verify the exact terminal LOCAL and reject a longer LOCAL chain.
 // Used by the forward_local_terminal regression.

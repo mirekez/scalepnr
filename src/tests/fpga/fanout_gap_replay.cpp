@@ -4104,6 +4104,7 @@ static void fixed_trace_stops_before_remote_takeoff()
 {
     Fixture f(3, 9);
     const Coord source_coord{1, 1}, sink_coord{8, 1};
+    const Coord dead_leaf{2, 0};
     auto &source_tile = f.tile(source_coord);
     auto &sink_tile = f.tile(sink_coord);
     fpga::TileType source_type{"source_resource", 0};
@@ -4117,10 +4118,10 @@ static void fixed_trace_stops_before_remote_takeoff()
 
     Route owner{f.pin({0, 1}, 30, true), f.edge({0, 1}, source_coord, 30, 41, 40, 0),
                 f.edge(source_coord, {2, 1}, 40, 11, 20),
-                f.edge({2, 1}, {3, 0}, 20, 50, 51)};
-    f.terminal(owner, {3, 0}, 51, 52);
+                f.edge({2, 1}, dead_leaf, 20, 50, 51)};
+    f.terminal(owner, dead_leaf, 51, 52);
     f.install(9601, std::move(owner));
-    f.edge(source_coord, {3, 0}, 40, 61, 51);
+    f.edge(source_coord, dead_leaf, 40, 61, 51);
     const Wire takeoff = f.edge(source_coord, {2, 1}, 10, 11, 20, 0);
     f.edge({2, 1}, {7, 1}, 20, 62, 21);
     Route terminal{f.edge({7, 1}, sink_coord, 21, 63, 22)};
@@ -4167,6 +4168,8 @@ static void fixed_trace_stops_before_remote_takeoff()
     fpga::releaseRouteLeases(route);
     f.state();
 }
+// Check that the free control can backtrack from a dead leaf outside the Grounding window.
+// Called by fanout_remote_takeoff_regression().
 
 // A remote sink lies outside the source's five-Tile Grounding window.
 // Real failure: two preemptions left nine fragments and a trapped prefix.

@@ -2104,7 +2104,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                std::vector<Wire> &path)
         {
             return type == fpga::CB_NODE_LOCAL && path.empty() &&
-                   dock_from(tile, node, false, true, path);
+                   dock_from(tile, node, false, true, path)
+                ? Docking::ApproachResult::connected
+                : Docking::ApproachResult::continue_trace;
         };
         // Join the exact placed driver LOCAL to a nearby mapped sink before forward detours.
         // Called by TraceRouteForward::finishApproach() for the driver anchor.

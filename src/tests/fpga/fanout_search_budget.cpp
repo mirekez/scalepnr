@@ -248,14 +248,15 @@ void fanout_search_budget_regression(int mode)
     {
         // This direct suffix is independent of the failed first suffix.
         // The first sink has no legal destination placement in Moving.
-        later = f.cell("later_routable_load", {1, 14});
+        const fpga::Coord later_coord{0, 13};
+        later = f.cell("later_routable_load", later_coord);
         later->conns[0].port_ref->designator = 1;
         later->conns[0].set(&f.source->conns[1]);
         auto &b = f.bunches.emplace_back();
         b.reg = later;
         b.size = b.size_comb = 1;
-        f.edge({0, 1}, {1, 14}, Fixture::output, 121, true);
-        f.terminal({1, 14});
+        f.edge({0, 1}, later_coord, Fixture::output, 121, true);
+        f.terminal(later_coord);
         for (auto &cb : f.device.cb_types)
             cb.rebuildOutgoingSrcs();
         f.device.rebuildIncomingDstMasks();
@@ -403,3 +404,5 @@ void fanout_search_budget_regression(int mode)
     std::puts("PASSED: trunk and alternate fanout complete; fixed positions "
               "and node audit intact");
 }
+// Verify the bounded Fanout search and the stage handoff after soft failures.
+// Called by grounding_preemption.cpp for the search budget and scheduler controls.

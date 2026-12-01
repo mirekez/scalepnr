@@ -10,6 +10,7 @@ Use abstract numeric Crossbars and fixed endpoints.
 The arena submits a blocked input before an independently routable input.
 The scheduler fixture disconnects the nearest trunk sink and gives another
 driver a short, free route. The disconnected driver's suffix remains parked.
+The independent Fanout has a direct route with the dead tree outside its Grounding window.
 
 ## Execution
 

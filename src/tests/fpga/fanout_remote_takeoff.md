@@ -9,6 +9,7 @@ Keep a distant occupied Takeoff outside an exact GAP repair.
 - The alternative has a resolved six-hop path and an intermediate LOCAL.
 - The first jump of that alternative already belongs to another driver.
 - A separate fixed-trace fixture places its sink outside the Docking window.
+- Its unrelated dead leaf is also outside the sink's window.
 
 ## Checks
 

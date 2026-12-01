@@ -812,9 +812,9 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
 
         if (marked)
             return false;
-        return fullSearch(0, sources->size(), [&](size_t index)
+        return fullSearch(0, sources->size(), [&](size_t source_index)
         {
-            const auto &source = (*sources)[index];
+            const auto &source = (*sources)[source_index];
             if (!admit_from(node, source))
                 return false;
             auto &tile = *source.tile;
@@ -831,7 +831,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             const auto &dsts = tile.cb_type->dsts_reaching_src.get(source.src).nodes;
             if (dsts == NodeMask{})
                 ++result.backward_missing_prev_dst_count;
-            return fullSearch(*tile.cb_type, fpga::CB_NODE_DST, dsts, [&](int dst)
+            const auto visit_dst = [&](int dst)
             {
                 if (!options.source_local && &tile == &anchor_tile && dst == anchor_node)
                     return false;
@@ -873,9 +873,25 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
 
                 ++result.backward_push_count;
                 return self(self, next, blocked_terminal);
-            });
+            };
+            // Recurse only through a physically usable predecessor of this SRC.
+            // Called by the angle cursor and the numeric fallback of the Grounding walk.
+
+            const auto &trace = index.shared_cache ? index.shared_cache->trace : index.trace;
+            const auto directions = trace.dst_directions.find(&tile);
+            if (directions == trace.dst_directions.end())
+                return fullSearch(*tile.cb_type, fpga::CB_NODE_DST, dsts, visit_dst);
+
+            BackwardDstCursor order;
+            const auto angle = anchor_tile.coord - tile.coord;
+            for (int dst; (dst = fastSearch(*tile.cb_type, &directions->second, angle, order, dsts)) >= 0;)
+                if (visit_dst(dst))
+                    return true;
+            return false;
         });
     };
+    // Search from a sink entry toward the exact anchor with live lease and visit checks.
+    // Called by terminals(), long_entries() and recursively by the Grounding walk.
 
     const auto terminals = [&](bool nearby, const AnchorLandings *landings = nullptr)
     {
@@ -1026,7 +1042,10 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             long_entries(true, &arrivals);
     }
     if (!result.success && (can_depart_by_src || &anchor_tile == &target_tile) && !options.stopped())
+    {
+        Docking::prepareBackwardTrace(index);
         terminals(false);
+    }
     if (can_depart_by_src && !result.success && !options.stopped())
         long_entries(false);
     if (!result.success && options.stopped())
@@ -1039,7 +1058,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
 
     return result;
 }
-// Prove Grounding from a forward anchor and recheck marked JOINTs reached by retained DSTs.
+// Prove Grounding to a forward anchor, ranking longer backward searches toward that anchor.
 // Called by dockGrounding().
 
 // A single forward search joins one mapped driver Tile to an existing suffix.

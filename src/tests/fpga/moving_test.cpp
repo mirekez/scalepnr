@@ -1734,7 +1734,7 @@ void fanout_continuation_counts_retained_visits(bool near_target, bool alternati
 {
     ForwardMovingMesh mesh(20);
     const int root = near_target ? 13 : 1;
-    const int parent_tile = near_target ? 14 : 2;
+    const int parent_tile = near_target ? 15 : 2;
     const int leaf = near_target ? 16 : 3;
     fpga::TileType resource{"slots_113", 1};
     fpga::Element reg;
@@ -1769,12 +1769,14 @@ void fanout_continuation_counts_retained_visits(bool near_target, bool alternati
     mesh.types[19].dst_local[67].nodes.setBit(pin);
     if (alternative)
     {
-        // Requires popping leaf and the second root arrival. In the near
-        // fixture this valid detour first moves AWAY from the target.
-        mesh.edge(parent_tile, 47, 43, 5, 71);
-        mesh.edge(5, 71, 47, 10, 73);
-        mesh.edge(10, 73, 53, 15, 79);
-        mesh.edge(15, 79, 59, 19, 83);
+        // The near detour moves away while staying inside the window.
+        const int first_relay = near_target ? 14 : 5;
+        const int second_relay = near_target ? 17 : 10;
+        const int third_relay = near_target ? 18 : 15;
+        mesh.edge(parent_tile, 47, 43, first_relay, 71);
+        mesh.edge(first_relay, 71, 47, second_relay, 73);
+        mesh.edge(second_relay, 73, 53, third_relay, 79);
+        mesh.edge(third_relay, 79, 59, 19, 83);
         mesh.types[19].dst_local[83].nodes.setBit(pin);
     }
 

@@ -96,6 +96,8 @@ which has a standard allowance of 20,000 states.
      `traceFixedConnection()`. The first jump of the new branch is a Takeoff.
      Fixed tracing counts each physical departure in the retained prefix
      before searching the suffix, so both parts share the two-visit limit.
+     A failed Grounding at the retained tip can pop that tip so a later
+     attempt starts from a different DST.
      Forward transit preserves the same packed input reservations as item 1.2.
    2.3. trace_forward_moving_destination: **Angle-guided trace for Destination Moving.**
      `moveUnfinishedCell()` passes a selected branch DST or mapped driver LOCAL
@@ -107,17 +109,18 @@ which has a standard allowance of 20,000 states.
      the triggering input completes the suffix as in item 7.1.
    2.4. trace_forward_docking_5x5: **Fixed-sink Grounding after a landing.** `TraceRouteForward::next()` calls
      `Docking::appendTerminal()` to run the fixed-sink probe. The probe uses
-     `localSearch()` to try the mapped input from the reached DST.
-     The forward trace can finish through one intermediate LOCAL on the
-     sink Tile after the shared backward Grounding allowance is exhausted.
-     For an ordinary sink, `finishApproach()` can call `dockGrounding()` before
-     the trace tries its fast exits once the reached DST's Tile is within
-     five Tiles of the sink's Tile. This is a square window with
+     `localSearch()` to try the mapped input from the reached DST. A path
+     through one intermediate LOCAL on the sink Tile can also finish here
+     without consuming the backward Grounding allowance.
+     For an ordinary sink, `finishApproach()` hands the first reached DST
+     within five Tiles of the sink's Tile to `dockGrounding()`. This is a square window with
      `max(abs(dx), abs(dy)) <= 5`. `traceMovingConnection()` uses the same
      window for ordinary fixed sinks. Its direct checks also use
      `Docking::visitLocalEndpoint()` for a typed path in the reached
      Crossbar when compact Grounding fails. These checks remain available
      after the shared nearby Docking allowance is spent.
+     At a fixed DST the entire forward root ends when Grounding succeeds,
+     fails or has no states left to search.
      The I/O window is described in item 3.4.
      A learned transit dead end may still Ground on any mapped terminal Tile.
      When a placed Moving Fanout has no free compact Grounding, Docking can
@@ -149,6 +152,9 @@ which has a standard allowance of 20,000 states.
      Each expansion for this join uses the same Grounding budget as the
      recursive search through longer paths to the exact anchor. Compact and
      typed Grounding both check two-relay joins before the recursive approach.
+     The longer reverse walk ranks each available predecessor DST toward the
+     anchor using the loaded physical jump directions. This lets it try paths
+     toward the anchor before spending its allowance on detours.
      Follow resolved physical links only inside the Grounding window. `fullSearch()`
      can follow any number of free intermediate LOCALs and JOINTs to the
      mapped input within the search budget. Check live occupancy and
@@ -1371,12 +1377,11 @@ Grounding Docking runs immediately when forward search reaches a Tile/DST
 inside the destination window, before that position's ordinary exits are
 expanded. It searches once from the sink and can report exact endpoint
 preemption proofs for full replacement validation. A free completion takes
-precedence over those proofs. Success ends the current connection search.
-On failure, the fast trace can try its next exit. Revisiting a search-stack frame does not
-repeat an already attempted Docking operation for that same candidate prefix.
-There is no post-search sweep of saved positions and no single-position
-preemption fallback. The search stack itself retains the current prefix and
-untried exits, as required for backtracking.
+precedence over those proofs. The first eligible DST inside the window
+ends the forward root with a connection or a failure. If the allowance is
+already spent, the root returns failure at that landing. The caller can start
+a separate attempt from another branch point. Outside the window, the
+forward search can backtrack through the exits retained by its stack.
 
 Docking keeps active paths in recursive calls. Each call tries a numeric hop
 and returns to its caller on failure. It reports free attachments and complete

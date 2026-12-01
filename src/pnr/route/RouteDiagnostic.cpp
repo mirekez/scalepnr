@@ -65,7 +65,9 @@ void RouteDiagnostic::finish_anchor(size_t queued,
                    << " cancelled=" << trace.cancelled
                    << " failed_states=" << trace.failed_states
                    << " failure_cache_hits=" << trace.failure_cache_hits
-                   << " timed_out=" << trace.timed_out << '\n';
+                   << " timed_out=" << trace.timed_out
+                   << " success=" << trace.success
+                   << " grounding_failed=" << trace.grounding_failed << '\n';
     if (audit)
         *audit << "FORWARD_AUDIT_END expanded=" << trace.expanded
                << " unique=" << seen.size()
@@ -76,6 +78,8 @@ void RouteDiagnostic::finish_anchor(size_t queued,
                << " cancelled=" << trace.cancelled
                << " timed_out=" << trace.timed_out << '\n';
 }
+// Report the outcome, including a failed fixed-sink handoff, for this forward root.
+// Called by TraceRouteForward::run().
 
 // Save the Tile's original Crossbar state on its first visit by this diagnostic scope.
 // Called by TraceRouteForward::LeaseScope::LeaseScope().

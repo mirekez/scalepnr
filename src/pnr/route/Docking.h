@@ -590,8 +590,9 @@ struct Docking
     SinkProbe sink;
     LocalTerminalProbe local_terminal;
     BlockedArrivalProbe blocked_arrival;
-    // A fixed endpoint can ask for full Docking after its available fast hops.
-    std::function<bool(fpga::Tile &, fpga::CBNodeNameType, int,
+    enum class ApproachResult { continue_trace, connected, failed };
+    // An eligible fixed arrival hands the rest of the trace to Docking.
+    std::function<ApproachResult(fpga::Tile &, fpga::CBNodeNameType, int,
                        std::vector<fpga::Wire> &)> approach;
     // Backward relocation borrows these for the duration of one trace.
     const BackwardTakeoffProbe *driver_probe = nullptr;

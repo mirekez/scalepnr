@@ -119,6 +119,7 @@ struct TraceRouteForward
     } exhausted_hop;
     size_t expansions_used = 0;
     bool success = false;
+    bool grounding_failed = false;
     bool cancelled = false;
     bool budget_exhausted = false;
     // A search root can expire while the caller can still try another anchor.
@@ -226,8 +227,9 @@ struct TraceRouteForward
 
     // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
     // Called by TraceRouteForward::next().
-    bool finishApproach(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
-                        bool terminal_only, size_t cursor, RouteSearchBudget *budget);
+    Docking::ApproachResult finishApproach(
+        fpga::Tile &tile, fpga::CBNodeNameType type, int node,
+        bool terminal_only, size_t cursor, RouteSearchBudget *budget);
 
     // Each call owns one Tile hop; LOCAL/JOINT bridges use fixed mask checks.
     // Called by TraceRouteForward::next() and TraceRouteForward::run().

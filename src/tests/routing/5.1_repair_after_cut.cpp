@@ -184,9 +184,9 @@ void checkRestart(bool fanouts, bool sole_trunk = false)
 void checkSeparateCutsRequeue()
 {
     Mesh mesh;
-    auto task = connection(mesh, {1, 5}, {8, 5});
-    const auto first = mesh.line({{1, 5}, {2, 4}, {3, 4}, {5, 4}, {8, 5}});
-    const auto second = mesh.line({{1, 5}, {2, 6}, {3, 6}, {5, 6}, {8, 5}});
+    auto task = connection(mesh, {1, 5}, {9, 5});
+    const auto first = mesh.line({{1, 5}, {2, 4}, {3, 4}, {5, 4}, {9, 5}});
+    const auto second = mesh.line({{1, 5}, {2, 6}, {3, 6}, {5, 6}, {9, 5}});
     const auto first_binding = mesh.store(task, first);
     mesh.cut(task, first_binding, first[3].from, first[3].jump);
     mesh.tile(first[3].from).cb_type->dst_src[landing_node].nodes.clearBit(first[3].jump);
@@ -214,6 +214,8 @@ void checkSeparateCutsRequeue()
             "a separate failed GAP could not requeue the same net in this stage");
     mesh.audit();
 }
+// Verify that two independent failed cuts can each requeue the same source tree.
+// Called by case51().
 
 } // namespace
 

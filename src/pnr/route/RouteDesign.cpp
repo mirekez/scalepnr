@@ -17,6 +17,7 @@
 #include "RouteSource.h"
 #include "RouteTaskTiming.h"
 #include "RouteVCC.h"
+#include "SearchNodeMask.h"
 #include "Tech.h"
 #include "TraceRouteBackward.h"
 #include "TraceRouteCommon.h"
@@ -2390,7 +2391,7 @@ bool traceFixedConnection(
     {
         if (&arrival != &to)
             return false;
-        return pins.for_each_set_bit([&](int pin)
+        if (pins.for_each_set_bit([&](int pin)
         {
             if (to.isPinNodeLeased(pin) ||
                 !canUseLocalInput(to.cb, dst, pin, {}, owns_dst))
@@ -2411,24 +2412,58 @@ bool traceFixedConnection(
                 path.from_wire_name = *name;
             terminal = {path, make_pin(to, pin)};
             return true;
+        }))
+            return true;
+
+        if (!owns_dst && to.cb.dst_busy.nodes.testBit(dst))
+            return false;
+        const NodeMask relays = to.cb_type->dst_local.get(dst).nodes &
+            ~(to.cb.local_busy.nodes | to.pin_state.leased_nodes);
+        return forEachSearchNode(*to.cb_type, CB_NODE_LOCAL, relays, [&](int relay)
+        {
+            if (!docking.local_terminal(to, relay, terminal))
+                return false;
+            Wire edge;
+            edge.type = Wire::WIRE_ROUTE_EDGE;
+            edge.from = edge.to = to.coord;
+            edge.from_node_type = CB_NODE_DST;
+            edge.from_node = dst;
+            edge.to_node_type = CB_NODE_LOCAL;
+            edge.to_node = relay;
+            terminal.insert(terminal.begin(), edge);
+            return true;
         });
     };
+    // Check same-Crossbar Grounding directly and through one available LOCAL.
+    // Called by Docking::tryTerminal() before the fixed-window search.
+    // Each pin and LOCAL relay can have different leases and a different physical path.
 
     docking.approach = [&](Tile &arrival, fpga::CBNodeNameType type, int node,
                            std::vector<Wire> &prefix)
     {
+        using Result = Docking::ApproachResult;
         const bool source_local = type == fpga::CB_NODE_LOCAL &&
                                   prefix.empty() && &arrival == &from &&
                                   !start_from_dst && node == from_pos;
         if (!source_local && type != fpga::CB_NODE_DST)
-            return false;
+            return Result::continue_trace;
         const bool use_io_docking = io_endpoint && !source_local;
         const int approach_radius =
             use_io_docking ? radius : fpga::GROUNDING_RADIUS;
-        if (docking_expansions == 0 ||
-            !withinSearchWindow(arrival.coord, to.coord, approach_radius) ||
+        if (!withinSearchWindow(arrival.coord, to.coord, approach_radius) ||
             (router && router->routeStageSearchCancelled()))
-            return false;
+            return Result::continue_trace;
+
+        const auto failure = source_local ? Result::continue_trace : Result::failed;
+        auto *congestion = RouteCongestionTrace::current;
+        if (congestion)
+            congestion->stream() << "FIXED_DOCKING_BEGIN from=(" << arrival.coord.x << ','
+                << arrival.coord.y << ") node=" << int(type) << ':' << node
+                << " goal=(" << to.coord.x << ',' << to.coord.y << ") radius="
+                << approach_radius << " driver_probe=" << source_local
+                << " states_left=" << docking_expansions << '\n';
+        if (docking_expansions == 0)
+            return failure;
 
         const auto *name = arrival.cb_type->nodeName(type, node);
         const std::string arrival_wire = name ? *name : start_dst_wire;
@@ -2446,6 +2481,9 @@ bool traceFixedConnection(
             debug_attempt, reserved_joints, router ? &index : nullptr,
             source_local, check_takeoff, &docking_expansions,
             source_local ? std::optional{ROUTING_EFFORT} : std::nullopt);
+        if (congestion)
+            congestion->stream() << "FIXED_DOCKING_END connected=" << path.success
+                << " states_left=" << docking_expansions << '\n';
         if (!path.success)
         {
             if (check_takeoff)
@@ -2463,15 +2501,15 @@ bool traceFixedConnection(
                                       false, path.blocked_pin,
                                       {path.blocked_dst, path.blocked_joint,
                                        path.blocked_joint2});
-            return false;
+            return failure;
         }
 
         if (path.fragments.empty())
-            return false;
+            return failure;
         append_docking_path(prefix, path.fragments);
-        return true;
+        return Result::connected;
     };
-    // Ground a placed connection through the router's shared physical index.
+    // Ground a placed connection and end the forward root at its first eligible DST.
     // Called by TraceRouteForward::finishApproach() for eligible anchors.
 
     docking.local_terminal = [&](Tile &tile, int local, std::vector<Wire> &terminal)
@@ -2558,8 +2596,10 @@ bool traceFixedConnection(
     if (report)
     {
         report->start_expanded |= trace.expanded != 0;
+        // A retained root that fails its own Grounding cannot extend this suffix.
         report->start_accepted |= trace.success || trace.expanded > 1;
-        report->exhausted = !trace.success && !trace.budget_exhausted && !trace.timed_out;
+        report->exhausted = !trace.success && !trace.budget_exhausted &&
+                            !trace.timed_out && !trace.grounding_failed;
         report->root_tried |= trace.root_tried;
     }
 
@@ -2664,6 +2704,8 @@ bool traceFixedConnection(
 }
 // Route a fixed connection with the shared forward trace, including any retained Tile visits.
 // Called by routePlacedConnection(), extendPartialRoute() and routeFanoutConnection().
+// Also called by Mesh::fixedTrace(), fanout_gap_replay.cpp, 2.4_trace_forward_docking_5x5.cpp
+// and 3.2_grounding_via_local_relay.cpp.
 
 // Records the resource pin after the router has selected the concrete LOCAL.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
@@ -9305,7 +9347,10 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     };
     // Build static connectivity before an ordinary net starts its clock.
     if (scheduler_has_work())
-        (void)backwardDockingIndex({0, 0}, 0);
+    {
+        auto index = backwardDockingIndex({0, 0}, 0);
+        Docking::prepareBackwardTrace(index);
+    }
     for (int pass = 0; pass < max_route_passes && scheduler_has_work(); ++pass)
     {
         ++stage_pass;

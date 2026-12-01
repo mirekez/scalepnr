@@ -164,7 +164,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                             bool resume_root_landings)
 {
     assert(docking);
-    success = cancelled = budget_exhausted = timed_out = false;
+    success = grounding_failed = cancelled = budget_exhausted = timed_out = false;
     expanded = edge_checks = failed_states = failure_cache_hits = 0;
     tile_visit_rejects = snapshot_lookup_checks = 0;
     root_tried = {};
@@ -193,6 +193,12 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         success = false;
         cancelled = docking->searchStopped() || InputRepairBudget::stopped();
         budget_exhausted = false;
+    }
+    else
+        budget_exhausted |= limited_root_child;
+
+    if (timed_out || grounding_failed)
+    {
         fragments.clear();
         if (partial_prefix)
             partial_prefix->clear();
@@ -200,8 +206,6 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         partial_dst = -1;
     }
 
-    else
-        budget_exhausted |= limited_root_child;
     if (diagnostic)
         diagnostic->finish_anchor(queued, *this);
     return success;
@@ -229,7 +233,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
         return false;
     }
 
-    // Sample the stage during transit even after Grounding has spent its allowance.
+    // Sample the stage periodically during fast transit.
     if ((depth == 1 || (expansions_used & 255) == 0) && docking->searchStopped())
     {
         cancelled = true;
@@ -288,8 +292,15 @@ bool TraceRouteForward::next(fpga::Coord aim,
     }
 
     // The caller checks its endpoint window before any fast exit is tried.
-    if (finishApproach(tile, type, arrival, terminal_only, cursor, net_budget))
+    const auto approach = finishApproach(tile, type, arrival, terminal_only, cursor, net_budget);
+    if (approach == Docking::ApproachResult::connected)
         return true;
+    if (approach == Docking::ApproachResult::failed)
+    {
+        grounding_failed = true;
+        exhausted_hop = {tile.coord, type, arrival, depth};
+        return false;
+    }
     if (cancelled)
         return false;
 
@@ -484,6 +495,8 @@ bool TraceRouteForward::next(fpga::Coord aim,
                  net_budget, expansion_end, nullptr, terminal_only || marked))
             return true;
         fragments.resize(path_begin);
+        if (grounding_failed)
+            return false;
         if (limited_root_child && budget_exhausted &&
             (!partial_prefix || partial_prefix->empty()) &&
             !InputRepairBudget::stopped() && !docking->searchStopped())
@@ -498,31 +511,33 @@ bool TraceRouteForward::next(fpga::Coord aim,
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return false;
 }
-// Check Grounding and follow angle-ranked exits without borrowing another input's reserved bridge.
+// Follow angle-ranked exits until fixed-sink Grounding takes over or the trace ends outside the window.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
 // Called by TraceRouteForward::next().
-bool TraceRouteForward::finishApproach(fpga::Tile &tile,
-                                       fpga::CBNodeNameType type, int node,
-                                       bool terminal_only, size_t cursor, RouteSearchBudget *budget)
+Docking::ApproachResult TraceRouteForward::finishApproach(
+    fpga::Tile &tile, fpga::CBNodeNameType type, int node,
+    bool terminal_only, size_t cursor, RouteSearchBudget *budget)
 {
+    using Result = Docking::ApproachResult;
     if (!docking->approach || terminal_only || budget_exhausted)
-        return false;
+        return Result::continue_trace;
     const size_t before_grounding = fragments.size();
-    const bool joined = docking->approach(tile, type, node, fragments);
+    const auto result = docking->approach(tile, type, node, fragments);
     if (RouteSearchBudget::expired(budget))
     {
         fragments.resize(before_grounding);
         cancelled = true;
-        return false;
+        return Result::continue_trace;
     }
-    if (!joined)
-        return false;
-    success = true;
-    if (diagnostic)
-        diagnostic->grounded(cursor, type == fpga::CB_NODE_LOCAL);
-    return true;
+    if (result == Result::connected)
+    {
+        success = true;
+        if (diagnostic)
+            diagnostic->grounded(cursor, type == fpga::CB_NODE_LOCAL);
+    }
+    return result;
 }
 // Accept the endpoint-window Grounding only while the root search has time.
 // Called by TraceRouteForward::next().

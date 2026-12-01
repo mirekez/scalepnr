@@ -13,7 +13,7 @@ same Tile twice and ends at a leaf with a free exit back to that Tile.
 The third arrival would lead to Grounding at the mapped input LOCAL.
 Both near and distant geometries use the same visit pattern.
 Each geometry also has a control with a legal detour from the parent.
-The near detour initially moves away from the sink.
+The near detour initially moves away from the sink and stays within the Grounding window.
 
 ## Checks
 
