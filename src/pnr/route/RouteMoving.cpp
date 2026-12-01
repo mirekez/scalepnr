@@ -2397,7 +2397,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         auto index = router.backwardDockingIndex(sink_aim,
             std::max(device.size_width, device.size_height));
         absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int>> visited;
-        const size_t limit = std::min(docking_expansions, fixed_trace_budget);
+        const size_t limit = std::min(docking_expansions, full_search_states_per_hop);
         RouteSearchBudget budget{"fullSearchRetainedGroundingComponent"};
         const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type,
                               int node, bool compact_terminal) -> bool
@@ -2459,7 +2459,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         return true;
     };
     // Rule out a free branch path and a free approach to any compact Grounding cut.
-    // Called after the bounded retained Grounding attempt for a placed Fanout.
+    // Called before retained Grounding or a deeper forward trace for a placed Fanout.
 
     RouteStartNodes source_starts;
     decltype(prefixes) source_prefixes;
@@ -2545,15 +2545,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         if (!result.success && !result.cancelled)
         {
-            const size_t before_join = docking_expansions;
-            if (!join_retained_grounding(result, resume_retained_prefix))
-            {
-                if (probe_nearby_source && docking_expansions && docking_expansions < before_join &&
-                    retained_grounding_disconnected())
-                    blocked_terminals.clear();
-                else
-                    result = trace("retained_tree", anchors, prefixes, false, std::move(result));
-            }
+            if (probe_nearby_source && !anchors.empty() && docking_expansions &&
+                retained_grounding_disconnected())
+                blocked_terminals.clear();
+            else if (!join_retained_grounding(result, resume_retained_prefix))
+                result = trace("retained_tree", anchors, prefixes, false, std::move(result));
         }
     }
 
