@@ -16,6 +16,7 @@ set(routing_engine_cases
     3.3_endpoint_preemption_proof
     3.4_io_grounding
     3.5_grounding_checks_released_joint_lease
+    3.6_grounding_rechecks_exact_arrival
     4.1_fixed_driver_takeoff
     4.2_docking_driver_preemption
     4.3_docking_driver_io

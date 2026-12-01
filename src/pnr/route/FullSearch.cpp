@@ -201,8 +201,6 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
 // Mark a reverse JOINT deadend after checking its remaining predecessor component.
 // Called by visitTypedGroundingPath(), TraceRouteBackward::next(), reverse Docking and traceMovingConnection().
 
-// Walk directed Crossbar arcs and resolved physical LOCAL arcs toward a Grounding join.
-// Called by fullSearch() and recursively by visitTypedGroundingPath().
 static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                                     const TypedGroundingPath &path, RouteSearchBudget &budget,
                                     bool &reached_dst, TypedSearchNodes &active,
@@ -252,9 +250,11 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
         return follow({current.tile, kind, id});
     };
     const auto &crossbar = *current.tile->cb_type;
+    static const NodeMask no_deadends;
+    const auto &joint_deadends = search.check_joint_deadends
+        ? current.tile->cb.joint_dst_deadend.nodes : no_deadends;
     if (search.forward ? FullSearch::visitSuccessors(crossbar, current.type, current.node, visit)
-                       : FullSearch::predecessors(crossbar, current.type, current.node, visit,
-                                                  current.tile->cb.joint_dst_deadend.nodes))
+                       : FullSearch::predecessors(crossbar, current.type, current.node, visit, joint_deadends))
         return true;
 
     if (search.incoming)
@@ -273,7 +273,7 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
     }
 
     reached_dst |= found_dst;
-    if (!search.forward && search.incoming && current.type == CB_NODE_JOINT &&
+    if (!search.forward && search.check_joint_deadends && search.incoming && current.type == CB_NODE_JOINT &&
         !found_dst && !search.stopped())
     {
         // This typed walk tracks its own Tile entrances without leasing them.
@@ -290,6 +290,8 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
     search.exhausted(path);
     return false;
 }
+// Follow typed Grounding arcs with live leases and the caller's reverse dead-end policy.
+// Called by fullSearch() and recursively by visitTypedGroundingPath().
 
 // Start a typed search at a mapped LOCAL with the caller's endpoint depth and search timer.
 // Called by fastSearch(), Docking::visitLocalEndpoint(), Docking::TerminalSearch::run() and visitTypedGroundingEntries().

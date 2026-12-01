@@ -175,6 +175,7 @@ struct TypedGroundingSearch
     absl::FunctionRef<bool()> stopped = +[] { return false; };
     const NodeMask *root_reserved_joints = nullptr;
     uint8_t unleased_target_visits = 0;
+    bool check_joint_deadends = true;
 };
 
 // Vector enumeration belongs to bounded full search used by Docking and repair.
