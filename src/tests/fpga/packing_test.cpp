@@ -1084,7 +1084,9 @@ void independent_inputs_must_not_alias_one_local_node()
         "shared endpoint rejected consumers driven by the same signal");
 }
 
-void independent_inputs_must_not_alias_one_mandatory_joint()
+// Check that distinct inputs conflict only when the same JOINT is mandatory for both.
+// Called by main() for a shared JOINT, a physical bypass and an unconnected bypass.
+void independent_inputs_must_not_alias_one_mandatory_joint(bool has_bypass, bool bypass_has_incoming)
 {
     fpga::TileType tile_type = makePackingTileType();
     tile_type.pin_map.rememberResourcePinName(fpga::TILE_PIN_INPUT, 1, "A1");
@@ -1096,11 +1098,23 @@ void independent_inputs_must_not_alias_one_mandatory_joint()
     cb_type->dst_joint[10].nodes |= NodeMask{0,1} << 15;
     cb_type->dst_joint[11].nodes |= NodeMask{0,1} << 15;
     cb_type->joint_local[15].nodes |= (NodeMask{0,1} << 90) | (NodeMask{0,1} << 91);
+    if (has_bypass) {
+        cb_type->dst_joint[12].nodes.setBit(16);
+        cb_type->joint_local[16].nodes.setBit(92);
+        cb_type->local_joint[92].nodes.setBit(17);
+        cb_type->joint_local[17].nodes.setBit(90);
+    }
+
     cb_type->rebuildOutgoingSrcs();
 
     fpga::Tile& tile = resetTile(tile_type);
     tile.cb_type = cb_type.get();
     tile.cb.type = cb_type.get();
+    tile.incoming_dst_nodes.setBit(10);
+    tile.incoming_dst_nodes.setBit(11);
+    if (bypass_has_incoming)
+        tile.incoming_dst_nodes.setBit(12);
+
     Fixture fixture;
     occupyOtherBits(tile, fixture, fpga::ELEMENT_LUT5, {2, 3, 4, 5, 6, 7}, -1);
     auto* driver0 = fixture.makeInst("driver0", "DRIVER", {{"O", rtl::Port::PORT_OUT}});
@@ -1114,12 +1128,17 @@ void independent_inputs_must_not_alias_one_mandatory_joint()
         "first mandatory-joint input did not use the expected slot");
     NodeMask first_reservations = fpga::packedInputJointReservations(tile, lut1, "I0");
     NodeMask cached_reservations = fpga::packedInputJointReservations(tile, lut1, "I0");
-    // Routing must see the same mandatory joint from the placement-owned cache on repeated attempts.
-    require(first_reservations == (NodeMask{0,1} << 15)
+    const NodeMask expected = bypass_has_incoming ? NodeMask{} : (NodeMask{0,1} << 15);
+    // Repeated routing queries must see the same reservation.
+    require(first_reservations == expected
             && cached_reservations == first_reservations,
-        "cached mandatory-joint reservations differ from packed endpoint ownership");
-    require(tile.tryAdd(lut1) < 0,
-        "independent input locals sharing one mandatory joint were packed together");
+        "packed input JOINT reservation disagrees with the physical ingress paths");
+    const int second_slot = tile.tryAdd(lut1);
+    require(bypass_has_incoming ? second_slot == posFor(fpga::ELEMENT_LUT5, 1) : second_slot < 0,
+        "strict packing disagrees with the physical ingress paths of distinct inputs");
+    if (bypass_has_incoming)
+        require(fpga::packedInputJointReservations(tile, lut0, "I0").testBit(15),
+            "the second input lost its mandatory JOINT reservation");
 
     fpga::Tile& relaxed_tile = resetTile(tile_type);
     relaxed_tile.cb_type = cb_type.get();
@@ -2699,6 +2718,8 @@ void output_typed_input_connection_is_not_traversed_as_driver()
 
 }
 
+// Run the packing checks or the named replay requested on the command line.
+// Called by CTest through packing_test.
 int main(int argc, char** argv)
 {
     try {
@@ -2761,7 +2782,9 @@ int main(int argc, char** argv)
         independent_lut1_does_not_block_distant_fd();
         chained_lut1_must_be_connected_for_distant_fd();
         independent_inputs_must_not_alias_one_local_node();
-        independent_inputs_must_not_alias_one_mandatory_joint();
+        independent_inputs_must_not_alias_one_mandatory_joint(false, false);
+        independent_inputs_must_not_alias_one_mandatory_joint(true, false);
+        independent_inputs_must_not_alias_one_mandatory_joint(true, true);
         complete_pin_queries_match_uncached_models();
         constant_controls_reserve_shared_input_endpoints();
         shared_fd_control_endpoint_requires_one_driver_per_site(false);

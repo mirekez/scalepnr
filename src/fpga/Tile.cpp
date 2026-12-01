@@ -1,4 +1,5 @@
 #include "RoutePreemption.h"
+#include "FullSearch.h"
 #include "Tile.h"
 #include "Device.h"
 #include "Net.h"
@@ -2072,24 +2073,60 @@ NodeMask inputNodesForElement(Tile& tile, ElementType type, int bit, rtl::Inst* 
     return tile.getPinNodes(passthroughCellType(type), input_port, pos);
 }
 
-NodeMask mandatoryInputJoints(const CBType& cb_type, int local, NodeMask incoming_dsts = {})
+// Find an intra-Crossbar path from a physical DST to a mapped input LOCAL.
+// Called by findInputPath() and recursively for each directed Crossbar arc.
+bool findInputPathFromNode(const CBType& cb, CBNodeNameType type, int node,
+                           int local, int excluded_joint,
+                           std::array<NodeMask, CB_NODE_DST + 1>& visited,
+                           NodeMask* path_joints)
 {
-    // Intersect joints used by every physically reachable dst-to-local path.
+    if (type == CB_NODE_JOINT && node == excluded_joint)
+        return false;
+    if (visited[type].testBit(node))
+        return false;
+    visited[type].setBit(node);
+    if (type == CB_NODE_LOCAL && node == local)
+        return true;
+    const bool found = pnr::FullSearch::visitSuccessors(cb, type, node,
+        [&](CBNodeNameType next_type, int next_node) {
+            return findInputPathFromNode(cb, next_type, next_node, local,
+                                         excluded_joint, visited, path_joints);
+        });
+    if (found && path_joints && type == CB_NODE_JOINT)
+        path_joints->setBit(node);
+    return found;
+}
+
+// Check input reachability from resolved DSTs and optionally collect one path's JOINTs.
+// Called by mandatoryInputJoints() to shortlist and verify reservations.
+bool findInputPath(const CBType& cb, int local, const NodeMask& incoming_dsts,
+                   int excluded_joint, NodeMask* path_joints = nullptr)
+{
+    std::array<NodeMask, CB_NODE_DST + 1> visited;
+    return incoming_dsts.for_each_set_bit([&](int dst) {
+        return findInputPathFromNode(cb, CB_NODE_DST, dst, local,
+                                     excluded_joint, visited, path_joints);
+    });
+}
+
+// Find JOINTs shared by every physical DST-to-LOCAL path through a Crossbar.
+// Called by mandatoryInputJointsForTile() for each mapped external input LOCAL.
+NodeMask mandatoryInputJoints(const CBType& cb_type, int local, const NodeMask& incoming_dsts)
+{
     const_cast<CBType&>(cb_type).ensureDerivedMasks();
-    NodeMask mandatory{};
+    NodeMask candidates;
     bool first_path = true;
     NodeMask direct_to_local = cb_type.local_reachable_joints.get(local).nodes;
     auto include_path = [&](NodeMask path_joints) {
-        mandatory = first_path ? path_joints : (mandatory & path_joints);
+        candidates = first_path ? path_joints : (candidates & path_joints);
         first_path = false;
     };
-    NodeMask reachable_dsts = cb_type.dsts_reaching_local.get(local).nodes;
-    if (incoming_dsts != NodeMask{}) {
-        reachable_dsts &= incoming_dsts;
-    }
+    const auto& physical_dsts = incoming_dsts == NodeMask{} ? cb_type.valid_dst_nodes : incoming_dsts;
+    NodeMask reachable_dsts = cb_type.dsts_reaching_local.get(local).nodes & physical_dsts;
     reachable_dsts.for_each_set_bit([&](int dst) {
         if ((cb_type.dst_local.get(dst).nodes & (NodeMask{0,1} << local)) != NodeMask{}) {
             include_path({});
+            return true;
         }
         NodeMask first_joints = cb_type.dst_joint.get(dst).nodes;
         (first_joints & direct_to_local).for_each_set_bit([&](int joint) {
@@ -2103,9 +2140,20 @@ NodeMask mandatoryInputJoints(const CBType& cb_type, int local, NodeMask incomin
             });
             return false;
         });
-        return mandatory == NodeMask{} && !first_path;
+        return candidates == NodeMask{} && !first_path;
     });
-    return first_path ? NodeMask{} : mandatory;
+    // Any compact path limits the candidates to its own JOINTs. Only a
+    // complete walk can prove that none of the longer paths avoids a JOINT.
+    if (first_path)
+        findInputPath(cb_type, local, physical_dsts, -1, &candidates);
+
+    NodeMask mandatory;
+    candidates.for_each_set_bit([&](int joint) {
+        if (!findInputPath(cb_type, local, physical_dsts, joint))
+            mandatory.setBit(joint);
+        return false;
+    });
+    return mandatory;
 }
 
 NodeMask mandatoryInputJointsForTile(Tile& route_tile, int local)
