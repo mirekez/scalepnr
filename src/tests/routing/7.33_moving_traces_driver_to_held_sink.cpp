@@ -51,8 +51,11 @@ void case733()
     std::vector outputs{branch};
     pnr::RouteDesign::MovingConnectionFailure failure;
     std::string reason;
+    const auto before = work(Engine::moving_destination);
     const bool complete = router.rerouteMovedOutputs(outputs, &reason, failure);
     require(complete, reason);
+    require(work(Engine::moving_destination) - before <= 32768,
+            "the protected output exceeded the shared branch and driver allowance");
     require(enclosing_move.finish(true) && driver.coord == source && held.coord == sink,
             "the displaced Fanout changed a held endpoint");
     expectPath(mesh.route(seed), seed_path);

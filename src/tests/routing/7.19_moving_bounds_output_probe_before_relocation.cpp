@@ -65,7 +65,7 @@ static void checkOutputProbeBeforeSinkRelocation(bool admitted)
 // Called by case719().
 // The corridor needs separate jumps at each Tile and each landing DST to branch in the router.
 
-static void checkOutputIntoProtectedDriver()
+static void checkOutputIntoProtectedDriver(bool connected)
 {
     Mesh mesh;
     constexpr Coord source{0, 0}, fork{1, 1}, alternate{0, 2};
@@ -79,18 +79,29 @@ static void checkOutputIntoProtectedDriver()
     const auto enclosing_task = mesh.task(enclosing_signal, protected_driver, load);
     const auto incident_task = mesh.task(incident_signal, driver, protected_driver);
     const auto enclosing_path = mesh.line({protected_at, load_at});
-    const auto incident_path = mesh.line({source, fork, alternate, protected_at});
+    Route incident_path;
+    if (connected)
+        incident_path = mesh.line({source, fork, alternate, protected_at});
+    else
+    {
+        mesh.jump(source, fork, output_local, landing_node, 0, true);
+        mesh.jump({9, 7}, protected_at, output_local, landing_node, 0, true);
+        mesh.arc(protected_at, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_LOCAL, input_local);
+    }
     mesh.store(enclosing_task, enclosing_path);
 
     // The ordinary placed trace spends its limit under the first landing.
     constexpr std::array corridor{
         Coord{2, 2}, Coord{3, 3}, Coord{4, 4}, Coord{5, 5}, Coord{6, 6},
         Coord{7, 7}, Coord{8, 8}, Coord{8, 7}, Coord{7, 8}, Coord{8, 6}, Coord{7, 6},
+        Coord{6, 7}, Coord{5, 7}, Coord{5, 8}, Coord{6, 8}, Coord{6, 9}, Coord{7, 9},
+        Coord{8, 9},
     };
     constexpr int second_dst = 33;
     for (int entry : {landing_node, second_dst})
         mesh.jump(fork, corridor.front(), landing_node, entry, entry == second_dst ? 1 : 0);
-    for (size_t index = 1; index < corridor.size(); ++index)
+    const size_t corridor_size = connected ? 11 : corridor.size();
+    for (size_t index = 1; index < corridor_size; ++index)
         for (int entry : {landing_node, second_dst})
         {
             mesh.jump(corridor[index - 1], corridor[index], entry, landing_node);
@@ -104,22 +115,28 @@ static void checkOutputIntoProtectedDriver()
     std::vector<pnr::RouteDesign::RouteTask> outputs{incident_task};
     std::string reason;
     pnr::RouteDesign::MovingConnectionFailure failure;
+    const auto before = work(Engine::moving_destination);
     const bool complete = router.rerouteMovedOutputs(outputs, &reason, failure);
-    require(complete, "protected placed output did not reach its free Grounding: " + reason);
+    const auto expanded = work(Engine::moving_destination) - before;
+    require(complete == connected, "unexpected result routing the protected output: " + reason);
+    require(expanded > 0 && expanded <= 32768 && !router.routeStageSearchCancelled(),
+            "the protected output spent " + std::to_string(expanded) + " states or cancelled the stage");
     require(protected_driver.coord == protected_at && driver.coord == source,
             "output repair changed a protected endpoint placement");
     expectPath(mesh.route(enclosing_task), enclosing_path);
-    expectPath(mesh.route(incident_task), incident_path);
+    if (connected)
+        expectPath(mesh.route(incident_task), incident_path);
     mesh.audit();
 }
 // Reconnect an output into the driver protected by an enclosing repair.
-// Called by case719() with a free route beyond the ordinary placed probe's state limit.
+// Called by case719() with a free detour and with a disconnected branching corridor.
 
 void case719()
 {
     checkOutputProbeBeforeSinkRelocation(false);
     checkOutputProbeBeforeSinkRelocation(true);
-    checkOutputIntoProtectedDriver();
+    checkOutputIntoProtectedDriver(true);
+    checkOutputIntoProtectedDriver(false);
 }
 // Exercise movable and protected sinks during displaced output routing.
 // Called by runRoutingEngineRegression() for 7.19_moving_bounds_output_probe_before_relocation.

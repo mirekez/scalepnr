@@ -2062,11 +2062,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     const std::function<bool()> stop_trace = [&] { return router.routeStageSearchCancelled(); };
     // Leave search work for endpoint relocation or the parent's next placement.
-    const bool protected_input_source = forward_probe == MovingForwardProbe::protected_input_source;
+    const bool protected_endpoint = forward_probe == MovingForwardProbe::protected_endpoint;
     const bool has_relocation_fallback =
         (router.moving_trunks_stage && !isIOBEndpoint(*task.from)) ||
-        (forward_probe != MovingForwardProbe::normal && !protected_input_source);
-    const size_t forward_expansion_limit = has_relocation_fallback || protected_input_source
+        (forward_probe != MovingForwardProbe::normal && !protected_endpoint);
+    const size_t forward_expansion_limit = has_relocation_fallback || protected_endpoint
         ? moving_trace_budget : 0;
     size_t forward_expansions_left = forward_expansion_limit;
     const auto charge_forward_work = [&](size_t expanded)
@@ -2516,6 +2516,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix;
     const auto retained_phase = retained_landing_only ? "retained_landing" :
         probe_nearby_retained ? "retained_nearby" : "retained_tree";
+    // A protected Fanout needs work for the driver Takeoff even when the
+    // retained tree exhausts the share available to its branches.
+    const size_t driver_takeoff_allowance = protected_endpoint && task.fanout && !anchors.empty()
+        ? forward_expansion_limit / 2 : 0;
+    forward_expansions_left -= driver_takeoff_allowance;
     auto result = trace(retained_phase, anchors, prefixes,
                         probe_nearby_retained || retained_landing_only);
     if (retained_landing_only && !result.success)
@@ -2563,12 +2568,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     if (!result.success && !result.cancelled)
         try_takeoff(anchors, result, false);
 
+    forward_expansions_left += driver_takeoff_allowance;
     const bool retained_limit_reached = task.fanout && result.budget_exhausted;
     const bool sink_held_by_parent = task.fanout && !result.success &&
         !has_relocation_fallback && router.active_route_repair && enclosingRepairUsesDriverFrom(
             router, destinationMoveCluster(*task.to), true);
     // A relocation probe keeps its immediate Takeoff after the retained limit.
-    const bool immediate_source_only = retained_limit_reached && !sink_held_by_parent;
+    const bool immediate_source_only =
+        retained_limit_reached && !sink_held_by_parent && !protected_endpoint;
     if (!result.success && (!result.cancelled || retained_limit_reached) &&
         !router.routeStageSearchCancelled() &&
         (!immediate_source_only || !source_nearby_tried))
@@ -7068,7 +7075,7 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         }
 
         const auto probe = moving_input_cells.contains(movingSourcePlacementOwner(input.from))
-            ? MovingForwardProbe::protected_input_source
+            ? MovingForwardProbe::protected_endpoint
             : MovingForwardProbe::before_endpoint_relocation;
         if (repairMovedConnection(input) || reconnectPlacedConnection(input, probe))
         {
@@ -7154,8 +7161,11 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             !moving_input_cells.contains(sink) && !isIoBuffer(*sink, Tech::current().buffers_ports);
         const bool protected_sink = active_route_repair && output.to && output.to->tile.peer &&
             enclosingRepairUsesDriverFrom(*this, destinationMoveCluster(*output.to), true);
-        const auto probe = can_move_sink && !protected_sink
-            ? MovingForwardProbe::before_endpoint_relocation : MovingForwardProbe::normal;
+        auto probe = MovingForwardProbe::normal;
+        if (protected_sink)
+            probe = MovingForwardProbe::protected_endpoint;
+        else if (can_move_sink)
+            probe = MovingForwardProbe::before_endpoint_relocation;
         if (reconnectPlacedConnection(output, probe))
         {
             ++index;

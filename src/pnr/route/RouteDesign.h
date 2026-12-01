@@ -52,7 +52,7 @@ enum class MovingForwardProbe
     normal,
     before_endpoint_relocation,
     after_placed_driver_probe,
-    protected_input_source,
+    protected_endpoint,
     retained_landing_only,
 };
 }
