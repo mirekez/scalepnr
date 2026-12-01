@@ -9,7 +9,7 @@ namespace routing_engines
 namespace
 {
 
-void checkRetainedGrounding(bool occupied_approach)
+void checkRetainedGrounding(bool occupied_approach, bool compact_component = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -30,6 +30,12 @@ void checkRetainedGrounding(bool occupied_approach)
     mesh.arc(sink, CB_NODE_JOINT, first_joint, CB_NODE_LOCAL, relay_local);
     mesh.arc(sink, CB_NODE_LOCAL, relay_local, CB_NODE_JOINT, second_joint);
     mesh.arc(sink, CB_NODE_JOINT, second_joint, CB_NODE_LOCAL, input_local);
+    if (compact_component)
+        for (int joint = 100; joint < 400; ++joint)
+        {
+            mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, joint);
+            mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
+        }
 
     std::optional<Transit> transit;
     Route proposed{trunk[0], trunk[1]};
@@ -89,13 +95,14 @@ void checkRetainedGrounding(bool occupied_approach)
     mesh.audit();
 }
 // Check a closed Grounding component and a reachable occupied compact entry.
-// Called by case741() for the disconnected and Grounding preemption cases.
+// Called by case741() for typed and compact disconnections and a Grounding preemption.
 
 } // namespace
 
 void case741()
 {
     checkRetainedGrounding(false);
+    checkRetainedGrounding(false, true);
     checkRetainedGrounding(true);
 }
 // Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.
