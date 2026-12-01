@@ -36,6 +36,8 @@ which has a standard allowance of 20,000 states.
      SRC-to-JOINT arcs with a free SRC and resolved LOCAL links across Tiles.
      Compact Grounding entries check their current leases and packed input
      reservations even when a JOINT carries a learned reverse dead-end mark.
+     Full Grounding from a retained anchor DST can recheck marked JOINTs
+     within the sink Crossbar after resolving a free arrival there.
      The target Crossbar search follows nodes reachable from a DST or a
      resolved LOCAL ingress. Dedicated links can extend beyond the ordinary
      Grounding window within the shared Tile visit limits. The typed ingress
