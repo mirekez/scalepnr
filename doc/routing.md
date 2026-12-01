@@ -118,6 +118,11 @@ which has a standard allowance of 20,000 states.
      trace backward from a typed ingress to a live retained branch after the
      one-hop checks. The backward join shares the existing Docking allowance.
      A join keeps both placements and reuses the proved prefix.
+     If the retained component is disconnected or the free trace exhausts
+     its allowance, Moving can prove a compact Grounding from a retained DST
+     through one free relay and an occupied final jump. It validates the
+     exact SRC and DST together with the existing owner rules. The proved
+     suffix takes the leases before Repair handles the displaced transit.
      During the Moving Trunks stage, a placed Generic trunk with its own
      retained prefix also checks compact Grounding back to a live prefix DST
      before the deeper trace. The join completes its binding and releases the
