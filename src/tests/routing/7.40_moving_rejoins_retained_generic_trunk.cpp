@@ -84,12 +84,50 @@ void checkRetainedGenericTrunk(size_t stage)
 // Compare the Generic Grounding path in each enclosing stage.
 // Called by case740() for Moving Trunks and for nested Moving destinations.
 
+// Ground from an earlier retained arrival before searching from the old tip.
+// Called by case740() through the Moving Trunks input reconnection entry.
+void checkGroundingBeforeTipSearch()
+{
+    Mesh mesh;
+    const Coord driver{1, 4}, junction{4, 4}, sink{7, 4}, old_tip{8, 4};
+    auto task = connection(mesh, driver, sink);
+    task.from->outline.fixed = task.to->outline.fixed = true;
+    const Route prefix{mesh.pin(driver, output_local, true),
+                       mesh.jump(driver, junction, output_local, landing_node, 0, true),
+                       mesh.jump(junction, sink, landing_node),
+                       mesh.jump(sink, old_tip, landing_node)};
+    Route expected(prefix.begin(), prefix.end() - 1);
+    mesh.ground(expected, sink, landing_node);
+    constexpr int decoy_dst = 81;
+    Route decoy{mesh.jump({8, 5}, sink, landing_node, decoy_dst)};
+    mesh.ground(decoy, sink, decoy_dst);
+    mesh.finalize();
+    mesh.store(task, prefix);
+    mesh.tile(old_tip).cb.dst_busy.nodes.setBit(landing_node);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+    const auto forward = work(Engine::trace_forward);
+    const auto docking = work(Engine::docking_backward);
+    require(router.reconnectPlacedConnection(
+                task, pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
+            "the owned arrival did not Ground the moved input");
+    require(work(Engine::trace_forward) == forward && work(Engine::docking_backward) == docking,
+            "the old tip started searching before the retained arrival could Ground");
+    expectPath(mesh.route(task), expected);
+    require(!mesh.tile(old_tip).cb.dst_busy.nodes.testBit(landing_node),
+            "Grounding at an earlier arrival left the discarded tip leased");
+    mesh.audit();
+}
+
 } // namespace
 
 void case740()
 {
     checkRetainedGenericTrunk(pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX);
     checkRetainedGenericTrunk(pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX);
+    checkGroundingBeforeTipSearch();
 }
 // Complete an incomplete Generic trunk through Grounding at its placed sink.
 // Called by runRoutingEngineRegression() for 7.40_moving_rejoins_retained_generic_trunk.

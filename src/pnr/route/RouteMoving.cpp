@@ -1647,6 +1647,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         return false;
     if (router.routeTaskIsComplete(task))
         return true;
+    const bool retained_landing_only =
+        forward_probe == MovingForwardProbe::retained_landing_only;
 
     // Direct Moving callers need the same focused transit-cut policy as the
     // placement wrapper. Never replace an existing recursive focus.
@@ -1908,7 +1910,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         return true;
 
                     terminal.clear();
-                    if (!canUseLocalInput(tile.cb, dst, pin, {}, owned))
+                    if (retained_landing_only || !canUseLocalInput(tile.cb, dst, pin, {}, owned))
                         return false;
                     const auto &backward_expansions = route_search_expansions[
                         static_cast<size_t>(RouteSearchEngine::docking_backward)];
@@ -2124,7 +2126,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         nearby.terminal_tiles = targets;
         // A retained landing may already have Grounding. Check all such
         // landings before any one of them starts consuming the search allowance.
-        if (first_probe && starts.size() > 1)
+        if (first_probe && (starts.size() > 1 || retained_landing_only))
             for (size_t i = 0; i < starts.size(); ++i)
             {
                 const auto [tile, node, type] = starts[i];
@@ -2144,7 +2146,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     break;
                 }
             }
-        if (first_probe && !traced.success && !traced.cancelled && !starts.empty() && nearby_limit)
+        if (!retained_landing_only && first_probe && !traced.success &&
+            !traced.cancelled && !starts.empty() && nearby_limit)
         {
             // Check the first physical exits before following any detour.
             // This also covers several exits from one mapped driver LOCAL.
@@ -2511,8 +2514,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
         !anchors.empty() && existing.index < task.net->routes.size();
     const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix;
-    auto result = trace(probe_nearby_retained ? "retained_nearby" : "retained_tree",
-                        anchors, prefixes, probe_nearby_retained);
+    const auto retained_phase = retained_landing_only ? "retained_landing" :
+        probe_nearby_retained ? "retained_nearby" : "retained_tree";
+    auto result = trace(retained_phase, anchors, prefixes,
+                        probe_nearby_retained || retained_landing_only);
+    if (retained_landing_only && !result.success)
+        return false;
+
     bool source_gathered = false;
     bool source_nearby_tried = false;
     if (probe_nearby_retained && !result.success && !result.cancelled)
@@ -8086,7 +8094,9 @@ bool RouteDesign::driverMoving(
 
                 std::vector<fpga::ElementPackingChoice> placements;
                 placements.reserve(cluster.size());
-                for (rtl::Inst *member : cluster)
+                // Replacing a retained trunk can repack this same placement.
+                // Its dedicated inputs must be installed before their mux.
+                for (rtl::Inst *member : packing_order)
                 {
                     if (!member || !member->tile.peer ||
                         &*member->tile != old_tile || member->pos < 0)
@@ -8161,7 +8171,7 @@ bool RouteDesign::driverMoving(
                             std::vector<fpga::ElementPackingChoice>
                                 placements;
                             bool complete = true;
-                            for (rtl::Inst *member : cluster)
+                            for (rtl::Inst *member : packing_order)
                             {
                                 if (!member || !member->tile.peer ||
                                     &*member->tile != candidate ||
@@ -8761,7 +8771,7 @@ bool RouteDesign::driverMoving(
 
         // Lease the selected backward trunk, after proving any required endpoint cuts.
         // Called by the fixed-placement and relocated-driver branches of driverMoving().
-        const auto lease_trunk = [&]
+        const auto lease_trunk = [&](std::span<rtl::Inst *const> detached_source_cluster = {})
         {
             if (backward_route.fragments.front().type == Wire::WIRE_ROUTE_EDGE &&
                 backward_route.fragments.front().from_node_type == fpga::CB_NODE_LOCAL)
@@ -8797,7 +8807,8 @@ bool RouteDesign::driverMoving(
                                                                *task.from, task.from_port, task.net);
                 }
                 return preemptTakeoff(this, takeoff, task, true, releases, false,
-                                      grounding_cuts_landing, backward_route.fragments);
+                                      grounding_cuts_landing, backward_route.fragments,
+                                      detached_source_cluster);
             };
             // Validate the chosen Takeoff against the published placement and live leases.
             // Called before leasing the trunk and again after the Grounding cut.
@@ -9426,7 +9437,7 @@ bool RouteDesign::driverMoving(
                                    task.to_port, fpga::TILE_PIN_INPUT);
         }
 
-        if (!lease_trunk())
+        if (!lease_trunk(cluster))
         {
             if (!route_stage_failed)
                 rollback_route_first_move();

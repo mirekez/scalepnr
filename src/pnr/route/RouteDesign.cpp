@@ -5406,6 +5406,13 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
     if (existing_route && !existing_route->empty())
     {
         ++route_stats.continuation_attempts;
+        // A source-connected landing may already reach the moved input.
+        // Check its local Grounding before tracing from the old tip.
+        if (moving_trunks_stage && route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+            probe != MovingForwardProbe::normal &&
+            traceMovingConnection(*this, task, true, MovingForwardProbe::retained_landing_only))
+            return true;
+
         size_t before_size = existing_route->size();
         bool root_blocked = false;
         int route_depth_limit =

@@ -1,6 +1,7 @@
 set(routing_engine_cases
     1.1_start_from_local_also_preemption
     1.2_trace_backward
+    1.2_trace_backward_detour
     1.2_trace_backward_root_timeout
     1.3_trace_backward_moving_source
     1.4_trace_docking_5x5

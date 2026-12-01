@@ -50,6 +50,8 @@ which has a standard allowance of 20,000 states.
      mandatory JOINTs for pending Const loads. On exhaustion it advances to
      the next physical predecessor or returns to the parent hop. Within five
      Tiles of a fixed driver's output, it can try Docking as in item 4.1.
+     `1.2_trace_backward_detour` replays a captured first-success detour
+     alongside a free nine-jump route on the same Crossbars.
    1.3. trace_backward_moving_source: **Only for moving: Takeoff at the driver.** When the trace reaches an SRC
      at a Tile that can host the driver, `TraceRouteBackward::next()` calls
      `Docking::tryDriver()`.
@@ -385,6 +387,8 @@ which has a standard allowance of 20,000 states.
      The placed forward probe shares one expansion allowance across retained
      branches, driver Takeoff, and occupied Takeoff proofs. This applies when
      Moving destinations calls `moveInputSources()` for a relocated sink.
+     In Moving Trunks, `reconnectPlacedConnection()` checks compact Grounding
+     from a retained DST in the sink Crossbar before searching from the old tip.
      After the fixed-position driver probe fails, retained branches can
      supply other starts. With no retained branch, the backward search can
      find a Takeoff or move the driver. When Trunks Moving moves the sink, its displaced
