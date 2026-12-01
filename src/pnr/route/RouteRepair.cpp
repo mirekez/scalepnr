@@ -4841,8 +4841,6 @@ bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
 // Run standalone GAP Repair and release an exhausted source to the ordinary stage queue.
 // Called by retained GAP and Fanout replay fixtures, including 6.2_finish_retained_gap.cpp.
 
-// Close the binding’s recorded GAPs through their retained routing boundaries.
-// Used by repairTaskGaps() and repairCutRoute().
 bool RouteDesign::repairTaskGapsImpl(
     RouteTask &task, size_t binding_index, size_t max_states, bool blocking_cut)
 {
@@ -5007,6 +5005,23 @@ bool RouteDesign::repairTaskGapsImpl(
                 break;
             }
 
+        // Use the outer stage even if this GAP came from a nested driver move.
+        if (route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX &&
+            route_detail::envFlagEnabled("SCALEPNR_DEBUG_FAIL_MOVING_FANOUT_REPAIR") &&
+            !route_stage_failed &&
+            !route_stage_deadline_expired && !route_stage_watchdog_expired)
+        {
+            if (active_route_repair && active_route_repair->previous)
+            {
+                const auto &request = active_route_repair->previous->request;
+                PNR_LOG("ROUT", "Moving Fanouts: failed GAP repair for net='{}' binding={} requester='{}'",
+                        task.net_name, binding_index, request.net_name);
+            }
+
+            failRouting(&task, "Moving Fanouts: GAP repair failed", fpga::CB_NODE_DST,
+                        -1, true);
+        }
+
         return false;
     }
 
@@ -5019,6 +5034,8 @@ bool RouteDesign::repairTaskGapsImpl(
 
     return false;
 }
+// Close retained GAPs and report the first exhausted Repair in diagnostic Moving Fanouts.
+// Called by repairTaskGaps() and repairCutRoute().
 
 // Reconnect one invalidated binding while the requesting route stays leased.
 // Called by RouteDesign::BlockingRouteRepair::finish(), with calls in 6.2_finish_retained_gap.cpp,
