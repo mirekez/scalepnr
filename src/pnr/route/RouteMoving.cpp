@@ -2059,11 +2059,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     };
 
     const std::function<bool()> stop_trace = [&] { return router.routeStageSearchCancelled(); };
-    // Leave search work for the endpoint relocation that follows this probe.
+    // Leave search work for endpoint relocation or the parent's next placement.
+    const bool protected_input_source = forward_probe == MovingForwardProbe::protected_input_source;
     const bool has_relocation_fallback =
         (router.moving_trunks_stage && !isIOBEndpoint(*task.from)) ||
-        forward_probe != MovingForwardProbe::normal;
-    const size_t forward_expansion_limit = has_relocation_fallback ? moving_trace_budget : 0;
+        (forward_probe != MovingForwardProbe::normal && !protected_input_source);
+    const size_t forward_expansion_limit = has_relocation_fallback || protected_input_source
+        ? moving_trace_budget : 0;
     size_t forward_expansions_left = forward_expansion_limit;
     const auto charge_forward_work = [&](size_t expanded)
     {
@@ -7062,7 +7064,8 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
         }
 
         const auto probe = moving_input_cells.contains(movingSourcePlacementOwner(input.from))
-            ? MovingForwardProbe::normal : MovingForwardProbe::before_endpoint_relocation;
+            ? MovingForwardProbe::protected_input_source
+            : MovingForwardProbe::before_endpoint_relocation;
         if (repairMovedConnection(input) || reconnectPlacedConnection(input, probe))
         {
             if (!repair.finish(true))

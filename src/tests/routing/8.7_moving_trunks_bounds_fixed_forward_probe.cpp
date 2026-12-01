@@ -9,11 +9,12 @@ enum class FallbackEntry
 {
     moving_trunks,
     recursive_input,
-    released_trunk
+    released_trunk,
+    protected_input
 };
 
 // Exercise the same unreachable forward corridor before backward Takeoff.
-// Called by case87() for the standalone trunk, recursive input and released trunk restart.
+// Called by case87() for standalone, recursive, released and protected connections.
 // Each successive Crossbar needs two distinct arrivals and departures to exercise branching.
 static void checkBackwardFallback(FallbackEntry entry)
 {
@@ -62,6 +63,20 @@ static void checkBackwardFallback(FallbackEntry entry)
     std::string reason;
     const auto before = work(Engine::moving_destination);
     const auto fixed_before = work(Engine::trace_forward);
+    if (entry == FallbackEntry::protected_input)
+    {
+        router.moving_input_cells.insert(&driver);
+        std::vector inputs{task};
+        require(!router.moveInputSources(inputs, &reason) && !router.routeStageSearchCancelled(),
+                "the disconnected protected input did not return to its parent");
+        const auto expanded = work(Engine::moving_destination) - before;
+        require(expanded > 0 && expanded <= 32768,
+                "the protected input expanded " + std::to_string(expanded) + " Moving states");
+        require(driver.coord == corridor.front() && load.coord == sink,
+                "the bounded probe changed a protected placement");
+        mesh.audit();
+        return;
+    }
     if (entry == FallbackEntry::recursive_input)
     {
         std::vector inputs{task};
@@ -163,6 +178,7 @@ void case87()
     checkBackwardFallback(FallbackEntry::moving_trunks);
     checkBackwardFallback(FallbackEntry::recursive_input);
     checkBackwardFallback(FallbackEntry::released_trunk);
+    checkBackwardFallback(FallbackEntry::protected_input);
     checkSharedPlacedAllowance();
 }
 // Check placed forward bounds across recursive and deferred Moving entry points.

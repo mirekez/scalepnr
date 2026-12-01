@@ -579,7 +579,9 @@ Fixed-endpoint Fanout branches try Grounding when they reach the target window.
 Grounding probes share one expansion allowance across the candidate branch
 points in a Fanout attempt. A Moving connection with fixed endpoints shares the
 same allowance across its Grounding probes and can still finish by a direct
-terminal connection after that allowance runs out. Its angle-guided trace
+terminal connection after that allowance runs out. A recursive input whose
+driver is protected uses the bounded placed forward allowance so the parent
+can try another placement. Its angle-guided trace
 bounds each candidate path using the same hop limit as fixed-endpoint Basic
 routing.
 
