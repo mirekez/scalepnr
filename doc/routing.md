@@ -34,6 +34,8 @@ which has a standard allowance of 20,000 states.
      give the angle-guided trace its first starts. `Docking::TerminalSearch`
      uses `fullSearch()` for longer LOCAL and JOINT paths, including directed
      SRC-to-JOINT arcs with a free SRC and resolved LOCAL links across Tiles.
+     Compact Grounding entries check their current leases and packed input
+     reservations even when a JOINT carries a learned reverse dead-end mark.
      The target Crossbar search follows nodes reachable from a DST or a
      resolved LOCAL ingress. Dedicated links can extend beyond the ordinary
      Grounding window within the shared Tile visit limits. The typed ingress
@@ -635,7 +637,8 @@ It allows the requesting input's own JOINT reservation and leases held by
 earlier hops on the current path. An unavailable root JOINT leaves its
 predecessors unclassified, so the search does not write a mark. The mask
 persists through lease restoration and Moving. An interrupted search leaves
-the JOINT unmarked.
+the JOINT unmarked. An exact compact Grounding entry proves its own path
+from the physical DST with the live leases checked at the current attempt.
 
 Crossbar connectivity, occupancy and deadend masks use one `CBNodeState`
 type. The owning table or Tile field identifies the node role.

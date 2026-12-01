@@ -3253,8 +3253,10 @@ void Docking::visitBackwardTerminals(
                 &fpga::CBType::TerminalEntry::dst);
             for (auto entry = first; entry != end; ++entry)
             {
+                // The compact path already connects this physical DST to the
+                // input. Its JOINT mark can predate release of a predecessor.
                 if (!terminalEntryAvoidsReservedJoints(entry->joint, entry->joint2,
-                        reserved_terminal_joints | target.cb.joint_dst_deadend.nodes))
+                                                       reserved_terminal_joints))
                     continue;
                 auto ingress = compactIngress(target, pin, *entry);
                 if (visitLeasedIngress(ingress, target, visitor))
@@ -3276,7 +3278,7 @@ void Docking::visitBackwardTerminals(
         return typed_walk.run(target, index, decisions, result, stopped, pin);
     });
 }
-// Try compact entries and bounded typed ingress paths that preserve other packed inputs.
+// Try live compact entries and bounded typed ingress paths while preserving packed reservations.
 // Called by TraceRouteBackward::run() and moveTrunkSink().
 
 // Visit the exact incoming physical arcs used by reverse tracing.

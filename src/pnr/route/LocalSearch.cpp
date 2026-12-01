@@ -195,19 +195,19 @@ std::vector<LocalPath> localInputPaths(fpga::CBType &type, int local, int dst)
     return paths;
 }
 
-// Validate occupancy on an already selected input path.
-// Called by Docking::visitBackwardTerminals(), RouteDesign::sinkMoving(),
-// dumpBackwardTerminalReport(), dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), leaseLocalInput(),
-// logDockingBackwardState(), logTargetTileEntryTable(), routeBackwardToTakeoff(), traceFixedConnection(),
-// traceMovingConnection() and visitTrunkGrounding(), with calls in 7.1_moving_destination_find_place.cpp.
 bool canUseLocalInput(const fpga::CBState &state, int dst, int local,
                       LocalPath path, bool reuse_dst)
 {
     return (reuse_dst || !state.dst_busy.nodes.testBit(dst)) &&
            !state.local_busy.nodes.testBit(local) &&
            terminalEntryAvoidsReservedJoints(path.joint, path.joint2,
-               state.joint_busy.nodes | state.joint_dst_deadend.nodes);
+                                              state.joint_busy.nodes);
 }
+// Validate the live leases of an exact input path after local search selects it.
+// Called by Docking::visitBackwardTerminals(), RouteDesign::sinkMoving(),
+// dumpBackwardTerminalReport(), dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), leaseLocalInput(),
+// logDockingBackwardState(), logTargetTileEntryTable(), routeBackwardToTakeoff(), traceFixedConnection(),
+// traceMovingConnection() and visitTrunkGrounding(), with calls in 7.1_moving_destination_find_place.cpp.
 
 // Apply an available DST-to-LOCAL lease in place.
 // Called by CBState::leaseIn() and commitPreparedRoute().
