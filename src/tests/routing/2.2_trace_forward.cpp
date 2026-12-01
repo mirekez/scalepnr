@@ -252,6 +252,68 @@ void checkOtherLandingsAfterExpansionLimit()
 // Called by case22().
 // Each decoy Tile needs both lanes to generate independent continuations.
 
+// Bound a scheduled Fanout with a long retained tree and preserve its late fork.
+// Called by case22() for soft deferral followed by a complete-only probe.
+// The rows build distinct physical branches, which each need one real exit.
+void checkScheduledFanoutBranchLimit()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{0, 0}, trunk_sink{9, 6}, target{9, 9};
+    constexpr int decoy_dst = landing_node + 1;
+    auto trunk = connection(mesh, source, trunk_sink);
+    auto &load = mesh.cell(target, "late_fanout_sink", {{"I0", false}});
+    auto &net = mesh.net(*trunk.from, "O", load, "I0", "request");
+    auto fanout = mesh.task(net, *trunk.from, load);
+    fanout.fanout = true;
+
+    Route trunk_route{mesh.pin(source, output_local, true)};
+    Coord previous = source;
+    for (int y = 0; y <= trunk_sink.y; ++y)
+        for (int lane = 0; lane < 10; ++lane)
+        {
+            const Coord at{y % 2 ? 9 - lane : lane, y};
+            if (at == source)
+                continue;
+            const bool takeoff = previous == source;
+            trunk_route.push_back(mesh.jump(previous, at,
+                takeoff ? output_local : landing_node, landing_node, 0, takeoff));
+            if (at != trunk_sink)
+            {
+                const Coord decoy{at.x, at.y + 1};
+                mesh.jump(at, decoy, landing_node, decoy_dst, 5);
+                mesh.arc(decoy, CB_NODE_DST, decoy_dst, CB_NODE_LOCAL, secondary_local);
+            }
+            previous = at;
+        }
+    mesh.ground(trunk_route, trunk_sink, landing_node);
+    const auto late_fork = mesh.jump(trunk_sink, target, landing_node);
+    Route expected = trunk_route;
+    expected.resize(expected.size() - 2);
+    expected.push_back(late_fork);
+    mesh.ground(expected, target, landing_node);
+    mesh.finalize();
+    mesh.store(trunk, trunk_route);
+
+    auto &router = mesh.router;
+    router.fanout_stage = true;
+    router.route_progress_stage = pnr::route_detail::FANOUT_STAGE_INDEX;
+    const auto searches = router.route_stats.route_searches;
+    require(!router.routeTaskOrFail(fanout, "Fanouts routing", 1, false, false, true) &&
+                fanout.remove_after_pass && router.moving_destination_todo.size() == 1 &&
+                router.route_stats.route_searches - searches == 64,
+            "one scheduled Fanout searched past its bounded branch allowance");
+    require(!router.routeTaskIsComplete(fanout), "the deferred Fanout changed its sink");
+    expectPath(mesh.route(trunk), trunk_route);
+    router.route_progress_stage = std::numeric_limits<size_t>::max();
+    router.route_recursion_budget = 1;
+    auto &deferred = router.moving_destination_todo.front();
+    require(router.routeFanoutTask(deferred), "the deferred late branch was lost");
+    expectPath(mesh.route(deferred), expected);
+    expectPath(mesh.route(trunk), trunk_route);
+    mesh.audit();
+}
+
 } // namespace
 
 void case22()
@@ -265,6 +327,7 @@ void case22()
     checkOccupiedFanoutTakeoffLanding(FanoutGrounding::free_landing);
     checkOccupiedFanoutTakeoffLanding(FanoutGrounding::typed_landing);
     checkOtherLandingsAfterExpansionLimit();
+    checkScheduledFanoutBranchLimit();
 }
 // Exercise continuation, local and occupied Fanout Grounding, and budget-bounded physical landings.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward.

@@ -577,7 +577,9 @@ their own combinatorial engines. Docking uses the angle-guided prefix's active
 visit counts when it searches a continuation from that prefix.
 Fixed-endpoint Fanout branches try Grounding when they reach the target window.
 Grounding probes share one expansion allowance across the candidate branch
-points in a Fanout attempt. A Moving connection with fixed endpoints shares the
+points in a Fanout attempt. The scheduled Fanouts stage tries up to 64
+branch and target pairs per attempt before deferral to Moving destinations.
+A Moving connection with fixed endpoints shares the
 same allowance across its Grounding probes and can still finish by a direct
 terminal connection after that allowance runs out. A recursive input whose
 driver is protected uses the bounded placed forward allowance so the parent

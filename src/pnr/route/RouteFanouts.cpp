@@ -1146,9 +1146,12 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     }
 
     constexpr size_t max_fanout_branch_attempts_per_task = 64;
-    // Complete-only routing must collect every branch it can try in this call.
+    // Normal Fanouts defers an exhausted connection to Moving destinations.
+    // Synchronous reconnection can still exhaust the complete branch tree.
+    const bool limited_branch_attempt = !complete_routes_only ||
+        (route_progress_stage == FANOUT_STAGE_INDEX && fanout_stage && !moving_stage);
     size_t desired_candidates = branch_index.branches.size();
-    if (!complete_routes_only)
+    if (limited_branch_attempt)
     {
         const size_t retry_skip =
             std::min(task.fanout_branch_offset, desired_candidates);
@@ -1595,9 +1598,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     size_t branch_target_pairs = branches.size() * to_route_tiles.size();
     const int fanout_attempt_limit = static_cast<int>(std::min<size_t>(
         branch_target_pairs,
-        complete_routes_only
-            ? static_cast<size_t>(std::numeric_limits<int>::max())
-            : max_fanout_branch_attempts_per_task));
+        limited_branch_attempt ? max_fanout_branch_attempts_per_task
+                               : static_cast<size_t>(std::numeric_limits<int>::max())));
     int fanout_attempts_used = 0;
 
     auto branch_prefix =
