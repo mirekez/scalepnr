@@ -22,8 +22,8 @@ void case57()
     mesh.store(first_request, first_path);
     mesh.store(second_request, second_path);
     mesh.router.resetRouteProgressWatchdog(
-        pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX, "Moving destinations", 0, 60, 10);
-    mesh.router.moving_stage = true;
+        pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX, "Moving Trunks", 0, 60, 10);
+    mesh.router.moving_trunks_stage = true;
 
     // Release each branch in a separate Repair call with its own completed requester.
     const auto exhaust = [&](Task &request, const Task &victim, size_t binding,
@@ -45,25 +45,23 @@ void case57()
     // Queue a cut tree after an exact failure during its blocking Repair.
     // Called by case57() before rebuilding either victim binding.
 
-    const auto rebuild = [&](std::string_view stage)
+    const auto rebuild = [&]
     {
         std::vector<Task> moving_retries;
         const auto result =
-            mesh.router.routeRepairRestarts(stage, 5, true, nullptr, moving_retries);
+            mesh.router.routeRepairRestarts("Moving Trunks", 5, true, nullptr, moving_retries);
         require(!result.failed && result.completed == 2, "the restart did not rebuild both loads");
         expectPath(mesh.route(trunk), trunk_path);
         expectPath(mesh.route(branch), branch_path);
         mesh.audit();
     };
+    // Dispatch the two released bindings through the ordinary Moving Trunks queue.
+    // Called by case57() after reopening each cut path.
 
     exhaust(first_request, trunk, trunk_binding, trunk_path[3]);
-    rebuild("Moving destinations");
-    mesh.router.moving_stage = false;
-    mesh.router.moving_trunks_stage = true;
-    mesh.router.resetRouteProgressWatchdog(
-        pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX, "Moving Trunks", 0, 60, 10);
+    rebuild();
     exhaust(second_request, branch, branch_binding, branch_path[3]);
-    rebuild("Moving Trunks");
+    rebuild();
     expectPath(mesh.route(first_request), first_path);
     expectPath(mesh.route(second_request), second_path);
 }

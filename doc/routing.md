@@ -191,10 +191,10 @@ which has a standard allowance of 20,000 states.
      `rememberCutRoute()`. After the requester owns its route,
      `BlockingRouteRepair::finish()` calls `repairCutRoute()` for each cut
      binding. `repairTaskGapsImpl()` runs `RouteRepair::run()` on recorded
-     GAPs. When a cut binding cannot be repaired, release the affected
-     physical driver's Takeoff, retained islands, Grounding and sibling
-     branches across its logical aliases. The stage queue takes those loads
-     as ordinary routing tasks. In top-level Moving Trunks, a completed
+     GAPs. A cut binding that cannot be repaired follows the GAP failure rule
+     below. When the rule calls for a restart, release the affected physical
+     driver's Takeoff, retained islands, Grounding and sibling branches
+     across its logical aliases. In top-level Moving Trunks, a completed
      requester can retire once every victim is repaired or queued.
      The stage deadline and watchdog still govern the queue.
      An RTL bus can hold independent drivers,
@@ -521,7 +521,9 @@ The routing searches use 3 shared algo primitives:
 2. A trace failure in Moving Trunks or Moving destinations is hard. Report
    `routing failed`, write the full diagnostics and picture, and exit.
 3. A failed GAP repair releases the affected physical net and enqueues its
-   connections as ordinary tasks in the current stage.
+   connections as ordinary tasks in the current stage. During Fanouts Moving,
+   temporarily report the failed Repair as a hard failure with the retained
+   GAP and its leases available for diagnosis.
 
 The root of each fast, full and LOCAL search gets one second of elapsed
 time. Its recursive calls share that root's timer. Moving's recursive
@@ -1338,9 +1340,8 @@ described in item 9.2. The requesting output LOCAL must already be usable.
 
 The starting route claims the freed exit and reaches its sink. Repair then
 uses the live ownership state to reconnect each displaced binding. If Repair
-exhausts its search, release and requeue its physical net under the same-stage
-restart rule. If the requesting connection fails after the cut, end the stage
-through `failRouting`.
+exhausts its search, apply the GAP repair failure rule above. If the requesting
+connection fails after the cut, end the stage through `failRouting`.
 
 ### Grounding Docking
 

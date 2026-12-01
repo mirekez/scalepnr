@@ -1,13 +1,17 @@
 #include "Mesh.h"
+#include "RouteTaskTiming.h"
+
+#include <stdexcept>
+#include <string_view>
 
 namespace routing_engines
 {
 namespace
 {
 
-// Exhaust Repair on one bus bit and verify that its source tree is the release unit.
-// Called by case53() for a sibling in the bus, a logical alias and another pending Repair.
-void checkBusRelease(bool aliased_sibling, bool cut_independent)
+// Exhaust Repair on one bus bit and check the stage's release or diagnostic policy.
+// Called by case53() for a sibling, a logical alias, another pending Repair and Fanouts Moving.
+void checkBusRelease(bool aliased_sibling, bool cut_independent, bool moving_fanouts = false)
 {
     Mesh mesh;
     auto request = connection(mesh, {2, 1}, {5, 1});
@@ -48,18 +52,42 @@ void checkBusRelease(bool aliased_sibling, bool cut_independent)
     mesh.router.rememberCutRoute(bus, binding);
     if (cut_independent)
         mesh.router.rememberCutRoute(bus, independent_binding);
-    require(repair.finish(true), "exhausted Repair interrupted its completed requester");
+    if (moving_fanouts)
+    {
+        mesh.router.moving_stage = true;
+        mesh.router.preserve_routes = true;
+        mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+        bool failed = false;
+        try
+        {
+            repair.finish(true);
+        }
+        catch (const std::runtime_error &error)
+        {
+            failed = std::string_view(error.what()) ==
+                "routing failed: Moving destinations: GAP repair failed";
+        }
+        require(failed && mesh.router.route_stage_failed,
+                "Fanouts Moving must report the failed GAP as a hard failure");
+        require(mesh.router.repair_restart_todo.empty() && fpga::hasRouteGaps(mesh.route(blocked)),
+                "Fanouts Moving released or requeued the binding being diagnosed");
+        expectPath(mesh.route(branch), branch_path);
+    }
+    else
+    {
+        require(repair.finish(true), "exhausted Repair interrupted its completed requester");
+        require(mesh.route(blocked).empty() && mesh.route(branch).empty(),
+                "the released source still owns a trunk or sibling route");
+        const auto &queue = mesh.router.repair_restart_todo;
+        require(queue.size() == 2 && pnr::route_detail::sameRouteTask(queue[0], blocked) &&
+                    !queue[0].fanout && pnr::route_detail::sameRouteTask(queue[1], branch) &&
+                    queue[1].fanout,
+                "Repair did not queue just the affected trunk and its Fanout");
+    }
     require(mesh.router.routeTaskIsComplete(independent),
             "exhausted Repair released an independent driver on the same bus");
     expectPath(mesh.route(independent), independent_path);
     expectPath(mesh.route(request), request_path);
-    require(mesh.route(blocked).empty() && mesh.route(branch).empty(),
-            "the released source still owns a trunk or sibling route");
-    const auto &queue = mesh.router.repair_restart_todo;
-    require(queue.size() == 2 && pnr::route_detail::sameRouteTask(queue[0], blocked) &&
-                !queue[0].fanout && pnr::route_detail::sameRouteTask(queue[1], branch) &&
-                queue[1].fanout,
-            "Repair did not queue just the affected trunk and its Fanout");
     mesh.audit();
 }
 
@@ -72,6 +100,7 @@ void case53()
     checkBusRelease(false, false);
     checkBusRelease(true, false);
     checkBusRelease(false, true);
+    checkBusRelease(false, false, true);
 }
 
 } // namespace routing_engines
