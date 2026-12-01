@@ -92,6 +92,8 @@ which has a standard allowance of 20,000 states.
      DST. For a new Fanout branch, `routeFanoutTask()` calls
      `routeFanoutConnection()`, which passes a source-connected branch point to
      `traceFixedConnection()`. The first jump of the new branch is a Takeoff.
+     Fixed tracing counts each physical departure in the retained prefix
+     before searching the suffix, so both parts share the two-visit limit.
      Forward transit preserves the same packed input reservations as item 1.2.
    2.3. trace_forward_moving_destination: **Angle-guided trace for Destination Moving.**
      `moveUnfinishedCell()` passes a selected branch DST or mapped driver LOCAL

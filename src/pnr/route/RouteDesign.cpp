@@ -2521,9 +2521,32 @@ bool traceFixedConnection(
         trace.diagnostic = &diagnostic;
     }
 
-    // Keep the root's SRC and physical landing cursors alive across bounded subtrees.
-    trace.run(&from, type, from_pos, to.coord,
-              start_from_dst ? std::max<size_t>(1, retained_prefix.size()) : 0, true);
+    const auto trace_with_prefix_visits = [&](const auto &self, std::span<const Wire> prefix) -> bool
+    {
+        const auto departure = std::ranges::find_if(prefix, [](const Wire &fragment)
+        {
+            return fragment.from != fragment.to &&
+                   (fragment.type == Wire::WIRE_CROSSBAR || fragment.type == Wire::WIRE_ROUTE_EDGE);
+        });
+        if (departure == prefix.end())
+        {
+            // The trace counts the current anchor and all new physical entrances.
+            trace.run(&from, type, from_pos, to.coord,
+                      start_from_dst ? std::max<size_t>(1, retained_prefix.size()) : 0, true);
+            return true;
+        }
+
+        const auto at = departure->from;
+        auto *tile = Device::current().getTile(at.x, at.y);
+        if (!tile)
+            return false;
+        const RouteTileVisit visit{tile};
+        return visit.accepted && self(self, prefix.subspan(departure - prefix.begin() + 1));
+    };
+    // Count the retained departures once and keep their visits active while tracing the suffix.
+    // Called by traceFixedConnection() and recursively for each retained physical jump.
+    if (!trace_with_prefix_visits(trace_with_prefix_visits, retained_prefix))
+        return false;
     if (stats)
     {
         stats->search_pops += trace.expanded;
@@ -2639,7 +2662,7 @@ bool traceFixedConnection(
     (void)iteration_limit;
     return true;
 }
-// Route a connection at its current placements using the shared forward trace and Grounding.
+// Route a fixed connection with the shared forward trace, including any retained Tile visits.
 // Called by routePlacedConnection(), extendPartialRoute() and routeFanoutConnection().
 
 // Records the resource pin after the router has selected the concrete LOCAL.
