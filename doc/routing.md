@@ -298,7 +298,10 @@ which has a standard allowance of 20,000 states.
      `moveInputSources()` and `rerouteMovedOutputs()` give each affected
      connection one `repairMovedConnection()` attempt at its current
      placements. If it fails, `driverMoving()` handles an input and
-     `sinkMoving()` handles an output. If either recursive search exhausts
+     `sinkMoving()` handles an output. If a completed enclosing request
+     holds the output's sink, try Grounding backward at both current
+     placements so the engine can prove occupied endpoint jumps together.
+     If either recursive search exhausts
      its placements, try the next parent position from the original branch
      and keep successful nested moves live. Endpoint preemption cuts go through
      `BlockingRouteRepair::finish()` as in item 5.1.

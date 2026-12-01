@@ -7416,7 +7416,21 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
         if (routeStageSearchCancelled())
             return fail_output("routing cancelled while reconnecting fixed placements");
         if (protected_sink)
+        {
+            // The enclosing request needs this sink to stay in place. Prove
+            // both endpoint jumps from Grounding before rejecting the move.
+            if (route_preemption_enabled && routeWithDriverMoving(
+                    output, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                    /*fixed_endpoints=*/true) && routeTaskIsComplete(output))
+            {
+                PNR_LOG1("ROUT", "Moving held output routed backward: net='{}'", output.net_name);
+                ++index;
+                continue;
+            }
+            if (routeStageSearchCancelled())
+                return fail_output("routing cancelled during backward proof at the held sink");
             return fail_output("placed reconnection failed with the sink held by an enclosing repair");
+        }
         std::string relocation_reason;
         logRouteTaskDecision("moving.output.sink.begin", output);
         if (routeWithSinkMoving(output, nullptr, &relocation_reason, false) && routeTaskIsComplete(output))
@@ -7442,8 +7456,10 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
     return true;
 }
-// Reconnect each displaced output, allowing a full placed proof after downstream placement exhausts.
-// Called by RouteDesign::routeWithDriverMoving() and RouteDesign::sinkMoving(), with a call in 7.27_moving_recovers_displaced_output_in_place.cpp.
+// Reconnect displaced outputs and check Grounding backward when an enclosing repair holds the sink.
+// Called by RouteDesign::routeWithDriverMoving() and RouteDesign::moveUnfinishedCell(), with calls in
+// 7.27_moving_recovers_displaced_output_in_place.cpp, 7.34_moving_checks_short_held_sink_detours.cpp,
+// and 7.35_moving_rechecks_occupied_endpoints_backward.cpp.
 
 struct RouteDesign::TrunkSinkMove
 {
@@ -7656,8 +7672,8 @@ bool RouteDesign::routeWithDriverMoving(
     return true;
 }
 // Route backward from Grounding, preserve fixed endpoints and finish blocking Repair.
-// Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), moveUnfinishedDestinationImpl(),
-// performMovingRelocation() and routeTaskOrFail().
+// Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
+// moveUnfinishedDestinationImpl(), performMovingRelocation() and routeTaskOrFail().
 
 struct TrunkGrounding
 {
