@@ -17,6 +17,7 @@
 #include "Wire.h"
 
 #include <absl/container/flat_hash_map.h>
+#include <absl/container/flat_hash_set.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -39,6 +40,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 
 namespace pnr
 {
@@ -67,16 +69,6 @@ struct DockingPathLink
             parent->appendInOrder(path);
         path.push_back(value);
     }
-
-    // Test whether any wire in this Docking path satisfies the supplied predicate.
-    // Called by routeBackwardToTakeoff() and recursively by DockingPathLink::contains().
-    // Each match depends on the stored wire and the caller's predicate.
-    template <class Match>
-    bool contains(const Match &match) const
-    {
-        return match(value) || (parent && parent->contains(match));
-    }
-
 };
 
 using Key = BackwardResolveKey;
@@ -156,30 +148,6 @@ struct DockingHop
     int depth = 0;
     const TypedGroundingPath *terminal_chain = nullptr;
 
-    // Test whether the remaining Docking path already visits this Tile and DST.
-    // Called by DockingHop::contains(), dockGroundingFromSink() and routeBackwardToTakeoff().
-    // Detecting a repeat requires following the Tile and DST pairs on this specific path.
-    bool contains(const fpga::Tile &candidate, int node) const
-    {
-        return (tile == &candidate && dst == node) ||
-               (toward_terminal && toward_terminal->contains(candidate, node));
-    }
-
-    // Check whether a departure SRC occurs on the remainder of the path.
-    // Called by DockingHop::usesSource(), dockGroundingFromSink() and routeBackwardToTakeoff().
-    // Every hop records its own departure Tile and SRC on the way to the terminal.
-    bool usesSource(const fpga::Tile &departure, int src) const
-    {
-        if (!toward_terminal)
-            return false;
-        const auto &edge = edge_to_terminal;
-        const bool matches = tile == &departure &&
-            (edge.type == fpga::Wire::WIRE_ROUTE_EDGE
-                 ? edge.from_node_type == fpga::CB_NODE_SRC && edge.from_node == src
-                 : edge.jump == src);
-        return matches || toward_terminal->usesSource(departure, src);
-    }
-
     // Emit the accepted CB hops and the exact arcs into the mapped sink pin.
     // Called by DockingHop::appendSuffix(), DockingHop::suffix() and routeBackwardToTakeoff().
     // Each link describes a distinct programmable arc in route order.
@@ -208,7 +176,130 @@ struct DockingHop
         markGraphArrivals(path);
         return path;
     }
+};
 
+// Index the stack-owned node masks for Tiles on one backward Docking path.
+// Used by dockGroundingFromSink() and routeBackwardToTakeoff().
+class BackwardDockingPath
+{
+    using Banks = std::array<__uint128_t *, 2>;
+    using Node = std::tuple<const fpga::Tile *, fpga::CBNodeNameType, int>;
+
+    absl::flat_hash_map<const fpga::Tile *, Banks> active;
+    // Captured CBs can supply sparse IDs without entries in the dense banks.
+    absl::flat_hash_set<Node> unmapped;
+
+    // Find the active bit word for a typed node with a bank number.
+    // Called by contains() and NodeMark().
+    static __uint128_t &word(Banks banks, fpga::CBNodeNameType kind, int index)
+    {
+        const bool jump = kind == fpga::CB_NODE_SRC || kind == fpga::CB_NODE_DST;
+        return banks[jump][index / 128];
+    }
+
+public:
+    // Check one exact typed node on the active path.
+    // Called by the backward Docking anchor, nearby, and physical hop searches.
+    bool contains(const fpga::Tile &tile, fpga::CBNodeNameType kind, int node) const
+    {
+        const auto found = active.find(&tile);
+        if (found == active.end())
+            return false;
+        const int index = tile.cb_type->bankNodeNumber(kind, node);
+        if (index < 0)
+            return unmapped.contains({&tile, kind, node});
+        return word(found->second, kind, index) & (__uint128_t{1} << (index % 128));
+    }
+
+    class TileScope
+    {
+        BackwardDockingPath &path;
+        fpga::Tile &tile;
+        std::variant<std::monostate, std::array<NodeMask256, 2>,
+                     std::array<NodeMask1024, 2>> masks;
+
+        // Register the two stack masks while this Tile's first frame is active.
+        // Called by TileScope() with the width selected by CBType.
+        template <typename Mask>
+        void registerMasks()
+        {
+            auto &storage = masks.emplace<std::array<Mask, 2>>();
+            path.active.emplace(&tile, Banks{storage[0].words.data(), storage[1].words.data()});
+        }
+
+    public:
+        // Keep the first active frame's masks available on a Tile revisit.
+        // Called at backward Docking roots, compact transits, and typed bridge entries.
+        TileScope(BackwardDockingPath &path, fpga::Tile &tile) : path(path), tile(tile)
+        {
+            if (path.active.contains(&tile))
+                return;
+            if (!tile.cb_type->node_banks_valid)
+                tile.cb_type->rebuildNodeBanks();
+            if (tile.cb_type->size == 0)
+                registerMasks<NodeMask256>();
+            else
+                registerMasks<NodeMask1024>();
+        }
+
+        TileScope(const TileScope &) = delete;
+        TileScope &operator=(const TileScope &) = delete;
+
+        // Remove the registry entry before the stack masks go out of scope.
+        // Called when a backward Docking TileScope leaves its recursive frame.
+        ~TileScope()
+        {
+            if (masks.index() != 0)
+                path.active.erase(&tile);
+        }
+    };
+
+    class NodeMark
+    {
+        BackwardDockingPath &path;
+        Node key;
+        __uint128_t *bits = nullptr;
+        __uint128_t bit = 0;
+        bool marked;
+
+    public:
+        // Mark a typed node in its Tile's existing scope, rejecting repeats.
+        // Called at backward Docking roots, compact transits, and typed bridge steps.
+        NodeMark(BackwardDockingPath &path, fpga::Tile &tile,
+                 fpga::CBNodeNameType kind, int node) : path(path), key(&tile, kind, node)
+        {
+            const int index = tile.cb_type->bankNodeNumber(kind, node);
+            if (index < 0)
+            {
+                marked = path.unmapped.insert(key).second;
+                return;
+            }
+
+            bits = &word(path.active.find(&tile)->second, kind, index);
+            bit = __uint128_t{1} << (index % 128);
+            marked = (*bits & bit) == 0;
+            *bits |= bit;
+        }
+
+        NodeMark(const NodeMark &) = delete;
+        NodeMark &operator=(const NodeMark &) = delete;
+
+        // Tell the search whether this step added a new node.
+        // Called by the typed backward Docking bridge search.
+        explicit operator bool() const { return marked; }
+
+        // Remove only the bit inserted by this frame, so sibling paths can use it.
+        // Called when a backward Docking NodeMark leaves its recursive frame.
+        ~NodeMark()
+        {
+            if (!marked)
+                return;
+            if (bits)
+                *bits &= ~bit;
+            else
+                path.unmapped.erase(key);
+        }
+    };
 };
 
 // Build the Crossbar and pin fragments for a mapped terminal entry.
@@ -459,6 +550,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         return result;
     }
 
+    BackwardDockingPath active_path;
     auto &index = *options.prebuilt_backward_index;
     const auto sources_for = [&](const DockingHop &node)
     {
@@ -550,7 +642,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         {
             const auto &source = sources[index];
             if (source.tile != &anchor_tile ||
-                !admit_from(node, source) || node.usesSource(anchor_tile, source.src))
+                !admit_from(node, source) || active_path.contains(anchor_tile, fpga::CB_NODE_SRC, source.src))
                 return false;
             const RouteTileVisit visit{
                 shared_anchor || source.tile == node.tile ? nullptr : source.tile};
@@ -567,7 +659,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 anchor_tile, kind, anchor_node, source.src, joint2,
                 options.allow_takeoff_preemption && !blocked_terminal);
             if (joint == -2 || (!options.source_local &&
-                                node.contains(anchor_tile, anchor_node)))
+                                active_path.contains(anchor_tile, fpga::CB_NODE_DST, anchor_node)))
                 return false;
             const int pos = options.source_local ? ROUTE_POS_SOURCE : ROUTE_POS_TRANSIT;
             const auto edge = dockingEdge(source, node, anchor_node, joint, joint2,
@@ -618,7 +710,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
         fullSearch(0, incoming.size(), [&](size_t index)
         {
             const auto &source = incoming[index];
-            if (!admit_from(node, source) || node.usesSource(*source.tile, source.src))
+            if (!admit_from(node, source) || active_path.contains(*source.tile, fpga::CB_NODE_SRC, source.src))
                 return false;
             auto &tile = *source.tile;
             const RouteTileVisit entrance{node.tile == &tile ? nullptr : &tile};
@@ -628,7 +720,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             const auto &dsts = tile.cb_type->dsts_reaching_src.get(source.src).nodes;
             const auto visit = [&](int dst)
             {
-                if (node.contains(tile, dst) ||
+                if (active_path.contains(tile, fpga::CB_NODE_DST, dst) ||
                     (!options.source_local && &tile == &anchor_tile && dst == anchor_node))
                     return false;
                 const bool busy_landing = tile.cb.dst_busy.nodes.testBit(dst);
@@ -643,6 +735,10 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 const auto edge = dockingEdge(source, node, dst, joint, joint2,
                                               ROUTE_POS_TRANSIT, name);
                 const DockingHop relay{&tile, dst, name, &node, edge, {}, node.depth + 1};
+                const BackwardDockingPath::TileScope tile_path{active_path, tile};
+                const BackwardDockingPath::NodeMark path_src{active_path, tile, fpga::CB_NODE_SRC, source.src};
+                const BackwardDockingPath::NodeMark path_dst{active_path, tile, fpga::CB_NODE_DST, dst};
+
                 const auto *previous = sources_for(relay);
                 if (!previous)
                     return false;
@@ -711,7 +807,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             if (!admit_from(node, source))
                 return false;
             auto &tile = *source.tile;
-            if (node.usesSource(tile, source.src))
+            if (active_path.contains(tile, fpga::CB_NODE_SRC, source.src))
                 return false;
             const RouteTileVisit entrance{node.tile == &tile ? nullptr : &tile};
             if (!entrance.accepted)
@@ -728,7 +824,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             {
                 if (!options.source_local && &tile == &anchor_tile && dst == anchor_node)
                     return false;
-                if (node.contains(tile, dst))
+                if (active_path.contains(tile, fpga::CB_NODE_DST, dst))
                 {
                     ++result.backward_seen_reject_count;
                     return false;
@@ -747,6 +843,10 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 const auto edge = dockingEdge(source, node, dst, joint, joint2,
                                               ROUTE_POS_TRANSIT, name);
                 const DockingHop next{&tile, dst, name, &node, edge, {}, node.depth + 1};
+                const BackwardDockingPath::TileScope tile_path{active_path, tile};
+                const BackwardDockingPath::NodeMark path_src{active_path, tile, fpga::CB_NODE_SRC, source.src};
+                const BackwardDockingPath::NodeMark path_dst{active_path, tile, fpga::CB_NODE_DST, dst};
+
                 if (!canUsePhysicalJump(tile.cb, dst, source.src, joint, joint2))
                 {
                     ++result.backward_busy_reject_count;
@@ -793,6 +893,8 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 const bool busy = busy_landing || busy_terminal;
                 const DockingHop root{&target_tile, entry.dst,
                                       terminal.front().dst_wire_name, nullptr, {}, terminal};
+                const BackwardDockingPath::TileScope tile_path{active_path, target_tile};
+                const BackwardDockingPath::NodeMark path_dst{active_path, target_tile, fpga::CB_NODE_DST, entry.dst};
                 if (nearby)
                 {
                     if (!landings)
@@ -862,6 +964,8 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 return false;
             return visitTypedGroundingEntries(target_tile, pin, options, result.backward_pop_count, [&](const DockingHop &root)
                 {
+                    const BackwardDockingPath::TileScope tile_path{active_path, *root.tile};
+                    const BackwardDockingPath::NodeMark path_dst{active_path, *root.tile, fpga::CB_NODE_DST, root.dst};
                     const bool anchor_here = !options.source_local && &anchor_tile == root.tile &&
                                              anchor_node == root.dst;
                     if (root.tile->cb.dst_busy.nodes.testBit(root.dst) && !anchor_here)
@@ -2021,6 +2125,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
         return result;
     }
 
+    BackwardDockingPath active_path;
     std::unordered_map<fpga::Tile *, NodeMask> retained_dsts;
     if (anchors)
         for (const auto &[landing, offset] : *anchors)
@@ -2177,10 +2282,9 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             [&](int anchor_dst)
             {
                 const auto found = anchors->find({source.tile, anchor_dst});
-                if (found == anchors->end())
-                {
+                if (found == anchors->end() ||
+                    active_path.contains(*source.tile, fpga::CB_NODE_DST, anchor_dst))
                     return false;
-                }
 
                 ++result.anchor_candidates;
                 int joint2 = -1;
@@ -2298,10 +2402,6 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             const bool found = fullSearch(0, choices.size(), [&](size_t choice)
             {
                 const auto [kind, node] = choices[choice];
-                const InternalNode prior{kind, node};
-                if (current.contains([&](const InternalNode &active)
-                    { return active == prior; }))
-                    return false;
                 if (kind == fpga::CB_NODE_LOCAL &&
                     (live.local_busy.nodes.testBit(node) ||
                      tile.isPinNodeLeased(node) || inputLocalReserved(tile, node)))
@@ -2312,9 +2412,14 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                     return false;
                 if (kind == fpga::CB_NODE_SRC && live.src_busy.nodes.testBit(node))
                     return false;
-                const InternalPath child{prior, &current};
+                const InternalPath child{{kind, node}, &current};
+                if (kind == fpga::CB_NODE_DST && (!has_local || live.dst_busy.nodes.testBit(node)))
+                    return false;
+                const BackwardDockingPath::NodeMark path_node{active_path, tile, kind, node};
+                if (!path_node)
+                    return false;
                 if (kind == fpga::CB_NODE_DST)
-                    return has_local && !live.dst_busy.nodes.testBit(node) && visit(child);
+                    return visit(child);
                 return self(self, child, has_local || kind == fpga::CB_NODE_LOCAL);
             });
             if (!found && &live == &tile.cb && current.value.first == fpga::CB_NODE_JOINT &&
@@ -2323,7 +2428,9 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             return found;
         };
 
-        return search(search, InternalPath{{fpga::CB_NODE_SRC, src}, nullptr}, false);
+        const BackwardDockingPath::TileScope tile_path{active_path, tile};
+        const BackwardDockingPath::NodeMark path_src{active_path, tile, fpga::CB_NODE_SRC, src};
+        return path_src && search(search, InternalPath{{fpga::CB_NODE_SRC, src}, nullptr}, false);
     };
 
     const auto stopped_by_caller = [&]
@@ -2459,7 +2566,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
         const auto usable_source = [&](const BackwardResolveSource &source)
         {
             if (!source.tile || !source.tile->cb_type ||
-                node.usesSource(*source.tile, source.src))
+                active_path.contains(*source.tile, fpga::CB_NODE_SRC, source.src))
                 return false;
             if (source.tile == node.tile || RouteTileVisit::available(source.tile))
                 return true;
@@ -2482,7 +2589,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
         {
             const auto &source = (*incoming)[at];
             if (!source.tile || !source.tile->cb_type ||
-                node.usesSource(*source.tile, source.src))
+                active_path.contains(*source.tile, fpga::CB_NODE_SRC, source.src))
                 return false;
             auto &tile = *source.tile;
             const RouteTileVisit entrance{node.tile == &tile ? nullptr : &tile};
@@ -2492,7 +2599,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             const auto &dsts = tile.cb_type->dsts_reaching_src.get(source.src).nodes;
             if (fullSearch(*tile.cb_type, fpga::CB_NODE_DST, dsts, [&](int dst)
             {
-                if (node.contains(tile, dst))
+                if (active_path.contains(tile, fpga::CB_NODE_DST, dst))
                     return false;
                 if (deepest)
                     ++result.diagnostic_previous_dsts;
@@ -2537,6 +2644,10 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                     *out << "BACKWARD_EDGE from=(" << tile.coord.x << ','
                          << tile.coord.y << ") dst=" << dst << " src=" << source.src
                          << " result=descend\n";
+                const BackwardDockingPath::TileScope tile_path{active_path, tile};
+                const BackwardDockingPath::NodeMark path_src{active_path, tile, fpga::CB_NODE_SRC, source.src};
+                const BackwardDockingPath::NodeMark path_dst{active_path, tile, fpga::CB_NODE_DST, dst};
+
                 return self(self, previous);
             }))
                 return true;
@@ -2546,8 +2657,6 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             return visit_local_bridges(tile, source.src, [&](const InternalPath &path)
             {
                 const int dst = path.value.second;
-                if (node.contains(tile, dst))
-                    return false;
                 std::vector<fpga::Wire> internal_edges;
                 internal_edges.reserve(path.size - 1);
                 const auto append = [&](const auto &self, const InternalPath &hop) -> void
@@ -2600,6 +2709,8 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                 return false;
             const DockingHop root{&target_tile, entry.dst, terminal[0].dst_wire_name,
                                   nullptr, {}, terminal};
+            const BackwardDockingPath::TileScope tile_path{active_path, target_tile};
+            const BackwardDockingPath::NodeMark path_dst{active_path, target_tile, fpga::CB_NODE_DST, entry.dst};
             return walk(walk, root);
         });
         if (compact_finished || result.success || !anchors_only || state_view || stopped_by_caller() ||
@@ -2620,6 +2731,8 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
                 ingress_expansions = 0;
                 if (arrival.tile->cb.dst_busy.nodes.testBit(arrival.dst))
                     return false;
+                const BackwardDockingPath::TileScope tile_path{active_path, *arrival.tile};
+                const BackwardDockingPath::NodeMark path_dst{active_path, *arrival.tile, fpga::CB_NODE_DST, arrival.dst};
                 const bool finished = walk(walk, arrival);
                 work_left = max_expansions - std::min(max_expansions, result.expanded);
                 return finished;

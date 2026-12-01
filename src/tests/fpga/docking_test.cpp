@@ -2329,6 +2329,62 @@ void backward_route_seeds_only_physical_terminal_arrivals() {
           "backward routing seeded a nonphysical terminal destination");
 }
 
+// Reject an intra-Crossbar cycle and accept a free bridge in both bank widths.
+// Called by the aggregate Docking regression.
+void backward_anchor_masks_bound_local_bridge_cycles() {
+  constexpr int anchor_dst = 7, relay_dst = 20, sink_dst = 21, pin = 50;
+  constexpr int relay_local = 30, relay_joint = 30;
+  const int anchor_src = encodedJump(1, 0, 0);
+  const int relay_src = encodedJump(1, 0, 1);
+  for (bool wide : {false, true}) {
+    for (bool open : {false, true}) {
+      fpga::CBType cb;
+      cb.type_id = cb.base_type_id = 0;
+      cb.dst_src[anchor_dst].nodes.setBit(anchor_src);
+      rememberJumpTarget(cb, anchor_src, relay_dst, {1, 0});
+      cb.local_src[relay_local].nodes.setBit(relay_src);
+      cb.local_joint[relay_local].nodes.setBit(relay_joint);
+      cb.joint_local[relay_joint].nodes.setBit(relay_local);
+      if (open)
+        cb.dst_joint[relay_dst].nodes.setBit(relay_joint);
+      rememberJumpTarget(cb, relay_src, sink_dst, {1, 0});
+      cb.dst_local[sink_dst].nodes.setBit(pin);
+      if (wide)
+        for (int local = 0; local < 270; ++local)
+          cb.local_input_nodes.setBit(local);
+      cb.rebuildOutgoingSrcs();
+      require(cb.size == wide, "typed bridge did not select the requested mask width");
+
+      const auto tiles = resetGrid(3, 1, cb);
+      auto &anchor = *tiles[0];
+      auto &relay = *tiles[1];
+      auto &target = *tiles[2];
+      anchor.cb.dst_busy.nodes.setBit(anchor_dst);
+      int cancellation_checks = 0;
+      const auto result = pnr::routeBackwardToAnchor(
+          target, bit(pin), anchor, anchor_dst, 5, 3, nullptr,
+          [&] { return ++cancellation_checks >= 64; });
+      require(cancellation_checks < 64 && result.success == open,
+              "backward Docking did not exhaust the cycle or lost its legal exit");
+      if (open)
+        require(result.completed_from_anchor &&
+                    std::ranges::any_of(result.fragments, [&](const fpga::Wire &wire) {
+                      return wire.type == fpga::Wire::WIRE_ROUTE_EDGE &&
+                          wire.from == relay.coord && wire.to == relay.coord &&
+                          wire.from_node_type == fpga::CB_NODE_JOINT &&
+                          wire.from_node == relay_joint &&
+                          wire.to_node_type == fpga::CB_NODE_LOCAL &&
+                          wire.to_node == relay_local;
+                    }),
+                "Docking lost the typed bridge whose LOCAL and JOINT share a number");
+      require(relay.cb.local_busy.nodes == NodeMask{} &&
+                  relay.cb.joint_busy.nodes == NodeMask{} &&
+                  anchor.cb.dst_busy.nodes == bit(anchor_dst),
+              "backward Docking path marks changed live leases");
+    }
+  }
+}
+
 void backward_anchor_search_does_not_starve_free_terminal_entries() {
   constexpr int pin = 20;
   const int long_src = encodedJump(1, 0, 1);
@@ -3384,6 +3440,7 @@ int main(int argc, char **argv) {
     backward_search_trace_records_free_busy_and_probe_results();
     moving_source_probes_before_exhausting_reverse_component();
     backward_route_seeds_only_physical_terminal_arrivals();
+    backward_anchor_masks_bound_local_bridge_cycles();
     backward_anchor_search_does_not_starve_free_terminal_entries();
     moving_input_proof_reuses_private_prefix_after_sink_move();
     moving_input_proof_keeps_its_incomplete_owned_prefix();

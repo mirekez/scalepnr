@@ -17,6 +17,8 @@ A free departure outside the sink window keeps the backward cycle check active.
 The late Takeoff fixture supplies the complete reverse index for its occupied jump.
 The long linear fixture distinguishes a work cutoff from exhausted topology.
 Its diagnostic suffix starts at the deepest visited Crossbar and ends at the input.
+A relay LOCAL and JOINT with the same numeric ID must stay distinct in both mask widths.
+The closed bridge cycle must exhaust, and the open version must emit the typed exit.
 
 ## Directional contract
 

@@ -530,6 +530,11 @@ exact trace anchor.
 Exact GAP Repair counts visits in the connected prefix and private tail with
 the new bridge. The retained boundaries share their visits with the bridge.
 
+Backward Docking keeps two masks on the stack of the first active entrance
+to each Tile. SRCs and DSTs share one bank, and the typed bridge walk tracks
+LOCALs and JOINTs in the other. A second entrance shares those masks.
+Returning from a branch clears its marks so another branch can use the nodes.
+
 #### Moving primitives and routing reuse
 
 Moving placement searches return the triggering route and the affected
