@@ -2341,26 +2341,29 @@ bool inputLocalReservedByDriverImpl(Tile& route_tile, int local,
         && owner->second == driver;
 }
 
+// Check live use of each mandatory JOINT at a candidate input LOCAL.
+// Called by inputEndpointCompatible() during packing and placement previews.
+// Each occupied JOINT can have different route users and endpoint protection.
 bool inputMandatoryJointsAvailable(Tile& route_tile, NodeMask locals,
                                    rtl::Conn* driver)
 {
     // Later runs pack over live routing. An older input may use a JOINT
     // optionally, so mandatory-versus-mandatory reservations cannot detect
-    // that it already blocks the new input. Inspect owners only when a
-    // mandatory JOINT is actually occupied; no new occupancy cache is needed.
+    // that it already blocks the new input. A shared Grounding can keep its
+    // JOINT after an existing input owner moves and transfers its lease.
     if (locals == NodeMask{} || route_tile.cb.joint_busy.nodes == NodeMask{}) return true;
     return locals.for_each_set_bit([&](int local) {
         NodeMask busy = mandatoryInputJointsForTile(route_tile, local)
             & route_tile.cb.joint_busy.nodes;
         bool blocked = busy.for_each_set_bit([&](int joint) {
-            bool usable = fpga::allNetOwnersMatch(route_tile, CB_NODE_JOINT, joint,
-                [&](const fpga::NetRouteRef& owner) {
-                    const auto& binding = owner.net->routes[owner.binding_index];
+            bool usable = fpga::allNetRouteUsersMatch(route_tile, CB_NODE_JOINT, joint,
+                [&](const fpga::NetRouteRef& user) {
+                    const auto& binding = user.net->routes[user.binding_index];
                     // Same-signal branches may share their existing fabric.
                     if (driver && driver->port_ref.peer
                         && binding.from == driver->inst_ref.peer
                         && binding.from_port == driver->port_ref->makeName()) return true;
-                    if (!owner.net->routeCanBePreempted() || !binding.from || !binding.to)
+                    if (!user.net->routeCanBePreempted() || !binding.from || !binding.to)
                         return false;
                     auto ends_here = [&](rtl::Inst* endpoint) {
                         return endpoint->tile.peer

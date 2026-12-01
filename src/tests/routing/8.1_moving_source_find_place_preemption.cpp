@@ -178,6 +178,85 @@ void checkAlternateDriverLane()
     mesh.audit();
 }
 
+// Reject a new driver lane whose input needs a JOINT shared by a stationary sink.
+// Used by case81() to check live packing of another input on the original Tile.
+void checkDriverLaneWithSharedGrounding()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord driver{3, 3}, sink{6, 3}, control{3, 2}, data{2, 3};
+    auto &site = mesh.tile(driver);
+    auto &elements = site.tile_type->elements;
+    for (uint8_t bit : {0, 1, 2, 3})
+        elements.push_back({.name = "register", .type = ELEMENT_FD, .bitmap_pos = bit});
+
+    auto &source = mesh.cell(driver, "driver", {{"Q", true}, {"D", false}, {"CE", false}},
+                            true, "FDRE", 0);
+    auto &peer = mesh.cell(driver, "peer", {{"CE", false}}, true, "FDRE", 12);
+    auto &load = mesh.cell(sink, "sink", {{"I0", false}});
+    load.outline.fixed = true;
+    auto &control_driver = mesh.cell(control, "control", {{"O", true}});
+    auto &data_driver = mesh.cell(data, "data", {{"O", true}});
+    auto &net = mesh.net(source, "Q", load, "I0", "register_output");
+    auto task = mesh.task(net, source, load, "I0", "Q");
+    auto &ce_net = mesh.net(control_driver, "O", source, "CE", "control_input");
+    mesh.net(control_driver, "O", peer, "CE", "control_input");
+    const auto old_ce = mesh.task(ce_net, control_driver, source, "CE");
+    auto peer_ce = mesh.task(ce_net, control_driver, peer, "CE");
+    auto &d_net = mesh.net(data_driver, "O", source, "D", "data_input");
+    const auto d_task = mesh.task(d_net, data_driver, source, "D");
+
+    constexpr int ce_local = 60, d_local = 61, blocked_d_local = 62, new_ce_local = 66;
+    constexpr int joint = 16, ce_dst = landing_node + 2, d_dst = landing_node + 3;
+    constexpr int new_ce_dst = landing_node + 4;
+    auto &pins = site.tile_type->pin_map;
+    pins.output_nodes[site.getNodeNum("FDRE", "Q", 0)].setBit(93);
+    for (int position : {4, 8})
+        pins.output_nodes[site.getNodeNum("FDRE", "Q", position)].setBit(output_local);
+
+    for (int position : {0, 4, 12})
+        pins.input_nodes[site.getNodeNum("FDRE", "CE", position)].setBit(ce_local);
+
+    pins.input_nodes[site.getNodeNum("FDRE", "CE", 8)].setBit(new_ce_local);
+    for (int position : {0, 8})
+        pins.input_nodes[site.getNodeNum("FDRE", "D", position)].setBit(d_local);
+
+    pins.input_nodes[site.getNodeNum("FDRE", "D", 4)].setBit(blocked_d_local);
+    Route ce_route{mesh.pin(control, output_local, true),
+                   mesh.jump(control, driver, output_local, ce_dst, 1, true)};
+    mesh.ground(ce_route, driver, ce_dst, ce_local, joint);
+    mesh.arc(driver, CB_NODE_JOINT, joint, CB_NODE_LOCAL, blocked_d_local);
+    Route new_ce_route{mesh.pin(control, output_local, true),
+                       mesh.jump(control, driver, output_local, new_ce_dst, 3, true)};
+    mesh.ground(new_ce_route, driver, new_ce_dst, new_ce_local);
+    Route data_route{mesh.pin(data, output_local, true),
+                     mesh.jump(data, driver, output_local, d_dst, 2, true)};
+    mesh.ground(data_route, driver, d_dst, d_local);
+    const auto proposed = mesh.line({driver, sink});
+    mesh.finalize();
+    site.packing_input_limit = 3;
+    const size_t original = mesh.store(old_ce, ce_route);
+    pnr::RouteDesign::FanoutBranchIndex branches;
+    branches.endpoints_by_tile[&site].push_back(
+        {&source, ce_net.routes[original].route_index, ce_route.size() - 1});
+    require(pnr::attachSharedDestinationLocalFanout(peer_ce, branches, {&site}),
+            "fixture could not attach the stationary register to shared Grounding");
+    mesh.audit();
+
+    std::string reason;
+    const bool completed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    require(completed, reason);
+    require(source.coord == driver && source.pos == 8,
+            "Moving selected a register lane whose data LOCAL needs a protected shared JOINT");
+    require(mesh.router.routeTaskIsComplete(peer_ce),
+            "Moving discarded the stationary register's shared Grounding");
+    expectPath(mesh.route(peer_ce), ce_route);
+    expectPath(mesh.route(old_ce), new_ce_route);
+    expectPath(mesh.route(task), proposed);
+    expectPath(mesh.route(d_task), data_route);
+    mesh.audit();
+}
+
 // Keep the current driver and free its exact Takeoff from a transit route.
 // Used by case81() to exercise transit preemption during the placement check.
 void checkTransitTakeoff()
@@ -368,6 +447,7 @@ void case81()
     checkDriverPlacement(false);
     checkDriverPlacement(true);
     checkAlternateDriverLane();
+    checkDriverLaneWithSharedGrounding();
     checkTransitTakeoff();
     checkRetryAfterTakeoffCut(false);
     checkRetryAfterTakeoffCut(true);

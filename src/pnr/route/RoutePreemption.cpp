@@ -86,7 +86,7 @@ bool visitTileBindings(Tile &tile, OwnershipQueryWork *work, const Visit &stop)
     }) != tile.routedNets.size();
 }
 // Visit the Tile's indexed bindings or fall back to its registered nets.
-// Called by RouteOwnerQueries::allMatch(), findNetRouteCutVictims(), findNetRoutesByNode() and visitNodeOwners().
+// Called by RouteOwnerQueries::allMatch(), findNetRouteCutVictims(), findNetRoutesByNode() and visitNodeRoutes().
 
 // Return the prefix that is physically shared with another live binding from the same source port; stale Wire::shared flags alone do not prove ownership.
 // Called by detachNetRouteDestinationImpl().
@@ -790,7 +790,7 @@ void fpga::preserveSurvivingSourcePrefix(
 // Called by RouteDesign::preemptLocalConstBranch(), RouteDesign::preemptTakeoff(),
 // RouteOwnerQueries::allMatch(), RouteRepair::collectSharedRepairEdges(), auditTileCongestionImpl(),
 // findNetRoutesByNode(), installRetainedFork(), privateGroundingJoints(), proveConstCanUseOtherWay(),
-// repairBoundaryIsUnshared(), traceHistoryOwnerLookup() and visitNodeOwners().
+// repairBoundaryIsUnshared(), traceHistoryOwnerLookup() and visitNodeRoutes().
 bool fpga::routeUsesNode(std::span<const Wire> route, const Tile &tile,
                          CBNodeNameType node_type, int node, bool transit_only,
                          bool owned_only, OwnershipQueryWork *work)
@@ -2116,16 +2116,17 @@ std::vector<NetRouteRef> fpga::findNetRoutesByNode(Tile &tile,
 
 namespace
 {
-// Visit bindings that use this typed node and apply the owner predicate.
-// Called by allNetOwnersMatch() and findNetOwnersByNode().
-template <class Accept>
-bool visitNodeOwners(Tile &tile, CBNodeNameType node_type, int node,
+// Apply the predicate to lease owners or to every route that uses the typed node.
+// Called by allNetOwnersMatch(), allNetRouteUsersMatch() and findNetOwnersByNode().
+// Bindings that share a lease still have separate physical endpoints.
+template <bool OwnersOnly = true, class Accept>
+bool visitNodeRoutes(Tile &tile, CBNodeNameType node_type, int node,
                      bool transit_only, Accept &&accept,
                      OwnershipQueryWork *work = nullptr)
 {
     if (work)
         ++work->queries;
-    bool found = false;
+    bool found_owner = false;
     const bool rejected = visitTileBindings(tile, work, [&](rtl::Net &net, size_t index,
                                                            const Tile::RoutedBinding *)
     {
@@ -2133,15 +2134,14 @@ bool visitNodeOwners(Tile &tile, CBNodeNameType node_type, int node,
             return false;
         const auto *route = routeBindingStorage(net.routes[index]);
         if (!route || !routeUsesNode(*route, tile, node_type, node, transit_only,
-                                     true, work))
+                                     OwnersOnly, work))
             return false;
-        found = true;
+        found_owner = found_owner || OwnersOnly ||
+            routeUsesNode(*route, tile, node_type, node, transit_only, true, work);
         return !accept({&net, index});
     });
-    return found && !rejected;
+    return found_owner && !rejected;
 }
-// Visit all bindings that own the requested node in registration order.
-// Called by allNetOwnersMatch() and findNetOwnersByNode().
 
 
 } // namespace
@@ -2306,7 +2306,7 @@ std::vector<NetRouteRef> fpga::findNetOwnersByNode(Tile &tile,
                                                    OwnershipQueryWork *work)
 {
     std::vector<NetRouteRef> result;
-    visitNodeOwners(
+    visitNodeRoutes(
         tile, node_type, node, transit_only,
         [&](const NetRouteRef &ref)
         {
@@ -2320,8 +2320,8 @@ std::vector<NetRouteRef> fpga::findNetOwnersByNode(Tile &tile,
 
 // Read-only query: require at least one real owner and every owner to match.
 // Called by RouteDesign::sinkMoving(), RouteDesign::preemptGroundingTerminal(),
-// RouteOwnerQueries::allMatch(), Tile.cpp:constantInputPathAvailable(),
-// Tile.cpp:inputMandatoryJointsAvailable() and repairFromRetainedFork(), with calls in partial_preemption.cpp.
+// RouteOwnerQueries::allMatch(), Tile.cpp:constantInputPathAvailable() and repairFromRetainedFork(),
+// with calls in partial_preemption.cpp.
 bool fpga::allNetOwnersMatch(
     Tile &tile, CBNodeNameType node_type, int node,
     const std::function<bool(const NetRouteRef &)> &accept, bool transit_only)
@@ -2338,7 +2338,16 @@ bool fpga::allNetOwnersMatch(
                std::all_of(owners.begin(), owners.end(), accept);
     }
 
-    return visitNodeOwners(tile, node_type, node, transit_only, accept);
+    return visitNodeRoutes(tile, node_type, node, transit_only, accept);
+}
+
+// Require a physical lease owner and apply the predicate to shared users as well.
+// Called by inputMandatoryJointsAvailable() before selecting a placement.
+bool fpga::allNetRouteUsersMatch(
+    Tile &tile, CBNodeNameType node_type, int node,
+    const std::function<bool(const NetRouteRef &)> &accept)
+{
+    return visitNodeRoutes<false>(tile, node_type, node, false, accept);
 }
 
 // Unroute the specified binding and update its resource ownership.

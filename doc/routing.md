@@ -368,6 +368,9 @@ which has a standard allowance of 20,000 states.
      reached Crossbar, and verifies access for the other outputs.
      If all driver-cluster slots already match the selected placement,
      replace only the requested branch and keep its completed siblings.
+     For a new slot, check any occupied mandatory input JOINT against
+     every route using it. A stationary sink can keep the lease when the
+     moving cell's old input is removed.
      At the reached driver candidate, a proved first jump may preempt
      transit or a Const JOINT. The cut and repair follow items 5.1 and 9.2.
      Exhausting the backward trace returns a routing failure for the trunk.

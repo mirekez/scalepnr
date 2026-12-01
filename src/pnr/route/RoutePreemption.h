@@ -82,7 +82,7 @@ struct OwnershipQueryWork
 // Called by RouteDesign::preemptLocalConstBranch(), RouteDesign::preemptTakeoff(),
 // RouteOwnerQueries::allMatch(), RouteRepair::collectSharedRepairEdges(), auditTileCongestionImpl(),
 // findNetRoutesByNode(), installRetainedFork(), privateGroundingJoints(), proveConstCanUseOtherWay(),
-// repairBoundaryIsUnshared(), traceHistoryOwnerLookup() and visitNodeOwners().
+// repairBoundaryIsUnshared(), traceHistoryOwnerLookup() and visitNodeRoutes().
 bool routeUsesNode(std::span<const Wire> route, const Tile &tile,
                   CBNodeNameType type, int node, bool transit_only,
                   bool owned_only, OwnershipQueryWork *work = nullptr);
@@ -435,13 +435,17 @@ findNetOwnersByNode(Tile &tile, CBNodeNameType node_type, int node,
                     OwnershipQueryWork *work = nullptr);
 // Read-only query: require at least one real owner and every owner to match.
 // Called by RouteDesign::sinkMoving(), RouteDesign::preemptGroundingTerminal(),
-// RouteOwnerQueries::allMatch(), Tile.cpp:constantInputPathAvailable(),
-// Tile.cpp:inputMandatoryJointsAvailable() and repairFromRetainedFork(), with calls in partial_preemption.cpp.
+// RouteOwnerQueries::allMatch(), Tile.cpp:constantInputPathAvailable() and repairFromRetainedFork(),
+// with calls in partial_preemption.cpp.
 //
 // Stop at the first rejection; the predicate must not mutate route bindings.
 bool allNetOwnersMatch(Tile &tile, CBNodeNameType node_type, int node,
                        const std::function<bool(const NetRouteRef &)> &accept,
                        bool transit_only = false);
+// Require a lease owner and check every route that uses the node, including shared paths.
+// Called by Tile.cpp:inputMandatoryJointsAvailable() for occupied input JOINTs.
+bool allNetRouteUsersMatch(Tile &tile, CBNodeNameType node_type, int node,
+                           const std::function<bool(const NetRouteRef &)> &accept);
 // Remove the net's routes and release their physical leases.
 // Used in fanout_gap_replay.cpp, grounding_preemption.cpp, incremental_grounding_packing.cpp,
 // moving_input_crossbar_replay.cpp, moving_test.cpp, partial_preemption.cpp, routing_test.cpp and
