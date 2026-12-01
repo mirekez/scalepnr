@@ -21,6 +21,8 @@ void case31();
 void case32();
 void case33();
 void case34();
+void case35();
+void case36();
 void case41();
 void case42();
 void case43();
@@ -44,6 +46,7 @@ void case54RetainedTerminal();
 void case62SharedRetainedAllowance();
 void case62DirectRetainedJoin();
 void case62OpenLanding();
+void case62RetainedIngressVisits();
 void case70();
 void case71();
 void case72();
@@ -86,6 +89,9 @@ void case738();
 void case739();
 void case740();
 void case741();
+void case742();
+void case743();
+void case744();
 void case81();
 void case82();
 void case83();
@@ -134,6 +140,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.2_grounding_via_local_relay", case32},
         Test{"3.3_endpoint_preemption_proof", case33},
         Test{"3.4_io_grounding", case34},
+        Test{"3.5_grounding_checks_released_joint_lease", case35},
+        Test{"3.6_grounding_rechecks_exact_arrival", case36},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_docking_driver_preemption", case42},
         Test{"4.3_docking_driver_io", case43},
@@ -157,6 +165,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"6.2_repair_shared_state_allowance", case62SharedRetainedAllowance},
         Test{"6.2_repair_direct_retained_join", case62DirectRetainedJoin},
         Test{"6.2_repair_open_landing", case62OpenLanding},
+        Test{"6.2_repair_checks_retained_ingress_visits", case62RetainedIngressVisits},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},
@@ -199,6 +208,9 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.39_moving_rejoins_retained_branch_through_typed_grounding", case739},
         Test{"7.40_moving_rejoins_retained_generic_trunk", case740},
         Test{"7.41_moving_skips_disconnected_retained_grounding", case741},
+        Test{"7.42_moving_preserves_requester_grounding_joint", case742},
+        Test{"7.43_moving_joins_paired_grounding_from_retained_relay", case743},
+        Test{"7.44_moving_returns_nested_destination_failure", case744},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

@@ -178,8 +178,6 @@ void checkAlternateDriverLane()
     mesh.audit();
 }
 
-// Reject a new driver lane whose input needs a JOINT shared by a stationary sink.
-// Used by case81() to check live packing of another input on the original Tile.
 void checkDriverLaneWithSharedGrounding()
 {
     using namespace fpga;
@@ -215,9 +213,16 @@ void checkDriverLaneWithSharedGrounding()
         pins.output_nodes[site.getNodeNum("FDRE", "Q", position)].setBit(output_local);
 
     for (int position : {0, 4, 12})
-        pins.input_nodes[site.getNodeNum("FDRE", "CE", position)].setBit(ce_local);
+        pins.nodes[{"FDRE", "CE", position}].setBit(ce_local);
 
-    pins.input_nodes[site.getNodeNum("FDRE", "CE", 8)].setBit(new_ce_local);
+    pins.nodes[{"FDRE", "CE", 8}].setBit(new_ce_local);
+    for (int position : {0, 4, 8, 12})
+    {
+        const NodeMask expected = NodeMask{0, 1} << (position == 8 ? new_ce_local : ce_local);
+        require(site.getPinNodes("FDRE", "CE", position) == expected,
+                "the fixture did not map CE to the exact LOCAL for its register slot");
+    }
+
     for (int position : {0, 8})
         pins.input_nodes[site.getNodeNum("FDRE", "D", position)].setBit(d_local);
 
@@ -256,6 +261,8 @@ void checkDriverLaneWithSharedGrounding()
     expectPath(mesh.route(d_task), data_route);
     mesh.audit();
 }
+// Reject a new driver lane whose input needs a JOINT shared by a stationary sink.
+// Called by case81() to check live packing of another input on the original Tile.
 
 // Keep the current driver and free its exact Takeoff from a transit route.
 // Used by case81() to exercise transit preemption during the placement check.

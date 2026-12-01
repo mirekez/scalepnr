@@ -138,6 +138,7 @@ void destination_retained_shared_ce_regression(bool foreign) {
   W terminal;terminal.from=terminal.to={36,11};terminal.local=1026;
   terminal.pos=1;terminal.joint=56;
   complete.push_back(terminal);complete.push_back(f.pin({36,11},64,false));
+  complete.back().pos=peer->pos;
   install(f,*net,driver,peer,"CE",complete);
   for(size_t n=0;n<6;++n)retained[n].shared=true;
   install(f,*net,driver,sink,"CE",retained);
@@ -174,6 +175,16 @@ void destination_retained_shared_ce_regression(bool foreign) {
   require(!f.tile({37,22}).cb.src_busy.nodes.testBit(20) &&
       !f.tile({37,20}).cb.dst_busy.nodes.testBit(193),"obsolete private prefix leases survived");
   f.auditAll();
+
+  require(result.back().pos!=peer->wires.front().back().pos,
+      "the shared input pins must represent different placement slots");
+  const auto original=net->findRouteBinding(driver,peer,"O","CE",
+      SourceInputFixture::port(*peer,"CE").makeNetName());
+  require(fpga::unrouteNetRoute(*net,original.index),"cannot remove the original shared input");
+  require(fpga::isRouteComplete(result) && !result.back().shared &&
+      f.tile({36,11}).isPinNodeLeased(64),
+      "the surviving input lost its shared LOCAL lease when the owner was removed");
+  f.auditAll();
 }
-// Verify that Moving Repair reuses a sibling's mapped CE only for the same physical source.
+// Verify same-source CE Repair and transfer the shared LOCAL when its owner is removed.
 // Called by the destination_retained_shared_ce and destination_retained_shared_ce_foreign regressions.

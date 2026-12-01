@@ -2738,11 +2738,12 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
 
         }
 
-        // Check the last physical hop before exploring the forward component.
-        // A free SRC must still be reachable from a legal departure DST.
-        if (!terminal_tail && incoming_sources &&
-            !(start == finish && gap.from_node == gap.to_node))
+        const auto blocked_physical_ingress = [&]
         {
+            if (terminal_tail || !incoming_sources ||
+                (start == finish && gap.from_node == gap.to_node))
+                return false;
+
             const auto foreign_lease = [&](Tile &tile, CBNodeNameType kind, int node)
             {
                 const auto owners = findNetOwnersByNode(tile, kind, node);
@@ -2753,9 +2754,13 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                                   !same_source(owner.net->routes[owner.binding_index]);
                        });
             };
-            const auto has_approach = [&](Tile &tile, int src)
+            // Verify that every known lease owner on the node carries another signal.
+            // Called by blocked_physical_ingress() and has_approach().
+            const auto has_approach = [&](Tile &tile, int src, bool only_start_dst)
             {
-                const NodeMask predecessors = pnr::candidateDstsForSrc(tile, src);
+                NodeMask predecessors = pnr::candidateDstsForSrc(tile, src);
+                if (only_start_dst)
+                    predecessors &= NodeMask{0, 1} << gap.from_node;
                 return pnr::fullSearch(*tile.cb_type, CB_NODE_DST, predecessors, [&](int dst)
                 {
                     if (!pnr::fullSearch(tile, dst, {}, [](pnr::CrossbarExit) { return true; }, src))
@@ -2765,31 +2770,37 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                            !foreign_lease(tile, CB_NODE_DST, dst);
                 });
             };
+            // Check the free SRC's exact Crossbar approaches and the legal departure DSTs.
+            // Called by the physical incoming SRC visitor in blocked_physical_ingress().
             bool any = false, blocked = true;
-            incoming_sources(
-                finish->coord, CB_NODE_DST, gap.to_node,
-                [&](Coord at, CBNodeNameType kind, int node)
+            const auto visit = [&](Coord at, CBNodeNameType kind, int node)
+            {
+                any = true;
+                if (!blocked)
+                    return;
+                auto *tile = Device::current().getTile(at.x, at.y);
+                if (kind != CB_NODE_SRC || !tile || !tile->cb_type || node < 0)
                 {
-                    any = true;
-                    if (!blocked)
-                        return;
-                    auto *tile = Device::current().getTile(at.x, at.y);
-                    if (kind != CB_NODE_SRC || !tile || !tile->cb_type || node < 0)
-                        blocked = false;
-                    else if (tile->cb.src_busy.nodes.testBit(node))
-                        blocked = foreign_lease(*tile, kind, node);
-                    else
-                        blocked = !has_approach(*tile, node);
-                });
-            terminal_ingress_blocked = any && blocked;
-        }
-
-        if (terminal_ingress_blocked)
-            traceRepairDecision(
-                "gap_terminal",
-                repairNode(gap.from, CB_NODE_DST, gap.from_node),
-                repairNode(gap.to, gap.to_node_type, gap.to_node),
-                "no_usable_ingress");
+                    blocked = false;
+                    return;
+                }
+                const int retained_visits = pnr::RouteTileVisit::visits(*tile);
+                if (retained_visits >= pnr::RouteTileVisit::limit)
+                    return;
+                const bool last_visit_at_start =
+                    tile == start && retained_visits + 1 == pnr::RouteTileVisit::limit;
+                if (tile->cb.src_busy.nodes.testBit(node))
+                    blocked = foreign_lease(*tile, kind, node);
+                else
+                    blocked = !has_approach(*tile, node, last_visit_at_start);
+            };
+            // Keep an ingress only when its source Tile has a visit and a usable SRC approach.
+            // Called by the resolved incoming source index for the GAP's exact retained DST.
+            incoming_sources(finish->coord, CB_NODE_DST, gap.to_node, visit);
+            return any && blocked;
+        };
+        // Rule out a retained end whose exact incoming jumps lack a legal departure.
+        // Called by hold_retained_visits() before starting the forward component.
 
         GapSearch search{.gap = gap,
                          .finish = *finish,
@@ -2831,6 +2842,9 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
             }
             if (prefix)
                 return hold(hold, gap_at + 1, false);
+            terminal_ingress_blocked = blocked_physical_ingress();
+            if (terminal_ingress_blocked)
+                return false;
             searchGap(search, prepared_trace);
             return search.reached >= 0;
         };
@@ -2839,6 +2853,12 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
         // Examine each physical fragment to distinguish inter-Tile moves from local arcs.
         if (!terminal_ingress_blocked)
             hold_retained_visits(hold_retained_visits, route->begin(), true);
+        if (terminal_ingress_blocked)
+            traceRepairDecision(
+                "gap_terminal",
+                repairNode(gap.from, CB_NODE_DST, gap.from_node),
+                repairNode(gap.to, gap.to_node_type, gap.to_node),
+                "no_usable_ingress");
         if (debug_repair)
             std::fprintf(stderr, "REPAIR_GAP_RESULT states=%zu limit=%zu reached=%d\n",
                          search.steps.size(), max_states, int(search.reached >= 0));
@@ -3123,7 +3143,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
     timer.success = true;
     return true;
 }
-// Close each retained GAP and publish its exact bridge for the affected source.
+// Check retained entrances, close each GAP and publish its exact bridge for the affected source.
 // Called by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().
 
 // Assemble the selected physical jumps, followed by Grounding for an input endpoint.

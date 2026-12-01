@@ -1,5 +1,6 @@
 #include "Mesh.h"
 #include "FastSearch.h"
+#include "FullSearch.h"
 #include "LocalSearch.h"
 #include "RouteTileVisit.h"
 
@@ -151,6 +152,40 @@ void checkJointDstDeadend(bool reserved_predecessor)
             "Grounding reused a learned JOINT deadend after removing the blocker");
 }
 
+void checkReservedGroundingJoint()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{4, 3}, sink{5, 4};
+    auto task = connection(mesh, source, sink);
+    constexpr int landing_joint = 61, middle_joint = 62, terminal_joint = 63;
+    mesh.jump(source, sink, output_local, landing_node, 0, true);
+    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, landing_joint);
+    mesh.arc(sink, CB_NODE_JOINT, landing_joint, CB_NODE_JOINT, middle_joint);
+    mesh.arc(sink, CB_NODE_JOINT, middle_joint, CB_NODE_JOINT, terminal_joint);
+    mesh.arc(sink, CB_NODE_JOINT, terminal_joint, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+
+    auto &target = mesh.tile(sink);
+    require(pnr::inputJointReserved(target, terminal_joint),
+            "the packed input must reserve its terminal JOINT");
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    pnr::markJointDstDeadend(target, terminal_joint, &index, nullptr);
+    require(!target.cb.joint_dst_deadend.nodes.testBit(terminal_joint),
+            "the packed input reservation hid the JOINT's predecessor component");
+
+    const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
+    NodeMask pins;
+    pins.setBit(input_local);
+    require(pnr::dockGrounding(mesh.tile(source), output_local, {}, target, pins,
+                               -1, GROUNDING_RADIUS, false, reserved,
+                               nullptr, true).success,
+            "the input owning the reservation could not Ground through the JOINT");
+    mesh.audit();
+}
+// Preserve a packed input's Grounding chain when another search considers its terminal JOINT.
+// Called by case32() with a three-JOINT entry that requires full Grounding.
+
 // Check the fast endpoint limit in both directions on the 10×10 mesh.
 // Called by case32() with two and three intermediate nodes.
 void checkFastEndpointEffort(bool extra_joint)
@@ -298,6 +333,7 @@ void case32()
     checkResolvedLocalGrounding();
     checkJointDstDeadend(false);
     checkJointDstDeadend(true);
+    checkReservedGroundingJoint();
     checkFastEndpointEffort(false);
     checkFastEndpointEffort(true);
     checkTypedSearchNodeBanks(false);

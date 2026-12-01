@@ -34,6 +34,10 @@ which has a standard allowance of 20,000 states.
      give the angle-guided trace its first starts. `Docking::TerminalSearch`
      uses `fullSearch()` for longer LOCAL and JOINT paths, including directed
      SRC-to-JOINT arcs with a free SRC and resolved LOCAL links across Tiles.
+     Compact Grounding entries check their current leases and packed input
+     reservations even when a JOINT carries a learned reverse dead-end mark.
+     Full Grounding from a retained anchor DST can recheck marked JOINTs
+     within the sink Crossbar after resolving a free arrival there.
      The target Crossbar search follows nodes reachable from a DST or a
      resolved LOCAL ingress. Dedicated links can extend beyond the ordinary
      Grounding window within the shared Tile visit limits. The typed ingress
@@ -90,6 +94,8 @@ which has a standard allowance of 20,000 states.
      DST. For a new Fanout branch, `routeFanoutTask()` calls
      `routeFanoutConnection()`, which passes a source-connected branch point to
      `traceFixedConnection()`. The first jump of the new branch is a Takeoff.
+     Fixed tracing counts each physical departure in the retained prefix
+     before searching the suffix, so both parts share the two-visit limit.
      Forward transit preserves the same packed input reservations as item 1.2.
    2.3. trace_forward_moving_destination: **Angle-guided trace for Destination Moving.**
      `moveUnfinishedCell()` passes a selected branch DST or mapped driver LOCAL
@@ -118,6 +124,11 @@ which has a standard allowance of 20,000 states.
      trace backward from a typed ingress to a live retained branch after the
      one-hop checks. The backward join shares the existing Docking allowance.
      A join keeps both placements and reuses the proved prefix.
+     If the retained component is disconnected or the free trace exhausts
+     its allowance, Moving can prove a compact Grounding from a retained DST
+     through one free relay and an occupied final jump. It validates the
+     exact SRC and DST together with the existing owner rules. The proved
+     suffix takes the leases before Repair handles the displaced transit.
      During the Moving Trunks stage, a placed Generic trunk with its own
      retained prefix also checks compact Grounding back to a live prefix DST
      before the deeper trace. The join completes its binding and releases the
@@ -253,8 +264,10 @@ which has a standard allowance of 20,000 states.
      Tile's retained jump can supply a free starting DST. A foreign owner at
      that DST blocks the GAP search. With a complete reverse index, check the
      retained destination's last physical jump first. A free SRC needs a
-     usable approach DST in its Crossbar. A completed sibling can also
-     supply the same mapped input through its existing route.
+     usable approach DST and a remaining visit to its Crossbar. When the
+     GAP start consumes the last visit there, check its exact starting DST.
+     A completed sibling can supply the same mapped input through its
+     existing route.
 
 7. RouteMoving.cpp moving Destination forward fast trace
 
@@ -293,10 +306,13 @@ which has a standard allowance of 20,000 states.
      `moveInputSources()` and `rerouteMovedOutputs()` give each affected
      connection one `repairMovedConnection()` attempt at its current
      placements. If it fails, `driverMoving()` handles an input and
-     `sinkMoving()` handles an output. If either recursive search exhausts
-     its placements, try the next parent position from the original branch
-     and keep successful nested moves live. Endpoint preemption cuts go through
-     `BlockingRouteRepair::finish()` as in item 5.1.
+     `sinkMoving()` handles an output. If a completed enclosing request
+     holds the output's sink, try Grounding backward at both current
+     placements so the engine can prove occupied endpoint jumps together.
+     An exhausted recursive move returns its deepest unfinished connection
+     to the caller. Retry the next parent position from the original branch
+     with the current placements and queued Repair restarts. Endpoint
+     preemption cuts go through `BlockingRouteRepair::finish()` as in item 5.1.
    7.4. moving_destination_to_io: **Fixed or I/O sink.** `moveUnfinishedDestination()` can call
      `moveUnfinishedTrunk()` for an eligible upstream driver.
       Use fast tracing here and throw failed routing
@@ -379,7 +395,9 @@ which has a standard allowance of 20,000 states.
      for constants. Once `driverMoving()` or `sinkMoving()` returns an
      accepted placement, its caller reconnects the moved cell's inputs.
      `repairMovedConnection()` can reuse a completed same-source input
-     LOCAL or close a recorded GAP. If the input remains open,
+     LOCAL or close a recorded GAP. Different packing slots can share that
+     LOCAL. If its owning route is removed, a surviving route takes the lease.
+     If the input remains open,
      `reconnectPlacedConnection()` calls `routeNetTask()` at the current
      placements. If that attempt fails, `driverMoving()` searches for an
      upstream driver placement.
@@ -620,9 +638,13 @@ Only `TraceRouteForward` writes SRC marks; only `TraceRouteBackward` writes DST 
 Forward tracing, driver-originated Docking and repair filter SRC deadends. Searches from the sink, including Docking Grounding, filter DST deadends.
 Reverse Grounding also filters `CBState::joint_dst_deadend`. A JOINT can
 be marked when a completed search finds zero DSTs behind it. Its predecessor
-check counts occupied resources and input reservations, while allowing for
-leases held by earlier hops on the current path. The mask persists through
-lease restoration and Moving. An interrupted search leaves the JOINT unmarked.
+check counts occupied resources and reservations belonging to other inputs.
+It allows the requesting input's own JOINT reservation and leases held by
+earlier hops on the current path. An unavailable root JOINT leaves its
+predecessors unclassified, so the search does not write a mark. The mask
+persists through lease restoration and Moving. An interrupted search leaves
+the JOINT unmarked. An exact compact Grounding entry proves its own path
+from the physical DST with the live leases checked at the current attempt.
 
 Crossbar connectivity, occupancy and deadend masks use one `CBNodeState`
 type. The owning table or Tile field identifies the node role.

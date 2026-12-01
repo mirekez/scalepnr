@@ -1730,8 +1730,7 @@ void fanout_multilevel_search_resumes_after_dead_child(bool alternative,
     }
 }
 
-void fanout_continuation_counts_retained_visits(bool near_target,
-                                                bool alternative)
+void fanout_continuation_counts_retained_visits(bool near_target, bool alternative)
 {
     ForwardMovingMesh mesh(20);
     const int root = near_target ? 13 : 1;
@@ -1763,8 +1762,7 @@ void fanout_continuation_counts_retained_visits(bool near_target,
     mesh.edge(root, 43, 23, parent_tile, 47);
     mesh.edge(parent_tile, 47, 29, root, 53);
     mesh.edge(root, 53, 31, leaf, 59);
-    // Every numeric DST is new. Angle-guided tracing must allow the third
-    // Tile arrival; only occupied numeric nodes prevent continuation.
+    // The attractive exit needs a third Tile arrival on a free numeric DST.
     mesh.edge(leaf, 59, 37, root, 61);
     mesh.edge(root, 61, 41, 19, 67);
     const int pin = mesh.tile(19).getPinNodes("FDRE", "D", 0).firstSetBit();
@@ -1822,22 +1820,31 @@ void fanout_continuation_counts_retained_visits(bool near_target,
         done = router.routeFanoutTask(task);
     }
 
-    require(done && fpga::isRouteComplete(sink.wires[0]),
-            "angle-guided Fanouts rejected a free repeated-Tile continuation");
-    require(mesh.tile(leaf).cb.src_busy.nodes.testBit(37) &&
-                mesh.tile(root).cb.dst_busy.nodes.testBit(61),
-            "Fanouts did not retain the free third arrival selected toward its "
-            "sink");
+    require(!mesh.tile(leaf).cb.src_busy.nodes.testBit(37) &&
+                !mesh.tile(root).cb.dst_busy.nodes.testBit(61),
+            "Fanouts leased the third Tile arrival");
+    if (alternative)
+    {
+        require(done && router.routeTaskIsComplete(task),
+                "Fanouts missed the detour within the Tile visit limit");
+        require(mesh.tile(parent_tile).cb.src_busy.nodes.testBit(43) &&
+                    mesh.tile(19).cb.dst_busy.nodes.testBit(83),
+                "the completed Fanout did not use the legal detour");
+    }
+    else
+        require(!done && !router.routeTaskIsComplete(task),
+                "Fanouts completed with only a third-visit exit");
     for (int x = 0; x < 20; ++x)
     {
-        std::ostringstream out;
-        const auto audit = fpga::auditTileCongestion(mesh.tile(x), out, {&net});
+        std::ostringstream audit_output;
+        const auto audit = fpga::auditTileCongestion(mesh.tile(x), audit_output, {&net});
         require(!audit.orphan_leases && !audit.missing_leases &&
                     !audit.missing_registrations && !audit.stale_registrations,
-                "revisit backtracking ownership mismatch: " + out.str());
+                "revisit backtracking ownership mismatch: " + audit_output.str());
     }
-
 }
+// Reject a third Tile arrival and allow a legal detour from a retained Fanout.
+// Called by the fanout_tile_visits mode and the aggregate Moving regression.
 
 void moving_input_uses_mapped_io_endpoint()
 {

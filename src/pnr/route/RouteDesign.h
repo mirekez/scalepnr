@@ -859,7 +859,8 @@ struct RouteDesign
                             const RouteTask *trigger_task = nullptr,
                             std::string *fail_reason = nullptr,
                             bool replay_failed_candidates = false,
-                            bool *already_complete = nullptr);
+                            bool *already_complete = nullptr,
+                            MovingConnectionFailure *parent_failure = nullptr);
     enum class MovingSourceAnchorResult
     {
         NoPrefix,
@@ -948,7 +949,8 @@ struct RouteDesign
     // Move a downstream sink and finish its disrupted connections.
     // Called by moveUnfinishedDestination(), rerouteMovedOutputs(), performMovingRelocation() and routeTaskOrFail().
     bool routeWithSinkMoving(RouteTask &task, std::vector<RouteTask> *moved_tasks = nullptr,
-                    std::string *fail_reason = nullptr, bool allow_source_relocation = true);
+                    std::string *fail_reason = nullptr, bool allow_source_relocation = true,
+                    MovingConnectionFailure *parent_failure = nullptr);
     // Free one exact grounding path atomically, trying later paths after rejection.
     // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(),
     // traceFixedConnection(), traceMovingConnection() and visitTrunkGrounding(), with calls in
@@ -1052,10 +1054,11 @@ struct RouteDesign
                                  std::vector<RouteTask> *moved_tasks, bool inputs_completed);
 
     // Dispatch sink relocation and handle upstream relocation for fixed endpoints.
-    // Called by RouteDesign::moveUnfinishedDestination().
+    // Called by RouteDesign::routeWithSinkMoving().
     bool moveUnfinishedDestinationImpl(
         RouteTask &task, std::vector<RouteTask> *moved_tasks,
-        std::string *fail_reason, bool allow_source_relocation);
+        std::string *fail_reason, bool allow_source_relocation,
+        MovingConnectionFailure *parent_failure);
 
     png_draw image;
 };

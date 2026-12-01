@@ -6,6 +6,14 @@ namespace routing_engines
 namespace
 {
 
+enum class RecoveryEntry
+{
+    scheduler,
+    active_task,
+    fixed_endpoints,
+    held_output
+};
+
 Transit installVictim(Mesh &mesh, const char *name, const Wire &contested,
                       Coord source, Coord bypass, Coord sink)
 {
@@ -31,11 +39,24 @@ Transit installVictim(Mesh &mesh, const char *name, const Wire &contested,
 // Lease a contested physical jump as transit and leave its owner an exact Repair bypass.
 // Called for the Fanout's Takeoff and Grounding victims by checkPlacedEndpoints().
 
-void checkPlacedEndpoints(bool protected_grounding, bool dispatch_active_task)
+void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
 {
     Mesh mesh;
     const Coord source{1, 4}, first{3, 4}, last{6, 4}, sink{8, 4}, peer{1, 6};
-    auto task = connection(mesh, source, sink);
+    Task task, feedback;
+    Route feedback_path;
+    if (entry == RecoveryEntry::held_output)
+    {
+        auto &driver = mesh.cell(source, "driver", {{"O", true}, {"I0", false}});
+        auto &load = mesh.cell(sink, "held", {{"I0", false}, {"O", true}});
+        auto &signal = mesh.net(driver, "O", load, "I0", "request");
+        task = mesh.task(signal, driver, load);
+        auto &enclosing = mesh.net(load, "O", driver, "I0", "enclosing_feedback");
+        feedback = mesh.task(enclosing, load, driver);
+        feedback_path = mesh.line({sink, source}, output_local, input_local, 3);
+    }
+    else
+        task = connection(mesh, source, sink);
     const auto expected = mesh.line({source, first, last, sink});
     const auto takeoff = installVictim(mesh, "takeoff", expected[1], {0, 2}, {5, 2}, {8, 2});
     const auto grounding = installVictim(mesh, "grounding", expected[3], {3, 7}, {7, 7}, {8, 8});
@@ -47,18 +68,33 @@ void checkPlacedEndpoints(bool protected_grounding, bool dispatch_active_task)
     const auto trunk_path = mesh.line({source, peer});
     mesh.finalize();
     mesh.store(trunk, trunk_path);
+    if (!feedback_path.empty())
+        mesh.store(feedback, feedback_path);
     task.fanout = true;
     task.attempt = 1;
 
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
-    if (protected_grounding)
+    if (entry == RecoveryEntry::held_output)
+    {
+        pnr::RouteDesign::BlockingRouteRepair enclosing_move(router, feedback, true);
+        std::vector outputs{task};
+        pnr::RouteDesign::MovingConnectionFailure failure;
+        std::string reason;
+        const bool complete = router.rerouteMovedOutputs(outputs, &reason, failure);
+        require(complete == !protected_grounding,
+                reason.empty() ? "held output crossed protected Grounding" : reason);
+        require(!router.route_stage_failed && enclosing_move.finish(complete) == complete,
+                "the held output changed the enclosing Repair result");
+        expectPath(mesh.route(feedback), feedback_path);
+    }
+    else if (entry == RecoveryEntry::fixed_endpoints)
     {
         require(!router.routeWithDriverMoving(task, nullptr, nullptr, nullptr, nullptr,
                                               nullptr, nullptr, /*fixed_endpoints=*/true),
                 "the backward proof accepted a protected Grounding");
     }
-    else if (dispatch_active_task)
+    else if (entry == RecoveryEntry::active_task)
     {
         router.moving_focus_inst = task.to;
         require(router.routeTaskOrFail(task, "Moving destinations", 5, true, true, false),
@@ -99,15 +135,17 @@ void checkPlacedEndpoints(bool protected_grounding, bool dispatch_active_task)
     mesh.audit();
 }
 // Check a placed Fanout with two occupied endpoint jumps and a protected-victim variant.
-// Called by case735() for scheduler selection, active dispatch, and protected Grounding.
+// Called by case735() for scheduler selection, active dispatch, fixed endpoints and a held sink.
 
 } // namespace
 
 void case735()
 {
-    checkPlacedEndpoints(false, false);
-    checkPlacedEndpoints(false, true);
-    checkPlacedEndpoints(true, false);
+    checkPlacedEndpoints(false, RecoveryEntry::scheduler);
+    checkPlacedEndpoints(false, RecoveryEntry::active_task);
+    checkPlacedEndpoints(true, RecoveryEntry::fixed_endpoints);
+    checkPlacedEndpoints(false, RecoveryEntry::held_output);
+    checkPlacedEndpoints(true, RecoveryEntry::held_output);
 }
 // Recover a placed Fanout by letting Moving Trunks prove both endpoint cuts together.
 // Called by runRoutingEngineRegression() for 7.35_moving_rechecks_occupied_endpoints_backward.

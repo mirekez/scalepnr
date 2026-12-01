@@ -15,6 +15,8 @@ set(routing_engine_cases
     3.2_grounding_via_local_relay
     3.3_endpoint_preemption_proof
     3.4_io_grounding
+    3.5_grounding_checks_released_joint_lease
+    3.6_grounding_rechecks_exact_arrival
     4.1_fixed_driver_takeoff
     4.2_docking_driver_preemption
     4.3_docking_driver_io
@@ -38,6 +40,7 @@ set(routing_engine_cases
     6.2_repair_shared_state_allowance
     6.2_repair_direct_retained_join
     6.2_repair_open_landing
+    6.2_repair_checks_retained_ingress_visits
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
@@ -80,6 +83,9 @@ set(routing_engine_cases
     7.39_moving_rejoins_retained_branch_through_typed_grounding
     7.40_moving_rejoins_retained_generic_trunk
     7.41_moving_skips_disconnected_retained_grounding
+    7.42_moving_preserves_requester_grounding_joint
+    7.43_moving_joins_paired_grounding_from_retained_relay
+    7.44_moving_returns_nested_destination_failure
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

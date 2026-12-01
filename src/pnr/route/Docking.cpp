@@ -463,12 +463,11 @@ bool visitWithGroundingLeases(const TypedGroundingPath &path,
     return visitWithGroundingLeases(*path.parent, visit);
 }
 
-// Walk from the sink input through typed arcs to a non-compact ingress DST.
-// Called by dockGroundingFromSink() and routeBackwardToTakeoff().
 bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
                                 const DockingOptions &options, int &backward_pop_count,
                                 absl::FunctionRef<bool(const DockingHop &)> visit,
-                                uint8_t unleased_target_visits = 0)
+                                uint8_t unleased_target_visits = 0,
+                                const NodeMask *exact_arrivals = nullptr)
 {
     using namespace fpga;
     const auto enter = [&](const TypedGroundingPath &path)
@@ -482,7 +481,7 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
             const bool compact = node.tile == &tile && path.size <= 4 && first &&
                 (!first->parent || (first->node.type == CB_NODE_JOINT &&
                     (!first->parent->parent || first->parent->node.type == CB_NODE_JOINT)));
-            if (compact)
+            if (exact_arrivals ? !exact_arrivals->testBit(node.node) : compact)
                 return SearchStep::stop;
             Wire endpoint;
             endpoint.type = Wire::WIRE_TILE_PIN;
@@ -521,13 +520,16 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
         return node.type == CB_NODE_SRC;
     };
     const auto stopped = [&] { return options.stopped(); };
-    const TypedGroundingSearch search{tile.coord, options.radius, options.prebuilt_backward_index,
+    const TypedGroundingSearch search{tile.coord, exact_arrivals ? 0 : options.radius,
+        options.prebuilt_backward_index,
         enter, available, [](const TypedGroundingPath &) {}, false, false, stopped,
-        &options.reserved_terminal_joints, unleased_target_visits};
+        &options.reserved_terminal_joints, unleased_target_visits, exact_arrivals == nullptr};
     const TypedGroundingPath root{{&tile, CB_NODE_LOCAL, pin}, nullptr};
     return options.endpoint_effort ? fastSearch(search, root, *options.endpoint_effort)
                                    : fullSearch(search, root);
 }
+// Walk live typed arcs to a Grounding entry or an exact mapped landing in the sink Crossbar.
+// Called by dockGroundingFromSink() and routeBackwardToTakeoff().
 
 DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                                 const std::string &anchor_wire,
@@ -639,8 +641,10 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
 
     const auto try_anchor = [&](const DockingHop &node,
                                 const std::vector<BackwardSource> &sources,
-                                bool blocked_terminal, bool busy_landing = false)
+                                bool blocked_terminal, bool busy_landing = false,
+                                bool only_free = false)
     {
+        const bool may_preempt = !only_free && options.allow_takeoff_preemption && !blocked_terminal;
         return fullSearch(0, sources.size(), [&](size_t index)
         {
             const auto &source = sources[index];
@@ -659,8 +663,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                                                    : fpga::CB_NODE_DST;
             int joint2 = -1;
             const int joint = selectGroundingJoint(
-                anchor_tile, kind, anchor_node, source.src, joint2,
-                options.allow_takeoff_preemption && !blocked_terminal);
+                anchor_tile, kind, anchor_node, source.src, joint2, may_preempt);
             if (joint == -2 ||
                 (options.source_local && options.endpoint_effort &&
                  !withinRoutingEffort(joint, joint2, *options.endpoint_effort)) ||
@@ -675,12 +678,14 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             if (!busy_landing && canUsePhysicalJump(anchor_tile.cb, anchor_node, source.src,
                                                     joint, joint2, true))
                 return finish(start, blocked_terminal);
-            if (!options.allow_takeoff_preemption || blocked_terminal)
+            if (!may_preempt)
                 return false;
             const auto cut = dockingBlocker(edge, anchor_tile.cb, true);
             return finish(start, false, &cut);
         });
     };
+    // Attach the exact sink arrival to the anchor and prove any allowed occupied Takeoff.
+    // Called by the nearby, typed, and recursive Grounding probes.
 
     const auto expand = [&](const DockingHop &node)
     {
@@ -952,19 +957,22 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
     // A busy entry yields an endpoint proof while free entries can still finish.
     terminals(true);
     AnchorLandings landings;
-    if (can_depart_by_src && !result.success && options.max_depth >= 2 && !options.stopped())
+    const bool check_exact_arrivals = !options.source_local && !options.endpoint_effort &&
+        target_tile.cb.joint_dst_deadend.nodes != NodeMask{};
+    if (can_depart_by_src && !result.success &&
+        (options.max_depth >= 2 || (check_exact_arrivals && options.max_depth == 1)) && !options.stopped())
     {
         // Collect the anchor's free landings before probing any typed path's leases.
         const auto kind = options.source_local ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST;
         landings = freeAnchorLandings(anchor_tile, kind, anchor_node);
-        if (!landings.empty() && result.target_seed_count)
+        if (options.max_depth >= 2 && !landings.empty() && result.target_seed_count)
             terminals(true, &landings);
     }
 
 
     // A mapped input may have free DSTs reached through LOCALs or longer JOINT chains.
     // Check physical joins before spending the remaining budget on a longer approach.
-    const auto long_entries = [&](bool nearby)
+    const auto long_entries = [&](bool nearby, const NodeMask *exact_arrivals = nullptr)
     {
         return fullSearch(*target_tile.cb_type, fpga::CB_NODE_LOCAL, pin_nodes, [&](int pin)
         {
@@ -988,7 +996,9 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                             return false;
                         if (const auto *sources = sources_for(root))
                         {
-                            if (!try_nearby(try_nearby, root, *sources, nullptr) &&
+                            if (exact_arrivals)
+                                try_anchor(root, *sources, false, false, true);
+                            else if (!try_nearby(try_nearby, root, *sources, nullptr) &&
                                 !landings.empty() && !options.stopped())
                                 try_nearby(try_nearby, root, *sources, &landings);
                         }
@@ -997,12 +1007,24 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                     else
                         walk(walk, root, false);
                     return result.success || options.stopped();
-                }, target_visit.tile ? 1 : 0);
+                }, target_visit.tile ? 1 : 0, exact_arrivals);
         });
     };
+    // Try typed input entries and stitch their exact physical approaches.
+    // Called by dockGroundingFromSink() for nearby, exact and recursive proofs.
 
     if (!result.success && (can_depart_by_src || can_ground_through_locals) && !options.stopped())
         long_entries(true);
+    if (!result.success && check_exact_arrivals && !options.stopped())
+    {
+        NodeMask arrivals;
+        if (auto it = landings.find(&target_tile); it != landings.end())
+            arrivals = it->second;
+        if (&anchor_tile == &target_tile)
+            arrivals.setBit(anchor_node);
+        if (arrivals != NodeMask{})
+            long_entries(true, &arrivals);
+    }
     if (!result.success && (can_depart_by_src || &anchor_tile == &target_tile) && !options.stopped())
         terminals(false);
     if (can_depart_by_src && !result.success && !options.stopped())
@@ -1017,7 +1039,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
 
     return result;
 }
-// Prove Grounding from a forward anchor through a free or cuttable SRC or a resolved LOCAL link.
+// Prove Grounding from a forward anchor and recheck marked JOINTs reached by retained DSTs.
 // Called by dockGrounding().
 
 // A single forward search joins one mapped driver Tile to an existing suffix.
@@ -3253,8 +3275,10 @@ void Docking::visitBackwardTerminals(
                 &fpga::CBType::TerminalEntry::dst);
             for (auto entry = first; entry != end; ++entry)
             {
+                // The compact path already connects this physical DST to the
+                // input. Its JOINT mark can predate release of a predecessor.
                 if (!terminalEntryAvoidsReservedJoints(entry->joint, entry->joint2,
-                        reserved_terminal_joints | target.cb.joint_dst_deadend.nodes))
+                                                       reserved_terminal_joints))
                     continue;
                 auto ingress = compactIngress(target, pin, *entry);
                 if (visitLeasedIngress(ingress, target, visitor))
@@ -3276,7 +3300,7 @@ void Docking::visitBackwardTerminals(
         return typed_walk.run(target, index, decisions, result, stopped, pin);
     });
 }
-// Try compact entries and bounded typed ingress paths that preserve other packed inputs.
+// Try live compact entries and bounded typed ingress paths while preserving packed reservations.
 // Called by TraceRouteBackward::run() and moveTrunkSink().
 
 // Visit the exact incoming physical arcs used by reverse tracing.
