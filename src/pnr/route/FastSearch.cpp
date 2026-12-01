@@ -336,7 +336,9 @@ static void startForwardExits(const fpga::CBType &type,
                               fpga::CBNodeNameType arrival_type, int arrival,
                               const NodeMask *shared_sources)
 {
-    const auto locals = masks.locals & ~(state.local_busy.nodes | pin_leases);
+    const bool allow_bridge = arrival_type != fpga::CB_NODE_LOCAL || ROUTING_EFFORT != 0;
+    const auto locals = allow_bridge ? masks.locals & ~(state.local_busy.nodes | pin_leases)
+                                     : NodeMask{};
     NodeMask transit_locals;
     NodeMask local_sources;
     forEachSearchNode(type, fpga::CB_NODE_LOCAL, locals, [&](int local)
@@ -356,7 +358,8 @@ static void startForwardExits(const fpga::CBType &type,
     });
     cursor.transit_locals.assign(type, fpga::CB_NODE_LOCAL, transit_locals);
     NodeMask joint_sources;
-    forEachSearchNode(type, fpga::CB_NODE_JOINT, masks.joints, [&](int joint)
+    const NodeMask no_joints;
+    forEachSearchNode(type, fpga::CB_NODE_JOINT, allow_bridge ? masks.joints : no_joints, [&](int joint)
     {
         if (cursor.first_joint == CB_MAX_NODES)
         {
@@ -488,6 +491,14 @@ ForwardHopChoice fastSearch(const fpga::CBType &type, fpga::Coord angle,
 }
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH
+// Run a typed endpoint search with the fast trace's LOCAL and JOINT depth.
+// Called by visitTypedGroundingEntries().
+bool fastSearch(const TypedGroundingSearch &search, const TypedGroundingPath &root,
+                unsigned effort)
+{
+    return fullSearch(search, root, effort);
+}
+
 // Follow one Tile hop at a time using the caller's endpoint and live route claims.
 // Called by fastSearch() and recursively by visitFastGapHop().
 static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPosition &position,

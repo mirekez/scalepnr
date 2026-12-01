@@ -1861,7 +1861,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     size_t terminal_probes = 0, docking_calls = 0, docking_forward = 0,
            docking_backward = 0, typed_grounding = 0;
     const int radius = io_endpoint ? 12 : fpga::GROUNDING_RADIUS;
-    size_t docking_expansions = fixed_trace_budget * dockingHopLimit(radius);
+    size_t docking_expansions = full_search_states_per_hop * dockingHopLimit(radius);
     auto remember_terminal =
         [&](Tile &tile, int pin, int dst, LocalPath entry)
     {

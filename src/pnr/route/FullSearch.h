@@ -263,7 +263,8 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
                        fpga::Tile &finish, int finish_dst, int max_hops, size_t max_labels);
 // Search every typed predecessor inside the Grounding window, including resolved LOCAL arcs.
 // Called by Docking and recursively by fullSearch().
-bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path);
+bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path,
+                std::optional<unsigned> intermediate_nodes_left = std::nullopt);
 // Mark an exhausted JOINT when no usable DST or dedicated ingress can feed it.
 // Called by visitTypedGroundingPath() and TraceRouteBackward::next().
 void markJointDstDeadend(fpga::Tile &tile, int joint,

@@ -48,7 +48,7 @@ FixedTakeoffReachability fixedTakeoffReachability(const FixedDriverTakeoff &driv
     if (!driver.tile || !driver.tile->cb_type)
         return proof;
 
-    constexpr size_t allowance = route_detail::fixed_trace_budget * dockingHopLimit(GROUNDING_RADIUS);
+    constexpr size_t allowance = route_detail::full_search_states_per_hop * dockingHopLimit(GROUNDING_RADIUS);
     absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int>> visited;
     const auto &device = Device::current();
     RouteSearchBudget budget{"fullSearchFixedTakeoffReachability"};
@@ -350,7 +350,7 @@ bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
         {
             // Keep budget for other ingress and reverse-hop candidates.
             const size_t allowance = std::min(remaining_expansions,
-                route_detail::fixed_trace_budget * dockingHopLimit(fpga::GROUNDING_RADIUS));
+                route_detail::full_search_states_per_hop * dockingHopLimit(fpga::GROUNDING_RADIUS));
             size_t docking_left = allowance;
             const bool joined = dockTakeoffFromDriver(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,

@@ -151,6 +151,63 @@ void checkJointDstDeadend(bool reserved_predecessor)
             "Grounding reused a learned JOINT deadend after removing the blocker");
 }
 
+// Check the fast endpoint limit in both directions on the 10×10 mesh.
+// Called by case32() with two and three intermediate nodes.
+void checkFastEndpointEffort(bool extra_joint)
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{4, 3}, sink{5, 4};
+    const auto task = connection(mesh, source, sink);
+    constexpr int relay = 150, joint = 61, extra = 62;
+    const auto jump = mesh.jump(source, sink, output_local, landing_node, 0, true);
+    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay);
+    mesh.arc(sink, CB_NODE_LOCAL, relay, CB_NODE_JOINT, joint);
+    if (extra_joint)
+        mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_JOINT, extra);
+    mesh.arc(sink, CB_NODE_JOINT, extra_joint ? extra : joint, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+
+    auto &driver = mesh.tile(source);
+    auto &target = mesh.tile(sink);
+    NodeMask pins;
+    pins.setBit(input_local);
+    Route route;
+    bool complete = false;
+    pnr::route_detail::traceFixedConnection(
+        driver, target, output_local, *task.to, task.to_port, route, 80, false, {},
+        &complete, &mesh.router.route_stats, &mesh.router, task.net, false,
+        task.from, task.from_port, task.net_name, pins, false, nullptr, false, false);
+    require(complete == !extra_joint, "fast Grounding must use at most two intermediate nodes");
+    if (complete)
+        fpga::releaseRouteLeases(route);
+    require(!target.cb.joint_dst_deadend.nodes.testBit(joint),
+            "effort pruning learned a deadend for a reachable JOINT");
+    require(pnr::dockGrounding(driver, output_local, {}, target, pins, -1,
+                               GROUNDING_RADIUS, false, {}, nullptr, true).success,
+            "bounded fast Grounding hid a path from full Grounding");
+
+    driver.cb_type->local_src[output_local].nodes.clearBit(jump.jump);
+    mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, joint);
+    mesh.arc(source, CB_NODE_JOINT, joint, CB_NODE_LOCAL, relay);
+    if (extra_joint)
+    {
+        mesh.arc(source, CB_NODE_LOCAL, relay, CB_NODE_JOINT, extra);
+        mesh.arc(source, CB_NODE_JOINT, extra, CB_NODE_SRC, jump.jump);
+    }
+    else
+        mesh.arc(source, CB_NODE_LOCAL, relay, CB_NODE_SRC, jump.jump);
+    driver.cb_type->rebuildOutgoingSrcs();
+    route.clear();
+    size_t work = 64;
+    NodeMask outputs;
+    outputs.setBit(output_local);
+    require(pnr::dockTakeoffFromDriver(driver, outputs, target, landing_node, route, work)
+                == !extra_joint,
+            "fast Takeoff must use at most two intermediate nodes");
+    mesh.audit();
+}
+
 // Verify candidate order, live occupancy and cycle detection in both mask widths.
 // Called by case32() for compact and wide Crossbar types.
 void checkTypedSearchNodeBanks(bool wide)
@@ -245,6 +302,8 @@ void case32()
     checkResolvedLocalGrounding();
     checkJointDstDeadend(false);
     checkJointDstDeadend(true);
+    checkFastEndpointEffort(false);
+    checkFastEndpointEffort(true);
     checkTypedSearchNodeBanks(false);
     checkTypedSearchNodeBanks(true);
 }

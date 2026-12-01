@@ -746,7 +746,7 @@ DockingResult dockGrounding(
     NodeMask reserved_terminal_joints = {},
     BackwardResolveIndex *backward_index = nullptr, bool source_local = false,
     bool allow_takeoff_preemption = false,
-    size_t *expansions_left = nullptr);
+    size_t *expansions_left = nullptr, std::optional<unsigned> endpoint_effort = std::nullopt);
 
 // Search forward from a mapped driver LOCAL to the exact DST in a traced suffix.
 // Called by TraceRouteBackward::tryFixedDriverDocking(), with calls in backwards_resolve.cpp.

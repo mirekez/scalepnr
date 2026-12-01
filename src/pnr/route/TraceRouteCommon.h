@@ -14,8 +14,10 @@ namespace pnr
 
 namespace route_detail
 {
-// Shared expansion allowance for fixed-position traces and bounded Docking probes.
+// Expansion allowance for an angle-guided fixed-position trace.
 inline constexpr std::size_t fixed_trace_budget = 200;
+// States per hop in a bounded full Grounding or Takeoff search.
+inline constexpr std::size_t full_search_states_per_hop = 10 * fixed_trace_budget;
 }
 
 // Placement invalidates both reservation maps; a remote LOCAL arrival may reach a tile before any DST placement probe has initialized those maps.

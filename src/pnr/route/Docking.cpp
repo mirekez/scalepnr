@@ -86,6 +86,7 @@ struct DockingOptions
     bool allow_takeoff_preemption = false;
     size_t *expansions_left = nullptr;
     RouteSearchBudget *net_budget = nullptr;
+    std::optional<unsigned> endpoint_effort;
 
     // Stop Docking when a local, input Repair or net-attempt budget expires.
     // Called by DockingOptions::expand(), dockGroundingFromSink() and visitTypedGroundingEntries().
@@ -523,7 +524,9 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
     const TypedGroundingSearch search{tile.coord, options.radius, options.prebuilt_backward_index,
         enter, available, [](const TypedGroundingPath &) {}, false, false, stopped,
         &options.reserved_terminal_joints, unleased_target_visits};
-    return fullSearch(search, {{&tile, CB_NODE_LOCAL, pin}, nullptr});
+    const TypedGroundingPath root{{&tile, CB_NODE_LOCAL, pin}, nullptr};
+    return options.endpoint_effort ? fastSearch(search, root, *options.endpoint_effort)
+                                   : fullSearch(search, root);
 }
 
 DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
@@ -658,8 +661,11 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             const int joint = selectGroundingJoint(
                 anchor_tile, kind, anchor_node, source.src, joint2,
                 options.allow_takeoff_preemption && !blocked_terminal);
-            if (joint == -2 || (!options.source_local &&
-                                active_path.contains(anchor_tile, fpga::CB_NODE_DST, anchor_node)))
+            if (joint == -2 ||
+                (options.source_local && options.endpoint_effort &&
+                 !withinRoutingEffort(joint, joint2, *options.endpoint_effort)) ||
+                (!options.source_local &&
+                 active_path.contains(anchor_tile, fpga::CB_NODE_DST, anchor_node)))
                 return false;
             const int pos = options.source_local ? ROUTE_POS_SOURCE : ROUTE_POS_TRANSIT;
             const auto edge = dockingEdge(source, node, anchor_node, joint, joint2,
@@ -878,7 +884,9 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 if (options.stopped())
                     return true;
                 const auto &entry = entries[index];
-                if (!terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
+                if ((options.endpoint_effort &&
+                     !withinRoutingEffort(entry.joint, entry.joint2, *options.endpoint_effort)) ||
+                    !terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
                                                        target_tile.cb.joint_dst_deadend.nodes))
                     return false;
                 const auto terminal = terminalWires(target_tile, pin, entry);
@@ -1045,7 +1053,8 @@ struct DriverDockingSearch
     // Called by DriverDockingSearch::next(), DriverDockingSearch::visitBlockedJumps() and DriverDockingSearch::visitJumps().
     bool land(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
               const fpga::Tile &previous, int hops, const Path &path,
-              bool occupied_takeoff_landing = false)
+              bool occupied_takeoff_landing = false,
+              std::optional<unsigned> takeoff_effort_left = std::nullopt)
     {
         if (!withinSearchWindow(tile.coord, driver.coord, fpga::GROUNDING_RADIUS) ||
             hops > dockingHopLimit(fpga::GROUNDING_RADIUS))
@@ -1054,7 +1063,8 @@ struct DriverDockingSearch
             (shared_anchor && isAnchor(tile, type, node)) ? nullptr : &tile};
         if (!entrance.accepted)
             return false;
-        return next(tile, type, node, hops, &path, occupied_takeoff_landing);
+        return next(tile, type, node, hops, &path, occupied_takeoff_landing,
+                    takeoff_effort_left);
     }
 
     // Try each physical landing of this SRC, retaining its cursor on the stack.
@@ -1085,10 +1095,18 @@ struct DriverDockingSearch
     // Called by DriverDockingSearch::land(), DriverDockingSearch::next() and dockTakeoffFromDriver().
     bool next(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
               int hops, const Path *path,
-              bool occupied_takeoff_landing = false)
+              bool occupied_takeoff_landing = false,
+              std::optional<unsigned> takeoff_effort_left = std::nullopt)
     {
         if (!RouteSearchBudget::enterSearch(net_budget) || stopped() || !tile.cb_type || node < 0 || node >= CB_MAX_NODES)
             return false;
+        if (path && takeoff_effort_left &&
+            (type == fpga::CB_NODE_LOCAL || type == fpga::CB_NODE_JOINT))
+        {
+            if (*takeoff_effort_left == 0)
+                return false;
+            --*takeoff_effort_left;
+        }
         if (isAnchor(tile, type, node))
         {
             path->appendInOrder(prefix);
@@ -1138,7 +1156,7 @@ struct DriverDockingSearch
                     if (stopped())
                         return true;
                     const Path edge{edge_to(tile, to, id), path};
-                    joined = next(tile, to, id, hops, &edge);
+                    joined = next(tile, to, id, hops, &edge, false, takeoff_effort_left);
                     return joined;
                 }))
             return joined;
@@ -1150,7 +1168,7 @@ struct DriverDockingSearch
                        return false;
                    const Path edge{edge_to(*target.tile, target.node_type, target.node), path};
                    return land(*target.tile, target.node_type, target.node, tile,
-                               hops + (target.tile != &tile), edge);
+                               hops + (target.tile != &tile), edge, false, takeoff_effort_left);
                });
     }
 
@@ -1241,6 +1259,8 @@ struct DriverDockingSearch
                 {
                     if (stopped())
                         return true;
+                    if (!withinRoutingEffort(joints.joint, joints.joint2))
+                        return false;
                     joined = visitBlockedJumps(local, src, joints, eligible);
                     return joined;
                 });
@@ -1965,7 +1985,8 @@ DockingResult dockGrounding(fpga::Tile &anchor_tile, int anchor_node,
                             NodeMask pin_nodes, int max_depth, int radius,
                             bool trace_backward_attempts, NodeMask reserved_terminal_joints,
                             BackwardResolveIndex *backward_index, bool source_local,
-                            bool allow_takeoff_preemption, size_t *expansions_left)
+                            bool allow_takeoff_preemption, size_t *expansions_left,
+                            std::optional<unsigned> endpoint_effort)
 {
     if (max_depth < 0)
         max_depth = dockingHopLimit(radius);
@@ -1979,13 +2000,13 @@ DockingResult dockGrounding(fpga::Tile &anchor_tile, int anchor_node,
         backward_index = &standalone_index;
     }
 
-    RouteSearchBudget budget{"fullSearchGrounding"};
+    RouteSearchBudget budget{endpoint_effort ? "fastSearchGrounding" : "fullSearchGrounding"};
     RouteSearchBudget::enterSearch(&budget);
     auto result = dockGroundingFromSink(
         anchor_tile, anchor_node, anchor_wire, target_tile, pin_nodes,
         DockingOptions{max_depth, radius, trace_backward_attempts,
                        reserved_terminal_joints, backward_index, source_local,
-                       allow_takeoff_preemption, expansions_left, &budget});
+                       allow_takeoff_preemption, expansions_left, &budget, endpoint_effort});
     if (RouteSearchBudget::expired(&budget))
     {
         result.success = false;
@@ -2028,7 +2049,8 @@ bool dockTakeoffFromDriver(fpga::Tile &driver_tile, const NodeMask &output_local
             return true;
         joined = occupied_takeoff
             ? search.blockedStart(local, occupied_takeoff)
-            : search.next(driver_tile, fpga::CB_NODE_LOCAL, local, 0, nullptr);
+            : search.next(driver_tile, fpga::CB_NODE_LOCAL, local, 0, nullptr, false,
+                          ROUTING_EFFORT);
         return joined;
     });
     if (RouteSearchBudget::expired(&budget))
@@ -2965,7 +2987,7 @@ bool Docking::TerminalSearch::run(
         return false;
     // Keep room in the shared trace allowance to prove an occupied Grounding.
     size_t remaining_ingress_expansions =
-        route_detail::fixed_trace_budget * dockingHopLimit(fpga::GROUNDING_RADIUS);
+        route_detail::full_search_states_per_hop * dockingHopLimit(fpga::GROUNDING_RADIUS);
     const auto enter_path = [&](const TypedGroundingPath &path)
     {
         if (remaining_ingress_expansions == 0)

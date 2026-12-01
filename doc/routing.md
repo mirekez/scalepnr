@@ -20,6 +20,10 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
 
 ### Routing engines
 
+`ROUTING_EFFORT` defaults to two intermediate LOCAL or JOINT nodes for fast
+Grounding and Takeoff. The mapped pin LOCAL and physical SRC or DST are
+endpoints. The standard five-Tile full-search allowance is 20,000 states.
+
 1. TraceRouteBackward.cpp fast trace
 
    1.1. start_from_local_also_preemption: **Ground the Moving Trunks sink.**

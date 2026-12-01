@@ -1567,7 +1567,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                 grounding.search_cancel = &cancelled;
                 BackwardTakeoffRoute proof;
                 bool stopped = false;
-                size_t remaining = fixed_trace_budget * dockingHopLimit(fpga::GROUNDING_RADIUS);
+                size_t remaining = full_search_states_per_hop * dockingHopLimit(fpga::GROUNDING_RADIUS);
                 grounding.visitBackwardTerminals(tile, pins, exact->tile->coord, index,
                     nullptr, proof, stopped, remaining, unavailable,
                     [&](const BackwardTerminalIngress &)
@@ -1733,7 +1733,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     // Each branch first searches for a free route. If the path needs
     // preemption, only that branch's Takeoff or the sink's Grounding qualifies.
     int fanout_attempt_budget = fanout_attempt_limit;
-    size_t fanout_docking_budget = route_detail::fixed_trace_budget *
+    size_t fanout_docking_budget = route_detail::full_search_states_per_hop *
         dockingHopLimit(isIOBEndpoint(*task.to) ? 12 : fpga::GROUNDING_RADIUS);
     for (size_t branch_index = 0; branch_index < branches.size();
          ++branch_index)

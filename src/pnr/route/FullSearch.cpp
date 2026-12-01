@@ -201,7 +201,8 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
 static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                                     const TypedGroundingPath &path, RouteSearchBudget &budget,
                                     bool &reached_dst, TypedSearchNodes &active,
-                                    const TypedSearchNodes::Banks &banks)
+                                    const TypedSearchNodes::Banks &banks,
+                                    std::optional<unsigned> intermediate_nodes_left)
 {
     if (RouteSearchBudget::expired(&budget))
         return false;
@@ -226,12 +227,19 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
         if (!previous.tile || !previous.tile->cb_type ||
             !withinSearchWindow(previous.tile->coord, search.target, search.radius))
             return false;
+        auto remaining = intermediate_nodes_left;
+        if (remaining && (previous.type == CB_NODE_LOCAL || previous.type == CB_NODE_JOINT))
+        {
+            if (*remaining == 0)
+                return false;
+            --*remaining;
+        }
         const auto next_banks = previous.tile == current.tile ? banks : active.banks(*previous.tile);
         return active.visit(previous, next_banks, [&]
         {
             return search.available(path, previous) &&
                    visitTypedGroundingPath(search, {previous, &path}, budget,
-                                           found_dst, active, next_banks);
+                                           found_dst, active, next_banks, remaining);
         });
     };
     const auto visit = [&](CBNodeNameType kind, int id)
@@ -278,11 +286,14 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
     return false;
 }
 
-// Start a bounded typed search at a mapped LOCAL.
-// Called by Docking::visitLocalEndpoint(), Docking::TerminalSearch::run() and visitTypedGroundingEntries().
-bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path)
+// Start a typed search at a mapped LOCAL with the caller's endpoint depth and search timer.
+// Called by fastSearch(), Docking::visitLocalEndpoint(), Docking::TerminalSearch::run() and visitTypedGroundingEntries().
+bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path,
+                std::optional<unsigned> intermediate_nodes_left)
 {
-    RouteSearchBudget budget{search.forward ? "fullSearchLocalForward" : "fullSearchLocalBackward"};
+    RouteSearchBudget budget{intermediate_nodes_left
+        ? (search.forward ? "fastSearchLocalForward" : "fastSearchLocalBackward")
+        : (search.forward ? "fullSearchLocalForward" : "fullSearchLocalBackward")};
     RouteSearchBudget::enterSearch(&budget);
     bool reached_dst = false;
     TypedSearchNodes active;
@@ -300,7 +311,8 @@ bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &pa
     {
         return active.visit(path.node, banks, [&]
         {
-            return visitTypedGroundingPath(search, path, budget, reached_dst, active, banks);
+            return visitTypedGroundingPath(search, path, budget, reached_dst, active, banks,
+                                           intermediate_nodes_left);
         });
     };
     const bool joined = path.parent ? with_prefix(with_prefix, *path.parent, start) : start();

@@ -6,6 +6,7 @@
 #include "Device.h"
 #include "Docking.h"
 #include "LocalSearch.h"
+#include "RoutingSettings.h"
 #include "RouteDiagnostic.h"
 #include "FullSearch.h"
 #include "InputRepairBudget.h"
@@ -2307,7 +2308,7 @@ bool traceFixedConnection(
     const bool io_endpoint = isIOBEndpoint(dst_inst);
     const int radius = io_endpoint ? 12 : fpga::GROUNDING_RADIUS;
     // Share one allowance across the bounded Grounding calls of this attempt.
-    size_t local_docking_budget = fixed_trace_budget * dockingHopLimit(radius);
+    size_t local_docking_budget = full_search_states_per_hop * dockingHopLimit(radius);
     size_t &docking_expansions = docking_budget ? *docking_budget
                                                 : local_docking_budget;
     const RouteDesign::RouteTask task{.from = current_source,
@@ -2396,7 +2397,7 @@ bool traceFixedConnection(
                 return false;
             const auto entry = localSearch(*to.cb_type, LocalSearchDirection::input,
                 pin, dst, reserved_joints | to.cb.joint_busy.nodes | to.cb.joint_dst_deadend.nodes);
-            if (!entry)
+            if (!entry || !withinRoutingEffort(entry->joint, entry->joint2))
                 return false;
 
             Wire path;
@@ -2441,7 +2442,7 @@ bool traceFixedConnection(
         DockingResult path = dockGrounding(arrival, node, arrival_wire, to, pins,
             dockingHopLimit(approach_radius), approach_radius,
             debug_attempt, reserved_joints, router ? &index : nullptr,
-            source_local, check_takeoff, &docking_expansions);
+            source_local, check_takeoff, &docking_expansions, ROUTING_EFFORT);
         if (!path.success)
         {
             if (check_takeoff)
@@ -2484,7 +2485,7 @@ bool traceFixedConnection(
         // shared backward Docking allowance has been spent.
         const int pin = (tile.cb_type->local_local.get(local).nodes & pins &
                          ~(tile.cb.local_busy.nodes | tile.pin_state.leased_nodes)).firstSetBit();
-        if (pin < 0 || inputLocalReserved(tile, local))
+        if (pin < 0 || ROUTING_EFFORT == 0 || inputLocalReserved(tile, local))
             return false;
         auto &edge = terminal.emplace_back();
         edge.type = Wire::WIRE_ROUTE_EDGE;

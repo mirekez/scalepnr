@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SearchNodeMask.h"
+#include "RoutingSettings.h"
 
 namespace pnr
 {
@@ -10,6 +11,8 @@ struct BackwardResolveSource;
 struct ForwardRouteSearch;
 struct SearchPosition;
 struct SearchJump;
+struct TypedGroundingSearch;
+struct TypedGroundingPath;
 
 // Cursors are local to one recursive crossbar hop.
 struct FastSearchCursor
@@ -124,6 +127,11 @@ ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
 // Called by RouteRepair::searchGap(), RouteRepair::joinGapBackward() and fastSearch().
 bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position,
                 const SearchJump *proof = nullptr, bool replaying = false);
+
+// Search a typed endpoint with the configured intermediate-node depth.
+// Called by visitTypedGroundingEntries() for fast Grounding.
+bool fastSearch(const TypedGroundingSearch &search, const TypedGroundingPath &root,
+                unsigned effort = ROUTING_EFFORT);
 
 
 // Build an ordering-only state that can expose leased sources to preemption checks.
