@@ -896,7 +896,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         int local = -1;
         std::string dst_wire;
         bool start_from_dst = true;
-        int score = 0;
+        int distance_to_sink = 0;
         rtl::Inst *prefix_owner = nullptr;
         size_t prefix_route_index = std::numeric_limits<size_t>::max();
         size_t prefix_size = 0;
@@ -907,10 +907,23 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
     std::vector<BranchPoint> branches;
     std::vector<BranchPoint> fallback_branches;
+    std::vector<BranchPoint> occupied_branches;
     std::vector<BranchPoint> source_branches;
     std::unordered_map<Tile *, NodeMask> source_starts;
     std::vector<Tile *> to_route_tiles =
         routeTileCandidates(*task.to, task.to_port, false);
+    const auto distance_to_sink = [&](const Tile &tile)
+    {
+        if (to_route_tiles.empty())
+            return routeDistance(tile.coord, task.to->tile->coord);
+        int distance = std::numeric_limits<int>::max();
+        for (const Tile *sink_tile : to_route_tiles)
+            distance = std::min(distance, routeDistance(tile.coord, sink_tile->coord));
+        return distance;
+    };
+    // Measure a branch's Manhattan distance to its closest mapped sink Crossbar.
+    // Called by index_branches_from_binding() and the distance bucket builder in routeFanoutConnection().
+    // Each mapped Crossbar has distinct coordinates, so find the minimum of their distances.
     rtl::Inst *seed_inst = nullptr;
     std::string seed_port;
     // Index every completed branch of this source tree. Limiting this lookup to
@@ -1015,7 +1028,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                     source_local,
                     {},
                     false,
-                    routeDistance(tile->coord, task.to->tile->coord),
+                    distance_to_sink(*tile),
                     binding.owner,
                     binding.route_index,
                     i});
@@ -1160,7 +1173,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                      max_fanout_branch_attempts_per_task + retry_skip);
     }
 
-    auto collect_indexed_branch = [&](size_t indexed_branch_number)
+    auto collect_indexed_branch = [&](size_t indexed_branch_number, int distance)
     {
         if (indexed_branch_number >= branch_index.branches.size())
         {
@@ -1229,7 +1242,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             target_dst,
             target_wire,
             true,
-            routeDistance(target_tile->coord, task.to->tile->coord),
+            distance,
             indexed_branch.owner,
             indexed_branch.route_index,
             indexed_branch.prefix_size,
@@ -1239,63 +1252,68 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             branches.push_back(std::move(candidate));
         }
 
-        else
+        else if (free_exits > 0)
         {
-            candidate.score += 10000;
             fallback_branches.push_back(std::move(candidate));
         }
 
+        else if (occupied_branches.size() < desired_candidates)
+        {
+            occupied_branches.push_back(std::move(candidate));
+        }
+
     };
+    // Append a usable indexed DST to the preferred or fallback list for its distance and fork count.
+    // Called by the branch collection loop in routeFanoutConnection().
 
-    std::vector<std::vector<size_t>> branches_by_use;
-    for (size_t indexed_branch_number = 0;
-         indexed_branch_number < branch_index.branches.size();
-         ++indexed_branch_number)
+    std::vector<std::vector<size_t>> branches_by_distance;
+    for (size_t branch_number = 0; branch_number < branch_index.branches.size(); ++branch_number)
     {
-        Tile *tile = branch_index.branches[indexed_branch_number].tile;
+        const Tile *tile = branch_index.branches[branch_number].tile;
         if (!tile)
-        {
             continue;
-        }
-
-        const auto used = branch_index.forks_by_tile.find(tile);
-        const size_t count =
-            used == branch_index.forks_by_tile.end() ? 0 : used->second;
-        if (branches_by_use.size() <= count)
-        {
-            branches_by_use.resize(count + 1);
-        }
-
-        branches_by_use[count].push_back(indexed_branch_number);
+        const size_t distance = distance_to_sink(*tile);
+        if (branches_by_distance.size() <= distance)
+            branches_by_distance.resize(distance + 1);
+        branches_by_distance[distance].push_back(branch_number);
     }
 
-    // Advance through the trunk, then completed sibling branches, before
-    // reusing a Tile. Stable index order follows the connected tree from its
-    // source; usage buckets prevent every suffix choosing the same nearest CB.
-    // This visits indexed nodes only, without a grid scan or per-task sort.
-    for (const std::vector<size_t> &use_bucket : branches_by_use)
+    // Rank by distance before applying the attempt cap. Within each distance,
+    // spread the forks and retain stable tree order for equally usable DSTs.
+    std::vector<std::vector<size_t>> branches_by_use;
+    for (size_t distance = 0;
+         distance < branches_by_distance.size() && branches.size() < desired_candidates;
+         ++distance)
     {
-        for (size_t indexed_branch_number : use_bucket)
+        const auto &distance_bucket = branches_by_distance[distance];
+        if (distance_bucket.empty())
+            continue;
+        for (size_t branch_number : distance_bucket)
         {
-            collect_indexed_branch(indexed_branch_number);
-            if (branches.size() >= desired_candidates)
+            const auto used = branch_index.forks_by_tile.find(branch_index.branches[branch_number].tile);
+            const size_t count = used == branch_index.forks_by_tile.end() ? 0 : used->second;
+            if (branches_by_use.size() <= count)
+                branches_by_use.resize(count + 1);
+            branches_by_use[count].push_back(branch_number);
+        }
+
+        for (auto &use_bucket : branches_by_use)
+        {
+            for (size_t branch_number : use_bucket)
             {
-                break;
+                collect_indexed_branch(branch_number, static_cast<int>(distance));
+                if (branches.size() >= desired_candidates)
+                    break;
             }
 
+            branches.insert(branches.end(),
+                            std::make_move_iterator(fallback_branches.begin()),
+                            std::make_move_iterator(fallback_branches.end()));
+            fallback_branches.clear();
+            use_bucket.clear();
+            if (branches.size() >= desired_candidates)
+                break;
         }
-
-        // A low-capacity unused Tile precedes a heavily used Tile, but within
-        // this usage tier retain the preference for more free exits.
-        branches.insert(branches.end(),
-                        std::make_move_iterator(fallback_branches.begin()),
-                        std::make_move_iterator(fallback_branches.end()));
-        fallback_branches.clear();
-        if (branches.size() >= desired_candidates)
-        {
-            break;
-        }
-
     }
 
     if (!branches.empty())
@@ -1306,6 +1324,10 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                         static_cast<std::ptrdiff_t>(rotate_index),
                     branches.end());
     }
+
+    branches.insert(branches.end(),
+                    std::make_move_iterator(occupied_branches.begin()),
+                    std::make_move_iterator(occupied_branches.end()));
 
     // A second Takeoff is a last resort, not the first choice for each suffix.
     // Keep it outside retry rotation so retries cannot restore source-first
@@ -1337,7 +1359,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             PNR_LOG1(
                 "ROUT",
                 "routeFanoutTask debug branch[{}]: tile='{}' coord=({},{}) "
-                "local={} '{}' dst_wire='{}' score={} shared_prefix={}",
+                "local={} '{}' dst_wire='{}' distance_to_sink={} shared_prefix={}",
                 branch_index,
                 branch.tile ? branch.tile->makeName() : std::string{},
                 branch.tile ? branch.tile->coord.x : -1,
@@ -1348,7 +1370,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                                                           : fpga::CB_NODE_LOCAL,
                                     branch.local)
                     : std::string{},
-                branch.dst_wire, branch.score, branch.prefix_size);
+                branch.dst_wire, branch.distance_to_sink, branch.prefix_size);
             ++branch_index;
         }
 
@@ -1881,7 +1903,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     --route_recursion_budget;
     return false;
 }
-// Route a Fanout from its connected tree and check exact nearby Grounding before remote traces.
+// Route a Fanout from the connected tree, ranking ordinary starts by distance to the sink.
 // Called by RouteDesign::routeFanoutTask().
 
 // Index a net under its physical driver and port for later branch lookup.

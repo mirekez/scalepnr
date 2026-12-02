@@ -94,6 +94,11 @@ which has a standard allowance of 20,000 states.
      DST. For a new Fanout branch, `routeFanoutTask()` calls
      `routeFanoutConnection()`, which passes a source-connected branch point to
      `traceFixedConnection()`. The first jump of the new branch is a Takeoff.
+     Rank ordinary branch points by Manhattan distance to the nearest mapped
+     sink Crossbar before applying the attempt limit. For equal distances,
+     prefer Tiles with fewer existing forks, then DSTs with at least three
+     available exits. Keep occupied Takeoff candidates for the preemption
+     checks, and use the mapped driver output as a fallback.
      Fixed tracing counts each physical departure in the retained prefix
      before searching the suffix, so both parts share the two-visit limit.
      A failed Grounding at the retained tip can pop that tip so a later

@@ -591,17 +591,18 @@ std::string fanout_spreads_over_connected_tiles()
     }
     require(source->tile->cb.src_busy.nodes == bit(east),
             "high-fanout tree consumed additional source Takeoffs despite usable downstream forks");
-    for (int i = 0; i < 3; ++i)
-        require(fork_tiles[i] == device.getTile(3 + i, 2),
-                "successive suffixes did not advance through trunk Tiles");
-    std::unordered_set<fpga::Tile*> distinct(fork_tiles.begin(), fork_tiles.end());
-    require(distinct.size() == fork_tiles.size(),
-            "fanouts clustered on one Tile instead of extending the connected tree");
+    require(fork_tiles[0] == device.getTile(5, 2),
+            "the first suffix missed the closest trunk Tile");
+    require(fork_tiles[1] == device.getTile(7, 3) &&
+                fork_tiles[2] == device.getTile(8, 3),
+            "later suffixes missed closer landings on the completed branches");
     require(fpga::isRouteComplete(trunk), "spreading damaged the trunk");
     route_signature << router.route_stats.search_pops << ':'
         << router.route_stats.edge_trials << ':' << router.route_stats.edge_accepted;
     return route_signature.str();
 }
+// Keep the shared Takeoff while later Fanouts reuse closer landings from completed siblings.
+// Called by fanout_exit_classification_preserves_routing().
 
 void fanout_exit_classification_preserves_routing()
 {

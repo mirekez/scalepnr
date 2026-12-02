@@ -21,7 +21,7 @@ Repair the cut binding through its bypass before returning.
 Keep the victim's Takeoff and Grounding endpoints unchanged.
 Keep the cut binding out of deferred routing work.
 Check failure coordinates report the downstream congestion.
-Verify shorter and wider Fanout branch selection cases.
+Verify that later Fanouts reuse closer landings on completed sibling routes.
 Check routing retries after a blocked Docking endpoint.
 Route reference-load tasks through the ordinary scheduler.
 
