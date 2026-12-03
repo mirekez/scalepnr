@@ -290,6 +290,8 @@ which has a standard allowance of 20,000 states.
      that lands at a DST.
      A bridge arriving on the island's last available visit must use the
      exact retained DST.
+     A physically resolved arrival can enter a same-source island whose DST
+     has no connected incoming jump.
      Ownership checks protect each retained SRC or LOCAL and every leased
      resource used by a sibling. A completed sibling can supply the same
      mapped input through its existing route.

@@ -2611,6 +2611,36 @@ static Wire gapEdge(Coord from, int from_type, int from_node,
     return edge;
 }
 
+static bool canJoinSharedGapLanding(std::span<const Wire> route, const Wire &opening)
+{
+    bool has_connected_arrival = false;
+    bool has_retained_island = false;
+    for (const auto &wire : route)
+    {
+        if (wire.to != opening.to)
+            continue;
+        if (wire.type == Wire::WIRE_GAP)
+        {
+            has_retained_island |= wire.to_node_type == CB_NODE_DST && wire.to_node == opening.to_node;
+            continue;
+        }
+        if (wire.landing_unrouted || routeLandingDst(wire) != opening.to_node)
+            continue;
+        has_connected_arrival = true;
+        if (wire.from != opening.from)
+            continue;
+        if ((wire.type == Wire::WIRE_CROSSBAR && opening.from_node_type == CB_NODE_SRC &&
+             wire.jump == opening.from_node) ||
+            (wire.type == Wire::WIRE_ROUTE_EDGE && wire.from_node_type == opening.from_node_type &&
+             wire.from_node == opening.from_node))
+            return true;
+    }
+    return has_retained_island && !has_connected_arrival;
+}
+// Verify that a same-source owner has the exact arrival or a detached island at this DST.
+// Called by search_landing() for each owner of a busy GAP landing.
+// A binding can record several visits to the Tile with different physical arrivals.
+
 // Remove both visits adjacent to the recorded cut and keep their outside anchors.
 // Called by RouteRepair::run() for the binding being repaired and replicas of the same cut.
 static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index)
@@ -2974,21 +3004,14 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
         const auto search_landing = [&](CBNodeNameType kind, int node, Tile &target, int dst,
                                         const pnr::TypedGroundingPath *takeoff)
         {
+            const auto opening = gapEdge(start->coord, kind, node, target.coord, CB_NODE_DST, dst);
             const bool joins_sink = !terminal_tail && &target == finish && dst == gap.to_node;
             if (!joins_sink && target.cb.dst_busy.nodes.testBit(dst) &&
                 !owner_queries.allMatch(target, CB_NODE_DST, dst, [&](const auto &ref)
                 {
                     auto &other = ref.net->routes[ref.binding_index];
                     const auto *wires = routeBindingStorage(other);
-                    return same_source(other) && wires && std::ranges::any_of(*wires, [&](const Wire &wire)
-                    {
-                        if (wire.from != start->coord || wire.to != target.coord || wire.landing_unrouted)
-                            return false;
-                        return (wire.type == Wire::WIRE_CROSSBAR && kind == CB_NODE_SRC &&
-                                wire.jump == node && wire.dst == dst) ||
-                               (wire.type == Wire::WIRE_ROUTE_EDGE && wire.from_node_type == kind &&
-                                wire.from_node == node && wire.to_node_type == CB_NODE_DST && wire.to_node == dst);
-                    });
+                    return same_source(other) && wires && canJoinSharedGapLanding(*wires, opening);
                 }))
                 return false;
             if (blocked_physical_ingress(target, dst))
@@ -2997,7 +3020,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
             if (takeoff)
                 pnr::Docking::appendLocalEndpointEdges(*takeoff, pnr::LocalSearchDirection::output,
                                                       search.opening);
-            search.opening.emplace_back(gapEdge(start->coord, kind, node, target.coord, CB_NODE_DST, dst));
+            search.opening.push_back(opening);
             search.steps.clear();
             search.steps.push_back({&target, dst, -1, 0, {}});
             search.path_departures.clear();
