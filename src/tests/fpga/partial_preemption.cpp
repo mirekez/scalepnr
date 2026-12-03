@@ -192,21 +192,30 @@ void shared_hole_preserves_and_repairs_fanouts(bool preserved = false,
         f.device.getTile(1,0)->isPinNodeLeased(80),
         "repair stole the requester's newly grounded path");
   check(f.driver.tile.peer == f.device.getTile(0,0), "repair moved the fixed source");
+  size_t promoted_takeoffs = 0;
   for (size_t i = 0; i < f.sinks.size(); ++i) {
     check(f.sinks[i].tile.peer == f.device.getTile(4,0), "repair moved a fixed sink");
     if (i < 8) continue;
     const auto& old = unaffected[i-8];
     const auto& now = f.sinks[i].wires[0];
     check(old.size() == now.size(), "repair rewrote an unaffected branch");
-    for (size_t j = 0; j < old.size(); ++j)
+    for (size_t j = 0; j < old.size(); ++j) {
       check(old[j].type == now[j].type && old[j].from.x == now[j].from.x &&
             old[j].from.y == now[j].from.y && old[j].to.x == now[j].to.x &&
             old[j].to.y == now[j].to.y && old[j].local == now[j].local &&
             old[j].jump == now[j].jump && old[j].dst == now[j].dst &&
-            old[j].joint == now[j].joint && old[j].joint2 == now[j].joint2 &&
-            old[j].shared == now[j].shared && old[j].owns_dst == now[j].owns_dst,
-            "repair changed an unaffected branch's geometry or ownership");
+            old[j].joint == now[j].joint && old[j].joint2 == now[j].joint2,
+            "repair changed an unaffected branch's geometry");
+      const bool keeps_ownership = old[j].shared == now[j].shared &&
+          old[j].owns_dst == now[j].owns_dst && old[j].owns_landing == now[j].owns_landing;
+      const bool takes_shared_takeoff = j == 1 && old[j].shared && !now[j].shared &&
+          old[j].owns_dst == now[j].owns_dst && !old[j].owns_landing && now[j].owns_landing;
+      check(keeps_ownership || takes_shared_takeoff,
+            "repair transferred ownership beyond the unchanged shared Takeoff");
+      promoted_takeoffs += takes_shared_takeoff;
+    }
   }
+  check(promoted_takeoffs <= 1, "repair gave the old Takeoff to multiple survivors");
   for (auto& tile : f.device.tile_grid) {
     std::ostringstream proof;
     const auto audit = fpga::auditTileCongestion(tile, proof, {&f.net, &request_net});
@@ -218,6 +227,8 @@ void shared_hole_preserves_and_repairs_fanouts(bool preserved = false,
   fpga::unrouteNet(request_net);
   f.audit();
 }
+// Repair the eight affected fanouts while preserving every unaffected path and its live leases.
+// Called by the partial preemption, preserved route and optional device regressions.
 
 // Preserve an extended GAP after failure and reconnect it at its recorded DST.
 // Called by the aggregate Grounding regression.
@@ -226,11 +237,18 @@ void repeated_cuts_and_failed_repair_are_safe() {
   f.cut(1,33);
   f.cut(2,140); // extend just one of the eight holes, before any repair/pass
   f.audit();
-  check(fpga::hasRouteGaps(f.sinks[0].wires[0]),"repeated cut lost partial state");
-  const size_t before=f.sinks[0].wires[0].size();
+  const auto &route = f.sinks[0].wires[0];
+  check(fpga::hasRouteGaps(route),"repeated cut lost partial state");
+  const size_t before=route.size();
   check(!fpga::repairNetRouteGaps(f.net,0,[]{return true;}),"cancelled repair succeeded");
+  check(route.size()==before,"cancelled repair changed the cut route");
   check(!fpga::repairNetRouteGaps(f.net,0,{},1),"state-limited repair succeeded");
-  check(f.sinks[0].wires[0].size()==before,"failed repair changed retained storage");
+  const auto gap = std::ranges::find(route, fpga::Wire::WIRE_GAP, &fpga::Wire::type);
+  check(gap != route.end() && gap->from == fpga::Coord{0,0} &&
+        gap->from_node_type == fpga::CB_NODE_SRC && gap->from_node == 100 &&
+        gap->to == fpga::Coord{4,0} && gap->to_node_type == fpga::CB_NODE_DST &&
+        gap->to_node == 500, "Repair did not keep the exact outside anchors of the cut");
+  const size_t trimmed_size=route.size();
   f.audit();
   // Also exhaust a genuinely disconnected topology, not just a budget. Keep
   // all old islands leased and verify the unsuccessful search changes none.
@@ -249,7 +267,7 @@ void repeated_cuts_and_failed_repair_are_safe() {
     return c.x==1 && c.y==0;
   }),"failed repair did not audit its actual starting frontier");
   check(std::any_of(audited.begin(),audited.end(),[](const auto &c) {
-    return c.x==3 && c.y==0;
+    return c.x==4 && c.y==0;
   }),"failed repair did not audit its retained destination boundary");
   for (size_t i=0; i<states.size(); ++i) {
     const auto &a=states[i], &b=f.device.tile_grid[i].cb;
@@ -257,19 +275,18 @@ void repeated_cuts_and_failed_repair_are_safe() {
           a.joint_busy.nodes==b.joint_busy.nodes && a.local_busy.nodes==b.local_busy.nodes,
           "unsuccessful repair mutated routing leases");
   }
-  check(f.sinks[0].wires[0].size()==before,"exhausted repair changed route storage");
+  check(route.size()==trimmed_size,"exhausted repair changed the trimmed route");
   f.cb->dst_src[200].nodes=old_direct;
   f.cb->dst_joint[200].nodes=old_joints;
   f.cb->rebuildOutgoingSrcs();
 
-  // Leave a physical exit to the later landing while disconnecting the exact
-  // retained DST in this control. The common fixture already connects DST220.
+  // Disconnect the path to DST500 and expose a different DST at the retained Tile.
   const auto exact_targets = f.cb->dst_by_src[182];
   f.cb->dst_by_src[182].clear();
-  f.edge({1,1},{4,0},260,183,500);
+  f.edge({1,1},{4,0},260,183,506);
   f.cb->rebuildOutgoingSrcs();
   check(!fpga::repairNetRouteGaps(f.net,0),"repair skipped the exact retained boundary");
-  check(f.sinks[0].wires[0].size()==before,"wrong-boundary repair changed retained storage");
+  check(route.size()==trimmed_size,"wrong-boundary repair changed the trimmed route");
   f.audit();
 
   f.cb->dst_by_src[182] = exact_targets;
@@ -281,7 +298,10 @@ void repeated_cuts_and_failed_repair_are_safe() {
            wire.to == fpga::Coord{3,0} && wire.local == 260 && wire.jump == 182 &&
            wire.dst == 220;
   }),"extended hole did not use the exact retained landing");
-  check(fpga::repairNetRouteGaps(f.net,1),"remaining shared holes could not reconnect");
+  for (size_t binding=1; binding<8; ++binding) {
+    if (fpga::hasRouteGaps(f.sinks[binding].wires[0]))
+      check(fpga::repairNetRouteGaps(f.net,binding),"remaining branch GAP could not reconnect");
+  }
   for (auto &sink:f.sinks) check(fpga::isRouteComplete(sink.wires[0]),"repair did not finish all bindings");
   f.audit();
   for (const auto &cut : {fpga::RouteCutNode{{0,0},fpga::CB_NODE_SRC,100},
@@ -411,8 +431,8 @@ void repair_distance_boundary(int distance)
     device.cb_types.clear();
     auto &cb = device.cb_types.emplace_back();
     cb.type_id = cb.base_type_id = 0;
-    const int landing = distance + 1;
-    const int sink_x = landing + 1;
+    const int sink_x = distance;
+    const int landing = sink_x - 1;
     device.size_width = sink_x + 1;
     device.size_height = 1;
     device.grid_spec.size = {device.size_width, 1};
@@ -509,9 +529,10 @@ void repair_distance_boundary(int distance)
     check(decisions.output.str().find(expected) != std::string::npos,
           "repair selected the wrong search at the five-Tile boundary");
     const auto &route = sink.wires[0];
-    check(fpga::isRouteComplete(route) && route.size() == 6 &&
-              route[1].jump == 2 && route[2].jump == 9 &&
-              route[3].from.x == landing && route[3].jump == 6 &&
+    check(fpga::isRouteComplete(route) && route.size() == 7 &&
+              route[2].type == fpga::Wire::WIRE_ROUTE_EDGE &&
+              route[2].from_node_type == fpga::CB_NODE_SRC && route[2].from_node == 2 &&
+              route[3].jump == 9 && route[4].from.x == landing && route[4].jump == 6 &&
               route.back().local == 8,
           "repair failed to preserve its anchor or nearest routed fragment");
     for (auto &tile : device.tile_grid)
@@ -523,6 +544,8 @@ void repair_distance_boundary(int distance)
               "distance-selected repair left inconsistent ownership");
     }
 }
+// Verify engine selection at four, five and six Tiles measured between trimmed GAP anchors.
+// Called by preserved_route_repair_regression().
 
 } // namespace
 

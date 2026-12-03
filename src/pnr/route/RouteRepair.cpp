@@ -3634,7 +3634,7 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
                                     const pnr::CrossbarSearchLimits &limits)
     {
         auto &tile = position.tile;
-        if (!tile.cb.dst_busy.nodes.testBit(position.dst))
+        if (limits.shared_jumps.empty())
         {
             if (freeGapMayReachIsland(tile, position.dst, search.finish, search.gap.to_node,
                                       limits, max_hops - position.depth, forward.stopped))
@@ -3676,7 +3676,7 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
         return needs_reverse ? GapDeparture::reverse
             : shared_in_window ? GapDeparture::shared_in_window : GapDeparture::blocked;
     };
-    // Classify resolved departures as blocked, shared within the local window, or worth a reverse probe.
+    // Classify departures, checking for a closed component when there is no shared exit.
     // Called by the entry callback in searchGap().
     // Each eligible SRC can have several landings with different physical owners and coordinates.
 

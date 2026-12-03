@@ -52,7 +52,8 @@ static void checkOpenLanding(bool occupy_landing)
 }
 
 static void checkSmallFreeComponent(bool has_leased_exit, bool reaches_island,
-                                    std::initializer_list<fpga::Coord> extra_arrivals = {})
+                                    std::initializer_list<fpga::Coord> extra_arrivals = {},
+                                    bool sibling_owns_opening = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -60,6 +61,17 @@ static void checkSmallFreeComponent(bool has_leased_exit, bool reaches_island,
     auto task = connection(mesh, source, sink);
     const auto original = mesh.line({source, cut, finish, sink});
     const auto binding = mesh.store(task, original);
+    if (sibling_owns_opening)
+    {
+        auto &load = mesh.cell(cut, "sibling_sink", {{"I0", false}});
+        auto &signal = mesh.net(*task.from, "O", load, "I0", "request");
+        auto sibling = mesh.task(signal, *task.from, load);
+        sibling.fanout = true;
+        mesh.arc(cut, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+        mesh.finalize();
+        mesh.router.fanout_stage = true;
+        require(mesh.router.routeFanoutTask(sibling), "could not ground the sibling at the opening DST");
+    }
     mesh.cut(task, binding, cut, original[2].jump);
     mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
     const Coord first_landing = has_leased_exit ? Coord{2, 2} : Coord{2, 1};
@@ -110,7 +122,7 @@ static void checkSmallFreeComponent(bool has_leased_exit, bool reaches_island,
     mesh.audit();
 }
 // Check small free components before spending reverse GAP work at a retained arrival.
-// Called by case62OpenLanding() for inter-Tile paths with and without a leased exit or a path to the island.
+// Called by case62OpenLanding() for free or same-source entries, leased exits and island paths.
 // Each additional Tile has its own physical jump and DST in the expected path.
 
 void case62OpenLanding()
@@ -121,6 +133,8 @@ void case62OpenLanding()
     checkSmallFreeComponent(true, true);
     checkSmallFreeComponent(false, false);
     checkSmallFreeComponent(false, true);
+    checkSmallFreeComponent(false, false, {}, true);
+    checkSmallFreeComponent(false, true, {}, true);
     checkSmallFreeComponent(false, true, {{4, 2}, {4, 1}, {5, 1}, {5, 2}, {6, 2}, {6, 1}});
 }
 // Exercise a released landing with a foreign owner, a free detour and closed free components.

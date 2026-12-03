@@ -14,11 +14,11 @@ An incoming jump can retain its landing identity without owning the DST.
 The preceding Tile retains its SRC and complete CB path.
 The following Tile retains its Grounding, DST and input pin.
 The read-only preview reports the same releases as the cut.
-Unchanged fanouts retain their path and ownership.
+Unaffected fanouts keep their paths and a survivor can take ownership of the shared Takeoff.
 
-A missing bypass or an exhausted budget leaves the gap intact.
-After a second cut, disable the existing DST220 entry and expose the DST500 decoy.
-Restoring the exact DST220 entry reconnects the route and preserves its suffix.
+A missing bypass or an exhausted search leaves the GAP at its trimmed boundaries.
+After a second cut, disable the path to the retained DST500 and expose DST506 as a decoy.
+Restore the bypass through DST220 to DST500, then repair the other trimmed bindings.
 The requesting Grounding holds its leases before the eight repairs run.
 All eight cut bindings complete in that call with no deferred victim work.
 The resulting routes keep both fixed endpoints.
@@ -27,4 +27,4 @@ Distributed LOCAL routing preserves the occupied transit JOINT and its fanouts.
 
 ## History
 
-Added exact-boundary coverage for an extended cut during the routing bring-up.
+Updated the extended-cut checks when Repair began trimming both boundary visits.
