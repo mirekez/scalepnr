@@ -104,9 +104,9 @@ void checkBranchSelection(BranchSelection selection)
     m.audit();
 }
 
-// Let a later live branch use the trace budget when the first branch runs long.
+// Give each branch a fresh trace budget and keep the explicit caller limit available.
 // Used by case70() for fixed-endpoint Moving Fanout fallback.
-void checkSharedBranchBudget()
+void checkBranchRootBudgets()
 {
     Mesh mesh;
     const Coord source{0, 4}, first{1, 4}, second{4, 4}, old{8, 4}, target{5, 5};
@@ -117,6 +117,7 @@ void checkSharedBranchBudget()
     mesh.jump({1, 6}, {1, 7}, 43, 44);
     mesh.jump({1, 7}, {1, 8}, 44, 45);
     mesh.jump({1, 8}, {1, 9}, 45, 46);
+    mesh.jump({1, 9}, {2, 9}, 46, 47);
     mesh.jump(second, target, landing_node, 48);
     Route grounding;
     mesh.ground(grounding, target, 48);
@@ -138,7 +139,9 @@ void checkSharedBranchBudget()
                                             nullptr, nullptr, prefix, Engine::moving_destination,
                                             std::numeric_limits<size_t>::max(), share);
     };
-    require(!trace(false).success, "the first branch must exhaust the unshared allowance");
+    const auto independent = trace(false);
+    require(independent.success && independent.anchor == 1 && independent.expansions_used > 6,
+            "the next branch reused the first root's expansion count");
     const auto result = trace(true);
     require(result.success && result.anchor == 1 && result.expansions_used <= 6,
             "the second branch did not receive its share of the trace allowance");
@@ -154,7 +157,7 @@ void case70()
     checkBranchSelection(BranchSelection::indexed);
     checkBranchSelection(BranchSelection::additional);
     checkBranchSelection(BranchSelection::occupied_takeoff);
-    checkSharedBranchBudget();
+    checkBranchRootBudgets();
 }
 
 } // namespace routing_engines

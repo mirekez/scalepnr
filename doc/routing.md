@@ -302,6 +302,11 @@ which has a standard allowance of 20,000 states.
      `anyRoutableOutputCandidate()` checks
      local Takeoff for the candidate's connected outputs. A rejected candidate
      leaves the trace free to try another hop.
+     The first trace returns the selected packing and releases its search leases.
+     Discard its fragments and run a fresh forward trace aimed at the placed
+     sink. The second trace tests Grounding only at the selected placement and
+     supplies the route to lease. If the new heading fails, another root can
+     try the original heading with that same fixed sink.
    7.2. moving_destination_preempt_place: **Occupied Takeoff for a move.** If free branches fail,
      `visitTakeoffJumps()` can supply a first jump whose exact landing can host
      the sink. The same sink probe must prove Grounding from that DST before
@@ -393,6 +398,14 @@ which has a standard allowance of 20,000 states.
      are packed before the members that consume them. `routeOutTry()` checks
      the exact Takeoff for the triggering output through `fullSearch()` in the
      reached Crossbar, and verifies access for the other outputs.
+     The first trace selects the packing. After the search unwinds, discard
+     its fragments, install the packing, and start a new backward trace
+     toward the fixed driver. Its bounded Takeoff search can connect the
+     fixed output to the reached DST. If that search fails or finds a longer
+     route than the placement search, try the original heading with the same
+     fixed driver and fresh root budgets.
+     Only the second phase supplies the trunk to lease. A driver that enters
+     Moving already fixed runs one trace.
      If all driver-cluster slots already match the selected placement,
      replace only the requested branch and keep its completed siblings.
      For a new slot, check any occupied mandatory input JOINT against
@@ -561,7 +574,9 @@ The stage deadline and watchdog still apply. An expired search returns
 failure and logs its engine, active connection, and enclosing tasks with
 their CPU times and expansion counters. An expired forward anchor or
 backward Grounding ingress discards its proof. The next anchor or ingress
-gets a fresh timer while the stage and shared state allowance remain open.
+gets a fresh timer and expansion allowance while the stage remains open.
+An enclosing operation, such as input Repair, can enforce its own total
+work limit across those roots.
 
 #### Loop prevention
 

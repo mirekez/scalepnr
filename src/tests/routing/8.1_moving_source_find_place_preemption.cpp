@@ -1,6 +1,7 @@
 #include "Mesh.h"
 #include "on_return.h"
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
@@ -445,6 +446,65 @@ void checkDistributedConstMoveScope()
 // Move a driver with a Const input and measure which physical roots are snapshotted.
 // Called by case81() for neighboring and remote Const loads on one logical net.
 
+// Keep the route-guided driver placement and rebuild the trunk toward the new driver.
+// Called by case81().
+void checkPlacedDriverReroutesTrunk()
+{
+    Mesh mesh;
+    const Coord old{0, 4}, selected{9, 4}, sink{6, 4};
+    auto &driver = mesh.cell(old, "driver", {{"O", true}}, true);
+    auto &load = mesh.cell(sink, "sink", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", load, "I0", "moving_driver_fixed_second_trace");
+    auto task = mesh.task(net, driver, load);
+    mesh.packable(selected);
+    const auto detour = mesh.line({selected, {6, 6}, {3, 5}, {4, 4}, sink});
+    const auto shorter = mesh.line({selected, {8, 4}, sink});
+    mesh.finalize();
+
+    std::string reason;
+    require(mesh.router.moveUnfinishedTrunk(task, nullptr, &reason), reason);
+    require(driver.coord == selected, "the fixed trunk search changed the selected driver");
+    expectPath(mesh.route(task), shorter);
+    require(!mesh.tile(selected).cb.src_busy.nodes.testBit(detour[1].jump) &&
+                !mesh.tile({6, 6}).cb.dst_busy.nodes.testBit(detour[1].dst),
+            "the driver placement trace kept its detour leased");
+    mesh.audit();
+}
+
+// Recover the fixed driver route when its new heading exhausts the fast trace in a cycle.
+// Called by case81().
+// Each directed hop needs numeric connections between the exact lanes of consecutive Tiles.
+void checkFixedDriverSearchRetriesOriginalHeading()
+{
+    Mesh mesh;
+    const Coord old{0, 4}, selected{8, 3}, relay{0, 3}, fork{1, 3}, sink{2, 2};
+    constexpr std::array<Coord, 12> cycle{{
+        {2, 3}, {3, 3}, {4, 3}, {5, 3}, {6, 3}, {7, 3},
+        {7, 4}, {6, 4}, {5, 4}, {4, 4}, {3, 4}, {2, 4}}};
+    auto task = connection(mesh, old, sink);
+    mesh.packable(selected);
+    const auto expected = mesh.line({selected, relay, fork, sink});
+    constexpr int cycle_lanes = 4;
+    constexpr int wrong_arrival = landing_node + cycle_lanes;
+    mesh.jump(cycle.front(), fork, landing_node, wrong_arrival);
+    mesh.jump(fork, sink, wrong_arrival);
+    for (size_t i = 0; i < cycle.size(); ++i)
+        for (int incoming = 0; incoming < cycle_lanes; ++incoming)
+            for (int outgoing = 0; outgoing < cycle_lanes; ++outgoing)
+                mesh.jump(cycle[i], cycle[(i + 1) % cycle.size()], landing_node + incoming,
+                          landing_node + outgoing, outgoing);
+    mesh.finalize();
+
+    const auto before = work(Engine::moving_trunk);
+    std::string reason;
+    require(mesh.router.moveUnfinishedTrunk(task, nullptr, &reason), reason);
+    require(task.from->coord == selected, "retrying the original heading changed the fixed driver");
+    require(work(Engine::moving_trunk) - before > 10000,
+            "the fixed heading should spend its allowance on the disconnected cycle");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+
 } // namespace
 
 // Check Takeoff from alternate lanes, movable clusters and preemptible endpoints.
@@ -453,6 +513,8 @@ void case81()
 {
     checkDriverPlacement(false);
     checkDriverPlacement(true);
+    checkPlacedDriverReroutesTrunk();
+    checkFixedDriverSearchRetriesOriginalHeading();
     checkAlternateDriverLane();
     checkDriverLaneWithSharedGrounding();
     checkTransitTakeoff();

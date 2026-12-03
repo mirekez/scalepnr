@@ -348,14 +348,13 @@ bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
             continue;
         const auto dock = [&](const FixedTakeoffPreemptionProbe &preempt)
         {
-            // Keep budget for other ingress and reverse-hop candidates.
-            const size_t allowance = std::min(remaining_expansions,
-                route_detail::full_search_states_per_hop * dockingHopLimit(fpga::GROUNDING_RADIUS));
+            const size_t allowance =
+                route_detail::full_search_states_per_hop * dockingHopLimit(fpga::GROUNDING_RADIUS);
             size_t docking_left = allowance;
             const bool joined = dockTakeoffFromDriver(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,
                 docking_left, docking->search_cancel, preempt);
-            remaining_expansions -= allowance - docking_left;
+            result.expansions_used += allowance - docking_left;
             return joined;
         };
         // Projected Grounding may open a route from a free driver Takeoff.
@@ -417,7 +416,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               std::ostream *decisions,
                               BackwardTakeoffRoute &result, bool &stopped,
                               const TerminalIngress &ingress, size_t depth,
-                              bool entering_tile, RouteSearchBudget *root_budget,
+                              bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
                               std::span<const FixedTakeoffReachability> reachability)
 {
     const RouteTileVisit visit{entering_tile ? &arrival_tile : nullptr};
@@ -445,14 +444,12 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     {
         if (tryFixedDriverDocking(arrival_tile, arrival_dst, result, ingress, reachability))
             return true;
-        if (remaining_expansions == 0 || docking->searchStopped())
+        if (docking->searchStopped())
         {
-            result.expansion_limit_reached = remaining_expansions == 0;
             stopped = true;
             retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
             return true;
         }
-
     }
 
     if (depth >= backward_stack_hop_limit)
@@ -665,7 +662,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                                               result, ingress)
                          : next(tile, dst, source_hint, index, decisions,
                                 result, stopped, ingress, depth + 1,
-                                &tile != &arrival_tile, root_budget, reachability))
+                                &tile != &arrival_tile, root_budget, remaining_expansions, reachability))
             return true;
         reverse_edges.resize(path_size);
     }
@@ -679,11 +676,15 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     const BackwardTerminalIngress &ingress) const
 {
     trace.reverse_edges.clear();
+    size_t remaining_expansions = trace.max_expansions;
+    result.expansion_limit_reached = false;
     RouteSearchBudget budget{"fastSearchBackward"};
     const bool joined = trace.next(*ingress.tile, ingress.dst, source_hint, index, decisions,
                                    result, stopped, ingress, 0,
-                                   RouteTileVisit::visits(*ingress.tile) == 0, &budget, reachability);
-    if (!RouteSearchBudget::expired(&budget))
+                                   RouteTileVisit::visits(*ingress.tile) == 0, &budget,
+                                   remaining_expansions, reachability);
+    result.expansions_used += trace.max_expansions - remaining_expansions;
+    if (!RouteSearchBudget::expired(&budget) && !result.expansion_limit_reached)
         return joined;
     result.success = false;
     result.source_tile = nullptr;
@@ -692,11 +693,11 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     result.used_fixed_takeoff = false;
     result.takeoff_needs_preemption = false;
     result.fragments.clear();
-    result.expansion_limit_reached = trace.remaining_expansions == 0;
-    stopped = result.expansion_limit_reached || trace.docking->searchStopped();
+    result.expansion_limit_reached = remaining_expansions == 0;
+    stopped = trace.docking->searchStopped();
     return stopped;
 }
-// Discard an expired ingress proof and continue if the stage and shared expansion allowance permit it.
+// Give each backward ingress its own allowance and discard an exhausted proof.
 // Passed by TraceRouteBackward::run() to Docking::visitLeasedIngress() and Docking::visitBackwardTerminals().
 
 // Establish one attempt context with the sink's packing reservations.
@@ -715,7 +716,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         (!docking->hasDriver() && !docking->blocked_driver_probe && fixed_driver_tiles.empty()))
         return result;
     Docking::prepareBackwardTrace(index);
-    remaining_expansions = max_expansions;
+    size_t grounding_expansions = max_expansions;
     std::vector<FixedTakeoffReachability> reachability;
     reachability.reserve(fixed_driver_tiles.size());
     for (const auto &driver : fixed_driver_tiles)
@@ -725,12 +726,12 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         docking->visitLeasedIngress(*grounding, target, visit);
     else
         docking->visitBackwardTerminals(target, pins, source_hint, index, decisions,
-                                       result, stopped, remaining_expansions,
+                                       result, stopped, grounding_expansions,
                                        reserved_terminal_joints, visit);
-    result.expansions_used = max_expansions - remaining_expansions;
+    result.expansions_used += max_expansions - grounding_expansions;
     return result;
 }
-// Start a backward attempt and share each fixed driver's free reachability across Grounding entries.
+// Start a backward attempt with independent Grounding and transit allowances.
 // Called by traceBackwardToTakeoff().
 // Each driver's mapped routing Tile has its own five-Tile lease and connectivity checks.
 

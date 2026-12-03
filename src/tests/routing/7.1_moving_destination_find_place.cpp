@@ -81,10 +81,37 @@ static void checkGroundingThroughReconvergingCrossbar()
 // Called by case71() to exercise exact Grounding for the reached DST.
 // Each JOINT layer needs separate directed arcs to both JOINTs of the next layer.
 
+// Keep the chosen sink placement and rebuild the trigger from the fixed target direction.
+// Called by case71().
+static void checkPlacedSinkReroutesTrigger()
+{
+    Mesh mesh;
+    const Coord source{1, 3}, old{1, 8}, selected{4, 3};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(old, "sink", {{"I0", false}}, true);
+    auto &net = mesh.net(driver, "O", sink, "I0", "moving_sink_fixed_second_trace");
+    auto task = mesh.task(net, driver, sink);
+    mesh.packable(selected);
+    const auto detour = mesh.line({source, {1, 4}, {1, 5}, {4, 5}, selected});
+    auto shorter = mesh.line({source, {2, 3}, selected});
+    mesh.finalize();
+
+    mesh.router.moving_stage = true;
+    std::string reason;
+    require(mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason), reason);
+    require(sink.coord == selected, "the fixed sink search changed the selected placement");
+    expectPath(mesh.route(task), shorter);
+    require(!mesh.tile(source).cb.src_busy.nodes.testBit(detour[1].jump) &&
+                !mesh.tile({1, 4}).cb.dst_busy.nodes.testBit(detour[1].dst),
+            "the placement trace kept its detour leased");
+    mesh.audit();
+}
+
 void case71()
 {
     checkFullSinkGrounding();
     checkGroundingThroughReconvergingCrossbar();
+    checkPlacedSinkReroutesTrigger();
     Mesh m;
     const Coord source{0, 3}, branch{2, 3}, trunk_sink{2, 6};
     const Coord rejected{4, 3}, selected{6, 4}, old{9, 3};

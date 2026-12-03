@@ -165,7 +165,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
 {
     assert(docking);
     success = grounding_failed = cancelled = budget_exhausted = timed_out = false;
-    expanded = edge_checks = failed_states = failure_cache_hits = 0;
+    expansions_used = expanded = edge_checks = failed_states = failure_cache_hits = 0;
     tile_visit_rejects = snapshot_lookup_checks = 0;
     root_tried = {};
     partial_landing = {-1, -1};
@@ -584,7 +584,7 @@ void TraceRouteForward::blocked(
         diagnostic->blocker(tile, reason, nodes, *this);
 }
 
-// Trace source-connected anchors within a shared allowance until one grounds or the caller stops.
+// Give each forward root fresh counters and report the work across all anchors.
 // Called by RouteDesign::sinkMoving() and traceMovingConnection(), with calls in
 // 2.3_trace_forward_moving_destination.cpp, 7.0_moving_destination_find_branch.cpp,
 // 7.1_moving_destination_find_place.cpp, backwards_resolve.cpp and moving_test.cpp.
@@ -615,6 +615,7 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     diagnostic.observer = observe ? &observe : nullptr;
     trace.diagnostic = &diagnostic;
     size_t total_expanded = 0;
+    size_t total_expansions_used = 0;
     size_t total_edge_checks = 0;
     size_t total_failed_states = 0;
     size_t total_failure_cache_hits = 0;
@@ -626,14 +627,14 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     {
         if (share_expansions)
         {
-            const size_t remaining = expansion_limit - trace.expansions_used;
-            trace.max_expansions = trace.expansions_used +
-                std::max<size_t>(1, remaining / (starts.size() - i));
+            const size_t remaining = expansion_limit - total_expansions_used;
+            trace.max_expansions = std::max<size_t>(1, remaining / (starts.size() - i));
         }
         diagnostic.attempt(i);
         const auto [tile, node, type] = starts[i];
         trace.run(tile, type, node, aim, prefix_size ? prefix_size(i) : 0);
         trace.anchor = i;
+        total_expansions_used += trace.expansions_used;
         total_expanded += trace.expanded;
         total_edge_checks += trace.edge_checks;
         total_failed_states += trace.failed_states;
@@ -641,21 +642,24 @@ routeForwardToPlacement(const RouteStartNodes &starts,
         total_tile_visit_rejects += trace.tile_visit_rejects;
         total_snapshot_lookup_checks += trace.snapshot_lookup_checks;
         timed_out |= trace.timed_out;
-        if (trace.success || (trace.cancelled && (!trace.budget_exhausted || !share_expansions)))
+        if (trace.success || (trace.cancelled && !trace.budget_exhausted))
             break;
-        if (share_expansions)
+        if (share_expansions && total_expansions_used >= expansion_limit)
         {
-            if (trace.expansions_used == expansion_limit || InputRepairBudget::stopped())
-            {
-                trace.cancelled = trace.budget_exhausted = true;
-                break;
-            }
-            trace.cancelled = trace.budget_exhausted = false;
+            trace.cancelled = trace.budget_exhausted = true;
+            break;
         }
+        if (InputRepairBudget::stopped() || docking.searchStopped())
+        {
+            trace.cancelled = true;
+            break;
+        }
+        trace.cancelled = false;
     }
 
     trace.timed_out = timed_out && !trace.success;
     trace.expanded = total_expanded;
+    trace.expansions_used = total_expansions_used;
     trace.edge_checks = total_edge_checks;
     trace.failed_states = total_failed_states;
     trace.failure_cache_hits = total_failure_cache_hits;

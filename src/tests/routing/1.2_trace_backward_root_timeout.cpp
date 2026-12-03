@@ -42,9 +42,9 @@ void case12RootTimeout()
                 ++alternate_probes;
                 return true;
             },
-            [&] { return stage_cancelled; }, nullptr, nullptr, 8);
+            [&] { return stage_cancelled; }, nullptr, nullptr, 1);
     };
-    // Trace two Grounding ingresses with separate timers and one expansion allowance.
+    // Trace two Grounding ingresses with separate timers and expansion allowances.
     // Called by case12RootTimeout() for a root timeout and a stage cancellation.
 
     const auto recovered = search();

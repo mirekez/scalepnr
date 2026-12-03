@@ -2155,13 +2155,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             // This also covers several exits from one mapped driver LOCAL.
             traced = routeForwardToPlacement(starts, nearby, nearby_limit,
                 nullptr, {}, sink_aim, nullptr, nullptr, prefix_size,
-                RouteSearchEngine::moving_destination, 1, true);
+                RouteSearchEngine::moving_destination, 1, forward_expansion_limit != 0);
             charge_forward_work(traced.expansions_used);
         }
         if (!traced.success && !traced.cancelled && !immediate_only)
         {
-            const size_t remaining = forward_expansion_limit ? forward_expansions_left
-                : traced.max_expansions - traced.expansions_used;
+            const size_t remaining = forward_expansion_limit
+                ? forward_expansions_left : traced.max_expansions;
             if (remaining == 0)
             {
                 traced.cancelled = traced.budget_exhausted = true;
@@ -2179,7 +2179,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         ? &std::cout
                         : nullptr,
                     nullptr, prefix_size,
-                    RouteSearchEngine::moving_destination, hop_limit, true);
+                    RouteSearchEngine::moving_destination, hop_limit, forward_expansion_limit != 0);
                 charge_forward_work(deeper.expansions_used);
                 deeper.expanded += traced.expanded;
                 deeper.edge_checks += traced.edge_checks;
@@ -2261,13 +2261,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         suffix.max_hops = fixed_trace_budget;
         const size_t work_limit = forward_expansion_limit ? forward_expansions_left
                                                           : suffix.max_expansions;
+        size_t work_used = 0;
         for (bool short_probe : {true, false})
         {
             if (short_probe && direct_grounding_only)
                 continue;
             for (size_t anchor = 0; anchor < starts.size(); ++anchor)
             {
-                if (suffix.expansions_used >= work_limit ||
+                if (work_used >= work_limit ||
                     (suffix.cancelled && !suffix.budget_exhausted))
                     break;
                 const auto [tile, node, type] = starts[anchor];
@@ -2278,7 +2279,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         {
                             const bool needs_terminal_landing = direct_grounding_only ||
                                 tile->cb.src_deadend.nodes.testBit(takeoff.jump);
-                            if (suffix.expansions_used >= work_limit ||
+                            if (work_used >= work_limit ||
                                 (suffix.cancelled && !suffix.budget_exhausted) ||
                                 (needs_terminal_landing &&
                                  std::ranges::find(targets, &landing) == targets.end()))
@@ -2289,13 +2290,15 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                 return false;
                             // Let every exact landing try a short trace before one
                             // landing can spend the remaining shared allowance.
-                            const size_t remaining = work_limit - suffix.expansions_used;
-                            suffix.max_expansions = suffix.expansions_used +
-                                (short_probe ? std::min(remaining, fixed_trace_budget) : remaining);
+                            const size_t remaining = work_limit - work_used;
+                            suffix.max_expansions = short_probe
+                                ? std::min(remaining, fixed_trace_budget) : remaining;
                             const bool grounded = direct_grounding_only
                                 ? probe_terminal(landing, takeoff.dst,
                                     landing.cb.dst_busy.nodes.testBit(takeoff.dst), suffix.fragments)
                                 : suffix.run(&landing, fpga::CB_NODE_DST, takeoff.dst, sink_aim, 1);
+                            if (!direct_grounding_only)
+                                work_used += suffix.expansions_used;
                             if (!grounded || suffix.fragments.empty())
                                 return false;
                             auto &first = suffix.fragments.front();
@@ -2319,12 +2322,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 result.success = true;
                 result.fragments = std::move(suffix.fragments);
                 suffix_leased = true;
-                charge_forward_work(suffix.expansions_used);
+                charge_forward_work(work_used);
                 return true;
             }
         }
 
-        charge_forward_work(suffix.expansions_used);
+        charge_forward_work(work_used);
         if (suffix.cancelled && !suffix.budget_exhausted)
             result.cancelled = true;
         return false;
@@ -4416,6 +4419,7 @@ bool RouteDesign::sinkMoving(
         uint64_t move_scan_support_ns = 0;
         size_t move_scan_placed_candidates = 0;
         TraceRouteForward forward;
+        bool routing_placed_sink = false;
         std::vector<fpga::RouteCutNode> selected_takeoff_releases;
         Tile *reached_tile = nullptr;
         int reached_dst = -1;
@@ -4488,7 +4492,8 @@ bool RouteDesign::sinkMoving(
                 return false;
             }
 
-            if (placementWasTried(tried, inst->tile->coord, inst->pos))
+            if (!routing_placed_sink &&
+                placementWasTried(tried, inst->tile->coord, inst->pos))
             {
                 placement_reject_reason = "position already tried";
                 ++move_reject_tried;
@@ -4723,8 +4728,15 @@ bool RouteDesign::sinkMoving(
         };
 
         RouteDiagnostic::DeadendReplay replay_deadends;
-        auto scan_move_candidate = [&]()
+        // Trace to a packable sink or to the exact placement selected by the first trace.
+        // Called by the two sinkMoving() passes and the failed-candidate replay.
+        auto scan_move_candidate = [&](bool fixed_sink = false)
         {
+            routing_placed_sink = fixed_sink;
+            const Coord aim = fixed_sink ? inst->tile->coord : old_coord;
+            const auto fixed_targets = fixed_sink
+                ? routeTileCandidates(*inst, route_task.to_port, false)
+                : std::vector<Tile *>{};
             if (!replaying)
                 replay_deadends.learned.clear();
             replay_deadends.replaying = replaying;
@@ -4736,6 +4748,14 @@ bool RouteDesign::sinkMoving(
                 reached_tile = &tile;
                 reached_dst = dst;
                 reached_owned = owned;
+                if (fixed_sink)
+                {
+                    if (!accept_move_placement(takeoff))
+                        return false;
+                    terminal = selected_terminal;
+                    return true;
+                }
+
                 if (packing_trace_enabled())
                 {
                     std::ostringstream details;
@@ -5116,7 +5136,8 @@ bool RouteDesign::sinkMoving(
 
             Docking docking{probe};
             docking.search_cancel = &move_search_cancelled;
-            docking.inspect_ineligible_arrivals = true;
+            docking.inspect_ineligible_arrivals = !fixed_sink;
+            docking.terminal_tiles = fixed_targets;
             auto placement_resource = [&](const Tile &resource)
             {
                 return (&resource != old_tile || retrying_connections) && resource.tile_type &&
@@ -5128,6 +5149,8 @@ bool RouteDesign::sinkMoving(
 
             docking.placement_allowed = [&](Tile &route_tile)
             {
+                if (fixed_sink)
+                    return std::ranges::find(fixed_targets, &route_tile) != fixed_targets.end();
                 if (placement_resource(route_tile) && can_pack_at_resource(route_tile))
                     return true;
                 for (Tile *resource : route_tile.attached_resource_tiles)
@@ -5140,16 +5163,16 @@ bool RouteDesign::sinkMoving(
             auto trace_anchors = [&](const RouteStartNodes &starts,
                                      size_t first = 0)
             {
-                const auto run = [&](size_t allowance, size_t hops, bool share)
+                const auto run = [&](size_t hops, Coord trace_aim)
                 {
                     return routeForwardToPlacement(
-                        starts, docking, allowance, decisions, observe, old_coord,
+                        starts, docking, 0, decisions, observe, trace_aim,
                         nullptr, replay_failed_candidates ? &replay_deadends : nullptr,
                         [&](size_t index)
                         {
                             return &starts == &source_starts
                                        ? 0 : branch_prefixes[first + index].size();
-                        }, RouteSearchEngine::moving_destination, hops, share);
+                        }, RouteSearchEngine::moving_destination, hops);
                 };
 
                 TraceRouteForward nearby;
@@ -5158,14 +5181,26 @@ bool RouteDesign::sinkMoving(
                 if (!replaying && !starts.empty())
                 {
                     docking.inspect_ineligible_arrivals = false;
-                    nearby = run(nearby.max_expansions, 1, true);
-                    docking.inspect_ineligible_arrivals = true;
+                    nearby = run(1, aim);
+                    docking.inspect_ineligible_arrivals = !fixed_sink;
                     if (nearby.success || nearby.cancelled)
                         return nearby;
                 }
 
-                auto deeper = run(nearby.max_expansions - nearby.expansions_used,
-                                  std::numeric_limits<size_t>::max(), false);
+                auto deeper = run(std::numeric_limits<size_t>::max(), aim);
+                // The original heading can reach this same placement from a different exit.
+                if (fixed_sink && !deeper.success && !deeper.cancelled && old_coord != aim)
+                {
+                    auto alternate = run(std::numeric_limits<size_t>::max(), old_coord);
+                    alternate.expansions_used += deeper.expansions_used;
+                    alternate.expanded += deeper.expanded;
+                    alternate.edge_checks += deeper.edge_checks;
+                    alternate.tile_visit_rejects += deeper.tile_visit_rejects;
+                    alternate.failed_states += deeper.failed_states;
+                    alternate.failure_cache_hits += deeper.failure_cache_hits;
+                    alternate.snapshot_lookup_checks += deeper.snapshot_lookup_checks;
+                    deeper = std::move(alternate);
+                }
                 deeper.expansions_used += nearby.expansions_used;
                 deeper.expanded += nearby.expanded;
                 deeper.edge_checks += nearby.edge_checks;
@@ -5231,7 +5266,7 @@ bool RouteDesign::sinkMoving(
                 suffix.max_expansions = work_left;
                 suffix.max_hops = 2 * dockingHopLimit(fpga::GROUNDING_RADIUS);
                 const bool found = suffix.run(&landing, fpga::CB_NODE_DST, takeoff.jump.dst,
-                                              old_coord, 1);
+                                              aim, 1);
                 work_left -= std::min(work_left, suffix.expansions_used);
                 forward.expanded += suffix.expanded;
                 terminal = std::move(suffix.fragments);
@@ -5252,7 +5287,7 @@ bool RouteDesign::sinkMoving(
                     const auto [tile, node, type] = starts[anchor];
                     if (!tile || (type == fpga::CB_NODE_DST && !fanout_preemption_enabled))
                         continue;
-                    if (!visitTakeoffJumps(*this, *tile, node, type, old_coord,
+                    if (!visitTakeoffJumps(*this, *tile, node, type, aim,
                         [&](const Wire &takeoff, Tile &landing)
                         {
                             if (suffix_work_left ? *suffix_work_left == 0 : !docking.canPlaceIn(landing))
@@ -5266,10 +5301,12 @@ bool RouteDesign::sinkMoving(
                                 ? trace_takeoff_suffix(landing, proof, *suffix_work_left, terminal)
                                 : probe(landing, takeoff.dst,
                                         landing.cb.dst_busy.nodes.testBit(takeoff.dst), terminal, &proof);
-                            if (!grounded && !new_tile)
+                            if (!grounded && (fixed_sink || !new_tile))
                                 return false;
                             if (!grounded || terminal.empty())
                             {
+                                if (fixed_sink)
+                                    return false;
                                 unplace_detached_passthroughs("takeoff-needs-its-own-grounding");
                                 unplace_move_cluster("takeoff-needs-its-own-grounding");
                                 new_tile = nullptr;
@@ -5354,7 +5391,7 @@ bool RouteDesign::sinkMoving(
             return forward.success;
         };
 
-        if (scan_move_candidate())
+        if (scan_move_candidate(false))
         {
             bool candidate_remains_placed =
                 inst->tile.peer == new_tile && inst->pos == new_pos;
@@ -5377,6 +5414,21 @@ bool RouteDesign::sinkMoving(
 
             else
             {
+                const size_t placement_fragments = forward.fragments.size();
+                forward = {};
+                selected_terminal.clear();
+                selected_borrowed_terminal.clear();
+                selected_takeoff_releases.clear();
+                if (!scan_move_candidate(true))
+                {
+                    restore_move_cluster();
+                    restore_detached_passthroughs();
+                    set_fail("fixed sink routing failed after selecting placement");
+                    return false;
+                }
+                PNR_LOG1("ROUT",
+                         "Moving sink fixed route: net='{}', placement_fragments={}, routed_fragments={}",
+                         route_task.net_name, placement_fragments, forward.fragments.size());
                 tried.push_back(placementKey(new_tile->coord, new_pos));
                 move_failed_scans.erase(inst_key);
                 if (moving_debug)
@@ -8292,6 +8344,7 @@ bool RouteDesign::driverMoving(
         int reverse_radius = std::max(12, search_distance + 12);
         BackwardTakeoffRoute backward_route;
         std::optional<TrunkGrounding> occupied_grounding;
+        size_t placement_fragments = 0;
         size_t reverse_expanded = 0;
         size_t reverse_incoming_edges = 0;
         size_t reverse_near_source_edges = 0;
@@ -8309,641 +8362,679 @@ bool RouteDesign::driverMoving(
             std::vector<fpga::ElementPackingChoice> placements;
         };
 
-        std::unordered_map<Tile *, std::vector<CandidatePosition>>
-            candidates_by_route_tile;
-        std::optional<fpga::PinLookupCache> pin_lookup_cache;
-        if (!fpga::PinLookupCache::active() &&
-            !std::getenv("SCALEPNR_ENDPOINT_DEBUG"))
-            pin_lookup_cache.emplace();
-
-        std::vector<FixedDriverTakeoff> fixed_takeoffs;
-        if (fixed_driver && !retrying_parent_placement &&
-            std::ranges::all_of(cluster, [&](const rtl::Inst *member)
-            {
-                return member->tile.peer == old_tile && member->pos >= 0;
-            }))
+        // Search for a driver placement or route from the exact placement already installed.
+        // Called by driverMoving() before relocation and again before leasing the fixed trunk.
+        const auto search_trunk = [&](bool fixed_placement,
+                                      std::span<rtl::Inst *const> detached_cluster = {})
         {
-            for (Tile *tile : routeTileCandidates(*task.from, task.from_port, true))
-            {
-                NodeMask locals = routeTileEndpointNodes(*tile, *task.from, task.from_port, true);
-                NodeMask foreign_locals;
-                locals.for_each_set_bit([&](int local)
+            backward_route = {};
+            occupied_grounding.reset();
+            Tile *driver_resource = fixed_placement ? selected_resource : old_tile;
+            std::unordered_map<Tile *, std::vector<CandidatePosition>>
+                candidates_by_route_tile;
+            std::optional<fpga::PinLookupCache> pin_lookup_cache;
+            if (!fpga::PinLookupCache::active() &&
+                !std::getenv("SCALEPNR_ENDPOINT_DEBUG"))
+                pin_lookup_cache.emplace();
+
+            std::vector<FixedDriverTakeoff> fixed_takeoffs;
+            if ((fixed_driver || fixed_placement) &&
+                (fixed_placement || !retrying_parent_placement) &&
+                std::ranges::all_of(cluster, [&](const rtl::Inst *member)
                 {
-                    if (sourceLocalOwnedByDifferentEndpoint(*tile, local, *task.from,
-                                                            task.from_port, task.net))
-                        foreign_locals.setBit(local);
-                    return false;
-                });
-                locals &= ~foreign_locals;
-                if (locals != NodeMask{})
-                    fixed_takeoffs.push_back({tile, locals});
-            }
-
-        }
-
-        Coord source_hint = old_coord;
-        // Probe each reached reverse layer before expanding another one.
-        // Candidates within that layer prefer the old source, without excluding
-        // distant tiles.
-        for (Tile *target_tile : routeTileCandidates(
-                 *task.to, task.to_port, false, &source_hint))
-        {
-            if (!target_tile)
+                    return member->tile.peer == driver_resource && member->pos >= 0;
+                }))
             {
-                continue;
-            }
-
-            NodeMask pin_nodes = routeTileInputNodes(
-                *target_tile, *task.to, task.to_port);
-            selected_resource = nullptr;
-            selected_pos = -1;
-            // The existing packed position is globally preferable to
-            // relocation. Probe it as soon as its attached route tile
-            // reaches the reverse walk.
-            auto current_placement_probe =
-                [&](Tile &route_tile, int src,
-                    BackwardTakeoffChoice &choice)
-            {
-                choice.counts_toward_probe_limit = false;
-                if (retrying_parent_placement)
-                    return false;
-                bool owns_old_resource =
-                    &route_tile == old_tile ||
-                    std::find(
-                        route_tile.attached_resource_tiles.begin(),
-                        route_tile.attached_resource_tiles.end(),
-                        old_tile) !=
-                        route_tile.attached_resource_tiles.end();
-                if (!owns_old_resource || !task.from->tile.peer ||
-                    &*task.from->tile != old_tile ||
-                    task.from->pos < 0 || source->pos < 0)
+                for (Tile *tile : routeTileCandidates(*task.from, task.from_port, true))
                 {
-                    return false;
+                    NodeMask locals = routeTileEndpointNodes(*tile, *task.from, task.from_port, true);
+                    NodeMask foreign_locals;
+                    locals.for_each_set_bit([&](int local)
+                    {
+                        if (sourceLocalOwnedByDifferentEndpoint(*tile, local, *task.from,
+                                                                task.from_port, task.net))
+                            foreign_locals.setBit(local);
+                        return false;
+                    });
+                    locals &= ~foreign_locals;
+                    if (locals != NodeMask{})
+                        fixed_takeoffs.push_back({tile, locals});
                 }
 
-                std::vector<fpga::ElementPackingChoice> placements;
-                placements.reserve(cluster.size());
-                // Replacing a retained trunk can repack this same placement.
-                // Its dedicated inputs must be installed before their mux.
-                for (rtl::Inst *member : packing_order)
+            }
+
+            Coord source_hint = driver_resource->coord;
+            // Probe each reached reverse layer before expanding another one.
+            // Candidates within that layer prefer the old source, without excluding
+            // distant tiles.
+            for (Tile *target_tile : routeTileCandidates(
+                     *task.to, task.to_port, false, &source_hint))
+            {
+                if (!target_tile)
                 {
-                    if (!member || !member->tile.peer ||
-                        &*member->tile != old_tile || member->pos < 0)
+                    continue;
+                }
+
+                NodeMask pin_nodes = routeTileInputNodes(
+                    *target_tile, *task.to, task.to_port);
+                if (!fixed_placement)
+                {
+                    selected_resource = nullptr;
+                    selected_pos = -1;
+                }
+                // The existing packed position is globally preferable to
+                // relocation. Probe it as soon as its attached route tile
+                // reaches the reverse walk.
+                auto current_placement_probe =
+                    [&](Tile &route_tile, int src,
+                        BackwardTakeoffChoice &choice)
+                {
+                    choice.counts_toward_probe_limit = false;
+                    if (fixed_placement || retrying_parent_placement)
+                        return false;
+                    bool owns_old_resource =
+                        &route_tile == old_tile ||
+                        std::find(
+                            route_tile.attached_resource_tiles.begin(),
+                            route_tile.attached_resource_tiles.end(),
+                            old_tile) !=
+                            route_tile.attached_resource_tiles.end();
+                    if (!owns_old_resource || !task.from->tile.peer ||
+                        &*task.from->tile != old_tile ||
+                        task.from->pos < 0 || source->pos < 0)
                     {
                         return false;
                     }
 
-                    placements.push_back({member, member->pos});
-                }
-
-                BackwardTakeoffChoice current_takeoff;
-                if (!routeOutTry(*task.from, *old_tile, task.from->pos,
-                                 task.from_port, route_tile, src,
-                                 current_takeoff, &last_probe_failure,
-                                 nullptr))
-                {
-                    choice = current_takeoff;
-                    return false;
-                }
-
-                selected_resource = old_tile;
-                selected_pos = source->pos;
-                selected_placements = std::move(placements);
-                choice = current_takeoff;
-                return true;
-            };
-
-            auto candidate_positions = [&](Tile &route_tile)
-                -> const std::vector<CandidatePosition> &
-            {
-                auto [known, inserted] =
-                    candidates_by_route_tile.try_emplace(&route_tile);
-                if (inserted)
-                {
-                    std::vector<Tile *> resource_candidates;
-                    auto append_resource = [&](Tile *candidate)
+                    std::vector<fpga::ElementPackingChoice> placements;
+                    placements.reserve(cluster.size());
+                    // Replacing a retained trunk can repack this same placement.
+                    // Its dedicated inputs must be installed before their mux.
+                    for (rtl::Inst *member : packing_order)
                     {
-                        if (candidate &&
-                            std::find(resource_candidates.begin(),
-                                      resource_candidates.end(),
-                                      candidate) ==
-                                resource_candidates.end())
+                        if (!member || !member->tile.peer ||
+                            &*member->tile != old_tile || member->pos < 0)
                         {
-                            resource_candidates.push_back(candidate);
+                            return false;
                         }
 
-                    };
-
-                    append_resource(&route_tile);
-                    for (Tile *attached :
-                         route_tile.attached_resource_tiles)
-                    {
-                        append_resource(attached);
+                        placements.push_back({member, member->pos});
                     }
 
-                    for (Tile *candidate : resource_candidates)
+                    BackwardTakeoffChoice current_takeoff;
+                    if (!routeOutTry(*task.from, *old_tile, task.from->pos,
+                                     task.from_port, route_tile, src,
+                                     current_takeoff, &last_probe_failure,
+                                     nullptr))
                     {
-                        if (routeStageSearchCancelled())
-                        {
-                            break;
-                        }
+                        choice = current_takeoff;
+                        return false;
+                    }
 
-                        ++candidate_tiles_probed;
-                        if (auto *trace =
-                                fpga::RouteSearchTrace::current)
-                            trace->stream()
-                                << "SOURCE_PACKING_PREVIEW tile=("
-                                << candidate->coord.x << ','
-                                << candidate->coord.y << ")\n";
-                        if (candidate == old_tile && !retrying_parent_placement)
+                    selected_resource = old_tile;
+                    selected_pos = source->pos;
+                    selected_placements = std::move(placements);
+                    choice = current_takeoff;
+                    return true;
+                };
+
+                auto candidate_positions = [&](Tile &route_tile)
+                    -> const std::vector<CandidatePosition> &
+                {
+                    auto [known, inserted] =
+                        candidates_by_route_tile.try_emplace(&route_tile);
+                    if (inserted && fixed_placement)
+                    {
+                        if (std::ranges::any_of(fixed_takeoffs, [&](const FixedDriverTakeoff &takeoff)
+                            { return takeoff.tile == &route_tile; }))
+                            known->second.push_back({selected_resource, selected_pos,
+                                                     task.from->pos, selected_placements});
+                        return known->second;
+                    }
+                    if (inserted)
+                    {
+                        std::vector<Tile *> resource_candidates;
+                        auto append_resource = [&](Tile *candidate)
                         {
-                            std::vector<fpga::ElementPackingChoice>
-                                placements;
-                            bool complete = true;
-                            for (rtl::Inst *member : packing_order)
+                            if (candidate &&
+                                std::find(resource_candidates.begin(),
+                                          resource_candidates.end(),
+                                          candidate) ==
+                                    resource_candidates.end())
                             {
-                                if (!member || !member->tile.peer ||
-                                    &*member->tile != candidate ||
-                                    member->pos < 0)
-                                {
-                                    complete = false;
-                                    break;
-                                }
-
-                                placements.push_back(
-                                    {member, member->pos});
+                                resource_candidates.push_back(candidate);
                             }
 
-                            if (complete && task.from->tile.peer &&
-                                &*task.from->tile == candidate &&
-                                task.from->pos >= 0 && source->pos >= 0)
-                            {
-                                ++candidate_positions_found;
-                                known->second.push_back(
-                                    {candidate, source->pos,
-                                     task.from->pos,
-                                     std::move(placements)});
-                            }
-
-                        }
-
-                        // The current lane has first priority. Other movable lanes in
-                        // the same resource Tile can expose a different output LOCAL.
-                        if (keep_driver_placement || (candidate == old_tile && fixed_driver) ||
-                            !candidate || !candidate->tile_type || candidate->tile_type->elements.empty())
-                        {
-                            continue;
-                        }
-
-                        struct SavedPlacement
-                        {
-                            rtl::Inst *inst = nullptr;
-                            Referable<Tile> *tile = nullptr;
-                            Coord coord;
-                            int pos = -1;
                         };
 
-                        const int current_endpoint_pos = task.from->pos;
-                        std::vector<SavedPlacement> saved;
-                        saved.reserve(cluster.size());
-                        for (rtl::Inst *member : cluster)
+                        append_resource(&route_tile);
+                        for (Tile *attached :
+                             route_tile.attached_resource_tiles)
                         {
-                            saved.push_back({member, member->tile.peer,
-                                             member->coord,
-                                             member->pos});
-                            member->tile.clear();
-                            member->pos = -1;
+                            append_resource(attached);
                         }
 
-                        if (candidate == old_tile)
-                            candidate->invalidatePlacementCaches();
-                        fpga::ElementPackingPreview preview(*candidate);
-                        for (int endpoint_pos :
-                             candidate->candidatePositions(task.from))
+                        for (Tile *candidate : resource_candidates)
                         {
-                            if (candidate == old_tile && endpoint_pos == current_endpoint_pos)
-                                continue;
-                            const auto checkpoint = preview.checkpoint();
-                            const fpga::ElementPackingChoice endpoint{
-                                task.from, endpoint_pos};
-                            // A driver with dedicated inputs can only be
-                            // admitted after its upstream members are packed.
-                            if (!movingPackingFits(*candidate, preview, packing_order,
-                                                   0, {}, &endpoint, true))
+                            if (routeStageSearchCancelled())
                             {
-                                if (debug_source())
+                                break;
+                            }
+
+                            ++candidate_tiles_probed;
+                            if (auto *trace =
+                                    fpga::RouteSearchTrace::current)
+                                trace->stream()
+                                    << "SOURCE_PACKING_PREVIEW tile=("
+                                    << candidate->coord.x << ','
+                                    << candidate->coord.y << ")\n";
+                            if (candidate == old_tile && !retrying_parent_placement)
+                            {
+                                std::vector<fpga::ElementPackingChoice>
+                                    placements;
+                                bool complete = true;
+                                for (rtl::Inst *member : packing_order)
+                                {
+                                    if (!member || !member->tile.peer ||
+                                        &*member->tile != candidate ||
+                                        member->pos < 0)
+                                    {
+                                        complete = false;
+                                        break;
+                                    }
+
+                                    placements.push_back(
+                                        {member, member->pos});
+                                }
+
+                                if (complete && task.from->tile.peer &&
+                                    &*task.from->tile == candidate &&
+                                    task.from->pos >= 0 && source->pos >= 0)
+                                {
+                                    ++candidate_positions_found;
+                                    known->second.push_back(
+                                        {candidate, source->pos,
+                                         task.from->pos,
+                                         std::move(placements)});
+                                }
+
+                            }
+
+                            // The current lane has first priority. Other movable lanes in
+                            // the same resource Tile can expose a different output LOCAL.
+                            if (keep_driver_placement || (candidate == old_tile && fixed_driver) ||
+                                !candidate || !candidate->tile_type || candidate->tile_type->elements.empty())
+                            {
+                                continue;
+                            }
+
+                            struct SavedPlacement
+                            {
+                                rtl::Inst *inst = nullptr;
+                                Referable<Tile> *tile = nullptr;
+                                Coord coord;
+                                int pos = -1;
+                            };
+
+                            const int current_endpoint_pos = task.from->pos;
+                            std::vector<SavedPlacement> saved;
+                            saved.reserve(cluster.size());
+                            for (rtl::Inst *member : cluster)
+                            {
+                                saved.push_back({member, member->tile.peer,
+                                                 member->coord,
+                                                 member->pos});
+                                member->tile.clear();
+                                member->pos = -1;
+                            }
+
+                            if (candidate == old_tile)
+                                candidate->invalidatePlacementCaches();
+                            fpga::ElementPackingPreview preview(*candidate);
+                            for (int endpoint_pos :
+                                 candidate->candidatePositions(task.from))
+                            {
+                                if (candidate == old_tile && endpoint_pos == current_endpoint_pos)
+                                    continue;
+                                const auto checkpoint = preview.checkpoint();
+                                const fpga::ElementPackingChoice endpoint{
+                                    task.from, endpoint_pos};
+                                // A driver with dedicated inputs can only be
+                                // admitted after its upstream members are packed.
+                                if (!movingPackingFits(*candidate, preview, packing_order,
+                                                       0, {}, &endpoint, true))
+                                {
+                                    if (debug_source())
+                                        PNR_LOG1(
+                                            "ROUT",
+                                            "source packing reject: "
+                                            "net='{}' resource=({},{})/{} "
+                                            "reason=cluster_conflict",
+                                            task.net_name,
+                                            candidate->coord.x,
+                                            candidate->coord.y,
+                                            endpoint_pos);
+                                    continue;
+                                }
+
+                                std::vector<fpga::ElementPackingChoice> placements;
+                                placements.reserve(packing_order.size());
+                                for (auto *member : packing_order)
+                                    placements.push_back({member, member->pos});
+
+                                auto source_choice = std::find_if(
+                                    placements.begin(), placements.end(),
+                                    [&](const fpga::ElementPackingChoice
+                                            &choice)
+                                    { return choice.inst == source; });
+                                bool complete_cluster =
+                                    pnr::routeFirstClusterPlacementComplete(
+                                        cluster, placements,
+                                        [](const fpga::ElementPackingChoice
+                                               &choice)
+                                        { return choice.inst; });
+                                if (complete_cluster &&
+                                    source_choice != placements.end() &&
+                                    !placementWasTried(
+                                        move_tried_placements
+                                            [source_cluster_key],
+                                        candidate->coord,
+                                        source_choice->pos))
+                                {
+                                    ++candidate_positions_found;
+                                    known->second.push_back(
+                                        {candidate, source_choice->pos,
+                                         endpoint_pos, placements});
+                                }
+
+                                else if (debug_source())
+                                {
                                     PNR_LOG1(
                                         "ROUT",
-                                        "source packing reject: "
-                                        "net='{}' resource=({},{})/{} "
-                                        "reason=cluster_conflict",
-                                        task.net_name,
-                                        candidate->coord.x,
-                                        candidate->coord.y,
-                                        endpoint_pos);
-                                continue;
+                                        "source packing reject: net='{}' "
+                                        "resource=({},{})/{} reason={}",
+                                        task.net_name, candidate->coord.x,
+                                        candidate->coord.y, endpoint_pos,
+                                        !complete_cluster ||
+                                                source_choice ==
+                                                    placements.end()
+                                            ? "incomplete_cluster"
+                                            : "placement_already_tried");
+                                }
+
+                                preview.rollback(checkpoint);
                             }
 
-                            std::vector<fpga::ElementPackingChoice> placements;
-                            placements.reserve(packing_order.size());
-                            for (auto *member : packing_order)
-                                placements.push_back({member, member->pos});
-
-                            auto source_choice = std::find_if(
-                                placements.begin(), placements.end(),
-                                [&](const fpga::ElementPackingChoice
-                                        &choice)
-                                { return choice.inst == source; });
-                            bool complete_cluster =
-                                pnr::routeFirstClusterPlacementComplete(
-                                    cluster, placements,
-                                    [](const fpga::ElementPackingChoice
-                                           &choice)
-                                    { return choice.inst; });
-                            if (complete_cluster &&
-                                source_choice != placements.end() &&
-                                !placementWasTried(
-                                    move_tried_placements
-                                        [source_cluster_key],
-                                    candidate->coord,
-                                    source_choice->pos))
+                            for (const SavedPlacement &old : saved)
                             {
-                                ++candidate_positions_found;
-                                known->second.push_back(
-                                    {candidate, source_choice->pos,
-                                     endpoint_pos, placements});
+                                old.inst->tile.clear();
+                                if (old.tile)
+                                {
+                                    old.inst->tile.set(old.tile);
+                                }
+
+                                old.inst->coord = old.coord;
+                                old.inst->pos = old.pos;
                             }
 
-                            else if (debug_source())
-                            {
-                                PNR_LOG1(
-                                    "ROUT",
-                                    "source packing reject: net='{}' "
-                                    "resource=({},{})/{} reason={}",
-                                    task.net_name, candidate->coord.x,
-                                    candidate->coord.y, endpoint_pos,
-                                    !complete_cluster ||
-                                            source_choice ==
-                                                placements.end()
-                                        ? "incomplete_cluster"
-                                        : "placement_already_tried");
-                            }
-
-                            preview.rollback(checkpoint);
-                        }
-
-                        for (const SavedPlacement &old : saved)
-                        {
-                            old.inst->tile.clear();
-                            if (old.tile)
-                            {
-                                old.inst->tile.set(old.tile);
-                            }
-
-                            old.inst->coord = old.coord;
-                            old.inst->pos = old.pos;
                         }
 
                     }
 
-                }
+                    return known->second;
+                };
 
-                return known->second;
-            };
-
-            const BackwardTerminalIngress *projected_grounding = nullptr;
-            auto placement_probe =
-                [&](Tile &route_tile, int src,
-                    BackwardTakeoffChoice &choice,
-                    Tile *takeoff_landing = nullptr, int landing_dst = -1,
-                    bool current_only = false)
-            {
-                // Numeric reverse frontiers without a packable source
-                // location are cheap skips, not failed
-                // placement/takeoff probes.
-                choice.counts_toward_probe_limit = false;
-                if (routeStageSearchCancelled())
+                const BackwardTerminalIngress *projected_grounding = nullptr;
+                auto placement_probe =
+                    [&](Tile &route_tile, int src,
+                        BackwardTakeoffChoice &choice,
+                        Tile *takeoff_landing = nullptr, int landing_dst = -1,
+                        bool current_only = false)
                 {
-                    return false;
-                }
-
-                const auto &positions = candidate_positions(route_tile);
-
-                if (debug_source())
-                {
-                    PNR_LOG1("ROUT",
-                             "source placement candidates: net='{}' "
-                             "route_tile=({},{}) "
-                             "src={} positions={}",
-                             task.net_name, route_tile.coord.x,
-                             route_tile.coord.y, src, positions.size());
-                }
-
-                for (const CandidatePosition &candidate_pos : positions)
-                {
-                    if (!candidate_pos.tile ||
-                        candidate_pos.source_pos < 0 ||
-                        candidate_pos.endpoint_pos < 0)
+                    // Numeric reverse frontiers without a packable source
+                    // location are cheap skips, not failed
+                    // placement/takeoff probes.
+                    choice.counts_toward_probe_limit = false;
+                    if (routeStageSearchCancelled())
                     {
-                        continue;
+                        return false;
                     }
 
-                    if (current_only && (candidate_pos.tile != old_tile ||
-                        candidate_pos.source_pos != old_pos ||
-                        candidate_pos.endpoint_pos != task.from->pos))
-                        continue;
+                    const auto &positions = candidate_positions(route_tile);
 
-                    BackwardTakeoffChoice candidate_takeoff;
-                    if (!routeOutTry(
-                            *task.from, *candidate_pos.tile,
-                            candidate_pos.endpoint_pos, task.from_port,
-                            route_tile, src, candidate_takeoff,
-                            &last_probe_failure, nullptr, takeoff_landing != nullptr))
-                    {
-                        if (debug_source())
-                        {
-                            PNR_LOG1(
-                                "ROUT",
-                                "routeDesign source takeoff candidate "
-                                "reject: "
-                                "source='{}', resource=({},{}) "
-                                "source_pos={} "
-                                "endpoint_pos={} route_tile=({},{}) "
-                                "src={} reason='{}' "
-                                "counts_toward_limit={}",
-                                task.from->makeName(FULL_NAME_LIMIT),
-                                candidate_pos.tile->coord.x,
-                                candidate_pos.tile->coord.y,
-                                candidate_pos.source_pos,
-                                candidate_pos.endpoint_pos,
-                                route_tile.coord.x, route_tile.coord.y,
-                                src, last_probe_failure,
-                                candidate_takeoff
-                                    .counts_toward_probe_limit);
-                        }
-
-                        choice = candidate_takeoff;
-                        continue;
-                    }
-
-                    NodeMask takeoff_locals, takeoff_joints;
-                    takeoff_locals.setBit(candidate_takeoff.local);
-                    takeoff_joints.setBit(candidate_takeoff.joint);
-                    takeoff_joints.setBit(candidate_takeoff.joint2);
-                    for (const Wire &edge : candidate_takeoff.local_edges)
-                    {
-                        if (edge.to_node_type == fpga::CB_NODE_LOCAL)
-                            takeoff_locals.setBit(edge.to_node);
-                        else if (edge.to_node_type == fpga::CB_NODE_JOINT)
-                            takeoff_joints.setBit(edge.to_node);
-                    }
-
-                    // Packing choices survive several reverse paths. Check
-                    // their Const inputs against the suffix leased right now.
-                    if (!std::ranges::all_of(candidate_pos.placements, [&](const auto &placement)
-                        {
-                            return fpga::constantInputsAvailableForPlacement(
-                                *candidate_pos.tile, *placement.inst, placement.pos,
-                                route_tile, takeoff_locals, takeoff_joints);
-                        }))
-                    {
-                        last_probe_failure = "candidate Const input blocked by trunk";
-                        if (debug_source())
-                            PNR_LOG1("ROUT", "source placement rejected: net='{}' resource=({},{})/{} reason='{}'",
-                                task.net_name, candidate_pos.tile->coord.x, candidate_pos.tile->coord.y,
-                                candidate_pos.source_pos, last_probe_failure);
-                        continue;
-                    }
-
-                    if (takeoff_landing)
-                    {
-                        Wire first;
-                        first.from = route_tile.coord;
-                        first.to = takeoff_landing->coord;
-                        first.local = candidate_takeoff.local;
-                        first.jump = src;
-                        first.dst = landing_dst;
-                        first.joint = candidate_takeoff.joint;
-                        first.joint2 = candidate_takeoff.joint2;
-                        first.pos = ROUTE_POS_SOURCE;
-                        std::vector<fpga::RouteCutNode> released;
-                        // A trace lease has no live owner. An occupied transit
-                        // landing must appear in the cut, unless exact Grounding
-                        // has already proved that it can release this same DST.
-                        const bool traced_landing =
-                            (projected_grounding && projected_grounding->tile == takeoff_landing &&
-                             projected_grounding->dst == landing_dst) ||
-                            fpga::findNetOwnersByNode(
-                                *takeoff_landing, fpga::CB_NODE_DST, landing_dst).empty();
-                        if (!preemptTakeoff(this, first, task, true, &released, true, traced_landing))
-                            continue;
-                    }
-
-                    selected_resource = candidate_pos.tile;
-                    selected_pos = candidate_pos.source_pos;
-                    selected_placements = candidate_pos.placements;
                     if (debug_source())
                     {
                         PNR_LOG1("ROUT",
-                                 "source placement accepted: net='{}' "
-                                 "resource=({},{})/{} "
-                                 "route_tile=({},{}) src={} local={}",
-                                 task.net_name,
-                                 candidate_pos.tile->coord.x,
-                                 candidate_pos.tile->coord.y,
-                                 candidate_pos.source_pos,
-                                 route_tile.coord.x, route_tile.coord.y,
-                                 src, candidate_takeoff.local);
+                                 "source placement candidates: net='{}' "
+                                 "route_tile=({},{}) "
+                                 "src={} positions={}",
+                                 task.net_name, route_tile.coord.x,
+                                 route_tile.coord.y, src, positions.size());
                     }
 
-                    choice = candidate_takeoff;
-                    return true;
-                }
-
-                return false;
-            };
-
-            auto backward_index = backwardDockingIndex(
-                task.to->tile->coord, reverse_radius);
-            const NodeMask reserved = fpga::packedInputJointReservations(
-                *target_tile, task.to, task.to_port);
-            constexpr size_t expansion_limit = moving_trace_budget;
-            const auto run_backward = [&](size_t limit, BackwardBlockedTakeoffProbe blocked = {},
-                                          const BackwardTerminalIngress *grounding = nullptr)
-            {
-                FixedTakeoffPreemptionProbe fixed_preemption;
-                if (blocked && !fixed_takeoffs.empty())
-                    fixed_preemption = [&](const Wire &first, bool traced_landing)
+                    for (const CandidatePosition &candidate_pos : positions)
                     {
-                        std::vector<fpga::RouteCutNode> released;
-                        return preemptTakeoff(this, first, task, true, &released,
-                                              false, traced_landing);
-                    };
-                auto route = traceBackwardToTakeoff(
-                    *target_tile, pin_nodes, old_coord, backward_index,
-                    [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
-                    {
-                        return current_placement_probe(tile, src, choice) ||
-                               placement_probe(tile, src, choice);
-                    },
-                    [&] { return routeStageSearchCancelled(); },
-                    &route_first_states, debug_source() ? &std::cout : nullptr,
-                    limit, [&](Tile &tile)
-                    { return !candidate_positions(tile).empty(); },
-                    RouteSearchEngine::moving_trunk, std::move(blocked), fixed_takeoffs,
-                    std::move(fixed_preemption), grounding, reserved);
-                reverse_expanded += route.expanded;
-                reverse_incoming_edges += route.incoming_edges;
-                reverse_near_source_edges += route.source_neighborhood_edges;
-                reverse_probe_calls += route.probe_calls;
-                reverse_tile_visit_rejects += route.tile_visit_reject_count;
-                if (grounding && debug_source())
-                    PNR_LOG1("ROUT", "occupied Grounding trace: tile=({},{}) dst={} "
-                             "expanded={} incoming={} probes={} limit={} success={}",
-                             target_tile->coord.x, target_tile->coord.y, grounding->dst,
-                             route.expanded, route.incoming_edges, route.probe_calls,
-                             route.expansion_limit_reached, route.success);
-                return route;
-            };
+                        if (!candidate_pos.tile ||
+                            candidate_pos.source_pos < 0 ||
+                            candidate_pos.endpoint_pos < 0)
+                        {
+                            continue;
+                        }
 
-            const BackwardBlockedTakeoffProbe blocked_takeoff =
-                [&](Tile &tile, int src, Tile &landing, int dst, BackwardTakeoffChoice &choice)
-                { return placement_probe(tile, src, choice, &landing, dst); };
-            BackwardBlockedTakeoffProbe blocked_current;
-            if (route_preemption_enabled && !fixed_driver)
-                blocked_current = [&](Tile &tile, int src, Tile &landing, int dst,
-                                      BackwardTakeoffChoice &choice)
-                { return placement_probe(tile, src, choice, &landing, dst, true); };
-            backward_route = run_backward(expansion_limit, std::move(blocked_current));
-            size_t remaining = expansion_limit - backward_route.expansions_used;
-            if (!backward_route.success && remaining && route_preemption_enabled &&
-                !routeStageSearchCancelled())
-            {
-                if (backward_route.free_terminal_ingress)
+                        if (current_only && (candidate_pos.tile != old_tile ||
+                            candidate_pos.source_pos != old_pos ||
+                            candidate_pos.endpoint_pos != task.from->pos))
+                            continue;
+
+                        BackwardTakeoffChoice candidate_takeoff;
+                        if (!routeOutTry(
+                                *task.from, *candidate_pos.tile,
+                                candidate_pos.endpoint_pos, task.from_port,
+                                route_tile, src, candidate_takeoff,
+                                &last_probe_failure, nullptr, takeoff_landing != nullptr))
+                        {
+                            if (debug_source())
+                            {
+                                PNR_LOG1(
+                                    "ROUT",
+                                    "routeDesign source takeoff candidate "
+                                    "reject: "
+                                    "source='{}', resource=({},{}) "
+                                    "source_pos={} "
+                                    "endpoint_pos={} route_tile=({},{}) "
+                                    "src={} reason='{}' "
+                                    "counts_toward_limit={}",
+                                    task.from->makeName(FULL_NAME_LIMIT),
+                                    candidate_pos.tile->coord.x,
+                                    candidate_pos.tile->coord.y,
+                                    candidate_pos.source_pos,
+                                    candidate_pos.endpoint_pos,
+                                    route_tile.coord.x, route_tile.coord.y,
+                                    src, last_probe_failure,
+                                    candidate_takeoff
+                                        .counts_toward_probe_limit);
+                            }
+
+                            choice = candidate_takeoff;
+                            continue;
+                        }
+
+                        NodeMask takeoff_locals, takeoff_joints;
+                        takeoff_locals.setBit(candidate_takeoff.local);
+                        takeoff_joints.setBit(candidate_takeoff.joint);
+                        takeoff_joints.setBit(candidate_takeoff.joint2);
+                        for (const Wire &edge : candidate_takeoff.local_edges)
+                        {
+                            if (edge.to_node_type == fpga::CB_NODE_LOCAL)
+                                takeoff_locals.setBit(edge.to_node);
+                            else if (edge.to_node_type == fpga::CB_NODE_JOINT)
+                                takeoff_joints.setBit(edge.to_node);
+                        }
+
+                        // Packing choices survive several reverse paths. Check
+                        // their Const inputs against the suffix leased right now.
+                        if (!std::ranges::all_of(candidate_pos.placements, [&](const auto &placement)
+                            {
+                                return fpga::constantInputsAvailableForPlacement(
+                                    *candidate_pos.tile, *placement.inst, placement.pos,
+                                    route_tile, takeoff_locals, takeoff_joints);
+                            }))
+                        {
+                            last_probe_failure = "candidate Const input blocked by trunk";
+                            if (debug_source())
+                                PNR_LOG1("ROUT", "source placement rejected: net='{}' resource=({},{})/{} reason='{}'",
+                                    task.net_name, candidate_pos.tile->coord.x, candidate_pos.tile->coord.y,
+                                    candidate_pos.source_pos, last_probe_failure);
+                            continue;
+                        }
+
+                        if (takeoff_landing)
+                        {
+                            Wire first;
+                            first.from = route_tile.coord;
+                            first.to = takeoff_landing->coord;
+                            first.local = candidate_takeoff.local;
+                            first.jump = src;
+                            first.dst = landing_dst;
+                            first.joint = candidate_takeoff.joint;
+                            first.joint2 = candidate_takeoff.joint2;
+                            first.pos = ROUTE_POS_SOURCE;
+                            std::vector<fpga::RouteCutNode> released;
+                            // A trace lease has no live owner. An occupied transit
+                            // landing must appear in the cut, unless exact Grounding
+                            // has already proved that it can release this same DST.
+                            const bool traced_landing =
+                                (projected_grounding && projected_grounding->tile == takeoff_landing &&
+                                 projected_grounding->dst == landing_dst) ||
+                                fpga::findNetOwnersByNode(
+                                    *takeoff_landing, fpga::CB_NODE_DST, landing_dst).empty();
+                            if (!preemptTakeoff(this, first, task, true, &released,
+                                                !fixed_placement, traced_landing, {}, detached_cluster))
+                                continue;
+                        }
+
+                        selected_resource = candidate_pos.tile;
+                        selected_pos = candidate_pos.source_pos;
+                        selected_placements = candidate_pos.placements;
+                        if (debug_source())
+                        {
+                            PNR_LOG1("ROUT",
+                                     "source placement accepted: net='{}' "
+                                     "resource=({},{})/{} "
+                                     "route_tile=({},{}) src={} local={}",
+                                     task.net_name,
+                                     candidate_pos.tile->coord.x,
+                                     candidate_pos.tile->coord.y,
+                                     candidate_pos.source_pos,
+                                     route_tile.coord.x, route_tile.coord.y,
+                                     src, candidate_takeoff.local);
+                        }
+
+                        choice = candidate_takeoff;
+                        return true;
+                    }
+
+                    return false;
+                };
+
+                auto backward_index = backwardDockingIndex(
+                    task.to->tile->coord, reverse_radius);
+                const NodeMask reserved = fpga::packedInputJointReservations(
+                    *target_tile, task.to, task.to_port);
+                constexpr size_t expansion_limit = moving_trace_budget;
+                const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
+                                              const BackwardTerminalIngress *grounding = nullptr,
+                                              bool original_heading = false)
                 {
-                    auto endpoint = run_backward(remaining, blocked_takeoff);
-                    remaining -= endpoint.expansions_used;
-                    if (endpoint.success)
-                        backward_route = std::move(endpoint);
-                }
+                    const auto takeoffs = original_heading
+                        ? std::span<const FixedDriverTakeoff>{} : std::span<const FixedDriverTakeoff>{fixed_takeoffs};
+                    FixedTakeoffPreemptionProbe fixed_preemption;
+                    if (blocked && !takeoffs.empty())
+                        fixed_preemption = [&](const Wire &first, bool traced_landing)
+                        {
+                            std::vector<fpga::RouteCutNode> released;
+                            return preemptTakeoff(this, first, task, true, &released,
+                                                  false, traced_landing, {}, detached_cluster);
+                        };
+                    auto route = traceBackwardToTakeoff(
+                        *target_tile, pin_nodes, original_heading ? old_coord : source_hint, backward_index,
+                        [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
+                        {
+                            return current_placement_probe(tile, src, choice) ||
+                                   placement_probe(tile, src, choice);
+                        },
+                        [&] { return routeStageSearchCancelled(); },
+                        &route_first_states, debug_source() ? &std::cout : nullptr,
+                        expansion_limit, [&](Tile &tile)
+                        { return !candidate_positions(tile).empty(); },
+                        RouteSearchEngine::moving_trunk, std::move(blocked), takeoffs,
+                        std::move(fixed_preemption), grounding, reserved);
+                    reverse_expanded += route.expanded;
+                    reverse_incoming_edges += route.incoming_edges;
+                    reverse_near_source_edges += route.source_neighborhood_edges;
+                    reverse_probe_calls += route.probe_calls;
+                    reverse_tile_visit_rejects += route.tile_visit_reject_count;
+                    if (grounding && debug_source())
+                        PNR_LOG1("ROUT", "occupied Grounding trace: tile=({},{}) dst={} "
+                                 "expanded={} incoming={} probes={} limit={} success={}",
+                                 target_tile->coord.x, target_tile->coord.y, grounding->dst,
+                                 route.expanded, route.incoming_edges, route.probe_calls,
+                                 route.expansion_limit_reached, route.success);
+                    return route;
+                };
 
-                // A free ingress can end in an isolated corridor. Prove an
-                // occupied entry against the same remaining search allowance.
-                if (!backward_route.success && remaining &&
+                const BackwardBlockedTakeoffProbe blocked_takeoff =
+                    [&](Tile &tile, int src, Tile &landing, int dst, BackwardTakeoffChoice &choice)
+                    { return placement_probe(tile, src, choice, &landing, dst); };
+                BackwardBlockedTakeoffProbe blocked_current;
+                if (route_preemption_enabled && (!fixed_driver || fixed_placement))
+                    blocked_current = [&](Tile &tile, int src, Tile &landing, int dst,
+                                          BackwardTakeoffChoice &choice)
+                    { return placement_probe(tile, src, choice, &landing, dst, !fixed_placement); };
+                backward_route = run_backward(blocked_current);
+                // The fixed heading can send the trace through a longer corridor.
+                // Try the placement search's ordering with the same fixed endpoint.
+                if (fixed_placement &&
+                    (!backward_route.success || backward_route.fragments.size() > placement_fragments) &&
                     !routeStageSearchCancelled())
                 {
-                    const auto trace_occupied_grounding = [&](TrunkGrounding &grounding)
+                    auto alternate = run_backward(std::move(blocked_current), nullptr, true);
+                    if (alternate.success &&
+                        (!backward_route.success || alternate.fragments.size() < backward_route.fragments.size()))
                     {
-                        struct GroundingLeaseView
+                        backward_route = std::move(alternate);
+                        PNR_LOG1("ROUT", "Moving driver fixed route found with original search direction: net='{}'",
+                                 task.net_name);
+                    }
+                }
+                if (!backward_route.success && route_preemption_enabled &&
+                    !routeStageSearchCancelled())
+                {
+                    if (backward_route.free_terminal_ingress)
+                    {
+                        auto endpoint = run_backward(blocked_takeoff);
+                        if (endpoint.success)
+                            backward_route = std::move(endpoint);
+                    }
+
+                    // A free ingress can end in an isolated corridor. Start a
+                    // fresh trace for each proved occupied entry.
+                    if (!backward_route.success &&
+                        !routeStageSearchCancelled())
+                    {
+                        const auto trace_occupied_grounding = [&](TrunkGrounding &grounding)
                         {
-                            Tile *tile;
-                            fpga::CBNodeNameType type;
-                            int node;
-                            bool added_view;
-                        };
-                        std::array<GroundingLeaseView, 4> changed;
-                        size_t changed_count = 0;
-                        const auto release = [&](Tile *tile, fpga::CBNodeNameType type, int node)
-                        {
-                            if (node < 0)
-                                return;
-                            auto [view, added] = route_first_states.try_emplace(tile, tile->cb);
-                            auto &mask = Docking::terminalMask(view->second, type);
-                            if (added || mask.testBit(node))
+                            struct GroundingLeaseView
                             {
-                                mask.clearBit(node);
-                                changed[changed_count++] = {tile, type, node, added};
+                                Tile *tile;
+                                fpga::CBNodeNameType type;
+                                int node;
+                                bool added_view;
+                            };
+                            std::array<GroundingLeaseView, 4> changed;
+                            size_t changed_count = 0;
+                            const auto release = [&](Tile *tile, fpga::CBNodeNameType type, int node)
+                            {
+                                if (node < 0)
+                                    return;
+                                auto [view, added] = route_first_states.try_emplace(tile, tile->cb);
+                                auto &mask = Docking::terminalMask(view->second, type);
+                                if (added || mask.testBit(node))
+                                {
+                                    mask.clearBit(node);
+                                    changed[changed_count++] = {tile, type, node, added};
+                                }
+                            };
+                            // Present one validated lease release to the existing Docking view.
+                            // Called for the Grounding DST, its JOINTs and the optional incoming SRC.
+                            release(target_tile, fpga::CB_NODE_DST, grounding.path.dst);
+                            release(target_tile, fpga::CB_NODE_JOINT, grounding.path.joint);
+                            release(target_tile, fpga::CB_NODE_JOINT, grounding.path.joint2);
+                            if (grounding.incoming_cut)
+                            {
+                                const auto &cut = *grounding.incoming_cut;
+                                release(fpga->getTile(cut.tile.x, cut.tile.y), cut.type, cut.node);
                             }
+                            projected_grounding = &grounding.ingress;
+                            auto endpoint = run_backward(blocked_takeoff, projected_grounding);
+                            projected_grounding = nullptr;
+                            while (changed_count)
+                            {
+                                const auto &lease = changed[--changed_count];
+                                if (lease.added_view)
+                                    route_first_states.erase(lease.tile);
+                                else
+                                    Docking::terminalMask(route_first_states.at(lease.tile), lease.type)
+                                        .setBit(lease.node);
+                            }
+                            if (!endpoint.success)
+                                return routeStageSearchCancelled();
+                            backward_route = std::move(endpoint);
+                            occupied_grounding.emplace(std::move(grounding));
+                            return true;
                         };
-                        // Present one validated lease release to the existing Docking view.
-                        // Called for the Grounding DST, its JOINTs and the optional incoming SRC.
-                        release(target_tile, fpga::CB_NODE_DST, grounding.path.dst);
-                        release(target_tile, fpga::CB_NODE_JOINT, grounding.path.joint);
-                        release(target_tile, fpga::CB_NODE_JOINT, grounding.path.joint2);
-                        if (grounding.incoming_cut)
-                        {
-                            const auto &cut = *grounding.incoming_cut;
-                            release(fpga->getTile(cut.tile.x, cut.tile.y), cut.type, cut.node);
-                        }
-                        projected_grounding = &grounding.ingress;
-                        auto endpoint = run_backward(remaining, blocked_takeoff, projected_grounding);
-                        projected_grounding = nullptr;
-                        while (changed_count)
-                        {
-                            const auto &lease = changed[--changed_count];
-                            if (lease.added_view)
-                                route_first_states.erase(lease.tile);
-                            else
-                                Docking::terminalMask(route_first_states.at(lease.tile), lease.type)
-                                    .setBit(lease.node);
-                        }
-                        remaining -= endpoint.expansions_used;
-                        if (!endpoint.success)
-                            return remaining == 0;
-                        backward_route = std::move(endpoint);
-                        occupied_grounding.emplace(std::move(grounding));
-                        return true;
-                    };
-                    // Search one Grounding with the validated terminal and incoming lease releases.
-                    // Called by visitTrunkGrounding() for each eligible occupied entry.
-                    // The released resources belong to distinct Tiles and node masks.
-                    visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, trace_occupied_grounding);
-                    if (!backward_route.success && remaining && !routeStageSearchCancelled())
-                        visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
-                            trace_occupied_grounding, &backward_index);
+                        // Search one Grounding with the validated terminal and incoming lease releases.
+                        // Called by visitTrunkGrounding() for each eligible occupied entry.
+                        // The released resources belong to distinct Tiles and node masks.
+                        visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, trace_occupied_grounding);
+                        if (!backward_route.success && !routeStageSearchCancelled())
+                            visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
+                                trace_occupied_grounding, &backward_index);
+                    }
+
+                }
+
+                if (backward_route.success && backward_route.used_fixed_takeoff && !fixed_placement)
+                {
+                    selected_resource = old_tile;
+                    selected_pos = old_pos;
+                    selected_placements.clear();
+                    for (rtl::Inst *member : cluster)
+                        selected_placements.push_back({member, member->pos});
+                }
+
+                if (debug_source())
+                {
+                    dumpRouteFragmentDiagnostics(
+                        task, 0,
+                        backward_route.success
+                            ? backward_route.fragments
+                            : backward_route.diagnostic_fragments);
+                }
+
+                if (!backward_route.success && backward_route.failure_tile)
+                {
+                    recordRouteTaskFailure(
+                        task, backward_route.failure_tile->coord,
+                        fpga::CB_NODE_DST, backward_route.failure_dst);
+                }
+
+                // Preserve an unleased reverse-search path for a terminal
+                // failure image.
+                if (!backward_route.success &&
+                    !backward_route.diagnostic_fragments.empty())
+                {
+                    rememberFailureVisualizationPath(
+                        task,
+                        std::move(backward_route.diagnostic_fragments));
+                }
+
+                // The compact terminal table is not exhaustive for typed
+                // LOCAL/JOINT chains. Preserve the trace's evidence across
+                // all endpoint mappings.
+                free_terminal_ingress |=
+                    backward_route.free_terminal_ingress;
+                if (backward_route.success)
+                {
+                    break;
                 }
 
             }
 
-            if (backward_route.success && backward_route.used_fixed_takeoff)
-            {
-                selected_resource = old_tile;
-                selected_pos = old_pos;
-                selected_placements.clear();
-                for (rtl::Inst *member : cluster)
-                    selected_placements.push_back({member, member->pos});
-            }
-
-            if (debug_source())
-            {
-                dumpRouteFragmentDiagnostics(
-                    task, 0,
-                    backward_route.success
-                        ? backward_route.fragments
-                        : backward_route.diagnostic_fragments);
-            }
-
-            if (!backward_route.success && backward_route.failure_tile)
-            {
-                recordRouteTaskFailure(
-                    task, backward_route.failure_tile->coord,
-                    fpga::CB_NODE_DST, backward_route.failure_dst);
-            }
-
-            // Preserve an unleased reverse-search path for a terminal
-            // failure image.
-            if (!backward_route.success &&
-                !backward_route.diagnostic_fragments.empty())
-            {
-                rememberFailureVisualizationPath(
-                    task,
-                    std::move(backward_route.diagnostic_fragments));
-            }
-
-            // The compact terminal table is not exhaustive for typed
-            // LOCAL/JOINT chains. Preserve the trace's evidence across
-            // all endpoint mappings.
-            free_terminal_ingress |=
-                backward_route.free_terminal_ingress;
-            if (backward_route.success)
-            {
-                break;
-            }
-
-        }
-
-        // End metadata reuse before any real placement/endpoint changes below.
-        pin_lookup_cache.reset();
+            return backward_route.success;
+        };
+        search_trunk(false);
+        placement_fragments = backward_route.fragments.size();
         if (allow_sink_move && !active_driver && !backward_route.success && !retrying_parent_placement &&
             !routeStageSearchCancelled() &&
             moveTrunkSink(*this, task, sink_move))
@@ -9138,6 +9229,9 @@ bool RouteDesign::driverMoving(
         // and reconnect the driver's inputs in the caller before returning.
         if (placement_unchanged)
         {
+            if (!fixed_driver && !search_trunk(true))
+                return fail("fixed driver routing failed at the selected placement");
+
             if (existing_route && !existing_route->empty())
             {
                 const auto binding = task.net->findRouteBinding(
@@ -9714,6 +9808,17 @@ bool RouteDesign::driverMoving(
 
             choice.inst->coord = selected_resource->coord;
         }
+
+        route_first_states.clear();
+        if (!search_trunk(true, cluster))
+        {
+            if (!route_stage_failed)
+                rollback_route_first_move();
+            return fail("fixed driver routing failed after selecting placement");
+        }
+        PNR_LOG1("ROUT",
+                 "Moving driver fixed route: net='{}', placement_fragments={}, routed_fragments={}",
+                 task.net_name, placement_fragments, backward_route.fragments.size());
 
         if (!backward_route.fragments.empty() &&
             backward_route.fragments.back().type == Wire::WIRE_TILE_PIN)

@@ -81,7 +81,8 @@ void checkLaterGrounding(bool direct, bool relocate, bool typed = false)
     require(complete, "the retained tree already reaches the input's Grounding entry: " + reason);
     require(load.coord == target, "Moving selected a different destination placement");
     const auto expanded = work(Engine::moving_destination) - before;
-    require(expanded <= (direct ? 8 : 32),
+    const auto expansion_limit = (direct ? 8 : 32) * (relocate ? 2 : 1);
+    require(expanded <= expansion_limit,
             "the reachable Grounding entry took " + std::to_string(expanded) + " forward expansions");
     expectPath(mesh.route(pending), expected);
     expectPath(mesh.route(retained), trunk);

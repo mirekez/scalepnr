@@ -32,7 +32,6 @@ struct TraceRouteBackward
     std::span<const FixedDriverTakeoff> fixed_driver_tiles;
     RouteSearchEngine engine = RouteSearchEngine::trace_backward;
     size_t max_expansions = 32768;
-    size_t remaining_expansions = 0;
 
     // Reverse jumps may terminate in the source Tile without another DST.
     // Used in fanout_gap_replay.cpp.
@@ -205,7 +204,7 @@ struct TraceRouteBackward
               fpga::Coord source_hint, BackwardResolveIndex &index,
               std::ostream *decisions, BackwardTakeoffRoute &result,
               bool &stopped, const TerminalIngress &ingress, size_t depth,
-              bool entering_tile, RouteSearchBudget *root_budget,
+              bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
               std::span<const FixedTakeoffReachability> reachability);
 
     // Finish only at the driver on an occupied first jump.
