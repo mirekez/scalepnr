@@ -3010,6 +3010,14 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                                                           target.dst_node}, 0);
                 timer.add(RepairCounter::gap_labels);
                 searchGap(search, prepared_trace);
+                if (search.reached < 0 && terminal_tail &&
+                    !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped())
+                {
+                    // A retained LOCAL can require an ingress from beyond the
+                    // Grounding window even if the retained SRC lands inside it.
+                    search.steps.resize(1);
+                    searchGap(search, prepared_trace, /*allow_window_exit=*/true);
+                }
                 if (search.reached >= 0)
                     return true;
             }
@@ -3518,8 +3526,8 @@ static bool collectSmallFreeGapComponent(Tile &landing, int dst,
 
 // Bind retained GAP boundaries to the shared forward and reverse engines.
 // Called by RouteRepair::run().
-void RouteRepair::searchGap(GapSearch &search,
-                            const pnr::BackwardTraceIndex *prepared_trace)
+void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *prepared_trace,
+                            bool allow_window_exit)
 {
     FreeGapArrivals free_arrivals;
     bool free_component_checked = false;
@@ -3632,7 +3640,7 @@ void RouteRepair::searchGap(GapSearch &search,
     const auto stopped = [&] { return search.cancelled && search.cancelled(); };
     const auto has_capacity = [&] { return search.steps.size() < search.label_limit; };
     const pnr::ForwardRouteSearch forward{search.gap.to, enter, visit, backtrack,
-                                          stopped, has_capacity};
+                                          stopped, has_capacity, allow_window_exit};
     const auto &root = search.steps.front();
     if (!pnr::fastSearch(forward, {*root.tile, root.dst, 0}))
         search.reached = -1;
@@ -5087,6 +5095,26 @@ bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
 // Run standalone GAP Repair and release an exhausted source to the ordinary stage queue.
 // Called by retained GAP and Fanout replay fixtures, including 6.2_finish_retained_gap.cpp.
 
+// Report a failed Repair without releasing any part of its retained tree in Moving Fanouts.
+// Called by RouteDesign::repairTaskGapsImpl() and RouteDesign::repairCutRoute().
+static void failMovingFanoutRepair(RouteDesign &router, const RouteDesign::RouteTask &task,
+                                   size_t binding_index, std::string_view reason)
+{
+    // Nested driver moves still belong to the outer stage.
+    if (router.route_progress_stage != route_detail::MOVING_DESTINATIONS_STAGE_INDEX ||
+        router.route_stage_failed || router.route_stage_deadline_expired ||
+        router.route_stage_watchdog_expired)
+        return;
+
+    if (router.active_route_repair && router.active_route_repair->previous)
+    {
+        const auto &request = router.active_route_repair->previous->request;
+        PNR_LOG("ROUT", "{}: net='{}' binding={} requester='{}'", reason, task.net_name,
+                binding_index, request.net_name);
+    }
+    router.failRouting(&task, reason, task.failure_node_type, task.failure_node, true);
+}
+
 bool RouteDesign::repairTaskGapsImpl(
     RouteTask &task, size_t binding_index, size_t max_states, bool blocking_cut)
 {
@@ -5251,23 +5279,7 @@ bool RouteDesign::repairTaskGapsImpl(
                 break;
             }
 
-        // Use the outer stage even if this GAP came from a nested driver move.
-        if (route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX &&
-            route_detail::envFlagEnabled("SCALEPNR_DEBUG_FAIL_MOVING_FANOUT_REPAIR") &&
-            !route_stage_failed &&
-            !route_stage_deadline_expired && !route_stage_watchdog_expired)
-        {
-            if (active_route_repair && active_route_repair->previous)
-            {
-                const auto &request = active_route_repair->previous->request;
-                PNR_LOG("ROUT", "Moving Fanouts: failed GAP repair for net='{}' binding={} requester='{}'",
-                        task.net_name, binding_index, request.net_name);
-            }
-
-            failRouting(&task, "Moving Fanouts: GAP repair failed", fpga::CB_NODE_DST,
-                        -1, true);
-        }
-
+        failMovingFanoutRepair(*this, task, binding_index, "Moving Fanouts: GAP repair failed");
         return false;
     }
 
@@ -5280,7 +5292,7 @@ bool RouteDesign::repairTaskGapsImpl(
 
     return false;
 }
-// Close retained GAPs and report the first exhausted Repair in diagnostic Moving Fanouts.
+// Close retained GAPs and stop Moving Fanouts at the first failed GAP search.
 // Called by repairTaskGaps() and repairCutRoute().
 
 // Reconnect one invalidated binding while the requesting route stays leased.
@@ -5322,10 +5334,13 @@ bool RouteDesign::repairCutRoute(RouteTask &task, size_t binding_index,
                            task.to_port, task.net_name));
     completed = repair.finish(completed);
     if (!completed)
+    {
+        failMovingFanoutRepair(*this, task, binding_index, "Moving Fanouts: cut connection could not be repaired");
         queueRepairRestart(task);
+    }
     return completed;
 }
-// Repair the exact cut GAP or return a binding completed by its shared sibling.
+// Repair the exact cut GAP, returning a binding completed by its shared sibling or handling exhaustion.
 // Called by BlockingRouteRepair::finish(), RouteDesign::routeDesign() and the retained-GAP fixtures.
 
 // Release the failed physical net and queue its loads for ordinary routing in this stage.
