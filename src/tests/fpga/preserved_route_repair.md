@@ -13,11 +13,11 @@ Repair partially routed nets while preserving their fixed endpoints.
 - Require the private trunk prefix to remain a Fanouts repair task.
 - Require all 32 connections to finish.
 - Reject repairs left in a deferred Moving queue.
-- Preserve all unaffected branch geometry and ownership.
+- Preserve unaffected branch geometry and allow one survivor to own the shared Takeoff.
 - Keep every fixed endpoint in its original placement.
 - Audit every Tile's leases against the live route owners.
 - Repeat the repair with the router's explicit device pointer.
-- Add exact GAP distances of four, five, and six Tiles.
+- Measure four, five, and six Tiles between the trimmed GAP anchors.
 - Require full search at distances four and five.
 - Require the fast angle selector at distance six.
 - Verify the chosen replacement uses the available physical exit.
