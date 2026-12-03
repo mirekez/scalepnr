@@ -254,7 +254,9 @@ which has a standard allowance of 20,000 states.
      `localSearch()` to Ground at the retained input LOCAL. When the reverse
      index is available, backward `fullSearch()` can follow the retained
      DST's physical incoming jumps to the forward anchor or meet an exact segment
-     carrying the same signal. Index up to three free forward hops within the
+     carrying the same signal. If a forward search to a retained LOCAL fails,
+     retry with a fresh search budget that permits jumps out of the window.
+     Index up to three free forward hops within the
      shared GAP allowance. At each reverse landing, check every incoming jump
      for an exact join to those DSTs before following angle-ranked predecessors.
      If every usable departure at the anchor is a same-source jump inside the
@@ -576,10 +578,10 @@ The routing searches use 3 shared algo primitives:
    current stage.
 2. A trace failure in Moving Trunks or Moving destinations is hard. Report
    `routing failed`, write the full diagnostics and picture, and exit.
-3. A failed GAP repair releases the affected physical net and enqueues its
-   connections as ordinary tasks in the current stage. Set
-   `SCALEPNR_DEBUG_FAIL_MOVING_FANOUT_REPAIR=1` to stop Fanouts Moving at its
-   first failed GAP repair and inspect the retained route and leases.
+3. Moving Fanouts stops at the first failed cut repair and reports the cut
+   binding with any retained route and leases. In earlier stages, a failed
+   GAP repair releases the affected physical net and enqueues its connections
+   as ordinary tasks in the current stage.
 
 The root of each fast, full and LOCAL search gets one second of elapsed
 time. Its recursive calls share that root's timer. Moving's recursive

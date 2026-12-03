@@ -126,6 +126,7 @@ struct ForwardRouteSearch
     absl::FunctionRef<void(const SearchPosition &, const fpga::TileJumpTarget &)> backtrack;
     absl::FunctionRef<bool()> stopped;
     absl::FunctionRef<bool()> has_capacity;
+    bool allow_window_exit = false;
 };
 
 using VisitIncomingSource = std::function<void(fpga::Coord, fpga::CBNodeNameType, int)>;
