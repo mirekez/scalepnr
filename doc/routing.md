@@ -262,9 +262,9 @@ which has a standard allowance of 20,000 states.
      If every usable departure at the anchor is a same-source jump inside the
      square, follow those jumps first. Check for a reverse join once an arrival
      offers a free departure or a shared jump out of the square.
-     At a free arrival, follow available jumps through up to eight free DSTs
-     before starting a reverse search. If this exhausts the component without
-     reaching that arrival, close that search branch. If the probe
+     At an arrival with no shared exit, follow up to eight free DSTs before
+     the reverse search. If this proves the retained island unreachable,
+     close that search branch. If the probe
      reaches its bound, the usual search remains available.
      After leaving the retained prefix through a free jump, skip each free
      arrival inside the window that lies outside the target arrival's proved
