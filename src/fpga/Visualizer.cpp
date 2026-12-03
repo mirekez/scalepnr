@@ -52,6 +52,7 @@ constexpr Visualizer::Color occupied_node{25, 185, 80, 255};
 constexpr Visualizer::Color title_color{0, 0, 0, 255};
 constexpr Visualizer::Color coordinate_color{105, 105, 105, 255};
 constexpr Visualizer::Color highlighted_color{255, 0, 0, 255};
+constexpr Visualizer::Color trunk_color{139, 80, 42, 255};
 
 enum class Edge : uint8_t
 {
@@ -1005,9 +1006,12 @@ fpga::Visualizer::nodePosition(Coord tile, CBNodeNameType type, int node) const
     return found->second;
 }
 
+// Draw physical route fragments and preserve the branch point when skipping shared fragments.
+// Called by Visualizer::drawRoutes() and Visualizer::drawRoute().
 std::optional<fpga::Visualizer::Point>
 fpga::Visualizer::drawPhysicalRoute(const std::vector<Wire>& route,
-                                    const Color& color, int line_width)
+                                    const Color& color, int line_width,
+                                    bool include_shared)
 {
     struct RoutePoint
     {
@@ -1070,6 +1074,10 @@ fpga::Visualizer::drawPhysicalRoute(const std::vector<Wire>& route,
             }
         }
         if (points.empty()) {
+            continue;
+        }
+        if (fragment.shared && !include_shared) {
+            previous = points.back();
             continue;
         }
         if (previous && sameCoord(routingCoord(previous->tile), routingCoord(points.front().tile))
@@ -1191,17 +1199,31 @@ void fpga::Visualizer::drawRoutes(const std::string& highlighted_net)
     }
 }
 
-void fpga::Visualizer::drawRoute(const std::vector<Wire>& route,
-                                 bool highlighted,
-                                 const std::string& highlighted_name)
+// Draw a standalone route with the default or legacy highlighted style.
+// Called by RouteDesign::failRouting() and the Visualizer regression.
+void fpga::Visualizer::drawRoute(const std::vector<Wire>& route, bool highlighted,
+                                const std::string& highlighted_name)
+{
+    drawRoute(route, highlighted ? RouteStyle::highlighted : RouteStyle::regular,
+              highlighted_name);
+}
+
+// Draw a standalone route in its selected style and label its first visible point.
+// Called by the boolean drawRoute() overload, snapshot renderers and the Visualizer regression.
+void fpga::Visualizer::drawRoute(const std::vector<Wire>& route, RouteStyle style,
+                                const std::string& highlighted_name)
 {
     if (!crossbars_drawn) {
         throw std::logic_error("Visualizer::drawCB must precede drawRoute");
     }
     size_t segments_before = render_stats.route_segments;
+    const bool highlighted = style != RouteStyle::regular;
+    Color color = highlighted ? highlighted_color : Color{145, 55, 215, 255};
+    if (style == RouteStyle::trunk) {
+        color = trunk_color;
+    }
     std::optional<Point> route_start = drawPhysicalRoute(
-        route, highlighted ? highlighted_color : Color{145, 55, 215, 255},
-        highlighted ? 3 : 1);
+        route, color, highlighted ? 3 : 1, style != RouteStyle::fanout);
     if (render_stats.route_segments != segments_before) {
         ++render_stats.routes;
     }

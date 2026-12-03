@@ -91,6 +91,8 @@ void prepareDevice(fpga::Device& device, int size = 5)
     }
 }
 
+// Check route rendering, tile ownership, color overlays and PNG output.
+// Called by the visualizer_test entry point.
 void runVisualizerRegression()
 {
     fpga::Device& device = fpga::Device::current();
@@ -379,6 +381,31 @@ void runVisualizerRegression()
     require(visualizer.stats().route_segments - before_segments == owner_segments,
             "resource-side endpoint broke the owner's route segment sequence");
     visualizer.writePNG("/tmp/scalepnr_visualizer_ownership.png");
+
+    // The fanout shares the first jump and branches to a different LOCAL.
+    std::vector<fpga::Wire> fanout(owner.wires.front().begin(),
+                                  owner.wires.front().begin() + 2);
+    fanout[0].shared = true;
+    fanout[1].shared = true;
+    fpga::Wire fanout_edge;
+    fanout_edge.type = fpga::Wire::WIRE_ROUTE_EDGE;
+    fanout_edge.from = fanout_edge.to = target->coord;
+    fanout_edge.from_node_type = fpga::CB_NODE_DST;
+    fanout_edge.from_node = target_dst;
+    fanout_edge.to_node_type = fpga::CB_NODE_LOCAL;
+    fanout_edge.to_node = free_local;
+    fanout.push_back(fanout_edge);
+    visualizer.drawCB(2, 2);
+    visualizer.drawRoute(owner.wires.front(), fpga::Visualizer::RouteStyle::trunk);
+    visualizer.drawRoute(fanout, fpga::Visualizer::RouteStyle::fanout);
+    require(visualizer.pixel(jump_mid_x, jump_mid_y)
+                == fpga::Visualizer::Color{139, 80, 42, 255},
+            "fanout repainted the brown trunk jump");
+    require(visualizer.pixel((dst_point->x + free_point->x) / 2,
+                             (dst_point->y + free_point->y) / 2)
+                == fpga::Visualizer::Color{255, 0, 0, 255},
+            "fanout suffix was not drawn in red");
+
     // A resource whose owner is outside the window must not invent a local crossbar.
     visualizer.drawCB(-1, 2);
     require(!visualizer.nodePosition(resource->coord, fpga::CB_NODE_SRC, source_node),

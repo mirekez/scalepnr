@@ -41,6 +41,14 @@ public:
         bool operator==(const Color&) const = default;
     };
 
+    enum class RouteStyle
+    {
+        regular,
+        highlighted,
+        trunk,
+        fanout,
+    };
+
     struct Stats
     {
         size_t tiles = 0;
@@ -72,6 +80,9 @@ public:
     void drawRoutes(int x, int y, const std::string& highlighted_net = {});
     // Draw an explicit committed or partial route not yet present in a tile index.
     void drawRoute(const std::vector<Wire>& route, bool highlighted = false,
+                   const std::string& highlighted_name = {});
+    // Draw an explicit trunk or the unshared portion of a fanout.
+    void drawRoute(const std::vector<Wire>& route, RouteStyle style,
                    const std::string& highlighted_name = {});
     // Mark an unresolved endpoint when no partial route exists to highlight.
     bool highlightNode(Coord tile, CBNodeNameType type, int node,
@@ -158,7 +169,8 @@ private:
     // Draw one physical route binding through registered numeric positions.
     std::optional<Point> drawPhysicalRoute(const std::vector<Wire>& route,
                                            const Color& color,
-                                           int line_width = 1);
+                                           int line_width = 1,
+                                           bool include_shared = true);
 };
 
 }
