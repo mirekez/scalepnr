@@ -57,29 +57,37 @@ void require(bool condition, std::string_view reason)
         throw std::runtime_error(std::string(reason));
 }
 
-// Initialize 100 Crossbars and occupy one physical lane in every Tile.
-// Used by all routing engine regressions.
-Mesh::Mesh()
+Mesh::Mesh() : Mesh(10, 10)
 {
+}
+// Build the standard-size routing fixture.
+// Used by regressions that exercise short routes and nearby Tiles.
+
+Mesh::Mesh(int width, int height)
+{
+    require(width >= 2 && width % 2 == 0 && height >= 1,
+            "the test mesh requires a horizontal neighbor for every Tile");
     device.tile_grid.clear();
     device.cb_types.clear();
     device.tile_types.clear();
     device.route_wire_graph.clear();
     device.local_route_wire_mappings.clear();
-    device.size_width = device.size_height = 10;
-    device.grid_spec.size = {10, 10};
-    device.tile_grid.resize(100);
-    device.cb_types.reserve(100);
-    device.tile_types.reserve(100);
-    for (int y = 0; y < 10; ++y)
-        for (int x = 0; x < 10; ++x)
+    device.size_width = width;
+    device.size_height = height;
+    device.grid_spec.size = {width, height};
+    const size_t tile_count = static_cast<size_t>(width) * height;
+    device.tile_grid.resize(tile_count);
+    device.cb_types.reserve(tile_count);
+    device.tile_types.reserve(tile_count);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
         {
             auto &at = tile({x, y});
             at.coord = at.cb_coord = {x, y};
             at.name = at.coord;
             at.full_name = std::format("tile_{}_{}", x, y);
             auto &cb = device.cb_types.emplace_back();
-            cb.type_id = cb.base_type_id = y * 10 + x;
+            cb.type_id = cb.base_type_id = y * width + x;
             cb.name = std::format("crossbar_{}", cb.type_id);
             at.cb_type = at.cb.type = &cb;
             auto &resource = device.tile_types.emplace_back();
@@ -98,7 +106,7 @@ Mesh::Mesh()
     tech.design.GND = tech.design.VCC = nullptr;
     module = &tech.design.modules.emplace_back();
     module->name = "routing_test";
-    module->nets.reserve(128);
+    module->nets.reserve(tile_count + 28);
     primitive = &tech.design.modules.emplace_back();
     primitive->name = "logic";
     primitive->is_blackbox = true;
@@ -110,8 +118,8 @@ Mesh::Mesh()
     router.route_preemption_enabled = false;
     router.route_recursion_budget = router.iteration_limit = router.route_suffix_depth_limit = 80;
 
-    for (int y = 0; y < 10; ++y)
-        for (int x = 0; x < 10; ++x)
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
         {
             const Coord from{x, y}, to{x ^ 1, y};
             auto &driver = cell(from, std::format("background_driver_{}_{}", x, y),
@@ -130,15 +138,17 @@ Mesh::Mesh()
         }
 
 }
+// Initialize the fixture Crossbars and occupy one physical lane in every Tile.
+// Used by all routing engine regressions.
 
-// Return the Crossbar Tile at a fixture coordinate.
-// Used by the mesh builders and numbered regressions.
 fpga::Tile &Mesh::tile(Coord at)
 {
     auto *result = device.getTile(at.x, at.y);
-    require(result != nullptr, "coordinate outside 10x10 fixture");
+    require(result != nullptr, "coordinate outside the fixture mesh");
     return *result;
 }
+// Resolve the fixture Tile identified by the given coordinates.
+// Used by the mesh builders and numbered regressions.
 
 // Provide a single compatible packing position for a movable logic cell.
 // Used by Mesh::cell() and the Moving candidate fixtures.

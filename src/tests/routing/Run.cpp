@@ -15,6 +15,7 @@ void case21();
 void case22();
 void case22TileVisits();
 void case22AttemptBudget();
+void case22Depth();
 void case23();
 void case24();
 void case31();
@@ -47,6 +48,8 @@ void case62SharedRetainedAllowance();
 void case62DirectRetainedJoin();
 void case62OpenLanding();
 void case62RetainedIngressVisits();
+void case62ResolvedLocalBoundary();
+void case62LastIslandVisit();
 void case70();
 void case71();
 void case72();
@@ -134,6 +137,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"2.2_trace_forward", case22},
         Test{"2.2_trace_forward_tile_visits", case22TileVisits},
         Test{"2.2_trace_forward_attempt_budget", case22AttemptBudget},
+        Test{"2.2_trace_forward_depth", case22Depth},
         Test{"2.3_trace_forward_moving_destination", case23},
         Test{"2.4_trace_forward_docking_5x5", case24},
         Test{"3.1_start_grounding_within_five", case31},
@@ -166,6 +170,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"6.2_repair_direct_retained_join", case62DirectRetainedJoin},
         Test{"6.2_repair_open_landing", case62OpenLanding},
         Test{"6.2_repair_checks_retained_ingress_visits", case62RetainedIngressVisits},
+        Test{"6.2_repair_resumes_from_resolved_local", case62ResolvedLocalBoundary},
+        Test{"6.2_repair_keeps_last_island_visit", case62LastIslandVisit},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},

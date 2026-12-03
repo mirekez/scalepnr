@@ -284,6 +284,12 @@ which has a standard allowance of 20,000 states.
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
      keeps the connected prefix and the island beyond the two removed visits.
      A bridge can bypass either old boundary Tile.
+     A retained LOCAL can start the bridge through a resolved device link
+     that lands at a DST.
+     A bridge arriving on the island's last available visit must use the
+     exact retained DST.
+     A physically resolved arrival can enter a same-source island whose DST
+     has no connected incoming jump.
      Ownership checks protect each retained SRC or LOCAL and every leased
      resource used by a sibling. A completed sibling can supply the same
      mapped input through its existing route.
@@ -627,6 +633,8 @@ JOINTs in the same Crossbar. Reverse tracing uses `localSearchEntries()` to
 enumerate the ingress DSTs. The caller selects and leases the resulting path.
 
 **Recursive hop iteration:** each angle-guided frame represents one Tile/CB hop and keeps its next untried choice in local variables. After a child fails, resume that cursor rather than restarting explored paths.
+Forward and backward traces cap the depth of one branch at 512 frames. The
+forward trace checks Grounding on the final frame before applying the limit.
 When a fixed-position trace exhausts a bounded subtree, keep its root frame
 and continue from the next physical landing while the root search has time.
 Use direct `dst_src`, `local_src` and `joint_src` masks with `connected & ~(occupied | deadends)` for transit; retain the destination/eligible Moving endpoint exceptions described below.

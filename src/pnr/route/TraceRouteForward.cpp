@@ -29,6 +29,8 @@ namespace
 constexpr int ROUTE_POS_SOURCE = 0;
 constexpr int ROUTE_POS_TRANSIT = 1;
 constexpr int ROUTE_POS_FORK = 2;
+// Match the backward trace's stack bound. This applies to a single branch.
+constexpr size_t forward_stack_hop_limit = 512;
 
 // Check whether a marked jump can finish at this mapped or placeable endpoint.
 // Called by TraceRouteForward::canFinishJump() and TraceRouteForward::next().
@@ -312,8 +314,11 @@ bool TraceRouteForward::next(fpga::Coord aim,
     if (type == fpga::CB_NODE_LOCAL &&
         docking->blocksReservedTransit(tile, arrival, root))
         return false;
-    if (depth > max_hops)
+    const bool stack_depth_reached = depth >= forward_stack_hop_limit;
+    if (stack_depth_reached || depth > max_hops)
     {
+        if (stack_depth_reached)
+            rememberExhaustion(tile.coord, type, arrival, depth);
         if (partial_prefix && type == fpga::CB_NODE_DST &&
             !fragments.empty() && fragments.back().from != tile.coord)
         {
@@ -511,7 +516,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return false;
 }
-// Follow angle-ranked exits until fixed-sink Grounding takes over or the trace ends outside the window.
+// Follow angle-ranked exits to Grounding and backtrack when a branch reaches the stack bound.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
