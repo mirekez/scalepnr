@@ -2723,7 +2723,8 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index)
         return false;
 
     preserveSurvivingSourcePrefix(net, binding_index, nullptr, first, last);
-    std::vector<Wire> removed(route.begin() + first, route.begin() + last);
+    std::vector<std::vector<Wire>> removed;
+    const auto &removed_fragments = removed.emplace_back(route.begin() + first, route.begin() + last);
     auto &retained = route[last];
     if (retained.from == gap.to && retained.type == Wire::WIRE_ROUTE_EDGE &&
         retained.from_node_type == gap.to_node_type && retained.from_node == gap.to_node)
@@ -2741,12 +2742,13 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index)
     route.erase(route.begin() + first, route.begin() + last);
     const auto boundary = route.insert(route.begin() + first, prefix_arcs.begin(), prefix_arcs.begin() + prefix_size);
     route.insert(boundary + prefix_size, gap);
-    releaseRouteLeases(removed);
-    refreshNetRouteTiles(net, {std::move(removed)});
+    // Splitting the retained departure can move its SRC outside the old registered fragment range.
+    refreshNetRouteTiles(net, removed);
+    releaseRouteLeases(removed_fragments);
     return true;
 }
-// Keep siblings' leases while removing the old visit from the cut route.
-// Locate the next inter-Tile move or mapped input by walking the typed and compact fragments.
+// Open both GAP boundary visits and refresh the retained lease owners before releasing cut fragments.
+// Called by RouteRepair::run() for the requested binding and copies of the same cut.
 
 // Close retained gaps and publish the replacement to each affected binding.
 // Used by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().

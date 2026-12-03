@@ -136,14 +136,15 @@ void checkGapDoesNotRewindPrefix(bool retain_island)
     mesh.audit();
 }
 
-// Close a cut by bypassing the entire old sink-side Tile visit.
-// Called by case62() to cover discarding the island's old arrival and departure.
 void checkRepairSkipsOldIslandVisit()
 {
     Mesh mesh;
     const Coord source{1, 4}, cut{3, 4}, relay{5, 5}, island{7, 4}, sink{9, 4};
+    constexpr int takeoff_joint = 44;
     auto task = connection(mesh, source, sink);
-    const auto original = mesh.line({source, cut, island, sink});
+    auto original = mesh.line({source, cut, island, sink});
+    mesh.tile(source).cb_type->local_src[output_local].nodes.clearBit(original[1].jump);
+    original[1] = mesh.jump(source, cut, output_local, landing_node, 0, true, takeoff_joint);
     mesh.finalize();
     const size_t binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, original[2].jump);
@@ -154,6 +155,9 @@ void checkRepairSkipsOldIslandVisit()
     require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 512, 30),
             "Repair joined an island with no available upstream route");
     expectTrimmedGap(mesh.route(task), before);
+    require(mesh.tile(source).cb.joint_busy.nodes.testBit(takeoff_joint) &&
+                mesh.tile(source).cb.src_busy.nodes.testBit(original[1].jump),
+            "Trimming the GAP released the retained Takeoff lease");
     require(!mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node) &&
                 !mesh.tile(island).cb.dst_busy.nodes.testBit(landing_node) &&
                 !mesh.tile(island).cb.src_busy.nodes.testBit(original[3].jump),
@@ -172,6 +176,8 @@ void checkRepairSkipsOldIslandVisit()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
+// Keep the retained Takeoff leased while Repair removes and bypasses the old boundary visits.
+// Called by case62() for the failed Repair and the free bypass.
 
 } // namespace
 
