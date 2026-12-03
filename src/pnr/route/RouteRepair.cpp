@@ -2824,7 +2824,7 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index,
 
 // Close retained gaps and publish the replacement to each affected binding.
 // Used by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().
-bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool reopen_stalled_driver_visit)
+bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_moving_fanout_recovery)
 {
     const pnr::RouteTileVisit::Attempt route_attempt{&net};
     RouteHistoryScope history(&net, "repairNetRouteGaps");
@@ -3076,15 +3076,17 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool reopen
             search.path_departures.emplace(std::tuple{target.coord.x, target.coord.y, dst}, 0);
             timer.add(RepairCounter::gap_labels);
             searchGap(search, prepared_trace);
-            if (search.reached < 0 && terminal_tail &&
+            reached_beyond_first_landing |= search.steps.size() > 1;
+            if (search.reached < 0 && (terminal_tail || use_moving_fanout_recovery) &&
                 !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped())
             {
-                // A retained LOCAL can require an ingress from beyond the
-                // Grounding window even if the first hop lands inside it.
+                // A cut can need an approach from beyond the Grounding
+                // window even if the first hop lands inside it.
                 search.steps.resize(1);
+                search.label_limit = max_states;
                 searchGap(search, prepared_trace, /*allow_window_exit=*/true);
+                reached_beyond_first_landing |= search.steps.size() > 1;
             }
-            reached_beyond_first_landing |= search.steps.size() > 1;
             return search.reached >= 0;
         };
         // Verify one physical first hop and resume the GAP from its exact DST.
@@ -3168,7 +3170,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool reopen
 
         if (search.reached < 0)
         {
-            if (reopen_stalled_driver_visit && !driver_visit_reopened && !terminal_tail &&
+            if (use_moving_fanout_recovery && !driver_visit_reopened && !terminal_tail &&
                 !search.steps.empty() && !reached_beyond_first_landing &&
                 !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
                 trim_matching_cuts(gap, true))
@@ -3694,7 +3696,8 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
             return pnr::SearchStep::stop;
         }
         const auto step = enterGap(search, position, limits);
-        if (step != pnr::SearchStep::full || replaying || search.terminal_tail || !incoming_sources)
+        if (step != pnr::SearchStep::full || replaying || search.terminal_tail ||
+            allow_window_exit || !incoming_sources)
             return step;
 
         // A free arrival can lead to the retained end only through other free
@@ -3756,19 +3759,24 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
             return;
 
         auto &finish = search.finish;
-        auto &type = *finish.cb_type;
-        const auto joints = finish.cb.joint_busy.nodes | search.reserved_terminal_joints |
-                            finish.cb.joint_dst_deadend.nodes;
         NodeMask terminal_dsts;
-        pnr::fullSearch(type, CB_NODE_DST,
-            type.dsts_reaching_local.get(search.gap.to_node).nodes & ~finish.cb.dst_busy.nodes,
-            [&](int dst)
-            {
-                if (pnr::localSearch(type, pnr::LocalSearchDirection::input,
-                                     search.gap.to_node, dst, joints))
-                    terminal_dsts.setBit(dst);
-                return false;
-            });
+        if (search.terminal_tail)
+        {
+            auto &type = *finish.cb_type;
+            const auto joints = finish.cb.joint_busy.nodes | search.reserved_terminal_joints |
+                                finish.cb.joint_dst_deadend.nodes;
+            pnr::fullSearch(type, CB_NODE_DST,
+                type.dsts_reaching_local.get(search.gap.to_node).nodes & ~finish.cb.dst_busy.nodes,
+                [&](int dst)
+                {
+                    if (pnr::localSearch(type, pnr::LocalSearchDirection::input,
+                                         search.gap.to_node, dst, joints))
+                        terminal_dsts.setBit(dst);
+                    return false;
+                });
+        }
+        else
+            terminal_dsts.setBit(search.gap.to_node);
         const auto expand = [&](Tile &tile, int dst)
         {
             if (!pnr::InputRepairBudget::expand())

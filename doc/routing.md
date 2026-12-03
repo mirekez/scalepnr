@@ -297,6 +297,8 @@ which has a standard allowance of 20,000 states.
      In Moving Fanouts, if a retained SRC cannot lead beyond its first landing,
      Repair can reopen one driver-side visit that has another free exit. This
      keeps the earlier Takeoff and the exact sink-side island.
+     If the nearby search fails, Moving Fanouts can also look for a longer
+     bridge out of the Grounding window to the exact sink-side DST.
      Ownership checks protect each retained SRC or LOCAL and every leased
      resource used by a sibling. A completed sibling can supply the same
      mapped input through its existing route.

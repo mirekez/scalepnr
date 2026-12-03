@@ -163,10 +163,10 @@ struct RouteRepair
                 const RepairGroundingPreemption &grounding_preemption,
                 const RepairIncomingSources &incoming_sources);
 
-    // Repair retained gaps, allowing Moving Fanouts to reopen one stalled driver visit.
+    // Repair retained gaps with optional wider recovery for a cut in Moving Fanouts.
     // Called by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().
     bool run(const pnr::BackwardTraceIndex *prepared_trace = nullptr,
-             bool reopen_stalled_driver_visit = false);
+             bool use_moving_fanout_recovery = false);
 
     // Trace a new unbound connection or inspect a retained binding read-only.
     // Called by auditRouteCompletion(), previewUnboundNetRoute() and routeUnboundWithPolicies().

@@ -165,6 +165,35 @@ void checkMovingReopensStalledDriverVisit()
     mesh.audit();
 }
 
+// Join a retained DST through a detour that exceeds the nearby reverse hop limit.
+// Called by case62() to exercise the wider Moving Fanouts search.
+// Each pair of neighboring fixture coordinates defines a separate physical jump.
+void checkMovingClosesLongGapToRetainedDst()
+{
+    Mesh mesh;
+    const Coord source{6, 5}, cut{6, 4}, island{8, 4}, sink{9, 4};
+    auto task = connection(mesh, source, sink);
+    const auto original = mesh.line({source, cut, {7, 4}, island, sink});
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, original[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
+    const std::array<Coord, 16> detour{{cut, {2, 4}, {2, 3}, {1, 3}, {0, 3}, {0, 2},
+                                      {1, 2}, {2, 2}, {2, 1}, {1, 1}, {0, 1}, {0, 0},
+                                      {1, 0}, {2, 0}, {4, 1}, island}};
+    Route expected{original[0], original[1]};
+    for (size_t i = 1; i < detour.size(); ++i)
+        expected.push_back(mesh.jump(detour[i - 1], detour[i], landing_node, landing_node, 1));
+    expected.insert(expected.end(), original.begin() + 4, original.end());
+    mesh.finalize();
+
+    mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    mesh.router.moving_stage = mesh.router.preserve_routes = true;
+    require(mesh.router.repairCutRoute(task, binding, true),
+            "Moving Fanouts could not complete a long detour to the exact retained DST");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+
 // Close a cut by bypassing the entire old sink-side Tile visit.
 // Called by case62() to cover discarding the island's old arrival and departure.
 void checkRepairSkipsOldIslandVisit()
@@ -215,6 +244,7 @@ void case62()
     checkGapDoesNotRewindPrefix(false);
     checkGapDoesNotRewindPrefix(true);
     checkMovingReopensStalledDriverVisit();
+    checkMovingClosesLongGapToRetainedDst();
 }
 
 } // namespace routing_engines
