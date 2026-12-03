@@ -478,6 +478,33 @@ void expectPath(const Route &route, const Route &expected)
     require(false, detail.str());
 }
 
+// Check that Repair removed both adjacent visits without disturbing the remaining jumps.
+// Called by the numbered GAP regressions after a failed Repair.
+void expectTrimmedGap(const Route &route, const Route &before)
+{
+    using namespace fpga;
+    const auto gap = std::ranges::find(route, Wire::WIRE_GAP, &Wire::type);
+    const auto old_gap = std::ranges::find(before, Wire::WIRE_GAP, &Wire::type);
+    require(gap != route.end() && old_gap != before.end(), "the failed Repair must retain a GAP");
+    require((gap->from_node_type == CB_NODE_SRC || gap->from_node_type == CB_NODE_LOCAL) &&
+                (gap->to_node_type == CB_NODE_DST || gap->to_node_type == CB_NODE_LOCAL),
+            "Repair kept a boundary at the wrong side of a jump");
+    Route expected = before;
+    if (old_gap->from_node_type == CB_NODE_DST || old_gap->to_node_type == CB_NODE_SRC)
+    {
+        auto first = old_gap - (old_gap->from_node_type == CB_NODE_DST);
+        auto last = std::next(old_gap);
+        while (last != before.end() && last->type != Wire::WIRE_TILE_PIN && last->from == old_gap->to)
+        {
+            if ((last++)->to != old_gap->to)
+                break;
+        }
+        expected.erase(expected.begin() + (first - before.begin()),
+                       expected.begin() + (last - before.begin()));
+    }
+    expectPath(route, expected);
+}
+
 // Read the cumulative expansion count for this engine.
 // Used by the numbered regressions that distinguish routing engines.
 std::uint64_t work(Engine engine)

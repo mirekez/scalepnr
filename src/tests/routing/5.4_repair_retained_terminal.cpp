@@ -41,7 +41,7 @@ static void checkRetainedTerminal(bool blocked)
     if (transit)
     {
         require(fpga::hasRouteGaps(mesh.route(task)), "occupied terminal approach removed the GAP");
-        expectPath(mesh.route(task), cut_route);
+        expectTrimmedGap(mesh.route(task), cut_route);
         expectPath(mesh.route(transit->task), transit->original);
     }
     else

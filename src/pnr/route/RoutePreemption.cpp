@@ -228,6 +228,31 @@ void addOwnershipWork(OwnershipQueryWork *work, const OwnershipQueryWork &added)
     work->tile_builds += added.tile_builds;
 }
 
+// Clear one typed node's lease after its last owner is removed.
+// Called by clearRouteLeases() and releaseTypedNode().
+void clearTypedNodeLease(Coord at, int type, int node)
+{
+    auto *tile = Device::current().getTile(at.x, at.y);
+    if (!tile || node < 0)
+        return;
+    switch (type)
+    {
+    case CB_NODE_LOCAL:
+        tile->cb.local_busy.nodes.clearBit(node);
+        tile->pin_state.leased_nodes.clearBit(node);
+        break;
+    case CB_NODE_JOINT:
+        tile->cb.joint_busy.nodes.clearBit(node);
+        break;
+    case CB_NODE_SRC:
+        tile->cb.src_busy.nodes.clearBit(node);
+        break;
+    case CB_NODE_DST:
+        tile->cb.dst_busy.nodes.clearBit(node);
+        break;
+    }
+}
+
 // Release leases for a batch of removed routes, accounting for surviving owners.
 // Called by clearRouteLeases(), releaseRouteLeases(), unrouteNet(), unrouteNetRouteTree(), unrouteNetRoutesFromNodes() and unrouteSourceRouteTree().
 void clearRouteLeases(const std::vector<const std::vector<Wire> *> &routes,
@@ -313,38 +338,10 @@ void clearRouteLeases(const std::vector<const std::vector<Wire> *> &routes,
 
             if (fragment.type == Wire::WIRE_ROUTE_EDGE)
             {
-                if (!fragment.owns_dst)
-                    continue;
-                Tile *tile =
-                    Device::current().getTile(fragment.to.x, fragment.to.y);
-                if (!tile || fragment.to_node < 0)
-                {
-                    continue;
-                }
-
-                NodeMask clear = ~(NodeMask{0, 1} << fragment.to_node);
-                switch (fragment.to_node_type)
-                {
-                case CB_NODE_LOCAL:
-                    // A removed sink may have retained its pin bit while this
-                    // LOCAL was still used as transit. Release both bits with
-                    // its last owner.
-                    tile->cb.local_busy.nodes &= clear;
-                    tile->pin_state.leased_nodes &= clear;
-                    break;
-                case CB_NODE_JOINT:
-                    tile->cb.joint_busy.nodes &= clear;
-                    break;
-                case CB_NODE_SRC:
-                    tile->cb.src_busy.nodes &= clear;
-                    break;
-                case CB_NODE_DST:
-                    tile->cb.dst_busy.nodes &= clear;
-                    break;
-                default:
-                    break;
-                }
-
+                if (fragment.owns_from)
+                    clearTypedNodeLease(fragment.from, fragment.from_node_type, fragment.from_node);
+                if (fragment.owns_dst)
+                    clearTypedNodeLease(fragment.to, fragment.to_node_type, fragment.to_node);
                 continue;
             }
 
@@ -448,23 +445,7 @@ void releaseTypedNode(Coord at, int type, int node, RouteOwnerQueries &owners)
         owners.allMatch(*tile, static_cast<CBNodeNameType>(type), node,
                         [](const NetRouteRef &) { return true; }))
         return;
-    switch (type)
-    {
-    case CB_NODE_LOCAL:
-        tile->cb.local_busy.nodes.clearBit(node);
-        tile->pin_state.leased_nodes.clearBit(node);
-        break;
-    case CB_NODE_JOINT:
-        tile->cb.joint_busy.nodes.clearBit(node);
-        break;
-    case CB_NODE_SRC:
-        tile->cb.src_busy.nodes.clearBit(node);
-        break;
-    case CB_NODE_DST:
-        tile->cb.dst_busy.nodes.clearBit(node);
-        break;
-    }
-
+    clearTypedNodeLease(at, type, node);
 }
 
 // Release a removed fragment's resources while preserving other owners' leases.

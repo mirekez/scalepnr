@@ -208,6 +208,9 @@ which has a standard allowance of 20,000 states.
 
 5. RouteRepair.cpp angle-guided Repair
 
+   !!! GAP driver's side mustnt finish with DST, GAP sink's side mustnt finish SRC.
+   !!! Both GAP's sides Tile's content should be fully unrouted before any rapairing.
+
    5.1. **Entry from endpoint preemption.** `preemptTakeoff()` or
      `preemptGroundingTerminal()` cuts proven transit and calls
      `rememberCutRoute()`. After the requester owns its route,
@@ -222,8 +225,12 @@ which has a standard allowance of 20,000 states.
      An RTL bus can hold independent drivers,
      each with its own routes and outstanding cuts. Const uses its distributed
      local repair path.
-   5.2. **Trace toward the retained boundary.** `RouteRepair::run()` starts
-     the shared `fastSearch()` at the GAP's starting DST. More than five Tiles
+   5.2. **Trace toward the retained boundary.** `RouteRepair::run()` removes
+     the old boundary visits before searching. It takes the driver boundary
+     back to the preceding SRC or LOCAL and advances the sink boundary past
+     the old visit's internal switches and outgoing jump to the next DST or
+     LOCAL. A mapped terminal LOCAL stays leased. The shared `fastSearch()`
+     traces physical landings from the retained SRC or a LOCAL Takeoff. More than five Tiles
      away on either axis it ranks direct exits and exits through one JOINT or
      one LOCAL toward the retained boundary. Within five Tiles on both axes
      it uses item 6.1. Repair tracks active departures by Tile and supplies
@@ -234,15 +241,19 @@ which has a standard allowance of 20,000 states.
      active task diagnostics identify the cut binding and its requester.
    5.5. **Read active claims in the current Tile.** Track the live DST and
      departure used by each active frame to check local route ownership.
+
 6. RouteRepair.cpp forward full 5x5
+
+   !!! GAP driver's side mustnt finish with DST, GAP sink's side mustnt finish SRC.
+   !!! Both GAP's sides Tile's content should be fully unrouted before any rapairing.
 
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
      forward `fullSearch()` enumerates direct, JOINT, and LOCAL choices.
-     Different bridges to the same SRC remain separate choices. At an internal
-     boundary Repair requires the exact retained DST. At a terminal it uses
-     `localSearch()` to Ground at the mapped LOCAL. When the reverse index is
-     available, backward `fullSearch()` can follow incoming physical jumps
-     from the retained DST to the forward anchor or meet an exact segment
+     Different bridges to the same SRC remain separate choices. Repair joins
+     the retained arrival at the far edge of the unrouted visit, or uses
+     `localSearch()` to Ground at the retained input LOCAL. When the reverse
+     index is available, backward `fullSearch()` can follow the retained
+     DST's physical incoming jumps to the forward anchor or meet an exact segment
      carrying the same signal. Index up to three free forward hops within the
      shared GAP allowance. At each reverse landing, check every incoming jump
      for an exact join to those DSTs before following angle-ranked predecessors.
@@ -251,10 +262,10 @@ which has a standard allowance of 20,000 states.
      offers a free departure or a shared jump out of the square.
      At a free arrival, follow available jumps through up to eight free DSTs
      before starting a reverse search. If this exhausts the component without
-     reaching the exact retained DST, close that search branch. If the probe
+     reaching that arrival, close that search branch. If the probe
      reaches its bound, the usual search remains available.
      After leaving the retained prefix through a free jump, skip each free
-     arrival inside the window that lies outside the retained DST's proved
+     arrival inside the window that lies outside the target arrival's proved
      closed free component. An incomplete reverse probe leaves the usual
      search available.
      When the anchor is the sole join, the
@@ -271,14 +282,11 @@ which has a standard allowance of 20,000 states.
      allowance for the recursive reverse walk and normal forward search.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
-     keeps the connected prefix and the private end of a GAP. A preceding
-     Tile's retained jump can supply a free starting DST. A foreign owner at
-     that DST blocks the GAP search. With a complete reverse index, check the
-     retained destination's last physical jump first. A free SRC needs a
-     usable approach DST and a remaining visit to its Crossbar. When the
-     GAP start consumes the last visit there, check its exact starting DST.
-     A completed sibling can supply the same mapped input through its
-     existing route.
+     keeps the connected prefix and the island beyond the two removed visits.
+     A bridge can bypass either old boundary Tile.
+     Ownership checks protect each retained SRC or LOCAL and every leased
+     resource used by a sibling. A completed sibling can supply the same
+     mapped input through its existing route.
 
 7. RouteMoving.cpp moving Destination forward fast trace
 

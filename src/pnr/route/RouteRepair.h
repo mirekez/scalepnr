@@ -353,10 +353,10 @@ struct RouteRepair
         const std::function<bool()> &cancelled;
         NodeMask reserved_terminal_joints;
         bool terminal_tail;
-        bool new_start;
         bool debug_repair;
         size_t label_limit;
         std::vector<GapStep> steps;
+        std::vector<Wire> opening;
         // Active DSTs grouped by Tile. A nonzero value identifies the
         // child label that records this DST's outgoing hop.
         std::map<std::tuple<int, int, int>, size_t> path_departures;

@@ -24,7 +24,7 @@ void checkGapDoesNotRestartAtDriver()
     require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 512, 30, {}),
             "GAP Repair replaced the retained prefix from the output LOCAL");
     require(fpga::hasRouteGaps(m.route(task)), "the original GAP was removed");
-    expectPath(m.route(task), cut_route);
+    expectTrimmedGap(m.route(task), cut_route);
     m.audit();
 }
 
@@ -57,11 +57,11 @@ void checkSiblingLandingOutsideGap()
     require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 256, 30),
             "GAP Repair used a sibling path disconnected from the retained start");
     require(fpga::hasRouteGaps(mesh.route(task)), "the private input lost its GAP");
-    expectPath(mesh.route(task), cut_route);
+    expectTrimmedGap(mesh.route(task), cut_route);
     expectPath(mesh.route(sibling), through);
     mesh.audit();
     require(fpga::discardNetBranch(*sibling.net, sibling_binding), "could not remove the donor branch");
-    expectPath(mesh.route(task), cut_route);
+    expectTrimmedGap(mesh.route(task), cut_route);
     mesh.audit();
 }
 
@@ -89,7 +89,7 @@ void checkExactGapBypass()
     require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 256, 30),
             "GAP Repair used the foreign owner's departure");
     require(fpga::hasRouteGaps(mesh.route(task)), "the occupied bypass removed the GAP");
-    expectPath(mesh.route(task), cut_route);
+    expectTrimmedGap(mesh.route(task), cut_route);
     expectPath(mesh.route(owner.task), owner.original);
     mesh.audit();
 
@@ -132,7 +132,44 @@ void checkGapDoesNotRewindPrefix(bool retain_island)
     require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 256, 30),
             "GAP Repair replaced the retained path before the gap's start");
     require(fpga::hasRouteGaps(mesh.route(task)), "the retained boundary lost its GAP");
-    expectPath(mesh.route(task), cut_route);
+    expectTrimmedGap(mesh.route(task), cut_route);
+    mesh.audit();
+}
+
+// Close a cut by bypassing the entire old sink-side Tile visit.
+// Called by case62() to cover discarding the island's old arrival and departure.
+void checkRepairSkipsOldIslandVisit()
+{
+    Mesh mesh;
+    const Coord source{1, 4}, cut{3, 4}, relay{5, 5}, island{7, 4}, sink{9, 4};
+    auto task = connection(mesh, source, sink);
+    const auto original = mesh.line({source, cut, island, sink});
+    mesh.finalize();
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, original[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
+    mesh.finalize();
+
+    const Route before = mesh.route(task);
+    require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 512, 30),
+            "Repair joined an island with no available upstream route");
+    expectTrimmedGap(mesh.route(task), before);
+    require(!mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node) &&
+                !mesh.tile(island).cb.dst_busy.nodes.testBit(landing_node) &&
+                !mesh.tile(island).cb.src_busy.nodes.testBit(original[3].jump),
+            "Repair left a lease on either old boundary visit");
+    mesh.audit();
+
+    constexpr int alternate = 45;
+    Route expected{original[0], original[1],
+                   mesh.jump(cut, relay, landing_node, alternate, 1),
+                   mesh.jump(relay, sink, alternate, landing_node, 1)};
+    expected.insert(expected.end(), original.end() - 2, original.end());
+    mesh.finalize();
+
+    require(fpga::repairNetRouteGaps(*task.net, binding, {}, 512, 30),
+            "Repair could not bypass the original sink-side visit");
+    expectPath(mesh.route(task), expected);
     mesh.audit();
 }
 
@@ -142,6 +179,7 @@ void checkGapDoesNotRewindPrefix(bool retain_island)
 // Used by runRoutingEngineRegression() for 6.2_finish_retained_gap.
 void case62()
 {
+    checkRepairSkipsOldIslandVisit();
     checkGapDoesNotRestartAtDriver();
     checkSiblingLandingOutsideGap();
     checkExactGapBypass();

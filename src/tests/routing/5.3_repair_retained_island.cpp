@@ -48,7 +48,7 @@ static void checkRetainedIsland(bool blocked, bool use_retained_dst)
     else
     {
         require(fpga::hasRouteGaps(mesh.route(task)), "failed Repair removed the GAP");
-        expectPath(mesh.route(task), cut_route);
+        expectTrimmedGap(mesh.route(task), cut_route);
         if (transit)
             expectPath(mesh.route(transit->task), transit->original);
     }

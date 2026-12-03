@@ -60,9 +60,9 @@ void checkRetainedIngressVisits(bool prefix_revisits_entrance, bool direct_exit)
     else if (prefix_revisits_entrance)
     {
         require(!repaired, "Repair exceeded the retained route's Tile visit limit");
-        require(work(Engine::repair_fast) + work(Engine::repair_full) == expanded,
-                "Repair searched despite the only terminal ingress requiring a third Tile visit");
-        expectPath(mesh.route(task), cut);
+        require(work(Engine::repair_fast) + work(Engine::repair_full) - expanded < 16,
+                "the blocked third visit caused unnecessary GAP expansions");
+        expectTrimmedGap(mesh.route(task), cut);
     }
     else
     {

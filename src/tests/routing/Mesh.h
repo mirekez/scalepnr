@@ -84,6 +84,10 @@ struct Mesh
 // Used by the numbered regressions for both committed and returned paths.
 void expectPath(const Route &route, const Route &expected);
 
+// Check the retained physical route and oriented boundaries after a failed Repair.
+// Used by the GAP regressions that deliberately exhaust their search.
+void expectTrimmedGap(const Route &route, const Route &before);
+
 // Read the number of expansions for the selected engine.
 // Used by the numbered regressions to distinguish engine dispatch from route success.
 std::uint64_t work(Engine engine);

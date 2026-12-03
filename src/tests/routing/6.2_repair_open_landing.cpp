@@ -32,7 +32,10 @@ static void checkOpenLanding(bool occupy_landing)
         mesh.finalize();
         require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 192, 30),
                 "Repair reused another driver's landing");
-        require(mesh.route(task)[1].landing_unrouted, "the failed repair claimed the preceding landing");
+        const auto &route = mesh.route(task);
+        const auto gap = std::ranges::find(route, Wire::WIRE_GAP, &Wire::type);
+        require(gap != route.end() && gap->from_node_type == CB_NODE_SRC,
+                "the failed Repair kept the blocked DST boundary");
         expectPath(mesh.route(neighbor), transit);
     }
 
@@ -41,7 +44,7 @@ static void checkOpenLanding(bool occupy_landing)
         mesh.finalize();
         require(mesh.router.repairTaskGaps(task, binding, 192), "Repair skipped the free cut landing");
         expectPath(mesh.route(task), expected);
-        require(!mesh.route(task)[1].landing_unrouted && mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node),
+        require(mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node),
                 "the new transit has no owned entry");
     }
 
@@ -100,7 +103,10 @@ static void checkSmallFreeComponent(bool has_leased_exit, bool reaches_island,
     if (!reaches_island)
         require(work(Engine::repair_full) - before == 1,
                 "a closed free component started additional GAP expansions");
-    expectPath(mesh.route(task), repaired ? expected : retained);
+    if (repaired)
+        expectPath(mesh.route(task), expected);
+    else
+        expectTrimmedGap(mesh.route(task), retained);
     mesh.audit();
 }
 // Check small free components before spending reverse GAP work at a retained arrival.

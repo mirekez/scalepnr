@@ -12,9 +12,9 @@ namespace
 void checkNearbyGapStaysLocal()
 {
     Mesh mesh;
-    const Coord start{6, 5}, finish{1, 5};
-    auto task = connection(mesh, {9, 5}, {0, 5});
-    const auto original = mesh.line({{9, 5}, {8, 5}, start, finish, {0, 5}});
+    const Coord start{6, 5}, finish{2, 5}, retained{1, 5};
+    auto task = connection(mesh, {9, 5}, retained);
+    const auto original = mesh.line({{9, 5}, {8, 5}, start, finish, retained});
     const size_t binding = mesh.store(task, original);
     const auto decoy = mesh.jump(start, {7, 4}, landing_node, 51);
     mesh.jump({7, 4}, {7, 3}, 51, 52);
@@ -322,7 +322,7 @@ void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
     const fpga::RepairIncomingSources incoming = [&](Coord at, fpga::CBNodeNameType type,
         int id, const fpga::RepairIncomingSourceVisitor &visitor)
     {
-        retained_dst_queries += at == Coord{8, 1} && type == fpga::CB_NODE_DST && id == landing_node;
+        retained_dst_queries += at == Coord{9, 1} && type == fpga::CB_NODE_DST && id == landing_node;
         pnr::visitBackwardPhysicalSources(index, at, type, id, visitor);
     };
     const auto before = work(Engine::repair_full);
@@ -330,7 +330,7 @@ void checkRetainedDstDetour(bool shared_start, bool distant_start = false)
             "could not reconnect the retained DST through the detour");
     require(work(Engine::repair_full) - before < 512, "the decoy consumed the GAP allowance");
     require(retained_dst_queries == 2,
-            std::format("retained DST had {} predecessor queries; expected one ownership check and one trace",
+            std::format("retained DST had {} predecessor queries; expected one ingress check and one reverse trace",
                         retained_dst_queries));
     expectPath(m.route(task), expected);
     m.audit();

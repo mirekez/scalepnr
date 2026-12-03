@@ -47,7 +47,7 @@ void case62SharedRetainedAllowance()
     require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 3, 30),
             "GAP branches did not share the small allowance");
     require(fpga::hasRouteGaps(mesh.route(task)), "budget exhaustion removed the GAP");
-    expectPath(mesh.route(task), cut_route);
+    expectTrimmedGap(mesh.route(task), cut_route);
     mesh.audit();
     require(mesh.router.repairTaskGaps(task, binding, 256),
             "the full allowance did not reach the retained island");

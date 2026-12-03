@@ -29,7 +29,7 @@ static void checkClosedGapStart()
     const auto expanded = work(Engine::repair_full) - before;
     require(expanded == 1, "a closed GAP start expanded " + std::to_string(expanded) +
                               " states through an unrelated reverse frontier");
-    expectPath(mesh.route(task), retained);
+    expectTrimmedGap(mesh.route(task), retained);
     mesh.audit();
 }
 // Refuse reverse search when its exact forward anchor has no eligible departure.
