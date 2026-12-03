@@ -55,6 +55,7 @@ struct Mesh
     std::list<Referable<rtl::Cell>> cells;
 
     Mesh();
+    Mesh(int width, int height);
     fpga::Tile &tile(Coord at);
     void packable(Coord at);
     rtl::Inst &cell(Coord at, std::string_view name,
