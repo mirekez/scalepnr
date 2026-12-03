@@ -2629,10 +2629,10 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index)
         if (incoming.to != gap.from || routeLandingDst(incoming) != gap.from_node)
             return false;
         gap.from = incoming.from;
-        gap.from_node_type = CB_NODE_SRC;
         if (incoming.type == Wire::WIRE_ROUTE_EDGE)
         {
-            gap.from_node = incoming.from_node_type == CB_NODE_SRC ? incoming.from_node : -1;
+            gap.from_node_type = incoming.from_node_type;
+            gap.from_node = incoming.from_node;
             if (first && route[first - 1].type == Wire::WIRE_GAP)
             {
                 const auto &previous = route[first - 1];
@@ -2647,6 +2647,7 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index)
         }
         else
         {
+            gap.from_node_type = CB_NODE_SRC;
             int previous = incoming.local;
             int kind = incoming.pos == 0 ? CB_NODE_LOCAL : CB_NODE_DST;
             const auto add = [&](int next_kind, int next)
@@ -2723,7 +2724,8 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index)
         return false;
 
     preserveSurvivingSourcePrefix(net, binding_index, nullptr, first, last);
-    std::vector<Wire> removed(route.begin() + first, route.begin() + last);
+    std::vector<std::vector<Wire>> removed;
+    removed.emplace_back(route.begin() + first, route.begin() + last);
     auto &retained = route[last];
     if (retained.from == gap.to && retained.type == Wire::WIRE_ROUTE_EDGE &&
         retained.from_node_type == gap.to_node_type && retained.from_node == gap.to_node)
@@ -2741,8 +2743,9 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index)
     route.erase(route.begin() + first, route.begin() + last);
     const auto boundary = route.insert(route.begin() + first, prefix_arcs.begin(), prefix_arcs.begin() + prefix_size);
     route.insert(boundary + prefix_size, gap);
-    releaseRouteLeases(removed);
-    refreshNetRouteTiles(net, {std::move(removed)});
+    // The retained fragments moved. Release looks for their leases by fragment index.
+    refreshNetRouteTiles(net, removed);
+    releaseRouteLeases(removed.front());
     return true;
 }
 // Keep siblings' leases while removing the old visit from the cut route.
@@ -2956,7 +2959,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
             return any && blocked;
         };
         // Rule out a retained end whose exact incoming jumps lack a legal departure.
-        // Called by start_search() before starting the forward component.
+        // Called by search_landing() before starting the forward component.
 
         GapSearch search{.gap = gap,
                          .finish = *finish,
@@ -2968,55 +2971,56 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                          .terminal_tail = terminal_tail,
                          .debug_repair = debug_repair,
                          .label_limit = max_states};
-        const auto start_search = [&](int src, const pnr::TypedGroundingPath *takeoff)
+        const auto search_landing = [&](CBNodeNameType kind, int node, Tile &target, int dst,
+                                        const pnr::TypedGroundingPath *takeoff)
         {
-            const pnr::RouteTileVisit departure{start};
-            if (!departure.accepted)
+            const bool joins_sink = !terminal_tail && &target == finish && dst == gap.to_node;
+            if (!joins_sink && target.cb.dst_busy.nodes.testBit(dst) &&
+                !owner_queries.allMatch(target, CB_NODE_DST, dst, [&](const auto &ref)
+                {
+                    auto &other = ref.net->routes[ref.binding_index];
+                    const auto *wires = routeBindingStorage(other);
+                    return same_source(other) && wires && std::ranges::any_of(*wires, [&](const Wire &wire)
+                    {
+                        if (wire.from != start->coord || wire.to != target.coord || wire.landing_unrouted)
+                            return false;
+                        return (wire.type == Wire::WIRE_CROSSBAR && kind == CB_NODE_SRC &&
+                                wire.jump == node && wire.dst == dst) ||
+                               (wire.type == Wire::WIRE_ROUTE_EDGE && wire.from_node_type == kind &&
+                                wire.from_node == node && wire.to_node_type == CB_NODE_DST && wire.to_node == dst);
+                    });
+                }))
                 return false;
+            if (blocked_physical_ingress(target, dst))
+                return false;
+            search.opening.clear();
+            if (takeoff)
+                pnr::Docking::appendLocalEndpointEdges(*takeoff, pnr::LocalSearchDirection::output,
+                                                      search.opening);
+            search.opening.emplace_back(gapEdge(start->coord, kind, node, target.coord, CB_NODE_DST, dst));
+            search.steps.clear();
+            search.steps.push_back({&target, dst, -1, 0, {}});
+            search.path_departures.clear();
+            search.path_departures.emplace(std::tuple{target.coord.x, target.coord.y, dst}, 0);
+            timer.add(RepairCounter::gap_labels);
+            searchGap(search, prepared_trace);
+            return search.reached >= 0;
+        };
+        // Verify one physical first hop and resume the GAP from its exact DST.
+        // Called for ordinary SRC jumps and resolved LOCAL links at the retained departure.
+
+        const auto search_src = [&](int src, const pnr::TypedGroundingPath *takeoff)
+        {
             Device::JumpTargetCursor cursor;
             TileJumpTarget target;
             while (device.nextJumpTarget(*start, src, cursor, target))
-            {
-                const bool joins_sink = !terminal_tail && target.tile == finish && target.dst_node == gap.to_node;
-                if (!joins_sink && target.tile->cb.dst_busy.nodes.testBit(target.dst_node) &&
-                    !owner_queries.allMatch(*target.tile, CB_NODE_DST, target.dst_node,
-                        [&](const auto &ref)
-                        {
-                            auto &other = ref.net->routes[ref.binding_index];
-                            const auto *wires = routeBindingStorage(other);
-                            return same_source(other) && wires && std::ranges::any_of(*wires, [&](const Wire &wire)
-                            {
-                                if (wire.from != start->coord || wire.to != target.tile->coord || wire.landing_unrouted)
-                                    return false;
-                                return (wire.type == Wire::WIRE_CROSSBAR && wire.jump == src && wire.dst == target.dst_node) ||
-                                       (wire.type == Wire::WIRE_ROUTE_EDGE && wire.from_node_type == CB_NODE_SRC &&
-                                        wire.from_node == src && wire.to_node_type == CB_NODE_DST &&
-                                        wire.to_node == target.dst_node);
-                            });
-                        }))
-                    continue;
-                if (blocked_physical_ingress(*target.tile, target.dst_node))
-                    continue;
-                search.opening.clear();
-                if (takeoff)
-                    pnr::Docking::appendLocalEndpointEdges(*takeoff, pnr::LocalSearchDirection::output,
-                                                          search.opening);
-                search.opening.emplace_back(gapEdge(start->coord, CB_NODE_SRC, src,
-                    target.tile->coord, CB_NODE_DST, target.dst_node));
-                search.steps.clear();
-                search.steps.push_back({target.tile, target.dst_node, -1, 0, {}});
-                search.path_departures.clear();
-                search.path_departures.emplace(std::tuple{target.tile->coord.x, target.tile->coord.y,
-                                                          target.dst_node}, 0);
-                timer.add(RepairCounter::gap_labels);
-                searchGap(search, prepared_trace);
-                if (search.reached >= 0)
+                if (search_landing(CB_NODE_SRC, src, *target.tile, target.dst_node, takeoff))
                     return true;
-            }
             return false;
         };
-        // Expand the retained SRC's possible physical landings as ordinary internal search positions.
+        // Try the physically resolved landings of one SRC.
         // Called by hold_retained_visits() directly or from a LOCAL Takeoff.
+        // Each physical landing can lead to a different continuation.
         const auto hold_retained_visits = [&](auto &&hold, auto fragment, bool prefix) -> bool
         {
             for (; fragment != route->end() && fragment->type != Wire::WIRE_GAP; ++fragment)
@@ -3042,8 +3046,17 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
             }
             if (prefix)
                 return hold(hold, gap_at + 1, false);
+            const pnr::RouteTileVisit departure{start};
+            if (!departure.accepted)
+                return false;
             if (gap.from_node_type == CB_NODE_SRC)
-                return start_search(gap.from_node, nullptr);
+                return search_src(gap.from_node, nullptr);
+            if (device.visitLocalTargets(*start, gap.from_node, [&](const TileLocalTarget &target)
+            {
+                return target.tile != start && target.node_type == CB_NODE_DST &&
+                       search_landing(CB_NODE_LOCAL, gap.from_node, *target.tile, target.node, nullptr);
+            }))
+                return true;
             return pnr::Docking::visitLocalEndpoint(*start, gap.from_node, pnr::LocalSearchDirection::output,
                 [&](const pnr::BackwardTerminalNode &node)
                 {
@@ -3051,9 +3064,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                 },
                 [&](const pnr::TypedGroundingPath &path)
                 {
-                    return path.node.type == CB_NODE_SRC
-                        ? (start_search(path.node.node, &path) ? pnr::SearchStep::done : pnr::SearchStep::stop)
-                        : pnr::SearchStep::full;
+                    return search_src(path.node.node, &path) ? pnr::SearchStep::done : pnr::SearchStep::stop;
                 });
         };
         // Keep the retained path's Tile entrances active while tracing the missing bridge.
