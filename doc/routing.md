@@ -256,6 +256,8 @@ which has a standard allowance of 20,000 states.
      DST's physical incoming jumps to the forward anchor or meet an exact segment
      carrying the same signal. If a forward search to a retained LOCAL fails,
      retry with a fresh search budget that permits jumps out of the window.
+     Use the reverse index to look for a short bridge to any free arrival that
+     can Ground the LOCAL before trying longer forward detours.
      Index up to three free forward hops within the
      shared GAP allowance. At each reverse landing, check every incoming jump
      for an exact join to those DSTs before following angle-ranked predecessors.
@@ -292,6 +294,9 @@ which has a standard allowance of 20,000 states.
      exact retained DST.
      A physically resolved arrival can enter a same-source island whose DST
      has no connected incoming jump.
+     In Moving Fanouts, if a retained SRC cannot lead beyond its first landing,
+     Repair can reopen one driver-side visit that has another free exit. This
+     keeps the earlier Takeoff and the exact sink-side island.
      Ownership checks protect each retained SRC or LOCAL and every leased
      resource used by a sibling. A completed sibling can supply the same
      mapped input through its existing route.

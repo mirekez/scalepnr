@@ -136,6 +136,35 @@ void checkGapDoesNotRewindPrefix(bool retain_island)
     mesh.audit();
 }
 
+// Reopen one stalled driver visit in Moving Fanouts while keeping the earlier Takeoff.
+// Called by case62() to check the released visit and the exact retained island.
+void checkMovingReopensStalledDriverVisit()
+{
+    Mesh mesh;
+    const Coord source{1, 4}, driver_visit{2, 4}, cut{3, 4};
+    const Coord old_landing{4, 4}, island{6, 4}, sink{8, 4}, bypass{4, 5};
+    auto task = connection(mesh, source, sink);
+    const auto original = mesh.line({source, driver_visit, cut, old_landing, island, sink});
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, original[3].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
+    constexpr int bypass_dst = 43;
+    const auto first = mesh.jump(driver_visit, bypass, landing_node, bypass_dst, 1);
+    const auto second = mesh.jump(bypass, island, bypass_dst, landing_node, 1);
+    mesh.finalize();
+
+    mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    mesh.router.moving_stage = mesh.router.preserve_routes = true;
+    require(mesh.router.repairCutRoute(task, binding, true),
+            "Moving Fanouts could not reopen the stalled driver visit");
+    Route expected{original[0], original[1], first, second};
+    expected.insert(expected.end(), original.begin() + 5, original.end());
+    expectPath(mesh.route(task), expected);
+    require(!mesh.tile(driver_visit).cb.src_busy.nodes.testBit(original[2].jump),
+            "Repair kept the stalled driver exit leased");
+    mesh.audit();
+}
+
 // Close a cut by bypassing the entire old sink-side Tile visit.
 // Called by case62() to cover discarding the island's old arrival and departure.
 void checkRepairSkipsOldIslandVisit()
@@ -185,6 +214,7 @@ void case62()
     checkExactGapBypass();
     checkGapDoesNotRewindPrefix(false);
     checkGapDoesNotRewindPrefix(true);
+    checkMovingReopensStalledDriverVisit();
 }
 
 } // namespace routing_engines

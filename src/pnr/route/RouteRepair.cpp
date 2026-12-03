@@ -2641,15 +2641,56 @@ static bool canJoinSharedGapLanding(std::span<const Wire> route, const Wire &ope
 // Called by search_landing() for each owner of a busy GAP landing.
 // A binding can record several visits to the Tile with different physical arrivals.
 
+// Find the entrance to the stalled driver visit and check for a different free exit.
+// Called by trimGapBoundaries() before reopening a Moving Fanout's retained driver visit.
+// Walk the connected typed arcs backward to identify this visit's exact arriving DST.
+static bool findStalledGapDriverVisit(std::span<const Wire> route, size_t &first, Wire &gap)
+{
+    const int retained_src = gap.from_node_type == CB_NODE_SRC ? gap.from_node : -1;
+    while (first > 0)
+    {
+        const auto &arc = route[first - 1];
+        if (arc.type != Wire::WIRE_ROUTE_EDGE || arc.from != gap.from || arc.to != gap.from ||
+            arc.to_node_type != gap.from_node_type || arc.to_node != gap.from_node)
+            break;
+        gap.from_node_type = arc.from_node_type;
+        gap.from_node = arc.from_node;
+        --first;
+    }
+    if (gap.from_node_type != CB_NODE_DST || first == 0)
+        return false;
+
+    const auto &incoming = route[first - 1];
+    if (incoming.from == gap.from || incoming.to != gap.from || routeLandingDst(incoming) != gap.from_node)
+        return false;
+    auto &device = Device::current();
+    auto *tile = device.getTile(gap.from.x, gap.from.y);
+    return tile && tile->cb_type && pnr::fullSearch(*tile, gap.from_node, {}, [&](pnr::CrossbarExit exit)
+    {
+        if (exit.src == retained_src || tile->cb.src_deadend.nodes.testBit(exit.src))
+            return false;
+        Device::JumpTargetCursor cursor;
+        TileJumpTarget target;
+        while (device.nextJumpTarget(*tile, exit.src, cursor, target))
+            if (!target.tile->cb.dst_busy.nodes.testBit(target.dst_node) ||
+                (target.tile->coord == gap.to && target.dst_node == gap.to_node))
+                return true;
+        return false;
+    });
+}
+
 // Remove both visits adjacent to the recorded cut and keep their outside anchors.
 // Called by RouteRepair::run() for the binding being repaired and replicas of the same cut.
-static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index)
+static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index,
+                              bool reopen_driver_visit)
 {
     auto &route = *routeBindingStorage(net.routes[binding_index]);
     Wire gap = route[index];
     size_t first = index, last = index + 1;
     std::array<Wire, 3> prefix_arcs;
     size_t prefix_size = 0;
+    if (reopen_driver_visit && !findStalledGapDriverVisit(route, first, gap))
+        return false;
 
     while (gap.from_node_type == CB_NODE_DST)
     {
@@ -2700,7 +2741,7 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index)
     // Consume the sink-side switches and its outgoing jump as one visit.
     // A mapped input pin is the retained LOCAL when the visit is terminal.
     const Coord sink_visit = gap.to;
-    for (; last < route.size(); ++last)
+    for (; !reopen_driver_visit && last < route.size(); ++last)
     {
         const auto &edge = route[last];
         if (edge.from != sink_visit)
@@ -2737,7 +2778,7 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index)
         break;
     }
 
-    while (last < route.size() && route[last].type == Wire::WIRE_GAP &&
+    while (!reopen_driver_visit && last < route.size() && route[last].type == Wire::WIRE_GAP &&
            route[last].from == gap.to && route[last].from_node_type == gap.to_node_type &&
            route[last].from_node == gap.to_node)
     {
@@ -2783,7 +2824,7 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index)
 
 // Close retained gaps and publish the replacement to each affected binding.
 // Used by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().
-bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
+bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool reopen_stalled_driver_visit)
 {
     const pnr::RouteTileVisit::Attempt route_attempt{&net};
     RouteHistoryScope history(&net, "repairNetRouteGaps");
@@ -2804,7 +2845,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
     auto *route = routeBindingStorage(net.routes[binding_index]);
     if (!route)
         return false;
-    RouteOwnerQueries owner_queries;
+    bool driver_visit_reopened = false;
     while (hasRouteGaps(*route))
     {
         if (cancelled && cancelled())
@@ -2817,8 +2858,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
         {
             return std::ranges::find(wires, Wire::WIRE_GAP, &Wire::type);
         };
-        if (const auto old = *first_gap(*route);
-            old.from_node_type == CB_NODE_DST || old.to_node_type == CB_NODE_SRC)
+        const auto trim_matching_cuts = [&](const Wire &old, bool reopen_driver_visit)
         {
             std::unordered_set<rtl::Net *> owners{&net};
             for (Coord at : {old.from, old.to})
@@ -2827,7 +2867,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                         if (ref.peer)
                             owners.insert(ref.peer);
 
-            if (!trimGapBoundaries(net, binding_index, first_gap(*route) - route->begin()))
+            if (!trimGapBoundaries(net, binding_index, first_gap(*route) - route->begin(), reopen_driver_visit))
                 return false;
             for (auto *owner : owners)
                 for (size_t other_index = 0; other_index < owner->routes.size(); ++other_index)
@@ -2843,9 +2883,16 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                                wire.to_node_type == old.to_node_type && wire.to_node == old.to_node;
                     });
                     if (found != replica->end())
-                        trimGapBoundaries(*owner, other_index, found - replica->begin());
+                        trimGapBoundaries(*owner, other_index, found - replica->begin(), reopen_driver_visit);
                 }
-        }
+            return true;
+        };
+        // Keep replicas of the same cut aligned while releasing the removed visits.
+        // Called when orienting a new GAP and when reopening a stalled driver visit.
+        if (const auto old = *first_gap(*route);
+            (old.from_node_type == CB_NODE_DST || old.to_node_type == CB_NODE_SRC) &&
+            !trim_matching_cuts(old, false))
+            return false;
 
         const auto gap_at = first_gap(*route);
         const Wire gap = *gap_at;
@@ -2991,6 +3038,8 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
         // Rule out a retained end whose exact incoming jumps lack a legal departure.
         // Called by search_landing() before starting the forward component.
 
+        RouteOwnerQueries owner_queries;
+        bool reached_beyond_first_landing = false;
         GapSearch search{.gap = gap,
                          .finish = *finish,
                          .binding = binding,
@@ -3035,6 +3084,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
                 search.steps.resize(1);
                 searchGap(search, prepared_trace, /*allow_window_exit=*/true);
             }
+            reached_beyond_first_landing |= search.steps.size() > 1;
             return search.reached >= 0;
         };
         // Verify one physical first hop and resume the GAP from its exact DST.
@@ -3118,6 +3168,17 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
 
         if (search.reached < 0)
         {
+            if (reopen_stalled_driver_visit && !driver_visit_reopened && !terminal_tail &&
+                !search.steps.empty() && !reached_beyond_first_landing &&
+                !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
+                trim_matching_cuts(gap, true))
+            {
+                driver_visit_reopened = true;
+                traceRepairDecision("gap_driver", repairNode(gap.from, gap.from_node_type, gap.from_node),
+                                    repairNode(gap.to, gap.to_node_type, gap.to_node),
+                                    "reopen_stalled_driver_visit");
+                continue;
+            }
             // Inspect the failed frontier before the routing caller releases
             // the affected net.
             const char *failure_filter =
@@ -3405,6 +3466,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace)
             affected[edit.net].push_back(std::move(edit.next));
         for (const auto &[n, old] : affected)
             refreshNetRouteTiles(*n, old);
+        driver_visit_reopened = false;
         timer.next("exact_gap_search");
     }
 
@@ -3685,11 +3747,52 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
     const auto has_capacity = [&] { return search.steps.size() < search.label_limit; };
     const pnr::ForwardRouteSearch forward{search.gap.to, enter, visit, backtrack,
                                           stopped, has_capacity, allow_window_exit};
-    const auto &root = search.steps.front();
-    if (!pnr::fastSearch(forward, {*root.tile, root.dst, 0}))
+    const pnr::SearchPosition root{*search.steps.front().tile, search.steps.front().dst, 0};
+    const auto bridge_labels = max_states / 8;
+    if (allow_window_exit && incoming_sources && bridge_labels > 2)
+    {
+        const pnr::RouteTileVisit root_visit{&root.tile};
+        if (!root_visit.accepted)
+            return;
+
+        auto &finish = search.finish;
+        auto &type = *finish.cb_type;
+        const auto joints = finish.cb.joint_busy.nodes | search.reserved_terminal_joints |
+                            finish.cb.joint_dst_deadend.nodes;
+        NodeMask terminal_dsts;
+        pnr::fullSearch(type, CB_NODE_DST,
+            type.dsts_reaching_local.get(search.gap.to_node).nodes & ~finish.cb.dst_busy.nodes,
+            [&](int dst)
+            {
+                if (pnr::localSearch(type, pnr::LocalSearchDirection::input,
+                                     search.gap.to_node, dst, joints))
+                    terminal_dsts.setBit(dst);
+                return false;
+            });
+        const auto expand = [&](Tile &tile, int dst)
+        {
+            if (!pnr::InputRepairBudget::expand())
+                return false;
+            pnr::countRouteSearchExpansion(pnr::RouteSearchEngine::repair_full);
+            search.timer.expand(repairNode(tile.coord, CB_NODE_DST, dst));
+            return true;
+        };
+        const auto join = [&](Tile &, int, const pnr::SearchJump *proof)
+        {
+            return pnr::fastSearch(forward, root, proof, /*replaying=*/true);
+        };
+        const pnr::ReverseRouteSearch reverse{
+            .incoming = incoming_sources, .expand = expand, .join = join, .stopped = stopped,
+            .anchor = root.tile.coord, .prepared_trace = prepared_trace};
+        if (pnr::findFreeGapBridge(reverse, root, finish, terminal_dsts, max_hops, bridge_labels))
+            return;
+        search.reached = -1;
+        search.steps.resize(1);
+    }
+    if (!pnr::fastSearch(forward, root))
         search.reached = -1;
 }
-// Connect the retained GAP to the shared engines and skip free arrivals outside its closed end component.
+// Connect retained GAP boundaries with the shared engines, probing short bridges to free terminal arrivals.
 // Called by RouteRepair::run().
 
 // Supply exact retained and same-source joins for the reverse full search.
@@ -3900,7 +4003,8 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
             return false;
         reverse_label_floor = forward_reserve;
         const int bridge_hops = std::min(max_hops - anchor.depth, hops + prefix_hops);
-        if (pnr::findFreeGapBridge(reverse, anchor, search.finish, search.gap.to_node, bridge_hops, bridge_labels))
+        const auto terminal = NodeMask{0, 1} << search.gap.to_node;
+        if (pnr::findFreeGapBridge(reverse, anchor, search.finish, terminal, bridge_hops, bridge_labels))
             return true;
         search.reached = -1;
     }
@@ -5290,7 +5394,8 @@ bool RouteDesign::repairTaskGapsImpl(
     const std::function<bool()> cancelled = [&] { return routeStageSearchCancelled(); };
     fpga::RouteRepair gap_repair(*task.net, binding_index, cancelled, max_states, 200,
                                 audit_failure, {}, incoming);
-    const bool repaired = gap_repair.run(prepared_trace);
+    const bool repaired = gap_repair.run(prepared_trace, blocking_cut &&
+        route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX);
     fanout_branch_indexes.clear();
     if (!repaired)
     {

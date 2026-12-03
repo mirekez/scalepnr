@@ -53,9 +53,9 @@ static void checkRetainedTerminal(bool blocked)
     mesh.audit();
 }
 
-// Repair a retained terminal whose only free approach leaves the Grounding window.
-// Called by case54RetainedTerminal() to verify a return into a different DST of the first relay.
-static void checkDetourOutsideGroundingWindow()
+// Repair a retained terminal through a short detour beyond the Grounding window.
+// Called by case54RetainedTerminal() with and without a competing long detour.
+static void checkDetourOutsideGroundingWindow(bool long_detour)
 {
     using namespace fpga;
     Mesh mesh;
@@ -74,9 +74,23 @@ static void checkDetourOutsideGroundingWindow()
     mesh.arc(relay, CB_NODE_LOCAL, relay_local, CB_NODE_SRC, outward.jump);
     const Wire back = mesh.jump(outside, relay, landing_node, return_dst, 2);
     const Wire last = mesh.jump(relay, sink, return_dst, landing_node, 3);
+    if (long_detour)
+    {
+        constexpr int other_ingress = 40;
+        mesh.jump(relay, {1, 5}, landing_node, landing_node, 2);
+        mesh.jump({1, 5}, {1, 6}, landing_node);
+        mesh.jump({1, 6}, {2, 6}, landing_node);
+        mesh.jump({2, 6}, {4, 5}, landing_node);
+        mesh.jump({4, 5}, sink, landing_node, other_ingress, 1);
+        Route terminal;
+        mesh.ground(terminal, sink, other_ingress);
+    }
     mesh.finalize();
 
-    require(fpga::repairNetRouteGaps(*task.net, binding),
+    const bool repaired = long_detour
+        ? mesh.router.repairTaskGaps(task, binding)
+        : fpga::repairNetRouteGaps(*task.net, binding);
+    require(repaired,
             "GAP Repair never left the Grounding window for the only usable terminal approach");
     Route wanted{original[0], original[1], outward, back, last};
     wanted.insert(wanted.end(), original.end() - 2, original.end());
@@ -90,7 +104,8 @@ void case54RetainedTerminal()
 {
     checkRetainedTerminal(false);
     checkRetainedTerminal(true);
-    checkDetourOutsideGroundingWindow();
+    checkDetourOutsideGroundingWindow(false);
+    checkDetourOutsideGroundingWindow(true);
 }
 
 } // namespace routing_engines
