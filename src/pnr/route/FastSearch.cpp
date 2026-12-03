@@ -516,7 +516,7 @@ static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPositi
         return step == SearchStep::done;
 
     auto &tile = position.tile;
-    const bool stay_in_window = step == SearchStep::full && !replaying;
+    const bool stay_in_window = step == SearchStep::full && !replaying && !search.allow_window_exit;
     bool joined = false;
     const auto jump = [&](CrossbarExit exit)
     {

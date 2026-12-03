@@ -53,12 +53,44 @@ static void checkRetainedTerminal(bool blocked)
     mesh.audit();
 }
 
+// Repair a retained terminal whose only free approach leaves the Grounding window.
+// Called by case54RetainedTerminal() to verify a return into a different DST of the first relay.
+static void checkDetourOutsideGroundingWindow()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord driver{6, 5}, relay{6, 4}, outside{1, 4}, sink{8, 4};
+    constexpr int return_dst = 39;
+    constexpr int relay_local = 41;
+    auto task = connection(mesh, driver, sink);
+    const Route original = mesh.line({driver, relay, sink});
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, relay, original[2].jump);
+    mesh.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
+
+    const Wire outward = mesh.jump(relay, outside, landing_node, landing_node, 1);
+    mesh.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(outward.jump);
+    mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay_local);
+    mesh.arc(relay, CB_NODE_LOCAL, relay_local, CB_NODE_SRC, outward.jump);
+    const Wire back = mesh.jump(outside, relay, landing_node, return_dst, 2);
+    const Wire last = mesh.jump(relay, sink, return_dst, landing_node, 3);
+    mesh.finalize();
+
+    require(fpga::repairNetRouteGaps(*task.net, binding),
+            "GAP Repair never left the Grounding window for the only usable terminal approach");
+    Route wanted{original[0], original[1], outward, back, last};
+    wanted.insert(wanted.end(), original.end() - 2, original.end());
+    expectPath(mesh.route(task), wanted);
+    mesh.audit();
+}
+
 // Exercise free and occupied exact GAP paths into a retained Grounding.
 // Called by runRoutingEngineRegression() for 5.4_repair_retained_terminal.
 void case54RetainedTerminal()
 {
     checkRetainedTerminal(false);
     checkRetainedTerminal(true);
+    checkDetourOutsideGroundingWindow();
 }
 
 } // namespace routing_engines
