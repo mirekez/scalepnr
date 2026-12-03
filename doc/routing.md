@@ -286,6 +286,8 @@ which has a standard allowance of 20,000 states.
      A bridge can bypass either old boundary Tile.
      A retained LOCAL can start the bridge through a resolved device link
      that lands at a DST.
+     A bridge arriving on the island's last available visit must use the
+     exact retained DST.
      Ownership checks protect each retained SRC or LOCAL and every leased
      resource used by a sibling. A completed sibling can supply the same
      mapped input through its existing route.

@@ -3590,6 +3590,16 @@ void RouteRepair::searchGap(GapSearch &search,
     const auto enter = [&](const pnr::ForwardRouteSearch &forward, const pnr::SearchPosition &position,
                            pnr::CrossbarSearchLimits &limits, bool replaying)
     {
+        if (!replaying && !search.terminal_tail &&
+            &position.tile == &search.finish && position.dst != search.gap.to_node &&
+            !pnr::RouteTileVisit::available(&position.tile))
+        {
+            // A resolved SRC-to-DST jump crosses to a different Crossbar.
+            traceRepairDecision("gap_window", repairNode(position.tile.coord, CB_NODE_DST, position.dst),
+                                repairNode(search.gap.to, CB_NODE_DST, search.gap.to_node),
+                                "retained_island_requires_another_tile_visit");
+            return pnr::SearchStep::stop;
+        }
         const auto step = enterGap(search, position, limits);
         if (step != pnr::SearchStep::full || replaying || search.terminal_tail || !incoming_sources)
             return step;
@@ -3627,7 +3637,7 @@ void RouteRepair::searchGap(GapSearch &search,
         }
         return step;
     };
-    // Skip disconnected free arrivals and preserve the eligible shared prefix.
+    // Skip arrivals that cannot reach the retained DST and preserve the eligible shared prefix.
     // Called by the shared forward engine for live GAP frames and exact replays.
     const auto visit = [&](const pnr::SearchPosition &position, const pnr::CrossbarSearchLimits &limits,
                            pnr::CrossbarExit exit, const TileJumpTarget &target)
