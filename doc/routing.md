@@ -799,7 +799,12 @@ watchdog cancellation sends the remaining work to the same queue. Terminal
 failures in Clock, Const and Moving are hard failures.
 A cancelled Moving placement returns to the stage scheduler for its deadline
 or watchdog report.
-Rejected choices inside a still-active task are not task failures. Failure reports preserve live state and show the failed path, node ownership and a highlighted routing PNG.
+Rejected choices inside a still-active task are not task failures. Failure
+reports preserve live state and show the failed path and node ownership.
+`routing_failure1.png` centers on the placed driver and `routing_failure2.png`
+centers on the placed sink. An unplaced endpoint has no image.
+`routing_failure3.png` centers on the failure location. Each view highlights
+the failed net and `routing_failure.txt` records the image centers.
 
 The global execution contract is [run-based PnR](pnr.md). Routing must
 finish the current admitted part before the next run. Earlier runs' placements

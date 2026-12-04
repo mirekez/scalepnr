@@ -14,7 +14,7 @@ Reject impossible destination terminals before transit.
 - Require no newly accepted transit edges.
 - Leave all previously installed leases unchanged.
 - Do not store an incomplete suffix or falsely retire the task.
-- Write the failure report and a valid visualization.
+- Write the failure report and PNGs centered on the driver, sink, and failure location.
 - Keep the bounded decision history in chronological order.
 - Reports must name the failed binding and correct failure policy.
 - Release all task-local routing scopes after failure.
@@ -22,6 +22,7 @@ Reject impossible destination terminals before transit.
 History:
 
 - Revised the existing regression for recursive routing and immediate deadends.
+- Check the two distinct placed endpoint centers in the three-view failure report.
 
 Coverage:
 

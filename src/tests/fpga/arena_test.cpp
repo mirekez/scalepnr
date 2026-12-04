@@ -1522,11 +1522,18 @@ void routing_tasks_fail_fast(bool soft_only = false)
         std::string text((std::istreambuf_iterator<char>(report)), {});
         require(text.find("net=first_must_fail") != std::string::npos,
                 "failure report does not identify the first task");
-        // Returning softly must not skip either the text report or the PNG.
+        // Both hard and soft failures render the placed endpoints and the failure location.
+        const auto artifact_dir = std::filesystem::path(directory);
         require(text.find(hard_failure ? "failure_mode=hard" : "failure_mode=soft") != std::string::npos &&
+                    text.find("driver_image_coord=2,4\n") != std::string::npos &&
+                    text.find("sink_image_coord=20,4\n") != std::string::npos &&
+                    text.find("driver_image_written=true") != std::string::npos &&
+                    text.find("sink_image_written=true") != std::string::npos &&
                     text.find("image_written=true") != std::string::npos &&
-                    std::filesystem::file_size(std::filesystem::path(directory) / "routing_failure.png") > 0,
-                "failure mode or visualization missing from diagnostics");
+                    std::filesystem::file_size(artifact_dir / "routing_failure1.png") > 0 &&
+                    std::filesystem::file_size(artifact_dir / "routing_failure2.png") > 0 &&
+                    std::filesystem::file_size(artifact_dir / "routing_failure3.png") > 0,
+                "failure mode or one of the three views is missing from diagnostics");
         const auto history_at = text.find("FAILURE_DECISIONS retained=");
         require(history_at != std::string::npos &&
                     text.find("retained=256", history_at) != std::string::npos &&
@@ -1619,6 +1626,8 @@ void routing_tasks_fail_fast(bool soft_only = false)
     unsetenv("SCALEPNR_FAILURE_ARTIFACT_DIR");
     std::printf("fail-fast diagnostic artifacts: %s\n", directory.c_str());
 }
+// Verify stage failure behavior and the three view artifacts for a placed connection.
+// Called by the arena_test fail_fast and soft_failure_handoff selectors.
 
 void routing_gap_failure_boundaries()
 {

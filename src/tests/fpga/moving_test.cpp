@@ -6136,6 +6136,8 @@ void watchdog_failure_writes_png_and_live_tile_debug(bool destination_failure = 
     char directory[] = "/tmp/scalepnr-failure-test-XXXXXX";
     require(mkdtemp(directory) != nullptr, "cannot create failure test directory");
     const auto path = std::filesystem::path(directory);
+    std::ofstream(path / "routing_failure1.png") << "prior driver image";
+    std::ofstream(path / "routing_failure2.png") << "prior sink image";
     std::fflush(nullptr);
     const pid_t child = fork();
     require(child >= 0, "cannot fork failure-report test");
@@ -6166,7 +6168,7 @@ void watchdog_failure_writes_png_and_live_tile_debug(bool destination_failure = 
     };
     const auto report = read("routing_failure.txt");
     const auto output = read("stdout.txt");
-    const auto png = read("routing_failure.png");
+    const auto png = read("routing_failure3.png");
     if (destination_failure)
         require(report.find("reason=Moving destinations failed: forward search exhausted") != std::string::npos,
                 "Moving exhaustion failed to exit/report the first failed task");
@@ -6174,10 +6176,13 @@ void watchdog_failure_writes_png_and_live_tile_debug(bool destination_failure = 
     // center, failure status, and PNG must describe the same failed attempt.
     require(report.find("routing_status=failed") != std::string::npos &&
                 report.find("failure_coord=2,2") != std::string::npos &&
+                report.find("image_coord=2,2\n") != std::string::npos &&
                 report.find("failure_node=8") != std::string::npos &&
                 report.find("image_written=true") != std::string::npos &&
                 report.find("backward_report_written=true") != std::string::npos &&
                 read("routing_failure_backward.txt").find("NO_PLACED_SINK") != std::string::npos &&
+                !std::filesystem::exists(path / "routing_failure1.png") &&
+                !std::filesystem::exists(path / "routing_failure2.png") &&
                 png.starts_with(std::string("\x89PNG\r\n\x1a\n", 8)),
             "watchdog failed to write the correct report and PNG in " + path.string());
     // Deliberately leave one ownerless busy bit: the stdout audit must expose
@@ -6195,6 +6200,8 @@ void watchdog_failure_writes_png_and_live_tile_debug(bool destination_failure = 
         item.cb.type = nullptr;
     }
 }
+// Verify the terminal failure writes the failed Tile view and clears stale endpoint images.
+// Called by the Moving destination and routing watchdog regression selectors.
 
 void moving_empty_suffix_reuses_sibling_takeoff(bool indexed, bool alias)
 {
