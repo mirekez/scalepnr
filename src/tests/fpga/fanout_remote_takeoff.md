@@ -27,5 +27,4 @@ Keep a distant occupied Takeoff outside an exact GAP repair.
 ## History
 
 Separated the fixed-trace control from the retained GAP policy check.
-
 Connectivity and names are vendor-agnostic.
