@@ -14,7 +14,8 @@ Join an exact retained DST and preserve the existing path beyond it.
 
 - A sealed GAP remains unchanged even when a driver-based witness exists.
 - A broken terminal arc removes the independent witness.
-- Cancellation and a small limit preserve the unresolved binding.
+- A small limit normalizes the cyclic tail to its retained SRC without connecting it.
+- Verify the same suffix jumps and leases before trying a second search budget.
 - The positive closes the exact GAP and keeps the intact suffix.
 - The full binding accepts a second Tile entrance and rejects a third.
 - Verify the connected sibling and foreign owners after the repair.
@@ -26,5 +27,4 @@ Join an exact retained DST and preserve the existing path beyond it.
 ## History
 
 Updated the captured suffix check to use a retained anchor and exact landing.
-
 Connectivity and names are vendor-agnostic.

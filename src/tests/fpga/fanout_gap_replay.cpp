@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <format>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -657,6 +658,113 @@ static std::string independentRoutes(Fixture &fixture, const rtl::Net &victim)
             fpga::dumpNetRouteHistory(signal->net, out);
     return out.str();
 }
+
+static auto retainedFragmentFields(const Wire &wire)
+{
+    const auto &pin = wire.endpoint();
+    return std::tie(wire.type, wire.from, wire.to, wire.local, wire.pos, wire.jump,
+                    wire.route_jump, wire.dst, wire.joint, wire.joint2,
+                    wire.from_node_type, wire.from_node, wire.to_node_type, wire.to_node,
+                    wire.shared, wire.owns_dst, wire.owns_landing, wire.owns_from,
+                    wire.landing_unrouted, pin.resource, pin.resource_node, pin.pin_dir,
+                    pin.cell_type, pin.port);
+}
+// Compare the physical nodes and ownership of each preserved route fragment.
+// Called by checkFailedRetainedGapNormalization().
+
+static auto capturedLeaseMasks(const Fixture &fixture)
+{
+    std::vector<std::array<NodeMask, 5>> leases;
+    leases.reserve(fixture.tiles.size());
+    for (const auto *tile : fixture.tiles)
+        leases.push_back({tile->cb.local_busy.nodes, tile->cb.joint_busy.nodes,
+                          tile->cb.src_busy.nodes, tile->cb.dst_busy.nodes,
+                          tile->pin_state.leased_nodes});
+    return leases;
+}
+// Capture live Crossbar and pin leases in the stable order of fixture Tiles.
+// Called by checkFailedRetainedGapNormalization() before and after Repair.
+// Each Tile has its own independent ownership bitmaps.
+
+static Fixture::State checkFailedRetainedGapNormalization(
+    Fixture &fixture, rtl::Net &net, Route &route, size_t gap_index,
+    const std::function<bool()> &repair, bool restore_driver_dst, bool release_sink_dst)
+{
+    using namespace fpga;
+    require(gap_index > 0 && gap_index + 1 < route.size() &&
+                route[gap_index].type == Wire::WIRE_GAP &&
+                route[gap_index + 1].type == Wire::WIRE_CROSSBAR,
+            "the normalization fixture must retain a compact sink jump");
+    const auto before = fixture.state();
+    const auto foreign = independentRoutes(fixture, net);
+    std::vector<std::pair<size_t, Route>> siblings;
+    for (size_t index = 0; index < net.routes.size(); ++index)
+        if (const auto *other = fpga::routeBindingStorage(net.routes[index]); other && other != &route)
+            siblings.emplace_back(index, *other);
+    auto expected_leases = capturedLeaseMasks(fixture);
+    auto expected = route;
+    auto &gap = expected[gap_index];
+    const auto compact = expected[gap_index + 1];
+    const auto adjust_dst = [&](Coord at, int dst, bool leased)
+    {
+        const auto tile = std::ranges::find(fixture.tiles, fixture.device.getTile(at.x, at.y));
+        require(tile != fixture.tiles.end(), "missing GAP endpoint Tile");
+        auto &mask = expected_leases[tile - fixture.tiles.begin()][3];
+        require(mask.testBit(dst) != leased, "the raw GAP did not have the recorded DST lease");
+        if (leased)
+            mask.setBit(dst);
+        else
+            mask.clearBit(dst);
+    };
+    // Record the exact expected DST lease transition without changing the live fixture.
+    // Called for the detached driver landing and obsolete sink ingress.
+
+    if (restore_driver_dst)
+    {
+        adjust_dst(gap.from, gap.from_node, true);
+        auto &incoming = expected[gap_index - 1];
+        incoming.landing_unrouted = false;
+        incoming.owns_landing = true;
+    }
+    if (release_sink_dst)
+        adjust_dst(gap.to, gap.to_node, false);
+    gap.to_node_type = CB_NODE_SRC;
+    gap.to_node = compact.jump;
+    Wire retained;
+    retained.type = Wire::WIRE_ROUTE_EDGE;
+    retained.from = compact.from;
+    retained.to = compact.to;
+    retained.from_node_type = CB_NODE_SRC;
+    retained.from_node = compact.jump;
+    retained.to_node_type = CB_NODE_DST;
+    retained.to_node = compact.dst;
+    retained.route_jump = compact.route_jump;
+    retained.owns_from = true;
+    retained.owns_dst = compact.owns_landing;
+    retained.landing_unrouted = compact.landing_unrouted;
+    expected[gap_index + 1] = retained;
+
+    require(!repair(), "free-only Repair connected the blocked retained GAP");
+    const auto after = fixture.state();
+    require(std::ranges::equal(route, expected, {}, retainedFragmentFields, retainedFragmentFields) &&
+                capturedLeaseMasks(fixture) == expected_leases &&
+                independentRoutes(fixture, net) == foreign &&
+                std::ranges::equal(before.deadends, after.deadends,
+                    [](const NodeMask &previous, const NodeMask &next)
+                    { return (previous & ~next) == NodeMask{}; }),
+            "failed GAP Repair changed routing outside its precise boundary normalization");
+    for (const auto &[index, original] : siblings)
+    {
+        const auto *sibling = index < net.routes.size() ? fpga::routeBindingStorage(net.routes[index]) : nullptr;
+        require(sibling && std::ranges::equal(*sibling, original, {},
+                                              retainedFragmentFields, retainedFragmentFields),
+                "failed GAP normalization changed an independent same-source sibling");
+    }
+    return after;
+}
+// Verify the first failed search preserves the captured route except for the oriented GAP boundaries.
+// Called by run_gap_grounding(), retained_suffix_node_cycle(), retained_suffix_tile_reentry(),
+// and run_retained_suffix_replay().
 
 // Require one ordinary task for each physical load released after a failed GAP.
 // Called by the failed GAP replay and the Takeoff and Grounding policy fixtures.
@@ -1595,14 +1703,12 @@ static void run_gap_grounding(bool free_alternative, bool joint_terminal) {
   const auto &victim_start = f.signal(166424).sinks.front().wires.front()[2];
   f.edge(victim_start.from,{11,22},victim_start.from_node,4000,98);
   f.rebuild();
-  const auto before=f.state();
   std::ostringstream audit;
   require(!fpga::auditNetRouteReachability(s.net,0,audit) &&
           audit.str().find("limited=1")==std::string::npos,
           "a free bypass unexpectedly exists in the captured terminal case");
-  require(!fpga::repairNetRouteGaps(s.net,0) &&
-          f.routingUnchangedWithLearnedDeadends(before),
-          "free-only repair must fail without changing victims");
+  checkFailedRetainedGapNormalization(f, s.net, route, 7,
+      [&] { return fpga::repairNetRouteGaps(s.net,0); }, true, true);
   auto &transit = f.signal(166424).net;
   if (free_alternative) {
     // Open the first two exact boundaries and enter a free DST at Grounding.
@@ -1646,6 +1752,8 @@ static void run_gap_grounding(bool free_alternative, bool joint_terminal) {
       .fanout=true,.endpoints_prepared=true};
   checkManagedGapRelease(f, router, task, 0);
 }
+// Compare exact free Grounding with protected terminal ownership across three retained GAPs.
+// Called by fanout_gap_grounding_regression() for direct and two-JOINT controls.
 
 void fanout_gap_grounding_regression() {
   run_gap_grounding(false,false);
@@ -7772,18 +7880,16 @@ static void retained_suffix_node_cycle()
     f.terminal(r, sink, 115, 116);
     auto &route = f.install(732, std::move(r));
     f.rebuild();
-    const auto before = f.state();
-    // One state reaches the source, which occurs twice in the retained tail.
-    // Appending that tail would make a cycle. There is no budget to explore
-    // the legitimate short path yet, so failure must leave everything intact.
-    require(
-        !fpga::repairNetRouteGaps(f.signal(732).net, 0, {}, 1, 200) &&
-            f.state().routingUnchangedWithLearnedDeadends(before),
-        "retained suffix introduced a repeated source node into the prefix");
-    require(!fpga::repairNetRouteGaps(f.signal(732).net, 0, {}, 128, 200) &&
+    // A small budget cannot append a cyclic tail to the retained prefix.
+    auto &net = f.signal(732).net;
+    const auto before = checkFailedRetainedGapNormalization(f, net, route, 2,
+        [&] { return fpga::repairNetRouteGaps(net, 0, {}, 1, 200); }, false, false);
+    require(!fpga::repairNetRouteGaps(net, 0, {}, 128, 200) &&
                 fpga::hasRouteGaps(route) && f.routingUnchangedWithLearnedDeadends(before),
             "GAP Repair used a separate path from the driver or changed the cyclic suffix");
 }
+// Reject a cyclic tail after normalizing its retained outgoing SRC.
+// Called by fanout_retained_suffix_regression() for exhausted searches at two budgets.
 
 // Keep retained Tile visits independent of the new GAP path.
 // Called by fanout_retained_suffix_regression() for two and three retained entrances.
@@ -7813,10 +7919,9 @@ static void retained_suffix_tile_reentry(bool third_visit)
     // The exact gap is sealed; only a different source exit reaches the tail.
     f.edge(source, join, 100, 111, 201, 0);
     f.rebuild();
-    const auto before = f.state();
-    require(!fpga::repairNetRouteGaps(f.signal(731).net, 0, {}, 128, 200) &&
-                f.routingUnchangedWithLearnedDeadends(before),
-            "GAP Repair replaced the sealed prefix from the driver");
+    auto &net = f.signal(731).net;
+    checkFailedRetainedGapNormalization(f, net, route, 2,
+        [&] { return fpga::repairNetRouteGaps(net, 0, {}, 128, 200); }, false, true);
     f.edge(trapped, join, 101, 112, 201);
     f.rebuild();
     const auto before_open = f.state();
@@ -7831,6 +7936,8 @@ static void retained_suffix_tile_reentry(bool third_visit)
     check_complete_path(f, route, 6);
     f.state();
 }
+// Verify that exact GAP Repair accepts a second Tile arrival and rejects a third.
+// Called by fanout_retained_suffix_regression() for both visit-count controls.
 
 // Third failure: source search reaches a terminal-connected retained suffix,
 // but spends its remaining state budget rediscovering that suffix. Preserve
@@ -7933,7 +8040,6 @@ static void run_retained_suffix_replay(bool broken_tail)
     }
 
     f.rebuild();
-    const auto before = f.state();
     auto other_routes = [&]
     {
         std::ostringstream out;
@@ -7965,16 +8071,13 @@ static void run_retained_suffix_replay(bool broken_tail)
         require(
             !fpga::auditNetRouteReachability(s.net, 0, broken),
             "fixture has an accidental shortcut around the retained suffix");
-        require(!fpga::repairNetRouteGaps(s.net, 0) &&
-                    f.routingUnchangedWithLearnedDeadends(before),
-                "repair trusted stored fragments across a physically broken "
-                "suffix");
+        checkFailedRetainedGapNormalization(f, s.net, route, 7,
+            [&] { return fpga::repairNetRouteGaps(s.net, 0); }, true, true);
         return;
     }
 
-    require(!fpga::repairNetRouteGaps(s.net, 0, {}, 32768, 12) &&
-                f.state().routingUnchangedWithLearnedDeadends(before),
-            "suffix shortcut bypassed the full source-to-sink hop limit");
+    const auto before = checkFailedRetainedGapNormalization(f, s.net, route, 7,
+        [&] { return fpga::repairNetRouteGaps(s.net, 0, {}, 32768, 12); }, true, true);
     require(!fpga::repairNetRouteGaps(s.net, 0, [] { return true; }) &&
                 f.state().routingUnchangedWithLearnedDeadends(before),
             "cancelled suffix repair changed routing");
@@ -7991,6 +8094,8 @@ static void run_retained_suffix_replay(bool broken_tail)
             "exact Repair changed a completed sibling or foreign owner");
     f.state();
 }
+// Verify the captured suffix, including physical reachability and failed-search boundaries.
+// Called by fanout_retained_suffix_regression() with intact and broken terminal connections.
 
 void fanout_retained_suffix_regression()
 {

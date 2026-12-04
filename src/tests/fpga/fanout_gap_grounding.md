@@ -12,7 +12,8 @@ Check Grounding at the end of retained GAPs and protect a foreign terminal owner
 
 ## Checks
 
-- The raw captured repair fails without losing any existing route.
+- The raw repair fails after restoring the driver DST and exposing the retained sink SRC.
+- Check the exact normalized binding and all foreign routes and leases.
 - With preemption enabled, a managed failure releases only its physical source.
 - The caller receives the released load in its ordinary stage queue.
 - The occupied terminal owners survive direct and two-JOINT controls.
@@ -26,5 +27,4 @@ Check Grounding at the end of retained GAPs and protect a foreign terminal owner
 ## History
 
 Replaced driver-restart expectations with free exact GAP completion.
-
 Connectivity and names are vendor-agnostic.
