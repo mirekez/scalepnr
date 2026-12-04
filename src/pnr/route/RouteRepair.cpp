@@ -2672,7 +2672,7 @@ static bool selectGapDriverBoundary(const rtl::NetRouteBinding &binding, const s
         return !driver_prefix_limit || first <= *driver_prefix_limit;
     };
     // Check whether the retained prefix excludes the visit Repair needs to reopen.
-    // Called by the driver boundary walk in trimGapBoundaries().
+    // Called by the driver boundary walk in selectGapDriverBoundary().
     while (gap.from_node_type != CB_NODE_LOCAL || !prefix_is_short_enough())
     {
         if (first == 0)
@@ -2858,7 +2858,7 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index,
     return true;
 }
 // Normalize the GAP, releasing the selected excess Tile visit on either side.
-// Called by RouteRepair::run(), its cut-replica handling and reopenGapPrefixBeforeVisit().
+// Called by RouteRepair::run() when normalizing a GAP or trimming a matching cut.
 // Follow the actual fragments to find valid boundary nodes and retain their leases.
 
 static std::optional<size_t> prefixBeforeGapVisit(const std::vector<Wire> &route, size_t prefix_end, Coord tile)
