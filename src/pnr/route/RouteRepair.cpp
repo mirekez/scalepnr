@@ -2673,6 +2673,12 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index,
     Wire gap = route[index];
     size_t first = index, last = index + 1;
     Tile *restore_dst = nullptr;
+    if (reopen_driver_visit)
+    {
+        if (!index)
+            return false;
+        driver_prefix_limit = index - 1;
+    }
 
     const auto prefix_is_short_enough = [&]
     {
@@ -2689,13 +2695,12 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index,
             routeLandingDst(edge) == gap.from_node)
         {
             auto *tile = device.getTile(gap.from.x, gap.from.y);
-            if (!reopen_driver_visit && prefix_is_short_enough() && tile &&
+            if (prefix_is_short_enough() && tile &&
                 mayRestoreGapDst(*tile, gap.from_node, edge, binding))
             {
                 restore_dst = tile;
                 break;
             }
-            reopen_driver_visit = false;
         }
         else if (edge.type != Wire::WIRE_ROUTE_EDGE && edge.type != Wire::WIRE_GAP)
             return false;
@@ -3065,6 +3070,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
         // Try the physically resolved landings of one SRC.
         // Called by hold_retained_visits() directly or from a LOCAL Takeoff.
         // Each physical landing can lead to a different continuation.
+        bool searched_driver_boundary = false;
         bool sink_visits_exhausted = false;
         std::optional<size_t> prefix_visit_limit;
         Coord crowded_tile{};
@@ -3102,6 +3108,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                                     repairNode(gap.to, gap.to_node_type, gap.to_node), "no_sink_tile_visit");
                 return false;
             }
+            searched_driver_boundary = true;
             if (gap.from_node_type == CB_NODE_DST)
                 return search_from_dst(*start, gap.from_node);
             const pnr::RouteTileVisit departure{start};
@@ -3162,10 +3169,9 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                                     repairNode(gap.to, gap.to_node_type, gap.to_node), "reopen_sink_tile_visit");
                 continue;
             }
-            // An exhausted search can have several branches and still have no route from this DST.
+            // A retained DST or transit LOCAL can have no usable departure.
             // Each successful trim removes a retained departure, bounding the number of retries.
-            if (use_moving_fanout_recovery && gap.from_node_type == CB_NODE_DST &&
-                !search.steps.empty() && search.steps.size() < max_states &&
+            if (use_moving_fanout_recovery && searched_driver_boundary && search.steps.size() < max_states &&
                 !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
                 trim_matching_cuts(gap, true))
             {

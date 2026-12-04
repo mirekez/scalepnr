@@ -165,6 +165,146 @@ void checkMovingReopensStalledDriverVisit()
     mesh.audit();
 }
 
+size_t storeLocalGap(Mesh &mesh, const Task &task, Route prefix, const Wire &island_jump)
+{
+    using namespace fpga;
+    Wire retained_departure;
+    retained_departure.type = Wire::WIRE_ROUTE_EDGE;
+    retained_departure.from = island_jump.from;
+    retained_departure.from_node_type = CB_NODE_SRC;
+    retained_departure.from_node = island_jump.jump;
+    retained_departure.owns_from = true;
+    retained_departure.to = island_jump.to;
+    retained_departure.to_node_type = CB_NODE_DST;
+    retained_departure.to_node = island_jump.dst;
+
+    Wire gap;
+    gap.type = Wire::WIRE_GAP;
+    gap.from = prefix.back().to;
+    gap.from_node_type = CB_NODE_LOCAL;
+    gap.from_node = prefix.back().type == Wire::WIRE_TILE_PIN
+        ? prefix.back().local : prefix.back().to_node;
+    gap.to = island_jump.from;
+    gap.to_node_type = CB_NODE_SRC;
+    gap.to_node = island_jump.jump;
+
+    const size_t gap_index = prefix.size();
+    prefix.push_back(retained_departure);
+    mesh.ground(prefix, island_jump.to, island_jump.dst);
+    mesh.finalize();
+    const size_t binding = mesh.store(task, std::move(prefix));
+    auto &stored = *routeBindingStorage(task.net->routes[binding]);
+    stored.insert(stored.begin() + gap_index, gap);
+    refreshNetRouteTiles(*task.net, {});
+    return binding;
+}
+// Lease a normalized LOCAL-to-SRC GAP's separate prefix and sink island.
+// Called by checkMovingReopensTransitLocal() and checkMovingKeepsOutputLocal().
+
+void addLocalDeadEnd(Mesh &mesh, Coord from, int local, Coord dead_end)
+{
+    using namespace fpga;
+    mesh.arc(dead_end, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+    CBType::ResolvedLocal link;
+    link.delta = dead_end - from;
+    link.target_cb_type_id = mesh.tile(dead_end).cb_type->type_id;
+    link.target_node_type = CB_NODE_DST;
+    link.target_nodes.setBit(landing_node);
+    mesh.tile(from).cb_type->local_by_local[local].push_back(link);
+}
+// Load a resolved LOCAL Takeoff to a Tile with no transit exit.
+// Called by checkMovingReopensTransitLocal() and checkMovingKeepsOutputLocal().
+
+void checkMovingReopensTransitLocal(bool dead_end_takeoff)
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{1, 4}, transit{3, 4}, island{6, 4}, sink{8, 4};
+    constexpr int transit_local = 165;
+    auto task = connection(mesh, source, sink);
+    const Wire output = mesh.pin(source, output_local, true);
+    const auto incoming = mesh.jump(source, transit, output_local, landing_node, 1, true);
+    mesh.arc(transit, CB_NODE_DST, landing_node, CB_NODE_LOCAL, transit_local);
+    Wire local_entry;
+    local_entry.type = Wire::WIRE_ROUTE_EDGE;
+    local_entry.from = local_entry.to = transit;
+    local_entry.from_node_type = CB_NODE_DST;
+    local_entry.from_node = landing_node;
+    local_entry.to_node_type = CB_NODE_LOCAL;
+    local_entry.to_node = transit_local;
+
+    const auto alternative = mesh.jump(transit, island, landing_node);
+    const auto island_jump = mesh.jump(island, sink, landing_node);
+    if (dead_end_takeoff)
+        addLocalDeadEnd(mesh, transit, transit_local, {3, 6});
+    const size_t binding = storeLocalGap(mesh, task, {output, incoming, local_entry}, island_jump);
+
+    const Route cut_route = mesh.route(task);
+    require(!repairNetRouteGaps(*task.net, binding, {}, 512, 30),
+            "ordinary Repair bypassed the retained transit LOCAL");
+    const auto &unrepaired = mesh.route(task);
+    expectTrimmedGap(unrepaired, cut_route);
+    const auto cut = std::ranges::find(unrepaired, Wire::WIRE_GAP, &Wire::type);
+    require(cut == unrepaired.begin() + 3 && cut->from == transit &&
+                cut->from_node_type == CB_NODE_LOCAL && cut->from_node == transit_local &&
+                cut->to == island && cut->to_node_type == CB_NODE_SRC &&
+                cut->to_node == island_jump.jump &&
+                mesh.tile(transit).cb.local_busy.nodes.testBit(transit_local),
+            "ordinary Repair changed the retained transit LOCAL or island SRC");
+    mesh.audit();
+
+    mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    mesh.router.moving_stage = mesh.router.preserve_routes = true;
+    require(mesh.router.repairCutRoute(task, binding, true),
+            "Moving Fanouts could not reopen the arrival feeding the stalled transit LOCAL");
+    Route expected{output, incoming, alternative};
+    expected.insert(expected.end(), cut_route.begin() + 4, cut_route.end());
+    const auto &repaired = mesh.route(task);
+    expectPath(repaired, expected);
+    require(isRouteComplete(repaired) && repaired.front().type == Wire::WIRE_TILE_PIN &&
+                repaired.front().from == source && repaired.front().local == output_local &&
+                !mesh.tile(transit).cb.local_busy.nodes.testBit(transit_local) &&
+                mesh.tile(transit).cb.dst_busy.nodes.testBit(landing_node) &&
+                mesh.tile(island).cb.src_busy.nodes.testBit(island_jump.jump) &&
+                mesh.tile(sink).isPinNodeLeased(input_local),
+            "Moving did not release the transit LOCAL and preserve the original endpoints and island");
+    mesh.audit();
+}
+// Reopen a transit LOCAL with a dead-end Takeoff or with no Takeoffs.
+// Called by case62() to compare the ordinary and Moving Repair boundaries.
+
+void checkMovingKeepsOutputLocal()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{1, 4}, dead_end{2, 4}, island{6, 4}, sink{8, 4};
+    auto task = connection(mesh, source, sink);
+    const Wire output = mesh.pin(source, output_local, true);
+    addLocalDeadEnd(mesh, source, output_local, dead_end);
+    const auto island_jump = mesh.jump(island, sink, landing_node);
+    const size_t binding = storeLocalGap(mesh, task, {output}, island_jump);
+    const Route cut_route = mesh.route(task);
+
+    const std::function<bool()> cancelled;
+    const std::function<void(Tile &)> audit_failure;
+    const RepairGroundingPreemption grounding_preemption;
+    const RepairIncomingSources incoming_sources;
+    RouteRepair repair(*task.net, binding, cancelled, 512, 30, audit_failure,
+                       grounding_preemption, incoming_sources);
+    require(!repair.run(nullptr, true), "Moving joined a disconnected driver Takeoff");
+    const auto &unrepaired = mesh.route(task);
+    expectTrimmedGap(unrepaired, cut_route);
+    require(unrepaired.front().type == Wire::WIRE_TILE_PIN &&
+                unrepaired.front().endpoint().pin_dir == TILE_PIN_OUTPUT &&
+                unrepaired.front().from == source && unrepaired.front().local == output_local &&
+                unrepaired[1].type == Wire::WIRE_GAP && unrepaired[1].from == source &&
+                unrepaired[1].from_node_type == CB_NODE_LOCAL && unrepaired[1].from_node == output_local,
+            "Moving removed the actual driver pin or its GAP boundary");
+    mesh.audit();
+}
+// Keep a GAP at the physical output pin when its only Takeoff is a dead end.
+// Called by case62() as a control for stalled transit LOCAL recovery.
+
 void checkMovingRewindsPastDeadEnds(bool branching)
 {
     Mesh mesh;
@@ -399,6 +539,9 @@ void case62()
     checkGapDoesNotRewindPrefix(false);
     checkGapDoesNotRewindPrefix(true);
     checkMovingReopensStalledDriverVisit();
+    checkMovingKeepsOutputLocal();
+    checkMovingReopensTransitLocal(true);
+    checkMovingReopensTransitLocal(false);
     checkMovingRewindsPastDeadEnds(false);
     checkMovingRewindsPastDeadEnds(true);
     checkMovingReplacesPrefixBeforeThirdVisit();
