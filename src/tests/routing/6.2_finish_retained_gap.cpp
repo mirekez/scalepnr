@@ -165,6 +165,46 @@ void checkMovingReopensStalledDriverVisit()
     mesh.audit();
 }
 
+void checkMovingReplacesPrefixBeforeThirdVisit()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{2, 4}, first_relay{2, 3}, second_relay{3, 4}, cut{4, 4};
+    const Coord bypass{5, 5}, island{6, 4}, sink{8, 4};
+    auto task = connection(mesh, source, sink);
+    const Route prefix{mesh.pin(source, output_local, true),
+                       mesh.jump(source, first_relay, output_local, 40, 0, true),
+                       mesh.jump(first_relay, source, 40, 41),
+                       mesh.jump(source, second_relay, 41, 42)};
+    const auto third_arrival = mesh.jump(second_relay, source, 42, 43);
+    const auto old_transit = mesh.jump(source, cut, 43, 44, 1);
+    const auto cut_exit = mesh.jump(cut, island, 44);
+    const auto retained_departure = mesh.jump(island, sink, landing_node);
+    Route original(prefix);
+    original.insert(original.end(), {third_arrival, old_transit, cut_exit, retained_departure});
+    mesh.ground(original, sink, landing_node);
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, cut_exit.jump);
+
+    const auto opening = mesh.jump(second_relay, bypass, 42, 46, 2);
+    const auto arrival = mesh.jump(bypass, island, 46);
+    mesh.finalize();
+    mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    mesh.router.moving_stage = mesh.router.preserve_routes = true;
+    require(mesh.router.repairCutRoute(task, binding, true),
+            "Moving Fanouts kept a retained prefix with three visits to the driver Tile");
+
+    Route expected(prefix);
+    expected.insert(expected.end(), {opening, arrival});
+    expected.insert(expected.end(), original.end() - 3, original.end());
+    expectPath(mesh.route(task), expected);
+    require(!mesh.tile(source).cb.dst_busy.nodes.testBit(43),
+            "Repair kept the third driver Tile arrival leased");
+    mesh.audit();
+}
+// Reopen a cut before a third retained driver visit and keep the valid prefix and island JUMP.
+// Called by case62() to replay a saturated driver Tile from Map Reduce.
+
 // Join a retained SRC through a detour that exceeds the nearby reverse hop limit.
 // Called by case62() to exercise the wider Moving Fanouts search.
 // Each pair of neighboring fixture coordinates defines a separate physical jump.
@@ -251,6 +291,7 @@ void case62()
     checkGapDoesNotRewindPrefix(false);
     checkGapDoesNotRewindPrefix(true);
     checkMovingReopensStalledDriverVisit();
+    checkMovingReplacesPrefixBeforeThirdVisit();
     checkMovingClosesLongGapToRetainedSrc();
 }
 

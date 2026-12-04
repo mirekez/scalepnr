@@ -609,6 +609,8 @@ the last prefix entrance to that Tile and retry with one visit available.
 Other bindings keep any leases they still need from the shortened prefix.
 Moving Fanouts can also reopen the previous driver DST once when Repair
 cannot get beyond the first JUMP from its current driver boundary.
+If the driver prefix itself exceeds the Tile-visit limit, Moving Fanouts can
+widen the GAP before the first excess entrance and retry from the retained DST or LOCAL.
 
 Backward Docking keeps two masks on the stack of the first active entrance
 to each Tile. SRCs and DSTs share one bank, and the typed bridge walk tracks
