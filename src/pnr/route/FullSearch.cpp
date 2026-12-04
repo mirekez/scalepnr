@@ -326,14 +326,17 @@ bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &pa
     return !RouteSearchBudget::expired(&budget) && joined;
 }
 
-// Enumerate direct and bridged departures through the available nodes of one CB.
-// Called by fastSearch() and visitReverseRoute().
+// Enumerate direct and bridged departures, with an optional already-owned exact SRC.
+// Called by fastSearch(), visitReverseRoute() and RouteRepair's GAP searches.
 bool fullSearch(Tile &tile, int dst, const CrossbarSearchLimits &limits,
-                absl::FunctionRef<bool(CrossbarExit)> visit, int exact_src)
+                absl::FunctionRef<bool(CrossbarExit)> visit, int exact_src, bool retained_src)
 {
     auto &type = *tile.cb_type;
     type.ensureDerivedMasks();
-    const NodeMask blocked = tile.cb.src_busy.nodes | limits.used_sources;
+    NodeMask blocked = tile.cb.src_busy.nodes;
+    if (retained_src && exact_src >= 0)
+        blocked.clearBit(exact_src);
+    blocked |= limits.used_sources;
     const auto offer = [&](NodeMask sources, CrossbarExit exit)
     {
         sources &= ~blocked;

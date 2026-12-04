@@ -9,14 +9,13 @@ void checkLastIslandVisit(bool retain_second_visit)
 {
     using namespace fpga;
     Mesh mesh;
-    const Coord source{1, 4}, cut{2, 4}, old_landing{3, 4};
-    const Coord island{4, 4}, tail_relay{4, 5}, detour{5, 5}, sink{5, 4};
+    const Coord source{1, 4}, cut{2, 4}, island{4, 4};
+    const Coord tail_relay{4, 5}, detour{5, 5}, sink{5, 4};
     constexpr int wrong_dst = 41, tail_dst = 42, detour_dst = 43;
     const auto task = connection(mesh, source, sink);
     const auto opening = mesh.jump(source, cut, output_local, landing_node, 0, true);
-    const auto cut_exit = mesh.jump(cut, old_landing, landing_node);
-    Route original{mesh.pin(source, output_local, true), opening, cut_exit,
-                   mesh.jump(old_landing, island, landing_node)};
+    const auto cut_exit = mesh.jump(cut, island, landing_node);
+    Route original{mesh.pin(source, output_local, true), opening, cut_exit};
     if (retain_second_visit)
     {
         original.push_back(mesh.jump(island, tail_relay, landing_node));
@@ -28,12 +27,7 @@ void checkLastIslandVisit(bool retain_second_visit)
     mesh.cut(task, binding, cut, cut_exit.jump);
     mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(cut_exit.jump);
 
-    CBType::ResolvedJump landing;
-    landing.delta = island - source;
-    landing.target_tile_coord = true;
-    landing.target_cb_type_id = mesh.tile(island).cb_type->type_id;
-    landing.dsts.nodes.setBit(wrong_dst);
-    mesh.tile(source).cb_type->dst_by_src[opening.jump].push_back(landing);
+    const auto wrong_arrival = mesh.jump(cut, island, landing_node, wrong_dst, 2);
     const auto leave = mesh.jump(island, detour, wrong_dst, detour_dst, 2);
     const auto reenter = mesh.jump(detour, island, detour_dst, landing_node, 2);
     mesh.finalize();
@@ -43,30 +37,36 @@ void checkLastIslandVisit(bool retain_second_visit)
     {
         pnr::visitBackwardPhysicalSources(index, at, kind, node, visit);
     };
-    // Supply the exact physical sources of the retained island DST.
-    // Called by the forward GAP check and the reverse Repair search.
-    const auto start_work = work(Engine::repair_fast) + work(Engine::repair_full);
+    // Supply the exact physical sources of each candidate island DST.
+    // Called by the reverse Repair search.
     const bool repaired = repairNetRouteGaps(*task.net, binding, {}, 256, 20, {}, {}, incoming);
     const auto &result = mesh.route(task);
     if (retain_second_visit)
     {
         require(!repaired && hasRouteGaps(result), "Repair entered the retained island a third time");
-        require(work(Engine::repair_fast) + work(Engine::repair_full) - start_work == 1,
-                "Repair expanded a wrong island DST with no remaining entrance");
+        require(result[2].type == Wire::WIRE_GAP && result[2].from == cut &&
+                    result[2].from_node_type == CB_NODE_DST && result[2].from_node == landing_node &&
+                    result[2].to == island && result[2].to_node_type == CB_NODE_SRC &&
+                    result[2].to_node == original[3].jump,
+                "Repair changed the retained DST or SRC at the failed GAP");
+        require(result[3].type == Wire::WIRE_ROUTE_EDGE && result[3].from == island &&
+                    result[3].from_node_type == CB_NODE_SRC && result[3].from_node == original[3].jump &&
+                    result[3].to == tail_relay && result[3].to_node == original[3].dst,
+                "Repair lost the retained island departure");
+        require(!mesh.tile(island).cb.dst_busy.nodes.testBit(wrong_dst) &&
+                    !mesh.tile(detour).cb.dst_busy.nodes.testBit(detour_dst),
+                "Failed Repair left a lease on the wrong arrival or its detour");
     }
     else
     {
         require(repaired && isRouteComplete(result), "Repair lost an available second visit");
-        auto first = opening;
-        first.to = island;
-        first.dst = wrong_dst;
-        Route expected{original.front(), first, leave, reenter};
-        expected.insert(expected.end(), original.begin() + 4, original.end());
+        Route expected{original.front(), opening, wrong_arrival, leave, reenter};
+        expected.insert(expected.end(), original.begin() + 3, original.end());
         expectPath(result, expected);
     }
     mesh.audit();
 }
-// Verify that a wrong island DST cannot consume the entrance needed by a retained tail.
+// Verify that a wrong island DST cannot consume the entrance needed to reach the retained SRC.
 // Called by case62LastIslandVisit() with and without a second island visit in the retained tail.
 
 } // namespace

@@ -208,8 +208,8 @@ which has a standard allowance of 20,000 states.
 
 5. RouteRepair.cpp angle-guided Repair
 
-   !!! GAP driver's side mustnt finish with DST, GAP sink's side mustnt finish SRC.
-   !!! Both GAP's sides Tile's content should be fully unrouted before any rapairing.
+   !!! GAP driver's side must not finish with SRC, GAP sink's side mustnt finish with DST.
+   !!! Release the cut visits before Repair, retaining the boundary nodes and the JUMPs that connect them to the surviving route.
 
    5.1. **Entry from endpoint preemption.** `preemptTakeoff()` or
      `preemptGroundingTerminal()` cuts proven transit and calls
@@ -225,16 +225,15 @@ which has a standard allowance of 20,000 states.
      An RTL bus can hold independent drivers,
      each with its own routes and outstanding cuts. Const uses its distributed
      local repair path.
-   5.2. **Trace toward the retained boundary.** `RouteRepair::run()` removes
-     the old boundary visits before searching. It takes the driver boundary
-     back to the preceding SRC or LOCAL and advances the sink boundary past
-     the old visit's internal switches and outgoing jump to the next DST or
-     LOCAL. A mapped terminal LOCAL stays leased. The shared `fastSearch()`
-     traces physical landings from the retained SRC or a LOCAL Takeoff. More than five Tiles
-     away on either axis it ranks direct exits and exits through one JOINT or
-     one LOCAL toward the retained boundary. Within five Tiles on both axes
-     it uses item 6.1. Repair tracks active departures by Tile and supplies
-     their SRC, JOINT, and LOCAL claims to the search.
+   5.2. **Trace toward the retained boundary.** `RouteRepair::run()` restores
+     the incoming JUMP's DST at the driver boundary when its lease is
+     available. If another signal owns it, remove the preceding visit and
+     search from the earlier DST or LOCAL. Release the sink visit's internal
+     switches and retain its outgoing JUMP at the SRC. At a mapped pin, keep
+     the LOCAL. The first forward search starts at the driver's retained DST
+     or follows an available Takeoff from a LOCAL. More than five Tiles away
+     on either axis, `fastSearch()` ranks direct exits and exits through one
+     JOINT or LOCAL. Within five Tiles on both axes, use item 6.1.
    5.3. **Preserve other bus drivers.** Repair releases bindings for the
      failed physical driver and leaves other bits' drivers and cuts owned.
    5.4. **Identify the cut at a deadline.** While the GAP search runs, the
@@ -244,20 +243,17 @@ which has a standard allowance of 20,000 states.
 
 6. RouteRepair.cpp forward full 5x5
 
-   !!! GAP driver's side mustnt finish with DST, GAP sink's side mustnt finish SRC.
-   !!! Both GAP's sides Tile's content should be fully unrouted before any rapairing.
+   !!! GAP driver's side must not finish with SRC, GAP sink's side mustnt finish with DST.
+   !!! Release the cut visits before Repair, retaining the boundary nodes and the JUMPs that connect them to the surviving route.
 
    6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
      forward `fullSearch()` enumerates direct, JOINT, and LOCAL choices.
-     Different bridges to the same SRC remain separate choices. Repair joins
-     the retained arrival at the far edge of the unrouted visit, or uses
-     `localSearch()` to Ground at the retained input LOCAL. When the reverse
-     index is available, backward `fullSearch()` can follow the retained
-     DST's physical incoming jumps to the forward anchor or meet an exact segment
-     carrying the same signal. If a forward search to a retained LOCAL fails,
-     retry with a fresh search budget that permits jumps out of the window.
-     Use the reverse index to look for a short bridge to any free arrival that
-     can Ground the LOCAL before trying longer forward detours.
+     Different bridges to the same SRC remain separate choices. At the sink,
+     connect an available DST through the Crossbar to the retained SRC or
+     LOCAL. For a single compatible DST, the reverse search can follow its
+     incoming JUMPs to the forward search or to an exact same-source segment.
+     A retry can use its own budget and leave the Grounding window. The
+     reverse index can find a short bridge to any compatible free DST.
      Index up to three free forward hops within the
      shared GAP allowance. At each reverse landing, check every incoming jump
      for an exact join to those DSTs before following angle-ranked predecessors.
@@ -286,22 +282,13 @@ which has a standard allowance of 20,000 states.
      allowance for the recursive reverse walk and normal forward search.
      Reverse expansions use at most a quarter of the GAP label allowance.
    6.2. finish_retained_gap: **Use the retained GAP boundaries.** Repair
-     keeps the connected prefix and the island beyond the two removed visits.
-     A bridge can bypass either old boundary Tile.
-     A retained LOCAL can start the bridge through a resolved device link
-     that lands at a DST.
-     A bridge arriving on the island's last available visit must use the
-     exact retained DST.
-     A physically resolved arrival can enter a same-source island whose DST
-     has no connected incoming jump.
-     In Moving Fanouts, if a retained SRC cannot lead beyond its first landing,
-     Repair can reopen one driver-side visit that has another free exit. This
-     keeps the earlier Takeoff and the exact sink-side island.
-     If the nearby search fails, Moving Fanouts can also look for a longer
-     bridge out of the Grounding window to the exact sink-side DST.
-     Ownership checks protect each retained SRC or LOCAL and every leased
-     resource used by a sibling. A completed sibling can supply the same
-     mapped input through its existing route.
+     keeps the route that reaches the driver DST or LOCAL and the route
+     leaving the sink SRC or LOCAL. The bridge chooses the JUMPs and
+     Crossbar connections between those boundaries. A retained driver LOCAL
+     can start through a resolved device connection to a DST. A completed
+     sibling can supply the same mapped input through its existing route.
+     Moving Fanouts can retry outside the Grounding window before reporting a
+     failed cut.
 
 7. RouteMoving.cpp moving Destination forward fast trace
 

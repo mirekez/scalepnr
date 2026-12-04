@@ -252,7 +252,8 @@ bool fullSearch(const fpga::CBType &type, fpga::CBNodeNameType kind,
 // Enumerate each eligible direct, JOINT or LOCAL departure, with occupied reuse supplied by the caller.
 // Called by fastSearch() for a forward full-search step and by fullSearch() in reverse.
 bool fullSearch(fpga::Tile &tile, int dst, const CrossbarSearchLimits &limits,
-                absl::FunctionRef<bool(CrossbarExit)> visit, int exact_src = -1);
+                absl::FunctionRef<bool(CrossbarExit)> visit, int exact_src = -1,
+                bool retained_src = false);
 // Gather the DST candidates for one SRC, accounting for unavailable LOCAL relays.
 // Called by visitReverseRoute() and RouteRepair::run() before testing exact paths.
 NodeMask candidateDstsForSrc(fpga::Tile &tile, int src);

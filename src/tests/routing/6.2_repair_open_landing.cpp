@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-// Reclaim the original Takeoff landing and close the exact GAP to its retained island.
+// Restore the driver DST or open the earlier LOCAL when another driver owns that DST.
 // Used by case62OpenLanding() for the free and occupied forms of the same cut.
 static void checkOpenLanding(bool occupy_landing)
 {
@@ -34,7 +34,8 @@ static void checkOpenLanding(bool occupy_landing)
                 "Repair reused another driver's landing");
         const auto &route = mesh.route(task);
         const auto gap = std::ranges::find(route, Wire::WIRE_GAP, &Wire::type);
-        require(gap != route.end() && gap->from_node_type == CB_NODE_SRC,
+        require(gap != route.end() && gap->from_node_type == CB_NODE_LOCAL &&
+                    gap->to_node_type == CB_NODE_SRC,
                 "the failed Repair kept the blocked DST boundary");
         expectPath(mesh.route(neighbor), transit);
     }

@@ -9,7 +9,7 @@ void checkResolvedLocalBoundary(bool direct_join, bool foreign_relay = false)
 {
     using namespace fpga;
     Mesh mesh;
-    const Coord source{2, 5}, local_tile{3, 5}, cut{4, 5}, old_landing{5, 5};
+    const Coord source{2, 5}, local_tile{3, 5}, cut{4, 5}, sink_boundary{5, 5};
     const Coord retained{6, 5}, sink{7, 5}, relay{6, 6};
     constexpr int relay_dst = 41, retained_local = 150;
     const auto task = connection(mesh, source, sink);
@@ -43,9 +43,10 @@ void checkResolvedLocalBoundary(bool direct_join, bool foreign_relay = false)
     local_entry.from_node = landing_node;
     local_entry.to_node_type = CB_NODE_LOCAL;
     local_entry.to_node = retained_local;
-    const auto original_exit = mesh.jump(cut, old_landing, landing_node);
+    const auto original_exit = mesh.jump(cut, sink_boundary, landing_node);
+    const auto retained_exit = mesh.jump(sink_boundary, retained, landing_node);
     original.insert(original.end(), {local_entry, load_local_link(cut, landing_node),
-                                    original_exit, mesh.jump(old_landing, retained, landing_node),
+                                    original_exit, retained_exit,
                                     mesh.jump(retained, sink, landing_node)});
     mesh.ground(original, sink, landing_node);
     const auto binding = mesh.store(task, original);
@@ -56,9 +57,17 @@ void checkResolvedLocalBoundary(bool direct_join, bool foreign_relay = false)
             "cut did not leave a GAP behind the typed LOCAL arrival");
     mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original_exit.jump);
 
-    const auto alternate = direct_join ? load_local_link(retained, landing_node)
+    const Coord blocker_source{4, 6}, blocker_sink{4, 7};
+    auto &blocker_driver = mesh.cell(blocker_source, "blocker_driver", {{"O", true}});
+    auto &blocker_load = mesh.cell(blocker_sink, "blocker_sink", {{"I0", false}});
+    auto &blocker_signal = mesh.net(blocker_driver, "O", blocker_load, "I0", "blocker");
+    const auto blocker = mesh.task(blocker_signal, blocker_driver, blocker_load);
+    const auto blocker_path = mesh.line({blocker_source, cut, blocker_sink}, output_local, input_local, 3);
+    mesh.store(blocker, blocker_path);
+
+    const auto alternate = direct_join ? load_local_link(sink_boundary, landing_node)
                                        : load_local_link(relay, relay_dst);
-    const auto relay_exit = mesh.jump(relay, retained, relay_dst, landing_node, 2);
+    const auto relay_exit = mesh.jump(relay, sink_boundary, relay_dst, landing_node, 2);
     if (foreign_relay)
     {
         const Coord neighbor_source{7, 6}, neighbor_sink{7, 7};
@@ -80,8 +89,9 @@ void checkResolvedLocalBoundary(bool direct_join, bool foreign_relay = false)
         require(!repaired, "Repair used another driver's DST on the resolved link");
         require(route[3].type == Wire::WIRE_GAP && route[3].from == local_tile &&
                     route[3].from_node_type == CB_NODE_LOCAL && route[3].from_node == retained_local &&
-                    route[3].to == retained && route[3].to_node == landing_node,
-                "unsuccessful Repair lost the retained LOCAL or DST boundary");
+                    route[3].to == sink_boundary && route[3].to_node_type == CB_NODE_SRC &&
+                    route[3].to_node == retained_exit.jump,
+                "unsuccessful Repair lost the retained LOCAL or SRC boundary");
     }
     else
     {
@@ -95,17 +105,19 @@ void checkResolvedLocalBoundary(bool direct_join, bool foreign_relay = false)
         Route expected{original[0], original[1], local_entry, alternate};
         if (!direct_join)
             expected.push_back(relay_exit);
-        expected.insert(expected.end(), original.begin() + 6, original.end());
+        expected.insert(expected.end(), original.begin() + 5, original.end());
         expectPath(route, expected);
     }
-    require(!mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node) &&
-                !mesh.tile(old_landing).cb.dst_busy.nodes.testBit(landing_node),
-            "Repair left a lease on one of the two removed boundary visits");
+    expectPath(mesh.route(blocker), blocker_path);
+    require(mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node),
+            "Repair cleared the foreign driver's DST at the cut");
+    require(mesh.tile(sink_boundary).cb.dst_busy.nodes.testBit(landing_node) == repaired,
+            "Repair set the sink-side DST lease without a completed bridge");
     require(mesh.tile(retained).cb.dst_busy.nodes.testBit(landing_node),
             "Repair cleared the DST owned by the shifted retained tail");
     mesh.audit();
 }
-// Verify that Repair can reopen a dedicated LOCAL link with free or occupied landings.
+// Verify that a foreign driver DST forces Repair back to the dedicated LOCAL link.
 // Called by case62ResolvedLocalBoundary() for direct, relay and foreign-lease paths.
 
 } // namespace
