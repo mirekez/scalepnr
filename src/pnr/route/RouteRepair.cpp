@@ -3861,28 +3861,35 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
         }
         const auto step = enterGap(search, position, limits);
         if (step != pnr::SearchStep::full || replaying || search.terminal_tail ||
-            !incoming_sources || multiple_arrivals || finish_dst < 0)
+            !incoming_sources || finish_dst < 0)
             return step;
 
         // A free arrival can lead to the retained end only through other free
-        // DSTs. Reuse the closed reverse component for all free local arrivals.
+        // DSTs. Reject it only if the reverse component from every compatible
+        // sink-side DST is closed and the arrival is outside their union.
         if (prepared_trace && position.depth != 0 &&
             !position.tile.cb.dst_busy.nodes.testBit(position.dst))
         {
             if (!free_component_checked)
             {
                 free_component_checked = true;
-                free_component_closed = collectSmallFreeGapComponent(
-                    search.finish, finish_dst, search.gap.to, incoming_sources, free_arrivals, forward.stopped);
+                free_component_closed = !search.terminal_dsts.for_each_set_bit([&](int dst)
+                {
+                    return !collectSmallFreeGapComponent(
+                        search.finish, dst, search.gap.to, incoming_sources, free_arrivals, forward.stopped);
+                });
             }
             if (free_component_closed && !free_arrivals.contains({&position.tile, position.dst}))
             {
                 traceRepairDecision("gap_window", repairNode(position.tile.coord, CB_NODE_DST, position.dst),
-                                    repairNode(search.gap.to, CB_NODE_DST, finish_dst),
+                                    repairNode(search.gap.to, search.gap.to_node_type, search.gap.to_node),
                                     "outside_free_end_component");
                 return pnr::SearchStep::stop;
             }
         }
+
+        if (multiple_arrivals)
+            return step;
 
         const auto &record = search.steps[position.label];
         if (record.parent < 0 || record.edge.shared || position.depth == position.full_search_start_depth)
@@ -3896,7 +3903,7 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
         }
         return step;
     };
-    // Skip arrivals that cannot reach the retained DST and preserve the eligible shared prefix.
+    // Skip free arrivals outside all proved sink-side components and retain eligible shared prefixes.
     // Called by the shared forward engine for live GAP frames and exact replays.
     const auto visit = [&](const pnr::SearchPosition &position, const pnr::CrossbarSearchLimits &limits,
                            pnr::CrossbarExit exit, const TileJumpTarget &target)
@@ -3916,7 +3923,7 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
     if (!pnr::fastSearch(forward, root, nullptr, false, &timed_out))
         search.reached = -1;
 }
-// Search once between the chosen GAP boundaries and report a root timeout.
+// Search once between the chosen GAP boundaries, pruning closed free components and reporting a root timeout.
 // Called by RouteRepair::run().
 
 // Supply exact retained and same-source joins for the reverse full search.
