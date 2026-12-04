@@ -8090,19 +8090,32 @@ void fanout_gap_budget_regression(bool failure_location, bool wide_frontier)
     require(!fpga::repairNetRouteGaps(s.net, 0, [] { return true; }) &&
                 f.state().routingUnchangedWithLearnedDeadends(before),
             "cancelled repair modified the retained route");
-    require(!fpga::repairNetRouteGaps(s.net, 0, {}, 1, 200) &&
-                f.state().routingUnchangedWithLearnedDeadends(before),
+    const auto unaffected = independentRoutes(f, s.net);
+    require(!fpga::repairNetRouteGaps(s.net, 0, {}, 1, 200),
             "repair bypassed the caller's state limit");
+    check_gap(route[4], {16, 8}, 19, {5, 6}, 902, fpga::CB_NODE_SRC);
+    const auto &retained_jump = route[5];
+    require(retained_jump.type == Wire::WIRE_ROUTE_EDGE &&
+                retained_jump.from == Coord{5, 6} && retained_jump.from_node_type == fpga::CB_NODE_SRC &&
+                retained_jump.from_node == 902 && retained_jump.to == Coord{11, 6} &&
+                retained_jump.to_node_type == fpga::CB_NODE_DST && retained_jump.to_node == 1029,
+            "normalization released the sink-side physical jump");
+    require(f.tile({16, 8}).cb.dst_busy.nodes.testBit(19) &&
+                f.tile({5, 6}).cb.src_busy.nodes.testBit(902) &&
+                !f.tile({5, 6}).cb.dst_busy.nodes.testBit(3537) &&
+                independentRoutes(f, s.net) == unaffected,
+            "normalization changed leases outside the cut visits");
+    const auto normalized = f.state();
     require(!fpga::repairNetRouteGaps(s.net, 0, {}, 32768, 0) &&
-                f.state().routingUnchangedWithLearnedDeadends(before),
-            "repair bypassed the caller's hop limit");
+                f.state().routingUnchangedWithLearnedDeadends(normalized),
+            "zero-hop repair closed or changed the normalized GAP");
     auto &exits = f.tile({16, 8}).cb_type->dst_src[19].nodes;
     exits.clearBit(bypass_src);
     f.rebuild();
     require(!fpga::repairNetRouteGaps(
                 s.net, 0, [&] { return ++polls > cancellation_budget; }) &&
                 polls > cancellation_budget &&
-                f.state().routingUnchangedWithLearnedDeadends(before),
+                f.state().routingUnchangedWithLearnedDeadends(normalized),
             "cancelled unreachable repair changed routes or their owners");
     exits.setBit(bypass_src);
     f.rebuild();
@@ -8128,6 +8141,8 @@ void fanout_gap_budget_regression(bool failure_location, bool wide_frontier)
     require(f.tile({12, 7}).isPinNodeLeased(107), "repair lost the sink pin");
     f.state();
 }
+// Check cancellation and bounded GAP search against a captured cut with a synthetic frontier.
+// Called by grounding_preemption.cpp for fanout_gap_budget, fanout_gap_probe_budget and gap_failure_location.
 
 enum class GapReplayTopology
 {

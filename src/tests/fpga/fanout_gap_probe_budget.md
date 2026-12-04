@@ -12,7 +12,8 @@ Close an exact GAP while preserving the work bound of the wide fixture.
 
 ## Checks
 
-- Check immediate cancellation, the one-state limit, and the zero-hop limit.
+- Check that immediate cancellation preserves the raw cut.
+- Check the sink SRC and its JUMP after one state, then retry with zero hops.
 - Close the bypass and check cancellation after 2,500 polls.
 - Restore the bypass and give Repair time for the wide frontier.
 - The requested path crosses the one-hop bypass to the retained DST.
@@ -26,5 +27,4 @@ Close an exact GAP while preserving the work bound of the wide fixture.
 ## History
 
 Updated the bypass to exercise the wide GAP frontier directly.
-
 Connectivity and names are vendor-agnostic.
