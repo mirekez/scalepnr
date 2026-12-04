@@ -259,6 +259,13 @@ class RouteProgressWatchdog
         return active;
     }
 
+    bool sampleDue(Clock::time_point now) const
+    {
+        return active && !watchdog_latched && now - window_started >= window_duration;
+    }
+    // Report when the caller needs a live queue count for the next progress sample.
+    // Called by RouteDesign::routeStageSearchCancelled().
+
   private:
     size_t baseline_tasks = 0;
     size_t current_tasks = 0;

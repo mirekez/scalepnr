@@ -67,6 +67,47 @@ void checkFirstStalledMovingWindow()
             "polling inside the same window duplicated the Moving stall report");
 }
 
+void checkMovingFanoutCountsUnfinishedBindings()
+{
+    using namespace std::chrono_literals;
+    Mesh mesh;
+    auto finished = connection(mesh, {0, 3}, {3, 3});
+    auto unfinished = connection(mesh, {0, 5}, {3, 5});
+    auto &old_source = mesh.cell({0, 7}, "old_source", {{"O", true}});
+    Task before_retarget = unfinished;
+    before_retarget.from = &old_source;
+    mesh.store(finished, mesh.line({{0, 3}, {3, 3}}));
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    router.route_progress_stage_name = "Moving destinations";
+    router.source_endpoint_retargets.emplace(pnr::sourceRouteKey(&old_source, before_retarget.from_port),
+                                             std::pair{unfinished.from, unfinished.from_port});
+    router.route_todo = {finished, before_retarget};
+    router.pending_route_todo = {unfinished};
+    router.moving_deferred_todo = {finished, unfinished};
+    router.repair_restart_todo = {unfinished};
+    router.route_progress_remaining_tasks = 6;
+    router.watchdog_attempt_limit = 0;
+    using Clock = pnr::RouteProgressWatchdog::Clock;
+    router.route_progress_watchdog.reset(2, Clock::now() - 60s, 60s, 1, 1);
+
+    require(!router.routeStageSearchCancelled(),
+            "stale and duplicate Moving tasks hid a completed connection from the watchdog");
+    require(router.route_todo.size() == 2 && router.repair_restart_todo.size() == 1,
+            "the watchdog sample changed the stage's queues");
+
+    const auto stalled = router.route_progress_watchdog.observe(1, Clock::now() + 60s);
+    require(stalled.sampled && stalled.start_tasks == 1 && stalled.watchdog_expired,
+            "the next window must start with one unfinished connection");
+    require(router.routeStageSearchCancelled() && router.route_stage_watchdog_expired,
+            "the unfinished connection did not trigger the stalled watchdog");
+}
+// Measure Moving Fanouts progress from live routes and keep the watchdog active for a genuinely stalled binding.
+// Called by case710().
+
 } // namespace
 
 // Keep the Moving watchdog active after a refill and record the route stack at the first stall.
@@ -75,6 +116,7 @@ void case710()
 {
     checkRequeuedWatchdog();
     checkFirstStalledMovingWindow();
+    checkMovingFanoutCountsUnfinishedBindings();
 }
 
 } // namespace routing_engines

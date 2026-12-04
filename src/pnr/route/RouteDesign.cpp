@@ -25,6 +25,8 @@
 #include "Visualizer.h"
 #include "Wire.h"
 
+#include <absl/container/flat_hash_set.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -5889,6 +5891,37 @@ bool RouteDesign::enqueueRouteTask(const RouteTask &task,
     return true;
 }
 
+size_t RouteDesign::movingFanoutWatchdogRemainingTasks() const
+{
+    using TaskKey = std::tuple<rtl::Net *, rtl::Inst *, rtl::Inst *, std::string,
+                               std::string_view, std::string_view>;
+    absl::flat_hash_set<TaskKey> sampled;
+    sampled.reserve(route_todo.size());
+    size_t remaining = 0;
+    for (const auto *queue : {&route_todo, &pending_route_todo, &fanout_route_todo,
+                              &moving_destination_todo, &moving_deferred_todo,
+                              &repair_restart_todo, &constant_repair_todo})
+    {
+        for (const auto &task : *queue)
+        {
+            if (!task.net || task.remove_after_pass)
+                continue;
+            std::pair<rtl::Inst *, std::string> source{task.from, task.from_port};
+            pnr::resolveSourceRetarget(source, source_endpoint_retargets, [](const auto &value)
+            { return sourceRouteKey(value.first, value.second); });
+            const auto inserted = sampled.emplace(task.net, source.first, task.to,
+                                                   std::move(source.second), task.to_port,
+                                                   task.net_name).second;
+            if (inserted && !routeTaskIsComplete(task))
+                ++remaining;
+        }
+    }
+    return remaining;
+}
+// Count live Moving Fanout work across active, deferred and Repair queues.
+// Called by RouteDesign::routeStageSearchCancelled() when the watchdog samples progress.
+// Each queued binding needs a live route-completion check and a lookup of its identity.
+
 // Check the routing deadline and report the active work in stalled Moving windows.
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving(),
 // RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::moveUnfinishedTrunk(),
@@ -5958,8 +5991,17 @@ bool RouteDesign::routeStageSearchCancelled()
         return route_stage_watchdog_expired;
     }
 
-    RouteProgressSample sample =
-        route_progress_watchdog.observe(route_progress_remaining_tasks, now);
+    size_t remaining_tasks = route_progress_remaining_tasks;
+    if (route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX &&
+        route_progress_watchdog.sampleDue(now))
+    {
+        remaining_tasks = movingFanoutWatchdogRemainingTasks();
+        // A Repair restart can be off its queue while its current attempt runs.
+        if (remaining_tasks == 0 && route_progress_remaining_tasks != 0 &&
+            (debug_active_route_task_valid || TaskCongestionDiagnostic::current))
+            remaining_tasks = 1;
+    }
+    const RouteProgressSample sample = route_progress_watchdog.observe(remaining_tasks, now);
     if (sample.sampled)
     {
         PNR_LOG1("ROUT",
@@ -5995,6 +6037,8 @@ bool RouteDesign::routeStageSearchCancelled()
 
     return false;
 }
+// Check stage cancellation and sample live Moving Fanout queue progress.
+// Called by the routing search, Repair and stage dispatch entry points.
 
 // A stage transition starts a fresh watchdog; re-entering the same stage keeps its existing deficient-window history.
 // Called by RouteDesign::routeDesign(), with calls in arena_test.cpp and moving_test.cpp.

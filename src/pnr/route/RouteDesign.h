@@ -542,6 +542,9 @@ struct RouteDesign
     // destination_direct_move.cpp and moving_test.cpp,
     // also exercised by 2.3_trace_forward_moving_destination.cpp.
     bool routeStageSearchCancelled();
+    // Count each unfinished Moving Fanout connection once at a watchdog window boundary.
+    // Called by RouteDesign::routeStageSearchCancelled().
+    size_t movingFanoutWatchdogRemainingTasks() const;
     // A stage transition starts a fresh watchdog; re-entering the same stage keeps its existing deficient-window history.
     // Called by RouteDesign::routeDesign(), with calls in arena_test.cpp and moving_test.cpp.
     void resetRouteProgressWatchdog(size_t stage, std::string stage_name,

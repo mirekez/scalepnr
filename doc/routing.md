@@ -940,6 +940,9 @@ still active. A stage may recover from the stall and reach its deadline between
 tasks, when the earlier search stack is no longer available.
 A drained queue starts a fresh observation window when the same stage receives
 more tasks from Repair or relocation. The stage deadline continues to apply.
+Moving Fanouts samples distinct unfinished bindings across the stage queues.
+Connections completed during recursive routing count as progress before the
+scheduler removes their queue entries.
 Fixed-endpoint Moving forward traces must poll the stage deadline during transit, including after their Grounding allowance is exhausted. Stop all remaining anchors on stage cancellation so diagnostics identify the active connection.
 Forward placement traces also poll during Crossbar transit, including on paths that never reach a Tile eligible for a placement probe.
 The stage scheduler reports deadline or watchdog cancellation, including when it interrupts recursive input or output routing after a placement has been published.
