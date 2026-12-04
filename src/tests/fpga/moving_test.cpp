@@ -1262,15 +1262,17 @@ void moving_fixed_destination_repairs_retained_gap(
             "fixed repair leaked its focus into the next task");
     if (should_cut)
     {
-        routeReleasedMovingVictim(router, victim);
         const auto *repaired_victim = fpga::routeBindingStorage(victim.routes.front());
         require(repaired_victim && fpga::isRouteComplete(*repaired_victim) &&
-                    !fpga::hasRouteGaps(*repaired_victim) &&
+                    sameFragment(repaired_victim->front(), victim_before.front().front()) &&
+                    sameFragment(repaired_victim->back(), victim_before.front().back()) &&
                     mesh.tile(4).cb.src_busy.nodes.testBit(15) &&
                     mesh.tile(1).cb.src_busy.nodes.testBit(20) &&
                     mesh.tile(2).cb.dst_busy.nodes.testBit(18) &&
-                    router.pending_route_todo.empty(),
-                "fixed repair did not finish the cut victim through its bypass");
+                    mesh.tile(2).cb.src_busy.nodes.testBit(13) &&
+                    mesh.tile(5).cb.dst_busy.nodes.testBit(19) &&
+                    router.repair_restart_todo.empty() && router.pending_route_todo.empty(),
+                "fixed repair did not keep the cut victim at its endpoints through the exact bypass");
     }
 
     else if (transit)
@@ -1340,6 +1342,8 @@ void moving_fixed_destination_repairs_retained_gap(
                     mesh.tile(x).pin_state.leased_nodes == NodeMask{},
                 "fixed routing cleanup leaked leases");
 }
+// Route a fixed or movable sink in place and verify the cut victim's exact completion.
+// Called by moving_test modes for fixed destinations, movable GAPs, deadline traces and dispatch.
 
 // Moving dispatch repairs preempted islands before assigning a relocation
 // focus. A movable load needs the same Grounding eligibility as a fixed load.

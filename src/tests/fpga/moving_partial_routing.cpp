@@ -1,4 +1,5 @@
 #include "RoutePreemption.h"
+#include "RouteDump.h"
 #include "SourceInputFixture.h"
 #include <algorithm>
 #include <filesystem>
@@ -119,8 +120,23 @@ void moving_partial_routing_regression(int mode) {
   }
   // The partial victim needs a route for its old GAP as well as the new cut.
   // Both bypasses begin at its own arrivals, outside the requester witness.
-  f.edge({57,18},{53,20},96,4000,3616);
+  const C blocker_from{57,18}, blocker_to{53,20};
+  constexpr int blocker_out = 3990, blocker_in = 3991, blocker_dst = 3992;
+  f.edge(blocker_from,blocker_to,96,4000,mode == 1 ? blocker_dst : 3616);
   f.edge({49,19},{50,16},241,4000,192);
+  std::vector<W> blocker_route;
+  if (mode == 1)
+  {
+    // Own the old GAP's otherwise viable jump independently of the requester.
+    slots(f,blocker_from,blocker_from,1);
+    slots(f,blocker_to,blocker_to,1);
+    edge(blocker_to,4,blocker_dst,blocker_to,3,3074);
+    blocker_route = {f.pin(blocker_from,blocker_out,true),
+        f.edge(blocker_from,blocker_to,blocker_out,4000,blocker_dst,true),
+        f.terminal(blocker_to,blocker_dst,blocker_in),f.pin(blocker_to,blocker_in,false)};
+    node(blocker_from,0,blocker_out); node(blocker_from,3,4000);
+    node(blocker_to,0,blocker_in);
+  }
   // Preserve actual site/slot identities and the resource/CB split.
   const std::array<C,5> resources{{{61,5},{59,4},{55,16},{51,20},{33,2}}};
   const std::array<C,5> cbs{{{62,5},{58,4},{54,16},{50,20},{32,2}}};
@@ -155,6 +171,19 @@ void moving_partial_routing_regression(int mode) {
     p.set(&rtl::Conn::fromBase(SourceInputFixture::port(*victim_source,"O")));
   }
   auto* request_net=f.connect(*source,"O",*sinks[3],"I0");
+  rtl::Net *blocker_net = nullptr;
+  if (mode == 1)
+  {
+    output(blocker_from,7,blocker_out);
+    input(blocker_to,7,blocker_in);
+    auto *driver=f.cell("GAP_BLOCK_DRIVER","LUT6",{{"O",true}},blocker_from,7);
+    auto *sink=f.cell("GAP_BLOCK_SINK","LUT6",{{"I0",false}},blocker_to,7);
+    driver->outline.fixed=sink->outline.fixed=true;
+    blocker_net=f.connect(*driver,"O",*sink,"I0");
+    sink->wires.push_back(blocker_route);
+    const auto binding=fpga::attachNetRoute(*blocker_net,*sink,0,driver,sink,"O","I0","gap_blocker");
+    fpga::registerNetRouteTiles(*blocker_net,sink->wires.front(),binding);
+  }
   // Restore captured partial route storage rather than pretending its GAPs
   // can be committed as connected wires. Lease only nodes with real owners;
   // auditAll verifies every registration, lease and physical driver afterward.
@@ -176,6 +205,9 @@ void moving_partial_routing_regression(int mode) {
   require(fpga::isRouteComplete(sinks[0]->wires[0]) && fpga::isRouteComplete(sinks[2]->wires[0]) &&
       fpga::hasRouteGaps(sinks[1]->wires[0]) && fpga::hasRouteGaps(sinks[3]->wires[0]),"incorrect captured completion state");
   const std::vector<fpga::RouteCutNode> cuts{{{50,18},fpga::CB_NODE_DST,736}};
+  std::ostringstream blocker_before;
+  if (blocker_net)
+    fpga::dumpNetRouteHistory(*blocker_net,blocker_before);
   auto victims=fpga::findNetRouteCutVictims(cuts);
   require(victims.size()==1 && victims[0].net==victim_net && victims[0].binding_index==1,"exact Grounding DST must affect only the incomplete sibling");
   auto& router=f.tech.route;router.moving_stage=router.complete_routes_only=router.preserve_routes=true;
@@ -224,5 +256,11 @@ void moving_partial_routing_regression(int mode) {
         binding.owner->wires[binding.route_index].empty(),
         "failed GAP left a physical binding of the displaced net behind");
   }
+  std::ostringstream blocker_after;
+  fpga::dumpNetRouteHistory(*blocker_net,blocker_after);
+  require(blocker_before.str()==blocker_after.str(),
+      "failed GAP Repair changed the independently owned blocker");
   f.auditAll();
 }
+// Check an unchanged relocation attempt and a direct completion with an independently blocked victim GAP.
+// Called by grounding_preemption for moving_partial_routing and moving_partial_routing_witness.
