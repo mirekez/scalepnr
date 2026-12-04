@@ -3860,7 +3860,7 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
             return pnr::SearchStep::stop;
         }
         const auto step = enterGap(search, position, limits);
-        if (step != pnr::SearchStep::full || replaying || search.terminal_tail ||
+        if (step != pnr::SearchStep::full || replaying ||
             !incoming_sources || finish_dst < 0)
             return step;
 
@@ -3888,7 +3888,7 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
             }
         }
 
-        if (multiple_arrivals)
+        if (search.terminal_tail || multiple_arrivals)
             return step;
 
         const auto &record = search.steps[position.label];

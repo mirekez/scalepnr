@@ -3,13 +3,15 @@
 namespace routing_engines
 {
 
-static void checkSeveralIslandArrivals()
+static void checkSeveralIslandArrivals(bool terminal_local)
 {
     using namespace fpga;
     Mesh mesh;
-    const Coord source{1, 4}, cut{3, 4}, relay{5, 4}, island{7, 4}, sink{9, 4};
+    const Coord source{1, 4}, cut{3, 4}, relay{5, 4}, island{7, 4};
+    const Coord sink = terminal_local ? island : Coord{9, 4};
     auto task = connection(mesh, source, sink);
-    const auto original = mesh.line({source, cut, island, sink});
+    const auto original = terminal_local ? mesh.line({source, cut, sink})
+                                         : mesh.line({source, cut, island, sink});
     const auto binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, original[2].jump);
     mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
@@ -23,20 +25,27 @@ static void checkSeveralIslandArrivals()
     require(first_decoy.jump < first_valid.jump, "the isolated exit must be tried first");
     constexpr int valid_arrival = 41;
     const auto finish_valid = mesh.jump(relay, island, landing_node, valid_arrival);
-    mesh.arc(island, CB_NODE_DST, valid_arrival, CB_NODE_SRC, original[3].jump);
     mesh.jump({8, 5}, island, landing_node);
+
+    Route expected{original[0], original[1], first_valid, finish_valid};
+    if (terminal_local)
+        mesh.ground(expected, sink, valid_arrival);
+    else
+    {
+        mesh.arc(island, CB_NODE_DST, valid_arrival, CB_NODE_SRC, original[3].jump);
+        expected.insert(expected.end(), original.begin() + 3, original.end());
+    }
     mesh.finalize();
     auto index = mesh.router.backwardDockingIndex(island, FULL_SEARCH_RADIUS);
     pnr::Docking::prepareBackwardTrace(index);
 
-    Route expected{original[0], original[1], first_valid, finish_valid};
-    expected.insert(expected.end(), original.begin() + 3, original.end());
     require(mesh.router.repairTaskGaps(task, binding, 4),
-            "an isolated branch consumed the GAP budget with two eligible island arrivals");
+            terminal_local ? "an isolated branch consumed the GAP budget for a retained LOCAL"
+                           : "an isolated branch consumed the GAP budget for a retained SRC");
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Reach a retained SRC with two legal incoming DSTs under a short shared allowance.
+// Reach a retained SRC or input LOCAL with two legal incoming DSTs under a short shared allowance.
 // Called by case62SharedRetainedAllowance().
 
 void case62SharedRetainedAllowance()
@@ -86,7 +95,8 @@ void case62SharedRetainedAllowance()
             "the full allowance did not reach the retained island");
     expectPath(mesh.route(task), expected);
     mesh.audit();
-    checkSeveralIslandArrivals();
+    checkSeveralIslandArrivals(false);
+    checkSeveralIslandArrivals(true);
 }
 // Close the exact GAP only when its shared label allowance reaches the retained island.
 // Used by runRoutingEngineRegression() for 6.2_repair_shared_state_allowance.
