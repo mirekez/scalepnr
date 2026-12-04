@@ -3,9 +3,42 @@
 namespace routing_engines
 {
 
-// Close the exact GAP only when its shared label allowance reaches the retained island.
-// Used by runRoutingEngineRegression() for 6.2_repair_shared_state_allowance.
-// Each loop emits distinct physical jumps or wires on separate Crossbars.
+static void checkSeveralIslandArrivals()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{1, 4}, cut{3, 4}, relay{5, 4}, island{7, 4}, sink{9, 4};
+    auto task = connection(mesh, source, sink);
+    const auto original = mesh.line({source, cut, island, sink});
+    const auto binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, original[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
+
+    const Coord decoy{3, 5};
+    const auto first_decoy = mesh.jump(cut, decoy, landing_node);
+    mesh.jump(decoy, {3, 6}, landing_node);
+    mesh.jump({3, 6}, {3, 7}, landing_node);
+
+    const auto first_valid = mesh.jump(cut, relay, landing_node);
+    require(first_decoy.jump < first_valid.jump, "the isolated exit must be tried first");
+    constexpr int valid_arrival = 41;
+    const auto finish_valid = mesh.jump(relay, island, landing_node, valid_arrival);
+    mesh.arc(island, CB_NODE_DST, valid_arrival, CB_NODE_SRC, original[3].jump);
+    mesh.jump({8, 5}, island, landing_node);
+    mesh.finalize();
+    auto index = mesh.router.backwardDockingIndex(island, FULL_SEARCH_RADIUS);
+    pnr::Docking::prepareBackwardTrace(index);
+
+    Route expected{original[0], original[1], first_valid, finish_valid};
+    expected.insert(expected.end(), original.begin() + 3, original.end());
+    require(mesh.router.repairTaskGaps(task, binding, 4),
+            "an isolated branch consumed the GAP budget with two eligible island arrivals");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Reach a retained SRC with two legal incoming DSTs under a short shared allowance.
+// Called by case62SharedRetainedAllowance().
+
 void case62SharedRetainedAllowance()
 {
     using namespace fpga;
@@ -53,6 +86,10 @@ void case62SharedRetainedAllowance()
             "the full allowance did not reach the retained island");
     expectPath(mesh.route(task), expected);
     mesh.audit();
+    checkSeveralIslandArrivals();
 }
+// Close the exact GAP only when its shared label allowance reaches the retained island.
+// Used by runRoutingEngineRegression() for 6.2_repair_shared_state_allowance.
+// Each loop emits distinct physical jumps or wires on separate Crossbars.
 
 } // namespace routing_engines
