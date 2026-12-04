@@ -8,6 +8,7 @@
 #include <initializer_list>
 #include <limits>
 #include <list>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -99,8 +100,7 @@ struct Fixture {
       edge({1,1},{1,2},200,180,260);
       edge({1,2},{2,1},260,181,20);
     }
-    // The stable sibling avoids JOINT33 and survives successful Repair.
-    // Exhausted Repair releases it with the rest of the same net.
+    // The stable sibling avoids JOINT33 and survives Repair or exhaustion.
     edge({0,1},{4,2},300,102,222,true); terminal({4,2},222);
     edge({0,0},{1,0},300,110,210,true); terminal({1,0},210);
     edge({1,0},{1,1},210,111,201);
@@ -217,6 +217,8 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
   require(f.complete(*f.signal,*f.owner) && f.complete(*f.signal,*f.stable),
           "initial routes did not complete");
   require(f.device.getTile(1,1)->cb.joint_busy.nodes.testBit(33),"initial owner did not use contested transit");
+  const auto original_owner = *f.route(*f.signal,*f.owner);
+  const auto original_stable = *f.route(*f.signal,*f.stable);
   f.audit();
   f.request=f.connect(*f.request_source,*f.request_trunk);
   f.connect(*f.source,*f.sibling); f.connect(*f.request_source,*f.request_sink);
@@ -234,17 +236,30 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
     {
       std::ostringstream decisions;
       f.tech.route.dumpFailureDecisions(decisions);
-      require(decisions.str().find("FAILED stage=\"Moving destinations\" net=\"owner_102.signal_1[0]\"")
-                  != std::string::npos,
-              "Moving destinations reported a different blocked connection");
+      const auto events = decisions.str();
+      require(events.contains("FAILED stage=\"Fanouts routing\" net=\"owner_102.signal_1[0]\"") &&
+              events.contains("FAILED stage=\"Moving destinations\" net=\"sibling_104.signal_1[0]\""),
+              "the displaced route was not deferred or Moving missed the first blocked sibling");
       require(!f.complete(*f.signal,*f.owner) &&
               f.tech.route.route_stage_failed && f.tech.route.moving_stage &&
               !f.tech.route.moving_trunks_stage,
-              "blocked owner did not end the Moving destinations stage");
+              "blocked sibling did not end the Moving destinations stage");
       require(f.complete(*f.request,*f.request_sink) &&
               f.complete(*f.signal,*f.stable) &&
               !f.complete(*f.signal,*f.sibling),
               "blocked owner changed the requester, stable branch or later sibling");
+      const auto same_fragment = [](const fpga::Wire &first, const fpga::Wire &second)
+      {
+        return first.type==second.type && first.from==second.from && first.to==second.to &&
+               first.local==second.local && first.jump==second.jump && first.dst==second.dst &&
+               first.joint==second.joint && first.joint2==second.joint2;
+      };
+      // Compare the physical fragments of the retained routes.
+      // Used by the blocked shared-input control below.
+      require(owner && original_owner.size() > 2 && owner->size() == 2 &&
+              std::ranges::equal(*owner, std::span(original_owner).first(2), same_fragment) &&
+              std::ranges::equal(*f.route(*f.signal,*f.stable), original_stable, same_fragment),
+              "the failed owner lost its two-fragment prefix or changed its stable sibling");
       const auto owners=fpga::findNetOwnersByNode(
           *f.device.getTile(3,1), fpga::CB_NODE_LOCAL, 80);
       require(!f.device.getTile(3,1)->isPinNodeLeased(80) &&
@@ -307,7 +322,7 @@ void fanout_shared_input_repair_regression(bool repair_control, bool blocked_con
   require(!blocked_control,"fixture without a repair path unexpectedly completed");
   f.checkComplete();
 }
-// Verify a sibling shares an input only after its owner completes, including during source restart.
+// Verify shared-input reuse after successful Repair and prefix retention after exhaustion.
 // Used by the shared-input repair cases and their blocked control.
 
 // The scheduler regression above supplies a bypass back to the OLD downstream

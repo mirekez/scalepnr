@@ -68,8 +68,8 @@ entry can subsequently be consumed as already complete.
 
 The full-flow regression and control pass with the fix. A third case,
 `fpga.fanout_shared_input_repair_blocked`, removes the bypass and verifies
-explicit failure of the prerequisite repair while preserving the input owner,
-the completed preempting route and the unaffected sibling. All three run with
+failure of the prerequisite repair, release of its displaced Grounding, and
+retention of the connected prefix and stable sibling. All three run with
 the command above.
 
 ## Private terminal JOINT: a separate repair coverage gap

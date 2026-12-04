@@ -1,7 +1,7 @@
 # fanout_shared_input_repair_blocked
 
-Verify a Fanout waits for a replacement trunk after an exhausted Repair
-releases its logical net during Fanouts.
+Verify exhausted Repair in Fanouts retains the cut route's connected prefix
+and leaves the stable branch intact.
 
 ## Fixture
 
@@ -15,10 +15,10 @@ releases its logical net during Fanouts.
 ## Checks
 
 - Complete the requesting Fanout through the transit.
-- Restart the displaced net in Fanouts and keep the blocked owner unfinished.
-- Require Moving destinations to report the original owner when no candidate can host it.
-- Rebuild the stable branch, which has an independent exit.
-- Do not claim that the later sibling has a route.
+- Retry the displaced connection in Fanouts and defer it when it cannot complete.
+- Require Moving destinations to report the already queued sibling when no candidate can host it.
+- Check that the stable branch keeps its original physical route.
+- Keep both blocked endpoints unfinished and retain the owner's first two fragments.
 - Release the displaced Grounding DST and LOCAL.
 - Verify no binding claims the released input and no restart remains queued.
 - Maintain the fixed placements.
@@ -26,5 +26,5 @@ releases its logical net during Fanouts.
 
 ## History
 
-Updated the blocked control to check the reported owner after Fanouts defers it to Moving destinations.
+Updated the blocked control for suffix-only release and the resulting Moving queue order.
 Run `ctest --test-dir build-release -R '^fpga.fanout_shared_input_repair_blocked$'`.
