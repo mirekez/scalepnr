@@ -4358,7 +4358,7 @@ bool RouteDesign::BlockingRouteRepair::finish(bool completed)
             continue;
         // A queued Fanouts binding can suffer another cut in its surviving prefix.
         if (router.repairRestartQueued(task) &&
-            !(router.inFanoutRoutingStage() && route && fpga::hasRouteGaps(*route)))
+            !(route && fpga::hasRouteGaps(*route) && router.repairKeepsSourceTree(task)))
             continue;
         if (!router.route_stage_failed)
         {

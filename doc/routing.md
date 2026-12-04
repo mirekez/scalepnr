@@ -219,9 +219,12 @@ which has a standard allowance of 20,000 states.
      GAPs. A cut binding that cannot be repaired follows the GAP failure rule
      below. In Fanouts, retire only the failed branch back to its branching
      point and queue its sink. If the cut belongs to the trunk itself, keep
-     its connected route up to the GAP. Basic and Moving Trunks can release
-     the affected physical output tree across logical aliases. In top-level Moving Trunks, a completed
-     requester can retire once every victim is repaired or queued.
+     its connected route up to the GAP. In Moving Trunks, check the same
+     physical driver and output port for a surviving completed route. When
+     one exists, keep it leased and queue only the failed binding as a fanout.
+     If none survives, Moving Trunks releases the affected output tree and
+     queues its loads to rebuild it. Basic also uses the whole-tree restart.
+     A completed Moving Trunks requester can retire once every victim is repaired or queued.
      The stage deadline and watchdog still govern the queue.
      An RTL bus can hold independent drivers,
      each with its own routes and outstanding cuts. Const uses its distributed
@@ -582,8 +585,9 @@ The routing searches use 3 shared algo primitives:
    its branching point. On a cut trunk, preserve its connected prefix.
    Fanouts queues only the affected binding after failed Repair. Moving
    Fanouts records the GAP before removing the failed suffix and stops at
-   the first failed cut repair. Basic and Moving Trunks can restart the
-   physical output tree.
+   the first failed cut repair. Moving Trunks also queues only the failed
+   binding when a completed route survives on that physical output. Basic,
+   and Moving Trunks after the last completed route is cut, restart the tree.
 
 The root of each fast, full and LOCAL search gets one second of elapsed
 time. Its recursive calls share that root's timer. Moving's recursive

@@ -27,7 +27,7 @@ void case57()
 
     // Release each branch in a separate Repair call with its own completed requester.
     const auto exhaust = [&](Task &request, const Task &victim, size_t binding,
-                             const Wire &hop)
+                             const Wire &hop, const Task &survivor, const Route &surviving_path)
     {
         mesh.cut(victim, binding, hop.from, hop.jump);
         mesh.tile(hop.from).cb_type->dst_src[hop.local].nodes.clearBit(hop.jump);
@@ -35,14 +35,16 @@ void case57()
         pnr::RouteDesign::BlockingRouteRepair repair(mesh.router, request, true);
         mesh.router.rememberCutRoute(*victim.net, binding);
         require(repair.finish(true), "an exhausted Repair stopped its completed requester");
-        require(mesh.route(trunk).empty() && mesh.route(branch).empty() &&
-                    mesh.router.repair_restart_todo.size() == 2,
-                "Repair must queue both bindings for this cut");
+        expectPath(mesh.route(survivor), surviving_path);
+        const auto &queued = mesh.router.repair_restart_todo;
+        require(mesh.router.routeTaskIsComplete(survivor) && queued.size() == 1 && queued.front().fanout &&
+                    pnr::route_detail::sameRouteTask(queued.front(), victim),
+                "Repair must preserve the completed load and queue only the cut binding");
         mesh.audit();
         mesh.arc(hop.from, CB_NODE_DST, hop.local, CB_NODE_SRC, hop.jump);
         mesh.finalize();
     };
-    // Queue a cut tree after an exact failure during its blocking Repair.
+    // Queue the cut connection after its blocking Repair fails and verify the surviving route.
     // Called by case57() before rebuilding either victim binding.
 
     const auto rebuild = [&]
@@ -50,7 +52,7 @@ void case57()
         std::vector<Task> moving_retries;
         const auto result =
             mesh.router.routeRepairRestarts("Moving Trunks", 5, true, nullptr, moving_retries);
-        require(!result.failed && result.completed == 2, "the restart did not rebuild both loads");
+        require(!result.failed && result.attempted == 1 && result.completed == 1, "the cut binding did not finish its single retry");
         expectPath(mesh.route(trunk), trunk_path);
         expectPath(mesh.route(branch), branch_path);
         mesh.audit();
@@ -58,14 +60,14 @@ void case57()
     // Dispatch the current restart batch and verify both loads keep their original paths.
     // Called by case57() after each failed cut.
 
-    exhaust(first_request, trunk, trunk_binding, trunk_path[3]);
+    exhaust(first_request, trunk, trunk_binding, trunk_path[3], branch, branch_path);
     rebuild();
-    exhaust(second_request, branch, branch_binding, branch_path[3]);
+    exhaust(second_request, branch, branch_binding, branch_path[3], trunk, trunk_path);
     rebuild();
     expectPath(mesh.route(first_request), first_path);
     expectPath(mesh.route(second_request), second_path);
 }
-// Allow a new cut of a completely rebuilt source tree to receive its own fresh attempt.
+// Retry each of two successive cuts while the other binding remains complete.
 // Called by runRoutingEngineRegression() for 5.7_repair_restarts_after_success.
 
 } // namespace routing_engines

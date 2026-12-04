@@ -76,6 +76,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
         : occupyJump(mesh, proposed[1]);
     owner.task.net->route_protected = blocker == TakeoffBlocker::protected_src;
     std::optional<Task> sibling;
+    Route sibling_path;
     if (blocker == TakeoffBlocker::no_repair)
     {
         const Coord fork{1, 0}, peer_sink{2, 1};
@@ -88,6 +89,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
         mesh.finalize();
         mesh.router.fanout_stage = true;
         require(mesh.router.routeFanoutTask(*sibling), "cannot seed the sibling at the upstream fork");
+        sibling_path = mesh.route(*sibling);
         mesh.router.fanout_stage = false;
         const auto &bypass = owner.bypass[owner.bypass.size() - 4];
         mesh.tile(bypass.from).cb_type->dst_src[bypass.local].nodes.clearBit(bypass.jump);
@@ -102,27 +104,30 @@ void checkDriverPreemption(TakeoffBlocker blocker)
     mesh.router.route_preemption_enabled = true;
     std::string reason;
     const auto before = work(Engine::docking_forward);
+    mesh.router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+    mesh.router.moving_stage = mesh.router.moving_trunks_stage = true;
     const bool routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(work(Engine::docking_forward) > before, "Moving Trunks skipped driver Docking");
     if (blocker == TakeoffBlocker::no_repair)
     {
         const auto &queued = mesh.router.repair_restart_todo;
         require(routed && !mesh.router.route_stage_failed && mesh.router.routeTaskIsComplete(task) &&
-                    mesh.route(owner.task).empty() && mesh.route(*sibling).empty() &&
-                    mesh.router.route_stats.preempt_success == 1 && queued.size() == 2,
-                "failed Repair did not release both branches and keep the requester routed");
-        require(queued[0].net == owner.task.net && queued[0].to == owner.task.to && !queued[0].fanout &&
-                    queued[1].net == sibling->net && queued[1].to == sibling->to && queued[1].fanout,
-                "the retry needs one trunk followed by the other sink's Fanout");
+                    mesh.router.routeTaskIsComplete(*sibling) && mesh.router.route_stats.preempt_success == 1,
+                "failed Repair interrupted the requester or its victim's completed sibling");
+        expectPath(mesh.route(*sibling), sibling_path);
+        require(queued.size() == 1 && queued.front().fanout &&
+                    pnr::route_detail::sameRouteTask(queued.front(), owner.task),
+                "Moving Trunks must queue only the cut load as a Fanout");
         mesh.audit();
         const auto &bypass = owner.bypass[owner.bypass.size() - 4];
         mesh.arc(bypass.from, CB_NODE_DST, bypass.local, CB_NODE_SRC, bypass.jump);
         mesh.finalize();
         std::vector<Task> moving_retries;
         const auto result = mesh.router.routeRepairRestarts("Moving Trunks", 5, true, nullptr, moving_retries);
-        require(!result.failed && result.completed == 2 && mesh.router.repair_restart_todo.empty() &&
+        require(!result.failed && result.attempted == 1 && result.completed == 1 && mesh.router.repair_restart_todo.empty() &&
                     mesh.router.routeTaskIsComplete(owner.task) && mesh.router.routeTaskIsComplete(*sibling),
-                "same-stage tasks could not rebuild the unrouted net after the bypass opened");
+                "the failed load did not finish its single retry after the bypass opened");
+        expectPath(mesh.route(*sibling), sibling_path);
         expectPath(mesh.route(task), proposed);
     }
 

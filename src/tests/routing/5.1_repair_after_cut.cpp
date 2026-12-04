@@ -229,7 +229,7 @@ void checkRestart(bool fanouts, bool sole_trunk = false)
 // Check the stage scheduler after the only retained GAP bridge is removed.
 // Called by case51() for Basic and Fanouts.
 
-static void checkFanoutKeepsTrunk(bool moving, bool cut_route, bool already_queued = false)
+static void checkFanoutKeepsTrunk(size_t stage, bool cut_route, bool already_queued = false)
 {
     Mesh mesh;
     const Coord source{1, 2}, fork{2, 2}, cut{4, 4}, sink{7, 4};
@@ -259,11 +259,13 @@ static void checkFanoutKeepsTrunk(bool moving, bool cut_route, bool already_queu
         require(fpga::truncateNetRoute(*branch.net, id, 4), "could not set up a partial fanout");
     mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(path[4].jump);
     mesh.finalize();
-    mesh.router.fanout_stage = !moving;
-    mesh.router.moving_stage = moving;
+    const bool moving_trunks = stage == pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+    const bool moving_fanouts = stage == pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    mesh.router.fanout_stage = stage == pnr::route_detail::FANOUT_STAGE_INDEX;
+    mesh.router.moving_trunks_stage = moving_trunks;
+    mesh.router.moving_stage = moving_trunks || moving_fanouts;
     mesh.router.preserve_routes = true;
-    mesh.router.route_progress_stage = moving ? pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX :
-                                               pnr::route_detail::FANOUT_STAGE_INDEX;
+    mesh.router.route_progress_stage = stage;
     bool failed = false;
     try
     {
@@ -278,17 +280,23 @@ static void checkFanoutKeepsTrunk(bool moving, bool cut_route, bool already_queu
             failed = !mesh.router.routeTaskIsComplete(branch);
         }
         else
-            failed = cut_route ? !mesh.router.repairCutRoute(branch, id, moving) :
+            failed = cut_route ? !mesh.router.repairCutRoute(branch, id, mesh.router.moving_stage) :
                 !mesh.router.routeTaskOrFail(branch, "Fanouts routing", 1, false, false, true);
     }
     catch (const std::runtime_error &error)
     {
-        if (!moving || std::string_view(error.what()) != "routing failed: Moving Fanouts: GAP repair failed")
+        if (!moving_fanouts || std::string_view(error.what()) != "routing failed: Moving Fanouts: GAP repair failed")
             throw;
         failed = true;
     }
-    require(failed && mesh.router.route_stage_failed == moving, "expected the stage's GAP failure");
+    require(failed && mesh.router.route_stage_failed == moving_fanouts, "expected the stage's GAP failure");
     expectPath(mesh.route(trunk), trunk_path);
+    if (moving_trunks)
+    {
+        const auto &queued = mesh.router.repair_restart_todo;
+        require(queued.size() == 1 && queued.front().fanout && pnr::route_detail::sameRouteTask(queued.front(), branch),
+                "Moving Trunks must preserve the completed trunk and queue just the failed fanout");
+    }
     if (cut_route || !mesh.route(branch).empty())
         expectConnectedPrefix(mesh.route(branch), path, 2);
     if (!cut_route)
@@ -300,7 +308,7 @@ static void checkFanoutKeepsTrunk(bool moving, bool cut_route, bool already_queu
     mesh.audit();
 }
 // Fail a cut on a branch and check its exact boundary, the trunk and their live leases.
-// Called by case51() in both Fanouts stages.
+// Called by case51() in Fanouts, Moving Fanouts and Moving Trunks.
 
 // Requeue the same physical source again after a successful route suffers a separate cut.
 // Called by case51() to exercise repeated same-stage GAP failure recovery.
@@ -351,10 +359,12 @@ void case51()
     checkRestart(false);
     checkRestart(true, true);
     checkRestart(true);
-    checkFanoutKeepsTrunk(false, true);
-    checkFanoutKeepsTrunk(false, true, true);
-    checkFanoutKeepsTrunk(true, true);
-    checkFanoutKeepsTrunk(false, false);
+    checkFanoutKeepsTrunk(pnr::route_detail::FANOUT_STAGE_INDEX, true);
+    checkFanoutKeepsTrunk(pnr::route_detail::FANOUT_STAGE_INDEX, true, true);
+    checkFanoutKeepsTrunk(pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX, true);
+    checkFanoutKeepsTrunk(pnr::route_detail::FANOUT_STAGE_INDEX, false);
+    checkFanoutKeepsTrunk(pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX, true);
+    checkFanoutKeepsTrunk(pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX, true, true);
     checkSeparateCutsRequeue();
 }
 // Check blocking GAP Repair, same-stage requeue, and the first hard Moving Fanouts failure.

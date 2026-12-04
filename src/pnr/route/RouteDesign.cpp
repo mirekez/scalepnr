@@ -5349,7 +5349,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
             const auto *retained = fpga::routeBindingStorage(task.net->routes[found.index]);
             if (retained && fpga::hasRouteGaps(*retained))
             {
-                if (inFanoutRoutingStage())
+                if (repairKeepsSourceTree(task))
                     return repairTaskGaps(task, found.index);
                 if (!moving_stage && !moving_trunks_stage &&
                     moving_input_cells.empty())

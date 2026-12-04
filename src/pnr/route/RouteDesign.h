@@ -396,6 +396,7 @@ struct RouteDesign
     // Called by RouteDesign::BlockingRouteRepair::finish(), with calls in 6.2_finish_retained_gap.cpp.
     bool repairCutRoute(RouteTask &task, size_t binding_index, bool hard_failure);
     bool inFanoutRoutingStage() const;
+    bool repairKeepsSourceTree(const RouteTask &task) const;
     bool trimFailedFanout(const RouteTask &task);
     bool queueRepairRestart(const RouteTask &task);
     bool repairRestartQueued(const RouteTask &task) const;

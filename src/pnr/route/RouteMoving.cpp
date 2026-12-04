@@ -1676,7 +1676,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const auto *route = fpga::routeBindingStorage(binding);
         if (route && fpga::hasRouteGaps(*route))
         {
-            if (router.inFanoutRoutingStage())
+            if (router.repairKeepsSourceTree(task))
                 return router.repairTaskGaps(task, existing.index);
             // A disconnected tail cannot supply an anchor, and its leased input
             // must not block the replacement. Keep the verified live source

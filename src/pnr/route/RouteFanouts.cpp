@@ -596,7 +596,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                             task.to_port, task.net_name);
     std::vector<Wire> *existing_route =
         existing_binding ? fpga::routeBindingStorage(*existing_binding) : nullptr;
-    if (inFanoutRoutingStage() && existing_route && fpga::hasRouteGaps(*existing_route))
+    if (existing_route && fpga::hasRouteGaps(*existing_route) && repairKeepsSourceTree(task))
         return repairTaskGaps(task, existing_binding - task.net->routes.data());
     if (existing_route && routeIsComplete(*existing_route))
     {

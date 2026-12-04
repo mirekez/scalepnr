@@ -5433,10 +5433,11 @@ bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
                                  size_t max_states)
 {
     BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
-    const bool completed = repair.finish(repairTaskGapsImpl(task, binding_index, max_states, inFanoutRoutingStage()));
+    const bool preserve_tree = repairKeepsSourceTree(task);
+    const bool completed = repair.finish(repairTaskGapsImpl(task, binding_index, max_states, preserve_tree));
     // A Moving caller can decline the standalone GAP search and keep routing
     // its live prefix through the selected Moving engine.
-    if (!completed && !moving_stage && !moving_trunks_stage && moving_input_cells.empty())
+    if (!completed && (preserve_tree || (!moving_stage && !moving_trunks_stage && moving_input_cells.empty())))
         queueRepairRestart(task);
     return completed;
 }
@@ -5700,6 +5701,17 @@ bool RouteDesign::inFanoutRoutingStage() const
 // Select the outer Fanouts stage even during nested driver moves.
 // Called by Repair restart, failure reporting, routeNetTaskImpl(), routeFanoutConnection() and traceMovingConnection().
 
+bool RouteDesign::repairKeepsSourceTree(const RouteTask &task) const
+{
+    if (inFanoutRoutingStage())
+        return true;
+    const bool moving_trunks = route_progress_stage == route_detail::MOVING_TRUNKS_STAGE_INDEX ||
+        (route_progress_stage == std::numeric_limits<size_t>::max() && moving_trunks_stage);
+    return moving_trunks && task.from && sourceTreeHasCompleteExit(*task.from, task.from_port);
+}
+// Preserve Fanouts trees and Moving Trunks trees with a completed exit on the cut driver's port.
+// Called by repairTaskGaps(), queueRepairRestart(), BlockingRouteRepair::finish() and the placed and Moving trace entries.
+
 bool RouteDesign::trimFailedFanout(const RouteTask &task)
 {
     if (!task.net || task.net->distributed_source || !task.from || !task.to)
@@ -5724,7 +5736,7 @@ bool RouteDesign::queueRepairRestart(const RouteTask &task)
     if (routeStageSearchCancelled() &&
         (route_stage_deadline_expired || route_stage_watchdog_expired))
         return false;
-    if (inFanoutRoutingStage())
+    if (repairKeepsSourceTree(task))
     {
         if (route_stage_failed || routeTaskIsComplete(task))
             return false;
@@ -5755,7 +5767,7 @@ bool RouteDesign::queueRepairRestart(const RouteTask &task)
     route_progress_remaining_tasks += routes.size();
     return true;
 }
-// Queue only the cut binding in Fanouts and the released source tree in earlier stages.
+// Queue the cut binding when its source tree survives, or the released loads when a new trunk is needed.
 // Called by repairTaskGaps(), repairCutRoute() and BlockingRouteRepair::finish().
 
 } // namespace pnr
