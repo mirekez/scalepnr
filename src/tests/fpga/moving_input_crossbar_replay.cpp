@@ -240,8 +240,8 @@ struct ReplayMesh
         auto &takeoff = tileAt(coord(sample["takeoff"]));
         auto &grounding = tileAt(coord(sample["grounding"]));
         require(pnr::dockingWindowDistance(takeoff.coord, grounding.coord) >
-                    fpga::GROUNDING_RADIUS,
-                "captured Takeoff must start outside the Grounding window");
+                    fpga::FULL_SEARCH_START_RADIUS,
+                "captured Takeoff must start outside the five-Tile handoff");
         const auto source_locals = mask(sample["takeoff"][2]);
         const auto sink_locals = mask(sample["grounding"][2]);
         const int sink_local = sink_locals.firstSetBit();

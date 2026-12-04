@@ -78,7 +78,7 @@ using BackwardSource = BackwardResolveSource;
 struct DockingOptions
 {
     int max_depth = 5;
-    int radius = fpga::GROUNDING_RADIUS;
+    int radius = fpga::FULL_SEARCH_RADIUS;
     bool trace_backward_attempts = false;
     NodeMask reserved_terminal_joints{};
     BackwardResolveIndex *prebuilt_backward_index = nullptr;
@@ -1097,8 +1097,8 @@ struct DriverDockingSearch
               bool occupied_takeoff_landing = false,
               std::optional<unsigned> takeoff_effort_left = std::nullopt)
     {
-        if (!withinSearchWindow(tile.coord, driver.coord, fpga::GROUNDING_RADIUS) ||
-            hops > dockingHopLimit(fpga::GROUNDING_RADIUS))
+        if (!withinSearchWindow(tile.coord, driver.coord, fpga::FULL_SEARCH_RADIUS) ||
+            hops > dockingHopLimit(fpga::FULL_SEARCH_RADIUS))
             return false;
         const RouteTileVisit entrance{&tile == &previous ||
             (shared_anchor && isAnchor(tile, type, node)) ? nullptr : &tile};
@@ -1225,7 +1225,7 @@ struct DriverDockingSearch
             return false;
 
         if (landing.tile && landing.dst_node >= 0 &&
-            withinSearchWindow(landing.tile->coord, driver.coord, fpga::GROUNDING_RADIUS))
+            withinSearchWindow(landing.tile->coord, driver.coord, fpga::FULL_SEARCH_RADIUS))
         {
             auto &target = *landing.tile;
             const bool traced_landing = isAnchor(target, fpga::CB_NODE_DST, landing.dst_node);
@@ -2069,7 +2069,7 @@ bool dockTakeoffFromDriver(fpga::Tile &driver_tile, const NodeMask &output_local
 {
     if (!driver_tile.cb_type || !anchor_tile.cb_type ||
         anchor_dst < 0 || anchor_dst >= CB_MAX_NODES ||
-        !withinSearchWindow(anchor_tile.coord, driver_tile.coord, fpga::GROUNDING_RADIUS))
+        !withinSearchWindow(anchor_tile.coord, driver_tile.coord, fpga::FULL_SEARCH_START_RADIUS))
         return false;
 
     if (occupied_takeoff)
@@ -2850,14 +2850,14 @@ BackwardTakeoffRoute routeBackwardToAnchors(
         nullptr, &anchors, {}, {}, reserved_terminal_joints);
 }
 
-// Ground a trace at an I/O sink using its larger radius.
+// Ground a trace at an I/O sink within the full-search window.
 // Called by traceFixedConnection() and traceMovingConnection(), with calls in 3.4_io_grounding.cpp and docking_test.cpp.
 DockingResult dockIOB(fpga::Tile &anchor_tile, int anchor_dst,
                       const std::string &anchor_wire, fpga::Tile &target_tile,
                       NodeMask pin_nodes, bool trace_backward_attempts,
                       NodeMask reserved_terminal_joints, size_t *expansions_left)
 {
-    constexpr int radius = 12;
+    constexpr int radius = fpga::FULL_SEARCH_RADIUS;
     return dockGrounding(anchor_tile, anchor_dst, anchor_wire, target_tile,
                          pin_nodes, dockingHopLimit(radius), radius,
                          trace_backward_attempts, reserved_terminal_joints,
@@ -3028,7 +3028,7 @@ bool Docking::TerminalSearch::run(
         return false;
     // Keep room in the shared trace allowance to prove an occupied Grounding.
     size_t remaining_ingress_expansions =
-        route_detail::full_search_states_per_hop * dockingHopLimit(fpga::GROUNDING_RADIUS);
+        route_detail::full_search_states_per_hop * dockingHopLimit(fpga::FULL_SEARCH_RADIUS);
     const auto enter_path = [&](const TypedGroundingPath &path)
     {
         if (remaining_ingress_expansions == 0)
@@ -3056,16 +3056,13 @@ bool Docking::TerminalSearch::run(
     {
         retainTypedDiagnostic(path, nullptr, target, pin, result);
     };
-    // A resolved LOCAL link can leave the ordinary Grounding window.
-    const auto &device = fpga::Device::current();
-    const int device_radius = std::max(device.size_width, device.size_height);
     const auto stop_learning = [&]
     {
         return docking->searchStopped() || remaining_ingress_expansions == 0 ||
                remaining_expansions == 0;
     };
     const TypedGroundingSearch search{
-        target.coord, device_radius, &index, enter_path, can_follow, exhausted,
+        target.coord, fpga::FULL_SEARCH_RADIUS, &index, enter_path, can_follow, exhausted,
         true, false, stop_learning, &reserved_terminal_joints};
     const bool joined = fullSearch(search, {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr});
     if (!joined && result.success)

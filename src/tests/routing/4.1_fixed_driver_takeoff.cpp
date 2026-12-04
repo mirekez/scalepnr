@@ -11,7 +11,7 @@ void checkTypedRelay()
 {
     using namespace fpga;
     Mesh m;
-    const Coord source{0, 4}, relay{2, 4}, anchor{5, 4}, sink{9, 4};
+    const Coord source{0, 4}, relay{8, 4}, anchor{5, 4}, sink{9, 4};
     const auto proposed = m.line({source, relay, anchor, sink});
     m.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(proposed[2].jump);
     m.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
@@ -38,6 +38,8 @@ void checkTypedRelay()
     expectPath(result.fragments, proposed);
     m.audit();
 }
+// Verify that a five-Tile Takeoff handoff can use a typed relay eight Tiles away.
+// Called by case41().
 
 // Keep trying Grounding entries after a Docking search exhausts its allowance.
 // Used by case41() to verify that both entries share the backward trace budget.

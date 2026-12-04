@@ -135,7 +135,7 @@ void checkJointDstDeadend(bool reserved_predecessor)
     auto probe = [&](size_t allowance)
     {
         return pnr::dockGrounding(mesh.tile(source), output_local, {}, tile, pins,
-            -1, GROUNDING_RADIUS, false, reserved, nullptr, true, false, &allowance);
+            -1, FULL_SEARCH_RADIUS, false, reserved, nullptr, true, false, &allowance);
     };
     require(!probe(1).success && !tile.cb.joint_dst_deadend.nodes.testBit(joint),
             "exhausted Grounding marked a JOINT without completing its visit");
@@ -178,7 +178,7 @@ void checkReservedGroundingJoint()
     NodeMask pins;
     pins.setBit(input_local);
     require(pnr::dockGrounding(mesh.tile(source), output_local, {}, target, pins,
-                               -1, GROUNDING_RADIUS, false, reserved,
+                               -1, FULL_SEARCH_RADIUS, false, reserved,
                                nullptr, true).success,
             "the input owning the reservation could not Ground through the JOINT");
     mesh.audit();
@@ -209,13 +209,13 @@ void checkFastEndpointEffort(bool extra_joint)
     pins.setBit(input_local);
     Route route;
     const auto fast = pnr::dockGrounding(driver, output_local, {}, target, pins, -1,
-        GROUNDING_RADIUS, false, {}, nullptr, true, false, nullptr, pnr::ROUTING_EFFORT);
+        FULL_SEARCH_RADIUS, false, {}, nullptr, true, false, nullptr, pnr::ROUTING_EFFORT);
     require(fast.success == !extra_joint,
             "fast Grounding must use at most two intermediate nodes");
     require(!target.cb.joint_dst_deadend.nodes.testBit(joint),
             "effort pruning learned a deadend for a reachable JOINT");
     require(pnr::dockGrounding(driver, output_local, {}, target, pins, -1,
-                               GROUNDING_RADIUS, false, {}, nullptr, true).success,
+                               FULL_SEARCH_RADIUS, false, {}, nullptr, true).success,
             "bounded fast Grounding hid a path from full Grounding");
 
     driver.cb_type->local_src[output_local].nodes.clearBit(jump.jump);

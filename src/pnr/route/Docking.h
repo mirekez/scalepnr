@@ -742,7 +742,7 @@ constexpr int dockingHopLimit(int radius)
 DockingResult dockGrounding(
     fpga::Tile &forward_tile, int forward_dst,
     const std::string &forward_dst_wire, fpga::Tile &target_tile,
-    NodeMask pin_nodes, int max_depth = -1, int radius = fpga::GROUNDING_RADIUS,
+    NodeMask pin_nodes, int max_depth = -1, int radius = fpga::FULL_SEARCH_RADIUS,
     bool trace_backward_attempts = false,
     NodeMask reserved_terminal_joints = {},
     BackwardResolveIndex *backward_index = nullptr, bool source_local = false,

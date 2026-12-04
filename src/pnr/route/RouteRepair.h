@@ -163,7 +163,7 @@ struct RouteRepair
                 const RepairGroundingPreemption &grounding_preemption,
                 const RepairIncomingSources &incoming_sources);
 
-    // Repair retained gaps with optional wider recovery for a cut in Moving Fanouts.
+    // Repair retained gaps with optional boundary changes for a cut in Moving Fanouts.
     // Called by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().
     bool run(const pnr::BackwardTraceIndex *prepared_trace = nullptr,
              bool use_moving_fanout_recovery = false);
@@ -375,8 +375,7 @@ struct RouteRepair
 
     // Bind retained route boundaries and ownership checks to the shared engines.
     // Called by RouteRepair::run().
-    void searchGap(GapSearch &search, const pnr::BackwardTraceIndex *prepared_trace,
-                   bool allow_window_exit = false);
+    void searchGap(GapSearch &search, const pnr::BackwardTraceIndex *prepared_trace);
     // Validate reverse candidates against the forward lease and exact join rules.
     // Called by RouteRepair::searchGap().
     bool joinGapBackward(GapSearch &search, const pnr::SearchPosition &anchor,

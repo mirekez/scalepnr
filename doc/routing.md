@@ -5,7 +5,7 @@
 
 ## In brief
 
-We use two types of routing: fast (angle-guided) and full (combinational search). We use bounded full search within five Tiles to start or finish a path (Takeoff/Grounding) or to repair a small gap.
+We use two types of routing: fast (angle-guided) and full (combinational search). Tracing hands off to full search within five Tiles of its target. Full search can visit Tiles up to eight away from that target during Takeoff, Grounding and GAP Repair.
 
 ### Routing stages, in order
 
@@ -173,9 +173,9 @@ which has a standard allowance of 20,000 states.
      `preemptGroundingTerminal()`. If the fast trace exhausts its choices
      before reaching the Grounding window in item 2.4, that start fails.
    3.4. docking_sink_io: **I/O Grounding.** Use the same sink-originated search
-     with a radius of 12 Tiles. Router calls use a bounded view of the shared
-     reverse connectivity index for both ordinary and I/O Grounding. Build the
-     device index before ordinary net timers start.
+     with the five-Tile handoff and eight-Tile search radius. Router calls use
+     a bounded view of the shared reverse connectivity index for both ordinary
+     and I/O Grounding. Build the device index before ordinary net timers start.
 
 4. Docking.cpp backward Driver-originated Docking for a backward trace
 
@@ -183,7 +183,7 @@ which has a standard allowance of 20,000 states.
      DST with `max(abs(dx), abs(dy)) <= 5` from the fixed driver’s routing Tile,
      `TraceRouteBackward::next()` calls `dockTakeoffFromDriver()`. It starts at
      the mapped output LOCAL and searches forward through free Crossbar arcs
-     and physical connections inside the driver's five-Tile square. The search
+     and physical connections within eight Tiles of the driver. The search
      joins the exact DST of the existing sink suffix and shares the trace's
      expansion allowance. If it fails, the trace can try its next reverse hop.
      Before tracing Grounding entries, inspect each fixed driver's free typed
@@ -245,7 +245,7 @@ which has a standard allowance of 20,000 states.
    5.5. **Read active claims in the current Tile.** Track the live DST and
      departure used by each active frame to check local route ownership.
 
-6. RouteRepair.cpp forward full 5x5
+6. RouteRepair.cpp forward full search
 
    !!! GAP driver's side must not finish with SRC, GAP sink's side mustnt finish with DST.
    !!! Release the cut visits before Repair, retaining the boundary nodes and the JUMPs that connect them to the surviving route.
@@ -256,13 +256,11 @@ which has a standard allowance of 20,000 states.
      connect an available DST through the Crossbar to the retained SRC or
      LOCAL. For a single compatible DST, the reverse search can follow its
      incoming JUMPs to the forward search or to an exact same-source segment.
-     A retry can use its own budget and leave the Grounding window. The
-     reverse index can find a short bridge to any compatible free DST.
-     The wider Moving Fanouts retry can follow exact same-source JUMPs
-     from each reached DST and continue on free resources. Replay checks
-     the owner, resolved landing and active path for every shared departure.
+     Repair runs one forward pass for each selected pair of GAP boundaries.
+     Replay checks the owner, resolved destination and active path for
+     every shared departure.
      Index up to three free forward hops within the
-     shared GAP allowance. At each reverse landing, check every incoming jump
+     shared GAP allowance. At each reverse-search Tile, check every incoming jump
      for an exact join to those DSTs before following angle-ranked predecessors.
      If every usable departure at the anchor is a same-source jump inside the
      square, follow those jumps first. Check for a reverse join once an arrival
@@ -278,8 +276,8 @@ which has a standard allowance of 20,000 states.
      When the anchor is the sole join, the
      last reverse hop checks its exact Tile and DST. The forward engine checks
      each jump and its ownership before Repair inserts the replacement.
-     New forward branches of full search stay within the five-Tile square.
-     A bounded reverse proof may rejoin through a detour outside the square.
+     After the five-Tile handoff, forward branches and reverse proofs stay
+     within eight Tiles of the GAP end.
      At a nearby retained start or the first free arrival from outside the
      window, try the angle-ranked reverse walk first.
      If it spends the short probe allowance, expand the smaller free frontier
@@ -296,8 +294,6 @@ which has a standard allowance of 20,000 states.
      Crossbar connections between those boundaries. A retained driver LOCAL
      can start through a resolved device connection to a DST. A completed
      sibling can supply the same mapped input through its existing route.
-     Moving Fanouts can retry outside the Grounding window before reporting a
-     failed cut.
 
 7. RouteMoving.cpp moving Destination forward fast trace
 
@@ -581,14 +577,14 @@ The routing searches use 3 shared algo primitives:
    current stage.
 2. A trace failure in Moving Trunks or Moving destinations is hard. Report
    `routing failed`, write the full diagnostics and picture, and exit.
-3. Fanouts keeps the trunk and sibling branches leased on both trace failure
-   and GAP Repair failure. Release the failed binding's private suffix up to
-   its branching point. On a cut trunk, preserve its connected prefix.
-   Fanouts queues only the affected binding after failed Repair. Moving
-   Fanouts records the GAP before removing the failed suffix and stops at
-   the first failed cut repair. Moving Trunks also queues only the failed
-   binding when a completed route survives on that physical output. Basic,
-   and Moving Trunks after the last completed route is cut, restart the tree.
+3. An exhausted GAP Repair requeues its work in the current stage. Fanouts
+   and Moving Fanouts keep the trunk and sibling branches leased. Release the
+   failed binding's private suffix up to its branching point. On a cut trunk,
+   preserve its connected prefix. Moving Trunks releases and requeues the
+   failed trunk and its loads. If a completed route survives on that physical
+   output, Moving Trunks keeps it and requeues just the failed branch. Basic
+   also restarts the source tree. The requester stays routed and Repair still
+   processes the other cuts it caused.
 
 The root of each fast, full and LOCAL search gets one second of elapsed
 time. Its recursive calls share that root's timer. Moving's recursive
@@ -788,7 +784,7 @@ Moving a driver invalidates its output trees; moving a sink invalidates its priv
 **Grounding:** connect an arriving route to the sink's mapped input LOCAL. Reaching the Tile alone is not completion.
 
 **Docking:** find a connection between a source-side anchor and the mapped sink with bounded recursive exploration.
-Ordinary Grounding uses a radius-five square and I/O docking uses radius twelve. Each recursive call holds one active hop and returns to its caller for the next candidate.
+Full Grounding uses a radius-eight square after the five-Tile handoff, including for I/O. Each recursive call holds one active hop and returns to its caller for the next candidate.
 
 **Transit / preemption:** transit passes through fabric without using that segment as its protected start or finish. Only Takeoff and Grounding may preempt eligible foreign transit.
 Try free alternatives first. Protect Takeoff, Grounding and the current source tree, and check all dependent owners before cutting. The requesting connection routes and takes ownership of its nodes first. Its routing call then attempts Repair for each cut binding before returning. A Repair that needs its own preemption follows the same order and protects the active requesters. An exhausted Repair follows the stage-specific release and retry rules in item 5.1.
@@ -799,7 +795,7 @@ Try free alternatives first. Protect Takeoff, Grounding and the current source t
 
 **Repair:** `RouteRepair.h/.cpp` routes partially routed nets from a source-connected anchor to the nearest retained routed fragment, preserving unaffected prefixes and islands. If those boundaries cannot connect, repair may start earlier in the connected source tree and finish later along the retained suffix or at the sink.
 `RouteRepair` supplies the GAP boundaries and ownership checks to the shared search engines. The parent search call keeps its next exit in a local cursor while the child searches from the next Tile's DST.
-Use angle-driven `fastSearch()` when the remaining square distance is greater than five Tiles. Use `fullSearch()` or Docking at distance five or less. Square distance is `max(abs(dx), abs(dy))`. Docking and RoutePreemption may call the repair API. The shared-prefix ownership check reports conflicting source trees without cutting them. The ordinary scheduler receives bindings released under item 5.1.
+Use angle-driven `fastSearch()` until the remaining square distance is five Tiles or less. From that point, `fullSearch()` or Docking can visit Tiles within eight of its target. Square distance is `max(abs(dx), abs(dy))`. Docking and RoutePreemption may call the repair API. The shared-prefix ownership check reports conflicting source trees without cutting them. The ordinary scheduler receives bindings released under item 5.1.
 
 `Wire.cpp` contains route-vector operations. Ownership, lease release, cut
 validation and blocking repair of cut bindings belong in `RoutePreemption.cpp`.
@@ -928,9 +924,11 @@ times in the failure history. Hard failures capture the failed connection.
 The history also records the rejection that exhausted a Moving destination's placement search.
 Deferral does not count as a routed connection.
 
-Moving Trunks (Basic moving), Moving destinations (Fanouts moving), Clock,
-and Const use hard failure: diagnostics are written, then routing exits or
-throws for the incremental-run caller. Invalid task data remains a hard error.
+Exhausted traces in Moving Trunks (Basic moving), Moving destinations
+(Fanouts moving), Clock, and Const write diagnostics before exiting or throwing
+for the incremental-run caller. Exhausted GAP Repair in Moving releases the
+affected route and requeues it in the same stage. Moving deadlines and invalid
+task data remain hard errors.
 Partial growth, a leased takeoff, a changed placement, and a `retryable` flag
 are not successful task completion.
 
@@ -1108,7 +1106,7 @@ ownership reuse or preemption. Reverse Moving applies this rule to DST marks.
 
 Grounding is the final search step for a Basic route. A forward trace can call
 Docking when its anchor is within five Tiles of the sink. Docking searches
-backward from the sink along incoming wires toward that exact anchor. It
+backward within eight Tiles of the sink toward that exact anchor. It
 filters DST deadend marks and can finish at the anchor without another jump.
 
 If the destination is already within five Tiles of the source (the existing

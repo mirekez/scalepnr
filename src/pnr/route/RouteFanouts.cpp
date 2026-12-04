@@ -1566,7 +1566,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             const auto exact = std::ranges::find_if(branches, [&](const BranchPoint &branch)
             {
                 if (branch.free_exits != 0 || branch.tile == &tile ||
-                    !withinSearchWindow(branch.tile->coord, tile.coord, fpga::GROUNDING_RADIUS))
+                    !withinSearchWindow(branch.tile->coord, tile.coord, fpga::FULL_SEARCH_START_RADIUS))
                     return false;
                 return visitTakeoffJumps(*this, *branch.tile, branch.local, fpga::CB_NODE_DST,
                     tile.coord, [&](const Wire &takeoff, Tile &landing)
@@ -1581,14 +1581,14 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             {
                 // A free typed ingress can Ground even when none of the
                 // compact entries can. Keep the normal order in that case.
-                auto index = backwardDockingIndex(tile.coord, fpga::GROUNDING_RADIUS);
+                auto index = backwardDockingIndex(tile.coord, fpga::FULL_SEARCH_RADIUS);
                 Docking::prepareBackwardTrace(index);
                 Docking grounding;
                 const std::function<bool()> cancelled = [&] { return routeStageSearchCancelled(); };
                 grounding.search_cancel = &cancelled;
                 BackwardTakeoffRoute proof;
                 bool stopped = false;
-                size_t remaining = full_search_states_per_hop * dockingHopLimit(fpga::GROUNDING_RADIUS);
+                size_t remaining = full_search_states_per_hop * dockingHopLimit(fpga::FULL_SEARCH_RADIUS);
                 grounding.visitBackwardTerminals(tile, pins, exact->tile->coord, index,
                     nullptr, proof, stopped, remaining, unavailable,
                     [&](const BackwardTerminalIngress &)
@@ -1754,7 +1754,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     // preemption, only that branch's Takeoff or the sink's Grounding qualifies.
     int fanout_attempt_budget = fanout_attempt_limit;
     size_t fanout_docking_budget = route_detail::full_search_states_per_hop *
-        dockingHopLimit(isIOBEndpoint(*task.to) ? 12 : fpga::GROUNDING_RADIUS);
+        dockingHopLimit(fpga::FULL_SEARCH_RADIUS);
     for (size_t branch_index = 0; branch_index < branches.size();
          ++branch_index)
     {

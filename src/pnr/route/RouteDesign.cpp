@@ -2308,7 +2308,7 @@ bool traceFixedConnection(
     const auto type = start_from_dst ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL;
     const bool allow_partial = router && !router->complete_routes_only;
     const bool io_endpoint = isIOBEndpoint(dst_inst);
-    const int radius = io_endpoint ? 12 : fpga::GROUNDING_RADIUS;
+    constexpr int radius = fpga::FULL_SEARCH_RADIUS;
     // Share one allowance across the bounded Grounding calls of this attempt.
     size_t local_docking_budget = full_search_states_per_hop * dockingHopLimit(radius);
     size_t &docking_expansions = docking_budget ? *docking_budget
@@ -2449,9 +2449,7 @@ bool traceFixedConnection(
         if (!source_local && type != fpga::CB_NODE_DST)
             return Result::continue_trace;
         const bool use_io_docking = io_endpoint && !source_local;
-        const int approach_radius =
-            use_io_docking ? radius : fpga::GROUNDING_RADIUS;
-        if (!withinSearchWindow(arrival.coord, to.coord, approach_radius) ||
+        if (!withinSearchWindow(arrival.coord, to.coord, fpga::FULL_SEARCH_START_RADIUS) ||
             (router && router->routeStageSearchCancelled()))
             return Result::continue_trace;
 
@@ -2461,7 +2459,7 @@ bool traceFixedConnection(
             congestion->stream() << "FIXED_DOCKING_BEGIN from=(" << arrival.coord.x << ','
                 << arrival.coord.y << ") node=" << int(type) << ':' << node
                 << " goal=(" << to.coord.x << ',' << to.coord.y << ") radius="
-                << approach_radius << " driver_probe=" << source_local
+                << radius << " driver_probe=" << source_local
                 << " states_left=" << docking_expansions << '\n';
         if (docking_expansions == 0)
             return failure;
@@ -2470,7 +2468,7 @@ bool traceFixedConnection(
         const std::string arrival_wire = name ? *name : start_dst_wire;
         BackwardResolveIndex index;
         if (router)
-            index = router->backwardDockingIndex(to.coord, approach_radius);
+            index = router->backwardDockingIndex(to.coord, radius);
         const bool takeoff = prefix.empty() && &arrival == &from &&
                               node == from_pos &&
                               (source_local || (start_from_dst && branch_from_existing));
@@ -2478,7 +2476,7 @@ bool traceFixedConnection(
         // The fast probe from the driver uses the endpoint effort. Once the
         // trace has a physical landing, its approach uses full Grounding.
         DockingResult path = dockGrounding(arrival, node, arrival_wire, to, pins,
-            dockingHopLimit(approach_radius), approach_radius,
+            dockingHopLimit(radius), radius,
             debug_attempt, reserved_joints, router ? &index : nullptr,
             source_local, check_takeoff, &docking_expansions,
             source_local ? std::optional{ROUTING_EFFORT} : std::nullopt);
@@ -6554,6 +6552,12 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     bool released_trunk = allow_source_move && hard_failure && moving_stage &&
                           !moving_trunks_stage && movingTrunkWasReleased(task);
     BlockingRouteRepair repair(*this, task, hard_failure);
+    const auto moving_repair_queued = [&]
+    {
+        return (moving_stage || moving_trunks_stage) && repairRestartQueued(task);
+    };
+    // Detect when failed GAP Repair replaced this Moving task with a fresh retry.
+    // Called only by routeTaskOrFail().
 
     struct FlagScope
     {
@@ -6635,7 +6639,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                 moving_stage &&
                 route_stats.backstep_success > before_backsteps &&
                 route_recursion_budget == before_budget;
-            if (!was_fanout || !task.fanout || before_size == 0 ||
+            if (moving_repair_queued() || !was_fanout || !task.fanout || before_size == 0 ||
                 after_size >= before_size || route_recursion_budget <= 0 ||
                 (route_recursion_budget >= before_budget &&
                  !popped_dead_level) ||
@@ -6655,7 +6659,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     bool frozen_destination = false;
     bool blocked_takeoff = false;
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
-        !moving_trunks_stage)
+        !moving_trunks_stage && !moving_repair_queued())
     {
         blocked_takeoff = !moving_focus_inst && movingSourceNeedsRelocation(task);
         rtl::Inst *target = movingPlacementTarget(task.to);
@@ -6686,7 +6690,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
         (moving_trunks_stage || frozen_destination || blocked_takeoff || released_trunk) &&
-        !routeStageSearchCancelled())
+        !moving_repair_queued() && !routeStageSearchCancelled())
     {
         bool retryable = false, source_moved = false;
         size_t prefixes_released = 0;
@@ -6720,7 +6724,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     // allow_source_move marks top-level routing; nested wire-only probes must
     // still never start another relocation inside an active candidate move.
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
-        !moving_trunks_stage && !routeStageSearchCancelled())
+        !moving_trunks_stage && !moving_repair_queued() && !routeStageSearchCancelled())
     {
         rtl::Inst *target = movingPlacementTarget(task.to);
         if (target && target->tile.peer && !isIoBuffer(*target, Tech::current().buffers_ports))
@@ -6742,10 +6746,11 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
             // Once the sink scan exhausts, prove the same placed endpoints
             // forward or backward before rejecting the active connection.
-            if (!task_complete && route_preemption_enabled && !routeStageSearchCancelled())
+            if (!task_complete && route_preemption_enabled &&
+                !moving_repair_queued() && !routeStageSearchCancelled())
             {
                 task_complete = traceMovingConnection(*this, task, true);
-                if (!task_complete && !routeStageSearchCancelled())
+                if (!task_complete && !moving_repair_queued() && !routeStageSearchCancelled())
                     task_complete = routeWithDriverMoving(
                         task, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
                         /*fixed_endpoints=*/true);
@@ -6771,6 +6776,13 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     task_complete = repair.finish(task_complete);
     if (route_stage_failed)
         return false;
+
+    if (!task_complete && moving_repair_queued() && !routeStageSearchCancelled())
+    {
+        task.remove_after_pass = true;
+        noteRouteTaskRetired();
+        return false;
+    }
 
     if (!task_complete)
     {
@@ -6856,7 +6868,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     return true;
 }
-// Complete a task through placed routing, eligible endpoint moves or placed recovery with preemption.
+// Complete a task through placed routing or eligible endpoint moves, or retire its stale copy after a Moving GAP restart.
 // Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(), with
 // calls in 7.21_moving_keeps_driver_probe_after_retained_limit.cpp, 7.26_moving_recovers_placed_fanout.cpp,
 // 7.29_moving_recovers_placed_generic.cpp, 7.35_moving_rechecks_occupied_endpoints_backward.cpp,
@@ -8249,7 +8261,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                     std::max(fpga->size_width, fpga->size_height));
                 printMovingCandidateState(std::cout, *target, target->cb);
                 dumpBackwardTerminalReport(
-                    *target, pins, index, fpga::GROUNDING_RADIUS, nets,
+                    *target, pins, index, fpga::FULL_SEARCH_RADIUS, nets,
                     std::cout,
                     fpga::packedInputJointReservations(*target, task->to,
                                                        task->to_port));
@@ -8271,7 +8283,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                     dumpBackwardTerminalReport(
                         *target,
                         routeTileInputNodes(*target, *task->to, task->to_port),
-                        index, fpga::GROUNDING_RADIUS, nets, backward,
+                        index, fpga::FULL_SEARCH_RADIUS, nets, backward,
                         fpga::packedInputJointReservations(*target, task->to,
                                                            task->to_port));
                 }
@@ -11729,7 +11741,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                         DockingResult probe =
                             dockGrounding(*anchor, anchor_dst, anchor_wire,
                                           *target, NodeMask{0, 1} << probe_pin,
-                                          -1, fpga::GROUNDING_RADIUS, true);
+                                          -1, fpga::FULL_SEARCH_RADIUS, true);
                         PNR_LOG1(
                             "ROUT",
                             "routeDesign focused docking probe: net='{}', "

@@ -53,13 +53,11 @@ static void checkRetainedTerminal(bool blocked)
     mesh.audit();
 }
 
-// Repair a retained terminal through a short detour beyond the Grounding window.
-// Called by case54RetainedTerminal() with and without a competing long detour.
-static void checkDetourOutsideGroundingWindow(bool long_detour)
+static void checkDetourWithinFullSearchRadius(bool long_detour)
 {
     using namespace fpga;
     Mesh mesh;
-    const Coord driver{6, 5}, relay{6, 4}, outside{1, 4}, sink{8, 4};
+    const Coord driver{6, 5}, relay{6, 4}, short_detour{1, 4}, sink{9, 4};
     constexpr int return_dst = 39;
     constexpr int relay_local = 41;
     auto task = connection(mesh, driver, sink);
@@ -68,17 +66,17 @@ static void checkDetourOutsideGroundingWindow(bool long_detour)
     mesh.cut(task, binding, relay, original[2].jump);
     mesh.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
 
-    const Wire outward = mesh.jump(relay, outside, landing_node, landing_node, 1);
+    const Wire outward = mesh.jump(relay, short_detour, landing_node, landing_node, 1);
     mesh.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(outward.jump);
     mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay_local);
     mesh.arc(relay, CB_NODE_LOCAL, relay_local, CB_NODE_SRC, outward.jump);
-    const Wire back = mesh.jump(outside, relay, landing_node, return_dst, 2);
+    const Wire back = mesh.jump(short_detour, relay, landing_node, return_dst, 2);
     const Wire last = mesh.jump(relay, sink, return_dst, landing_node, 3);
     if (long_detour)
     {
         constexpr int other_ingress = 40;
-        mesh.jump(relay, {1, 5}, landing_node, landing_node, 2);
-        mesh.jump({1, 5}, {1, 6}, landing_node);
+        mesh.jump(relay, {0, 5}, landing_node, landing_node, 2);
+        mesh.jump({0, 5}, {1, 6}, landing_node);
         mesh.jump({1, 6}, {2, 6}, landing_node);
         mesh.jump({2, 6}, {4, 5}, landing_node);
         mesh.jump({4, 5}, sink, landing_node, other_ingress, 1);
@@ -90,13 +88,14 @@ static void checkDetourOutsideGroundingWindow(bool long_detour)
     const bool repaired = long_detour
         ? mesh.router.repairTaskGaps(task, binding)
         : fpga::repairNetRouteGaps(*task.net, binding);
-    require(repaired,
-            "GAP Repair never left the Grounding window for the only usable terminal approach");
+    require(repaired, "GAP Repair missed the LOCAL relay within the full-search radius");
     Route wanted{original[0], original[1], outward, back, last};
     wanted.insert(wanted.end(), original.end() - 2, original.end());
     expectPath(mesh.route(task), wanted);
     mesh.audit();
 }
+// Repair through a LOCAL relay eight Tiles from the sink, even when a competing direct exit reaches nine Tiles.
+// Called by case54RetainedTerminal() with and without the competing detour.
 
 // Repair a cut whose retained prefix already used all three visits to the sink Tile.
 // Called by case54RetainedTerminal() for the Moving Fanouts recovery path.
@@ -213,8 +212,8 @@ void case54RetainedTerminal()
 {
     checkRetainedTerminal(false);
     checkRetainedTerminal(true);
-    checkDetourOutsideGroundingWindow(false);
-    checkDetourOutsideGroundingWindow(true);
+    checkDetourWithinFullSearchRadius(false);
+    checkDetourWithinFullSearchRadius(true);
     checkSaturatedSinkVisit();
     checkSharedLandingWithLongGrounding();
 }

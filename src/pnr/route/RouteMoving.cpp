@@ -1864,7 +1864,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     std::vector<BlockedTerminal> blocked_terminals;
     size_t terminal_probes = 0, docking_calls = 0, docking_forward = 0,
            docking_backward = 0, typed_grounding = 0;
-    const int radius = io_endpoint ? 12 : fpga::GROUNDING_RADIUS;
+    constexpr int radius = fpga::FULL_SEARCH_RADIUS;
     size_t docking_expansions = full_search_states_per_hop * dockingHopLimit(radius);
     auto remember_terminal =
         [&](Tile &tile, int pin, int dst, LocalPath entry)
@@ -1958,8 +1958,6 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                bool driver_local, std::vector<Wire> &terminal)
     {
         ++terminal_probes;
-        const bool io_docking = io_endpoint && !driver_local;
-        const int approach_radius = io_docking ? radius : fpga::GROUNDING_RADIUS;
         // Each nearby Grounding probe spends the connection's remaining
         // allowance. Direct terminal checks still run after it is exhausted.
         for (Tile *target : targets)
@@ -1967,8 +1965,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (docking_expansions == 0)
                 break;
             if (!target || !target->cb_type ||
-                std::abs(target->coord.x - tile.coord.x) > approach_radius ||
-                std::abs(target->coord.y - tile.coord.y) > approach_radius ||
+                !withinSearchWindow(tile.coord, target->coord, fpga::FULL_SEARCH_START_RADIUS) ||
                 router.routeStageSearchCancelled())
                 continue;
             NodeMask pins;
@@ -1983,8 +1980,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 continue;
             const auto joints = fpga::packedInputJointReservations(
                 *target, task.to, task.to_port);
-            auto index = router.backwardDockingIndex(target->coord, approach_radius);
-            auto docked = dockGrounding(tile, node, {}, *target, pins, -1, approach_radius,
+            auto index = router.backwardDockingIndex(target->coord, radius);
+            auto docked = dockGrounding(tile, node, {}, *target, pins, -1, radius,
                 false, joints, &index, driver_local, false, &docking_expansions);
             ++docking_calls;
             docking_forward += docked.forward_pop_count;
@@ -2387,7 +2384,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             const auto reserved = fpga::packedInputJointReservations(*target, task.to, task.to_port);
             const auto unavailable_joints = reserved | target->cb.joint_busy.nodes;
             const auto incoming_dsts = incomingDstMaskForRouteTile(*target);
-            auto index = router.backwardDockingIndex(target->coord, fpga::GROUNDING_RADIUS);
+            auto index = router.backwardDockingIndex(target->coord, fpga::FULL_SEARCH_RADIUS);
             const bool joined = pins_for(*target).for_each_set_bit([&](int pin)
             {
                 if (!terminal_available(*target, pin))
@@ -5266,7 +5263,7 @@ bool RouteDesign::sinkMoving(
                 suffix.docking = &suffix_docking;
                 suffix.engine = RouteSearchEngine::moving_destination;
                 suffix.max_expansions = work_left;
-                suffix.max_hops = 2 * dockingHopLimit(fpga::GROUNDING_RADIUS);
+                suffix.max_hops = 2 * dockingHopLimit(fpga::FULL_SEARCH_RADIUS);
                 const bool found = suffix.run(&landing, fpga::CB_NODE_DST, takeoff.jump.dst,
                                               aim, 1);
                 work_left -= std::min(work_left, suffix.expansions_used);
@@ -7244,8 +7241,8 @@ static void auditMovingInputFailure(RouteDesign &router,
             continue;
         const auto pins = routeTileInputNodes(*target, *input.to, input.to_port);
         auto index = router.backwardDockingIndex(target->coord,
-                                                  fpga::GROUNDING_RADIUS);
-        dumpBackwardTerminalReport(*target, pins, index, fpga::GROUNDING_RADIUS,
+                                                  fpga::FULL_SEARCH_RADIUS);
+        dumpBackwardTerminalReport(*target, pins, index, fpga::FULL_SEARCH_RADIUS,
                                    design_nets, out, fpga::packedInputJointReservations(
                                        *target, input.to, input.to_port));
         out.flush();
@@ -7909,7 +7906,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                 if (pins != NodeMask{} && typed_grounding_budget &&
                     !router.routeStageSearchCancelled())
                 {
-                    auto index = router.backwardDockingIndex(target->coord, fpga::GROUNDING_RADIUS);
+                    auto index = router.backwardDockingIndex(target->coord, fpga::FULL_SEARCH_RADIUS);
                     BackwardTakeoffRoute result;
                     bool stopped = false;
                     const NodeMask reserved = fpga::packedInputJointReservations(
@@ -10640,6 +10637,8 @@ bool RouteDesign::performMovingRelocation(
             if (!move_succeeded)
             {
                 released_prefixes += task_released_prefixes;
+                if (repairRestartQueued(task))
+                    continue;
                 ++move_failed;
                 failRouting(&task, "Moving Trunks failed: " +
                                        (move_fail_reason.empty()
@@ -10796,6 +10795,8 @@ bool RouteDesign::performMovingRelocation(
     for (RouteTask &task : route_todo)
     {
         canonicalizeRouteTaskSource(task);
+        if (repairRestartQueued(task))
+            continue;
         const std::vector<Wire> *candidate_route =
             findBoundRoute(task.net, task.from, task.to, task.from_port,
                            task.to_port, task.net_name);
@@ -10874,7 +10875,11 @@ bool RouteDesign::performMovingRelocation(
                 std::string reason;
                 ++stage_reports[MOVING_DESTINATIONS_STAGE_INDEX].attempted;
                 if (!routeWithSinkMoving(task, nullptr, &reason))
+                {
+                    if (repairRestartQueued(task))
+                        continue;
                     failRouting(&task, "Moving destinations: " + reason);
+                }
                 ++stage_reports[MOVING_DESTINATIONS_STAGE_INDEX].completed;
                 // Select the next unfinished destination after upstream relocation.
                 moving.relocate_next = true;
@@ -10929,6 +10934,8 @@ bool RouteDesign::performMovingRelocation(
 
         if (already_complete)
             break;
+        if (!move_succeeded && repairRestartQueued(task))
+            continue;
         if (!move_succeeded && !moving_trunks_stage && moved_tasks.empty() &&
             !routeStageSearchCancelled())
         {
@@ -10943,14 +10950,16 @@ bool RouteDesign::performMovingRelocation(
                     recovered = repair.finish(traceMovingConnection(*this, task, true));
                 }
                 // A backward trunk can prove both occupied endpoint jumps together.
-                if (recovered || (!routeStageSearchCancelled() && routeWithDriverMoving(
-                        task, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-                        /*fixed_endpoints=*/true)))
+                if (recovered || (!repairRestartQueued(task) && !routeStageSearchCancelled() &&
+                    routeWithDriverMoving(task, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                          /*fixed_endpoints=*/true)))
                 {
                     PNR_LOG1("ROUT", "Moving scheduler placed recovery: net='{}'", task.net_name);
                     already_complete = true;
                     break;
                 }
+                if (repairRestartQueued(task))
+                    continue;
             }
 
             // Try another driver placement after the current source tree is exhausted.
@@ -10992,6 +11001,8 @@ bool RouteDesign::performMovingRelocation(
         {
             if (route_stage_deadline_expired || route_stage_watchdog_expired)
                 return false;
+            if (repairRestartQueued(task))
+                continue;
             ++move_failed;
             const size_t failed_stage =
                 moving_trunks_stage ? MOVING_TRUNKS_STAGE_INDEX
@@ -11424,10 +11435,8 @@ bool RouteDesign::performMovingRelocation(
 
     return true;
 }
-// Route fixed I/O trunks, relocate eligible endpoints and recover connections at their placed endpoints.
-// Called by RouteDesign::routeDesign(), 7.32_moving_scheduler_recovers_placed_fanout.cpp
-// 7.35_moving_rechecks_occupied_endpoints_backward.cpp and
-// 7.36_moving_relocates_driver_after_sink_exhaustion.cpp.
+// Route or relocate unfinished endpoints and leave queued GAP retries for the current stage's dispatcher.
+// Called by RouteDesign::routeDesign() and the Moving scheduler regression fixtures.
 
 // Canonicalize Moving source endpoints and normalize trunk and sibling queue roles.
 // Called by RouteDesign::routeDesign().

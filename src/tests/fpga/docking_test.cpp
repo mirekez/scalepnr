@@ -959,10 +959,10 @@ void docking_steps_out_from_non_enterable_target_dst() {
           "step-out docking finished at the wrong local input");
 }
 
-void docking_iob_uses_wider_endpoint_window() {
+void docking_iob_respects_full_search_radius() {
   fpga::CBType cb = makeDockingCrossbar();
   std::vector<fpga::Tile *> tiles = resetGrid(25, 25, cb);
-  fpga::Coord source{6, 12};
+  fpga::Coord source{10, 12};
   fpga::Coord target{18, 12};
   std::vector<fpga::Coord> corridor = makeCorridor(source, target, true);
   std::set<std::pair<int, int>> free_tiles;
@@ -971,8 +971,7 @@ void docking_iob_uses_wider_endpoint_window() {
   }
 
   for (fpga::Tile *tile : tiles) {
-    if (std::abs(tile->coord.x - target.x) <= 12 &&
-        std::abs(tile->coord.y - target.y) <= 12 &&
+    if (pnr::withinSearchWindow(tile->coord, target, fpga::FULL_SEARCH_RADIUS) &&
         !free_tiles.contains({tile->coord.x, tile->coord.y})) {
       occupyBlockedTile(*tile);
     }
@@ -983,15 +982,11 @@ void docking_iob_uses_wider_endpoint_window() {
   require(source_tile && target_tile,
           "source or target tile missing for IOB docking");
 
-  // An explicitly smaller grounding window must not cover this edge-style
-  // endpoint distance; I/O retains its separate wider window.
   pnr::DockingResult clb_result =
       pnr::dockGrounding(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
   require(!clb_result.success,
           "generic docking unexpectedly crossed the IOB-sized gap");
 
-  // IOB docking uses the same bitmask transitions, but with the wider edge
-  // endpoint window needed for I/O route tiles.
   pnr::DockingResult iob_result =
       pnr::dockIOB(*source_tile, 0, "D0", *target_tile, bit(20));
   require(iob_result.success,
@@ -1004,7 +999,12 @@ void docking_iob_uses_wider_endpoint_window() {
               iob_result.backward_push_count < 160,
           "dockIOB searched too many side branches for a one-tile-wide "
           "directed corridor");
+  auto &outside = *fpga::Device::current().getTile(source.x - 1, source.y);
+  require(!pnr::dockIOB(outside, 0, "D0", *target_tile, bit(20)).success,
+          "dockIOB accepted an anchor nine Tiles from its target");
 }
+// Exercise I/O Grounding at eight and nine Tiles from the sink.
+// Called by the Docking aggregate regression.
 
 void docking_backward_uses_resolved_target_dst_namespace() {
   fpga::CBType forward_cb = makeForwardNamespaceCrossbar();
@@ -3035,7 +3035,7 @@ void docking_hop_budget_tracks_radius(int radius, bool beyond_limit) {
   require(result.success, "default Grounding could not finish the in-window corridor");
   require(result.forward_push_count == 0,
           "hop-budget fixture did not isolate sink-originated Grounding");
-  if (radius == fpga::GROUNDING_RADIUS)
+  if (radius == fpga::FULL_SEARCH_RADIUS)
     require(pnr::dockGrounding(root, 0, "entry_0", target, bit(20)).success,
             "default Grounding did not use the configured window");
   require(result.fragments.size() == size_t(hops + 2),
@@ -3427,7 +3427,7 @@ int main(int argc, char **argv) {
     docking_reuses_beam_slots_from_dead_terminal_seeds();
     docking_square_grounding_reuses_src_deadends();
     docking_steps_out_from_non_enterable_target_dst();
-    docking_iob_uses_wider_endpoint_window();
+    docking_iob_respects_full_search_radius();
     docking_backward_uses_resolved_target_dst_namespace();
     docking_reports_only_the_reachable_blocked_terminal();
     for (unsigned seed = 1; seed <= 20; ++seed) {

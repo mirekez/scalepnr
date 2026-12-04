@@ -5737,7 +5737,7 @@ static constexpr Coord gap_cost_local_finish{6, 6};
 static void gapCostFabric(Fixture &f, int fanout, bool nearby) {
   std::array<Coord, 99> corridor;
   if (nearby) {
-    constexpr int radius = fpga::GROUNDING_RADIUS;
+    constexpr int radius = fpga::FULL_SEARCH_START_RADIUS;
     size_t layer = 0;
     for (int row = 0; row <= 2 * radius && layer < corridor.size(); ++row) {
       for (int offset = 0; offset <= 2 * radius && layer < corridor.size(); ++offset) {
@@ -5828,12 +5828,12 @@ void gap_parent_work_regression()
         using C = fpga::RepairCounter;
         const auto stats = fpga::repairStatistics();
         fpga::printRepairStatistics(std::cout, nearby ? "local GAP ancestry" : "distant GAP ancestry");
-        // Terminal Repair retries once with window exits allowed, using the same per-pass limit.
-        require(stats[C::gap_expanded] == 2 * ancestry_label_limit &&
-                    stats[C::gap_labels] == 2 * ancestry_label_limit - 1 &&
+        require(stats[C::gap_expanded] == ancestry_label_limit &&
+                    stats[C::gap_labels] == ancestry_label_limit &&
+                    stats[C::gap_limit] == 1 &&
                     stats[C::gap_reexpanded] > stats[C::gap_unique] &&
-                    stats[C::gap_edges] >= stats[C::gap_expanded] - 2,
-                "ancestry test did not reproduce the broad convergent search");
+                    stats[C::gap_edges] >= stats[C::gap_expanded] - 1,
+                "convergent GAP search did not exhaust one label allowance");
         // The corridor's Tiles are distinct, so no frame has an earlier visit to its Tile.
         require(stats[C::gap_tile_path_steps] <= stats[C::gap_expanded],
                 "gap search inspected path steps in other Tiles");
@@ -5931,10 +5931,8 @@ void gap_parent_work_regression()
     }
 
 }
-// Check bounded ancestry search across a terminal window retry and across Tile re-entry.
+// Check ancestry work in one bounded GAP search and verify path claims on Tile re-entry.
 // Called by grounding_preemption for fpga.gap_parent_work.
-// Bound claim inspection in both search modes and check the leases on a Tile re-entry.
-// Called by the grounding_preemption executable's gap_parent_work mode.
 
 // Measure the reverse Repair walk that reconnects a private retained Grounding.
 // Called by repair_statistics_regression().
@@ -6973,10 +6971,13 @@ void gap_saturated_frontier_regression()
             (unsigned long long)stats[fpga::RepairCounter::gap_labels],
             (unsigned long long)stats[fpga::RepairCounter::gap_edges],
             (unsigned long long)stats[fpga::RepairCounter::gap_tile_path_steps]);
-        // The terminal retry reuses the first root label while applying the same cap again.
-        const auto expected_labels = mode == 0 ? 2 * label_limit - 1 : expected ? label_limit : 0;
+        // The distant failure and both successful controls reach the label cap once.
+        const auto expected_labels = mode == 3 ? 0 : label_limit;
         require(stats[fpga::RepairCounter::gap_labels] == expected_labels,
-                "fixture did not reach the exact label cap on each eligible search");
+                "fixture did not respect the label cap for one search");
+        if (mode == 0)
+            require(stats[fpga::RepairCounter::gap_limit] == 1,
+                    "disconnected GAP did not stop at its first label limit");
         require(stats[fpga::RepairCounter::gap_edges] <= 256,
                 "full gap state table still scans queued outgoing edges that "
                 "cannot be admitted");
@@ -7527,11 +7528,10 @@ void typed_shared_gap_reuse_regression() {
               gap_failure.find("GAP_FAILURE_OWNER net=\"signal_9782\"") != std::string::npos &&
               gap_failure.find("same_source=1") != std::string::npos,
           "wrong-arrival failure diagnostic missed the same-source donor at the reached hub");
-  // The initial search and its window-exit retry each expand the same two free labels.
-  require(stats[C::gap_edges] == 2 && stats[C::gap_unique] == 2 &&
-              stats[C::gap_reexpanded] == 2 && stats[C::gap_expanded] == 4 &&
+  require(stats[C::gap_edges] == 1 && stats[C::gap_unique] == 2 &&
+              stats[C::gap_reexpanded] == 0 && stats[C::gap_expanded] == 2 &&
               stats[C::shared_edge_checks] == 0 && stats[C::source_calls] == 0,
-          "Repair visited more than the free wrong-arrival frontier in its two searches");
+          "Repair did not exhaust the two free states in one search");
   require(fpga::hasRouteGaps(route), "rejected wrong-arrival bridge removed the retained GAP");
   std::ostringstream donor_after;
   fpga::dumpNetRouteHistory(donor_signal.net, donor_after);
@@ -8367,10 +8367,15 @@ static void run_gap_replay(GapReplayTopology topology)
                     s.net, 2, {}, 32768, 200,
                     [&](Tile &t) { audited.emplace(t.coord.x, t.coord.y); }),
                 "recorded trapped gap unexpectedly repaired");
-        require(fpga::repairStatistics()[fpga::RepairCounter::gap_expanded] == 1,
-                "local GAP Repair expanded beyond the captured starting DST");
-        require(audited == std::set<std::pair<int, int>>{{16, 28}, {15, 25}, {22, 28}},
-                "the audit must show the two retained boundaries and the rejected physical landing");
+        using C = fpga::RepairCounter;
+        const auto stats = fpga::repairStatistics();
+        require(stats[C::gap_expanded] == 2 && stats[C::gap_unique] == 2 &&
+                    stats[C::gap_reexpanded] == 0,
+                "local GAP Repair did not exhaust the starting DST and its only free arrival");
+        const std::set<std::pair<int, int>> expected_audit{{16, 28}, {15, 25}, {22, 28},
+                                                          {26, 28}, {16, 32}, {21, 28}};
+        require(audited == expected_audit,
+                "the audit must show both boundaries and the free arrival with its three blocked targets");
         checkNormalizedReplayGap(route);
         require(f.unaffected_routes() == unaffected,
                 "failed repair changed a sibling or foreign route");

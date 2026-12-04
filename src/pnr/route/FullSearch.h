@@ -105,6 +105,7 @@ struct SearchPosition
     int dst;
     size_t label;
     int depth = 0;
+    int full_search_start_depth = -1;
 };
 
 enum class SearchStep
@@ -126,7 +127,6 @@ struct ForwardRouteSearch
     absl::FunctionRef<void(const SearchPosition &, const fpga::TileJumpTarget &)> backtrack;
     absl::FunctionRef<bool()> stopped;
     absl::FunctionRef<bool()> has_capacity;
-    bool allow_window_exit = false;
 };
 
 using VisitIncomingSource = std::function<void(fpga::Coord, fpga::CBNodeNameType, int)>;
@@ -260,12 +260,10 @@ NodeMask candidateDstsForSrc(fpga::Tile &tile, int src);
 // Follow physical predecessors from a target DST toward a caller-defined join.
 // Called by RouteRepair::joinGapBackward().
 bool fullSearch(const ReverseRouteSearch &search, fpga::Tile &tile, int dst, int max_hops);
-// Find a bridge to a free final DST, including exact shared departures supplied by Repair.
-// Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
+// Find a free bridge to a compatible final DST.
+// Called by RouteRepair::joinGapBackward() and the retained-ingress regression.
 bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start,
-                   fpga::Tile &finish, const NodeMask &finish_dsts, int max_hops, size_t max_labels,
-                   std::optional<absl::FunctionRef<void(fpga::Tile &, int, CrossbarSearchLimits &)>>
-                       shared_departures = std::nullopt);
+                   fpga::Tile &finish, const NodeMask &finish_dsts, int max_hops, size_t max_labels);
 // Search every typed predecessor inside the Grounding window, including resolved LOCAL arcs.
 // Called by Docking and recursively by fullSearch().
 bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path,

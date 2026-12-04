@@ -62,11 +62,11 @@ struct Fixture {
         edge({8,8},{7,7},output,400,3079,true),
         edge({7,7},{8,7},3079,401,80),terminal({8,7},80),pin({8,7},false)});
     if (long_approach) {
-      // Both frontiers must participate: 13 hops exceed either half's
-      // ten-hop bound. All positions are inside the Docking window.
+      // Both frontiers must participate: 17 hops exceed either half's
+      // sixteen-hop bound. All positions are inside the Docking window.
       const std::vector<fpga::Coord> path{{7,7},{7,6},{7,5},{7,4},{7,3},
-          {6,3},{5,3},{4,3},{3,3},{3,4},{3,5},{4,5},{4,6},{3,6}};
-      require(path.size()-1>size_t(2*fpga::GROUNDING_RADIUS),
+          {6,3},{5,3},{4,3},{3,3},{2,3},{1,3},{1,4},{2,4},{3,4},{3,5},{4,5},{4,6},{3,6}};
+      require(path.size()-1>size_t(2*fpga::FULL_SEARCH_RADIUS),
           "forward-preservation fixture must exceed one docking frontier's hop limit");
       for (size_t i=0;i+1<path.size();++i)
         edge(path[i],path[i+1],i==0?3079:599+i,500+i,600+i);

@@ -15,7 +15,8 @@ Recursive GAP label ceiling.
 - The last permitted frame must still check its immediate terminal.
 - A second positive control grounds through two JOINTs.
 - It must also succeed without allocating another inter-Tile label.
-- The distant failure exhausts two bounded passes, while missing nearby Grounding starts no search.
+- The distant failure exhausts its single label allowance.
+- Missing nearby Grounding starts no search.
 - Positive paths must contain two physical jumps.
 - Check bounded edge work independently of elapsed time.
 - Audit every occupied node against its actual owner.
@@ -23,6 +24,7 @@ Recursive GAP label ceiling.
 History:
 
 - Updated the existing case for recursive routing.
+- Checked the label ceiling with one bounded search for the selected GAP pair.
 - Preserve immediate deadends independently of route leases.
 
 Implementation:

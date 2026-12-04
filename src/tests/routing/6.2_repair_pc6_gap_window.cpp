@@ -1,8 +1,8 @@
 #include "../NumericGapWindow.h"
+#include "Docking.h"
 #include "RouteDesign.h"
-#include "RouteDiagnostic.h"
 #include "RoutePreemption.h"
-#include "RouteTaskTiming.h"
+#include "RouteRepair.h"
 #include "TimingPath.h"
 
 #include <algorithm>
@@ -34,6 +34,15 @@ void checkKnownPath(Device &device, const std::vector<Wire> &route, const std::v
     require(route[5].to == path.front().tile && route[5].dst == path.front().dst &&
                 route[8].to == path.back().tile && route[8].to_node == path.back().src,
             "the witness must start at DST_2306 and end at the original sink-side SRC");
+    const auto leaves_window = [&](const Step &step)
+    {
+        return !pnr::withinSearchWindow(step.tile, path.back().tile, FULL_SEARCH_RADIUS);
+    };
+    // Check the witness's Tiles against the target's new search limit.
+    // Called by the continuation check for each witness step.
+    require(pnr::withinSearchWindow(path.front().tile, path.back().tile, FULL_SEARCH_START_RADIUS) &&
+                std::ranges::any_of(path, leaves_window),
+            "the old continuation must exit full search after starting inside the handoff distance");
     require(sibling.size() >= 6 + shared_jumps, "missing the shared prefix on the completed sibling");
     for (size_t i = 0; i < path.size(); ++i)
     {
@@ -157,32 +166,22 @@ void case62Pc6GapWindow()
 
     pnr::RouteDesign router;
     router.fpga = &device;
-    router.moving_stage = router.preserve_routes = true;
-    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
-    router.route_progress_stage_name = "Moving destinations";
-    const auto &binding = net.routes[focus];
-    pnr::RouteDesign::RouteTask task{.from = &source, .to = binding.to, .net = &net,
-                                     .from_port = binding.from_port, .to_port = binding.to_port,
-                                     .net_name = binding.route_name, .fanout = true};
-    const auto before = pnr::routeSearchCounts();
-    const bool repaired = router.repairCutRoute(task, focus, true);
-    require(repaired && isRouteComplete(route) && !hasRouteGaps(route),
-            "Moving Fanouts left the GAP on 30840.pc[6] despite the verified continuation");
-    require(route.size() > 5 && route[5].type == Wire::WIRE_CROSSBAR && route[5].from == Coord{70, 82} &&
-                route[5].to == Coord{62, 82} && route[5].dst == 2306,
-            "repair discarded the prefix to DST_2306 even though it has a valid continuation");
-    require(std::ranges::any_of(route, [](const Wire &hop)
+    auto index = router.backwardDockingIndex(route.back().from, std::max(grid_size.x, grid_size.y));
+    const RepairIncomingSources incoming = [&](Coord at, CBNodeNameType kind, int node,
+                                               const RepairIncomingSourceVisitor &visit)
     {
-        return hop.type == Wire::WIRE_ROUTE_EDGE && hop.from == Coord{63, 81} &&
-               hop.from_node_type == CB_NODE_SRC && hop.from_node == 33 && hop.to == Coord{63, 83};
-    }), "repair discarded the retained departure from SRC_33");
-    // Check that the repaired path joins the captured sink-side JUMP.
-    // Called by the retained-suffix assertion.
-    const auto after = pnr::routeSearchCounts();
-    const auto fast = static_cast<size_t>(pnr::RouteSearchEngine::repair_fast);
-    const auto full = static_cast<size_t>(pnr::RouteSearchEngine::repair_full);
-    require((after[fast] - before[fast]) + (after[full] - before[full]) < 4096,
-            "repair spent 4,096 or more expansions on the captured GAP");
+        pnr::visitBackwardPhysicalSources(index, at, kind, node, visit);
+    };
+    // Supply the original physical predecessors to the captured GAP search.
+    // Called by RouteRepair while probing reverse joins.
+    const std::function<bool()> cancel;
+    const std::function<void(Tile &)> audit;
+    const RepairGroundingPreemption preempt;
+    RouteRepair repair(net, focus, cancel, DEFAULT_ROUTE_REPAIR_STATES, 200, audit, preempt, incoming);
+    const auto &trace = index.shared_cache->trace;
+    const bool repaired = repair.run(trace.prepared ? &trace : nullptr, true);
+    require(!repaired && hasRouteGaps(route),
+            "Moving Fanouts used an out-of-window continuation for the captured GAP");
     require(isRouteComplete(*routeBindingStorage(net.routes[0])) && isRouteComplete(*routeBindingStorage(net.routes[1])),
             "repair broke a completed sibling of 30840.pc[6]");
 }

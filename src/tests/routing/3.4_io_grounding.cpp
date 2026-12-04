@@ -20,7 +20,7 @@ void case34()
     require(!fixedTrace(m, task, anchor, landing_node, ordinary, true),
             "ordinary trace completed an outside-window two-JOINT bridge");
     const auto result = pnr::dockIOB(m.tile(anchor), landing_node, {}, m.tile(sink), pins);
-    require(result.success, "I/O Grounding did not use its wider square");
+    require(result.success, "explicit I/O Grounding could not search eight Tiles from the sink");
     expectPath(result.fragments, Route(proposed.begin() + 2, proposed.end()));
 
     auto &output = m.cell(sink, "package_output", {{"I", false}}, false, "OBUF", 0);
@@ -29,18 +29,22 @@ void case34()
     m.tile(sink).tile_type->pin_map.nodes[{"OBUF", "I", 0}].setBit(input_local);
     m.net(*task.from, "O", output, "I", "request");
     const auto io_task = m.task(*task.net, *task.from, output, "I");
-    require(!m.router.docking_resolved_arcs_complete,
-            "the ordinary outside-window control unexpectedly built the reverse index");
     Route placed_io;
+    require(!fixedTrace(m, io_task, anchor, landing_node, placed_io, true) && placed_io.empty(),
+            "the fixed I/O trace entered full search before reaching five Tiles");
+    require(!m.router.docking_resolved_arcs_complete,
+            "a trace outside the handoff range unexpectedly built the reverse index");
+    m.arc(relay, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_SRC, proposed[3].jump);
+    m.finalize();
     require(fixedTrace(m, io_task, anchor, landing_node, placed_io, true),
-            "the placed I/O route could not Ground through the wider window");
+            "the placed I/O route could not trace to the five-Tile handoff");
     require(m.router.docking_resolved_arcs_complete,
             "placed I/O Grounding built a private whole-device index instead of using the router index");
     expectPath(placed_io, Route(proposed.begin() + 2, proposed.end()));
     fpga::releaseRouteLeases(placed_io);
     m.audit();
 }
-// Verify the wide I/O Grounding window and reuse of the router's physical index.
+// Verify the I/O search radius, the trace handoff and reuse of the router's physical index.
 // Called by runRoutingEngineRegression() for 3.4_io_grounding.
 
 } // namespace routing_engines

@@ -501,7 +501,7 @@ static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPositi
         return step == SearchStep::done;
 
     auto &tile = position.tile;
-    const bool stay_in_window = step == SearchStep::full && !replaying && !search.allow_window_exit;
+    const bool stay_in_window = position.full_search_start_depth >= 0;
     bool joined = false;
     const auto jump = [&](CrossbarExit exit)
     {
@@ -513,7 +513,7 @@ static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPositi
             if (proof && (target.tile != &proof->landing || target.dst_node != proof->dst))
                 continue;
             if (stay_in_window &&
-                !withinSearchWindow(target.tile->coord, search.aim, fpga::GROUNDING_RADIUS))
+                !withinSearchWindow(target.tile->coord, search.aim, fpga::FULL_SEARCH_RADIUS))
                 continue;
             const RouteTileVisit entrance{!replaying && target.tile != &tile ? target.tile : nullptr};
             if (!entrance.accepted)
@@ -521,7 +521,12 @@ static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPositi
             const auto label = search.visit(position, limits, exit, target);
             if (!label)
                 continue;
-            const SearchPosition child{*target.tile, target.dst_node, *label, position.depth + 1};
+            int full_search_start_depth = position.full_search_start_depth;
+            if (!stay_in_window &&
+                withinSearchWindow(target.tile->coord, search.aim, fpga::FULL_SEARCH_START_RADIUS))
+                full_search_start_depth = position.depth + 1;
+            const SearchPosition child{*target.tile, target.dst_node, *label, position.depth + 1,
+                                       full_search_start_depth};
             joined = visitFastGapHop(search, child, proof ? proof->suffix : nullptr, replaying, budget);
             search.backtrack(position, target);
             if (joined)
@@ -595,7 +600,11 @@ bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position
 {
     RouteSearchBudget budget{replaying ? "fastSearchGapReplay" : "fastSearchGapForward"};
     RouteSearchBudget::enterSearch(&budget);
-    const bool joined = visitFastGapHop(search, position, proof, replaying, budget);
+    auto root = position;
+    if (root.full_search_start_depth < 0 &&
+        withinSearchWindow(root.tile.coord, search.aim, fpga::FULL_SEARCH_START_RADIUS))
+        root.full_search_start_depth = root.depth;
+    const bool joined = visitFastGapHop(search, root, proof, replaying, budget);
     return !RouteSearchBudget::expired(&budget) && joined;
 }
 #endif

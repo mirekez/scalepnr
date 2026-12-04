@@ -21,10 +21,11 @@ route proves the exact typed connection from the reached DST.
 - Verify the trace names the reached DST and the donor's occupied SRC.
 - Audit leases after the probe and again after removing both bindings.
 
-The initial search and its window-exit retry each expand two GAP states and visit the same free jump.
+The single bounded search expands two GAP states and visits one free JUMP.
 The busy SRC is masked before traversal because no shared proof starts at this DST.
 
 ## History
 
 Added for typed same-source reuse and wrong-arrival rejection.
 The wrong-arrival check also verifies early filtering in the shared search.
+The counters now check the search with one label allowance for the selected GAP pair.

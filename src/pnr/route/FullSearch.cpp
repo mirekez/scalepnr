@@ -29,7 +29,7 @@ using namespace fpga;
 // Called by DriverDockingSearch::land(), DriverDockingSearch::visitBlockedJumps(),
 // TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryFixedDriverDocking(),
 // buildBackwardResolveIndex(), dockGroundingFromSink(), dockTakeoffFromDriver(), dumpBackwardTerminalReport(),
-// resolveBackwardSources(), routeBackwardToTakeoff(), traceFixedConnection() and withinRepairFullSearch().
+// resolveBackwardSources(), routeBackwardToTakeoff(), traceFixedConnection() and withinFullSearchStart().
 bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius)
 {
     return std::abs(candidate.x - target.x) <= radius &&
@@ -517,8 +517,7 @@ bool fullSearch(const ReverseRouteSearch &search, Tile &tile, int dst, int max_h
 // Called by RouteRepair::joinGapBackward().
 
 bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start,
-                   Tile &finish, const NodeMask &finish_dsts, int max_hops, size_t max_labels,
-                   std::optional<absl::FunctionRef<void(Tile &, int, CrossbarSearchLimits &)>> shared_departures)
+                   Tile &finish, const NodeMask &finish_dsts, int max_hops, size_t max_labels)
 {
     if (finish_dsts == NodeMask{} || max_labels <= 2 ||
         (&start.tile != &finish && !RouteTileVisit::available(&finish)))
@@ -543,9 +542,6 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
     };
 
     const Arrival first{&start.tile, start.dst};
-    CrossbarSearchLimits start_limits;
-    if (shared_departures && start.tile.cb.dst_busy.nodes.testBit(start.dst))
-        (*shared_departures)(start.tile, start.dst, start_limits);
     Frontier forward{{{first, 0, {-1}, 0}}, {{first, 0}}};
     Frontier backward;
     fullSearch(*finish.cb_type, CB_NODE_DST, finish_dsts, [&](int dst)
@@ -615,29 +611,20 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
     const auto forward_step = [&](const Hop &hop, size_t parent)
     {
         auto &[tile, dst] = hop.arrival;
-        std::optional<CrossbarSearchLimits> shared;
-        if (parent != 0 && shared_departures && tile->cb.dst_busy.nodes.testBit(dst))
-            (*shared_departures)(*tile, dst, shared.emplace());
-        const auto &limits = parent == 0 ? start_limits : shared ? *shared : free_exits;
-        fullSearch(*tile, dst, limits, [&](CrossbarExit exit)
+        fullSearch(*tile, dst, free_exits, [&](CrossbarExit exit)
         {
             Device::JumpTargetCursor cursor;
             TileJumpTarget target;
-            const auto [first, last] = limits.shared_jumps.equal_range(exit.src);
-            const bool source_leased = tile->cb.src_busy.nodes.testBit(exit.src);
             while (!stopped() && Device::current().nextJumpTarget(*tile, exit.src, cursor, target))
             {
-                if (source_leased && std::none_of(first, last, [&](const auto &entry)
-                {
-                    return entry.second.to == target.tile->coord && entry.second.dst == target.dst_node;
-                }))
-                    continue;
                 const Arrival arrival{target.tile, target.dst_node};
+                if (!withinSearchWindow(target.tile->coord, finish.coord, FULL_SEARCH_RADIUS))
+                    continue;
                 if (target.tile != tile && !RouteTileVisit::available(target.tile))
                     continue;
                 const bool is_end = target.tile == &finish && finish_dsts.testBit(target.dst_node);
                 if (!is_end && (!target.tile->cb_type ||
-                    (!source_leased && target.tile->cb.dst_busy.nodes.testBit(target.dst_node)) ||
+                    target.tile->cb.dst_busy.nodes.testBit(target.dst_node) ||
                     target.tile->cb.dst_deadend.nodes.testBit(target.dst_node)))
                     continue;
                 if (target.tile != &finish && tile->cb.src_deadend.nodes.testBit(exit.src))
@@ -648,7 +635,7 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
             return false;
         });
     };
-    // Follow free exits and the exact shared landings of the current DST.
+    // Follow free exits from the current DST.
     // Called by the recursive frontier search.
     // Each SRC can land on several physical DSTs with different leases.
 
@@ -657,7 +644,8 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
         auto &[landing, dst] = hop.arrival;
         search.incoming(landing->coord, CB_NODE_DST, dst, [&](Coord at, CBNodeNameType kind, int src)
         {
-            if (joined || full() || stopped() || kind != CB_NODE_SRC || src < 0 || src >= CB_MAX_NODES)
+            if (joined || full() || stopped() || kind != CB_NODE_SRC || src < 0 || src >= CB_MAX_NODES ||
+                !withinSearchWindow(at, finish.coord, FULL_SEARCH_RADIUS))
                 return;
             auto *tile = Device::current().getTile(at.x, at.y);
             if (!tile || !tile->cb_type || tile->cb.src_busy.nodes.testBit(src) ||
@@ -671,10 +659,6 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
             NodeMask predecessors = candidates & ~(tile->cb.dst_busy.nodes | tile->cb.dst_deadend.nodes);
             if (tile == &start.tile)
                 predecessors.setBit(start.dst);
-            for (const auto &[opening_src, opening] : start_limits.shared_jumps)
-                if (opening.to == at && candidates.testBit(opening.dst) &&
-                    forward.by_arrival.contains({tile, opening.dst}))
-                    predecessors.setBit(opening.dst);
             fullSearch(*tile->cb_type, CB_NODE_DST, predecessors, [&](int previous)
             {
                 const Arrival arrival{tile, previous};
@@ -689,7 +673,7 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
             });
         });
     };
-    // Follow live incoming SRCs and allow a join at a proved shared opening's arrival.
+    // Follow free incoming SRCs and include the exact retained start.
     // Called by the recursive frontier search.
 
     const auto visit_layer = [&](const auto &visit) -> void
@@ -698,8 +682,7 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
         const size_t backward_count = backward.hops.size() - backward.next;
         if (joined || full() || !forward_count || !backward_count || stopped())
             return;
-        const bool opening_shared_jumps = forward.next == 0 && start_limits.shared_sources != NodeMask{};
-        const bool reversing = !opening_shared_jumps && backward_count <= forward_count;
+        const bool reversing = backward_count <= forward_count;
         auto &frontier = reversing ? backward : forward;
         const size_t end = frontier.hops.size();
         for (; frontier.next < end && !joined && !full() && !stopped(); ++frontier.next)
@@ -722,7 +705,7 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
     return !RouteSearchBudget::expired(&budget) && joined;
 }
 // Search from both ends and replay each exact meeting through the live route checks.
-// Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
+// Called by RouteRepair::joinGapBackward() and 6.2_repair_checks_retained_ingress_visits.cpp.
 
 // Replay an already routed prefix in front of a reverse proof.
 // Called by RouteRepair::joinGapBackward() and recursively by fullSearch().

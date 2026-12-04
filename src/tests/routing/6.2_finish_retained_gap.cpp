@@ -470,34 +470,49 @@ void checkMovingReopensPrefixBlockedByRetainedTail()
 // Reopen prefix visits that combine with the retained tail to exceed three visits per Tile.
 // Called by case62() for two overlapping Tiles encountered in reverse order in the prefix.
 
-// Join a retained SRC through a detour that exceeds the nearby reverse hop limit.
-// Called by case62() to exercise the wider Moving Fanouts search.
-// Each pair of neighboring fixture coordinates defines a separate physical jump.
-void checkMovingClosesLongGapToRetainedSrc()
+void checkMovingGroundingSearchRange(bool outside_window)
 {
-    Mesh mesh;
-    const Coord source{6, 5}, cut{6, 4}, island{7, 4}, sink{9, 4};
+    Mesh mesh(12, 10);
+    const Coord source{8, 5}, cut{8, 4}, island{9, 4}, sink{11, 4};
     auto task = connection(mesh, source, sink);
-    const auto original = mesh.line({source, cut, island, {8, 4}, sink});
+    const auto original = mesh.line({source, cut, island, {10, 4}, sink});
     const size_t binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, original[2].jump);
     mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
-    const std::array<Coord, 16> detour{{cut, {1, 4}, {2, 3}, {1, 3}, {0, 3}, {0, 2},
-                                      {1, 2}, {2, 2}, {2, 1}, {1, 1}, {0, 1}, {0, 0},
-                                      {1, 0}, {2, 0}, {4, 1}, island}};
-    Route expected{original[0], original[1]};
+    const std::array<Coord, 4> detour{{cut, {outside_window ? 0 : 1, 4}, {3, 4}, island}};
+    Route replacement;
     for (size_t i = 1; i < detour.size(); ++i)
-        expected.push_back(mesh.jump(detour[i - 1], detour[i], landing_node, landing_node, 1));
-    expected.insert(expected.end(), original.begin() + 3, original.end());
+        replacement.push_back(mesh.jump(detour[i - 1], detour[i], landing_node, landing_node, 1));
     mesh.finalize();
 
-    mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
-    mesh.router.moving_stage = mesh.router.preserve_routes = true;
-    require(mesh.router.repairCutRoute(task, binding, true),
-            "Moving Fanouts could not complete a long detour to the exact retained SRC");
-    expectPath(mesh.route(task), expected);
+    const std::function<bool()> cancel;
+    const std::function<void(fpga::Tile &)> audit_failure;
+    const fpga::RepairGroundingPreemption grounding;
+    const fpga::RepairIncomingSources incoming;
+    fpga::RouteRepair repair(*task.net, binding, cancel, fpga::DEFAULT_ROUTE_REPAIR_STATES,
+                             200, audit_failure, grounding, incoming);
+    const bool repaired = repair.run(nullptr, true);
+    if (outside_window)
+    {
+        require(!repaired && fpga::hasRouteGaps(mesh.route(task)),
+                "Moving Fanouts explored a second pass outside the eight-Tile window");
+        for (const auto &hop : replacement)
+            require(!mesh.tile(hop.from).cb.src_busy.nodes.testBit(hop.jump),
+                    "failed Repair leased a JUMP outside the full-search range");
+    }
+    else
+    {
+        require(repaired, "Moving Fanouts missed a detour eight Tiles from the retained SRC");
+        Route expected{original[0], original[1]};
+        expected.insert(expected.end(), replacement.begin(), replacement.end());
+        expected.insert(expected.end(), original.begin() + 3, original.end());
+        expectPath(mesh.route(task), expected);
+    }
     mesh.audit();
 }
+// Check the eighth Tile is usable and the ninth remains outside the window.
+// Called by case62() for the two Moving Fanouts detours.
+// Each neighboring Tile pair defines a separate JUMP with its own lease.
 
 void checkRepairChoosesAnotherSinkDst()
 {
@@ -562,7 +577,8 @@ void case62()
     checkMovingRewindsPastDeadEnds(true);
     checkMovingReplacesPrefixBeforeFourthVisit();
     checkMovingReopensPrefixBlockedByRetainedTail();
-    checkMovingClosesLongGapToRetainedSrc();
+    checkMovingGroundingSearchRange(false);
+    checkMovingGroundingSearchRange(true);
 }
 // Exercise retained GAP boundaries, route ownership and Moving Fanouts recovery.
 // Called by runRoutingEngineRegression() for 6.2_finish_retained_gap.

@@ -20,8 +20,9 @@
 
 namespace fpga {
 
-// Shared grounding window for forward recovery and backward docking.
-inline constexpr int GROUNDING_RADIUS = 5;
+// Handoff distance for tracing and maximum range for the ensuing full search.
+inline constexpr int FULL_SEARCH_START_RADIUS = 5;
+inline constexpr int FULL_SEARCH_RADIUS = 8;
 
 struct Tile;
 

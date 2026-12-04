@@ -29,7 +29,7 @@ void require(bool ok, const std::string &message) {
 // All node names are abstract. Geometry only isolates the exhausted-budget
 // mechanism; it does not claim to reproduce every obstruction of Example 1.
 struct Fixture {
-  static constexpr int trap_x=fpga::GROUNDING_RADIUS+1;
+  static constexpr int trap_x=fpga::FULL_SEARCH_START_RADIUS+1;
   static constexpr int width=trap_x+21, height=15;
   static constexpr int output=300, input=80, arrival=200;
   static constexpr int trunk_exit=100, trap_exit=110, good_exit=120;

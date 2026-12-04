@@ -48,7 +48,7 @@ FixedTakeoffReachability fixedTakeoffReachability(const FixedDriverTakeoff &driv
     if (!driver.tile || !driver.tile->cb_type)
         return proof;
 
-    constexpr size_t allowance = route_detail::full_search_states_per_hop * dockingHopLimit(GROUNDING_RADIUS);
+    constexpr size_t allowance = route_detail::full_search_states_per_hop * dockingHopLimit(FULL_SEARCH_RADIUS);
     absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int>> visited;
     const auto &device = Device::current();
     RouteSearchBudget budget{"fullSearchFixedTakeoffReachability"};
@@ -57,7 +57,7 @@ FixedTakeoffReachability fixedTakeoffReachability(const FixedDriverTakeoff &driv
     const auto visit = [&](const auto &self, Tile &tile, CBNodeNameType type, int node, size_t depth) -> bool
     {
         if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES ||
-            !withinSearchWindow(tile.coord, driver.tile->coord, GROUNDING_RADIUS))
+            !withinSearchWindow(tile.coord, driver.tile->coord, FULL_SEARCH_RADIUS))
             return false;
 
         if (type == CB_NODE_DST)
@@ -330,7 +330,7 @@ bool TraceRouteBackward::nearFixedDriver(const fpga::Tile &anchor) const
 {
     for (const auto &driver : fixed_driver_tiles)
         if (driver.tile &&
-            withinSearchWindow(anchor.coord, driver.tile->coord, fpga::GROUNDING_RADIUS))
+            withinSearchWindow(anchor.coord, driver.tile->coord, fpga::FULL_SEARCH_START_RADIUS))
             return true;
     return false;
 }
@@ -344,12 +344,12 @@ bool TraceRouteBackward::tryFixedDriverDocking(fpga::Tile &anchor, int dst,
     {
         const auto &driver = fixed_driver_tiles[i];
         if (!driver.tile ||
-            !withinSearchWindow(anchor.coord, driver.tile->coord, fpga::GROUNDING_RADIUS))
+            !withinSearchWindow(anchor.coord, driver.tile->coord, fpga::FULL_SEARCH_START_RADIUS))
             continue;
         const auto dock = [&](const FixedTakeoffPreemptionProbe &preempt)
         {
             const size_t allowance =
-                route_detail::full_search_states_per_hop * dockingHopLimit(fpga::GROUNDING_RADIUS);
+                route_detail::full_search_states_per_hop * dockingHopLimit(fpga::FULL_SEARCH_RADIUS);
             size_t docking_left = allowance;
             const bool joined = dockTakeoffFromDriver(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,

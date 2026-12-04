@@ -30,7 +30,7 @@ void case36()
     {
         size_t allowance = 2000;
         return pnr::dockGrounding(mesh.tile(anchor), landing_node, {}, target, pins,
-                                  1, GROUNDING_RADIUS, false, reserved, &index,
+                                  1, FULL_SEARCH_RADIUS, false, reserved, &index,
                                   false, false, &allowance);
     };
     // Check full Grounding from the physical anchor using the same one-hop allowance.

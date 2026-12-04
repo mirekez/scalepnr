@@ -30,7 +30,7 @@ void case47()
                 target.tile == &second && target.dst_node == second_dst,
             "the second source did not expose its distinct destination subtype");
 
-    auto index = mesh.router.backwardDockingIndex(second_target, GROUNDING_RADIUS);
+    auto index = mesh.router.backwardDockingIndex(second_target, FULL_SEARCH_RADIUS);
     const auto *incoming = pnr::resolveBackwardSources(index,
         {second_target.x, second_target.y, second_dst}, true);
     require(incoming && incoming->size() == 1 && incoming->front().tile == &second_departure &&

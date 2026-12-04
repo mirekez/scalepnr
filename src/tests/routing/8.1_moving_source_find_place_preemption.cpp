@@ -446,8 +446,6 @@ void checkDistributedConstMoveScope()
 // Move a driver with a Const input and measure which physical roots are snapshotted.
 // Called by case81() for neighboring and remote Const loads on one logical net.
 
-// Keep the route-guided driver placement and rebuild the trunk toward the new driver.
-// Called by case81().
 void checkPlacedDriverReroutesTrunk()
 {
     Mesh mesh;
@@ -457,7 +455,7 @@ void checkPlacedDriverReroutesTrunk()
     auto &net = mesh.net(driver, "O", load, "I0", "moving_driver_fixed_second_trace");
     auto task = mesh.task(net, driver, load);
     mesh.packable(selected);
-    const auto detour = mesh.line({selected, {6, 6}, {3, 5}, {4, 4}, sink});
+    const auto detour = mesh.line({selected, {6, 6}, {0, 5}, {4, 4}, sink});
     const auto shorter = mesh.line({selected, {8, 4}, sink});
     mesh.finalize();
 
@@ -470,6 +468,8 @@ void checkPlacedDriverReroutesTrunk()
             "the driver placement trace kept its detour leased");
     mesh.audit();
 }
+// Keep the driver found by the placement search and rebuild the trunk within its fixed Takeoff radius.
+// Called by case81().
 
 void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_grounding)
 {

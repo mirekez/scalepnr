@@ -62,7 +62,7 @@ void case24()
 {
     Mesh m;
     auto task = connection(m, {0, 5}, {9, 5});
-    const auto proposed = m.line({{0, 5}, {2, 5}, {4, 5}, {6, 6}, {8, 6}, {9, 5}});
+    const auto proposed = m.line({{0, 5}, {2, 5}, {4, 5}, {1, 4}, {3, 4}, {7, 4}, {9, 5}});
     m.finalize();
     const auto fast_before = work(Engine::trace_forward);
     const auto docking_before = work(Engine::docking_backward);
@@ -74,7 +74,7 @@ void case24()
     m.audit();
     stopWhenGroundingFails();
 }
-// Check successful and failed Grounding at the first in-window arrival.
+// Check the five-Tile handoff and a Grounding path that uses the eighth Tile.
 // Called by runRoutingEngineRegression() for 2.4_trace_forward_docking_5x5.
 
 } // namespace routing_engines

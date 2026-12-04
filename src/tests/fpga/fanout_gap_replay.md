@@ -12,7 +12,9 @@ Reproduce a captured trapped GAP and verify repair through an exact LOCAL relay.
 
 ## Checks
 
-- Audit both boundaries and the rejected landing while expanding only the starting DST.
+- Audit both boundaries, the arrival at `(22,28)`, and its three blocked targets.
+- Expand the starting DST and that one free arrival within eight Tiles of the sink-side boundary.
+- Confirm that neither state reaches the retained island.
 - Check the normalized DST-to-SRC GAP and both retained physical jumps.
 - Require a failed retry to leave normalized routes and ownership intact.
 - Managed failure keeps the trunk and sibling routes and queues only the cut binding.
@@ -28,3 +30,4 @@ Reproduce a captured trapped GAP and verify repair through an exact LOCAL relay.
 ## History
 
 December 2026. Kept the captured replay and added checks for the normalized driver DST and sink SRC.
+Updated the captured frontier for the eight-Tile FullSearch range.

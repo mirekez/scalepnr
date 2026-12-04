@@ -8,7 +8,7 @@
 - Both fabrics have 65 convergent layers of 4,096 lanes after their initial stem.
 - Claim inspection must stay within one entry per expansion there.
 - Reset the work counters before each search so one mode cannot cover the other.
-- Require both terminal passes to reach the same expansion cap and verify convergent revisits.
+- Require one bounded search per fixture to reach its 32,768-label cap and verify convergent revisits.
 - Failed repair exposes the terminal LOCAL and releases only the obsolete sink DST.
 - Proved deadends remain separate from ownership state.
 - Use a smaller control that returns to a different DST of an earlier Tile.
@@ -25,6 +25,6 @@
 ## History
 
 - Added separate local and distant corridors after the local GAP window became bounded.
-
+- Updated the work counters for one search per selected GAP pair.
 - Kept both controls for free and occupied resources on a second Tile visit.
 Fixture connectivity and node names are vendor-agnostic.

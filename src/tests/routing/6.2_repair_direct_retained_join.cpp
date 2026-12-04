@@ -16,7 +16,7 @@ static void checkClosedGapStart()
     mesh.jump({5, 4}, island, landing_node);
     mesh.finalize();
 
-    auto index = mesh.router.backwardDockingIndex(island, fpga::GROUNDING_RADIUS);
+    auto index = mesh.router.backwardDockingIndex(island, fpga::FULL_SEARCH_RADIUS);
     const fpga::RepairIncomingSources incoming = [&](Coord at, fpga::CBNodeNameType kind,
         int node, const fpga::RepairIncomingSourceVisitor &visit)
     { pnr::visitBackwardPhysicalSources(index, at, kind, node, visit); };
