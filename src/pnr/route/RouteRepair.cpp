@@ -3925,14 +3925,16 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
 
         auto &finish = search.finish;
         const auto terminal_dsts = search.terminal_dsts & ~finish.cb.dst_busy.nodes;
-        pnr::CrossbarSearchLimits start_limits;
-        if (root.tile.cb.dst_busy.nodes.testBit(root.dst))
+        const auto shared_departures = [&](Tile &tile, int dst, pnr::CrossbarSearchLimits &limits)
         {
-            collectSharedRepairEdges(root.tile, root.dst, search.binding, start_limits.shared_jumps);
-            for (const auto &[src, edge] : start_limits.shared_jumps)
-                if (root.tile.cb.src_busy.nodes.testBit(src))
-                    start_limits.shared_sources.setBit(src);
-        }
+            collectSharedRepairEdges(tile, dst, search.binding, limits.shared_jumps);
+            for (const auto &[src, edge] : limits.shared_jumps)
+                if (tile.cb.src_busy.nodes.testBit(src))
+                    limits.shared_sources.setBit(src);
+        };
+        // Offer the exact same-net JUMPs continuing from the current leased DST.
+        // Called by findGapBridge() for each forward arrival.
+        // Each shared SRC is tied to one or more resolved landings.
         const auto expand = [&](Tile &tile, int dst)
         {
             if (!pnr::InputRepairBudget::expand())
@@ -3948,7 +3950,7 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
         const pnr::ReverseRouteSearch reverse{
             .incoming = incoming_sources, .expand = expand, .join = join, .stopped = stopped,
             .anchor = root.tile.coord, .prepared_trace = prepared_trace};
-        if (pnr::findGapBridge(reverse, root, finish, terminal_dsts, max_hops, bridge_labels, start_limits))
+        if (pnr::findGapBridge(reverse, root, finish, terminal_dsts, max_hops, bridge_labels, shared_departures))
             return;
         search.reached = -1;
         search.steps.resize(1);

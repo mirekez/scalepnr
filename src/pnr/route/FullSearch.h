@@ -260,11 +260,12 @@ NodeMask candidateDstsForSrc(fpga::Tile &tile, int src);
 // Follow physical predecessors from a target DST toward a caller-defined join.
 // Called by RouteRepair::joinGapBackward().
 bool fullSearch(const ReverseRouteSearch &search, fpga::Tile &tile, int dst, int max_hops);
-// Find a bridge to a free final DST, optionally starting with an exact shared JUMP.
+// Find a bridge to a free final DST, including exact shared departures supplied by Repair.
 // Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
 bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start,
                    fpga::Tile &finish, const NodeMask &finish_dsts, int max_hops, size_t max_labels,
-                   const CrossbarSearchLimits &start_limits = {});
+                   std::optional<absl::FunctionRef<void(fpga::Tile &, int, CrossbarSearchLimits &)>>
+                       shared_departures = std::nullopt);
 // Search every typed predecessor inside the Grounding window, including resolved LOCAL arcs.
 // Called by Docking and recursively by fullSearch().
 bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path,

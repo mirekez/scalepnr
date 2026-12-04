@@ -258,8 +258,9 @@ which has a standard allowance of 20,000 states.
      incoming JUMPs to the forward search or to an exact same-source segment.
      A retry can use its own budget and leave the Grounding window. The
      reverse index can find a short bridge to any compatible free DST.
-     The wider Moving Fanouts retry can open its bridge through one exact
-     same-source JUMP at the retained driver DST and continue on free resources.
+     The wider Moving Fanouts retry can follow exact same-source JUMPs
+     from each reached DST and continue on free resources. Replay checks
+     the owner, resolved landing and active path for every shared departure.
      Index up to three free forward hops within the
      shared GAP allowance. At each reverse landing, check every incoming jump
      for an exact join to those DSTs before following angle-ranked predecessors.
@@ -622,7 +623,7 @@ LOCAL, reopen the preceding retained fragment and retry. A transit LOCAL can
 reopen to the DST that feeds it in the same Tile. Each retry searches from an
 earlier point while the stored prefix stays leased. Stop at the driver output
 pin, cancellation or the state budget. The default GAP search allowance is
-524,288 states per search. Shorten the prefix when a bridge succeeds.
+262,144 states per search. Shorten the prefix when a bridge succeeds.
 If a retained visit exceeds the Tile-visit limit, Moving Fanouts first tries
 an earlier prefix entrance. If the excess is in the tail and no prefix visit
 can be removed, Repair widens the GAP through the first complete visit to

@@ -518,7 +518,7 @@ bool fullSearch(const ReverseRouteSearch &search, Tile &tile, int dst, int max_h
 
 bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start,
                    Tile &finish, const NodeMask &finish_dsts, int max_hops, size_t max_labels,
-                   const CrossbarSearchLimits &start_limits)
+                   std::optional<absl::FunctionRef<void(Tile &, int, CrossbarSearchLimits &)>> shared_departures)
 {
     if (finish_dsts == NodeMask{} || max_labels <= 2 ||
         (&start.tile != &finish && !RouteTileVisit::available(&finish)))
@@ -543,6 +543,9 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
     };
 
     const Arrival first{&start.tile, start.dst};
+    CrossbarSearchLimits start_limits;
+    if (shared_departures && start.tile.cb.dst_busy.nodes.testBit(start.dst))
+        (*shared_departures)(start.tile, start.dst, start_limits);
     Frontier forward{{{first, 0, {-1}, 0}}, {{first, 0}}};
     Frontier backward;
     fullSearch(*finish.cb_type, CB_NODE_DST, finish_dsts, [&](int dst)
@@ -612,7 +615,10 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
     const auto forward_step = [&](const Hop &hop, size_t parent)
     {
         auto &[tile, dst] = hop.arrival;
-        const auto &limits = parent == 0 ? start_limits : free_exits;
+        std::optional<CrossbarSearchLimits> shared;
+        if (parent != 0 && shared_departures && tile->cb.dst_busy.nodes.testBit(dst))
+            (*shared_departures)(*tile, dst, shared.emplace());
+        const auto &limits = parent == 0 ? start_limits : shared ? *shared : free_exits;
         fullSearch(*tile, dst, limits, [&](CrossbarExit exit)
         {
             Device::JumpTargetCursor cursor;
@@ -642,7 +648,7 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
             return false;
         });
     };
-    // Follow free exits and the exact shared landings of the initial DST.
+    // Follow free exits and the exact shared landings of the current DST.
     // Called by the recursive frontier search.
     // Each SRC can land on several physical DSTs with different leases.
 
@@ -715,7 +721,7 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
     visit_layer(visit_layer);
     return !RouteSearchBudget::expired(&budget) && joined;
 }
-// Search from both retained ends until a meeting yields a bridge that passes the live route checks.
+// Search from both ends and replay each exact meeting through the live route checks.
 // Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
 
 // Replay an already routed prefix in front of a reverse proof.
