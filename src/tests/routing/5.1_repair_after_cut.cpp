@@ -279,6 +279,8 @@ static void checkFanoutKeepsTrunk(size_t stage, bool cut_route, bool already_que
             require(!fpga::hasRouteGaps(mesh.route(branch)), "a pending retry hid the new cut from Repair");
             failed = !mesh.router.routeTaskIsComplete(branch);
         }
+        else if (moving_trunks)
+            failed = !mesh.router.routeNetTask(branch, 0);
         else
             failed = cut_route ? !mesh.router.repairCutRoute(branch, id, mesh.router.moving_stage) :
                 !mesh.router.routeTaskOrFail(branch, "Fanouts routing", 1, false, false, true);
