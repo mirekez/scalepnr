@@ -1202,7 +1202,7 @@ void RouteRepair::collectSharedRepairEdges(
     visitRepairTileBindings(tile, inspect);
 }
 // Collect every proven landing of the current DST's shared departures into the frame.
-// Called by RouteRepair::enterGap() before either search engine checks the exits.
+// Called by RouteRepair::run(), RouteRepair::searchGap() and RouteRepair::enterGap().
 
 // The configured cap bounds fast free probes, not a later explicit-budget retry.
 // Called by RouteRepair::searchFromDriver() and routeUnboundWithPolicies().
@@ -3769,6 +3769,14 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
 
         auto &finish = search.finish;
         const auto terminal_dsts = search.terminal_dsts & ~finish.cb.dst_busy.nodes;
+        pnr::CrossbarSearchLimits start_limits;
+        if (root.tile.cb.dst_busy.nodes.testBit(root.dst))
+        {
+            collectSharedRepairEdges(root.tile, root.dst, search.binding, start_limits.shared_jumps);
+            for (const auto &[src, edge] : start_limits.shared_jumps)
+                if (root.tile.cb.src_busy.nodes.testBit(src))
+                    start_limits.shared_sources.setBit(src);
+        }
         const auto expand = [&](Tile &tile, int dst)
         {
             if (!pnr::InputRepairBudget::expand())
@@ -3784,7 +3792,7 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
         const pnr::ReverseRouteSearch reverse{
             .incoming = incoming_sources, .expand = expand, .join = join, .stopped = stopped,
             .anchor = root.tile.coord, .prepared_trace = prepared_trace};
-        if (pnr::findFreeGapBridge(reverse, root, finish, terminal_dsts, max_hops, bridge_labels))
+        if (pnr::findGapBridge(reverse, root, finish, terminal_dsts, max_hops, bridge_labels, start_limits))
             return;
         search.reached = -1;
         search.steps.resize(1);
@@ -3792,7 +3800,7 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
     if (!pnr::fastSearch(forward, root))
         search.reached = -1;
 }
-// Connect retained GAP boundaries with the shared engines, probing short bridges to free terminal arrivals.
+// Connect retained GAP boundaries with short bridges that can start at an exact shared JUMP.
 // Called by RouteRepair::run().
 
 // Supply exact retained and same-source joins for the reverse full search.
@@ -4004,7 +4012,7 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
         reverse_label_floor = forward_reserve;
         const int bridge_hops = std::min(max_hops - anchor.depth, hops + prefix_hops);
         const auto terminal = NodeMask{0, 1} << finish_dst;
-        if (pnr::findFreeGapBridge(reverse, anchor, search.finish, terminal, bridge_hops, bridge_labels))
+        if (pnr::findGapBridge(reverse, anchor, search.finish, terminal, bridge_hops, bridge_labels))
             return true;
         search.reached = -1;
     }

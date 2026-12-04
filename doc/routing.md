@@ -254,6 +254,8 @@ which has a standard allowance of 20,000 states.
      incoming JUMPs to the forward search or to an exact same-source segment.
      A retry can use its own budget and leave the Grounding window. The
      reverse index can find a short bridge to any compatible free DST.
+     The wider Moving Fanouts retry can open its bridge through one exact
+     same-source JUMP at the retained driver DST and continue on free resources.
      Index up to three free forward hops within the
      shared GAP allowance. At each reverse landing, check every incoming jump
      for an exact join to those DSTs before following angle-ranked predecessors.
