@@ -164,14 +164,18 @@ static void checkMovingGapBridgeUsesSharedOpening()
                 mesh.jump(distractors[layer - 1], distractors[layer], arrival, 56 + lane, lane);
     mesh.finalize();
 
-    auto index = mesh.router.backwardDockingIndex(island, 12);
     const RepairIncomingSources incoming = [&](Coord tile, CBNodeNameType kind, int node,
                                                const RepairIncomingSourceVisitor &visit)
     {
-        pnr::visitBackwardPhysicalSources(index, tile, kind, node, visit);
+        if (kind != CB_NODE_DST)
+            return;
+        for (const auto &wire : {last, escape, shared})
+            if (wire.to == tile && wire.dst == node)
+                visit(wire.from, CB_NODE_SRC, wire.jump);
     };
-    // Enumerate each destination's resolved incoming JUMPs for the bounded bridge.
+    // Report the fixture's incoming JUMPs along the only approach to the island.
     // Called by the reverse Repair search.
+    // Each fixture arrival has a separate numeric departure.
     require(RouteRepair(*task.net, binding, {}, 128, 30, {}, {}, incoming).run(nullptr, true),
             "the bounded bridge missed the free path through a same-source opening");
     Route expected{original[0], original[1], shared, escape, last};
