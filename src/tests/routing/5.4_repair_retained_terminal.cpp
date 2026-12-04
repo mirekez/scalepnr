@@ -1,5 +1,8 @@
 #include "Mesh.h"
 
+#include <chrono>
+#include <thread>
+
 namespace routing_engines
 {
 
@@ -208,6 +211,55 @@ static void checkSharedLandingWithLongGrounding()
 // Repair a retained input through four free JOINTs from a same-source route's landing.
 // Called by case54RetainedTerminal().
 
+static void checkTimedOutGapDoesNotReopenBoundary(bool expire)
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord driver{1, 4}, fork{2, 4}, cut{3, 4}, sink{7, 4};
+    auto task = connection(mesh, driver, sink);
+    const auto original = mesh.line({driver, fork, cut, sink});
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, original[3].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
+    mesh.jump(cut, {3, 5}, landing_node);
+    Route bypass{original[0], original[1], mesh.jump(fork, {5, 4}, landing_node),
+                 mesh.jump({5, 4}, sink, landing_node)};
+    bypass.insert(bypass.end(), original.end() - 2, original.end());
+    mesh.finalize();
+
+    const auto expanded_before = work(Engine::repair_full);
+    bool delayed = false;
+    const auto cancel = [&]
+    {
+        if (expire && !delayed && work(Engine::repair_full) > expanded_before)
+        {
+            delayed = true;
+            using Clock = std::chrono::steady_clock;
+            const auto after_deadline = Clock::now() + std::chrono::milliseconds(1100);
+            while (Clock::now() < after_deadline)
+                std::this_thread::yield();
+        }
+        return false;
+    };
+    // Delay the first forward expansion so the search root's timer expires.
+    // Called by RouteRepair and its search engines.
+    // Poll the clock while yielding the CPU to exercise an elapsed-time deadline.
+    const bool repaired = RouteRepair(*task.net, binding, cancel, DEFAULT_ROUTE_REPAIR_STATES,
+                                      30, {}, {}, {}).run(nullptr, true);
+    require(delayed == expire && repaired != expire, "a timed-out GAP opened another driver boundary");
+    if (expire)
+    {
+        require(hasRouteGaps(mesh.route(task)), "timed-out Repair consumed the retained GAP");
+        require(!mesh.tile(fork).cb.src_busy.nodes.testBit(bypass[2].jump),
+                "timed-out Repair leased the bypass from an earlier boundary");
+    }
+    else
+        expectPath(mesh.route(task), bypass);
+    mesh.audit();
+}
+// Check that only a completed search can reopen an earlier GAP boundary.
+// Called by case54RetainedTerminal() for a completed search and an expired root.
+
 void case54RetainedTerminal()
 {
     checkRetainedTerminal(false);
@@ -216,6 +268,8 @@ void case54RetainedTerminal()
     checkDetourWithinFullSearchRadius(true);
     checkSaturatedSinkVisit();
     checkSharedLandingWithLongGrounding();
+    checkTimedOutGapDoesNotReopenBoundary(false);
+    checkTimedOutGapDoesNotReopenBoundary(true);
 }
 // Exercise free, occupied and shared exact GAP approaches to retained Grounding.
 // Called by runRoutingEngineRegression() for 5.4_repair_retained_terminal.

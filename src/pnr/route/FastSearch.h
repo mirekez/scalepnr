@@ -126,7 +126,8 @@ ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
 // Follow angle-ranked physical hops and use full search when requested by the caller.
 // Called by RouteRepair::searchGap(), RouteRepair::joinGapBackward() and fastSearch().
 bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position,
-                const SearchJump *proof = nullptr, bool replaying = false);
+                const SearchJump *proof = nullptr, bool replaying = false,
+                bool *timed_out = nullptr);
 
 // Search a typed endpoint with the configured intermediate-node depth.
 // Called by visitTypedGroundingEntries() for fast Grounding.

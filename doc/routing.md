@@ -258,7 +258,8 @@ which has a standard allowance of 20,000 states.
      incoming JUMPs to the forward search or to an exact same-source segment.
      Repair runs one forward pass for each selected pair of GAP boundaries.
      Replay checks the owner, resolved destination and active path for
-     every shared departure.
+     every shared departure. A forward root that times out ends this GAP Repair
+     attempt and lets the scheduler requeue the binding.
      Index up to three free forward hops within the
      shared GAP allowance. At each reverse-search Tile, check every incoming jump
      for an exact join to those DSTs before following angle-ranked predecessors.

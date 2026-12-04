@@ -596,7 +596,7 @@ static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPositi
 // Give a GAP trace or replay its own root budget.
 // Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
 bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position,
-                const SearchJump *proof, bool replaying)
+                const SearchJump *proof, bool replaying, bool *timed_out)
 {
     RouteSearchBudget budget{replaying ? "fastSearchGapReplay" : "fastSearchGapForward"};
     RouteSearchBudget::enterSearch(&budget);
@@ -605,8 +605,13 @@ bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position
         withinSearchWindow(root.tile.coord, search.aim, fpga::FULL_SEARCH_START_RADIUS))
         root.full_search_start_depth = root.depth;
     const bool joined = visitFastGapHop(search, root, proof, replaying, budget);
-    return !RouteSearchBudget::expired(&budget) && joined;
+    const bool expired = RouteSearchBudget::expired(&budget);
+    if (timed_out)
+        *timed_out = expired;
+    return !expired && joined;
 }
+// Follow a GAP path within the root's timer and report expiration to the caller.
+// Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
 #endif
 
 } // namespace pnr
