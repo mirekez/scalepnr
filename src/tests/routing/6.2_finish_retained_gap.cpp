@@ -165,6 +165,60 @@ void checkMovingReopensStalledDriverVisit()
     mesh.audit();
 }
 
+void checkMovingRewindsPastBlindCorridor()
+{
+    Mesh mesh;
+    const Coord source{1, 4}, first_visit{2, 4}, cut{3, 4};
+    const Coord island{6, 4}, sink{8, 4}, corridor{4, 4}, last_hop{4, 3}, dead_end{4, 2}, bypass{3, 6};
+    auto task = connection(mesh, source, sink);
+    const auto original = mesh.line({source, first_visit, cut, island, sink});
+    const size_t binding = mesh.store(task, original);
+    const auto &cut_jump = original[3];
+    const auto &retained_jump = original[4];
+    mesh.cut(task, binding, cut, cut_jump.jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(cut_jump.jump);
+
+    constexpr int blind_dst = 40, bypass_dst = 42, foreign_dst = 43;
+    mesh.jump(cut, corridor, landing_node);
+    mesh.jump(corridor, last_hop, landing_node, blind_dst, 1);
+    mesh.jump(last_hop, dead_end, blind_dst, landing_node, 1);
+    const auto opening = mesh.jump(source, bypass, output_local, bypass_dst, 1, true);
+    const auto arrival = mesh.jump(bypass, island, bypass_dst, landing_node, 1);
+    const auto shortcut = mesh.jump(first_visit, island, landing_node, foreign_dst, 1);
+    mesh.arc(island, fpga::CB_NODE_DST, foreign_dst, fpga::CB_NODE_SRC, retained_jump.jump);
+    const auto foreign = occupyJump(mesh, shortcut);
+    mesh.finalize();
+
+    const Route cut_route = mesh.route(task);
+    require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 512, 30),
+            "ordinary Repair escaped the two-jump dead end by changing its retained prefix");
+    const auto &unrepaired = mesh.route(task);
+    expectTrimmedGap(unrepaired, cut_route);
+    const auto gap = std::ranges::find(unrepaired, Wire::WIRE_GAP, &Wire::type);
+    require(gap->from == cut && gap->from_node_type == fpga::CB_NODE_DST &&
+                gap->from_node == landing_node && mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node),
+            "ordinary Repair changed the original driver boundary");
+    expectPath(mesh.route(foreign.task), foreign.original);
+    mesh.audit();
+
+    mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    mesh.router.moving_stage = mesh.router.preserve_routes = true;
+    require(mesh.router.repairCutRoute(task, binding, true),
+            "Moving Fanouts did not reopen multiple retained visits after a two-jump dead end");
+    Route expected{original.front(), opening, arrival};
+    expected.insert(expected.end(), original.begin() + 4, original.end());
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(foreign.task), foreign.original);
+    require(!mesh.tile(source).cb.src_busy.nodes.testBit(original[1].jump) &&
+                !mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node) &&
+                mesh.tile(island).cb.src_busy.nodes.testBit(retained_jump.jump) &&
+                mesh.tile(sink).isPinNodeLeased(input_local),
+            "Moving did not release the abandoned prefix or keep the retained suffix");
+    mesh.audit();
+}
+// Rewind multiple retained visits in Moving after a blind two-jump corridor.
+// Called by case62() to contrast ordinary Repair with Moving Fanouts recovery.
+
 void checkMovingReplacesPrefixBeforeThirdVisit()
 {
     using namespace fpga;
@@ -274,8 +328,6 @@ void checkRepairChoosesAnotherSinkDst()
 
 } // namespace
 
-// Exercise retained GAP boundaries, sibling ownership, and a free typed bypass.
-// Used by runRoutingEngineRegression() for 6.2_finish_retained_gap.
 void case62()
 {
     checkRepairChoosesAnotherSinkDst();
@@ -285,8 +337,11 @@ void case62()
     checkGapDoesNotRewindPrefix(false);
     checkGapDoesNotRewindPrefix(true);
     checkMovingReopensStalledDriverVisit();
+    checkMovingRewindsPastBlindCorridor();
     checkMovingReplacesPrefixBeforeThirdVisit();
     checkMovingClosesLongGapToRetainedSrc();
 }
+// Exercise retained GAP boundaries, route ownership and Moving Fanouts recovery.
+// Called by runRoutingEngineRegression() for 6.2_finish_retained_gap.
 
 } // namespace routing_engines

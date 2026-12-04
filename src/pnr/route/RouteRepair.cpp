@@ -2848,7 +2848,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
     auto *route = routeBindingStorage(net.routes[binding_index]);
     if (!route)
         return false;
-    bool driver_visit_reopened = false;
+    bool excess_prefix_visit_reopened = false;
     bool sink_visit_reopened = false;
     while (hasRouteGaps(*route))
     {
@@ -3143,12 +3143,12 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
 
         if (search.reached < 0)
         {
-            if (use_moving_fanout_recovery && blocked_prefix_departure && !driver_visit_reopened &&
+            if (use_moving_fanout_recovery && blocked_prefix_departure && !excess_prefix_visit_reopened &&
                 !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
                 reopenGapPrefixBeforeVisit(net, binding_index, *route, gap_at - route->begin(),
                                            *blocked_prefix_departure, (*route)[*blocked_prefix_departure].from))
             {
-                driver_visit_reopened = true;
+                excess_prefix_visit_reopened = true;
                 traceRepairDecision("gap_driver", repairNode(gap.from, gap.from_node_type, gap.from_node),
                                     repairNode(gap.to, gap.to_node_type, gap.to_node), "reopen_excess_prefix_visit");
                 continue;
@@ -3163,12 +3163,15 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                                     repairNode(gap.to, gap.to_node_type, gap.to_node), "reopen_sink_tile_visit");
                 continue;
             }
-            if (use_moving_fanout_recovery && !driver_visit_reopened && gap.from_node_type == CB_NODE_DST &&
-                !search.steps.empty() && !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
-                std::ranges::none_of(search.steps, [](const GapStep &step) { return step.depth > 1; }) &&
+            // A failed chain can extend for several JUMPs without reaching a branch.
+            // Each successful trim removes a retained departure, bounding the number of retries.
+            if (use_moving_fanout_recovery && gap.from_node_type == CB_NODE_DST &&
+                !search.steps.empty() && search.steps.size() < max_states &&
+                !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
+                (size_t(search.steps.back().depth) == search.steps.size() - 1 ||
+                 std::ranges::none_of(search.steps, [](const GapStep &step) { return step.depth > 1; })) &&
                 trim_matching_cuts(gap, true))
             {
-                driver_visit_reopened = true;
                 traceRepairDecision("gap_driver", repairNode(gap.from, gap.from_node_type, gap.from_node),
                                     repairNode(gap.to, gap.to_node_type, gap.to_node),
                                     "reopen_stalled_driver_visit");
@@ -3461,7 +3464,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
             affected[edit.net].push_back(std::move(edit.next));
         for (const auto &[n, old] : affected)
             refreshNetRouteTiles(*n, old);
-        driver_visit_reopened = false;
+        excess_prefix_visit_reopened = false;
         sink_visit_reopened = false;
         timer.next("exact_gap_search");
     }
