@@ -2927,6 +2927,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
     if (!route)
         return false;
     bool sink_visit_reopened = false;
+    bool retried_both_sides = false;
     std::optional<size_t> driver_prefix_limit;
     while (hasRouteGaps(*route))
     {
@@ -3236,16 +3237,16 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
 
         if (search.reached < 0)
         {
-            if (use_moving_fanout_recovery && prefix_visit_limit &&
-                !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
+            const bool can_reopen = use_moving_fanout_recovery && !retried_both_sides &&
+                                    !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped();
+            if (can_reopen && prefix_visit_limit &&
                 (driver_prefix_limit = prefixBeforeGapVisit(*route, *prefix_visit_limit, crowded_tile)))
             {
                 traceRepairDecision("gap_driver", repairNode(gap.from, gap.from_node_type, gap.from_node),
                                     repairNode(gap.to, gap.to_node_type, gap.to_node), "reopen_excess_prefix_visit");
                 continue;
             }
-            if (use_moving_fanout_recovery && crowded_suffix_tile &&
-                !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
+            if (can_reopen && crowded_suffix_tile &&
                 trimGapBoundaries(net, binding_index, gap_at - route->begin(),
                                   std::nullopt, crowded_suffix_tile))
             {
@@ -3253,8 +3254,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                                     repairNode(gap.to, gap.to_node_type, gap.to_node), "reopen_excess_suffix_visit");
                 continue;
             }
-            if (use_moving_fanout_recovery && sink_visits_exhausted && !sink_visit_reopened &&
-                !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
+            if (can_reopen && sink_visits_exhausted && !sink_visit_reopened &&
                 (driver_prefix_limit = prefixBeforeGapVisit(*route, prefix_size, gap.to)))
             {
                 sink_visit_reopened = true;
@@ -3264,8 +3264,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
             }
             // A retained DST or transit LOCAL can have no usable departure.
             // Each retry searches from an earlier departure while the stored prefix stays leased.
-            if (use_moving_fanout_recovery && searched_driver_boundary && search.steps.size() < max_states &&
-                !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
+            if (can_reopen && searched_driver_boundary && search.steps.size() < max_states &&
                 prefix_size > 0 && (*route)[prefix_size - 1].type != Wire::WIRE_TILE_PIN)
             {
                 driver_prefix_limit = prefix_size - 1;
@@ -3273,6 +3272,23 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                                     repairNode(gap.to, gap.to_node_type, gap.to_node),
                                     "reopen_stalled_driver_visit");
                 continue;
+            }
+            if (can_reopen && gap.to_node_type == CB_NODE_SRC && search.steps.size() < max_states)
+            {
+                // The original SRC may be unreachable even when a path can rejoin one JUMP later.
+                // Keep the driver's connected route leased until the replacement succeeds.
+                const size_t gap_index = gap_at - route->begin();
+                const Wire retained_gap = *gap_at;
+                const auto earlier = prefixBeforeGapVisit(*route, gap_index, retained_gap.from);
+                if (earlier && trimGapBoundaries(net, binding_index, gap_index, std::nullopt, gap.to))
+                {
+                    driver_prefix_limit = earlier;
+                    retried_both_sides = true;
+                    traceRepairDecision("gap_repair", repairNode(retained_gap.from, retained_gap.from_node_type,
+                                                                 retained_gap.from_node),
+                                        repairNode(gap.to, gap.to_node_type, gap.to_node), "reopen_one_jump_each_side");
+                    continue;
+                }
             }
             // Inspect the failed frontier before the routing caller releases
             // the affected net.
@@ -3477,6 +3493,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
             !trim_matching_cuts(Wire(*gap_at), driver_prefix_limit))
             return false;
         driver_prefix_limit.reset();
+        retried_both_sides = false;
 
         // Discover replicas through the retained boundary, including aliases in
         // other RTL nets. Construct all new vectors before committing any

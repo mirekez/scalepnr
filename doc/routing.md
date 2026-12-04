@@ -623,6 +623,10 @@ an earlier prefix entrance. If the excess is in the tail and no prefix visit
 can be removed, Repair widens the GAP through the first complete visit to
 that Tile in the tail. The next search joins at the outgoing SRC of a later
 Tile or at the retained sink LOCAL.
+If the retained sink-side SRC is still unreachable, Moving Fanouts can retry
+once from the previous driver-side Tile to the next sink-side Tile. It releases
+the first JUMP of the disconnected tail and keeps the driver-side JUMP leased
+until a replacement connects. This retry requires a JUMP on each side of the GAP.
 
 Backward Docking keeps two masks on the stack of the first active entrance
 to each Tile. SRCs and DSTs share one bank, and the typed bridge walk tracks

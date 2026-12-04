@@ -136,9 +136,7 @@ void checkGapDoesNotRewindPrefix(bool retain_island)
     mesh.audit();
 }
 
-// Reopen one stalled driver visit in Moving Fanouts while keeping the earlier Takeoff.
-// Called by case62() to check the released visit and the exact retained island.
-void checkMovingReopensStalledDriverVisit()
+void checkMovingReopensStalledDriverVisit(bool rejoin_after_sink_jump)
 {
     Mesh mesh;
     const Coord source{1, 4}, driver_visit{2, 4}, cut{3, 4};
@@ -150,7 +148,8 @@ void checkMovingReopensStalledDriverVisit()
     mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
     constexpr int bypass_dst = 43;
     const auto first = mesh.jump(driver_visit, bypass, landing_node, bypass_dst, 1);
-    const auto second = mesh.jump(bypass, old_landing, bypass_dst, landing_node, 1);
+    const auto second = mesh.jump(bypass, rejoin_after_sink_jump ? island : old_landing,
+                                  bypass_dst, landing_node, 1);
     mesh.finalize();
 
     mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
@@ -158,12 +157,17 @@ void checkMovingReopensStalledDriverVisit()
     require(mesh.router.repairCutRoute(task, binding, true),
             "Moving Fanouts could not reopen the stalled driver visit");
     Route expected{original[0], original[1], first, second};
-    expected.insert(expected.end(), original.begin() + 4, original.end());
+    expected.insert(expected.end(), original.begin() + (rejoin_after_sink_jump ? 5 : 4), original.end());
     expectPath(mesh.route(task), expected);
     require(!mesh.tile(driver_visit).cb.src_busy.nodes.testBit(original[2].jump),
             "Repair kept the stalled driver exit leased");
+    if (rejoin_after_sink_jump)
+        require(!mesh.tile(old_landing).cb.src_busy.nodes.testBit(original[4].jump),
+                "Repair kept the bypassed sink-side JUMP leased");
     mesh.audit();
 }
+// Force the only bypass to leave one hop before the cut and rejoin at either end of the first sink-side JUMP.
+// Called by case62() to check both retained endpoints and the released JUMPs.
 
 size_t storeLocalGap(Mesh &mesh, const Task &task, Route prefix, const Wire &island_jump)
 {
@@ -549,7 +553,8 @@ void case62()
     checkExactGapBypass();
     checkGapDoesNotRewindPrefix(false);
     checkGapDoesNotRewindPrefix(true);
-    checkMovingReopensStalledDriverVisit();
+    checkMovingReopensStalledDriverVisit(false);
+    checkMovingReopensStalledDriverVisit(true);
     checkMovingKeepsOutputLocal();
     checkMovingReopensTransitLocal(true);
     checkMovingReopensTransitLocal(false);
