@@ -5,23 +5,25 @@ namespace routing_engines
 namespace
 {
 
-void checkLastIslandVisit(bool retain_second_visit)
+void checkLastIslandVisit(bool retain_third_visit)
 {
     using namespace fpga;
     Mesh mesh;
     const Coord source{1, 4}, cut{2, 4}, island{4, 4};
-    const Coord tail_relay{4, 5}, detour{5, 5}, sink{5, 4};
-    constexpr int wrong_dst = 41, tail_dst = 42, detour_dst = 43;
+    const Coord tail_relay{4, 5}, second_tail_relay{4, 3}, detour{5, 5}, sink{5, 4};
+    constexpr int wrong_dst = 41, tail_dst = 42, detour_dst = 43, last_tail_dst = 44;
     const auto task = connection(mesh, source, sink);
     const auto opening = mesh.jump(source, cut, output_local, landing_node, 0, true);
     const auto cut_exit = mesh.jump(cut, island, landing_node);
-    Route original{mesh.pin(source, output_local, true), opening, cut_exit};
-    if (retain_second_visit)
+    Route original{mesh.pin(source, output_local, true), opening, cut_exit,
+                   mesh.jump(island, tail_relay, landing_node),
+                   mesh.jump(tail_relay, island, landing_node, tail_dst)};
+    if (retain_third_visit)
     {
-        original.push_back(mesh.jump(island, tail_relay, landing_node));
-        original.push_back(mesh.jump(tail_relay, island, landing_node, tail_dst));
+        original.push_back(mesh.jump(island, second_tail_relay, tail_dst));
+        original.push_back(mesh.jump(second_tail_relay, island, landing_node, last_tail_dst));
     }
-    original.push_back(mesh.jump(island, sink, retain_second_visit ? tail_dst : landing_node));
+    original.push_back(mesh.jump(island, sink, retain_third_visit ? last_tail_dst : tail_dst));
     mesh.ground(original, sink, landing_node);
     const auto binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, cut_exit.jump);
@@ -41,9 +43,9 @@ void checkLastIslandVisit(bool retain_second_visit)
     // Called by the reverse Repair search.
     const bool repaired = repairNetRouteGaps(*task.net, binding, {}, 256, 20, {}, {}, incoming);
     const auto &result = mesh.route(task);
-    if (retain_second_visit)
+    if (retain_third_visit)
     {
-        require(!repaired && hasRouteGaps(result), "Repair entered the retained island a third time");
+        require(!repaired && hasRouteGaps(result), "Repair entered the retained island a fourth time");
         require(result[2].type == Wire::WIRE_GAP && result[2].from == cut &&
                     result[2].from_node_type == CB_NODE_DST && result[2].from_node == landing_node &&
                     result[2].to == island && result[2].to_node_type == CB_NODE_SRC &&
@@ -59,7 +61,7 @@ void checkLastIslandVisit(bool retain_second_visit)
     }
     else
     {
-        require(repaired && isRouteComplete(result), "Repair lost an available second visit");
+        require(repaired && isRouteComplete(result), "Repair lost an available third visit");
         Route expected{original.front(), opening, wrong_arrival, leave, reenter};
         expected.insert(expected.end(), original.begin() + 3, original.end());
         expectPath(result, expected);
@@ -67,7 +69,7 @@ void checkLastIslandVisit(bool retain_second_visit)
     mesh.audit();
 }
 // Verify that a wrong island DST cannot consume the entrance needed to reach the retained SRC.
-// Called by case62LastIslandVisit() with and without a second island visit in the retained tail.
+// Called by case62LastIslandVisit() with one or two island returns in the retained tail.
 
 } // namespace
 
@@ -76,7 +78,7 @@ void case62LastIslandVisit()
     checkLastIslandVisit(false);
     checkLastIslandVisit(true);
 }
-// Compare the same GAP detour with an available entrance and a retained second visit.
+// Compare the same GAP detour when a third entrance completes the route and when a fourth would be needed.
 // Called by runRoutingEngineRegression() for 6.2_repair_keeps_last_island_visit.
 
 } // namespace routing_engines

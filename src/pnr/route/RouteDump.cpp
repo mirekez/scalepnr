@@ -21,6 +21,53 @@ using namespace fpga;
 namespace pnr
 {
 
+void dumpGapWindowState(Device &device, const std::vector<Wire> &route, std::ostream &out)
+{
+    const auto gap = std::ranges::find(route, Wire::WIRE_GAP, &Wire::type);
+    if (gap == route.end())
+        return;
+    const auto origin = [](int start, int end, int size)
+    {
+        return std::clamp(end >= start ? start : start - 9, 0, std::max(0, size - 10));
+    };
+    // Choose ten coordinates extending from the driver toward the sink within the device.
+    // Called by dumpGapWindowState() for each axis.
+    const Coord first{origin(gap->from.x, gap->to.x, device.size_width),
+                      origin(gap->from.y, gap->to.y, device.size_height)};
+    out << "GAP_WINDOW origin=(" << first.x << ',' << first.y << ") width="
+        << std::min(10, device.size_width) << " height=" << std::min(10, device.size_height) << '\n';
+    for (size_t i = 0; i < route.size(); ++i)
+    {
+        const auto &w = route[i];
+        out << "GAP_ROUTE index=" << i << " type=" << int(w.type) << " from=(" << w.from.x << ','
+            << w.from.y << ") to=(" << w.to.x << ',' << w.to.y << ") local=" << w.local
+            << " pos=" << w.pos << " src=" << w.jump << " route_jump=" << w.route_jump
+            << " dst=" << w.dst << " joint=" << w.joint << " joint2=" << w.joint2
+            << " from_node=" << w.from_node_type << ':' << w.from_node
+            << " to_node=" << w.to_node_type << ':' << w.to_node << " shared=" << int(w.shared)
+            << " owns_dst=" << int(w.owns_dst) << " owns_from=" << int(w.owns_from)
+            << " owns_landing=" << int(w.owns_landing)
+            << " landing_unrouted=" << int(w.landing_unrouted) << '\n';
+    }
+    for (int y = first.y; y < std::min(first.y + 10, device.size_height); ++y)
+        for (int x = first.x; x < std::min(first.x + 10, device.size_width); ++x)
+        {
+            auto *tile = device.getTile(x, y);
+            if (!tile || !tile->cb_type)
+                continue;
+            printMovingCandidateState(out, *tile, tile->cb);
+            const auto joints = packedInputJointReservations(*tile);
+            NodeMask locals;
+            for (const auto &[local, owner] : tile->input_local_reservations)
+                locals.setBit(local);
+            out << "PACKED_INPUT_LOCALS=" << route_detail::maskBitsForDump(locals, CB_MAX_NODES)
+                << " PACKED_INPUT_JOINTS=" << route_detail::maskBitsForDump(joints, CB_MAX_NODES) << '\n';
+        }
+}
+// Record the complete retained route and exact packing reservations in its failure window.
+// Called by RouteDesign::failRouting() for hard failures with a retained GAP.
+// Route order, fragment ownership, and reservations across Tiles cannot be recovered from one mask.
+
 // Diagnostic only: exhaust focus positions using the same cluster orders and preview legality as Moving.
 // Called by dumpFailurePlacementMap().
 //

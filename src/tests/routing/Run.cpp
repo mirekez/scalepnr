@@ -42,6 +42,7 @@ void case61();
 void case61DisconnectedNearby();
 void case62();
 void case62LastPhysicalHop();
+void case62Example1GapWindow();
 void case53RetainedIsland();
 void case54RetainedTerminal();
 void case62SharedRetainedAllowance();
@@ -164,6 +165,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"6.1_repair_skips_disconnected_nearby_arrivals", case61DisconnectedNearby},
         Test{"6.2_finish_retained_gap", case62},
         Test{"6.2_repair_last_physical_hop", case62LastPhysicalHop},
+        Test{"6.2_repair_example1_gap_window", case62Example1GapWindow},
         Test{"5.3_repair_retained_island", case53RetainedIsland},
         Test{"5.4_repair_retained_terminal", case54RetainedTerminal},
         Test{"6.2_repair_shared_state_allowance", case62SharedRetainedAllowance},

@@ -18,8 +18,8 @@ Keep the connected prefix and sink island installed.
 
 Call raw Repair on the existing GAP with the same allowance in both cases.
 Require both same-source replicas to finish through the repaired bridge.
-Require the foreign helper control to preserve both cut paths.
-Check that every live node has the right lease and registration.
+Require the foreign helper control to retain both cut paths.
+Normalize only the requesting binding and check the exact leases of both drivers.
 Audit the intentional foreign conflict separately from orphaned resources.
 Unroute the fixture and verify that every private lease is released.
 Run the same two identity controls from the aggregate Moving test.

@@ -175,21 +175,22 @@ bool envFlagEnabled(const char *name)
     return value && value[0] != '\0' && std::string_view(value) != "0";
 }
 
-// Remove the preceding run's routing failure artifacts before a new run starts.
-// Called by RouteDesign::routeDesign().
-//
-// A new run must not expose a prior run's failure as its own result.
+constexpr std::array failure_image_names{
+    "routing_failure1.png", "routing_failure2.png", "routing_failure3.png"};
+
 void clearFailureArtifacts()
 {
     const std::filesystem::path directory = failureArtifactDirectory();
     std::error_code error;
-    std::filesystem::remove(directory / "routing_failure.png", error);
-    error.clear();
-    std::filesystem::remove(directory / "routing_failure.txt", error);
-    error.clear();
-    std::filesystem::remove(directory / "routing_failure_backward.txt", error);
-    std::filesystem::remove(directory / "routing_failure_packing.txt", error);
+    for (const char *name : failure_image_names)
+        std::filesystem::remove(directory / name, error);
+    for (const char *name : {"routing_failure.png", "routing_failure.txt",
+                             "routing_failure_backward.txt", "routing_failure_packing.txt"})
+        std::filesystem::remove(directory / name, error);
 }
+// Remove old failure images and reports from the run's artifact directory.
+// Called by RouteDesign::routeDesign().
+// Each artifact is a separate filesystem entry.
 
 // Clamp a route depth to the available statistics buckets.
 // Called by traceFixedConnection().
@@ -7632,6 +7633,17 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
             if (retained && fpga::hasRouteGaps(*retained))
             {
                 std::ostringstream gaps;
+                if (hard_failure)
+                {
+                    dumpGapWindowState(*fpga, *retained, gaps);
+                    for (auto *net : nets)
+                        if (std::ranges::any_of(net->routes, [&](const auto &binding)
+                            {
+                                return rtl::sameRouteSource(task->from, task->from_port,
+                                                            binding.from, binding.from_port);
+                            }))
+                            fpga::dumpNetRouteHistory(*net, gaps);
+                }
                 std::unordered_set<Tile *> audited;
                 auto boundary =
                     [&](const char *role, Coord at, int kind, int node)
@@ -8052,8 +8064,6 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
 
         }
 
-        const std::filesystem::path image_path =
-            artifact_directory / "routing_failure.png";
         const std::filesystem::path report_path =
             artifact_directory / "routing_failure.txt";
         const std::filesystem::path backward_path =
@@ -8278,8 +8288,30 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                     error.what());
         }
 
-        bool image_written = false;
-        std::string image_error;
+        struct FailureImage
+        {
+            std::optional<fpga::Coord> center;
+            std::filesystem::path path;
+            bool written = false;
+            std::string error;
+        };
+        const auto placed_center = [](const rtl::Inst *inst) -> std::optional<fpga::Coord>
+        {
+            if (inst && inst->tile.peer)
+                return inst->tile.peer->coord;
+            return std::nullopt;
+        };
+        // Use the live placed Tile for an endpoint image, skipping unplaced endpoints.
+        // Called by failRouting() for the driver and sink.
+        FailureImage driver_image{placed_center(task->from), artifact_directory / failure_image_names[0]};
+        FailureImage sink_image{placed_center(task->to), artifact_directory / failure_image_names[1]};
+        FailureImage failure_image{center, artifact_directory / failure_image_names[2]};
+        for (auto *image : {&driver_image, &sink_image})
+        {
+            // A later snapshot can replace an earlier one whose endpoint was placed.
+            std::error_code error;
+            std::filesystem::remove(image->path, error);
+        }
         fpga::Visualizer::Stats report_stats;
         try
         {
@@ -8399,20 +8431,11 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
             }
 
             const bool has_terminal_diagnostic = !terminal_diagnostic.empty();
-            bool draw_unindexed_route = focused_route != nullptr;
             PNR_LOG1("ROUT",
                      "routeDesign VISUALIZATION route selection: retained={}, "
                      "terminal={}, fragments={}",
                      has_retained_diagnostic, has_terminal_diagnostic,
                      focused_route ? focused_route->size() : 0);
-            fpga::Visualizer visualization(*fpga);
-            visualization.drawCB(center.x, center.y);
-            visualization.drawRoutes(task->net_name);
-            if (focused_route && draw_unindexed_route)
-            {
-                visualization.drawRoute(*focused_route, true, task->net_name);
-            }
-
             if (focused_route)
             {
                 PNR_LOG1("ROUT",
@@ -8420,81 +8443,86 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                          visualizationRouteTrace(*fpga, *focused_route));
             }
 
-            if (visualization.stats().highlighted_labels == 0 && task->to &&
-                task->to->tile.peer)
+            fpga::Visualizer visualization(*fpga);
+            for (auto *image : {&driver_image, &sink_image, &failure_image})
             {
-                // A task without a trunk has no honest route line to draw, so
-                // mark its first numeric destination pin instead of
-                // highlighting another net.
-                for (fpga::Tile *candidate :
-                     routeTileCandidates(*task->to, task->to_port, false))
+                if (!image->center)
+                    continue;
+                const auto [x, y] = *image->center;
+                try
                 {
-                    if (!candidate)
-                    {
-                        continue;
-                    }
+                    visualization.drawCB(x, y);
+                    visualization.drawRoutes(task->net_name);
+                    if (focused_route)
+                        visualization.drawRoute(*focused_route, true, task->net_name);
 
-                    NodeMask pin_nodes = routeTileInputNodes(
-                        *candidate, *task->to, task->to_port);
-                    bool marked = pin_nodes.for_each_set_bit(
-                        [&](int pin)
+                    if (visualization.stats().highlighted_labels == 0 && task->to &&
+                        task->to->tile.peer)
+                    {
+                        // Mark a visible sink pin when no route segment identifies the net.
+                        for (fpga::Tile *candidate :
+                             routeTileCandidates(*task->to, task->to_port, false))
                         {
-                            std::string pin_name = nodeDebugName(
-                                *candidate, fpga::CB_NODE_LOCAL, pin);
-                            if (!visualization.highlightNode(
-                                    candidate->coord, fpga::CB_NODE_LOCAL, pin,
-                                    task->net_name + " -> " + pin_name))
+                            if (!candidate)
+                                continue;
+                            NodeMask pin_nodes = routeTileInputNodes(*candidate, *task->to, task->to_port);
+                            const bool marked = pin_nodes.for_each_set_bit([&](int pin)
                             {
-                                return false;
-                            }
-
-                            PNR_LOG1(
-                                "ROUT",
-                                "routeDesign VISUALIZATION unresolved target: "
-                                "tile=({},{}) local={} '{}'",
-                                candidate->coord.x, candidate->coord.y, pin,
-                                pin_name);
-                            return true;
-                        });
-                    if (marked)
-                    {
-                        break;
+                                const std::string pin_name = nodeDebugName(*candidate, fpga::CB_NODE_LOCAL, pin);
+                                if (!visualization.highlightNode(candidate->coord, fpga::CB_NODE_LOCAL, pin,
+                                                                 task->net_name + " -> " + pin_name))
+                                    return false;
+                                PNR_LOG1("ROUT", "routeDesign VISUALIZATION unresolved target: "
+                                                "tile=({},{}) local={} '{}'",
+                                         candidate->coord.x, candidate->coord.y, pin, pin_name);
+                                return true;
+                            });
+                            // Find the first visible numeric sink pin to identify the failed net.
+                            // Called by NodeMask::for_each_set_bit() for each endpoint candidate.
+                            if (marked)
+                                break;
+                        }
                     }
 
+                    if (failure_node >= 0)
+                        visualization.highlightNode(center, failure_node_type, failure_node, task->net_name);
+
+                    visualization.drawFailureLabel(task->net_name);
+                    visualization.writePNG(image->path.string());
+                    image->written = true;
+                    const auto &visual_stats = visualization.stats();
+                    if (image == &failure_image)
+                        report_stats = visual_stats;
+                    PNR_LOG(
+                        "ROUT",
+                        "routeDesign VISUALIZATION: reason='{}', net='{}', "
+                        "center=({},{}), tiles={}, nodes={} "
+                        "(local={},joint={},src={},dst={}), occupied={}, routes={}, "
+                        "segments={}, highlighted_labels={}, highlighted_nodes={}, "
+                        "file='{}'",
+                        reason, task->net_name, x, y, visual_stats.tiles,
+                        visual_stats.nodes, visual_stats.local_nodes,
+                        visual_stats.joint_nodes, visual_stats.src_nodes,
+                        visual_stats.dst_nodes, visual_stats.occupied_nodes,
+                        visual_stats.routes, visual_stats.route_segments,
+                        visual_stats.highlighted_labels, visual_stats.highlighted_nodes,
+                        image->path.string());
                 }
 
+                catch (const std::exception &error)
+                {
+                    image->error = error.what();
+                    PNR_LOG("ROUT",
+                            "routeDesign VISUALIZATION failed: reason='{}', net='{}', "
+                            "center=({},{}), file='{}', error='{}'",
+                            reason, task->net_name, x, y, image->path.string(), image->error);
+                }
             }
-
-            if (failure_node >= 0)
-            {
-                visualization.highlightNode(center, failure_node_type,
-                                            failure_node, task->net_name);
-            }
-
-            visualization.drawFailureLabel(task->net_name);
-            visualization.writePNG(image_path.string());
-            const fpga::Visualizer::Stats &visual_stats = visualization.stats();
-            report_stats = visual_stats;
-            image_written = true;
-            PNR_LOG(
-                "ROUT",
-                "routeDesign VISUALIZATION: reason='{}', net='{}', "
-                "center=({},{}), tiles={}, nodes={} "
-                "(local={},joint={},src={},dst={}), occupied={}, routes={}, "
-                "segments={}, highlighted_labels={}, highlighted_nodes={}, "
-                "file='{}'",
-                reason, task->net_name, center.x, center.y, visual_stats.tiles,
-                visual_stats.nodes, visual_stats.local_nodes,
-                visual_stats.joint_nodes, visual_stats.src_nodes,
-                visual_stats.dst_nodes, visual_stats.occupied_nodes,
-                visual_stats.routes, visual_stats.route_segments,
-                visual_stats.highlighted_labels, visual_stats.highlighted_nodes,
-                image_path.string());
         }
 
         catch (const std::exception &error)
         {
-            image_error = error.what();
+            failure_image.error = error.what();
             PNR_LOG("ROUT",
                     "routeDesign VISUALIZATION failed: reason='{}', net='{}', "
                     "center=({},{}), error='{}'",
@@ -8539,14 +8567,21 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                 << (failure_packing_net == task->net_name
                         ? failure_candidate_directory
                         : std::string{})
-                << '\n'
-                << "image=" << image_path.string() << '\n'
-                << "image_written=" << (image_written ? "true" : "false")
                 << '\n';
-            if (!image_error.empty())
+            const auto write_image = [&](std::string_view key, const FailureImage &image)
             {
-                report << "image_error=" << image_error << '\n';
-            }
+                if (image.center)
+                    report << key << '=' << image.path.string() << '\n'
+                           << key << "_coord=" << image.center->x << ',' << image.center->y << '\n';
+                report << key << "_written=" << (image.written ? "true" : "false") << '\n';
+                if (!image.error.empty())
+                    report << key << "_error=" << image.error << '\n';
+            };
+            // List each rendered view and its center in the failure report.
+            // Called by failRouting() for the driver, sink and failure location.
+            write_image("driver_image", driver_image);
+            write_image("sink_image", sink_image);
+            write_image("image", failure_image);
 
             report << gap_diagnostics;
             dumpFailureDecisions(report);
@@ -8581,6 +8616,8 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
         throw std::runtime_error("routing failed: " + std::string(reason));
     std::exit(EXIT_FAILURE);
 }
+// Capture failed routing and render the driver, sink, and failure locations from live state.
+// Called by the routing scheduler, Moving, and blocking Repair when a task fails.
 
 const RouteDesign::RouteTask *
 RouteDesign::firstUnfinishedTask(const MovingStageState<RouteTask> &moving) const

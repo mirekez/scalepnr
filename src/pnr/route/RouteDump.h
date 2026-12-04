@@ -41,6 +41,11 @@ namespace pnr
 
 struct BackwardResolveIndex;
 
+// Record the failed binding and the live packing and routing masks around its first GAP.
+// Called by RouteDesign::failRouting() for hard failures with a retained GAP.
+void dumpGapWindowState(fpga::Device &device, const std::vector<fpga::Wire> &route,
+                        std::ostream &out);
+
 struct FailurePlacementCandidate
 {
     fpga::Tile *tile;

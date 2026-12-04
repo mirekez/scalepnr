@@ -24,7 +24,7 @@ Basic completes the independent trunk and defers its failed task once.
 The arena keeps the blocked pin leased and the failed route unfinished.
 Fanouts completes the independent suffix and defers only the failed load.
 The real scheduler enters the correct Moving stage without a deadline.
-Check the first soft event's text report and PNG and the hard-failure latch.
+Check the first soft event's text report, three PNGs, and the hard-failure latch.
 
 ## History
 

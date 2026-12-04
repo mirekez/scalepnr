@@ -279,6 +279,8 @@ which has a standard allowance of 20,000 states.
      window, try the angle-ranked reverse walk first.
      If it spends the short probe allowance, expand the smaller free frontier
      from either boundary and try a bridge through their exact meeting DST.
+     If replay rejects the combined path, keep searching for another meeting
+     within the same label and time limits.
      Skip entrances already at the retained path's Tile-visit limit. Replay
      the bridge with live leases and Tile visits. Use the remaining search
      allowance for the recursive reverse walk and normal forward search.
@@ -592,8 +594,8 @@ work limit across those roots.
 
 #### Loop prevention
 
-Fast tracing, Docking and Repair allow two entrances into a Tile on the current
-path. Arcs inside the Crossbar belong to one entrance. A third entrance rejects
+Fast tracing, Docking and Repair allow three entrances into a Tile on the current
+path. Arcs inside the Crossbar belong to one entrance. A fourth entrance rejects
 that branch. Each recursive call releases its entrance count on return so other
 branches can use the Tile.
 
@@ -603,18 +605,21 @@ enclosing call's count on return. A Docking join shares the entrance at the
 exact trace anchor.
 Exact GAP Repair counts visits in the connected prefix and private tail with
 the new bridge. The retained boundaries share their visits with the bridge.
-If the retained route has already used both visits to the sink-side Tile,
+If the retained route has already used all three visits to the sink-side Tile,
 Repair skips the bridge search. In Moving Fanouts it can widen the GAP past
 the last prefix entrance to that Tile and retry with one visit available.
 Other bindings keep any leases they still need from the shortened prefix.
-Moving Fanouts can also reopen the previous driver DST once when Repair
-cannot get beyond the first JUMP from its current driver boundary.
-If the driver prefix itself exceeds the Tile-visit limit, Moving Fanouts can
-widen the GAP before the first excess entrance and retry from the retained DST or LOCAL.
+When Moving Fanouts exhausts the paths from the driver-side DST or a transit
+LOCAL, reopen the preceding retained fragment and retry. A transit LOCAL can
+reopen to the DST that feeds it in the same Tile. Each retry shortens the
+prefix. Stop at the driver output pin, cancellation or the state budget.
+If the prefix and sink tail together exceed the Tile-visit limit, Moving
+Fanouts removes the last prefix entrance to the crowded Tile and retries.
+Each retry shortens the prefix and preserves the sink tail.
 
 Backward Docking keeps two masks on the stack of the first active entrance
 to each Tile. SRCs and DSTs share one bank, and the typed bridge walk tracks
-LOCALs and JOINTs in the other. A second entrance shares those masks.
+LOCALs and JOINTs in the other. Later entrances share those masks.
 Returning from a branch clears its marks so another branch can use the nodes.
 
 #### Moving primitives and routing reuse
@@ -794,7 +799,12 @@ watchdog cancellation sends the remaining work to the same queue. Terminal
 failures in Clock, Const and Moving are hard failures.
 A cancelled Moving placement returns to the stage scheduler for its deadline
 or watchdog report.
-Rejected choices inside a still-active task are not task failures. Failure reports preserve live state and show the failed path, node ownership and a highlighted routing PNG.
+Rejected choices inside a still-active task are not task failures. Failure
+reports preserve live state and show the failed path and node ownership.
+`routing_failure1.png` centers on the placed driver and `routing_failure2.png`
+centers on the placed sink. An unplaced endpoint has no image.
+`routing_failure3.png` centers on the failure location. Each view highlights
+the failed net and `routing_failure.txt` records the image centers.
 
 The global execution contract is [run-based PnR](pnr.md). Routing must
 finish the current admitted part before the next run. Earlier runs' placements

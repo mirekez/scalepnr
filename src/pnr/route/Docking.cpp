@@ -1744,7 +1744,7 @@ const fpga::CBState &Docking::driverState(fpga::Tile &tile) const
     return tile.cb;
 }
 
-// Combinatorial route candidates may pass one crossbar once or twice, but a third visit indicates unproductive local circulation and is rejected.
+// Count physical entrances to each Crossbar on the active path and reject the fourth.
 // Called by dockGroundingFromSink(), materializeDockingBridge() and routeBackwardToTakeoff(), with calls in docking_test.cpp.
 // Visit counts depend on where one ordered fragment crosses into the next Tile.
 bool combinatorialRouteVisitsValid(const std::vector<fpga::Wire> &route,

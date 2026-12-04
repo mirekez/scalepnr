@@ -334,11 +334,11 @@ struct BackwardTakeoffRoute
     int failure_dst = -1;
 };
 
-// Combinatorial route candidates may pass one crossbar once or twice, but a third visit indicates unproductive local circulation and is rejected.
+// Count physical entrances to each Crossbar on the active path and reject the fourth.
 // Called by dockGroundingFromSink(), materializeDockingBridge() and routeBackwardToTakeoff(), with calls in docking_test.cpp.
 // Visit counts depend on where one ordered fragment crosses into the next Tile.
 bool combinatorialRouteVisitsValid(const std::vector<fpga::Wire> &route,
-                                   unsigned max_visits = 2);
+                                   unsigned max_visits = COMBINATORIAL_TILE_VISIT_LIMIT);
 
 struct DockingLocalNode
 {
