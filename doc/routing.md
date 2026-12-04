@@ -254,6 +254,8 @@ which has a standard allowance of 20,000 states.
      incoming JUMPs to the forward search or to an exact same-source segment.
      A retry can use its own budget and leave the Grounding window. The
      reverse index can find a short bridge to any compatible free DST.
+     The wider Moving Fanouts retry can open its bridge through one exact
+     same-source JUMP at the retained driver DST and continue on free resources.
      Index up to three free forward hops within the
      shared GAP allowance. At each reverse landing, check every incoming jump
      for an exact join to those DSTs before following angle-ranked predecessors.
@@ -601,6 +603,12 @@ enclosing call's count on return. A Docking join shares the entrance at the
 exact trace anchor.
 Exact GAP Repair counts visits in the connected prefix and private tail with
 the new bridge. The retained boundaries share their visits with the bridge.
+If the retained route has already used both visits to the sink-side Tile,
+Repair skips the bridge search. In Moving Fanouts it can widen the GAP past
+the last prefix entrance to that Tile and retry with one visit available.
+Other bindings keep any leases they still need from the shortened prefix.
+Moving Fanouts can also reopen the previous driver DST once when Repair
+cannot get beyond the first JUMP from its current driver boundary.
 
 Backward Docking keeps two masks on the stack of the first active entrance
 to each Tile. SRCs and DSTs share one bank, and the typed bridge walk tracks

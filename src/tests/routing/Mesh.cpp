@@ -606,8 +606,9 @@ void routeReleasedTransit(Mesh &mesh, const Task &task, const Route &expected, b
     expectPath(mesh.route(task), expected);
 }
 // Verify the released owner and the exact ordinary route built by the restart queue.
-// Called by 2.1_finish_to_local_also_preemption.cpp, 7.18_moving_rechecks_takeoff_after_packing.cpp
-// and 8.3_moving_trunks_move_grounding_preemption.cpp.
+// Called by 2.1_finish_to_local_also_preemption.cpp, 7.41_moving_skips_disconnected_retained_grounding.cpp,
+// 8.3_moving_trunks_move_grounding_preemption.cpp, 8.11_moving_uses_takeoff_freed_by_driver_move.cpp
+// and 8.12_moving_cuts_transit_of_detached_input.cpp.
 
 // Run the normal fixed-endpoint trace using a LOCAL or a retained DST.
 // Used by the forward exhaustion and Docking boundary regressions.

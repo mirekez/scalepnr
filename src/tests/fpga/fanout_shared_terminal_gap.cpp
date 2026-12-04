@@ -4,7 +4,9 @@
 #include "Tech.h"
 #include "Wire.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <list>
 #include <sstream>
 #include <stdexcept>
@@ -19,7 +21,7 @@ void require(bool ok, const std::string &message) {
 
 // Reduced reproduction of the latest shared-input owner repair failure.
 // Two interrupted bindings retain the SAME terminal DST -> JOINT -> LOCAL.
-// Repairing their exact DST-to-DST gap is impossible, but another source exit
+// Repairing their exact retained GAP is impossible, but another source exit
 // reaches a free terminal DST feeding that same JOINT. The old terminal input
 // must change for both interrupted bindings together, not for just one copy.
 //
@@ -268,8 +270,8 @@ void fanout_shared_terminal_gap_regression(int mode) {
     f.terminal(f.sink_at,244,55);
   }
   f.prepare(); f.audit();
-  std::ostringstream before, blockers;
-  fpga::dumpNetRouteHistory(*f.signal,before); fpga::dumpNetRouteHistory(*f.blocker,blockers);
+  std::ostringstream blockers;
+  fpga::dumpNetRouteHistory(*f.blocker,blockers);
   std::ostringstream strict, physical;
   const bool preserving=fpga::auditNetRouteReachability(*f.signal,0,strict,true);
   const bool reachable=fpga::auditNetRouteReachability(*f.signal,0,physical,false);
@@ -277,6 +279,9 @@ void fanout_shared_terminal_gap_regression(int mode) {
       physical.str().find("limited=0")!=std::string::npos,
       "reduced fixture unexpectedly exhausted the reachability budget");
   require(reachable==(mode!=3),"fixture has unexpected physical reachability");
+  std::vector<Route> cut_routes;
+  for (const auto &binding : f.signal->routes)
+    cut_routes.push_back(binding.owner->wires[binding.route_index]);
   const bool repaired=fpga::repairNetRouteGaps(*f.signal,0,{},32768,200);
   f.audit();
   std::ostringstream blocker_after; fpga::dumpNetRouteHistory(*f.blocker,blocker_after);
@@ -284,8 +289,47 @@ void fanout_shared_terminal_gap_regression(int mode) {
   std::printf("shared_terminal_gap: mode=%d physical_reachable=%d preserving_inputs=%d repaired=%d\n",
       mode,reachable,preserving,repaired);
   if(!repaired) {
-    std::ostringstream after; fpga::dumpNetRouteHistory(*f.signal,after);
-    require(before.str()==after.str(),"failed repair changed retained routes");
+    require(f.signal->routes.size() == cut_routes.size(), "Repair removed a retained binding");
+    for (size_t index = 0; index < cut_routes.size(); ++index) {
+      const auto &cut_route = cut_routes[index];
+      const auto &binding = f.signal->routes[index];
+      const auto &route = binding.owner->wires[binding.route_index];
+      require(route.size() == cut_route.size(), "Repair changed the retained physical path length");
+      const auto cut_gap = std::ranges::find(cut_route, Wire::WIRE_GAP, &Wire::type);
+      if (cut_gap == cut_route.end()) {
+        require(fpga::isRouteComplete(route), "Repair disconnected an unaffected sibling");
+        continue;
+      }
+      require(std::next(cut_gap) != cut_route.end(), "cut fixture lost its downstream jump");
+      const auto gap_index = size_t(cut_gap - cut_route.begin());
+      const auto &old_departure = cut_route[gap_index + 1];
+      const auto &gap = route[gap_index];
+      const auto &departure = route[gap_index + 1];
+      require(gap.type == Wire::WIRE_GAP && gap.from == f.start &&
+          gap.from_node_type == fpga::CB_NODE_DST && gap.from_node == 3078 &&
+          gap.to == f.finish && gap.to_node_type == fpga::CB_NODE_SRC && gap.to_node == old_departure.jump &&
+          departure.type == Wire::WIRE_ROUTE_EDGE && departure.from == f.finish &&
+          departure.from_node_type == fpga::CB_NODE_SRC && departure.from_node == old_departure.jump &&
+          departure.to == old_departure.to && departure.to_node_type == fpga::CB_NODE_DST &&
+          departure.to_node == old_departure.dst, "failed Repair lost a boundary or retained physical jump");
+      for (size_t i = 0; i < route.size(); ++i) {
+        if (i == gap_index || i == gap_index + 1) continue;
+        const auto &old = cut_route[i];
+        const auto &current = route[i];
+        require(current.type == old.type && current.from == old.from && current.to == old.to &&
+            current.local == old.local && current.jump == old.jump && current.dst == old.dst &&
+            current.joint == old.joint && current.joint2 == old.joint2,
+            "Repair changed a fragment outside the cut visits");
+      }
+    }
+    std::ostringstream normalized;
+    fpga::dumpNetRouteHistory(*f.signal, normalized);
+    require(!fpga::repairNetRouteGaps(*f.signal, 0, {}, 32768, 200),
+        "normalized GAP unexpectedly repaired on retry");
+    std::ostringstream retried;
+    fpga::dumpNetRouteHistory(*f.signal, retried);
+    require(normalized.str() == retried.str(), "retry changed the normalized GAP routes");
+    f.audit();
     std::fprintf(stderr,"%s%s",strict.str().c_str(),physical.str().c_str());
   }
   if(mode!=2 && mode!=5) {

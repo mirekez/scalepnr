@@ -5,7 +5,7 @@ Reproduce a captured trapped GAP and verify repair through an exact LOCAL relay.
 ## Fixture
 
 - Recreate the cut binding, its sibling routes and real foreign owners.
-- The two GAPs have explicit numeric DST boundaries.
+- The two raw GAPs have explicit numeric DST boundaries.
 - The captured frontier has no route from the cut start to the island.
 - An imported witness from the driver reaches the sink by a different route.
 - Add a separate pair of exact bypasses for the positive controls.
@@ -13,6 +13,8 @@ Reproduce a captured trapped GAP and verify repair through an exact LOCAL relay.
 ## Checks
 
 - Audit both boundaries and the rejected landing while expanding only the starting DST.
+- Check the normalized DST-to-SRC GAP and both retained physical jumps.
+- Require a failed retry to leave normalized routes and ownership intact.
 - Managed failure releases the physical source tree without changing other signals.
 - A missing arc or packed reservation blocks the intermediate LOCAL bypass.
 - The free LOCAL is leased as wire and both retained GAPs close.
@@ -25,6 +27,4 @@ Reproduce a captured trapped GAP and verify repair through an exact LOCAL relay.
 
 ## History
 
-Kept the captured failure and moved the positive bypass to its recorded GAPs.
-
-Connectivity and names are vendor-agnostic.
+December 2026. Kept the captured replay and added checks for the normalized driver DST and sink SRC.
