@@ -198,8 +198,6 @@ struct Fixture {
 };
 }
 
-// Verify a complete sibling path can be reused only for the same physical input.
-// Called by the Fanout and Moving complete-input regressions in grounding_preemption.cpp.
 void fanout_complete_input_regression(int mode, int moving_context) {
   debug_level=1;Fixture f(mode);f.audit();
   require(f.sink->tile->getPinNodes("FDRE","CE",2).testBit(40),"fixture lost target pin mapping");
@@ -214,11 +212,11 @@ void fanout_complete_input_regression(int mode, int moving_context) {
   const auto &b=f.net->routes[2];
   pnr::RouteDesign::RouteTask task{.from=f.source,.to=f.sink,.net=f.net,
       .from_port="O",.to_port="CE",.net_name=b.route_name,.fanout=true,.endpoints_prepared=true};
-  // Moving bans broad wire proofs, not attaching an already complete input.
-  // Exercise both stage flags and recursion without relying on either flag.
+  // Exercise same-input reuse and wrong-input handling under each Moving context.
   f.tech.route.moving_stage = moving_context == 1 || moving_context == 2;
   f.tech.route.moving_trunks_stage = moving_context == 2;
   if (moving_context == 3) f.tech.route.moving_input_cells.insert(f.sink);
+  const bool blocked_trunk_branch = mode == 2 && moving_context == 2;
   const char *profile_before = std::getenv("SCALEPNR_PROFILE_REPAIR");
   const std::string profile_value = profile_before ? profile_before : "";
   struct RestoreProfile {
@@ -239,13 +237,13 @@ void fanout_complete_input_regression(int mode, int moving_context) {
       : f.tech.route.repairTaskGaps(task,2);
   const double repair_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
   if (moving_context) {
-    // A reusable complete path and the rejected different-input control both
-    // finish without entering the removed Moving search machinery.
+    // Only Moving Trunks may try exact Repair on the cut branch of this live tree.
     const auto &work = fpga::repairStatistics();
     require(work[fpga::RepairCounter::source_calls] == 0 &&
-            work[fpga::RepairCounter::gap_calls] == 0 &&
+            work[fpga::RepairCounter::gap_calls] == (blocked_trunk_branch ? 1u : 0u) &&
+            work[fpga::RepairCounter::gap_expanded] == 0 &&
             work[fpga::RepairCounter::two_ended_calls] == 0,
-            "Moving terminal reuse launched a broad wire search");
+            "Moving terminal reuse did unexpected GAP or broad search work");
   }
   f.audit();
   std::printf("complete-input fixture: mode=%d repaired=%d repair_ms=%.3f\n",mode,repaired,repair_ms);
@@ -262,16 +260,40 @@ void fanout_complete_input_regression(int mode, int moving_context) {
   };
   require(same_path(owner_before,f.owner->wires.front())&&same_path(replica_before,f.replica->wires.front()),
       "repair changed a completed sibling's physical path");
+  require(f.net->routes.size() == 3 && fpga::isRouteComplete(f.owner->wires.front()) &&
+              fpga::isRouteComplete(f.replica->wires.front()),
+          "repair damaged completed sibling bindings");
+  const auto &restarts = f.tech.route.repair_restart_todo;
+  require(f.tech.route.pending_route_todo.empty(), "Moving terminal reuse deferred unrelated routing");
   if(mode==2) {
     require(!repaired,"different physical input was reused");
-    std::ostringstream after;fpga::dumpNetRouteHistory(*f.net,after);
-    require(before.str()==after.str(),"failed repair mutated retained routes");return;
+    if (blocked_trunk_branch) {
+      const auto *branch = fpga::routeBindingStorage(f.net->routes[2]);
+      require(branch && branch->size() == 1 && branch->front().type == Wire::WIRE_TILE_PIN &&
+                  branch->front().from == Coord{50,8} && branch->front().to == Coord{50,8} &&
+                  branch->front().local == 154 && branch->front().shared &&
+                  branch->front().endpoint().pin_dir == fpga::TILE_PIN_OUTPUT,
+              "blocked Moving Trunks Repair did not keep exactly the branch's shared output pin");
+      require(!f.device.getTile(11,15)->cb.dst_busy.nodes.testBit(3619) &&
+                  !f.sink->tile->isPinNodeLeased(40) && f.sink->tile->isPinNodeLeased(41),
+              "blocked Repair did not release the private branch while retaining sibling Grounding");
+      require(restarts.size() == 1 && restarts.front().net == f.net &&
+                  restarts.front().from == f.source && restarts.front().to == f.sink &&
+                  restarts.front().from_port == task.from_port && restarts.front().to_port == task.to_port &&
+                  restarts.front().net_name == task.net_name && restarts.front().fanout,
+              "Moving Trunks did not queue exactly the rejected branch");
+    } else {
+      std::ostringstream after;fpga::dumpNetRouteHistory(*f.net,after);
+      require(before.str()==after.str() && restarts.empty(),
+              "failed repair mutated retained routes or queued ordinary work");
+    }
+    return;
   }
+  require(restarts.empty(), "same-input reuse queued a completed binding");
   require(repaired,"BUG: complete sibling input lost behind bounded gap search");
   auto &result=f.net->routes[2];auto &route=result.owner->wires[result.route_index];
   require(fpga::isRouteComplete(route),"repair left a gap");
   require(f.net->routes.size()==3&&same_path(route,f.owner->wires.front()),"repair did not reuse the complete input path");
-  require(fpga::isRouteComplete(f.owner->wires.front())&&fpga::isRouteComplete(f.replica->wires.front()),"repair damaged siblings");
   require(!f.device.getTile(11,15)->cb.dst_busy.nodes.testBit(3619),"abandoned private prefix lease remains");
   require(f.source->coord==Coord{50,8}&&f.sink->coord==Coord{12,18}&&f.sink->pos==2,"fixed endpoint moved");
   std::ostringstream completed;fpga::dumpNetRouteHistory(*f.net,completed);
@@ -282,3 +304,5 @@ void fanout_complete_input_regression(int mode, int moving_context) {
   for(size_t i=0;i<f.net->routes.size();++i)require(fpga::unrouteNetRoute(*f.net,i),"teardown failed");
   f.audit();
 }
+// Reuse only the exact physical input and preserve completed siblings on a blocked Moving Trunks repair.
+// Called by the Fanout and Moving complete-input modes in grounding_preemption.cpp.
