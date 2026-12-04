@@ -2809,23 +2809,23 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index,
 // Called by RouteRepair::run() and its cut-replica handling.
 // Follow the actual fragments to find valid boundary nodes and retain their leases.
 
-static bool reopenGapSinkTileVisit(rtl::Net &net, size_t binding_index,
-                                   const std::vector<Wire> &route, size_t gap_index)
+static bool reopenGapPrefixBeforeVisit(rtl::Net &net, size_t binding_index, const std::vector<Wire> &route,
+                                      size_t gap_index, size_t prefix_end, Coord tile)
 {
     const auto arrival = std::ranges::find_if(
-        std::ranges::subrange(route.begin(), route.begin() + gap_index) | std::views::reverse,
+        std::ranges::subrange(route.begin(), route.begin() + prefix_end) | std::views::reverse,
         [&](const Wire &wire)
         {
             return (wire.type == Wire::WIRE_CROSSBAR || wire.type == Wire::WIRE_ROUTE_EDGE) &&
-                   wire.from != wire.to && wire.to == route[gap_index].to;
+                   wire.from != wire.to && wire.to == tile;
         });
     if (arrival.base() == route.begin())
         return false;
     return trimGapBoundaries(net, binding_index, gap_index, false,
                              size_t(arrival.base() - route.begin() - 1));
 }
-// Reopen one sink Tile entrance by widening this binding's cut toward the driver.
-// Called by RouteRepair::run() after checking the retained path's visit counts.
+// Widen the GAP before the last entrance to a Tile in the selected part of the prefix.
+// Called by RouteRepair::run() when the retained prefix uses up a Tile visit.
 
 bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_moving_fanout_recovery)
 {
@@ -3067,6 +3067,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
         // Called by hold_retained_visits() directly or from a LOCAL Takeoff.
         // Each physical landing can lead to a different continuation.
         bool sink_visits_exhausted = false;
+        std::optional<size_t> blocked_prefix_departure;
         const auto hold_retained_visits = [&](auto &&hold, auto fragment, bool prefix) -> bool
         {
             for (; fragment != route->end() && fragment->type != Wire::WIRE_GAP; ++fragment)
@@ -3084,6 +3085,8 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                 const pnr::RouteTileVisit visit{tile};
                 if (!visit.accepted)
                 {
+                    if (prefix)
+                        blocked_prefix_departure = fragment - route->begin();
                     traceRepairDecision("gap_retained", repairNode(gap.from, gap.from_node_type, gap.from_node),
                                         repairNode(gap.to, gap.to_node_type, gap.to_node), "tile_visit_limit");
                     return false;
@@ -3140,9 +3143,20 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
 
         if (search.reached < 0)
         {
+            if (use_moving_fanout_recovery && blocked_prefix_departure && !driver_visit_reopened &&
+                !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
+                reopenGapPrefixBeforeVisit(net, binding_index, *route, gap_at - route->begin(),
+                                           *blocked_prefix_departure, (*route)[*blocked_prefix_departure].from))
+            {
+                driver_visit_reopened = true;
+                traceRepairDecision("gap_driver", repairNode(gap.from, gap.from_node_type, gap.from_node),
+                                    repairNode(gap.to, gap.to_node_type, gap.to_node), "reopen_excess_prefix_visit");
+                continue;
+            }
             if (use_moving_fanout_recovery && sink_visits_exhausted && !sink_visit_reopened &&
                 !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
-                reopenGapSinkTileVisit(net, binding_index, *route, gap_at - route->begin()))
+                reopenGapPrefixBeforeVisit(net, binding_index, *route, gap_at - route->begin(),
+                                           gap_at - route->begin(), gap.to))
             {
                 sink_visit_reopened = true;
                 traceRepairDecision("gap_sink", repairNode(gap.from, gap.from_node_type, gap.from_node),
