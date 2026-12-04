@@ -17,11 +17,11 @@ route proves the exact typed connection from the reached DST.
 - Match the exact typed path and check registered owners on live nodes.
 - Use the landing that reaches the GAP end in both donor registration orders.
 - Reject a donor when the reached DST cannot enter its registered path.
-- Preserve both bindings in the standalone wrong-arrival probe.
+- Normalize the requester’s sink boundary and preserve the donor’s full binding and leases.
 - Verify the trace names the reached DST and the donor's occupied SRC.
 - Audit leases after the probe and again after removing both bindings.
 
-The wrong-arrival fixture expands two GAP states and visits one physical jump.
+The initial search and its window-exit retry each expand two GAP states and visit the same free jump.
 The busy SRC is masked before traversal because no shared proof starts at this DST.
 
 ## History

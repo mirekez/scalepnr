@@ -694,7 +694,7 @@ static Fixture::State checkFailedRetainedGapNormalization(
     require(gap_index > 0 && gap_index + 1 < route.size() &&
                 route[gap_index].type == Wire::WIRE_GAP &&
                 route[gap_index + 1].type == Wire::WIRE_CROSSBAR,
-            "the normalization fixture must retain a compact sink jump");
+            "the normalization fixture must retain a compact sink visit");
     const auto before = fixture.state();
     const auto foreign = independentRoutes(fixture, net);
     std::vector<std::pair<size_t, Route>> siblings;
@@ -728,21 +728,33 @@ static Fixture::State checkFailedRetainedGapNormalization(
     }
     if (release_sink_dst)
         adjust_dst(gap.to, gap.to_node, false);
-    gap.to_node_type = CB_NODE_SRC;
-    gap.to_node = compact.jump;
-    Wire retained;
-    retained.type = Wire::WIRE_ROUTE_EDGE;
-    retained.from = compact.from;
-    retained.to = compact.to;
-    retained.from_node_type = CB_NODE_SRC;
-    retained.from_node = compact.jump;
-    retained.to_node_type = CB_NODE_DST;
-    retained.to_node = compact.dst;
-    retained.route_jump = compact.route_jump;
-    retained.owns_from = true;
-    retained.owns_dst = compact.owns_landing;
-    retained.landing_unrouted = compact.landing_unrouted;
-    expected[gap_index + 1] = retained;
+    if (compact.jump < 0)
+    {
+        require(compact.from == compact.to && gap_index + 2 < expected.size() &&
+                    expected[gap_index + 2].type == Wire::WIRE_TILE_PIN,
+                "the compact terminal must be followed by its retained pin");
+        gap.to_node_type = CB_NODE_LOCAL;
+        gap.to_node = expected[gap_index + 2].local;
+        expected.erase(expected.begin() + gap_index + 1);
+    }
+    else
+    {
+        gap.to_node_type = CB_NODE_SRC;
+        gap.to_node = compact.jump;
+        Wire retained;
+        retained.type = Wire::WIRE_ROUTE_EDGE;
+        retained.from = compact.from;
+        retained.to = compact.to;
+        retained.from_node_type = CB_NODE_SRC;
+        retained.from_node = compact.jump;
+        retained.to_node_type = CB_NODE_DST;
+        retained.to_node = compact.dst;
+        retained.route_jump = compact.route_jump;
+        retained.owns_from = true;
+        retained.owns_dst = compact.owns_landing;
+        retained.landing_unrouted = compact.landing_unrouted;
+        expected[gap_index + 1] = retained;
+    }
 
     require(!repair(), "free-only Repair connected the blocked retained GAP");
     const auto after = fixture.state();
@@ -764,7 +776,8 @@ static Fixture::State checkFailedRetainedGapNormalization(
 }
 // Verify the first failed search preserves the captured route except for the oriented GAP boundaries.
 // Called by run_gap_grounding(), retained_suffix_node_cycle(), retained_suffix_tile_reentry(),
-// and run_retained_suffix_replay().
+// run_retained_suffix_replay(), gap_parent_work_regression(), gap_saturated_frontier_regression(),
+// and the typed shared GAP wrong-arrival control.
 
 // Require one ordinary task for each physical load released after a failed GAP.
 // Called by the failed GAP replay and the Takeoff and Grounding policy fixtures.
@@ -5804,23 +5817,23 @@ void gap_parent_work_regression()
         first.owns_landing = true;
         Route r{f.pin({0, 1}, 144, true), first, gapCostHole(retained)};
         f.terminal(r, retained, 700, 91);
-        f.install(840, std::move(r));
+        auto &route = f.install(840, std::move(r));
         f.tile({0, 1}).pin_state.leased_nodes.clearBit(144);
         gapCostFabric(f, 32, nearby);
         f.rebuild();
-        const auto before = f.state();
+        auto &net = f.signal(840).net;
         fpga::resetRepairStatistics();
-        require(
-            !fpga::repairNetRouteGaps(f.signal(840).net, 0, {}, ancestry_label_limit, 200),
-            "isolated gap endpoint unexpectedly reached");
-        require(f.routingUnchangedWithLearnedDeadends(before),
-                "failed ancestry search changed retained leases");
+        checkFailedRetainedGapNormalization(f, net, route, 2,
+            [&] { return fpga::repairNetRouteGaps(net, 0, {}, ancestry_label_limit, 200); },
+            false, true);
         using C = fpga::RepairCounter;
         const auto stats = fpga::repairStatistics();
         fpga::printRepairStatistics(std::cout, nearby ? "local GAP ancestry" : "distant GAP ancestry");
-        require(stats[C::gap_expanded] == ancestry_label_limit &&
+        // Terminal Repair retries once with window exits allowed, using the same per-pass limit.
+        require(stats[C::gap_expanded] == 2 * ancestry_label_limit &&
+                    stats[C::gap_labels] == 2 * ancestry_label_limit - 1 &&
                     stats[C::gap_reexpanded] > stats[C::gap_unique] &&
-                    stats[C::gap_edges] >= stats[C::gap_expanded] - 1,
+                    stats[C::gap_edges] >= stats[C::gap_expanded] - 2,
                 "ancestry test did not reproduce the broad convergent search");
         // The corridor's Tiles are distinct, so no frame has an earlier visit to its Tile.
         require(stats[C::gap_tile_path_steps] <= stats[C::gap_expanded],
@@ -5919,6 +5932,8 @@ void gap_parent_work_regression()
     }
 
 }
+// Check bounded ancestry search across a terminal window retry and across Tile re-entry.
+// Called by grounding_preemption for fpga.gap_parent_work.
 // Bound claim inspection in both search modes and check the leases on a Tile re-entry.
 // Called by the grounding_preemption executable's gap_parent_work mode.
 
@@ -6932,35 +6947,37 @@ void gap_saturated_frontier_regression()
         }
 
         f.rebuild();
-        const auto before = f.state();
+        auto &net = f.signal(9701).net;
         fpga::resetRepairStatistics();
-        const bool done =
-            fpga::repairNetRouteGaps(f.signal(9701).net, 0, {}, 64, 200);
-        const auto stats = fpga::repairStatistics();
+        constexpr size_t label_limit = 64;
+        const auto repair = [&] { return fpga::repairNetRouteGaps(net, 0, {}, label_limit, 200); };
         const bool expected = mode == 1 || mode == 2;
-        require(
-            done == expected,
-            "state saturation skipped a reached goal or invented a Grounding");
         if (expected)
         {
-            require(fpga::isRouteComplete(route),
-                    "reached goal left a partial route");
+            require(repair() && fpga::isRouteComplete(route),
+                    "state saturation skipped a reached Grounding goal");
             check_complete_path(f, route, 2);
         }
-
+        else if (mode == 0)
+            checkFailedRetainedGapNormalization(f, net, route, 2, repair, false, true);
         else
-            require(
-                f.routingUnchangedWithLearnedDeadends(before),
-                "failed saturated gap search changed leases or registrations");
+        {
+            const auto before = f.state();
+            require(!repair() && f.routingUnchangedWithLearnedDeadends(before),
+                    "invalid terminal Grounding changed the normalized GAP");
+        }
+        const auto stats = fpga::repairStatistics();
         std::printf(
             "Saturated gap: mode=%d complete=%d labels=%llu edges=%llu "
             "tile_path_steps=%llu\n",
-            mode, done,
+            mode, expected,
             (unsigned long long)stats[fpga::RepairCounter::gap_labels],
             (unsigned long long)stats[fpga::RepairCounter::gap_edges],
             (unsigned long long)stats[fpga::RepairCounter::gap_tile_path_steps]);
-        require(stats[fpga::RepairCounter::gap_labels] == 64,
-                "fixture did not reach the exact recursive label bound");
+        // The terminal retry reuses the first root label while applying the same cap again.
+        const auto expected_labels = mode == 0 ? 2 * label_limit - 1 : expected ? label_limit : 0;
+        require(stats[fpga::RepairCounter::gap_labels] == expected_labels,
+                "fixture did not reach the exact label cap on each eligible search");
         require(stats[fpga::RepairCounter::gap_edges] <= 256,
                 "full gap state table still scans queued outgoing edges that "
                 "cannot be admitted");
@@ -6968,6 +6985,8 @@ void gap_saturated_frontier_regression()
     }
 
 }
+// Check exact saturation and preserve normalized Grounding when no terminal path exists.
+// Called by grounding_preemption for fpga.gap_saturated_frontier.
 
 // Keep the parent DST's owner proof while exploring two blocked children.
 // Called by busy_src_eligibility_work_regression().
@@ -7489,17 +7508,17 @@ void typed_shared_gap_reuse_regression() {
   require(fpga::findNetOwnersByNode(f.tile(hub), fpga::CB_NODE_SRC, 61).size() == 1 &&
               donor_signal.net.routes[0].from == &request_signal.driver,
           "wrong-arrival donor lacks its real same-source SRC owner");
-  const auto before = f.state();
   std::ostringstream donor_before;
   fpga::dumpNetRouteHistory(donor_signal.net, donor_before);
   fpga::resetRepairStatistics();
-  bool complete = false;
   std::string gap_failure;
+  checkFailedRetainedGapNormalization(f, request_signal.net, route, 2, [&]
   {
     GapFailureTrace trace("signal_9781_branch_0");
-    complete = fpga::repairNetRouteGaps(request_signal.net, 0, {}, 16, 8);
+    const bool complete = fpga::repairNetRouteGaps(request_signal.net, 0, {}, 16, 8);
     gap_failure = trace.read();
-  }
+    return complete;
+  }, false, true);
   const auto stats = fpga::repairStatistics();
   require(gap_failure.find("GAP_FAILURE_FRONTIER net=\"signal_9781\"") != std::string::npos &&
               gap_failure.find("states=2 shown=2") != std::string::npos &&
@@ -7509,11 +7528,12 @@ void typed_shared_gap_reuse_regression() {
               gap_failure.find("GAP_FAILURE_OWNER net=\"signal_9782\"") != std::string::npos &&
               gap_failure.find("same_source=1") != std::string::npos,
           "wrong-arrival failure diagnostic missed the same-source donor at the reached hub");
-  require(stats[C::gap_edges] == 1 && stats[C::shared_edge_checks] == 0 &&
-              stats[C::source_calls] == 0 && stats[C::gap_expanded] == 2,
-          "Repair tested a borrowed SRC from the wrong incoming DST");
-  require(!complete && fpga::hasRouteGaps(route) && f.state() == before,
-          "rejected wrong-arrival bridge changed its retained route");
+  // The initial search and its window-exit retry each expand the same two free labels.
+  require(stats[C::gap_edges] == 2 && stats[C::gap_unique] == 2 &&
+              stats[C::gap_reexpanded] == 2 && stats[C::gap_expanded] == 4 &&
+              stats[C::shared_edge_checks] == 0 && stats[C::source_calls] == 0,
+          "Repair visited more than the free wrong-arrival frontier in its two searches");
+  require(fpga::hasRouteGaps(route), "rejected wrong-arrival bridge removed the retained GAP");
   std::ostringstream donor_after;
   fpga::dumpNetRouteHistory(donor_signal.net, donor_after);
   require(donor_after.str() == donor_before.str(),

@@ -8,8 +8,8 @@
 - Both fabrics have 65 convergent layers of 4,096 lanes after their initial stem.
 - Claim inspection must stay within one entry per expansion there.
 - Reset the work counters before each search so one mode cannot cover the other.
-- Require the full expansion budget and verify that most visits revisit a convergent node.
-- Failure must preserve retained fragments and live leases.
+- Require both terminal passes to reach the same expansion cap and verify convergent revisits.
+- Failed repair exposes the terminal LOCAL and releases only the obsolete sink DST.
 - Proved deadends remain separate from ownership state.
 - Use a smaller control that returns to a different DST of an earlier Tile.
 - The first visit consumes SRC20 and JOINT7.

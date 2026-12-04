@@ -1417,7 +1417,22 @@ void moving_gap_source_aliases(bool foreign)
     require(fpga::hasRouteGaps(sink.wires[0]) && fpga::hasRouteGaps(sink.wires[1]) &&
                 mesh.tile(0).cb.src_busy.nodes.testBit(5) && mesh.tile(3).cb.local_busy.nodes.testBit(12),
             "alias preemption discarded a retained endpoint");
-    const auto before = sink.wires;
+    auto expected = sink.wires;
+    const auto lease_masks = [&]
+    {
+        std::array<std::array<NodeMask, 5>, 4> leases;
+        for (int x = 0; x < 4; ++x)
+        {
+            const auto &tile = mesh.tile(x);
+            leases[x] = {tile.cb.local_busy.nodes, tile.cb.joint_busy.nodes, tile.cb.src_busy.nodes,
+                         tile.cb.dst_busy.nodes, tile.pin_state.leased_nodes};
+        }
+        return leases;
+    };
+    // Record each Tile's independent lease masks before and after primitive Repair.
+    // Called by the foreign alias rejection control.
+    // Each Crossbar and pin bank must retain its own exact node identities.
+    auto expected_leases = lease_masks();
     const bool repaired = fpga::repairNetRouteGaps(net, 0, {}, 128, 20);
     std::printf("gap aliases: foreign=%d repaired=%d complete=%d,%d\n",
         foreign, repaired, fpga::isRouteComplete(sink.wires[0]),
@@ -1429,11 +1444,46 @@ void moving_gap_source_aliases(bool foreign)
         for (const auto& route : sink.wires)
             require(fpga::isRouteComplete(route), "alias repair left a disconnected replica");
     } else {
-        // A rejected foreign boundary must not overwrite or free either driver's claims.
-        for (size_t i = 0; i < before.size(); ++i)
-            require(sink.wires[i].size() == before[i].size() &&
-                std::equal(before[i].begin(), before[i].end(), sink.wires[i].begin(), sameFragment),
-                "foreign alias repair changed retained routing");
+        // Only the requested binding normalizes its driver landing and sink departure.
+        auto &incoming = expected[0][1];
+        incoming.owns_landing = true;
+        incoming.landing_unrouted = false;
+        expected_leases[1][3].setBit(7);
+        auto &gap = expected[0][2];
+        gap.to_node_type = fpga::CB_NODE_SRC;
+        gap.to_node = 11;
+        const auto compact = expected[0][3];
+        fpga::Wire retained;
+        retained.type = fpga::Wire::WIRE_ROUTE_EDGE;
+        retained.from = {2,0};
+        retained.to = {3,0};
+        retained.from_node_type = fpga::CB_NODE_SRC;
+        retained.from_node = 11;
+        retained.to_node_type = fpga::CB_NODE_DST;
+        retained.to_node = 9;
+        retained.route_jump = compact.route_jump;
+        retained.owns_from = true;
+        retained.owns_dst = compact.owns_landing;
+        expected[0][3] = retained;
+
+        const auto same_alias_fragment = [](const fpga::Wire &left, const fpga::Wire &right)
+        {
+            return sameFragment(left, right) && left.from_node_type == right.from_node_type &&
+                left.from_node == right.from_node && left.to_node_type == right.to_node_type &&
+                left.to_node == right.to_node && left.pos == right.pos &&
+                left.joint == right.joint && left.joint2 == right.joint2 &&
+                left.route_jump == right.route_jump && left.owns_from == right.owns_from &&
+                left.owns_landing == right.owns_landing &&
+                left.landing_unrouted == right.landing_unrouted &&
+                left.endpoint().pin_dir == right.endpoint().pin_dir;
+        };
+        // Compare compact and oriented alias fragments with the precise expected wire representation.
+        // Called for both bindings in the foreign alias control.
+        require(sink.wires.size() == expected.size() &&
+                    std::ranges::equal(sink.wires[0], expected[0], same_alias_fragment) &&
+                    std::ranges::equal(sink.wires[1], expected[1], same_alias_fragment) &&
+                    lease_masks() == expected_leases,
+                "foreign alias repair changed routing outside the requested GAP normalization");
     }
     for (int x = 0; x < 4; ++x) {
         std::ostringstream out;
@@ -1450,6 +1500,8 @@ void moving_gap_source_aliases(bool foreign)
             mesh.tile(x).cb.local_busy.nodes == NodeMask{} && mesh.tile(x).pin_state.leased_nodes == NodeMask{},
             "alias cleanup leaked leases");
 }
+// Repair live source aliases and independently verify the rejected foreign binding and its leases.
+// Called by the aggregate Moving test and the gap_source_aliases selector.
 
 void fanout_search_stack_retains_each_level()
 {
