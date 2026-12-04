@@ -448,7 +448,7 @@ struct RouteRepair
 // source-to-sink path. Optional incoming_sources must enumerate ALL physical
 // predecessors, allowing a proven foreign-owned DST ingress cut to bypass an
 // impossible free gap search.
-inline constexpr size_t DEFAULT_ROUTE_REPAIR_STATES = 262144;
+inline constexpr size_t DEFAULT_ROUTE_REPAIR_STATES = 524288;
 // Run gap repair for the requested binding under the caller's limits and preemption policy.
 // Called by RouteDesign::repairTaskGapsImpl(), with calls in 5.2_join_retained_fragment.cpp,
 // 6.1_close_nearby_gap.cpp, 6.2_finish_source_restart_preemption.cpp, basic_grounding_detour.cpp,

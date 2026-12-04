@@ -621,7 +621,8 @@ When Moving Fanouts exhausts the paths from the driver-side DST or a transit
 LOCAL, reopen the preceding retained fragment and retry. A transit LOCAL can
 reopen to the DST that feeds it in the same Tile. Each retry searches from an
 earlier point while the stored prefix stays leased. Stop at the driver output
-pin, cancellation or the state budget. Shorten the prefix when a bridge succeeds.
+pin, cancellation or the state budget. The default GAP search allowance is
+524,288 states per search. Shorten the prefix when a bridge succeeds.
 If a retained visit exceeds the Tile-visit limit, Moving Fanouts first tries
 an earlier prefix entrance. If the excess is in the tail and no prefix visit
 can be removed, Repair widens the GAP through the first complete visit to
