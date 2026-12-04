@@ -9,14 +9,12 @@ Inter-Tile relay corridors also reject synthetic SRC-to-DST self-landings.
 
 ## Checks
 
-Full Docking reads directional masks independently of physical occupancy.
+Full Docking reads directional masks independently and preserves unrelated occupied resources.
 Inbound detours and source LOCALs follow the fixed Grounding window.
-Unrelated occupied resources must remain unchanged.
 A rejected Takeoff placement lets recursion continue to the next legal candidate.
-A free departure outside the sink window keeps the backward cycle check active.
-The late Takeoff fixture supplies the complete reverse index for its occupied jump.
-The long linear fixture distinguishes a work cutoff from exhausted topology.
-Its diagnostic suffix starts at the deepest visited Crossbar and ends at the input.
+Keep backward cycle checks active outside the sink window and index the occupied jump for late Takeoff.
+The long linear fixture distinguishes a work cutoff from exhausted topology and reports the suffix from its deepest Crossbar.
+Backward search and materialized routes admit three Tile visits and reject the fourth.
 A relay LOCAL and JOINT with the same numeric ID must stay distinct in both mask widths.
 The closed bridge cycle must exhaust, and the open version must emit the typed exit.
 

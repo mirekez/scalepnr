@@ -185,19 +185,23 @@ fpga::CBType makeRevisitingBackwardCrossbar() {
   const int west0 = encodedJump(-1, 0, 0);
   const int east1 = encodedJump(1, 0, 1);
   const int west1 = encodedJump(-1, 0, 1);
+  const int east2 = encodedJump(1, 0, 2);
+  const int west2 = encodedJump(-1, 0, 2);
   struct Link {
     int from_dst;
     int src;
     int target_dst;
     fpga::Coord delta;
   };
-  const std::array<Link, 4> links{{
+  const std::array<Link, 6> links{{
       {1, east0, 0, {1, 0}},
       {2, west0, 1, {-1, 0}},
       {3, east1, 2, {1, 0}},
       {4, west1, 3, {-1, 0}},
+      {5, east2, 4, {1, 0}},
+      {6, west2, 5, {-1, 0}},
   }};
-  for (int dst = 0; dst <= 4; ++dst) {
+  for (int dst = 0; dst <= 6; ++dst) {
     cb.rememberNodeName(fpga::CB_NODE_DST, dst,
                         "DST_" + std::to_string(dst));
   }
@@ -215,6 +219,9 @@ fpga::CBType makeRevisitingBackwardCrossbar() {
   cb.rebuildOutgoingSrcs();
   return cb;
 }
+// Build a seven-arrival reverse chain through distinct Crossbar nodes.
+// Called by combinatorial_search_allows_three_tile_visits_and_rejects_fourth().
+// Every arrival needs its own typed arcs and physical jump.
 
 fpga::CBType makeTargetStepOutCrossbar() {
   fpga::CBType cb{};
@@ -2625,7 +2632,7 @@ void moving_source_backward_docking_preserves_partial_prefix() {
           "Moving Trunks backward docking changed live prefix leases");
 }
 
-void combinatorial_search_allows_two_tile_visits_and_rejects_third() {
+void combinatorial_search_allows_three_tile_visits_and_rejects_fourth() {
   constexpr int pin = 20;
   fpga::CBType cb = makeRevisitingBackwardCrossbar();
   resetGrid(2, 1, cb);
@@ -2633,38 +2640,36 @@ void combinatorial_search_allows_two_tile_visits_and_rejects_third() {
   fpga::Tile *right = fpga::Device::current().getTile(1, 0);
   require(left && right, "combinatorial revisit grid is incomplete");
 
-  // The reverse chain is right -> left -> right -> left -> right, with a
-  // different destination node on every arrival. Two visits are legal; the
-  // third right-tile visit must be rejected even though its node is unseen.
+  // The chain alternates between right and left through distinct destination nodes.
+  // Each Tile accepts three visits before the fourth visit to the right Tile is rejected.
   pnr::BackwardTakeoffRoute route = pnr::routeBackwardToTakeoff(
       *right, bit(pin), left->coord, 0, 2, -1,
       [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; },
       nullptr, {}, 0, 0, 64);
-  require(!route.success && route.expanded == 4 &&
+  require(!route.success && route.expanded == 6 &&
               route.tile_visit_reject_count == 1 &&
               route.remaining_frontier == 0,
-          "backward combinatorial search did not reject exactly the third "
+          "backward combinatorial search did not reject exactly the fourth "
           "visit to one crossbar");
 
-  // A materialized candidate with two visits per tile remains legal.
-  std::vector<fpga::Wire> valid(3);
-  valid[0].from = left->coord;
-  valid[0].to = right->coord;
-  valid[1].from = right->coord;
-  valid[1].to = left->coord;
-  valid[2].from = left->coord;
-  valid[2].to = right->coord;
+  std::vector<fpga::Wire> valid(5);
+  for (size_t index = 0; index < valid.size(); ++index) {
+    valid[index].from = (index % 2 == 0 ? left : right)->coord;
+    valid[index].to = (index % 2 == 0 ? right : left)->coord;
+  }
   require(pnr::combinatorialRouteVisitsValid(valid),
-          "combinatorial route rejected a legal second crossbar visit");
+          "combinatorial route rejected a legal third Crossbar visit");
 
-  // A fourth edge enters the left crossbar for the third time and is invalid.
-  fpga::Wire third_left;
-  third_left.from = right->coord;
-  third_left.to = left->coord;
-  valid.push_back(third_left);
+  fpga::Wire fourth_left;
+  fourth_left.from = right->coord;
+  fourth_left.to = left->coord;
+  valid.push_back(fourth_left);
   require(!pnr::combinatorialRouteVisitsValid(valid),
-          "combinatorial route accepted a third crossbar visit");
+          "combinatorial route accepted a fourth Crossbar visit");
 }
+// Check reverse search and materialized routes at the three-visit limit.
+// Called by the aggregate docking test.
+// Each wire records an independent Crossbar entrance.
 
 void backward_anchor_chooses_short_route(unsigned seed, int rotation,
                                          bool block_short_route) {
@@ -3447,7 +3452,7 @@ int main(int argc, char **argv) {
     backward_failure_reports_last_congestion_with_connected_path();
     moving_input_proof_does_not_mistake_expansion_limit_for_no_path();
     moving_source_backward_docking_preserves_partial_prefix();
-    combinatorial_search_allows_two_tile_visits_and_rejects_third();
+    combinatorial_search_allows_three_tile_visits_and_rejects_fourth();
   } catch (const TestFailure &failure) {
     std::fprintf(stderr, "docking_test failed: %s\n", failure.message.c_str());
     return EXIT_FAILURE;

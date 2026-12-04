@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Tile.h"
+#include "RouteVisitLimit.h"
 
 namespace pnr
 {
@@ -8,7 +9,7 @@ namespace pnr
 // Associate Tile visit counters with the currently routed net.
 struct RouteTileVisit
 {
-    static constexpr uint8_t limit = 2;
+    static constexpr uint8_t limit = COMBINATORIAL_TILE_VISIT_LIMIT;
     inline static const rtl::Net *active_net = nullptr;
 
     struct Attempt

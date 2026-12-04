@@ -553,7 +553,36 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
         backward.hops.push_back({last, label, {-1}, 0});
         return label + 2 >= max_labels;
     });
-    std::optional<std::pair<size_t, size_t>> meeting;
+    const auto replay_prefix = [&](const auto &replay, size_t label, const SearchJump *suffix) -> bool
+    {
+        if (!label)
+            return search.join(start.tile, start.dst, suffix);
+        const Hop &hop = forward.hops[label];
+        const auto [tile, dst] = hop.arrival;
+        const RouteTileVisit entrance{tile == forward.hops[hop.parent].arrival.first ? nullptr : tile};
+        const SearchJump edge{hop.exit, *tile, dst, suffix};
+        return entrance.accepted && replay(replay, hop.parent, &edge);
+    };
+    // Rebuild the forward part on the stack with its physical Tile visits held.
+    // Called by the suffix replay and recursively from the meeting to the start.
+
+    const auto replay_suffix = [&](const auto &replay, size_t label,
+                                   absl::FunctionRef<bool(const SearchJump *)> accept) -> bool
+    {
+        const Hop &hop = backward.hops[label];
+        if (hop.parent == label)
+            return accept(nullptr);
+        const auto [tile, dst] = backward.hops[hop.parent].arrival;
+        const RouteTileVisit entrance{tile == hop.arrival.first ? nullptr : tile};
+        return entrance.accepted && replay(replay, hop.parent, [&](const SearchJump *tail)
+        {
+            const SearchJump edge{hop.exit, *tile, dst, tail};
+            return accept(&edge);
+        });
+    };
+    // Hold visits in the reverse part while assembling the exact suffix for the join.
+    // Called by findGapBridge() and recursively from the meeting to the retained end.
+    bool joined = false;
     const auto full = [&] { return forward.hops.size() + backward.hops.size() >= max_labels; };
     const auto record = [&](Frontier &frontier, const Frontier &opposite, bool reversing,
                             size_t parent, Arrival arrival, CrossbarExit exit)
@@ -565,9 +594,16 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
             frontier.hops.push_back({arrival, parent, exit, depth});
             const auto other = opposite.by_arrival.find(arrival);
             if (other != opposite.by_arrival.end() && depth + opposite.hops[other->second].depth <= max_hops)
-                meeting = reversing ? std::pair{other->second, label} : std::pair{label, other->second};
+            {
+                const size_t prefix = reversing ? other->second : label;
+                const size_t suffix = reversing ? label : other->second;
+                joined = replay_suffix(replay_suffix, suffix, [&](const SearchJump *tail)
+                {
+                    return replay_prefix(replay_prefix, prefix, tail);
+                });
+            }
         }
-        return meeting.has_value() || full();
+        return joined || full();
     };
     // Keep one shortest arrival from each end and recognize an exact physical meeting.
     // Called by both directions of the free GAP search.
@@ -615,7 +651,7 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
         auto &[landing, dst] = hop.arrival;
         search.incoming(landing->coord, CB_NODE_DST, dst, [&](Coord at, CBNodeNameType kind, int src)
         {
-            if (meeting || full() || stopped() || kind != CB_NODE_SRC || src < 0 || src >= CB_MAX_NODES)
+            if (joined || full() || stopped() || kind != CB_NODE_SRC || src < 0 || src >= CB_MAX_NODES)
                 return;
             auto *tile = Device::current().getTile(at.x, at.y);
             if (!tile || !tile->cb_type || tile->cb.src_busy.nodes.testBit(src) ||
@@ -643,7 +679,7 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
                     record(backward, forward, true, parent, arrival, exit);
                     return true;
                 }, src);
-                return meeting.has_value() || full();
+                return joined || full();
             });
         });
     };
@@ -654,13 +690,13 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
     {
         const size_t forward_count = forward.hops.size() - forward.next;
         const size_t backward_count = backward.hops.size() - backward.next;
-        if (meeting || full() || !forward_count || !backward_count || stopped())
+        if (joined || full() || !forward_count || !backward_count || stopped())
             return;
         const bool opening_shared_jumps = forward.next == 0 && start_limits.shared_sources != NodeMask{};
         const bool reversing = !opening_shared_jumps && backward_count <= forward_count;
         auto &frontier = reversing ? backward : forward;
         const size_t end = frontier.hops.size();
-        for (; frontier.next < end && !meeting && !full() && !stopped(); ++frontier.next)
+        for (; frontier.next < end && !joined && !full() && !stopped(); ++frontier.next)
         {
             const Hop hop = frontier.hops[frontier.next];
             const auto [tile, dst] = hop.arrival;
@@ -677,45 +713,9 @@ bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start
     // Called from findGapBridge() and recursively for each subsequent layer.
     // Each arrival needs its own physical and lease checks before generating neighbors.
     visit_layer(visit_layer);
-    if (!meeting || stopped())
-        return false;
-
-    const auto replay_prefix = [&](const auto &replay, size_t label, const SearchJump *suffix) -> bool
-    {
-        if (!label)
-            return search.join(start.tile, start.dst, suffix);
-        const Hop &hop = forward.hops[label];
-        const auto [tile, dst] = hop.arrival;
-        const RouteTileVisit entrance{tile == forward.hops[hop.parent].arrival.first ? nullptr : tile};
-        const SearchJump edge{hop.exit, *tile, dst, suffix};
-        return entrance.accepted && replay(replay, hop.parent, &edge);
-    };
-    // Rebuild the forward part on the stack with its physical Tile visits held.
-    // Called by the suffix replay and recursively from the meeting to the start.
-
-    const auto replay_suffix = [&](const auto &replay, size_t label,
-                                   absl::FunctionRef<bool(const SearchJump *)> accept) -> bool
-    {
-        const Hop &hop = backward.hops[label];
-        if (hop.parent == label)
-            return accept(nullptr);
-        const auto [tile, dst] = backward.hops[hop.parent].arrival;
-        const RouteTileVisit entrance{tile == hop.arrival.first ? nullptr : tile};
-        return entrance.accepted && replay(replay, hop.parent, [&](const SearchJump *tail)
-        {
-            const SearchJump edge{hop.exit, *tile, dst, tail};
-            return accept(&edge);
-        });
-    };
-    // Hold visits in the reverse part while assembling the exact suffix for the join.
-    // Called by findGapBridge() and recursively from the meeting to the retained end.
-    const bool joined = replay_suffix(replay_suffix, meeting->second, [&](const SearchJump *suffix)
-    {
-        return replay_prefix(replay_prefix, meeting->first, suffix);
-    });
     return !RouteSearchBudget::expired(&budget) && joined;
 }
-// Search from both retained ends and replay one bridge with a free or shared opening.
+// Search from both retained ends until a meeting yields a bridge that passes the live route checks.
 // Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
 
 // Replay an already routed prefix in front of a reverse proof.

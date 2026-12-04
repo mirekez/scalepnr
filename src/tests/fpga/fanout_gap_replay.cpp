@@ -7912,13 +7912,12 @@ static void retained_suffix_node_cycle()
 // Called by fanout_retained_suffix_regression() for exhausted searches at two budgets.
 
 // Keep retained Tile visits independent of the new GAP path.
-// Called by fanout_retained_suffix_regression() for two and three retained entrances.
-static void retained_suffix_tile_reentry(bool third_visit)
+static void retained_suffix_tile_reentry(bool fourth_visit)
 {
     Fixture f;
     const Coord source{10, 10}, trapped{11, 10}, join{12, 10}, middle{14, 10},
         sink{15, 10};
-    const Coord last = third_visit ? source : Coord{10, 11};
+    const Coord extra_turn{10, 11};
     Route r{f.pin(source, 100, true),
             f.edge(source, trapped, 100, 100, 101, 0)};
     r.back().owns_landing = true;
@@ -7932,8 +7931,13 @@ static void retained_suffix_tile_reentry(bool third_visit)
     r.push_back(gap);
     r.push_back(f.edge(join, source, 201, 201, 202));
     r.push_back(f.edge(source, middle, 202, 202, 203));
-    r.push_back(f.edge(middle, last, 203, 203, 204));
-    r.push_back(f.edge(last, sink, 204, 204, 205));
+    r.push_back(f.edge(middle, source, 203, 203, 204));
+    if (fourth_visit)
+    {
+        r.push_back(f.edge(source, extra_turn, 204, 207, 207));
+        r.push_back(f.edge(extra_turn, source, 207, 208, 208));
+    }
+    r.push_back(f.edge(source, sink, fourth_visit ? 208 : 204, 204, 205));
     f.terminal(r, sink, 205, 206, 19, 20);
     auto &route = f.install(731, std::move(r));
     // The exact gap is sealed; only a different source exit reaches the tail.
@@ -7946,17 +7950,20 @@ static void retained_suffix_tile_reentry(bool third_visit)
     f.rebuild();
     const auto before_open = f.state();
     const bool repaired = fpga::repairNetRouteGaps(f.signal(731).net, 0, {}, 128, 200);
-    if (third_visit)
+    if (fourth_visit)
     {
         require(!repaired && f.routingUnchangedWithLearnedDeadends(before_open),
-                "GAP replacement created a third Tile entrance through its retained path");
+                "GAP replacement created a fourth Tile entrance through its retained path");
         return;
     }
     require(repaired, "exact repair rejected the retained Tile re-entry");
     check_complete_path(f, route, 6);
+    require(std::ranges::count_if(route, [&](const Wire &fragment)
+        { return fragment.to == source && fragment.from != source; }) == 2,
+        "completed GAP did not preserve both returns to its starting Tile");
     f.state();
 }
-// Verify that exact GAP Repair accepts a second Tile arrival and rejects a third.
+// Verify that exact GAP Repair accepts a third Tile visit and rejects a fourth.
 // Called by fanout_retained_suffix_regression() for both visit-count controls.
 
 // Third failure: source search reaches a terminal-connected retained suffix,

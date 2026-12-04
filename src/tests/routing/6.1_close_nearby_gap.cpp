@@ -187,7 +187,7 @@ void checkLongBridgeBehindReverseDecoy(bool enters_from_outside, bool saturated_
 {
     Mesh mesh;
     constexpr Coord start{7, 7}, finish{8, 7}, sink{9, 7};
-    constexpr Coord saturated{4, 6}, between_visits{4, 7};
+    constexpr Coord saturated{4, 6}, first_relay{4, 7}, second_relay{5, 6};
     const Coord cut = enters_from_outside ? Coord{2, 6} : start;
     const Coord source = enters_from_outside ? Coord{1, 6} : Coord{7, 8};
     auto task = connection(mesh, source, sink);
@@ -196,9 +196,11 @@ void checkLongBridgeBehindReverseDecoy(bool enters_from_outside, bool saturated_
     {
         original = {mesh.pin(source, output_local, true),
                     mesh.jump(source, saturated, output_local, 51, 0, true),
-                    mesh.jump(saturated, between_visits, 51, 52),
-                    mesh.jump(between_visits, saturated, 52, 53),
-                    mesh.jump(saturated, cut, 53),
+                    mesh.jump(saturated, first_relay, 51, 52),
+                    mesh.jump(first_relay, saturated, 52, 53),
+                    mesh.jump(saturated, second_relay, 53, 56),
+                    mesh.jump(second_relay, saturated, 56, 57),
+                    mesh.jump(saturated, cut, 57),
                     mesh.jump(cut, finish, landing_node),
                     mesh.jump(finish, sink, landing_node)};
         mesh.ground(original, sink, landing_node);

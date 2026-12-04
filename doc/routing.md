@@ -279,6 +279,8 @@ which has a standard allowance of 20,000 states.
      window, try the angle-ranked reverse walk first.
      If it spends the short probe allowance, expand the smaller free frontier
      from either boundary and try a bridge through their exact meeting DST.
+     If replay rejects the combined path, keep searching for another meeting
+     within the same label and time limits.
      Skip entrances already at the retained path's Tile-visit limit. Replay
      the bridge with live leases and Tile visits. Use the remaining search
      allowance for the recursive reverse walk and normal forward search.
@@ -592,8 +594,8 @@ work limit across those roots.
 
 #### Loop prevention
 
-Fast tracing, Docking and Repair allow two entrances into a Tile on the current
-path. Arcs inside the Crossbar belong to one entrance. A third entrance rejects
+Fast tracing, Docking and Repair allow three entrances into a Tile on the current
+path. Arcs inside the Crossbar belong to one entrance. A fourth entrance rejects
 that branch. Each recursive call releases its entrance count on return so other
 branches can use the Tile.
 
@@ -603,7 +605,7 @@ enclosing call's count on return. A Docking join shares the entrance at the
 exact trace anchor.
 Exact GAP Repair counts visits in the connected prefix and private tail with
 the new bridge. The retained boundaries share their visits with the bridge.
-If the retained route has already used both visits to the sink-side Tile,
+If the retained route has already used all three visits to the sink-side Tile,
 Repair skips the bridge search. In Moving Fanouts it can widen the GAP past
 the last prefix entrance to that Tile and retry with one visit available.
 Other bindings keep any leases they still need from the shortened prefix.
@@ -617,7 +619,7 @@ Each retry shortens the prefix and preserves the sink tail.
 
 Backward Docking keeps two masks on the stack of the first active entrance
 to each Tile. SRCs and DSTs share one bank, and the typed bridge walk tracks
-LOCALs and JOINTs in the other. A second entrance shares those masks.
+LOCALs and JOINTs in the other. Later entrances share those masks.
 Returning from a branch clears its marks so another branch can use the nodes.
 
 #### Moving primitives and routing reuse

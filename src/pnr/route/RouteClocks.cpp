@@ -138,7 +138,7 @@ class CombinatorialTileVisits
     {
     }
 
-    // Append one tile to a candidate path and reject its third occurrence.
+    // Append one Tile to a candidate path within the combinatorial visit limit.
     // Called by extendTree(), routeTaskTree(), routeTaskTreeBatch() and seedExistingClockTree().
     //
     // Record a Tile visit when the search has a valid Tile.

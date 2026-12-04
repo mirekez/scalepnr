@@ -1786,12 +1786,15 @@ void fanout_multilevel_search_resumes_after_dead_child(bool alternative,
     }
 }
 
-void fanout_continuation_counts_retained_visits(bool near_target, bool alternative)
+void fanout_continuation_counts_retained_visits(bool near_target, bool alternative,
+                                                 bool fourth_visit = true)
 {
     ForwardMovingMesh mesh(20);
-    const int root = near_target ? 13 : 1;
-    const int parent_tile = near_target ? 15 : 2;
-    const int leaf = near_target ? 16 : 3;
+    // Keep the near revisit inside the sink's five-Tile Grounding window.
+    const int root = near_target ? 14 : 1;
+    const int parent_tile = near_target ? 16 : 2;
+    const int leaf = near_target ? 17 : 3;
+    const int third_leaf = near_target ? 18 : 4;
     fpga::TileType resource{"slots_113", 1};
     fpga::Element reg;
     reg.name = "register_127";
@@ -1818,15 +1821,19 @@ void fanout_continuation_counts_retained_visits(bool near_target, bool alternati
     mesh.edge(root, 43, 23, parent_tile, 47);
     mesh.edge(parent_tile, 47, 29, root, 53);
     mesh.edge(root, 53, 31, leaf, 59);
-    // The attractive exit needs a third Tile arrival on a free numeric DST.
     mesh.edge(leaf, 59, 37, root, 61);
-    mesh.edge(root, 61, 41, 19, 67);
+    if (fourth_visit)
+    {
+        mesh.edge(root, 61, 41, third_leaf, 63);
+        mesh.edge(third_leaf, 63, 42, root, 65);
+    }
+    mesh.edge(root, fourth_visit ? 65 : 61, 44, 19, 67);
     const int pin = mesh.tile(19).getPinNodes("FDRE", "D", 0).firstSetBit();
     mesh.types[19].dst_local[67].nodes.setBit(pin);
     if (alternative)
     {
         // The near detour moves away while staying inside the window.
-        const int first_relay = near_target ? 14 : 5;
+        const int first_relay = near_target ? 15 : 5;
         const int second_relay = near_target ? 17 : 10;
         const int third_relay = near_target ? 18 : 15;
         mesh.edge(parent_tile, 47, 43, first_relay, 71);
@@ -1850,6 +1857,11 @@ void fanout_continuation_counts_retained_visits(bool near_target, bool alternati
                           crossbar({root, 0}, {parent_tile, 0}, 43, 23, 47, 1),
                           crossbar({parent_tile, 0}, {root, 0}, 47, 29, 53, 1),
                           crossbar({root, 0}, {leaf, 0}, 53, 31, 59, 1)});
+    if (fourth_visit)
+    {
+        sink.wires[0].push_back(crossbar({leaf, 0}, {root, 0}, 59, 37, 61, 1));
+        sink.wires[0].push_back(crossbar({root, 0}, {third_leaf, 0}, 61, 41, 63, 1));
+    }
     for (auto &wire : sink.wires[0])
     {
         wire.from_wire_name = "";
@@ -1859,7 +1871,8 @@ void fanout_continuation_counts_retained_visits(bool near_target, bool alternati
 
     sink.wires[0].back().owns_landing = true;
     leaseRoute(sink.wires[0]);
-    mesh.tile(leaf).cb.dst_busy.nodes.setBit(59);
+    const auto &last = sink.wires[0].back();
+    mesh.tile(last.to.x).cb.dst_busy.nodes.setBit(last.dst);
     fpga::attachNetRoute(net, sink, 0, &driver, &sink, "Q", "D", "suffix_149");
     fpga::registerNetRouteTiles(net, sink.wires[0], 1);
     pnr::RouteDesign router;
@@ -1867,21 +1880,32 @@ void fanout_continuation_counts_retained_visits(bool near_target, bool alternati
     router.fanout_stage = true;
     router.route_preemption_enabled = false;
     router.iteration_limit = 5;
-    router.route_suffix_depth_limit = 2;
+    router.route_suffix_depth_limit = fourth_visit ? 2 : 8;
     pnr::RouteDesign::RouteTask task{&driver, &sink, &net,
                                      "Q",     "D",   "suffix_149"};
     task.fanout = true;
     bool done = false;
     for (int attempt = 0; attempt < 30 && !done; ++attempt)
     {
-        router.route_recursion_budget = 1;
+        router.route_recursion_budget = fourth_visit ? 1 : 8;
         done = router.routeFanoutTask(task);
     }
 
-    require(!mesh.tile(leaf).cb.src_busy.nodes.testBit(37) &&
-                !mesh.tile(root).cb.dst_busy.nodes.testBit(61),
-            "Fanouts leased the third Tile arrival");
-    if (alternative)
+    if (fourth_visit)
+        require(!mesh.tile(third_leaf).cb.src_busy.nodes.testBit(42) &&
+                    !mesh.tile(root).cb.dst_busy.nodes.testBit(65),
+                "Fanouts leased the fourth Tile arrival");
+    if (!fourth_visit)
+        require(done && router.routeTaskIsComplete(task) &&
+                    mesh.tile(leaf).cb.src_busy.nodes.testBit(37) &&
+                    mesh.tile(root).cb.dst_busy.nodes.testBit(61) &&
+                    mesh.tile(19).cb.dst_busy.nodes.testBit(67),
+                "Fanouts failed to Ground through the legal third Tile arrival at root " +
+                    std::to_string(root) + " complete=" + std::to_string(done) +
+                    " arrival_src=" + std::to_string(mesh.tile(leaf).cb.src_busy.nodes.testBit(37)) +
+                    " arrival_dst=" + std::to_string(mesh.tile(root).cb.dst_busy.nodes.testBit(61)) +
+                    " sink_dst=" + std::to_string(mesh.tile(19).cb.dst_busy.nodes.testBit(67)));
+    else if (alternative)
     {
         require(done && router.routeTaskIsComplete(task),
                 "Fanouts missed the detour within the Tile visit limit");
@@ -1891,7 +1915,7 @@ void fanout_continuation_counts_retained_visits(bool near_target, bool alternati
     }
     else
         require(!done && !router.routeTaskIsComplete(task),
-                "Fanouts completed with only a third-visit exit");
+                "Fanouts completed with only a fourth-visit exit");
     for (int x = 0; x < 20; ++x)
     {
         std::ostringstream audit_output;
@@ -1901,7 +1925,7 @@ void fanout_continuation_counts_retained_visits(bool near_target, bool alternati
                 "revisit backtracking ownership mismatch: " + audit_output.str());
     }
 }
-// Reject a third Tile arrival and allow a legal detour from a retained Fanout.
+// Accept a third Tile arrival, reject a fourth and allow a legal detour from a retained Fanout.
 // Called by the fanout_tile_visits mode and the aggregate Moving regression.
 
 void moving_input_uses_mapped_io_endpoint()
@@ -2568,8 +2592,6 @@ void moving_forward_internal_local_controls() {
     }
 }
 
-// Check the two-entrance cap on Moving's active forward path and its legal sibling.
-// Called by the moving_distinct_node_revisit and aggregate Moving test dispatchers.
 void moving_forward_limits_tile_entrances() {
     ForwardMovingMesh mesh(4);
     mesh.tile(0).cb.dst_busy.nodes = bit(0);
@@ -2577,18 +2599,25 @@ void moving_forward_limits_tile_entrances() {
     mesh.edge(1, 1, 11, 0, 2); // second visit to tile 0
     mesh.edge(0, 2, 12, 2, 3);
     mesh.edge(2, 3, 13, 0, 4); // third visit through a distinct free DST
+    mesh.edge(0, 4, 18, 1, 9);
+    mesh.edge(1, 9, 19, 0, 10); // fourth visit through a distinct free DST
     mesh.edge(0, 0, 14, 3, 5);
     mesh.edge(3, 5, 15, 2, 6);
     mesh.edge(2, 6, 16, 3, 7); // second visit to tile 3 is legal
     mesh.edge(3, 7, 17, 0, 8); // independent second visit to tile 0
-    bool reached_third = false;
+    bool reached_third = false, reached_fourth = false;
     auto result = pnr::routeForwardToPlacement({{&mesh.tile(0), 0, fpga::CB_NODE_DST}}, pnr::Docking{[&](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&) {
             reached_third |= tile.coord.x == 0 && dst == 4;
-            return tile.coord.x == 0 && dst == 4;
+            reached_fourth |= tile.coord.x == 0 && dst == 10;
+            return tile.coord.x == 0 && dst == 10;
         }});
-    require(!result.success && !reached_third && result.tile_visit_rejects == 1 &&
-                result.expanded <= 17,
-            "Moving offered a third Tile entrance to Grounding");
+    require(!result.success && reached_third && !reached_fourth &&
+                result.tile_visit_rejects == 1 && result.expanded <= 19,
+            "Moving did not offer the third entrance and reject the fourth");
+    result = pnr::routeForwardToPlacement({{&mesh.tile(0), 0, fpga::CB_NODE_DST}},
+        pnr::Docking{[](fpga::Tile& tile, int dst, bool, std::vector<fpga::Wire>&)
+        { return tile.coord.x == 0 && dst == 4; }});
+    require(result.success, "Moving failed to Ground at the legal third Tile entrance");
     require(mesh.tile(0).cb.dst_busy.nodes == bit(0) &&
                 mesh.tile(0).cb.src_busy.nodes == NodeMask{},
             "revisited Moving path left speculative occupancy");
@@ -2597,7 +2626,7 @@ void moving_forward_limits_tile_entrances() {
             reached_sibling |= tile.coord.x == 0 && dst == 8;
             return tile.coord.x == 0 && dst == 8;
         }});
-    require(result.success && reached_sibling && result.expanded <= 17,
+    require(result.success && reached_sibling && result.expanded <= 19,
             "Moving lost the sibling with a legal second Tile entrance");
     // A retained prefix keeps its own leases while a distinct DST is reachable.
     // Its existing resources remain occupied while another DST is reachable.
@@ -2617,7 +2646,7 @@ void moving_forward_limits_tile_entrances() {
     pnr::TraceRouteForward continuation;
     continuation.docking = &docking;
     require(continuation.run(&mesh.tile(0), fpga::CB_NODE_DST, 0, {-1, -1}, prefix.size()) &&
-                revisited_root && continuation.expanded <= 17,
+                revisited_root && continuation.expanded <= 19,
             "Moving lost a legal second Tile entrance on the active continuation");
     // Both successful probes restore temporary leases, including on CBs that
     // contain a committed prefix with other node numbers.
@@ -2629,6 +2658,8 @@ void moving_forward_limits_tile_entrances() {
                 mesh.tile(3).cb.dst_busy.nodes == NodeMask{} && mesh.tile(3).cb.src_busy.nodes == NodeMask{},
             "revisited Moving path changed committed or temporary node leases");
 }
+// Check the three-entrance cap on the active Moving path and its legal sibling.
+// Called by the moving_distinct_node_revisit and aggregate Moving test dispatchers.
 
 void moving_forward_exhaustion_reports_every_exit() {
     ForwardMovingMesh mesh(8);
@@ -7866,8 +7897,11 @@ int main(int argc, char** argv)
             }
             else if (test == "fanout_tile_visits") {
                 for (bool near : {false, true})
+                {
                     for (bool alternative : {false, true})
                         fanout_continuation_counts_retained_visits(near, alternative);
+                    fanout_continuation_counts_retained_visits(near, false, false);
+                }
             }
             else if (test == "fanout_search_stack") {
                 fanout_search_stack_retains_each_level();
@@ -8016,8 +8050,11 @@ int main(int argc, char** argv)
             for (int budget : {1, 20})
                 moving_shared_prefix_cleanup_continues_search(incremental, budget);
         for (bool near : {false, true})
+        {
             for (bool alternative : {false, true})
                 fanout_continuation_counts_retained_visits(near, alternative);
+            fanout_continuation_counts_retained_visits(near, false, false);
+        }
         fanout_search_stack_retains_each_level();
         fanout_multilevel_search_resumes_after_dead_child(true);
         fanout_multilevel_search_resumes_after_dead_child(false);

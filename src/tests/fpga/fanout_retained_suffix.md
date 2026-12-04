@@ -17,7 +17,7 @@ Join an exact retained DST and preserve the existing path beyond it.
 - A small limit normalizes the cyclic tail to its retained SRC without connecting it.
 - Verify the same suffix jumps and leases before trying a second search budget.
 - The positive closes the exact GAP and keeps the intact suffix.
-- The full binding accepts a second Tile entrance and rejects a third.
+- The full binding accepts a third Tile entrance and rejects a fourth.
 - Verify the connected sibling and foreign owners after the repair.
 
 ## Run

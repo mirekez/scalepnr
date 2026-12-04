@@ -98,28 +98,31 @@ static void checkDetourOutsideGroundingWindow(bool long_detour)
     mesh.audit();
 }
 
-// Repair a cut whose retained prefix already used both visits to the sink Tile.
+// Repair a cut whose retained prefix already used all three visits to the sink Tile.
 // Called by case54RetainedTerminal() for the Moving Fanouts recovery path.
 static void checkSaturatedSinkVisit()
 {
     using namespace fpga;
     Mesh mesh;
     const Coord driver{1, 4}, sink{2, 4}, relay{3, 4}, detour{2, 3}, cut{3, 3};
-    constexpr int old_dst = 45, second_dst = 46, replacement_dst = 47;
+    const Coord third_relay{3, 5};
+    constexpr int old_dst = 45, second_dst = 46, replacement_dst = 47, third_dst = 48;
     auto task = connection(mesh, driver, sink);
     const Wire takeoff = mesh.jump(driver, sink, output_local, landing_node, 1, true);
     const Wire leave = mesh.jump(sink, relay, landing_node);
     const Wire second_visit = mesh.jump(relay, sink, landing_node, second_dst, 1);
+    const Wire leave_again = mesh.jump(sink, third_relay, second_dst);
+    const Wire third_visit = mesh.jump(third_relay, sink, landing_node, third_dst, 1);
     const Wire last_jump = mesh.jump(cut, sink, landing_node, old_dst, 1);
-    Route original{mesh.pin(driver, output_local, true), takeoff, leave, second_visit,
-                   mesh.jump(sink, detour, second_dst), mesh.jump(detour, cut, landing_node), last_jump};
+    Route original{mesh.pin(driver, output_local, true), takeoff, leave, second_visit, leave_again, third_visit,
+                   mesh.jump(sink, detour, third_dst), mesh.jump(detour, cut, landing_node), last_jump};
     mesh.ground(original, sink, old_dst);
     const size_t binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, last_jump.jump);
     mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(last_jump.jump);
 
-    Route wanted{original.front(), takeoff, leave,
-                 mesh.jump(relay, sink, landing_node, replacement_dst, 2)};
+    Route wanted{original.front(), takeoff, leave, second_visit, leave_again,
+                 mesh.jump(third_relay, sink, landing_node, replacement_dst, 2)};
     mesh.ground(wanted, sink, replacement_dst);
     mesh.finalize();
 
@@ -129,6 +132,8 @@ static void checkSaturatedSinkVisit()
     expectPath(mesh.route(task), wanted);
     mesh.audit();
 }
+// Reopen the last retained entrance to leave capacity for the sink pin.
+// Called by case54RetainedTerminal().
 
 // Exercise free and occupied exact GAP paths into a retained Grounding.
 // Called by runRoutingEngineRegression() for 5.4_repair_retained_terminal.

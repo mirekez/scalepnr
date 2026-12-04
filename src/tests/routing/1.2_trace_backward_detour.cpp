@@ -36,6 +36,8 @@ struct DetourCapture
     std::vector<Node> detour;
     std::vector<Node> alternate_detour;
     std::vector<Node> short_path;
+    Route expected_detour;
+    Route expected_alternate;
     std::vector<std::pair<Node, Node>> blocked_arcs;
     std::map<std::pair<int, int>, CrossbarState> tiles;
 };
@@ -101,6 +103,20 @@ DetourCapture readCapture()
             continue;
         }
 
+        if (record == "expected_hop" || record == "expected_alternate_hop")
+        {
+            Wire hop;
+            hop.type = Wire::WIRE_ROUTE_EDGE;
+            hop.from_node_type = CB_NODE_SRC;
+            hop.to_node_type = CB_NODE_DST;
+            require(bool(row >> hop.from.x >> hop.from.y >> hop.from_node >>
+                         hop.to.x >> hop.to.y >> hop.to_node) && hop.from != hop.to,
+                    "invalid expected inter-Tile jump");
+            auto &expected = record == "expected_hop" ? capture.expected_detour : capture.expected_alternate;
+            expected.push_back(hop);
+            continue;
+        }
+
         if (record == "detour" || record == "alternate" || record == "short")
         {
             const Node node = readCaptureNode(row);
@@ -143,6 +159,8 @@ DetourCapture readCapture()
 
     return capture;
 }
+// Load numeric fabric records and the independently stored expected jumps.
+// Called by case12Detour().
 
 // Replace free zero-displacement SRC/DST pairs with same-Crossbar JOINTs for replay.
 // Called by case12Detour() on the long paths while the stored capture remains intact.
@@ -425,10 +443,11 @@ void case12Detour()
     const auto result = trace();
     require(result.success && !result.takeoff_needs_preemption,
             "backward trace did not finish through the captured free resources");
-    require(result.fragments.size() == 501,
-            std::format("expected 501 fragments before adding the driver pin, got {}",
+    capture.expected_detour.push_back(detour.back());
+    require(result.fragments.size() == 343 && pnr::combinatorialRouteVisitsValid(result.fragments),
+            std::format("expected a legal 343-fragment trace before adding the driver pin, got {}",
                         result.fragments.size()));
-    expectPath(result.fragments, detour);
+    expectPath(result.fragments, capture.expected_detour);
 
     loadStates(device, capture);
     auto &split = *device.getTile(22, 59);
@@ -438,10 +457,13 @@ void case12Detour()
     checkFreePath(device, capture);
     const auto alternate = trace();
     require(alternate.success, "forcing the second lane did not complete the backward trace");
-    require(alternate.fragments.size() == 490,
-            std::format("expected 490 fragments after forcing the alternate lane, got {}",
+    capture.expected_alternate.push_back(alternate_detour.back());
+    require(alternate.fragments.size() == 392 && pnr::combinatorialRouteVisitsValid(alternate.fragments),
+            std::format("expected a legal 392-fragment trace after forcing the alternate lane, got {}",
                         alternate.fragments.size()));
-    expectPath(alternate.fragments, alternate_detour);
+    expectPath(alternate.fragments, capture.expected_alternate);
 }
+// Compare both three-visit traces against their exact jumps and retained endpoint.
+// Called by runRoutingEngineRegression() for 1.2_trace_backward_detour.
 
 } // namespace routing_engines

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Crossbar.h"
+#include "RouteVisitLimit.h"
 #include <absl/functional/function_ref.h>
 #include <functional>
 #include <map>
@@ -17,7 +18,6 @@ struct Wire;
 namespace pnr
 {
 
-constexpr uint8_t COMBINATORIAL_TILE_VISIT_LIMIT = 2;
 struct BackwardTraceIndex;
 struct BackwardResolveIndex;
 struct RouteSearchBudget;
