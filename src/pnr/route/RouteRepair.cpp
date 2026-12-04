@@ -2781,6 +2781,18 @@ static bool trimGapBoundaries(rtl::Net &net, size_t binding_index, size_t index,
         (!retained_jump && last >= route.size()))
         return false;
 
+    if (first == index && last == index + 1 && !retained_jump &&
+        gap.to_node_type == route[index].to_node_type && gap.to_node == route[index].to_node)
+    {
+        const bool driver_ready = !restore_dst ||
+            (!route[first - 1].landing_unrouted && restore_dst->cb.dst_busy.nodes.testBit(gap.from_node) &&
+             (route[first - 1].type == Wire::WIRE_CROSSBAR ? route[first - 1].owns_landing :
+                                                            route[first - 1].owns_dst));
+        const auto &departure = route[last];
+        if (driver_ready && (departure.type != Wire::WIRE_ROUTE_EDGE || (departure.owns_from && !departure.shared)))
+            return true;
+    }
+
     preserveSurvivingSourcePrefix(net, binding_index, nullptr, first, last);
     std::vector<std::vector<Wire>> removed;
     removed.emplace_back(route.begin() + first, route.begin() + last);
