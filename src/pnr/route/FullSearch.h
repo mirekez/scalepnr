@@ -252,17 +252,18 @@ bool fullSearch(const fpga::CBType &type, fpga::CBNodeNameType kind,
 // Enumerate each eligible direct, JOINT or LOCAL departure, with occupied reuse supplied by the caller.
 // Called by fastSearch() for a forward full-search step and by fullSearch() in reverse.
 bool fullSearch(fpga::Tile &tile, int dst, const CrossbarSearchLimits &limits,
-                absl::FunctionRef<bool(CrossbarExit)> visit, int exact_src = -1);
+                absl::FunctionRef<bool(CrossbarExit)> visit, int exact_src = -1,
+                bool retained_src = false);
 // Gather the DST candidates for one SRC, accounting for unavailable LOCAL relays.
 // Called by visitReverseRoute() and RouteRepair::run() before testing exact paths.
 NodeMask candidateDstsForSrc(fpga::Tile &tile, int src);
 // Follow physical predecessors from a target DST toward a caller-defined join.
 // Called by RouteRepair::joinGapBackward().
 bool fullSearch(const ReverseRouteSearch &search, fpga::Tile &tile, int dst, int max_hops);
-// Find a free bridge between exact GAP boundaries and pass its hops to the regular join.
-// Called by RouteRepair::joinGapBackward().
+// Find a free bridge to an eligible final DST and pass its hops to the regular join.
+// Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
 bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &start,
-                       fpga::Tile &finish, int finish_dst, int max_hops, size_t max_labels);
+                       fpga::Tile &finish, const NodeMask &finish_dsts, int max_hops, size_t max_labels);
 // Search every typed predecessor inside the Grounding window, including resolved LOCAL arcs.
 // Called by Docking and recursively by fullSearch().
 bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path,

@@ -136,12 +136,70 @@ void checkGapDoesNotRewindPrefix(bool retain_island)
     mesh.audit();
 }
 
-void checkRepairSkipsOldIslandVisit()
+// Reopen one stalled driver visit in Moving Fanouts while keeping the earlier Takeoff.
+// Called by case62() to check the released visit and the exact retained island.
+void checkMovingReopensStalledDriverVisit()
+{
+    Mesh mesh;
+    const Coord source{1, 4}, driver_visit{2, 4}, cut{3, 4};
+    const Coord old_landing{4, 4}, island{6, 4}, sink{8, 4}, bypass{4, 5};
+    auto task = connection(mesh, source, sink);
+    const auto original = mesh.line({source, driver_visit, cut, old_landing, island, sink});
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, original[3].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
+    constexpr int bypass_dst = 43;
+    const auto first = mesh.jump(driver_visit, bypass, landing_node, bypass_dst, 1);
+    const auto second = mesh.jump(bypass, old_landing, bypass_dst, landing_node, 1);
+    mesh.finalize();
+
+    mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    mesh.router.moving_stage = mesh.router.preserve_routes = true;
+    require(mesh.router.repairCutRoute(task, binding, true),
+            "Moving Fanouts could not reopen the stalled driver visit");
+    Route expected{original[0], original[1], first, second};
+    expected.insert(expected.end(), original.begin() + 4, original.end());
+    expectPath(mesh.route(task), expected);
+    require(!mesh.tile(driver_visit).cb.src_busy.nodes.testBit(original[2].jump),
+            "Repair kept the stalled driver exit leased");
+    mesh.audit();
+}
+
+// Join a retained SRC through a detour that exceeds the nearby reverse hop limit.
+// Called by case62() to exercise the wider Moving Fanouts search.
+// Each pair of neighboring fixture coordinates defines a separate physical jump.
+void checkMovingClosesLongGapToRetainedSrc()
+{
+    Mesh mesh;
+    const Coord source{6, 5}, cut{6, 4}, island{7, 4}, sink{9, 4};
+    auto task = connection(mesh, source, sink);
+    const auto original = mesh.line({source, cut, island, {8, 4}, sink});
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, original[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
+    const std::array<Coord, 16> detour{{cut, {1, 4}, {2, 3}, {1, 3}, {0, 3}, {0, 2},
+                                      {1, 2}, {2, 2}, {2, 1}, {1, 1}, {0, 1}, {0, 0},
+                                      {1, 0}, {2, 0}, {4, 1}, island}};
+    Route expected{original[0], original[1]};
+    for (size_t i = 1; i < detour.size(); ++i)
+        expected.push_back(mesh.jump(detour[i - 1], detour[i], landing_node, landing_node, 1));
+    expected.insert(expected.end(), original.begin() + 3, original.end());
+    mesh.finalize();
+
+    mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    mesh.router.moving_stage = mesh.router.preserve_routes = true;
+    require(mesh.router.repairCutRoute(task, binding, true),
+            "Moving Fanouts could not complete a long detour to the exact retained SRC");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+
+void checkRepairChoosesAnotherSinkDst()
 {
     Mesh mesh;
     const Coord source{1, 4}, cut{3, 4}, relay{5, 5}, island{7, 4}, sink{9, 4};
-    constexpr int takeoff_joint = 44;
     auto task = connection(mesh, source, sink);
+    constexpr int takeoff_joint = 44;
     auto original = mesh.line({source, cut, island, sink});
     mesh.tile(source).cb_type->local_src[output_local].nodes.clearBit(original[1].jump);
     original[1] = mesh.jump(source, cut, output_local, landing_node, 0, true, takeoff_joint);
@@ -155,29 +213,30 @@ void checkRepairSkipsOldIslandVisit()
     require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 512, 30),
             "Repair joined an island with no available upstream route");
     expectTrimmedGap(mesh.route(task), before);
+    require(mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node) &&
+                !mesh.tile(island).cb.dst_busy.nodes.testBit(landing_node) &&
+                mesh.tile(island).cb.src_busy.nodes.testBit(original[3].jump),
+            "Repair did not keep the driver DST and sink SRC leases");
     require(mesh.tile(source).cb.joint_busy.nodes.testBit(takeoff_joint) &&
                 mesh.tile(source).cb.src_busy.nodes.testBit(original[1].jump),
-            "Trimming the GAP released the retained Takeoff lease");
-    require(!mesh.tile(cut).cb.dst_busy.nodes.testBit(landing_node) &&
-                !mesh.tile(island).cb.dst_busy.nodes.testBit(landing_node) &&
-                !mesh.tile(island).cb.src_busy.nodes.testBit(original[3].jump),
-            "Repair left a lease on either old boundary visit");
+            "Repair released the Takeoff that feeds the retained driver DST");
     mesh.audit();
 
-    constexpr int alternate = 45;
+    constexpr int relay_dst = 45, alternate_dst = 46;
     Route expected{original[0], original[1],
-                   mesh.jump(cut, relay, landing_node, alternate, 1),
-                   mesh.jump(relay, sink, alternate, landing_node, 1)};
-    expected.insert(expected.end(), original.end() - 2, original.end());
+                   mesh.jump(cut, relay, landing_node, relay_dst, 1),
+                   mesh.jump(relay, island, relay_dst, alternate_dst, 1)};
+    mesh.arc(island, fpga::CB_NODE_DST, alternate_dst, fpga::CB_NODE_SRC, original[3].jump);
+    expected.insert(expected.end(), original.begin() + 3, original.end());
     mesh.finalize();
 
     require(fpga::repairNetRouteGaps(*task.net, binding, {}, 512, 30),
-            "Repair could not bypass the original sink-side visit");
+            "Repair could not reach the retained SRC through an alternate DST");
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Keep the retained Takeoff leased while Repair removes and bypasses the old boundary visits.
-// Called by case62() for the failed Repair and the free bypass.
+// Check Repair through an alternate sink DST while preserving the outgoing JUMP and original Takeoff.
+// Called by case62() to check both boundaries and the ownership of their surviving fragments.
 
 } // namespace
 
@@ -185,12 +244,14 @@ void checkRepairSkipsOldIslandVisit()
 // Used by runRoutingEngineRegression() for 6.2_finish_retained_gap.
 void case62()
 {
-    checkRepairSkipsOldIslandVisit();
+    checkRepairChoosesAnotherSinkDst();
     checkGapDoesNotRestartAtDriver();
     checkSiblingLandingOutsideGap();
     checkExactGapBypass();
     checkGapDoesNotRewindPrefix(false);
     checkGapDoesNotRewindPrefix(true);
+    checkMovingReopensStalledDriverVisit();
+    checkMovingClosesLongGapToRetainedSrc();
 }
 
 } // namespace routing_engines

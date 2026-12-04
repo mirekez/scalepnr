@@ -326,14 +326,17 @@ bool fullSearch(const TypedGroundingSearch &search, const TypedGroundingPath &pa
     return !RouteSearchBudget::expired(&budget) && joined;
 }
 
-// Enumerate direct and bridged departures through the available nodes of one CB.
-// Called by fastSearch() and visitReverseRoute().
+// Enumerate direct and bridged departures, with an optional already-owned exact SRC.
+// Called by fastSearch(), visitReverseRoute() and RouteRepair's GAP searches.
 bool fullSearch(Tile &tile, int dst, const CrossbarSearchLimits &limits,
-                absl::FunctionRef<bool(CrossbarExit)> visit, int exact_src)
+                absl::FunctionRef<bool(CrossbarExit)> visit, int exact_src, bool retained_src)
 {
     auto &type = *tile.cb_type;
     type.ensureDerivedMasks();
-    const NodeMask blocked = tile.cb.src_busy.nodes | limits.used_sources;
+    NodeMask blocked = tile.cb.src_busy.nodes;
+    if (retained_src && exact_src >= 0)
+        blocked.clearBit(exact_src);
+    blocked |= limits.used_sources;
     const auto offer = [&](NodeMask sources, CrossbarExit exit)
     {
         sources &= ~blocked;
@@ -514,9 +517,10 @@ bool fullSearch(const ReverseRouteSearch &search, Tile &tile, int dst, int max_h
 // Called by RouteRepair::joinGapBackward().
 
 bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &start,
-                       Tile &finish, int finish_dst, int max_hops, size_t max_labels)
+                       Tile &finish, const NodeMask &finish_dsts, int max_hops, size_t max_labels)
 {
-    if (&start.tile != &finish && !RouteTileVisit::available(&finish))
+    if (finish_dsts == NodeMask{} || max_labels <= 2 ||
+        (&start.tile != &finish && !RouteTileVisit::available(&finish)))
         return false;
 
     RouteSearchBudget budget{"fullSearchGapBridge"};
@@ -537,9 +541,17 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
         size_t next = 0;
     };
 
-    const Arrival first{&start.tile, start.dst}, last{&finish, finish_dst};
+    const Arrival first{&start.tile, start.dst};
     Frontier forward{{{first, 0, {-1}, 0}}, {{first, 0}}};
-    Frontier backward{{{last, 0, {-1}, 0}}, {{last, 0}}};
+    Frontier backward;
+    fullSearch(*finish.cb_type, CB_NODE_DST, finish_dsts, [&](int dst)
+    {
+        const Arrival last{&finish, dst};
+        const size_t label = backward.hops.size();
+        backward.by_arrival.emplace(last, label);
+        backward.hops.push_back({last, label, {-1}, 0});
+        return label + 2 >= max_labels;
+    });
     std::optional<std::pair<size_t, size_t>> meeting;
     const auto full = [&] { return forward.hops.size() + backward.hops.size() >= max_labels; };
     const auto record = [&](Frontier &frontier, const Frontier &opposite, bool reversing,
@@ -571,7 +583,8 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
                 const Arrival arrival{target.tile, target.dst_node};
                 if (target.tile != tile && !RouteTileVisit::available(target.tile))
                     continue;
-                if (arrival != last && (!target.tile->cb_type ||
+                const bool is_end = target.tile == &finish && finish_dsts.testBit(target.dst_node);
+                if (!is_end && (!target.tile->cb_type ||
                     target.tile->cb.dst_busy.nodes.testBit(target.dst_node) ||
                     target.tile->cb.dst_deadend.nodes.testBit(target.dst_node)))
                     continue;
@@ -668,9 +681,9 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
     const auto replay_suffix = [&](const auto &replay, size_t label,
                                    absl::FunctionRef<bool(const SearchJump *)> accept) -> bool
     {
-        if (!label)
-            return accept(nullptr);
         const Hop &hop = backward.hops[label];
+        if (hop.parent == label)
+            return accept(nullptr);
         const auto [tile, dst] = backward.hops[hop.parent].arrival;
         const RouteTileVisit entrance{tile == hop.arrival.first ? nullptr : tile};
         return entrance.accepted && replay(replay, hop.parent, [&](const SearchJump *tail)
@@ -687,8 +700,8 @@ bool findFreeGapBridge(const ReverseRouteSearch &search, const SearchPosition &s
     });
     return !RouteSearchBudget::expired(&budget) && joined;
 }
-// Search from both retained ends and replay one free bridge against live path claims.
-// Called by RouteRepair::joinGapBackward().
+// Search from both retained ends and replay one free bridge to an eligible terminal.
+// Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
 
 // Replay an already routed prefix in front of a reverse proof.
 // Called by RouteRepair::joinGapBackward() and recursively by fullSearch().

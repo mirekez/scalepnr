@@ -163,9 +163,10 @@ struct RouteRepair
                 const RepairGroundingPreemption &grounding_preemption,
                 const RepairIncomingSources &incoming_sources);
 
-    // Repair retained gaps within the routing attempt allowance.
+    // Repair retained gaps with optional wider recovery for a cut in Moving Fanouts.
     // Called by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().
-    bool run(const pnr::BackwardTraceIndex *prepared_trace = nullptr);
+    bool run(const pnr::BackwardTraceIndex *prepared_trace = nullptr,
+             bool use_moving_fanout_recovery = false);
 
     // Trace a new unbound connection or inspect a retained binding read-only.
     // Called by auditRouteCompletion(), previewUnboundNetRoute() and routeUnboundWithPolicies().
@@ -352,7 +353,9 @@ struct RouteRepair
         RouteOwnerQueries &owner_queries;
         const std::function<bool()> &cancelled;
         NodeMask reserved_terminal_joints;
+        NodeMask terminal_dsts;
         bool terminal_tail;
+        bool shared_sink_approach;
         bool debug_repair;
         size_t label_limit;
         std::vector<GapStep> steps;
@@ -362,6 +365,7 @@ struct RouteRepair
         std::map<std::tuple<int, int, int>, size_t> path_departures;
         int reached = -1;
         Wire grounding;
+        int terminal_relay = -1;
 
         // Read the selected jumps in driver-to-sink order.
         // Called by RouteRepair::run() once the search reaches the boundary.
@@ -376,7 +380,7 @@ struct RouteRepair
     // Called by RouteRepair::searchGap().
     bool joinGapBackward(GapSearch &search, const pnr::SearchPosition &anchor,
                          const pnr::ForwardRouteSearch &forward,
-                         const pnr::BackwardTraceIndex *prepared_trace);
+                         const pnr::BackwardTraceIndex *prepared_trace, int finish_dst);
     // Prepare live path claims and test the exact retained boundary.
     // Called by RouteRepair::searchGap().
     pnr::SearchStep enterGap(GapSearch &search, const pnr::SearchPosition &position,

@@ -488,7 +488,7 @@ void expectPath(const Route &route, const Route &expected)
     require(false, detail.str());
 }
 
-// Check that Repair removed both adjacent visits without disturbing the remaining jumps.
+// Check that Repair retained the driver arrival and sink departure while releasing the cut visits.
 // Called by the numbered GAP regressions after a failed Repair.
 void expectTrimmedGap(const Route &route, const Route &before)
 {
@@ -496,22 +496,47 @@ void expectTrimmedGap(const Route &route, const Route &before)
     const auto gap = std::ranges::find(route, Wire::WIRE_GAP, &Wire::type);
     const auto old_gap = std::ranges::find(before, Wire::WIRE_GAP, &Wire::type);
     require(gap != route.end() && old_gap != before.end(), "the failed Repair must retain a GAP");
-    require((gap->from_node_type == CB_NODE_SRC || gap->from_node_type == CB_NODE_LOCAL) &&
-                (gap->to_node_type == CB_NODE_DST || gap->to_node_type == CB_NODE_LOCAL),
+    require((gap->from_node_type == CB_NODE_DST || gap->from_node_type == CB_NODE_LOCAL) &&
+                (gap->to_node_type == CB_NODE_SRC || gap->to_node_type == CB_NODE_LOCAL),
             "Repair kept a boundary at the wrong side of a jump");
-    Route expected = before;
-    if (old_gap->from_node_type == CB_NODE_DST || old_gap->to_node_type == CB_NODE_SRC)
+    const auto prefix = gap - route.begin();
+    const auto suffix = route.end() - std::next(gap);
+    require(prefix && suffix, "Repair removed a surviving endpoint");
+    if (gap->from_node_type == CB_NODE_DST)
     {
-        auto first = old_gap - (old_gap->from_node_type == CB_NODE_DST);
-        auto last = std::next(old_gap);
-        while (last != before.end() && last->type != Wire::WIRE_TILE_PIN && last->from == old_gap->to)
-        {
-            if ((last++)->to != old_gap->to)
-                break;
-        }
-        expected.erase(expected.begin() + (first - before.begin()),
-                       expected.begin() + (last - before.begin()));
+        const auto &incoming = *std::prev(gap);
+        require(incoming.to == gap->from && routeLandingDst(incoming) == gap->from_node &&
+                !incoming.landing_unrouted, "the driver prefix lost its incoming JUMP");
     }
+    if (gap->to_node_type == CB_NODE_SRC)
+    {
+        const auto &outgoing = *std::next(gap);
+        require(outgoing.from == gap->to && outgoing.type == Wire::WIRE_ROUTE_EDGE &&
+                outgoing.from_node_type == CB_NODE_SRC && outgoing.from_node == gap->to_node &&
+                outgoing.owns_from, "the sink island lost its outgoing JUMP");
+    }
+    Route expected;
+    const auto driver = std::find_if(std::make_reverse_iterator(old_gap), before.rend(), [&](const Wire &wire)
+    {
+        if (gap->from_node_type == CB_NODE_DST)
+            return wire.to == gap->from && routeLandingDst(wire) == gap->from_node;
+        return wire.to == gap->from && ((wire.type == Wire::WIRE_TILE_PIN && wire.local == gap->from_node) ||
+               (wire.to_node_type == CB_NODE_LOCAL && wire.to_node == gap->from_node));
+    });
+    require(driver != before.rend(), "Repair must retain a driver-side anchor from the cut route");
+    expected.insert(expected.end(), before.begin(), driver.base());
+    const auto sink = std::find_if(std::next(old_gap), before.end(), [&](const Wire &wire)
+    {
+        if (wire.from != gap->to)
+            return false;
+        if (gap->to_node_type == CB_NODE_SRC)
+            return (wire.type == Wire::WIRE_CROSSBAR && wire.jump == gap->to_node) ||
+                   (wire.from_node_type == CB_NODE_SRC && wire.from_node == gap->to_node);
+        return (wire.type == Wire::WIRE_TILE_PIN && wire.local == gap->to_node) ||
+               (wire.from_node_type == CB_NODE_LOCAL && wire.from_node == gap->to_node);
+    });
+    require(sink != before.end(), "Repair must retain a sink-side anchor from the cut route");
+    expected.insert(expected.end(), sink, before.end());
     expectPath(route, expected);
 }
 
