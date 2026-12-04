@@ -16,7 +16,8 @@ That synthetic exit gives physical reachability to the sink.
 
 The independent physical audit reaches the sink and stays inside its limit.
 Exact GAP Repair refuses to replace the retained input approach.
-Compare both interrupted histories before and after the failed search.
+After the failed search, check the driver DST and the retained sink SRC with its outgoing jump.
+Compare both normalized histories before and after a second unsuccessful search.
 Keep the occupied foreign Grounding intact.
 Verify the leases remain attached to their registered physical owners.
 Repeat without a shared replica in the private control.
@@ -25,6 +26,5 @@ Remove the extra exit entirely in the disconnected control.
 
 ## History
 
-The fixture started with a source replacement of the retained shared terminal.
-A separate imported case exercises a real source-to-sink retained-SRC bypass.
-The cases now assert that exact Repair stays within the existing GAP.
+The fixture started with a source replacement and later gained an imported retained-SRC bypass.
+December 2026. Updated the history checks for the normalized GAP orientation.
