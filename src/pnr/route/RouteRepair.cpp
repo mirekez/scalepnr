@@ -5435,9 +5435,9 @@ bool RouteDesign::repairTaskGaps(RouteTask &task, size_t binding_index,
     BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
     const bool preserve_tree = repairKeepsSourceTree(task);
     const bool completed = repair.finish(repairTaskGapsImpl(task, binding_index, max_states, preserve_tree));
-    // A Moving caller can decline the standalone GAP search and keep routing
-    // its live prefix through the selected Moving engine.
-    if (!completed && (preserve_tree || (!moving_stage && !moving_trunks_stage && moving_input_cells.empty())))
+    const bool retry_moving_branch = preserve_tree && !inFanoutRoutingStage();
+    if (!completed && (retry_moving_branch ||
+        (!moving_stage && !moving_trunks_stage && moving_input_cells.empty())))
         queueRepairRestart(task);
     return completed;
 }
