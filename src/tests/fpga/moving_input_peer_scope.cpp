@@ -11,8 +11,6 @@
 
 namespace {
 
-// Check peer protection and same-stage routing of a displaced foreign owner.
-// Used by moving_input_peer_scope_regression in both input orders.
 void peerInputBridge(bool peer_required, bool reverse_order = false)
 {
   using routing_tests::SourceInputFixture;
@@ -131,37 +129,50 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
     require(router.preemption_protected_source_keys.empty(),
             "input protection leaked after failed repair");
   } else {
-    // Foreign transit through the exact Grounding DST is eligible.
-    // Its earlier bypass belongs to ordinary routing once GAP Repair fails.
     require(complete, "unrelated transit owner could not be preempted: " + reason);
     require(router.route_stats.preempt_success > 0,
             "unrelated transit owner was not cut");
-    require(a_route.empty() && fpga::isRouteComplete(b_route),
-            "the foreign owner retained its cut route or the requester lost Grounding");
-    require(router.repair_restart_todo.size() == 1 &&
-                router.repair_restart_todo.front().net == net_a &&
-                router.repair_restart_todo.front().to == a_sink,
-            "the foreign owner was not queued for ordinary routing in this stage");
-    std::vector<pnr::RouteDesign::RouteTask> moving_retries;
-    const auto batch = router.routeRepairRestarts("Moving destinations", 32, true,
-                                                 nullptr, moving_retries);
-    require(!batch.failed && batch.completed == 1 && router.repair_restart_todo.empty(),
-            "ordinary routing did not consume the released foreign connection");
-    const auto *rerouted = fpga::routeBindingStorage(net_a->routes.at(0));
-    require(rerouted && fpga::isRouteComplete(*rerouted) &&
-            std::any_of(rerouted->begin(), rerouted->end(), [](const auto &wire)
-            {
-              return wire.from == fpga::Coord{3, 0} && wire.jump == 106;
-            }) &&
-            f.tile({3, 0}).cb.src_busy.nodes.testBit(106) &&
-            router.pending_route_todo.empty(),
-            "ordinary routing did not finish the foreign bypass");
+    const auto matches_jump = [](const fpga::Wire &wire, fpga::Coord from,
+                                 fpga::Coord to, int entry, int src, int dst) {
+      return wire.type == fpga::Wire::WIRE_CROSSBAR && wire.from == from &&
+             wire.to == to && wire.local == entry && wire.jump == src &&
+             fpga::routeLandingDst(wire) == dst;
+    };
+    const auto matches_grounding = [](const fpga::Wire &wire, const fpga::Wire &pin,
+                                      fpga::Coord tile, int dst, int local) {
+      return wire.type == fpga::Wire::WIRE_CROSSBAR && wire.from == tile &&
+             wire.to == tile && wire.local == dst && wire.jump < 0 &&
+             pin.type == fpga::Wire::WIRE_TILE_PIN && pin.from == tile &&
+             pin.to == tile && pin.local == local;
+    };
+    require(fpga::isRouteComplete(a_route) && a_route.size() == 5 &&
+                a_route.front().from == fpga::Coord{4, 0} && a_route.front().local == 169 &&
+                matches_jump(a_route[1], {4, 0}, {3, 0}, 169, 100, 80) &&
+                matches_jump(a_route[2], {3, 0}, {2, 0}, 80, 106, 92) &&
+                matches_grounding(a_route[3], a_route[4], {2, 0}, 92, 63),
+            "foreign Repair did not preserve Takeoff and Grounding around the SRC106 bypass");
+    require(fpga::isRouteComplete(b_route) && b_route.size() == 5 &&
+                b_route.front().from == fpga::Coord{5, 0} && b_route.front().local == 169 &&
+                matches_jump(b_route[1], {5, 0}, {3, 0}, 169, 101, 81) &&
+                matches_jump(b_route[2], {3, 0}, {1, 0}, 81, 103, 90) &&
+                matches_grounding(b_route[3], b_route[4], {1, 0}, 90, 64),
+            "foreign Repair disturbed the requester's route to DST90 and LOCAL64");
+    const auto grounding = fpga::findNetOwnersByNode(f.tile({1, 0}), fpga::CB_NODE_DST, 90);
+    const auto bypass = fpga::findNetOwnersByNode(f.tile({3, 0}), fpga::CB_NODE_SRC, 106);
+    require(grounding.size() == 1 && grounding.front().net == net_b &&
+                bypass.size() == 1 && bypass.front().net == net_a &&
+                !f.tile({3, 0}).cb.src_busy.nodes.testBit(102),
+            "foreign Repair did not release the old transit or preserve exclusive ownership");
+    require(router.repair_restart_todo.empty() && router.pending_route_todo.empty(),
+            "completed foreign Repair left work in the route queues");
     require(router.preemption_protected_source_keys.size() == 1 &&
                 router.preemption_protected_source_keys.contains(retained_key),
             "input protection removed a pre-existing source key");
   }
   f.auditAll();
 }
+// Check peer protection and exact synchronous Repair of an eligible foreign transit owner.
+// Called by moving_input_peer_scope_regression() in both peer orders and the foreign control.
 
 } // namespace
 

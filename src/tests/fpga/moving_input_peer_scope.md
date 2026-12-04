@@ -1,7 +1,7 @@
 # moving_input_peer_scope
 
 Verify Moving Trunks protects other required inputs during recursive routing.
-A separate control exercises eligible foreign transit and same-stage requeue.
+A separate control exercises eligible foreign transit and synchronous Repair.
 
 ## Fixture
 
@@ -19,12 +19,12 @@ A separate control exercises eligible foreign transit and same-stage requeue.
 - Compare its live fragments with their original physical nodes.
 - Finish before the peer-case deadline.
 - Release the contested Grounding DST for the requested input in the foreign case.
-- Require exact GAP Repair to release and queue the foreign binding.
-- Drain the queue and finish the foreign route through its earlier bypass.
+- Repair from DST80 through SRC106 to DST92, preserving the foreign Takeoff and Grounding.
+- Verify exclusive ownership of the bypass and the requester's DST90 with no queued work.
 - Leave the outer protection key in place.
 - Audit registered route owners and leases.
 
 ## History
 
-Updated the foreign case to verify same-stage ordinary routing after GAP failure.
+Updated the foreign case when the corrected retained driver DST made its bypass reachable.
 Run `ctest --test-dir build-release -R '^fpga.moving_input_peer_scope$'`.
