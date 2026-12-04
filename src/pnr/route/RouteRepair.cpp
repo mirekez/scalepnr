@@ -3163,13 +3163,11 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                                     repairNode(gap.to, gap.to_node_type, gap.to_node), "reopen_sink_tile_visit");
                 continue;
             }
-            // A failed chain can extend for several JUMPs without reaching a branch.
+            // An exhausted search can have several branches and still have no route from this DST.
             // Each successful trim removes a retained departure, bounding the number of retries.
             if (use_moving_fanout_recovery && gap.from_node_type == CB_NODE_DST &&
                 !search.steps.empty() && search.steps.size() < max_states &&
                 !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
-                (size_t(search.steps.back().depth) == search.steps.size() - 1 ||
-                 std::ranges::none_of(search.steps, [](const GapStep &step) { return step.depth > 1; })) &&
                 trim_matching_cuts(gap, true))
             {
                 traceRepairDecision("gap_driver", repairNode(gap.from, gap.from_node_type, gap.from_node),

@@ -607,10 +607,10 @@ If the retained route has already used both visits to the sink-side Tile,
 Repair skips the bridge search. In Moving Fanouts it can widen the GAP past
 the last prefix entrance to that Tile and retry with one visit available.
 Other bindings keep any leases they still need from the shortened prefix.
-When the failed Moving Fanouts search reaches only first-hop leaves or follows
-a single chain of JUMPs to a dead end, reopen the preceding driver visit and
-retry. Each retry shortens the retained prefix by at least one JUMP. Stop at
-the driver LOCAL or when the search is cancelled or exhausts its state budget.
+When Moving Fanouts exhausts the available paths from the driver-side DST,
+reopen the preceding driver visit and retry, even if the failed search tried
+several branches. Each retry shortens the retained prefix by at least one JUMP.
+Stop at the driver LOCAL or when the search is cancelled or exhausts its state budget.
 If the driver prefix itself exceeds the Tile-visit limit, Moving Fanouts can
 widen the GAP before the first excess entrance and retry from the retained DST or LOCAL.
 

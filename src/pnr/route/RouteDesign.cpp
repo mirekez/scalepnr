@@ -7633,7 +7633,16 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
             {
                 std::ostringstream gaps;
                 if (hard_failure)
+                {
                     dumpGapWindowState(*fpga, *retained, gaps);
+                    for (auto *net : nets)
+                        if (std::ranges::any_of(net->routes, [&](const auto &binding)
+                            {
+                                return rtl::sameRouteSource(task->from, task->from_port,
+                                                            binding.from, binding.from_port);
+                            }))
+                            fpga::dumpNetRouteHistory(*net, gaps);
+                }
                 std::unordered_set<Tile *> audited;
                 auto boundary =
                     [&](const char *role, Coord at, int kind, int node)

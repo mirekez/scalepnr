@@ -165,7 +165,7 @@ void checkMovingReopensStalledDriverVisit()
     mesh.audit();
 }
 
-void checkMovingRewindsPastBlindCorridor()
+void checkMovingRewindsPastDeadEnds(bool branching)
 {
     Mesh mesh;
     const Coord source{1, 4}, first_visit{2, 4}, cut{3, 4};
@@ -182,6 +182,12 @@ void checkMovingRewindsPastBlindCorridor()
     mesh.jump(cut, corridor, landing_node);
     mesh.jump(corridor, last_hop, landing_node, blind_dst, 1);
     mesh.jump(last_hop, dead_end, blind_dst, landing_node, 1);
+    if (branching)
+    {
+        const Coord other_branch{5, 3};
+        mesh.jump(corridor, other_branch, landing_node, blind_dst, 2);
+        mesh.jump(other_branch, {5, 2}, blind_dst, landing_node, 2);
+    }
     const auto opening = mesh.jump(source, bypass, output_local, bypass_dst, 1, true);
     const auto arrival = mesh.jump(bypass, island, bypass_dst, landing_node, 1);
     const auto shortcut = mesh.jump(first_visit, island, landing_node, foreign_dst, 1);
@@ -216,7 +222,7 @@ void checkMovingRewindsPastBlindCorridor()
             "Moving did not release the abandoned prefix or keep the retained suffix");
     mesh.audit();
 }
-// Rewind multiple retained visits in Moving after a blind two-jump corridor.
+// Rewind multiple retained visits after every exit from a corridor or fork leads to a dead end.
 // Called by case62() to contrast ordinary Repair with Moving Fanouts recovery.
 
 void checkMovingReplacesPrefixBeforeThirdVisit()
@@ -337,7 +343,8 @@ void case62()
     checkGapDoesNotRewindPrefix(false);
     checkGapDoesNotRewindPrefix(true);
     checkMovingReopensStalledDriverVisit();
-    checkMovingRewindsPastBlindCorridor();
+    checkMovingRewindsPastDeadEnds(false);
+    checkMovingRewindsPastDeadEnds(true);
     checkMovingReplacesPrefixBeforeThirdVisit();
     checkMovingClosesLongGapToRetainedSrc();
 }
