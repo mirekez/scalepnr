@@ -8959,6 +8959,13 @@ bool RouteDesign::driverMoving(
                             }
                             projected_grounding = &grounding.ingress;
                             auto endpoint = run_backward(blocked_takeoff, projected_grounding);
+                            if (fixed_placement && !endpoint.success && !routeStageSearchCancelled())
+                            {
+                                endpoint = run_backward(blocked_takeoff, projected_grounding, true);
+                                if (endpoint.success)
+                                    PNR_LOG1("ROUT", "Moving driver fixed route found with original search direction through occupied Grounding: net='{}'",
+                                             task.net_name);
+                            }
                             projected_grounding = nullptr;
                             while (changed_count)
                             {
@@ -8975,7 +8982,7 @@ bool RouteDesign::driverMoving(
                             occupied_grounding.emplace(std::move(grounding));
                             return true;
                         };
-                        // Search one Grounding with the validated terminal and incoming lease releases.
+                        // Search one Grounding with the validated lease releases and retry the placement heading for a fixed driver.
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
                         visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, trace_occupied_grounding);

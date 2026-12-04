@@ -21,7 +21,7 @@ Deadline diagnostics preserve routing semantics.
 
 History:
 
-- Check deadline diagnostics and reroute the victim through ordinary Moving.
+- Updated to check the victim's synchronous bypass after deadline diagnostics.
 
 Coverage:
 

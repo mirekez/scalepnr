@@ -12,10 +12,10 @@ The requesting path uses the contested DST to Ground.
 The two routes can use their original sink terminals.
 
 An allowed preemption must finish the requesting connection in place.
-The call must queue the foreign binding for ordinary Moving destinations.
+The same call repairs the foreign binding through SRC20 and DST18.
 The foreign Takeoff remains leased.
 Both routes are complete when the call returns.
-Check that the ordinary dispatcher drains the queued victim.
+Check that there is no pending or restart work and that both routes own their resources.
 
 A free-Grounding control must route without preempting the foreign binding.
 Disabling preemption must prevent the cut.
@@ -27,4 +27,4 @@ A Tile ownership audit checks all live leases.
 The checks catch accidental relocation and incomplete victim repair.
 The checks also catch unnecessary or unowned cuts.
 
-History records the switch to exact GAP Repair and same-stage dispatch.
+History. Updated the unbound fixture for in-place GAP Repair from the retained DST.

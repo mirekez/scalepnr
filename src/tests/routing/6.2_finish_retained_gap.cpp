@@ -495,14 +495,15 @@ void checkMovingClosesLongGapToRetainedSrc()
     mesh.audit();
 }
 
-// Repair the sink-side visit through a different DST while keeping its outgoing JUMP.
-// Called by case62() to check both GAP boundary leases and the released internal sink path.
 void checkRepairChoosesAnotherSinkDst()
 {
     Mesh mesh;
     const Coord source{1, 4}, cut{3, 4}, relay{5, 5}, island{7, 4}, sink{9, 4};
     auto task = connection(mesh, source, sink);
-    const auto original = mesh.line({source, cut, island, sink});
+    constexpr int takeoff_joint = 44;
+    auto original = mesh.line({source, cut, island, sink});
+    mesh.tile(source).cb_type->local_src[output_local].nodes.clearBit(original[1].jump);
+    original[1] = mesh.jump(source, cut, output_local, landing_node, 0, true, takeoff_joint);
     mesh.finalize();
     const size_t binding = mesh.store(task, original);
     mesh.cut(task, binding, cut, original[2].jump);
@@ -517,6 +518,9 @@ void checkRepairChoosesAnotherSinkDst()
                 !mesh.tile(island).cb.dst_busy.nodes.testBit(landing_node) &&
                 mesh.tile(island).cb.src_busy.nodes.testBit(original[3].jump),
             "Repair did not keep the driver DST and sink SRC leases");
+    require(mesh.tile(source).cb.joint_busy.nodes.testBit(takeoff_joint) &&
+                mesh.tile(source).cb.src_busy.nodes.testBit(original[1].jump),
+            "Repair released the Takeoff that feeds the retained driver DST");
     mesh.audit();
 
     constexpr int relay_dst = 45, alternate_dst = 46;
@@ -532,6 +536,8 @@ void checkRepairChoosesAnotherSinkDst()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
+// Check Repair through an alternate sink DST while preserving the outgoing JUMP and original Takeoff.
+// Called by case62() to check both boundaries and the ownership of their surviving fragments.
 
 } // namespace
 

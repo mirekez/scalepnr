@@ -125,6 +125,44 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
                 return hop.from == fpga::Coord{7, 0} && hop.jump == 305;
               }),
           "displaced binding did not preserve its Takeoff and use the synchronous detour");
+    } else if (repairable) {
+      const auto &victim = owner->routes.at(owner_binding);
+      const auto &retained = victim.owner->wires.at(victim.route_index);
+      const auto &request = binding.owner->wires.at(binding.route_index);
+      const auto matches_jump = [](const fpga::Wire &wire, fpga::Coord from,
+                                   fpga::Coord to, int entry, int src, int dst) {
+        return wire.type == fpga::Wire::WIRE_CROSSBAR && wire.from == from &&
+               wire.to == to && wire.local == entry && wire.jump == src &&
+               fpga::routeLandingDst(wire) == dst;
+      };
+      require(router.repair_restart_todo.empty() &&
+                  fpga::isRouteComplete(retained) && retained.size() == 6 &&
+                  retained.front().from == fpga::Coord{3, 0} && retained.front().local == 169 &&
+                  matches_jump(retained[1], {3, 0}, {7, 0}, 169, 310, 600) &&
+                  matches_jump(retained[2], {7, 0}, {6, 0}, 600, 305, 750) &&
+                  matches_jump(retained[3], {6, 0}, {1, 0}, 750, 405, 700) &&
+                  retained[4].type == fpga::Wire::WIRE_CROSSBAR &&
+                  retained[4].from == fpga::Coord{1, 0} && retained[4].to == retained[4].from &&
+                  retained[4].local == 700 && retained[4].jump < 0 &&
+                  retained.back().from == fpga::Coord{1, 0} && retained.back().local == 63,
+              "displaced DST owner did not preserve Takeoff and Grounding through SRC305 and SRC405");
+      require(request.size() == 4 &&
+                  request.front().from == fpga::Coord{7, 0} && request.front().local == 141 &&
+                  matches_jump(request[1], {7, 0}, {5, 0}, 141, 200, 500) &&
+                  request[2].type == fpga::Wire::WIRE_CROSSBAR &&
+                  request[2].from == fpga::Coord{5, 0} && request[2].to == request[2].from &&
+                  request[2].local == 500 && request[2].jump < 0 &&
+                  request.back().from == fpga::Coord{5, 0} && request.back().local == 87,
+              "displaced DST Repair disturbed the requester's route through DST500");
+      const auto grounded = fpga::findNetOwnersByNode(f.tile({5, 0}), fpga::CB_NODE_DST, 500);
+      const auto driver = fpga::findNetOwnersByNode(f.tile({7, 0}), fpga::CB_NODE_DST, 600);
+      const auto sink = fpga::findNetOwnersByNode(f.tile({1, 0}), fpga::CB_NODE_DST, 700);
+      require(grounded.size() == 1 && grounded.front().net == f.signal &&
+                  driver.size() == 1 && driver.front().net == owner &&
+                  sink.size() == 1 && sink.front().net == owner &&
+                  !f.tile({5, 0}).cb.src_busy.nodes.testBit(400) &&
+                  !f.tile({7, 0}).cb.src_busy.nodes.testBit(300),
+              "DST Repair changed an exclusive owner or retained the displaced transit");
     } else {
       require(owner_sink->wires.empty() || owner_sink->wires.front().empty(),
           "exhausted Repair retained part of the displaced binding");
@@ -144,21 +182,6 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
       f.auditAll();
 
       std::vector<pnr::RouteDesign::RouteTask> moving_source_retries;
-      if (repairable) {
-        const auto completed = router.routeRepairRestarts("Moving destinations", 64, true, nullptr,
-                                                         moving_source_retries);
-        const auto &victim = owner->routes.at(owner_binding);
-        const auto &restored = victim.owner->wires.at(victim.route_index);
-        require(!completed.failed && completed.attempted == 1 && completed.completed == 1 &&
-                router.repair_restart_todo.empty() && fpga::isRouteComplete(restored) &&
-                std::any_of(restored.begin(), restored.end(), [](const auto &hop) {
-                  return hop.from == fpga::Coord{7, 0} && hop.jump == 305;
-                }) && fpga::isRouteComplete(binding.owner->wires[binding.route_index]),
-            "ordinary routing did not use the free bypass around the occupied GAP start");
-        f.auditAll();
-        return;
-      }
-
       std::string failure;
       try {
         router.routeRepairRestarts("Moving destinations", 64, true, nullptr,
@@ -180,8 +203,8 @@ void runSourceExitCase(bool busy_src, bool protected_owner, bool repairable) {
   }
   f.auditAll();
 }
-// Verify the requester and the protected, repaired, or requeued owner after the cut.
-// Called by moving_source_exit_preemption_regression() for SRC and DST controls.
+// Verify the requester, exact DST detour, and restart when a displaced owner has no bypass.
+// Called by moving_source_exit_preemption_regression() for repairable, blocked and protected SRC and DST controls.
 } // namespace
 
 // Exercise protected, repairable and unreachable transit owners at the selected exit.

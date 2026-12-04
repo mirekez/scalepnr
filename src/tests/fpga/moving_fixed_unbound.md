@@ -12,9 +12,9 @@ The bypass reaches a different DST in the next Tile.
 Both routes can then continue to their original sinks.
 
 Moving must complete the requesting route after the cut.
-It queues the displaced net when the requester holds its GAP origin.
-Ordinary Moving destinations leases the victim’s original Takeoff again.
-Its repaired route must own the bypass resources.
+Repair the victim from its retained DST through SRC20 and DST18.
+The original Takeoff and Grounding remain leased.
+The victim owns the bypass and the requester owns the contested DST.
 The pending work list stays empty.
 
 The free-Grounding control completes without cutting the victim.
@@ -27,4 +27,4 @@ An ownership audit covers each Tile after the call.
 The audit exposes missing leases, orphan leases, and conflicting owners.
 A successful result must include a complete sink route.
 
-History records the switch from deferred to blocking victim repair.
+History. Updated the blocking Repair check for the bypass from the retained DST.

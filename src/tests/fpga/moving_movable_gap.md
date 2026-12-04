@@ -18,8 +18,8 @@ Checks
 - Leave the original movable flag and source placement intact.
 - Reject the occupied path when preemption is disabled.
 - Preserve a protected foreign connection.
-- Repair the cut victim immediately through its free bypass.
-- Keep the victim’s original Takeoff, exact sink and terminal lease.
+- Complete the victim's SRC20 bypass during the Moving call.
+- Keep the victim's original Takeoff and Grounding with no queued restart.
 - Verify the same eligibility from direct and batch dispatch.
 - Keep unrelated nodes in the approach free.
 - Audit all retained leases and their owners.
@@ -27,4 +27,4 @@ Checks
 
 History
 
-- Assert immediate exact Repair when the victim’s retained GAP still has a bypass.
+- Updated the direct and batch cases to check synchronous GAP Repair.

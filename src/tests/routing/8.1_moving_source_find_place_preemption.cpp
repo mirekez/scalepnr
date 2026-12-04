@@ -471,10 +471,7 @@ void checkPlacedDriverReroutesTrunk()
     mesh.audit();
 }
 
-// Recover the fixed driver route when its new heading exhausts the fast trace in a cycle.
-// Called by case81().
-// Each directed hop needs numeric connections between the exact lanes of consecutive Tiles.
-void checkFixedDriverSearchRetriesOriginalHeading()
+void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_grounding)
 {
     Mesh mesh;
     const Coord old{0, 4}, selected{8, 3}, relay{0, 3}, fork{1, 3}, sink{2, 2};
@@ -484,6 +481,7 @@ void checkFixedDriverSearchRetriesOriginalHeading()
     auto task = connection(mesh, old, sink);
     mesh.packable(selected);
     const auto expected = mesh.line({selected, relay, fork, sink});
+    const auto owner = occupied_grounding ? std::optional{occupyJump(mesh, expected[3])} : std::nullopt;
     constexpr int cycle_lanes = 4;
     constexpr int wrong_arrival = landing_node + cycle_lanes;
     mesh.jump(cycle.front(), fork, landing_node, wrong_arrival);
@@ -495,26 +493,36 @@ void checkFixedDriverSearchRetriesOriginalHeading()
                           landing_node + outgoing, outgoing);
     mesh.finalize();
 
+    mesh.router.route_preemption_enabled = occupied_grounding;
     const auto before = work(Engine::moving_trunk);
     std::string reason;
-    require(mesh.router.moveUnfinishedTrunk(task, nullptr, &reason), reason);
+    const bool completed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    require(completed, reason);
     require(task.from->coord == selected, "retrying the original heading changed the fixed driver");
     require(work(Engine::moving_trunk) - before > 10000,
             "the fixed heading should spend its allowance on the disconnected cycle");
     expectPath(mesh.route(task), expected);
+    if (owner)
+    {
+        require(mesh.router.route_stats.preempt_success == 1,
+                "the occupied Grounding was not cut exactly once");
+        expectPath(mesh.route(owner->task), owner->bypass);
+    }
     mesh.audit();
 }
+// Recover the fixed driver after its new heading exhausts the trace at a free or occupied Grounding.
+// Called by case81() to verify the original-heading route and blocking transit Repair.
+// Each directed hop connects the individual lanes at two distinct Tiles.
 
 } // namespace
 
-// Check Takeoff from alternate lanes, movable clusters and preemptible endpoints.
-// Used by runRoutingEngineRegression() for 8.1_moving_source_find_place_preemption.
 void case81()
 {
     checkDriverPlacement(false);
     checkDriverPlacement(true);
     checkPlacedDriverReroutesTrunk();
-    checkFixedDriverSearchRetriesOriginalHeading();
+    checkFixedDriverSearchRetriesOriginalHeading(false);
+    checkFixedDriverSearchRetriesOriginalHeading(true);
     checkAlternateDriverLane();
     checkDriverLaneWithSharedGrounding();
     checkTransitTakeoff();
@@ -524,5 +532,7 @@ void case81()
     checkConstTakeoff(false);
     checkDistributedConstMoveScope();
 }
+// Check Takeoff from alternate lanes, movable clusters and preemptible endpoints.
+// Used by runRoutingEngineRegression() for 8.1_moving_source_find_place_preemption.
 
 } // namespace routing_engines

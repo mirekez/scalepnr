@@ -365,6 +365,7 @@ struct RouteRepair
         std::map<std::tuple<int, int, int>, size_t> path_departures;
         int reached = -1;
         Wire grounding;
+        std::vector<Wire> typed_grounding;
         int terminal_relay = -1;
 
         // Read the selected jumps in driver-to-sink order.

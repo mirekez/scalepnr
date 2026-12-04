@@ -71,14 +71,56 @@ void checkLastIslandVisit(bool retain_third_visit)
 // Verify that a wrong island DST cannot consume the entrance needed to reach the retained SRC.
 // Called by case62LastIslandVisit() with one or two island returns in the retained tail.
 
+void checkExcessRetainedSuffixVisit()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{1, 4}, cut{2, 4}, island{3, 4}, crowded{4, 4}, sink{7, 4};
+    const Coord first_relay{4, 3}, second_relay{5, 4}, third_relay{4, 5};
+    constexpr int second_dst = 41, third_dst = 42, fourth_dst = 43;
+    const auto task = connection(mesh, source, sink);
+    const auto takeoff = mesh.jump(source, cut, output_local, landing_node, 0, true);
+    const auto old_exit = mesh.jump(cut, island, landing_node);
+    Route original{mesh.pin(source, output_local, true), takeoff, old_exit,
+                   mesh.jump(island, crowded, landing_node),
+                   mesh.jump(crowded, first_relay, landing_node),
+                   mesh.jump(first_relay, crowded, landing_node, second_dst, 1),
+                   mesh.jump(crowded, second_relay, second_dst),
+                   mesh.jump(second_relay, crowded, landing_node, third_dst, 1),
+                   mesh.jump(crowded, third_relay, third_dst),
+                   mesh.jump(third_relay, crowded, landing_node, fourth_dst, 1),
+                   mesh.jump(crowded, sink, fourth_dst)};
+    mesh.ground(original, sink, landing_node);
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, old_exit.jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(old_exit.jump);
+    const auto replacement = mesh.jump(cut, first_relay, landing_node, landing_node, 1);
+    mesh.finalize();
+
+    require(RouteRepair(*task.net, binding, {}, 256, 20, {}, {}, {})
+                .run(nullptr, /*use_moving_fanout_recovery=*/true),
+            "Moving Fanouts could not remove the excess visit in the retained suffix");
+    Route expected{original.front(), takeoff, replacement};
+    expected.insert(expected.end(), original.begin() + 5, original.end());
+    const auto &repaired = mesh.route(task);
+    require(isRouteComplete(repaired), "the suffix recovery left an open GAP");
+    expectPath(repaired, expected);
+    require(!mesh.tile(crowded).cb.dst_busy.nodes.testBit(landing_node),
+            "the removed first visit still holds its DST lease");
+    mesh.audit();
+}
+// Rebuild past an excess sink-side visit and keep the remaining three visits.
+// Called by case62LastIslandVisit() for Moving Fanouts recovery.
+
 } // namespace
 
 void case62LastIslandVisit()
 {
     checkLastIslandVisit(false);
     checkLastIslandVisit(true);
+    checkExcessRetainedSuffixVisit();
 }
-// Compare the same GAP detour when a third entrance completes the route and when a fourth would be needed.
+// Compare GAP repairs with an available third visit, a blocked fourth and an excess retained visit.
 // Called by runRoutingEngineRegression() for 6.2_repair_keeps_last_island_visit.
 
 } // namespace routing_engines

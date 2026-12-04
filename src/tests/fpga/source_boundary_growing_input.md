@@ -18,7 +18,7 @@ Run the production Moving Trunks task.
 Verify the register moves to the CE-compatible bank.
 Complete its data path and its control connection.
 Require a real preemption instead of inferring one from placement.
-Find repaired victims by their distinct bypass SRCs.
+Find repaired victims by their distinct bypass SRCs and original sink DSTs.
 Check that every victim route is complete when the task returns.
 Verify the old transit SRC is free and the new route leases its original Takeoff.
 Audit the moved route against its physical source and sink.
@@ -26,5 +26,5 @@ Audit all remaining lease and binding registrations.
 
 ## History
 
-Check the released owner after ordinary Moving Trunks follows its bypass.
-Require the queue to contain only the displaced transit nets.
+Updated the growing-input control for the synchronous bypass from the retained driver DST.
+Require the queue to be empty after the repair.

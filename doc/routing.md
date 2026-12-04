@@ -615,10 +615,14 @@ the last prefix entrance to that Tile and retry with one visit available.
 Other bindings keep any leases they still need from the shortened prefix.
 When Moving Fanouts exhausts the paths from the driver-side DST or a transit
 LOCAL, reopen the preceding retained fragment and retry. A transit LOCAL can
-reopen to the DST that feeds it in the same Tile. Each retry searches from an earlier point in the connected prefix. Stop at the driver output pin, cancellation or the state budget.
-If the prefix and sink tail together exceed the Tile-visit limit, Moving
-Fanouts removes the last prefix entrance to the crowded Tile and retries.
-The stored prefix is shortened once a replacement bridge succeeds.
+reopen to the DST that feeds it in the same Tile. Each retry searches from an
+earlier point while the stored prefix stays leased. Stop at the driver output
+pin, cancellation or the state budget. Shorten the prefix when a bridge succeeds.
+If a retained visit exceeds the Tile-visit limit, Moving Fanouts first tries
+an earlier prefix entrance. If the excess is in the tail and no prefix visit
+can be removed, Repair widens the GAP through the first complete visit to
+that Tile in the tail. The next search joins at the outgoing SRC of a later
+Tile or at the retained sink LOCAL.
 
 Backward Docking keeps two masks on the stack of the first active entrance
 to each Tile. SRCs and DSTs share one bank, and the typed bridge walk tracks

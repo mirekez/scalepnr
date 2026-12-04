@@ -21,6 +21,7 @@ using namespace fpga;
 namespace pnr
 {
 
+#ifdef SCALEPNR_ROUTE_DESIGN_DUMP
 void dumpGapWindowState(Device &device, const std::vector<Wire> &route, std::ostream &out)
 {
     const auto gap = std::ranges::find(route, Wire::WIRE_GAP, &Wire::type);
@@ -67,6 +68,7 @@ void dumpGapWindowState(Device &device, const std::vector<Wire> &route, std::ost
 // Record the complete retained route and exact packing reservations in its failure window.
 // Called by RouteDesign::failRouting() for hard failures with a retained GAP.
 // Route order, fragment ownership, and reservations across Tiles cannot be recovered from one mask.
+#endif
 
 // Diagnostic only: exhaust focus positions using the same cluster orders and preview legality as Moving.
 // Called by dumpFailurePlacementMap().

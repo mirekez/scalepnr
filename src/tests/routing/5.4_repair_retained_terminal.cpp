@@ -135,8 +135,80 @@ static void checkSaturatedSinkVisit()
 // Reopen the last retained entrance to leave capacity for the sink pin.
 // Called by case54RetainedTerminal().
 
-// Exercise free and occupied exact GAP paths into a retained Grounding.
-// Called by runRoutingEngineRegression() for 5.4_repair_retained_terminal.
+static void checkSharedLandingWithLongGrounding()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord driver{2, 4}, cut{4, 4}, relay{1, 5}, second_relay{1, 6}, sink{8, 4};
+    constexpr int shared_dst = 41;
+    constexpr std::array joints{50, 51, 52, 53};
+    auto task = connection(mesh, driver, sink);
+    auto &sibling_sink = mesh.cell(sink, "sibling", {{"I0", false}}, false, "LUT6", 7);
+    mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I0", 7}].setBit(secondary_local);
+    mesh.net(*task.from, "O", sibling_sink, "I0", "request");
+    auto sibling = mesh.task(*task.net, *task.from, sibling_sink);
+
+    const Route original = mesh.line({driver, cut, sink});
+    const auto into_relay = mesh.jump(cut, relay, landing_node, landing_node, 1);
+    const auto follow_sibling = mesh.jump(relay, second_relay, landing_node);
+    const auto into_sink = mesh.jump(second_relay, sink, landing_node, shared_dst, 1);
+    Route donor{original[0], original[1], into_relay, follow_sibling, into_sink};
+    donor[0].shared = donor[1].shared = true;
+    donor[2].pos = pnr::route_detail::ROUTE_POS_FORK;
+    donor[2].owns_dst = false;
+    mesh.ground(donor, sink, shared_dst, secondary_local);
+    mesh.arc(sink, CB_NODE_DST, shared_dst, CB_NODE_JOINT, joints[0]);
+    mesh.arc(sink, CB_NODE_JOINT, joints[0], CB_NODE_JOINT, joints[1]);
+    mesh.arc(sink, CB_NODE_JOINT, joints[1], CB_NODE_JOINT, joints[2]);
+    mesh.arc(sink, CB_NODE_JOINT, joints[2], CB_NODE_JOINT, joints[3]);
+    mesh.arc(sink, CB_NODE_JOINT, joints[3], CB_NODE_LOCAL, input_local);
+    mesh.jump(relay, {3, 5}, landing_node);
+    for (int x = 3; x < 9; ++x)
+        mesh.jump({x, 5}, {x + 1, 5}, landing_node);
+
+    const size_t binding = mesh.store(task, original);
+    Route donor_tail(donor.begin() + 2, donor.end());
+    pnr::route_detail::fillTilePinEndpoint(donor_tail.back(), sibling_sink,
+                                          sibling.to_port, TILE_PIN_INPUT);
+    require(pnr::commitPreparedRoute(donor_tail), "could not connect the sibling branch");
+    const size_t donor_offset = sibling_sink.wires.size();
+    auto &donor_route = sibling_sink.wires.emplace_back(donor.begin(), donor.begin() + 2);
+    donor_route.insert(donor_route.end(), donor_tail.begin(), donor_tail.end());
+    const size_t donor_binding = attachNetRoute(*sibling.net, sibling_sink, donor_offset,
+                                                sibling.from, sibling.to, sibling.from_port,
+                                                sibling.to_port, sibling.net_name);
+    registerNetRouteTiles(*sibling.net, donor_route, donor_binding);
+    mesh.cut(task, binding, cut, original[2].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[2].jump);
+    mesh.finalize();
+
+    require(RouteRepair(*task.net, binding, {}, 8, 30, {}, {}, {})
+                .run(nullptr, /*use_moving_fanout_recovery=*/true),
+            "GAP Repair missed the four-JOINT Grounding from a shared landing");
+    const Route wanted{original[0], original[1], into_relay, follow_sibling, into_sink,
+                       original.back()};
+    expectPath(mesh.route(task), wanted);
+    expectPath(mesh.route(sibling), donor);
+    const auto &repaired = mesh.route(task);
+    require(repaired.size() >= 6, "the repaired route omitted its terminal fragments");
+    const auto grounding = repaired.end() - 6;
+    require(grounding->type == Wire::WIRE_ROUTE_EDGE &&
+            grounding->from_node_type == CB_NODE_DST && grounding->from_node == shared_dst,
+            "Grounding began at a different DST");
+    for (size_t i = 0; i < joints.size(); ++i)
+        require(grounding[i].type == Wire::WIRE_ROUTE_EDGE &&
+                grounding[i].to_node_type == CB_NODE_JOINT && grounding[i].to_node == joints[i],
+                "the repaired route lost a Grounding JOINT");
+    require(grounding[4].to_node_type == CB_NODE_LOCAL && grounding[4].to_node == input_local,
+            "the repaired Grounding did not reach the retained input LOCAL");
+    mesh.audit();
+    require(discardNetBranch(*sibling.net, donor_binding), "could not release the donor branch");
+    expectPath(mesh.route(task), wanted);
+    mesh.audit();
+}
+// Repair a retained input through four free JOINTs from a same-source route's landing.
+// Called by case54RetainedTerminal().
+
 void case54RetainedTerminal()
 {
     checkRetainedTerminal(false);
@@ -144,6 +216,9 @@ void case54RetainedTerminal()
     checkDetourOutsideGroundingWindow(false);
     checkDetourOutsideGroundingWindow(true);
     checkSaturatedSinkVisit();
+    checkSharedLandingWithLongGrounding();
 }
+// Exercise free, occupied and shared exact GAP approaches to retained Grounding.
+// Called by runRoutingEngineRegression() for 5.4_repair_retained_terminal.
 
 } // namespace routing_engines
