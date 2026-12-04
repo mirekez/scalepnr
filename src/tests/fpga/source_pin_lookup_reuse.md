@@ -17,7 +17,7 @@ Check that the lookup scope starts empty.
 Require the source connection and its CE input to complete.
 Verify the physical source and sink identities.
 Require a real cut through a registered transit owner.
-Recognize cut victims by their repaired bypass routes.
+Verify each repaired bypass from the retained driver DST to the original Grounding.
 Require all victims to be complete at return.
 Check that the replaced transit SRC was released.
 Require pin lookup hits to exceed the configured multiple of misses.
@@ -26,5 +26,5 @@ Audit the live binding and lease registries.
 
 ## History
 
-Verify the pin cache after ordinary Moving Trunks routes the released net.
-Require the queue to contain only the displaced transit nets.
+Updated the pin lookup case to check synchronous Repair during the same call.
+Require the queue to be empty when the call returns.

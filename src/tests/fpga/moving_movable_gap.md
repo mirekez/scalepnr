@@ -18,8 +18,8 @@ Checks
 - Leave the original movable flag and source placement intact.
 - Reject the occupied path when preemption is disabled.
 - Preserve a protected foreign connection.
-- Dispatch the released victim through ordinary Moving destinations.
-- Ordinary routing leases the victim’s original Takeoff again.
+- Complete the victim's SRC20 bypass during the Moving call.
+- Keep the victim's original Takeoff and Grounding with no queued restart.
 - Verify the same eligibility from direct and batch dispatch.
 - Keep unrelated nodes in the approach free.
 - Audit all retained leases and their owners.
@@ -27,4 +27,4 @@ Checks
 
 History
 
-- Assert same-stage dispatch when the requester holds the victim’s GAP origin.
+- Updated the direct and batch cases to check synchronous GAP Repair.

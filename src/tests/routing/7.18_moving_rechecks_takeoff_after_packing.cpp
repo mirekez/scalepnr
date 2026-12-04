@@ -72,13 +72,20 @@ void case718()
     expectPath(mesh.route(trigger), expected);
     expectPath(mesh.route(sibling), new_sibling);
     expectPath(mesh.route(stable), trunk);
-    routeReleasedTransit(mesh, unrelated, foreign_bypass, true);
-    expectPath(mesh.route(trigger), expected);
+    expectPath(mesh.route(unrelated), foreign_bypass);
+    const auto grounded = findNetOwnersByNode(mesh.tile(selected), CB_NODE_DST, landing_node);
+    const auto bypass = findNetOwnersByNode(mesh.tile(foreign_source), CB_NODE_SRC, foreign_bypass[1].jump);
+    require(grounded.size() == 1 && grounded.front().net == &signal &&
+                bypass.size() == 1 && bypass.front().net == &external &&
+                !mesh.tile(selected).cb.src_busy.nodes.testBit(foreign_path[2].jump),
+            "the synchronous bypass did not preserve the new Grounding and release the old transit");
+    require(router.repair_restart_todo.empty() && router.pending_route_todo.empty(),
+            "the completed foreign bypass left routing work queued");
     require(router.route_stats.preempt_success == 1,
             "the rejected placement must leave its Takeoff owner intact");
     mesh.audit();
 }
-// Continue at the next Takeoff when the packed position protects a transit owner.
+// Continue at the next Takeoff after packing and verify the exact foreign Repair bypass.
 // Called by runRoutingEngineRegression() for 7.18_moving_rechecks_takeoff_after_packing.
 
 } // namespace routing_engines

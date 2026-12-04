@@ -17,8 +17,8 @@ Checks
 - Complete the retained connection when a free path exists.
 - Try a free alternate before cutting a foreign transit.
 - Keep protected and preemption-disabled controls blocked.
-- Queue the released victim and reroute its bypass during Moving destinations.
-- Verify ordinary routing leases the victim’s original Takeoff again.
+- Repair the victim through SRC20 and DST18 during the Moving call.
+- Preserve its original Takeoff and Grounding with no queued restart.
 - Exercise direct wire routing and Moving batch dispatch.
 - On failure retain the source-connected prefix.
 - Reject any attempt to cut an occupied upstream SRC.
@@ -27,4 +27,4 @@ Checks
 
 History
 
-- Fixed-sink repair uses wire routing. Destination relocation searches for a new sink.
+- Updated the wire-routing fixture when corrected GAP boundaries opened the synchronous bypass.

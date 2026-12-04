@@ -1014,8 +1014,6 @@ void moving_skips_inputs_completed_while_queued()
     }
 }
 
-// Run ordinary Moving for one victim whose exact GAP could not be repaired.
-// Called by the fixed destination, unbound destination and branch Takeoff fixtures.
 void routeReleasedMovingVictim(pnr::RouteDesign &router, rtl::Net &victim)
 {
     require(router.repair_restart_todo.size() == 1 &&
@@ -1027,9 +1025,43 @@ void routeReleasedMovingVictim(pnr::RouteDesign &router, rtl::Net &victim)
     require(!batch.failed && retries.empty() && router.repair_restart_todo.empty(),
             "ordinary Moving could not dispatch the displaced transit");
 }
+// Run ordinary Moving for one victim whose exact GAP could not be repaired.
+// Called by moving_branch_takeoff_preemption().
 
-// Check explicit wire routing repairs retained gaps and any cut victim.
-// Used by fixed destination, movable gap, deadline, and aggregate Moving tests.
+void expectInPlaceMovingVictimRepair(ForwardMovingMesh &mesh, pnr::RouteDesign &router,
+                                     rtl::Net &victim, rtl::Net &requester,
+                                     const std::vector<fpga::Wire> &before)
+{
+    const auto *repaired = fpga::routeBindingStorage(victim.routes.front());
+    const auto matches_jump = [](const fpga::Wire &wire, int from, int to,
+                                 int entry, int src, int dst)
+    {
+        return wire.type == fpga::Wire::WIRE_CROSSBAR &&
+               wire.from == fpga::Coord{from, 0} && wire.to == fpga::Coord{to, 0} &&
+               wire.local == entry && wire.jump == src && fpga::routeLandingDst(wire) == dst;
+    };
+    require(repaired && fpga::isRouteComplete(*repaired) && repaired->size() == 6 &&
+                sameFragment(repaired->front(), before.front()) &&
+                matches_jump((*repaired)[1], 4, 1, before.front().local, 15, 17) &&
+                matches_jump((*repaired)[2], 1, 2, 17, 20, 18) &&
+                matches_jump((*repaired)[3], 2, 5, 18, 13, 19) &&
+                (*repaired)[4].type == fpga::Wire::WIRE_CROSSBAR &&
+                (*repaired)[4].from == fpga::Coord{5, 0} && (*repaired)[4].to == (*repaired)[4].from &&
+                (*repaired)[4].local == 19 && (*repaired)[4].jump < 0 &&
+                sameFragment(repaired->back(), before.back()),
+            "in-place Repair did not preserve the victim endpoints and take the SRC20 bypass");
+    const auto grounding = fpga::findNetOwnersByNode(mesh.tile(3), fpga::CB_NODE_DST, 9);
+    const auto bypass = fpga::findNetOwnersByNode(mesh.tile(1), fpga::CB_NODE_SRC, 20);
+    require(grounding.size() == 1 && grounding.front().net == &requester &&
+                bypass.size() == 1 && bypass.front().net == &victim &&
+                !mesh.tile(1).cb.src_busy.nodes.testBit(12) &&
+                !mesh.tile(3).cb.src_busy.nodes.testBit(13) &&
+                router.repair_restart_todo.empty() && router.pending_route_todo.empty(),
+            "in-place Repair disturbed the requester's Grounding or left displaced transit behind");
+}
+// Verify the exact retained Takeoff, synchronous bypass, Grounding and exclusive leases.
+// Called by moving_fixed_destination_repairs_retained_gap() and moving_fixed_unbound_preemption().
+
 void moving_fixed_destination_repairs_retained_gap(
     bool blocked, bool transit = false, bool preempt = true,
     bool protect = false, bool alternate = false, bool focused = false,
@@ -1261,17 +1293,7 @@ void moving_fixed_destination_repairs_retained_gap(
     require(router.moving_focus_inst == (focused ? &sink : nullptr),
             "fixed repair leaked its focus into the next task");
     if (should_cut)
-    {
-        routeReleasedMovingVictim(router, victim);
-        const auto *repaired_victim = fpga::routeBindingStorage(victim.routes.front());
-        require(repaired_victim && fpga::isRouteComplete(*repaired_victim) &&
-                    !fpga::hasRouteGaps(*repaired_victim) &&
-                    mesh.tile(4).cb.src_busy.nodes.testBit(15) &&
-                    mesh.tile(1).cb.src_busy.nodes.testBit(20) &&
-                    mesh.tile(2).cb.dst_busy.nodes.testBit(18) &&
-                    router.pending_route_todo.empty(),
-                "fixed repair did not finish the cut victim through its bypass");
-    }
+        expectInPlaceMovingVictimRepair(mesh, router, victim, net, victim_before.front());
 
     else if (transit)
     {
@@ -1340,9 +1362,9 @@ void moving_fixed_destination_repairs_retained_gap(
                     mesh.tile(x).pin_state.leased_nodes == NodeMask{},
                 "fixed routing cleanup leaked leases");
 }
+// Check explicit wire routing and the exact repair of retained destinations and their victims.
+// Called by moving_movable_gap_preemption() and fixed-destination, deadline and aggregate test modes.
 
-// Moving dispatch repairs preempted islands before assigning a relocation
-// focus. A movable load needs the same Grounding eligibility as a fixed load.
 void moving_movable_gap_preemption()
 {
     for (bool focused : {false, true}) {
@@ -1351,13 +1373,15 @@ void moving_movable_gap_preemption()
         moving_fixed_destination_repairs_retained_gap(false, true, true, false, true, focused, 1, false);
         moving_fixed_destination_repairs_retained_gap(false, true, false, false, false, focused, 1, false);
         moving_fixed_destination_repairs_retained_gap(false, true, true, true, false, focused, 1, false);
-        // An eligible transit must be cut and requeued, preserving its takeoff.
+        // An eligible transit uses its retained Takeoff and private bypass.
         moving_fixed_destination_repairs_retained_gap(false, true, true, false, false, focused, 1, false);
         // Exercise the production batch boundary too: successful repair must
         // retire this task rather than throw before any relocation is tried.
         moving_fixed_destination_repairs_retained_gap(false, true, true, false, false, focused, 2, false);
     }
 }
+// Exercise movable-load Grounding eligibility before assigning a relocation focus.
+// Called by the movable_gap and aggregate Moving test modes.
 
 // Check exact GAP Repair across replicas that may share the same physical source.
 // Called by the gap_source_aliases and aggregate Moving test dispatchers.
@@ -1482,8 +1506,6 @@ void fanout_search_stack_retains_each_level()
             "relocation did not reset the search target");
 }
 
-// Check in-place Moving when the sink CB DST needs Grounding preemption.
-// Used by the fixed unbound, fixed seed promotion, and movable unbound cases.
 void moving_fixed_unbound_preemption(bool alternate, bool preempt, bool protect,
                                     bool promoted_seed = false, bool fixed_load = true)
 {
@@ -1578,16 +1600,7 @@ void moving_fixed_unbound_preemption(bool alternate, bool preempt, bool protect,
     require(!router.moving_focus_inst, "unbound completion leaked its temporary focus");
     require(router.pending_route_todo.empty(), "unbound completion deferred victim repair");
     if (cut)
-    {
-        routeReleasedMovingVictim(router, victim);
-        const auto *repaired = fpga::routeBindingStorage(victim.routes.front());
-        require(repaired && fpga::isRouteComplete(*repaired) &&
-                    !fpga::hasRouteGaps(*repaired) &&
-                    mesh.tile(4).cb.src_busy.nodes.testBit(15) &&
-                    mesh.tile(1).cb.src_busy.nodes.testBit(20) &&
-                    mesh.tile(2).cb.dst_busy.nodes.testBit(18),
-                "unbound completion did not repair the victim through its bypass");
-    }
+        expectInPlaceMovingVictimRepair(mesh, router, victim, net, before);
 
     else
     {
@@ -1614,6 +1627,8 @@ void moving_fixed_unbound_preemption(bool alternate, bool preempt, bool protect,
                     mesh.tile(x).cb.local_busy.nodes == NodeMask{} && mesh.tile(x).cb.joint_busy.nodes == NodeMask{},
                 "unbound fixed fixture leaked leases after cleanup");
 }
+// Check in-place Moving and synchronous victim Repair when the sink DST needs preemption.
+// Called by the fixed_unbound, fixed_seed_promotion, movable_unbound and aggregate Moving test modes.
 
 void fanout_multilevel_search_resumes_after_dead_child(bool alternative,
                                                        bool near_target = false)
