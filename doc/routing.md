@@ -270,10 +270,10 @@ which has a standard allowance of 20,000 states.
      the reverse search. If this proves the retained island unreachable,
      close that search branch. If the probe
      reaches its bound, the usual search remains available.
-     After leaving the retained prefix through a free jump, skip each free
-     arrival inside the window that lies outside the target arrival's proved
-     closed free component. An incomplete reverse probe leaves the usual
-     search available.
+     After leaving the retained prefix through a free jump, Repair can skip a
+     free arrival outside the union of the closed components of every
+     compatible DST at the retained SRC. If any component probe is incomplete,
+     the forward search continues with the usual checks.
      When the anchor is the sole join, the
      last reverse hop checks its exact Tile and DST. The forward engine checks
      each jump and its ownership before Repair inserts the replacement.
