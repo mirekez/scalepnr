@@ -4348,12 +4348,17 @@ bool RouteDesign::BlockingRouteRepair::finish(bool completed)
         if (index >= net.routes.size())
             continue;
         auto &binding = net.routes[index];
+        const auto *route = fpga::routeBindingStorage(binding);
         RouteTask task{.from = binding.from, .to = binding.to, .net = &net,
                        .from_port = binding.from_port, .to_port = binding.to_port,
                        .net_name = binding.route_name,
-                       .fanout = routeNeedsFanoutRepair(fpga::routeBindingStorage(binding)),
+                       .fanout = routeNeedsFanoutRepair(route),
                        .endpoints_prepared = true};
-        if (router.routeTaskIsComplete(task) || router.repairRestartQueued(task))
+        if (router.routeTaskIsComplete(task))
+            continue;
+        // A queued Fanouts binding can suffer another cut in its surviving prefix.
+        if (router.repairRestartQueued(task) &&
+            !(router.inFanoutRoutingStage() && route && fpga::hasRouteGaps(*route)))
             continue;
         if (!router.route_stage_failed)
         {

@@ -229,7 +229,7 @@ void checkRestart(bool fanouts, bool sole_trunk = false)
 // Check the stage scheduler after the only retained GAP bridge is removed.
 // Called by case51() for Basic and Fanouts.
 
-static void checkFanoutKeepsTrunk(bool moving, bool cut_route)
+static void checkFanoutKeepsTrunk(bool moving, bool cut_route, bool already_queued = false)
 {
     Mesh mesh;
     const Coord source{1, 2}, fork{2, 2}, cut{4, 4}, sink{7, 4};
@@ -267,8 +267,19 @@ static void checkFanoutKeepsTrunk(bool moving, bool cut_route)
     bool failed = false;
     try
     {
-        failed = cut_route ? !mesh.router.repairCutRoute(branch, id, moving) :
-            !mesh.router.routeTaskOrFail(branch, "Fanouts routing", 1, false, false, true);
+        if (already_queued)
+        {
+            mesh.router.repair_restart_todo.push_back(branch);
+            pnr::RouteDesign::BlockingRouteRepair repair(mesh.router, trunk, false);
+            mesh.router.rememberCutRoute(*branch.net, id);
+            require(repair.finish(true), "the completed requester did not survive the repeated cut");
+            require(mesh.router.repair_restart_todo.size() == 1, "a repeated cut queued a duplicate retry");
+            require(!fpga::hasRouteGaps(mesh.route(branch)), "a pending retry hid the new cut from Repair");
+            failed = !mesh.router.routeTaskIsComplete(branch);
+        }
+        else
+            failed = cut_route ? !mesh.router.repairCutRoute(branch, id, moving) :
+                !mesh.router.routeTaskOrFail(branch, "Fanouts routing", 1, false, false, true);
     }
     catch (const std::runtime_error &error)
     {
@@ -341,6 +352,7 @@ void case51()
     checkRestart(true, true);
     checkRestart(true);
     checkFanoutKeepsTrunk(false, true);
+    checkFanoutKeepsTrunk(false, true, true);
     checkFanoutKeepsTrunk(true, true);
     checkFanoutKeepsTrunk(false, false);
     checkSeparateCutsRequeue();

@@ -5691,14 +5691,13 @@ bool RouteDesign::queueRepairRestart(const RouteTask &task)
     if (routeStageSearchCancelled() &&
         (route_stage_deadline_expired || route_stage_watchdog_expired))
         return false;
-    if (repairRestartQueued(task))
-        return true;
-
     if (inFanoutRoutingStage())
     {
         if (route_stage_failed || routeTaskIsComplete(task))
             return false;
         trimFailedFanout(task);
+        if (repairRestartQueued(task))
+            return true;
         RouteTask restart{.from = task.from, .to = task.to, .net = task.net,
                           .from_port = task.from_port, .to_port = task.to_port,
                           .net_name = task.net_name,
@@ -5708,6 +5707,8 @@ bool RouteDesign::queueRepairRestart(const RouteTask &task)
         route_progress = true;
         return true;
     }
+    if (repairRestartQueued(task))
+        return true;
     std::vector<RouteTask> routes;
     unrouteFailedRepair(*task.net, task.from, task.from_port, &routes);
     if (routes.empty() || route_stage_failed)
