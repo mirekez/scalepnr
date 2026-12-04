@@ -36,6 +36,7 @@ set(routing_engine_cases
     6.1_repair_skips_disconnected_nearby_arrivals
     6.2_finish_retained_gap
     6.2_repair_last_physical_hop
+    6.2_repair_example1_gap_window
     5.3_repair_retained_island
     5.4_repair_retained_terminal
     6.2_repair_shared_state_allowance

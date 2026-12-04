@@ -7632,6 +7632,8 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
             if (retained && fpga::hasRouteGaps(*retained))
             {
                 std::ostringstream gaps;
+                if (hard_failure)
+                    dumpGapWindowState(*fpga, *retained, gaps);
                 std::unordered_set<Tile *> audited;
                 auto boundary =
                     [&](const char *role, Coord at, int kind, int node)
