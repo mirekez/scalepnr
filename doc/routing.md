@@ -627,6 +627,8 @@ If the retained sink-side SRC is still unreachable, Moving Fanouts can retry
 once from the previous driver-side Tile to the next sink-side Tile. It releases
 the first JUMP of the disconnected tail and keeps the driver-side JUMP leased
 until a replacement connects. This retry requires a JUMP on each side of the GAP.
+An earlier driver-side start without a verified lease also leads to this retry.
+The retry chooses its two JUMPs relative to the stored GAP.
 
 Backward Docking keeps two masks on the stack of the first active entrance
 to each Tile. SRCs and DSTs share one bank, and the typed bridge walk tracks

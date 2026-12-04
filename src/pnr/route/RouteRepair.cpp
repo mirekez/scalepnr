@@ -2997,11 +2997,35 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
 
         const auto gap_at = first_gap(*route);
         Wire gap = *gap_at;
-        size_t prefix_size = gap_at - route->begin();
+        const size_t gap_index = gap_at - route->begin();
+        const auto retry_adjacent_jumps = [&]
+        {
+            if (!use_moving_fanout_recovery || retried_both_sides || gap_at->to_node_type != CB_NODE_SRC ||
+                (cancelled && cancelled()) || pnr::InputRepairBudget::stopped())
+                return false;
+            const Wire retained_gap = *gap_at;
+            const auto earlier = prefixBeforeGapVisit(*route, gap_index, retained_gap.from);
+            if (!earlier || !trimGapBoundaries(net, binding_index, gap_index, std::nullopt, retained_gap.to))
+                return false;
+            driver_prefix_limit = earlier;
+            retried_both_sides = true;
+            traceRepairDecision("gap_repair", repairNode(retained_gap.from, retained_gap.from_node_type,
+                                                         retained_gap.from_node),
+                                repairNode(retained_gap.to, retained_gap.to_node_type, retained_gap.to_node),
+                                "reopen_one_jump_each_side");
+            return true;
+        };
+        // Release one disconnected sink-side JUMP and select the previous driver Tile without releasing its lease.
+        // Called after exhausting a search or reaching a driver-side start that this binding cannot use.
+        size_t prefix_size = gap_index;
         Tile *restore_dst = nullptr;
         if (driver_prefix_limit &&
             !selectGapDriverBoundary(binding, *route, driver_prefix_limit, gap, prefix_size, restore_dst))
+        {
+            if (retry_adjacent_jumps())
+                continue;
             return false;
+        }
         PNR_ASSERT(gap.from_node_type != CB_NODE_SRC, "Repair GAP driver boundary cannot be SRC");
         PNR_ASSERT(gap.to_node_type != CB_NODE_DST, "Repair GAP sink boundary cannot be DST");
         auto &device = Device::current();
@@ -3025,9 +3049,7 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                                   std::next(gap_at)->type == Wire::WIRE_TILE_PIN;
         const NodeMask reserved_terminal_joints = mapped_input
             ? packedInputJointReservations(*finish, binding.to, binding.to_port) : NodeMask{};
-        for (const auto &[tile, type, node] :
-             {std::tuple{start, gap.from_node_type, gap.from_node},
-              std::tuple{finish, gap.to_node_type, gap.to_node}})
+        const auto boundary_is_owned = [&](Tile *tile, int type, int node)
         {
             const auto owners = findNetOwnersByNode(*tile, static_cast<CBNodeNameType>(type), node);
             const bool valid = !owners.empty() && std::ranges::all_of(owners, [&](const auto &ref)
@@ -3039,9 +3061,18 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                 std::fprintf(stderr, "REPAIR_BOUNDARY call=%llu tile=(%d,%d) type=%d node=%d owners=%zu result=%s\n",
                              static_cast<unsigned long long>(timer.id), tile->coord.x, tile->coord.y,
                              type, node, owners.size(), valid ? "accepted" : "missing_or_foreign_owner");
-            if (!valid)
-                return false;
+            return valid;
+        };
+        // Require the selected node's owners to use this physical output and port.
+        // Called for the two boundaries of each candidate bridge.
+        if (!boundary_is_owned(start, gap.from_node_type, gap.from_node))
+        {
+            if (driver_prefix_limit && retry_adjacent_jumps())
+                continue;
+            return false;
         }
+        if (!boundary_is_owned(finish, gap.to_node_type, gap.to_node))
+            return false;
 
         auto &finish_type = *finish->cb_type;
         finish_type.ensureDerivedMasks();
@@ -3273,23 +3304,8 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                                     "reopen_stalled_driver_visit");
                 continue;
             }
-            if (can_reopen && gap.to_node_type == CB_NODE_SRC && search.steps.size() < max_states)
-            {
-                // The original SRC may be unreachable even when a path can rejoin one JUMP later.
-                // Keep the driver's connected route leased until the replacement succeeds.
-                const size_t gap_index = gap_at - route->begin();
-                const Wire retained_gap = *gap_at;
-                const auto earlier = prefixBeforeGapVisit(*route, gap_index, retained_gap.from);
-                if (earlier && trimGapBoundaries(net, binding_index, gap_index, std::nullopt, gap.to))
-                {
-                    driver_prefix_limit = earlier;
-                    retried_both_sides = true;
-                    traceRepairDecision("gap_repair", repairNode(retained_gap.from, retained_gap.from_node_type,
-                                                                 retained_gap.from_node),
-                                        repairNode(gap.to, gap.to_node_type, gap.to_node), "reopen_one_jump_each_side");
-                    continue;
-                }
-            }
+            if (can_reopen && search.steps.size() < max_states && retry_adjacent_jumps())
+                continue;
             // Inspect the failed frontier before the routing caller releases
             // the affected net.
             const char *failure_filter =
