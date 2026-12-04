@@ -183,6 +183,36 @@ static void checkMovingGapBridgeUsesSharedOpening()
 // Reach a distant sink SRC by leaving the retained driver DST through an existing branch.
 // Called by case62OpenLanding() to replay the Map Reduce Moving Fanouts failure.
 
+static void checkOneHopDeadEnd()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{1, 4}, fork{2, 4}, cut{3, 4}, dead_end{4, 3};
+    const Coord relay{2, 5}, finish{5, 4}, sink{6, 4};
+    auto task = connection(mesh, source, sink);
+    const Route original = mesh.line({source, fork, cut, finish, sink});
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, original[3].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
+    mesh.jump(cut, dead_end, landing_node, 47, 1);
+    const auto blocked_exit = mesh.jump(dead_end, {5, 3}, 47, landing_node, 3);
+    const auto transit = occupyJump(mesh, blocked_exit);
+
+    Route expected{original[0], original[1], mesh.jump(fork, relay, landing_node, 48, 1),
+                   mesh.jump(relay, finish, 48, landing_node, 2)};
+    expected.insert(expected.end(), original.begin() + 4, original.end());
+    mesh.finalize();
+
+    require(RouteRepair(*task.net, binding, {}, 192, 30, {}, {}, {})
+                .run(nullptr, /*use_moving_fanout_recovery=*/true),
+            "Moving Fanouts kept a stalled driver boundary after reaching a dead end");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(transit.task), transit.original);
+    mesh.audit();
+}
+// Recover through the previous driver DST when a foreign owner blocks the next Tile.
+// Called by case62OpenLanding() for the one-hop dead end in Moving Fanouts.
+
 void case62OpenLanding()
 {
     checkOpenLanding(false);
@@ -195,6 +225,7 @@ void case62OpenLanding()
     checkSmallFreeComponent(false, true, {}, true);
     checkSmallFreeComponent(false, true, {{4, 2}, {4, 1}, {5, 1}, {5, 2}, {6, 2}, {6, 1}});
     checkMovingGapBridgeUsesSharedOpening();
+    checkOneHopDeadEnd();
 }
 // Exercise a released landing with foreign ownership, free detours and a same-source opening.
 // Called by runRoutingEngineRegression() for 6.2_repair_open_landing.

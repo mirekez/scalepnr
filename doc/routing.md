@@ -607,6 +607,8 @@ If the retained route has already used both visits to the sink-side Tile,
 Repair skips the bridge search. In Moving Fanouts it can widen the GAP past
 the last prefix entrance to that Tile and retry with one visit available.
 Other bindings keep any leases they still need from the shortened prefix.
+Moving Fanouts can also reopen the previous driver DST once when Repair
+cannot get beyond the first JUMP from its current driver boundary.
 
 Backward Docking keeps two masks on the stack of the first active entrance
 to each Tile. SRCs and DSTs share one bank, and the typed bridge walk tracks
