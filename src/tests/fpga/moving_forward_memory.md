@@ -26,5 +26,5 @@ Audit SRC, DST, JOINT, and LOCAL leases after both searches.
 ## History
 
 Added a child address-space limit to expose retained-path storage growth.
-An independent search-root timer can now stop the broad stress case first.
+The broad stress case accepts the search timer or the reported expansion limit.
 The 128-expansion case still checks state-limit cancellation directly.

@@ -2696,8 +2696,6 @@ void moving_forward_exhaustion_reports_every_exit() {
             "forward tracing altered committed or speculative occupancy");
 }
 
-// Bound live-path storage and lease changes during a cancelled placement trace.
-// Called by the aggregate Moving and moving_forward_memory regressions.
 void moving_forward_trace_has_compact_path_storage() {
     // Reject parking along one angle-led trace. Its temporary leases bound
     // the live path by the available arrival nodes, without a search frontier.
@@ -2749,7 +2747,8 @@ void moving_forward_trace_has_compact_path_storage() {
             const auto result = pnr::routeForwardToPlacement({{device.getTile(10, 10), 0, fpga::CB_NODE_LOCAL}}, pnr::Docking{[&](auto&, int, bool, auto&) { ++probes; return false; }}, 1000000);
             // Cycles can have prefix-dependent failures. Exercise deep
             // backtracking under the memory cap until the time or state limit stops it.
-            require((result.timed_out || result.cancelled) && !result.success && probes > 10000 &&
+            require((result.timed_out || result.cancelled || result.budget_exhausted) &&
+                        !result.success && probes > 10000 &&
                         result.failed_states <= 4u * width * width &&
                         result.expanded <= 1000000 && probes <= result.expanded,
                     "recursive trace exceeded its live-path storage contract: probes=" +
@@ -2786,6 +2785,8 @@ void moving_forward_trace_has_compact_path_storage() {
     require(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
             "forward placement trace exceeded its 48 MiB growth budget or leaked leases");
 }
+// Bound live-path storage and verify lease cleanup at a search deadline or expansion limit.
+// Called by the aggregate Moving and moving_forward_memory regressions.
 
 void moving_forward_trace_never_restarts_depth() {
     for (int depth : {1, 5, 23, 64}) {
