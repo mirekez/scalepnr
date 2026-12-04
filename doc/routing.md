@@ -217,9 +217,10 @@ which has a standard allowance of 20,000 states.
      `BlockingRouteRepair::finish()` calls `repairCutRoute()` for each cut
      binding. `repairTaskGapsImpl()` runs `RouteRepair::run()` on recorded
      GAPs. A cut binding that cannot be repaired follows the GAP failure rule
-     below. When the rule calls for a restart, release the affected physical
-     driver's Takeoff, retained islands, Grounding and sibling branches
-     across its logical aliases. In top-level Moving Trunks, a completed
+     below. In Fanouts, retire only the failed branch back to its branching
+     point and queue its sink. If the cut belongs to the trunk itself, keep
+     its connected route up to the GAP. Basic and Moving Trunks can release
+     the affected physical output tree across logical aliases. In top-level Moving Trunks, a completed
      requester can retire once every victim is repaired or queued.
      The stage deadline and watchdog still govern the queue.
      An RTL bus can hold independent drivers,
@@ -576,10 +577,13 @@ The routing searches use 3 shared algo primitives:
    current stage.
 2. A trace failure in Moving Trunks or Moving destinations is hard. Report
    `routing failed`, write the full diagnostics and picture, and exit.
-3. Moving Fanouts stops at the first failed cut repair and reports the cut
-   binding with any retained route and leases. In earlier stages, a failed
-   GAP repair releases the affected physical net and enqueues its connections
-   as ordinary tasks in the current stage.
+3. Fanouts keeps the trunk and sibling branches leased on both trace failure
+   and GAP Repair failure. Release the failed binding's private suffix up to
+   its branching point. On a cut trunk, preserve its connected prefix.
+   Fanouts queues only the affected binding after failed Repair. Moving
+   Fanouts records the GAP before removing the failed suffix and stops at
+   the first failed cut repair. Basic and Moving Trunks can restart the
+   physical output tree.
 
 The root of each fast, full and LOCAL search gets one second of elapsed
 time. Its recursive calls share that root's timer. Moving's recursive
@@ -611,11 +615,10 @@ the last prefix entrance to that Tile and retry with one visit available.
 Other bindings keep any leases they still need from the shortened prefix.
 When Moving Fanouts exhausts the paths from the driver-side DST or a transit
 LOCAL, reopen the preceding retained fragment and retry. A transit LOCAL can
-reopen to the DST that feeds it in the same Tile. Each retry shortens the
-prefix. Stop at the driver output pin, cancellation or the state budget.
+reopen to the DST that feeds it in the same Tile. Each retry searches from an earlier point in the connected prefix. Stop at the driver output pin, cancellation or the state budget.
 If the prefix and sink tail together exceed the Tile-visit limit, Moving
 Fanouts removes the last prefix entrance to the crowded Tile and retries.
-Each retry shortens the prefix and preserves the sink tail.
+The stored prefix is shortened once a replacement bridge succeeds.
 
 Backward Docking keeps two masks on the stack of the first active entrance
 to each Tile. SRCs and DSTs share one bank, and the typed bridge walk tracks
@@ -771,7 +774,7 @@ Moving a driver invalidates its output trees; moving a sink invalidates its priv
 Ordinary Grounding uses a radius-five square and I/O docking uses radius twelve. Each recursive call holds one active hop and returns to its caller for the next candidate.
 
 **Transit / preemption:** transit passes through fabric without using that segment as its protected start or finish. Only Takeoff and Grounding may preempt eligible foreign transit.
-Try free alternatives first. Protect Takeoff, Grounding and the current source tree, and check all dependent owners before cutting. The requesting connection routes and takes ownership of its nodes first. Its routing call then attempts Repair for each cut binding before returning. A Repair that needs its own preemption follows the same order and protects the active requesters. An exhausted Repair releases the victim's physical source tree and queues one fresh attempt in the same stage.
+Try free alternatives first. Protect Takeoff, Grounding and the current source tree, and check all dependent owners before cutting. The requesting connection routes and takes ownership of its nodes first. Its routing call then attempts Repair for each cut binding before returning. A Repair that needs its own preemption follows the same order and protects the active requesters. An exhausted Repair follows the stage-specific release and retry rules in item 5.1.
 
 **Takeoff preemption:** verify the path to the mapped sink input before cutting the exact occupied resources of the first jump. The first jump starts at a driver LOCAL or a live, source-connected Fanout branch DST. It can use its departure SRC and JOINTs and the DST where that jump lands.
 
@@ -896,8 +899,7 @@ ends dispatch and adds the remaining active work to the same handoff.
 Moving and Const terminate when their own connection fails. Rejected
 candidates inside the search remain part of the current connection attempt.
 A terminal stage failure stays latched until the scheduler changes stages
-or starts a new run. Exhausted Repair releases and queues the affected
-source tree or distributed Const net under item 5.1.
+or starts a new run. Item 5.1 defines which bindings an exhausted Repair releases in each stage.
 
 ## Routing failure
 
@@ -934,8 +936,7 @@ Grounding Crossbars even if the active search remains far from either endpoint.
 Each diagnostic attempt includes the synchronous repairs of its cut bindings.
 The cutoff report identifies the active cut binding while Repair searches its retained GAP.
 Charge that attempt after the requester and those repairs leave the stack.
-If a Repair exhausts its search, release that physical net and allow one
-fresh attempt in the same stage under the routing-engine failure rules.
+On exhaustion, apply the release and retry policy of the active routing stage.
 Warn when a stored path exceeds 500 fragments.
 
 Search alternatives, backtracking, Docking, and candidate placement previews
@@ -1239,8 +1240,7 @@ input does not require leaving that Tile. Existing same-signal prefixes remain
 shared; new extensions must not steal resources from other signals.
 Failure to complete a selected suffix sends it to Moving destinations without
 leasing a speculative partial route. Fanouts continues with other branches that
-still have source trunks. If Repair releases a source tree, the replacement
-Generic trunk and its dependent siblings follow the handoff in item 5.1.
+still have source trunks. After failed Repair, only the cut binding needs another routing attempt.
 
 ### 6. Moving Destinations
 

@@ -5349,6 +5349,8 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
             const auto *retained = fpga::routeBindingStorage(task.net->routes[found.index]);
             if (retained && fpga::hasRouteGaps(*retained))
             {
+                if (inFanoutRoutingStage())
+                    return repairTaskGaps(task, found.index);
                 if (!moving_stage && !moving_trunks_stage &&
                     moving_input_cells.empty())
                     return false;
@@ -5573,7 +5575,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
                 bool has_parent_hop =
                     routeCrossbarFragments(existing_route) > 1;
                 if (pnr::failedBasicRootNeedsBackstep(
-                        fanout_stage, moving_stage, root_blocked))
+                        inFanoutRoutingStage(), moving_stage, root_blocked))
                 {
                     size_t route_index =
                         findRouteIndex(*task.to, existing_route);
@@ -5651,9 +5653,9 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
                             : std::numeric_limits<size_t>::max();
                     if (binding_index != std::numeric_limits<size_t>::max())
                     {
-                        bool removed =
+                        bool removed = inFanoutRoutingStage() ? trimFailedFanout(task) :
                             fpga::unrouteNetBranch(*task.net, binding_index);
-                        if (!removed)
+                        if (!removed && !inFanoutRoutingStage())
                         {
                             removed = fpga::discardNetBranch(*task.net,
                                                              binding_index);
@@ -6833,6 +6835,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                 ? ": current connection did not finish; no task/stage handoff"
             : continuing_stage && defer_fanout
                 ? ": current connection did not finish; queued for Moving destinations"
+            : continuing_stage && during_fanouts && retained && !retained->empty()
+                ? ": trunk continuation did not finish; connected prefix retained for Moving"
             : continuing_stage && during_fanouts
                 ? ": replacement trunk did not finish; queued before waiting Fanouts"
             : continuing_stage
@@ -7502,7 +7506,11 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
         const auto &deferred = fanout_stage || route_progress_stage == FANOUT_STAGE_INDEX
             ? moving_destination_todo : moving_deferred_todo;
         if (!deferred.empty())
+        {
+            if (inFanoutRoutingStage())
+                trimFailedFanout(*task);
             return;
+        }
     }
     dumpFailureDecisions(std::cout);
     if (hard_failure)
@@ -8608,6 +8616,9 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
 
     }
 
+    // Capture the original GAP for diagnosis before trimming the live binding.
+    if (inFanoutRoutingStage() && !route_stage_deadline_expired && !route_stage_watchdog_expired)
+        trimFailedFanout(*task);
     std::fflush(stdout);
     std::fflush(stderr);
     if (!hard_failure)

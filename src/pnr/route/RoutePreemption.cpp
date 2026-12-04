@@ -3234,6 +3234,35 @@ bool fpga::unrouteNetBranch(rtl::Net &net, size_t route_binding_index)
     return eraseRouteSuffix(net, route_binding_index, branch_start);
 }
 
+bool fpga::unrouteFailedFanoutSuffix(rtl::Net &net, size_t binding_index)
+{
+    if (binding_index >= net.routes.size())
+        return false;
+    auto *route = routeBindingStorage(net.routes[binding_index]);
+    if (!route || route->empty() || isRouteComplete(*route))
+        return false;
+
+    // A cut trunk can be the only binding. Every fragment before its GAP is
+    // still a usable route from the driver, even when no sibling shares it.
+    auto first = std::ranges::find(*route, Wire::WIRE_GAP, &Wire::type);
+    if (route->front().shared)
+        first = std::find_if(route->begin(), first, [](const Wire &wire) { return !wire.shared; });
+    if (first == route->end())
+        return false;
+
+    const size_t keep = first - route->begin();
+    preserveSurvivingSourcePrefix(net, binding_index, nullptr, keep);
+    if (keep)
+        transferCompactForkArrival((*route)[keep - 1], *first);
+    std::vector<Wire> removed(first, route->end());
+    route->resize(keep);
+    clearRouteLeases(removed, true);
+    refreshNetRouteTiles(net, {removed});
+    return true;
+}
+// Remove only the failed private suffix, keeping the incoming JUMP at the branch point.
+// Called by RouteDesign::trimFailedFanout().
+
 // Forward the legacy branch-unroute entry point to unrouteNetBranch().
 // No in-tree callers.
 bool fpga::unrouteBrunch(rtl::Net &net, size_t route_binding_index)

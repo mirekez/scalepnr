@@ -15,7 +15,7 @@ Reproduce a captured trapped GAP and verify repair through an exact LOCAL relay.
 - Audit both boundaries and the rejected landing while expanding only the starting DST.
 - Check the normalized DST-to-SRC GAP and both retained physical jumps.
 - Require a failed retry to leave normalized routes and ownership intact.
-- Managed failure releases the physical source tree without changing other signals.
+- Managed failure keeps the trunk and sibling routes and queues only the cut binding.
 - A missing arc or packed reservation blocks the intermediate LOCAL bypass.
 - The free LOCAL is leased as wire and both retained GAPs close.
 - Cut the relay again and require the same exact repair to work.

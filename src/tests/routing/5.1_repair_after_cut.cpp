@@ -7,6 +7,18 @@ namespace routing_engines
 namespace
 {
 
+static void expectConnectedPrefix(const Route &actual, const Route &original, size_t count)
+{
+    require(actual.size() == count && std::equal(actual.begin(), actual.end(), original.begin(),
+        [](const Wire &a, const Wire &b)
+        {
+            return a.type == b.type && a.from == b.from && a.to == b.to &&
+                   a.local == b.local && a.jump == b.jump && a.dst == b.dst;
+        }), "the failed connection lost its source-connected prefix or kept a private suffix");
+}
+// Compare the retained pins and JUMPs up to the expected branching point.
+// Called by finishIndependentCuts(), checkRestart() and checkFanoutKeepsTrunk().
+
 static void finishIndependentCuts(size_t stage, bool fail_fast)
 {
     Mesh mesh;
@@ -48,8 +60,9 @@ static void finishIndependentCuts(size_t stage, bool fail_fast)
     {
         require(reported && !finished && mesh.router.route_stage_failed && queue.empty(),
                 "Moving Fanouts did not stop on the failed Repair");
-        require(fpga::hasRouteGaps(mesh.route(blocked)) && fpga::hasRouteGaps(mesh.route(open)),
-                "the failed Repair or subsequent cut changed before diagnosis");
+        require(!fpga::hasRouteGaps(mesh.route(blocked)) && fpga::hasRouteGaps(mesh.route(open)),
+                "Moving must retire only the failed cut after recording its diagnostics");
+        expectConnectedPrefix(mesh.route(blocked), closed_path, 3);
         require(std::ranges::any_of(mesh.router.failure_decisions, [](const std::string &decision)
         {
             return decision.contains("unreachable_cut") &&
@@ -67,7 +80,7 @@ static void finishIndependentCuts(size_t stage, bool fail_fast)
 
     mesh.audit();
 }
-// Verify that Moving Fanouts preserves both cuts on failure and Moving Trunks can requeue the failed cut.
+// Verify that Moving Fanouts trims the failed binding after diagnosis and Moving Trunks can requeue the failed cut.
 // Called by case51() for Moving Trunks and Moving Fanouts, with nested Moving flags set.
 
 // Stop Moving Fanouts even when a cut released the victim's entire route.
@@ -129,7 +142,7 @@ void checkRepair()
 // Complete the already-cut owner's GAP before the requester returns.
 // Called by case51() to check successful blocking Repair.
 
-// Release a cut owner's complete source tree, then run the ordinary stage failure policy.
+// Exercise the release policy for the active stage after cutting the original trunk.
 // Used by case51() for Basic and Fanouts, including a Fanout with no remaining seed.
 void checkRestart(bool fanouts, bool sole_trunk = false)
 {
@@ -165,12 +178,29 @@ void checkRestart(bool fanouts, bool sole_trunk = false)
         require(repair.finish(true), "an exhausted victim stopped its completed requester");
     }
 
-    require(m.route(owner.task).empty() && !m.router.routeTaskIsComplete(sibling) &&
-                m.router.repair_restart_todo.size() == (sole_trunk ? 1 : 2) && moving.empty(),
-            "Repair did not release and queue the whole source tree in the current stage");
-    m.audit();
-    if (!sole_trunk)
+    if (fanouts)
+    {
+        expectConnectedPrefix(m.route(owner.task), owner.original, 3);
+        if (!sole_trunk)
+            expectPath(m.route(sibling), sibling_path);
+        const auto &queue = m.router.repair_restart_todo;
+        require(queue.size() == 1 && pnr::route_detail::sameRouteTask(queue.front(), owner.task),
+                "Fanouts must queue only the cut connection");
+        if (!sole_trunk)
+        {
+            expectPath(m.route(requester), proposed);
+            m.audit();
+            return;
+        }
+    }
+    else
+    {
+        require(m.route(owner.task).empty() && !m.router.routeTaskIsComplete(sibling) &&
+                    m.router.repair_restart_todo.size() == 2 && moving.empty(),
+                "Basic must release and queue the physical output tree");
         m.router.route_todo.push_back(sibling);
+    }
+    m.audit();
     std::vector<Task> moving_source_retries;
     const auto batch = m.router.routeRepairRestarts(fanouts ? "Fanouts routing" : "Basic routing",
                                                    5, false, &moving, moving_source_retries);
@@ -184,6 +214,7 @@ void checkRestart(bool fanouts, bool sole_trunk = false)
     require(m.router.moving_destination_todo.empty(), "a Generic restart entered the branch queue");
     if (sole_trunk)
     {
+        expectConnectedPrefix(m.route(owner.task), owner.original, 3);
         const auto seed_sources = m.router.collectMovingSeedSources(trunks, true);
         require(m.router.fanout_route_todo.size() == 1 && !m.router.routeTaskIsComplete(sibling) &&
                     !m.router.sourceTreeHasCompleteExit(*sibling.from, sibling.from_port) &&
@@ -197,6 +228,68 @@ void checkRestart(bool fanouts, bool sole_trunk = false)
 }
 // Check the stage scheduler after the only retained GAP bridge is removed.
 // Called by case51() for Basic and Fanouts.
+
+static void checkFanoutKeepsTrunk(bool moving, bool cut_route)
+{
+    Mesh mesh;
+    const Coord source{1, 2}, fork{2, 2}, cut{4, 4}, sink{7, 4};
+    auto trunk = connection(mesh, source, {7, 2});
+    const auto trunk_path = mesh.line({source, fork, {4, 2}, {7, 2}});
+    mesh.store(trunk, trunk_path);
+    auto &load = mesh.cell(sink, "branch_load", {{"I0", false}});
+    mesh.net(*trunk.from, "O", load, "I0", "request");
+    auto branch = mesh.task(*trunk.net, *trunk.from, load);
+    branch.fanout = true;
+    auto path = mesh.line({{3, 4}, cut, {5, 4}, sink});
+    path[0] = mesh.jump(fork, {3, 4}, landing_node);
+    path[1] = mesh.jump({3, 4}, cut, landing_node);
+    path.front().pos = 2;
+    path.front().owns_dst = false;
+    path.insert(path.begin(), trunk_path.begin(), trunk_path.begin() + 2);
+    path[0].shared = path[1].shared = true;
+    mesh.finalize();
+    mesh.router.fanout_stage = true;
+    require(mesh.router.routeFanoutTask(branch), "could not route the shared branch before its cut");
+    expectPath(mesh.route(branch), path);
+    const auto id = branch.net->findRouteBinding(branch.from, branch.to, branch.from_port,
+                                                 branch.to_port, branch.net_name).index;
+    if (cut_route)
+        mesh.cut(branch, id, cut, path[4].jump);
+    else
+        require(fpga::truncateNetRoute(*branch.net, id, 4), "could not set up a partial fanout");
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(path[4].jump);
+    mesh.finalize();
+    mesh.router.fanout_stage = !moving;
+    mesh.router.moving_stage = moving;
+    mesh.router.preserve_routes = true;
+    mesh.router.route_progress_stage = moving ? pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX :
+                                               pnr::route_detail::FANOUT_STAGE_INDEX;
+    bool failed = false;
+    try
+    {
+        failed = cut_route ? !mesh.router.repairCutRoute(branch, id, moving) :
+            !mesh.router.routeTaskOrFail(branch, "Fanouts routing", 1, false, false, true);
+    }
+    catch (const std::runtime_error &error)
+    {
+        if (!moving || std::string_view(error.what()) != "routing failed: Moving Fanouts: GAP repair failed")
+            throw;
+        failed = true;
+    }
+    require(failed && mesh.router.route_stage_failed == moving, "expected the stage's GAP failure");
+    expectPath(mesh.route(trunk), trunk_path);
+    if (cut_route || !mesh.route(branch).empty())
+        expectConnectedPrefix(mesh.route(branch), path, 2);
+    if (!cut_route)
+        require(mesh.router.moving_destination_todo.size() == 1 && mesh.router.repair_restart_todo.empty(),
+                "ordinary fanout exhaustion must hand off only the failed branch");
+    require(mesh.tile(fork).cb.dst_busy.nodes.testBit(landing_node) &&
+            !mesh.tile(fork).cb.src_busy.nodes.testBit(path[2].jump),
+            "the branching DST must stay leased and the private SRC must be free");
+    mesh.audit();
+}
+// Fail a cut on a branch and check its exact boundary, the trunk and their live leases.
+// Called by case51() in both Fanouts stages.
 
 // Requeue the same physical source again after a successful route suffers a separate cut.
 // Called by case51() to exercise repeated same-stage GAP failure recovery.
@@ -247,6 +340,9 @@ void case51()
     checkRestart(false);
     checkRestart(true, true);
     checkRestart(true);
+    checkFanoutKeepsTrunk(false, true);
+    checkFanoutKeepsTrunk(true, true);
+    checkFanoutKeepsTrunk(false, false);
     checkSeparateCutsRequeue();
 }
 // Check blocking GAP Repair, same-stage requeue, and the first hard Moving Fanouts failure.

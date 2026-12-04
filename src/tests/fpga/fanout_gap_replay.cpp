@@ -2,6 +2,7 @@
 #include "FastSearch.h"
 #include "Docking.h"
 #include "RoutePreemption.h"
+#include "RouteHelpers.h"
 #include "RegBunch.h"
 #include "TimingPath.h"
 #include "Device.h"
@@ -779,42 +780,42 @@ static Fixture::State checkFailedRetainedGapNormalization(
 // run_retained_suffix_replay(), gap_parent_work_regression(), gap_saturated_frontier_regression(),
 // and the typed shared GAP wrong-arrival control.
 
-// Require one ordinary task for each physical load released after a failed GAP.
-// Called by the failed GAP replay and the Takeoff and Grounding policy fixtures.
-static void checkManagedGapRelease(Fixture &fixture, pnr::RouteDesign &router,
-                                   pnr::RouteDesign::RouteTask &task, size_t binding)
+static void checkManagedFanoutFailure(Fixture &fixture, pnr::RouteDesign &router,
+                                      pnr::RouteDesign::RouteTask &task, size_t binding)
 {
     const auto unaffected = independentRoutes(fixture, *task.net);
-    std::set<std::pair<rtl::Inst *, std::string>> expected;
-    for (const auto &route : task.net->routes)
-        if (route.from == task.from && route.from_port == task.from_port)
-            expected.emplace(route.to, route.to_port);
-    require(!expected.empty() && !router.repairTaskGaps(task, binding),
-            "the sealed GAP unexpectedly completed");
-    for (auto &route : task.net->routes)
+    auto &net = *task.net;
+    std::vector<std::pair<size_t, Route>> siblings;
+    for (size_t i = 0; i < net.routes.size(); ++i)
+        if (const auto *other = fpga::routeBindingStorage(net.routes[i]); i != binding && other)
+            siblings.emplace_back(i, *other);
+    const auto *victim = fpga::routeBindingStorage(net.routes.at(binding));
+    require(victim && !victim->empty(), "missing captured source prefix");
+    const auto source = victim->front();
+    require(!router.repairTaskGaps(task, binding), "the sealed GAP unexpectedly completed");
+    require(!victim->empty() && victim->front().from == source.from &&
+                victim->front().local == source.local && !fpga::hasRouteGaps(*victim) &&
+                !fpga::isRouteComplete(*victim),
+            "failed Fanouts Repair must retain the connected source prefix");
+    for (const auto &[index, original] : siblings)
     {
-        if (route.from != task.from || route.from_port != task.from_port)
-            continue;
-        const auto *wires = fpga::routeBindingStorage(route);
-        require(!wires || wires->empty(), "the failed physical driver's route was retained");
+        const auto *route = fpga::routeBindingStorage(net.routes[index]);
+        require(route && std::ranges::equal(*route, original, pnr::samePhysicalFragment),
+                "Fanouts Repair changed a sibling's route");
     }
-
-    size_t seeds = 0;
-    for (const auto &queued : router.repair_restart_todo)
-    {
-        require(queued.net == task.net && queued.from == task.from &&
-                    queued.from_port == task.from_port && expected.erase({queued.to, queued.to_port}) == 1,
-                "Repair queued an unrelated or duplicate binding");
-        seeds += !queued.fanout;
-    }
-
-    require(expected.empty() && seeds == 1 && router.pending_route_todo.empty(),
-            "Repair did not queue one ordinary trunk and its affected fanouts");
-    require(router.route_stats.preempt_success == 0 &&
-                independentRoutes(fixture, *task.net) == unaffected,
+    const auto &queue = router.repair_restart_todo;
+    require(queue.size() == 1 && queue.front().net == task.net &&
+                queue.front().from == task.from && queue.front().from_port == task.from_port &&
+                queue.front().to == task.to && queue.front().to_port == task.to_port &&
+                router.pending_route_todo.empty(),
+            "Fanouts must queue only the cut binding");
+    require(router.route_stats.preempt_success == 0 && independentRoutes(fixture, net) == unaffected,
             "GAP failure preempted or changed an independent signal");
     fixture.state();
 }
+// Check one exhausted Fanouts repair against the surviving branches and the retry queue.
+// Called by the captured GAP, window entry, remote Takeoff and long Grounding fixtures.
+// Each live sibling can have a different route and lease owner.
 
 // Verify that a captured cut starts and ends at the required numeric nodes.
 // Used by the Fanout replay fixtures before attempting repair.
@@ -1763,7 +1764,7 @@ static void run_gap_grounding(bool free_alternative, bool joint_terminal) {
   pnr::RouteDesign::RouteTask task{.from=&s.driver,.to=&s.sinks[0],.net=&s.net,
       .from_port="out",.to_port="in",.net_name=s.net.routes[0].route_name,
       .fanout=true,.endpoints_prepared=true};
-  checkManagedGapRelease(f, router, task, 0);
+  checkManagedFanoutFailure(f, router, task, 0);
 }
 // Compare exact free Grounding with protected terminal ownership across three retained GAPs.
 // Called by fanout_gap_grounding_regression() for direct and two-JOINT controls.
@@ -3982,14 +3983,14 @@ void fanout_window_entry_regression()
                 "declining Moving gap search changed live owners");
         router.moving_stage = false;
         router.fanout_stage = true;
-        checkManagedGapRelease(f, router, task, 0);
+        checkManagedFanoutFailure(f, router, task, 0);
         require(!router.moving_focus_inst,
                 "wire repair leaked its temporary focus");
         require(s.driver.outline.fixed && s.sinks[0].outline.fixed &&
                     same(s.driver.coord, {71, 2}) &&
                     same(s.sinks[0].coord, {16, 6}),
                 "wire repair moved fixed cells");
-        require(requester.empty() &&
+        require(!requester.empty() &&
                     f.tile({21, 6}).cb.dst_busy.nodes.testBit(3539) &&
                     !fpga::findNetOwnersByNode(f.tile({21, 6}), fpga::CB_NODE_DST, 3539).empty(),
                 "failed Repair released an occupied transit landing outside the sink CB");
@@ -4204,19 +4205,18 @@ void fanout_long_grounding_regression() {
   cb.joint_joint[26].nodes.setBit(12);
   cb.joint_joint[12].nodes.setBit(64);
   f.rebuild();
-  const auto before = f.state();
   std::ostringstream witness;
   require(!fpga::auditNetRouteReachability(s.net, 0, witness),
           "the source bypass did not cross the occupied transit");
-  require(!fpga::repairNetRouteGaps(s.net, 0) && f.routingUnchangedWithLearnedDeadends(before),
-          "GAP repair left the retained boundary or crossed foreign transit");
+  checkFailedRetainedGapNormalization(f, s.net, route, 2,
+      [&] { return fpga::repairNetRouteGaps(s.net, 0); }, true, true);
   pnr::RouteDesign router;
   router.fpga = &f.device;
   router.fanout_stage = router.route_preemption_enabled = true;
   pnr::RouteDesign::RouteTask task{.from=&s.driver,.to=&s.sinks[0],.net=&s.net,
       .from_port="O",.to_port="I0",.net_name=s.net.routes[0].route_name,
       .fanout=true,.endpoints_prepared=true};
-  checkManagedGapRelease(f, router, task, 0);
+  checkManagedFanoutFailure(f, router, task, 0);
 }
 
 // Compare the fixed-endpoint fast trace with a free path beyond its first jump.
@@ -4315,7 +4315,7 @@ void fanout_remote_takeoff_regression(bool remote_blocked) {
   r.push_back(f.edge({54,48},{57,47},3075,262,260));
   f.terminal(r,{57,47},260,88,36,51);
   require(r.size()==9,"remote Takeoff snapshot lost requester fragments");
-  f.install(162349,std::move(r),"O","I0","LUT6",0);
+  auto &route = f.install(162349,std::move(r),"O","I0","LUT6",0);
   auto &s=f.signal(162349);
   fpga::TileType driver_type{"mapped_driver",0};
   fpga::TileType sink_type{"mapped_sink",0};
@@ -4379,16 +4379,15 @@ void fanout_remote_takeoff_regression(bool remote_blocked) {
     f.install(7002,std::move(middle));
   }
   f.rebuild();
-  const auto before = f.state();
-  require(!fpga::repairNetRouteGaps(s.net, 0) && f.routingUnchangedWithLearnedDeadends(before),
-          "GAP repair tried the driver's remote Takeoff");
+  checkFailedRetainedGapNormalization(f, s.net, route, 2,
+      [&] { return fpga::repairNetRouteGaps(s.net, 0); }, false, true);
   pnr::RouteDesign router;
   router.fpga = &f.device;
   router.fanout_stage = router.route_preemption_enabled = true;
   pnr::RouteDesign::RouteTask task{.from=&s.driver,.to=&s.sinks[0],.net=&s.net,
       .from_port="O",.to_port="I0",.net_name=s.net.routes[0].route_name,
       .fanout=true,.endpoints_prepared=true};
-  checkManagedGapRelease(f, router, task, 0);
+  checkManagedFanoutFailure(f, router, task, 0);
 }
 
 // A failed bound task must be audited as a repair, not as a new connection.
@@ -8380,7 +8379,7 @@ static void run_gap_replay(GapReplayTopology topology)
                 "larger budgets changed a genuinely exhausted frontier");
         require(f.routingUnchangedWithLearnedDeadends(normalized),
                 "failed retry changed a normalized route, lease or owner");
-        checkManagedGapRelease(f, router, task, 2);
+        checkManagedFanoutFailure(f, router, task, 2);
         require(
             same(task.failure_coord, {16, 28}) &&
                 task.failure_node_type == fpga::CB_NODE_DST &&

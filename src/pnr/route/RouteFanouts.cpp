@@ -450,12 +450,6 @@ bool rotateFanoutBranch(RouteDesign::RouteTask &task,
                   fpga::discardNetBranch(*task.net, binding_index);
     }
 
-    if (!removed)
-    {
-        releaseRouteFragments(*existing_route);
-        removed = true;
-    }
-
     if (removed)
     {
         task.search.clear();
@@ -602,6 +596,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                             task.to_port, task.net_name);
     std::vector<Wire> *existing_route =
         existing_binding ? fpga::routeBindingStorage(*existing_binding) : nullptr;
+    if (inFanoutRoutingStage() && existing_route && fpga::hasRouteGaps(*existing_route))
+        return repairTaskGaps(task, existing_binding - task.net->routes.data());
     if (existing_route && routeIsComplete(*existing_route))
     {
         task.search.clear();
@@ -655,24 +651,16 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                          binding_index != std::numeric_limits<size_t>::max() &&
                          fpga::discardNetBranch(*task.net, binding_index);
         if (!discarded)
+            return false;
+        route_changed = true;
+        pnr::cleanFanoutSharedPrefix(task.fanout_branch_attempt);
+        if (debug_fanout_net)
         {
-            existing_route->clear();
-            discarded = true;
-        }
-
-        if (discarded)
-        {
-            route_changed = true;
-            pnr::cleanFanoutSharedPrefix(task.fanout_branch_attempt);
-            if (debug_fanout_net)
-            {
-                PNR_LOG1(
-                    "ROUT",
-                    "routeFanoutTask debug cleaned shared-only fanout prefix "
-                    "without rotating again: net='{}', next_offset={}",
-                    task.net_name, task.fanout_branch_offset);
-            }
-
+            PNR_LOG1(
+                "ROUT",
+                "routeFanoutTask debug cleaned shared-only fanout prefix "
+                "without rotating again: net='{}', next_offset={}",
+                task.net_name, task.fanout_branch_offset);
         }
 
         // Cleanup is not search exhaustion. A complete-route caller cannot
@@ -691,6 +679,12 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             existing_binding ? fpga::routeBindingStorage(*existing_binding) : nullptr;
     }
 
+    // A task can inherit the Fanout role when a sibling finishes. Keep an
+    // owned trunk prefix even if extending it fails. Rotation and backsteps
+    // below are for a branch that borrows its prefix from the source tree.
+    const bool protect_trunk = inFanoutRoutingStage() && existing_route &&
+                               !routeStartsWithSharedPrefix(existing_route);
+
     // Incremental calls yield after a private hop is removed. Completion-only
     // callers must resume the parent here, not report that yield as failure.
     while (existing_route && !existing_route->empty())
@@ -698,7 +692,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         if (routeStageSearchCancelled())
             return false;
         ++route_stats.continuation_attempts;
-        if (task.fanout_branch_attempt >= fanout_branch_retry_limit)
+        if (!protect_trunk && task.fanout_branch_attempt >= fanout_branch_retry_limit)
         {
             bool discarded = rotateFanoutBranch(task, existing_route);
             task.fanout_branch_attempt = 0;
@@ -769,7 +763,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             {
                 ++route_stats.cont_no_advance;
                 ++task.fanout_branch_attempt;
-                if (task.fanout_branch_attempt >= fanout_branch_retry_limit)
+                if (!protect_trunk && task.fanout_branch_attempt >= fanout_branch_retry_limit)
                 {
                     bool discarded = rotateFanoutBranch(task, existing_route);
                     route_changed = true;
@@ -795,6 +789,8 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
 
         ++route_stats.failed;
         ++route_stats.cont_failed_empty;
+        if (protect_trunk)
+            break;
         if (task.fanout)
         {
             pnr::BlockedFanoutAction blocked_action = pnr::blockedFanoutAction(
@@ -861,7 +857,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             }
 
             ++task.fanout_branch_attempt;
-            if (task.fanout_branch_attempt >= fanout_branch_retry_limit)
+            if (!protect_trunk && task.fanout_branch_attempt >= fanout_branch_retry_limit)
             {
                 bool discarded = rotateFanoutBranch(task, existing_route);
                 route_changed = true;

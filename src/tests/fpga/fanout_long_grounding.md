@@ -15,7 +15,7 @@ Preserve foreign transit when a captured long Grounding lies outside the GAP.
 - The independent reachability audit cannot use the foreign transit.
 - A failed raw GAP attempt preserves the retained binding and leases.
 - Run the production wrapper with endpoint preemption enabled.
-- The released connection is queued as an ordinary task in the same stage.
+- Fanouts preserves the connected source prefix and queues only the failed binding.
 - The wrapper performs zero preemptions for the unavailable GAP.
 - The protected Takeoff and foreign transit stay exactly as installed.
 

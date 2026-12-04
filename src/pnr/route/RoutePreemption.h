@@ -531,6 +531,9 @@ bool canPreemptNetRouteFromNodes(rtl::Net &net, size_t route_binding_index,
 // Retain the source endpoint and first physical takeoff while releasing the rest of one incomplete route.
 // Used in routing_test.cpp and truncated_shared_prefix.cpp.
 bool unrouteNetRouteToTakeoff(rtl::Net &net, size_t route_binding_index);
+// Retain the branching point or the connected prefix of a cut trunk.
+// Called by RouteDesign::trimFailedFanout().
+bool unrouteFailedFanoutSuffix(rtl::Net &net, size_t binding_index);
 // Release one unique route tail step while retaining the preceding committed prefix.
 // Called by RouteDesign::routeFanoutConnection() and RouteDesign::routeNetTaskImpl(), with calls in routing_test.cpp.
 bool unrouteLastRouteStep(rtl::Net &net, size_t route_binding_index);

@@ -16,7 +16,7 @@ Keep a distant occupied Takeoff outside an exact GAP repair.
 - The fixed trace leaves the occupied first jump and its owner untouched.
 - Its free control can reach the window after the fixture removes the owner.
 - The captured raw GAP search leaves the retained route unchanged.
-- Managed Repair releases the affected connection for ordinary stage work.
+- Fanouts preserves the connected source prefix and queues only the failed binding.
 - Neither the existing Takeoff nor the distant transit is cut by Repair.
 - Validate the remaining physical routing and its owner registrations.
 

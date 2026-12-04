@@ -14,7 +14,7 @@ Reject the captured remote bypass when its second hop is also foreign transit.
 
 - Raw GAP Repair rejects the disconnected retained boundary.
 - No leases move during the raw failure.
-- Managed Repair releases and queues the requesting physical connection.
+- Fanouts preserves the connected source prefix and queues only the failed binding.
 - The unrelated Takeoff and the occupied second hop survive intact.
 - The preemption counter stays at zero even with preemption enabled.
 - Audit registered owners for both independent signals.
