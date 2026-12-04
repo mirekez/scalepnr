@@ -3150,7 +3150,8 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                 continue;
             }
             if (use_moving_fanout_recovery && !driver_visit_reopened && gap.from_node_type == CB_NODE_DST &&
-                search.steps.size() == 1 && !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
+                !search.steps.empty() && !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
+                std::ranges::none_of(search.steps, [](const GapStep &step) { return step.depth > 1; }) &&
                 trim_matching_cuts(gap, true))
             {
                 driver_visit_reopened = true;
