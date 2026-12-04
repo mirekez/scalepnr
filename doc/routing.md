@@ -611,8 +611,9 @@ When Moving Fanouts exhausts the available paths from the driver-side DST,
 reopen the preceding driver visit and retry, even if the failed search tried
 several branches. Each retry shortens the retained prefix by at least one JUMP.
 Stop at the driver LOCAL or when the search is cancelled or exhausts its state budget.
-If the driver prefix itself exceeds the Tile-visit limit, Moving Fanouts can
-widen the GAP before the first excess entrance and retry from the retained DST or LOCAL.
+If the prefix and sink tail together exceed the Tile-visit limit, Moving
+Fanouts removes the last prefix entrance to the crowded Tile and retries.
+Each retry shortens the prefix and preserves the sink tail.
 
 Backward Docking keeps two masks on the stack of the first active entrance
 to each Tile. SRCs and DSTs share one bank, and the typed bridge walk tracks

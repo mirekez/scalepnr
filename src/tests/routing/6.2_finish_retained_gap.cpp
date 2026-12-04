@@ -265,6 +265,62 @@ void checkMovingReplacesPrefixBeforeThirdVisit()
 // Reopen a cut before a third retained driver visit and keep the valid prefix and island JUMP.
 // Called by case62() to replay a saturated driver Tile from Map Reduce.
 
+void checkMovingReopensPrefixBlockedByRetainedTail()
+{
+    Mesh mesh;
+    const Coord source{1, 4}, first_overlap{3, 4}, second_overlap{4, 4};
+    const Coord fork{4, 5}, relay{5, 5}, cut{6, 5}, island{7, 4}, sink{8, 4}, bypass{6, 6};
+    auto task = connection(mesh, source, sink);
+    const Route prefix{mesh.pin(source, output_local, true),
+                       mesh.jump(source, first_overlap, output_local, 40, 0, true),
+                       mesh.jump(first_overlap, second_overlap, 40, 41),
+                       mesh.jump(second_overlap, fork, 41, 42)};
+    const auto repeated_second = mesh.jump(fork, second_overlap, 42, 43);
+    const auto repeated_first = mesh.jump(relay, first_overlap, 44, 45);
+    const auto cut_jump = mesh.jump(cut, island, 46, landing_node);
+    Route original(prefix);
+    original.insert(original.end(), {repeated_second, mesh.jump(second_overlap, relay, 43, 44),
+                                    repeated_first, mesh.jump(first_overlap, cut, 45, 46), cut_jump});
+    const Route suffix{mesh.jump(island, first_overlap, landing_node, 47),
+                       mesh.jump(first_overlap, second_overlap, 47, 48, 1),
+                       mesh.jump(second_overlap, sink, 48, 49)};
+    original.insert(original.end(), suffix.begin(), suffix.end());
+    mesh.ground(original, sink, 49);
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, cut_jump.jump);
+    mesh.jump(cut, island, 46, landing_node, 1);
+    const auto opening = mesh.jump(fork, bypass, 42, 50, 1);
+    const auto arrival = mesh.jump(bypass, island, 50);
+    mesh.finalize();
+
+    const Route cut_route = mesh.route(task);
+    require(!fpga::repairNetRouteGaps(*task.net, binding, {}, 512, 30),
+            "ordinary Repair ignored the combined prefix and tail Tile visits");
+    const auto &unrepaired = mesh.route(task);
+    expectTrimmedGap(unrepaired, cut_route);
+    require(std::ranges::find(unrepaired, Wire::WIRE_GAP, &Wire::type)->from == cut,
+            "ordinary Repair widened the driver boundary");
+    mesh.audit();
+
+    mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    mesh.router.moving_stage = mesh.router.preserve_routes = true;
+    require(mesh.router.repairCutRoute(task, binding, true),
+            "Moving Fanouts could not reopen the prefix at both overlaps with the retained tail");
+    Route expected(prefix);
+    expected.insert(expected.end(), {opening, arrival});
+    expected.insert(expected.end(), original.end() - 5, original.end());
+    expectPath(mesh.route(task), expected);
+    require(!mesh.tile(first_overlap).cb.dst_busy.nodes.testBit(repeated_first.dst) &&
+                !mesh.tile(second_overlap).cb.dst_busy.nodes.testBit(repeated_second.dst) &&
+                mesh.tile(first_overlap).cb.dst_busy.nodes.testBit(suffix[0].dst) &&
+                mesh.tile(second_overlap).cb.dst_busy.nodes.testBit(suffix[1].dst) &&
+                mesh.tile(sink).isPinNodeLeased(input_local),
+            "Moving did not release the excess prefix visits or preserve the retained tail leases");
+    mesh.audit();
+}
+// Reopen prefix visits that combine with the retained tail to exceed two visits per Tile.
+// Called by case62() for two overlapping Tiles encountered in reverse order in the prefix.
+
 // Join a retained SRC through a detour that exceeds the nearby reverse hop limit.
 // Called by case62() to exercise the wider Moving Fanouts search.
 // Each pair of neighboring fixture coordinates defines a separate physical jump.
@@ -346,6 +402,7 @@ void case62()
     checkMovingRewindsPastDeadEnds(false);
     checkMovingRewindsPastDeadEnds(true);
     checkMovingReplacesPrefixBeforeThirdVisit();
+    checkMovingReopensPrefixBlockedByRetainedTail();
     checkMovingClosesLongGapToRetainedSrc();
 }
 // Exercise retained GAP boundaries, route ownership and Moving Fanouts recovery.

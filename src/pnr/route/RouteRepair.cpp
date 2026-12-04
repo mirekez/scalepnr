@@ -2848,7 +2848,6 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
     auto *route = routeBindingStorage(net.routes[binding_index]);
     if (!route)
         return false;
-    bool excess_prefix_visit_reopened = false;
     bool sink_visit_reopened = false;
     while (hasRouteGaps(*route))
     {
@@ -3067,7 +3066,8 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
         // Called by hold_retained_visits() directly or from a LOCAL Takeoff.
         // Each physical landing can lead to a different continuation.
         bool sink_visits_exhausted = false;
-        std::optional<size_t> blocked_prefix_departure;
+        std::optional<size_t> prefix_visit_limit;
+        Coord crowded_tile{};
         const auto hold_retained_visits = [&](auto &&hold, auto fragment, bool prefix) -> bool
         {
             for (; fragment != route->end() && fragment->type != Wire::WIRE_GAP; ++fragment)
@@ -3085,8 +3085,8 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                 const pnr::RouteTileVisit visit{tile};
                 if (!visit.accepted)
                 {
-                    if (prefix)
-                        blocked_prefix_departure = fragment - route->begin();
+                    crowded_tile = at;
+                    prefix_visit_limit = (prefix ? fragment : gap_at) - route->begin();
                     traceRepairDecision("gap_retained", repairNode(gap.from, gap.from_node_type, gap.from_node),
                                         repairNode(gap.to, gap.to_node_type, gap.to_node), "tile_visit_limit");
                     return false;
@@ -3143,12 +3143,11 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
 
         if (search.reached < 0)
         {
-            if (use_moving_fanout_recovery && blocked_prefix_departure && !excess_prefix_visit_reopened &&
+            if (use_moving_fanout_recovery && prefix_visit_limit &&
                 !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped() &&
                 reopenGapPrefixBeforeVisit(net, binding_index, *route, gap_at - route->begin(),
-                                           *blocked_prefix_departure, (*route)[*blocked_prefix_departure].from))
+                                           *prefix_visit_limit, crowded_tile))
             {
-                excess_prefix_visit_reopened = true;
                 traceRepairDecision("gap_driver", repairNode(gap.from, gap.from_node_type, gap.from_node),
                                     repairNode(gap.to, gap.to_node_type, gap.to_node), "reopen_excess_prefix_visit");
                 continue;
@@ -3462,7 +3461,6 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
             affected[edit.net].push_back(std::move(edit.next));
         for (const auto &[n, old] : affected)
             refreshNetRouteTiles(*n, old);
-        excess_prefix_visit_reopened = false;
         sink_visit_reopened = false;
         timer.next("exact_gap_search");
     }
