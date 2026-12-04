@@ -7070,9 +7070,13 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
                               mode == RouteTaskMode::Constant || moving_stage ||
                               moving_trunks_stage || moving_focus_inst;
     const bool defer_soft_failure = mode == RouteTaskMode::Fanout || mode == RouteTaskMode::Generic;
+    const bool moving_fanouts = mode == RouteTaskMode::Moving &&
+                               route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
 
     for (auto it = tasks.begin(); it != tasks.end();)
     {
+        if (moving_fanouts && !repair_restart_todo.empty())
+            break;
         canonicalizeRouteTaskSource(*it);
         if (repairRestartQueued(*it))
         {
@@ -7469,6 +7473,8 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
     result.after = tasks.size();
     return result;
 }
+// Dispatch a batch and yield to queued Repair retries between Moving Fanout attempts.
+// Called by RouteDesign::routeDesign() and the routing regression fixtures.
 
 // Route an instance's input tasks up to the first blocking failure.
 // No in-tree callers.
@@ -9551,7 +9557,9 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             moving.relocate_next = true;
         }
 
-        if (moving_stage && moving.relocate_next)
+        const bool moving_fanouts = pass_stage_index == MOVING_DESTINATIONS_STAGE_INDEX;
+        if (moving_stage && moving.relocate_next &&
+            !(moving_fanouts && !repair_restart_todo.empty()))
         {
             moving.relocate_next = false;
             performMovingRelocation(moving, low_progress_passes,
@@ -9736,6 +9744,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
             for (auto it = route_todo.begin(); it != route_todo.end();)
             {
+                if (moving_fanouts && !repair_restart_todo.empty())
+                    break;
                 canonicalizeRouteTaskSource(*it);
                 if (repairRestartQueued(*it))
                 {

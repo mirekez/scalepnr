@@ -586,6 +586,8 @@ The routing searches use 3 shared algo primitives:
    output, Moving Trunks keeps it and requeues just the failed branch. Basic
    also restarts the source tree. The requester stays routed and Repair still
    processes the other cuts it caused.
+   Moving Fanouts checks its Repair restart queue between routing attempts.
+   Dispatch those retries before starting another ordinary placement attempt.
 
 The root of each fast, full and LOCAL search gets one second of elapsed
 time. Its recursive calls share that root's timer. Moving's recursive

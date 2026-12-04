@@ -215,6 +215,13 @@ static void checkFanoutKeepsTrunk(size_t stage, bool cut_route, bool already_que
     path.front().owns_dst = false;
     path.insert(path.begin(), trunk_path.begin(), trunk_path.begin() + 2);
     path[0].shared = path[1].shared = true;
+    Task unrelated;
+    Route unrelated_path;
+    if (run_moving_retry)
+    {
+        unrelated = connection(mesh, {1, 7}, {8, 7});
+        unrelated_path = mesh.line({{1, 7}, {5, 7}, {8, 7}});
+    }
     mesh.finalize();
     mesh.router.fanout_stage = true;
     require(mesh.router.routeFanoutTask(branch), "could not route the shared branch before its cut");
@@ -247,8 +254,16 @@ static void checkFanoutKeepsTrunk(size_t stage, bool cut_route, bool already_que
     }
     else if (run_moving_retry)
     {
-        completed = mesh.router.routeTaskOrFail(branch, "Moving", 8, true, true);
-        require(branch.remove_after_pass, "the stale Moving task was not retired after requeue");
+        mesh.router.route_todo = {branch, unrelated};
+        const auto batch = mesh.router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving,
+                                                       mesh.router.route_todo, 2, 8, true);
+        require(!batch.failed && batch.attempted == 1 && batch.completed == 0,
+                "Moving did not yield the batch to its pending Repair restart");
+        std::erase_if(mesh.router.route_todo, [](const Task &task) { return task.remove_after_pass; });
+        require(mesh.router.route_todo.size() == 1 &&
+                    pnr::route_detail::sameRouteTask(mesh.router.route_todo.front(), unrelated),
+                "the stale task survived or Moving dispatched the unrelated task before the restart");
+        completed = mesh.router.routeTaskIsComplete(branch);
     }
     else if (moving_trunks)
         completed = mesh.router.routeNetTask(branch, 0);
@@ -287,6 +302,11 @@ static void checkFanoutKeepsTrunk(size_t stage, bool cut_route, bool already_que
                 "the queued fanout did not complete in the same Moving stage");
         expectPath(mesh.route(branch), path);
         expectPath(mesh.route(trunk), trunk_path);
+        const auto next = mesh.router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving,
+                                                      mesh.router.route_todo, 1, 8, true);
+        require(!next.failed && next.completed == 1 && mesh.router.routeTaskIsComplete(unrelated),
+                "the normal Moving queue did not resume after the Repair restart");
+        expectPath(mesh.route(unrelated), unrelated_path);
         mesh.audit();
     }
 }
