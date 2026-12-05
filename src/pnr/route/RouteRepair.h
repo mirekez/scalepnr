@@ -377,12 +377,13 @@ struct RouteRepair
     // Bind retained route boundaries and ownership checks to the shared engines.
     // Called by RouteRepair::run().
     void searchGap(GapSearch &search, const pnr::BackwardTraceIndex *prepared_trace,
-                   bool &timed_out);
+                   bool &timed_out, pnr::RouteSearchBudget *budget, bool direct_only);
     // Validate reverse candidates against the forward lease and exact join rules.
     // Called by RouteRepair::searchGap().
     bool joinGapBackward(GapSearch &search, const pnr::SearchPosition &anchor,
                          const pnr::ForwardRouteSearch &forward,
-                         const pnr::BackwardTraceIndex *prepared_trace, int finish_dst);
+                         const pnr::BackwardTraceIndex *prepared_trace, int finish_dst,
+                         size_t label_allowance);
     // Prepare live path claims and test the exact retained boundary.
     // Called by RouteRepair::searchGap().
     pnr::SearchStep enterGap(GapSearch &search, const pnr::SearchPosition &position,

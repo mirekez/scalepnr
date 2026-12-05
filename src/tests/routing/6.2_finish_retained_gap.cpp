@@ -169,6 +169,52 @@ void checkMovingReopensStalledDriverVisit(bool rejoin_after_sink_jump)
 // Force the only bypass to leave one hop before the cut and rejoin at either end of the first sink-side JUMP.
 // Called by case62() to check both retained endpoints and the released JUMPs.
 
+void checkMovingTriesEarlierDirectGapBeforeBridges()
+{
+    Mesh mesh;
+    const Coord source{0, 1}, fork{1, 1}, cut{2, 1}, island{9, 1}, sink{9, 0};
+    auto task = connection(mesh, source, sink);
+    const auto original = mesh.line({source, fork, cut, island, sink});
+    const size_t binding = mesh.store(task, original);
+    mesh.cut(task, binding, cut, original[3].jump);
+    mesh.tile(cut).cb_type->dst_src[landing_node].nodes.clearBit(original[3].jump);
+
+    const std::array<Coord, 7> blind_corridor{{{3, 3}, {4, 4}, {5, 4}, {6, 4},
+                                              {7, 4}, {8, 4}, {8, 5}}};
+    for (int lane = 0; lane < 14; ++lane)
+    {
+        mesh.jump(cut, blind_corridor.front(), landing_node, 80 + lane, lane, false, 40 + lane);
+        for (size_t i = 1; i < blind_corridor.size(); ++i)
+            mesh.jump(blind_corridor[i - 1], blind_corridor[i], 80 + lane, 80 + lane, lane);
+    }
+
+    Route expected{original[0], original[1],
+                   mesh.jump(fork, {0, 4}, landing_node, 50),
+                   mesh.jump({0, 4}, {0, 7}, 50, 51),
+                   mesh.jump({0, 7}, {5, 5}, 51, 52),
+                   mesh.jump({5, 5}, island, 52, original[3].dst)};
+    expected.insert(expected.end(), original.begin() + 4, original.end());
+    mesh.finalize();
+
+    const auto retained = mesh.route(task);
+    require(!fpga::RouteRepair(*task.net, binding, {}, 6, 20, {}, {}, {}).run(nullptr, true),
+            "the earlier retained DST received a fresh label allowance");
+    expectTrimmedGap(mesh.route(task), retained);
+    mesh.audit();
+
+    mesh.router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    mesh.router.moving_stage = mesh.router.preserve_routes = true;
+    require(mesh.router.repairTaskGaps(task, binding, 24),
+            "bridged dead ends consumed the allowance before Repair tried the direct path from the earlier DST");
+    expectPath(mesh.route(task), expected);
+    require(!mesh.tile(cut).cb.dst_busy.nodes.testBit(original[2].dst) &&
+                mesh.tile(island).cb.src_busy.nodes.testBit(original[4].jump),
+            "the direct GAP bridge kept an abandoned arrival or released the retained exit");
+    mesh.audit();
+}
+// Prefer the short direct bridge from a retained DST over the cut's blind JOINT corridors.
+// Called by case62() with a state allowance that detects exhausted bridged search deterministically.
+
 size_t storeLocalGap(Mesh &mesh, const Task &task, Route prefix, const Wire &island_jump)
 {
     using namespace fpga;
@@ -570,6 +616,7 @@ void case62()
     checkGapDoesNotRewindPrefix(true);
     checkMovingReopensStalledDriverVisit(false);
     checkMovingReopensStalledDriverVisit(true);
+    checkMovingTriesEarlierDirectGapBeforeBridges();
     checkMovingKeepsOutputLocal();
     checkMovingReopensTransitLocal(true);
     checkMovingReopensTransitLocal(false);

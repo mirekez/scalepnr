@@ -9,6 +9,7 @@
 #include "LocalSearch.h"
 #include "InputRepairBudget.h"
 #include "RouteSource.h"
+#include "RouteSearchBudget.h"
 #include "RouteTileVisit.h"
 #include "Tile.h"
 #include "TraceRouteBackward.h"
@@ -2940,9 +2941,14 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
     bool sink_visit_reopened = false;
     bool retried_both_sides = false;
     std::optional<size_t> driver_prefix_limit;
+    std::optional<pnr::RouteSearchBudget> moving_gap_budget;
+    size_t moving_gap_labels_left = max_states;
+    bool direct_probe = false;
     while (hasRouteGaps(*route))
     {
-        if (cancelled && cancelled())
+        if ((cancelled && cancelled()) ||
+            (moving_gap_budget && (moving_gap_labels_left == 0 ||
+                                   pnr::RouteSearchBudget::expired(&*moving_gap_budget))))
             return false;
         const auto same_source = [&](const rtl::NetRouteBinding &other)
         {
@@ -3003,12 +3009,32 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
         };
         // Keep replicas of the same cut aligned while releasing the removed visits.
         // Called before a GAP starts searching.
-        if (!driver_prefix_limit && !trim_matching_cuts(Wire(*first_gap(*route)), std::nullopt))
+        if (!moving_gap_budget && !driver_prefix_limit &&
+            !trim_matching_cuts(Wire(*first_gap(*route)), std::nullopt))
             return false;
 
         const auto gap_at = first_gap(*route);
         Wire gap = *gap_at;
         const size_t gap_index = gap_at - route->begin();
+        if (use_moving_fanout_recovery && !moving_gap_budget && gap_index > 1 &&
+            gap.from_node_type == CB_NODE_DST && gap.to_node_type == CB_NODE_SRC)
+        {
+            moving_gap_budget.emplace("fastSearchGapForward");
+            direct_probe = true;
+        }
+        const auto advance_direct_probe = [&](size_t boundary)
+        {
+            if (boundary > 1 && (*route)[boundary - 1].type != Wire::WIRE_TILE_PIN)
+                driver_prefix_limit = boundary - 1;
+            else
+            {
+                driver_prefix_limit.reset();
+                direct_probe = false;
+            }
+        };
+        // Try the preceding retained visit or resume ordinary Repair at the exact GAP.
+        // Called after one short direct search or when a candidate start is unavailable.
+
         const auto retry_adjacent_jumps = [&]
         {
             if (!use_moving_fanout_recovery || retried_both_sides || gap_at->to_node_type != CB_NODE_SRC ||
@@ -3033,18 +3059,36 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
         if (driver_prefix_limit &&
             !selectGapDriverBoundary(binding, *route, driver_prefix_limit, gap, prefix_size, restore_dst))
         {
+            if (direct_probe)
+            {
+                advance_direct_probe(0);
+                continue;
+            }
             if (retry_adjacent_jumps())
                 continue;
             return false;
+        }
+        if (direct_probe && gap.from_node_type != CB_NODE_DST)
+        {
+            advance_direct_probe(0);
+            continue;
         }
         PNR_ASSERT(gap.from_node_type != CB_NODE_SRC, "Repair GAP driver boundary cannot be SRC");
         PNR_ASSERT(gap.to_node_type != CB_NODE_DST, "Repair GAP sink boundary cannot be DST");
         auto &device = Device::current();
         Tile *start = device.getTile(gap.from.x, gap.from.y);
         Tile *finish = device.getTile(gap.to.x, gap.to.y);
-        if (!start || !finish || !start->cb_type || !finish->cb_type ||
-            gap.from_node < 0 || gap.to_node < 0)
+        if (!finish || !finish->cb_type || gap.to_node < 0)
             return false;
+        if (!start || !start->cb_type || gap.from_node < 0)
+        {
+            if (direct_probe)
+            {
+                advance_direct_probe(prefix_size);
+                continue;
+            }
+            return false;
+        }
 
         const bool debug_repair = std::getenv("SCALEPNR_DEBUG_ROUTE_REPAIR") != nullptr;
         if (debug_repair)
@@ -3054,7 +3098,8 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
         const int distance = std::max(std::abs(gap.to.x - gap.from.x), std::abs(gap.to.y - gap.from.y));
         if (auto *trace = RouteSearchTrace::current)
             trace->stream() << "REPAIR_SEARCH distance=" << distance
-                            << " mode=" << (distance <= FULL_SEARCH_START_RADIUS ? "full" : "angle") << '\n';
+                            << " mode=" << (direct_probe ? "direct" :
+                                distance <= FULL_SEARCH_START_RADIUS ? "full" : "angle") << '\n';
         const bool terminal_tail = gap.to_node_type == CB_NODE_LOCAL;
         const bool mapped_input = terminal_tail && std::next(gap_at) != route->end() &&
                                   std::next(gap_at)->type == Wire::WIRE_TILE_PIN;
@@ -3078,6 +3123,11 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
         // Called for the two boundaries of each candidate bridge.
         if (!boundary_is_owned(start, gap.from_node_type, gap.from_node))
         {
+            if (direct_probe)
+            {
+                advance_direct_probe(prefix_size);
+                continue;
+            }
             if (driver_prefix_limit && retry_adjacent_jumps())
                 continue;
             return false;
@@ -3148,16 +3198,22 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                          .terminal_tail = terminal_tail,
                          .shared_sink_approach = shared_sink_approach,
                          .debug_repair = debug_repair,
-                         .label_limit = max_states};
+                         .label_limit = moving_gap_budget ? moving_gap_labels_left : max_states};
         bool search_timed_out = false;
         const auto search_from_dst = [&](Tile &tile, int dst)
         {
+            const size_t allowance = moving_gap_budget ? moving_gap_labels_left : max_states;
+            if (allowance == 0 || search_timed_out)
+                return false;
             search.steps.assign(1, {&tile, dst, -1, 0, {}});
             search.path_departures.clear();
             search.path_departures.emplace(std::tuple{tile.coord.x, tile.coord.y, dst}, 0);
-            search.label_limit = max_states;
+            search.label_limit = allowance;
             timer.add(RepairCounter::gap_labels);
-            searchGap(search, prepared_trace, search_timed_out);
+            searchGap(search, prepared_trace, search_timed_out,
+                      moving_gap_budget ? &*moving_gap_budget : nullptr, direct_probe);
+            if (moving_gap_budget)
+                moving_gap_labels_left = search.label_limit - std::min(search.label_limit, search.steps.size());
             return search.reached >= 0;
         };
         // Start Repair at the retained DST or the DST reached through a LOCAL Takeoff.
@@ -3275,9 +3331,15 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
 
         if (search.reached < 0)
         {
+            if (direct_probe && !search_timed_out && moving_gap_labels_left != 0)
+            {
+                advance_direct_probe(terminal_dsts == NodeMask{} ? 0 : prefix_size);
+                continue;
+            }
             // Timeout does not establish that the boundaries need to change.
             // Return the timed-out binding to the scheduler's ordinary retry path.
             const bool can_reopen = use_moving_fanout_recovery && !search_timed_out && !retried_both_sides &&
+                                    (!moving_gap_budget || moving_gap_labels_left != 0) &&
                                     !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped();
             if (can_reopen && prefix_visit_limit &&
                 (driver_prefix_limit = prefixBeforeGapVisit(*route, *prefix_visit_limit, crowded_tile)))
@@ -3611,13 +3673,16 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
         for (const auto &[n, old] : affected)
             refreshNetRouteTiles(*n, old);
         sink_visit_reopened = false;
+        direct_probe = false;
+        moving_gap_budget.reset();
+        moving_gap_labels_left = max_states;
         timer.next("exact_gap_search");
     }
 
     timer.success = true;
     return true;
 }
-// Close retained GAPs and try another boundary in Moving Fanouts only after an uncancelled search.
+// Close retained GAPs and share the Moving Fanouts search allowance across earlier driver DSTs.
 // Called by repairNetRouteGaps() and RouteDesign::repairTaskGapsImpl().
 
 // Assemble the selected physical jumps, followed by Grounding for an input endpoint.
@@ -3815,8 +3880,9 @@ static bool collectSmallFreeGapComponent(Tile &landing, int dst, Coord destinati
 // Bind retained GAP boundaries to the shared forward and reverse engines.
 // Called by RouteRepair::run().
 void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *prepared_trace,
-                            bool &timed_out)
+                            bool &timed_out, pnr::RouteSearchBudget *budget, bool direct_only)
 {
+    const size_t label_allowance = search.label_limit;
     int finish_dst = -1;
     const bool multiple_arrivals = search.terminal_dsts.for_each_set_bit([&](int dst)
     {
@@ -3937,7 +4003,8 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
             if (departure == GapDeparture::blocked)
                 return pnr::SearchStep::stop;
             // Follow a same-source jump inside this window before trying another reverse probe.
-            if (departure == GapDeparture::reverse && joinGapBackward(search, position, forward, prepared_trace, finish_dst))
+            if (departure == GapDeparture::reverse &&
+                joinGapBackward(search, position, forward, prepared_trace, finish_dst, label_allowance))
                 return pnr::SearchStep::done;
         }
         return pnr::SearchStep::expand;
@@ -3959,8 +4026,11 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
     const auto has_capacity = [&] { return search.steps.size() < search.label_limit; };
     const pnr::ForwardRouteSearch forward{search.gap.to, enter, visit, backtrack, stopped, has_capacity,
                                            pnr::ForwardRouteSearch::NearbyProbe{nearby_probe}};
-    const pnr::SearchPosition root{*search.steps.front().tile, search.steps.front().dst, 0};
-    if (!pnr::fastSearch(forward, root, nullptr, false, &timed_out))
+    constexpr size_t direct_gap_hops = 4;
+    pnr::SearchPosition root{*search.steps.front().tile, search.steps.front().dst, 0};
+    if (direct_only)
+        root.depth_limit = std::min(direct_gap_hops, static_cast<size_t>(max_hops));
+    if (!pnr::fastSearch(forward, root, nullptr, false, &timed_out, budget, direct_only))
         search.reached = -1;
 }
 // Search once between the chosen GAP boundaries, pruning closed free components and reporting a root timeout.
@@ -3970,12 +4040,13 @@ void RouteRepair::searchGap(GapSearch &search, const pnr::BackwardTraceIndex *pr
 // Called by RouteRepair::searchGap().
 bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &anchor,
                                  const pnr::ForwardRouteSearch &forward,
-                                 const pnr::BackwardTraceIndex *prepared_trace, int finish_dst)
+                                 const pnr::BackwardTraceIndex *prepared_trace, int finish_dst,
+                                 size_t label_allowance)
 {
     auto &start = anchor.tile;
     if (static_cast<size_t>(anchor.depth) >= anchor.depth_limit)
         return false;
-    const size_t forward_reserve = max_states - max_states / 4;
+    const size_t forward_reserve = label_allowance - label_allowance / 4;
     size_t reverse_label_floor = forward_reserve;
     const auto stopped = [&]
     {
@@ -3996,7 +4067,7 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
     std::vector<ForwardPrefixHop> forward_prefixes;
     absl::flat_hash_map<std::pair<Tile *, int>, int> prefix_by_arrival;
     absl::flat_hash_map<Tile *, NodeMask> forward_arrivals;
-    const size_t prefix_limit = std::min<size_t>(512, max_states / 8);
+    const size_t prefix_limit = std::min<size_t>(512, label_allowance / 8);
     constexpr int prefix_hops = 3;
     const auto prefix_stopped = [&]
     {
@@ -4176,7 +4247,7 @@ bool RouteRepair::joinGapBackward(GapSearch &search, const pnr::SearchPosition &
     };
     // Clear a proof that the timed reverse search did not accept.
     // Called by the short probe and fallback in joinGapBackward().
-    const size_t bridge_labels = max_states / 8;
+    const size_t bridge_labels = label_allowance / 8;
     const auto &arrival = search.steps[anchor.label];
     const bool enters_from_outside = arrival.parent >= 0 && !arrival.edge.shared &&
         anchor.depth == anchor.nearby_start_depth;

@@ -546,7 +546,7 @@ bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
 // Follow one Tile hop at a time using the caller's endpoint and live route claims.
 // Called by fastSearch() and recursively by visitFastGapHop().
 static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPosition &position,
-                            const SearchJump *proof, bool replaying, bool &cutoff)
+                            const SearchJump *proof, bool replaying, bool direct_only, bool &cutoff)
 {
     const auto stopped = search.stopped;
     if (stopped())
@@ -592,7 +592,8 @@ static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPositi
                 nearby_start_depth = position.depth + 1;
             const SearchPosition child{*target.tile, target.dst_node, *label, position.depth + 1,
                                        nearby_start_depth, limit};
-            joined = visitFastGapHop(search, child, proof ? proof->suffix : nullptr, replaying, pass_cutoff);
+            joined = visitFastGapHop(search, child, proof ? proof->suffix : nullptr, replaying,
+                                     direct_only, pass_cutoff);
             search.backtrack(position, target);
             if (joined)
                 return true;
@@ -628,7 +629,7 @@ static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPositi
     // Follow candidate physical JUMPs under the current depth and state limits.
     // Called by the direct GAP trace and its bridged passes.
 
-    if (follow(CrossbarTransit::direct, position.depth_limit, cutoff) || exhausted())
+    if (follow(CrossbarTransit::direct, position.depth_limit, cutoff) || direct_only || exhausted())
         return joined;
     if (search.nearby_probe)
     {
@@ -651,27 +652,29 @@ static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPositi
 // Give a GAP trace or replay its own root budget.
 // Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
 bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position,
-                const SearchJump *proof, bool replaying, bool *timed_out)
+                const SearchJump *proof, bool replaying, bool *timed_out,
+                RouteSearchBudget *shared_budget, bool direct_only)
 {
-    RouteSearchBudget budget{replaying ? "fastSearchGapReplay" : "fastSearchGapForward"};
-    RouteSearchBudget::enterSearch(&budget);
-    const auto stopped = [&] { return RouteSearchBudget::expired(&budget) || search.stopped(); };
+    RouteSearchBudget local_budget{replaying ? "fastSearchGapReplay" : "fastSearchGapForward"};
+    auto *budget = shared_budget ? shared_budget : &local_budget;
+    RouteSearchBudget::enterSearch(budget);
+    const auto stopped = [&] { return RouteSearchBudget::expired(budget) || search.stopped(); };
     const ForwardRouteSearch bounded{search.aim, search.enter, search.visit, search.backtrack,
                                      stopped, search.has_capacity, search.nearby_probe};
     auto root = position;
     if (root.nearby_start_depth < 0 &&
         withinSearchWindow(root.tile.coord, search.aim, fpga::FULL_SEARCH_START_RADIUS))
         root.nearby_start_depth = root.depth;
-    if (!replaying)
+    if (!replaying && !direct_only)
         root.depth_limit = root.depth + 10 * fastSearchStep(root.tile.coord, search.aim);
     bool cutoff = false;
-    const bool joined = visitFastGapHop(bounded, root, proof, replaying, cutoff);
-    const bool expired = RouteSearchBudget::expired(&budget);
+    const bool joined = visitFastGapHop(bounded, root, proof, replaying, direct_only, cutoff);
+    const bool expired = RouteSearchBudget::expired(budget);
     if (timed_out)
         *timed_out = expired;
     return !expired && joined;
 }
-// Follow a GAP path within the root's timer and report expiration to the caller.
+// Follow direct or bridged GAP paths within the supplied or root timer.
 // Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
 #endif
 
