@@ -276,13 +276,20 @@ void checkOtherLandingsWithinExpansionLimit()
 
     trace.max_expansions = 4096;
     require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
-            "the trace skipped the second landing while it still had states");
+            "the trace skipped the distinct landing while it still had states");
+    const auto distinct_landing_cost = trace.expansions_used;
+    auto alias = landings.front();
+    alias.target_tile_coord = false;
+    landings.insert(landings.begin() + 1, std::move(alias));
+    trace.max_expansions = distinct_landing_cost;
+    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
+            "a duplicate physical landing spent the states needed for the distinct landing");
     expectPath(trace.fragments, expected);
     trace.fragments.insert(trace.fragments.begin(), expected.front());
     mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
-// Try a later landing when the root has states left and stop when it spends its allowance.
+// Try each distinct landing once and reach the later landing within the root's allowance.
 // Called by case22().
 // Each decoy Tile needs both lanes to generate independent continuations.
 
@@ -377,7 +384,7 @@ void case22()
     checkScheduledFanoutBranchLimit(true);
     checkScheduledFanoutBranchLimit(false);
 }
-// Exercise continuation, local and occupied Fanout Grounding, and budget-bounded physical landings.
+// Exercise continuation, local and occupied Fanout Grounding, and distinct physical landings.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward.
 
 } // namespace routing_engines
