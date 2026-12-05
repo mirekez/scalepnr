@@ -281,9 +281,9 @@ bool fastSearch(fpga::Tile &tile, int dst, const CrossbarSearchLimits &limits,
                 bool retained_src = false, fpga::Coord angle = {0, 0},
                 absl::FunctionRef<bool()> stopped = +[] { return false; },
                 CrossbarTransit transit = CrossbarTransit::all);
-// Gather the DST candidates for one SRC, accounting for unavailable LOCAL relays.
-// Called by visitReverseRoute() and RouteRepair::run() before testing exact paths.
-NodeMask candidateDstsForSrc(fpga::Tile &tile, int src);
+// Gather the DSTs with a free Crossbar path to one SRC using the caller's direction.
+// Called by reverse GAP searches and RouteRepair's forward candidate checks.
+NodeMask candidateDstsForSrc(fpga::Tile &tile, int src, bool ignore_reverse_joint_deadends = false);
 // Follow physical predecessors from a target DST toward a caller-defined join.
 // Called by RouteRepair::joinGapBackward().
 bool fastSearch(const ReverseRouteSearch &search, fpga::Tile &tile, int dst, int max_hops);
