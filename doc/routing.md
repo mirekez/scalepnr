@@ -861,6 +861,9 @@ one pair per operation, not one record per expanded node. Candidate rejection
 records describe the failed input without enabling full tile-state tracing.
 `fpga.task_timing` checks selection, nested attribution, scope restoration and
 constant record count for a large simulated search.
+Moving also retains process CPU time on each finished task's `END` record.
+If the stage deadline expires between attempts, those records show which
+recent routing tasks consumed CPU before the scheduler reported an unfinished connection.
 
 ## Main routing method
 

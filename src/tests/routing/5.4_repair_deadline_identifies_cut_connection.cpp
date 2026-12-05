@@ -18,6 +18,7 @@ static void checkDeadlineCrossbars()
     mesh.finalize();
 
     auto &router = mesh.router;
+    router.moving_stage = true;
     router.route_stage_deadline_enabled = true;
     router.route_deadline_diagnostics = true;
     router.route_stage_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -35,8 +36,15 @@ static void checkDeadlineCrossbars()
     require(trace.contains("reason=deadline_grounding_crossbar tile=(6,3)") &&
             trace.contains("CANDIDATE_CB tile=(6,3)"),
             "the deadline trace omitted the sink's separate Grounding Crossbar");
+    router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    require(router.routeStageSearchCancelled(), "the deadline did not expire between attempts");
+    require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
+    {
+        return event.contains("END parent=0 operation=\"test deadline Crossbars\"") &&
+               event.contains(task.net_name) && event.contains("process_cpu_ms=");
+    }), "between-attempt deadline lost the completed task's CPU time");
 }
-// Require both mapped Crossbar snapshots when the search reaches neither endpoint.
+// Require both endpoint snapshots and retain CPU attribution after the task returns.
 // Called by case54() for an offset driver and sink in a numeric mesh.
 
 void case54()

@@ -4327,6 +4327,15 @@ bool TaskCongestionDiagnostic::tracingSourceInput() const
     return trace && (timeout_trace || sampled_source_input);
 }
 
+// Convert a task's process CPU clock readings to milliseconds.
+// Called by TaskCongestionDiagnostic::reportActiveTasks() and its destructor.
+static double attemptCpuMilliseconds(std::clock_t start, std::clock_t finish)
+{
+    if (start == std::clock_t(-1) || finish == std::clock_t(-1))
+        return -1.0;
+    return (static_cast<double>(finish) - start) * 1000.0 / CLOCKS_PER_SEC;
+}
+
 void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
 {
     if (!current)
@@ -4350,10 +4359,7 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
                 task.net_name,
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     now - scope->started).count(),
-                cpu_now == std::clock_t(-1) || scope->cpu_started == std::clock_t(-1)
-                    ? -1.0
-                    : (static_cast<double>(cpu_now) - scope->cpu_started) *
-                          1000.0 / CLOCKS_PER_SEC,
+                attemptCpuMilliseconds(scope->cpu_started, cpu_now),
                 instNameForDump(task.from), task.from_port,
                 instNameForDump(task.to), task.to_port,
                 route ? route->size() : 0,
@@ -4374,7 +4380,7 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
 // Called by RouteDesign::routeStageSearchCancelled() and BlockingRouteRepair's net budget reporter.
 // Each nested connection has its own starting clock and independent deltas for each engine.
 
-// Close the task's diagnostic trace and hand watchdog accounting to its repair scope.
+// Record the completed task's CPU time, close its trace and hand watchdog accounting to its repair scope.
 // Called on scope exit in RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // RouteDesign::repairCutRoute(), RouteDesign::routeDistributedLocalTask(),
 // RouteDesign::routeFanoutConnection() and RouteDesign::routeNetTaskImpl().
@@ -4385,11 +4391,12 @@ TaskCongestionDiagnostic::~TaskCongestionDiagnostic()
     if (record_attempt)
         router.rememberFailureDecision(std::format(
             "END parent={} operation=\"{}\" net=\"{}\" elapsed_ms={} "
-            "searches={} pops={} cuts={} stage_failed={}",
+            "process_cpu_ms={:.1f} searches={} pops={} cuts={} stage_failed={}",
             parent_attempt, operation, task.net_name,
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - started)
                 .count(),
+            attemptCpuMilliseconds(cpu_started, std::clock()),
             router.route_stats.route_searches - searches_before,
             router.route_stats.search_pops - pops_before,
             router.route_stats.preempt_success - cuts_before,
