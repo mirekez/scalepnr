@@ -3524,7 +3524,6 @@ bool RouteDesign::sinkMoving(
     // successful moves and advance the existing tried-position sequence.
     for (;;)
     {
-        const bool retrying_connections = !recursive_connection_failure.empty();
         Tile *old_tile = &*inst->tile;
         int old_pos = inst->pos;
         Coord old_coord = old_tile->coord;
@@ -4409,7 +4408,7 @@ bool RouteDesign::sinkMoving(
         Tile *new_tile = nullptr;
         int new_pos = -1;
         int move_candidates = 0;
-        int move_reject_no_tile = 0, move_reject_old_tile = 0;
+        int move_reject_no_tile = 0;
         int move_reject_place = 0, move_reject_tried = 0;
         int move_reject_support = 0, move_reject_route = 0;
         int failed_scans = move_failed_scans[inst_key];
@@ -4957,17 +4956,6 @@ bool RouteDesign::sinkMoving(
                             *resource, "placement_probe", {});
                     };
 
-                    // A failed connection can use a different pin on the same
-                    // resource Tile. The tried positions exclude the failed slot.
-                    if (resource == old_tile && !retrying_connections)
-                    {
-                        trace_placement("original placement excluded");
-                        if (replaying)
-                            replay_picture("original placement excluded");
-                        ++move_reject_old_tile;
-                        continue;
-                    }
-
                     if (!resource->tile_type ||
                         resource->tile_type->elements.empty())
                     {
@@ -5125,12 +5113,11 @@ bool RouteDesign::sinkMoving(
                 rememberFailureDecision(std::format(
                     "SCAN phase={} net=\"{}\" expanded_total={} probes={} "
                     "success={} cancelled={} "
-                    "reject_packing={} reject_old_tile={} reject_no_tile={} "
+                    "reject_packing={} reject_no_tile={} "
                     "recursive_connection_failure=\"{}\"",
                     phase, route_task.net_name, forward.expanded,
                     move_candidates, forward.success, forward.cancelled,
-                    move_reject_place, move_reject_old_tile,
-                    move_reject_no_tile, recursive_connection_failure));
+                    move_reject_place, move_reject_no_tile, recursive_connection_failure));
             };
 
             Docking docking{probe};
@@ -5139,7 +5126,9 @@ bool RouteDesign::sinkMoving(
             docking.terminal_tiles = fixed_targets;
             auto placement_resource = [&](const Tile &resource)
             {
-                return (&resource != old_tile || retrying_connections) && resource.tile_type &&
+                // A different position on the original Tile can map this input to a new LOCAL.
+                // accept_move_placement() checks the exact position against the tried placements.
+                return resource.tile_type &&
                        !resource.tile_type->elements.empty() &&
                        (!force_move_target ||
                         (resource.coord.x == forced_move_x &&
@@ -5498,13 +5487,12 @@ bool RouteDesign::sinkMoving(
                          "routeDesign moving debug: no candidate for inst='{}' "
                          "type='{}' "
                          "route='{}' old=({},{})/{}, scanned={}, no_tile={}, "
-                         "old_tile={}, "
                          "cannot_place={}, already_tried={}, unsupported={}, "
                          "unroutable={}",
                          inst->makeName(FULL_NAME_LIMIT), inst->cell_ref->type,
                          route_task.net_name, old_coord.x, old_coord.y, old_pos,
                          move_candidates, move_reject_no_tile,
-                         move_reject_old_tile, move_reject_place,
+                         move_reject_place,
                          move_reject_tried, move_reject_support,
                          move_reject_route);
             }
@@ -5514,7 +5502,6 @@ bool RouteDesign::sinkMoving(
                      std::to_string(old_pos) +
                      " scanned=" + std::to_string(move_candidates) +
                      " no_tile=" + std::to_string(move_reject_no_tile) +
-                     " old_tile=" + std::to_string(move_reject_old_tile) +
                      " cannot_place=" + std::to_string(move_reject_place) +
                      " already_tried=" + std::to_string(move_reject_tried) +
                      " unsupported=" + std::to_string(move_reject_support) +

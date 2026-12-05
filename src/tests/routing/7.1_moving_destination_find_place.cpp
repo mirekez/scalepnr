@@ -107,11 +107,42 @@ static void checkPlacedSinkReroutesTrigger()
     mesh.audit();
 }
 
+// Reach the only routable sink position, which is on the original resource Tile.
+// Called by case71() to check a forward move between two physical input mappings.
+static void checkMovingTriesAnotherPositionOnOriginalTile()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{2, 4}, target{4, 4};
+    constexpr int other_position = 11;
+    mesh.packable(target);
+    auto &tile = mesh.tile(target);
+    tile.tile_type->elements.push_back({.name = "logic3", .type = ELEMENT_LUT5, .bitmap_pos = 2});
+    tile.tile_type->elements.push_back({.name = "extension3", .type = ELEMENT_LUT1, .bitmap_pos = 2});
+    tile.tile_type->pin_map.nodes[{"LUT6", "I0", other_position}].setBit(secondary_local);
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(target, "sink", {{"I0", false}}, true);
+    auto &net = mesh.net(driver, "O", sink, "I0", "moving_sink_second_position");
+    auto task = mesh.task(net, driver, sink);
+    const auto expected = mesh.line({source, target}, output_local, secondary_local);
+    mesh.finalize();
+
+    mesh.router.moving_stage = true;
+    std::string reason;
+    const bool moved = mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    require(moved, reason);
+    require(sink.coord == target && sink.pos == other_position,
+            "Moving lost the reachable position on the original resource Tile");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+
 void case71()
 {
     checkFullSinkGrounding();
     checkGroundingThroughReconvergingCrossbar();
     checkPlacedSinkReroutesTrigger();
+    checkMovingTriesAnotherPositionOnOriginalTile();
     Mesh m;
     const Coord source{0, 3}, branch{2, 3}, trunk_sink{2, 6};
     const Coord rejected{4, 3}, selected{6, 4}, old{9, 3};

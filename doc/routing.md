@@ -1285,6 +1285,9 @@ same persistent SRC deadend mask as other forward searches.
 2. Trace forward with angle priority toward the old destination and short-hop
    priority within that direction. At each reachable next hop crossbar, test packing and
    the triggering input's connection from the actual reached DST.
+   Try other positions on the original resource Tile when the trace reaches it.
+   A different position can map the input to a different LOCAL. Skip the exact
+   positions already tried.
    Before cutting an occupied Takeoff, check Grounding from the exact landing
    DST to the candidate input LOCAL. A packable Tile alone cannot justify a cut.
    Exhausting the new sink placements fails the connection.
