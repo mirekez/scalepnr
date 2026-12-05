@@ -1260,6 +1260,10 @@ shared; new extensions must not steal resources from other signals.
 Failure to complete a selected suffix sends it to Moving destinations without
 leasing a speculative partial route. Fanouts continues with other branches that
 still have source trunks. After failed Repair, only the cut binding needs another routing attempt.
+The Repair restart dispatcher tries each binding once per dispatch. If another
+restart cuts a previously attempted binding, queue that binding for Moving in
+an ordinary stage. During Moving, put it behind the current work in the same
+stage. Each requester keeps its completed route until ordinary preemption cuts it.
 
 ### 6. Moving Destinations
 

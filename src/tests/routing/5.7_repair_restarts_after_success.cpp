@@ -3,6 +3,60 @@
 namespace routing_engines
 {
 
+// Check that Fanouts hands off a binding cut again by another restart in the same dispatch.
+// Called by case57() to exercise two drivers competing for one destination ingress.
+static void checkCompetingRestarts()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord fork{4, 4}, relay{5, 4}, first_sink{6, 3}, second_sink{6, 5};
+    constexpr int second_arrival = landing_node + 1, contested_dst = 80;
+    auto first_trunk = connection(mesh, {1, 3}, {7, 2});
+    auto second_trunk = connection(mesh, {1, 5}, {7, 6});
+    const auto first_path = mesh.line({{1, 3}, fork, {7, 2}});
+    Route second_path{mesh.pin({1, 5}, output_local, true),
+                      mesh.jump({1, 5}, fork, output_local, second_arrival, 2, true),
+                      mesh.jump(fork, {7, 6}, second_arrival, landing_node, 2)};
+    mesh.ground(second_path, {7, 6}, landing_node);
+    mesh.store(first_trunk, first_path);
+    mesh.store(second_trunk, second_path);
+
+    auto &first_load = mesh.cell(first_sink, "first_load", {{"I0", false}});
+    auto &second_load = mesh.cell(second_sink, "second_load", {{"I0", false}});
+    mesh.net(*first_trunk.from, "O", first_load, "I0", "first_signal");
+    mesh.net(*second_trunk.from, "O", second_load, "I0", "second_signal");
+    auto first = mesh.task(*first_trunk.net, *first_trunk.from, first_load);
+    auto second = mesh.task(*second_trunk.net, *second_trunk.from, second_load);
+    first.fanout = second.fanout = true;
+    Route first_branch{first_path[0], first_path[1], mesh.jump(fork, relay, landing_node, contested_dst, 5),
+                       mesh.jump(relay, first_sink, contested_dst)};
+    mesh.ground(first_branch, first_sink, landing_node);
+    mesh.jump(fork, relay, second_arrival, contested_dst, 5);
+    mesh.jump(relay, second_sink, contested_dst);
+    Route second_grounding;
+    mesh.ground(second_grounding, second_sink, landing_node);
+    mesh.finalize();
+
+    mesh.router.fanout_stage = true;
+    mesh.router.resetRouteProgressWatchdog(
+        pnr::route_detail::FANOUT_STAGE_INDEX, "Fanouts routing", 0, 60, 10);
+    require(mesh.router.routeFanoutTask(first), "the first branch could not lease the contested jump");
+    expectPath(mesh.route(first), first_branch);
+    mesh.router.route_preemption_enabled = mesh.router.fanout_preemption_enabled = true;
+    mesh.router.repair_restart_todo.push_back(second);
+    std::vector<Task> source_retries;
+    auto &deferred = mesh.router.moving_destination_todo;
+    const auto result = mesh.router.routeRepairRestarts("Fanouts routing", 8, false, &deferred, source_retries);
+    require(!result.failed && result.attempted == 2 && result.completed == 2 &&
+                mesh.router.repair_restart_todo.empty() && deferred.size() == 1 &&
+                pnr::route_detail::sameRouteTask(deferred.front(), second),
+            "repeated preemption must hand off the cut binding after its first retry");
+    expectPath(mesh.route(first_trunk), first_path);
+    expectPath(mesh.route(second_trunk), second_path);
+    expectPath(mesh.route(first), first_branch);
+    mesh.audit();
+}
+
 void case57()
 {
     using namespace fpga;
@@ -66,8 +120,9 @@ void case57()
     rebuild();
     expectPath(mesh.route(first_request), first_path);
     expectPath(mesh.route(second_request), second_path);
+    checkCompetingRestarts();
 }
-// Retry each of two successive cuts while the other binding remains complete.
+// Check separate successful restarts and defer a branch caught in alternating cuts.
 // Called by runRoutingEngineRegression() for 5.7_repair_restarts_after_success.
 
 } // namespace routing_engines

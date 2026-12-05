@@ -6926,7 +6926,7 @@ bool RouteDesign::repairRestartQueued(const RouteTask &task) const
                        [&](const RouteTask &queued) { return sameRouteTask(task, queued); });
 }
 
-// Dispatch unrouted Repair victims or defer them until an unrelated Moving focus ends.
+// Dispatch each cut binding once, deferring repeated cuts and work outside the Moving focus.
 // Called by routeDesign() and routeReleasedTransit(), with calls in 4.2_docking_driver_preemption.cpp,
 // 5.1_repair_after_cut.cpp, 5.7_repair_restarts_after_success.cpp, 5.8_repair_defers_external_moving_restart.cpp,
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp, destination_output_island.cpp, fanout_numeric_grounding.cpp,
@@ -6938,6 +6938,8 @@ RouteDesign::RouteBatchResult RouteDesign::routeRepairRestarts(
     std::vector<RouteTask> &moving_source_retries, MovingStageState<RouteTask> *moving_state)
 {
     RouteBatchResult result;
+    using TaskKey = std::tuple<rtl::Net *, rtl::Inst *, rtl::Inst *, std::string, std::string, std::string>;
+    absl::flat_hash_set<TaskKey> attempted;
     for (size_t index = 0; index < repair_restart_todo.size(); ++index)
     {
         // Routing this task can append another victim to the queue.
@@ -6958,6 +6960,25 @@ RouteDesign::RouteBatchResult RouteDesign::routeRepairRestarts(
             moving_deferred_todo.push_back(std::move(task));
             continue;
         }
+
+        if (!attempted.emplace(task.net, task.from, task.to, task.from_port,
+                               task.to_port, task.net_name).second)
+        {
+            if (routeTaskIsComplete(task))
+                continue;
+            PNR_LOG1("ROUT", "Repair restart deferred after another cut: stage='{}', net='{}'",
+                     stage, task.net_name);
+            if (deferred)
+            {
+                auto &next_stage = task.fanout && inFanoutRoutingStage()
+                    ? moving_destination_todo : moving_deferred_todo;
+                next_stage.push_back(std::move(task));
+            }
+            else
+                pending_route_todo.push_back(std::move(task));
+            continue;
+        }
+
         ++result.attempted;
         if (routeTaskOrFail(task, stage, attempt_budget, moving, moving, deferred != nullptr))
         {
