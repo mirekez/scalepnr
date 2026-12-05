@@ -1127,7 +1127,7 @@ struct DriverDockingSearch
         return visitJumps(source, hops, path, marked, cursor);
     }
 
-    // Follow typed arcs to the anchor, permitting occupancy only at an approved first landing.
+    // Follow angle-ranked SRCs and typed arcs to the anchor, accepting occupancy only at the approved entry.
     // Called by DriverDockingSearch::land(), DriverDockingSearch::next() and dockTakeoffFromDriver().
     bool next(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
               int hops, const Path *path,
@@ -1177,16 +1177,37 @@ struct DriverDockingSearch
                 return false;
         }
 
+        const auto follow = [&](fpga::CBNodeNameType to, int id)
+        {
+            const Path edge{edge_to(tile, to, id), path};
+            return next(tile, to, id, hops, &edge);
+        };
+        const auto &crossbar = *tile.cb_type;
+        const auto masks = forwardSearchMasks(crossbar, type, node);
+        const NodeMask sources = masks.sources & ~tile.cb.src_busy.nodes;
+        FastSearchCursor cursor;
+        while (!stopped())
+        {
+            const int src = fastSearch(crossbar, anchor.coord - tile.coord, cursor, sources);
+            if (src < 0)
+                break;
+            if (follow(fpga::CB_NODE_SRC, src))
+                return true;
+        }
+
+        const auto &joints = type == fpga::CB_NODE_SRC ? crossbar.src_joint.get(node).nodes : masks.joints;
         bool joined = false;
-        if (CrossbarTraversal::visitSuccessors(*tile.cb_type, type, node,
-                [&](fpga::CBNodeNameType to, int id)
-                {
-                    if (stopped())
-                        return true;
-                    const Path edge{edge_to(tile, to, id), path};
-                    joined = next(tile, to, id, hops, &edge);
-                    return joined;
-                }))
+        const auto visit = [&](fpga::CBNodeNameType kind, const NodeMask &nodes)
+        {
+            return visitSearchNodes(crossbar, kind, nodes, [&](int id)
+            {
+                if (stopped())
+                    return true;
+                joined = follow(kind, id);
+                return joined;
+            });
+        };
+        if (visit(fpga::CB_NODE_JOINT, joints) || visit(fpga::CB_NODE_LOCAL, masks.locals))
             return joined;
 
         return type == fpga::CB_NODE_LOCAL && !stopped() &&
@@ -2044,7 +2065,7 @@ DockingResult dockGrounding(fpga::Tile &anchor_tile, int anchor_node,
 }
 
 // Dock a fixed output to the exact traced DST through free arcs or one eligible occupied Takeoff.
-// Called by TraceRouteBackward::tryFixedDriverDocking(), with calls in backwards_resolve.cpp.
+// Called by TraceRouteBackward::tryFixedDriverDocking(), backwards_resolve.cpp and checkDirectionPriority().
 bool dockTakeoffFromDriver(fpga::Tile &driver_tile, const NodeMask &output_locals,
                            fpga::Tile &anchor_tile, int anchor_dst,
                            std::vector<fpga::Wire> &prefix, size_t &expansions_left,

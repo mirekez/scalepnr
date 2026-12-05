@@ -41,6 +41,38 @@ static void checkDeepReachability()
     mesh.audit();
 }
 
+// Check that fixed Takeoff tries the SRC pointing directly to the traced DST before a detour.
+// Called by case46() to isolate forward Docking from the backward anchor selection.
+// The decoy requires sequential LOCAL arcs to consume the small state allowance in numeric order.
+static void checkDirectionPriority()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord driver{2, 4}, detour{2, 5}, anchor{4, 4};
+    constexpr int detour_dst = 90;
+    constexpr size_t state_limit = 12;
+    const auto direct = mesh.jump(driver, anchor, output_local, landing_node, 1, true);
+    const auto decoy = mesh.jump(driver, detour, output_local, detour_dst, 1, true);
+    require(decoy.jump < direct.jump, "the detour must precede the direct SRC in numeric order");
+    mesh.arc(detour, CB_NODE_DST, detour_dst, CB_NODE_LOCAL, 100);
+    for (int local = 100; local < 100 + static_cast<int>(state_limit); ++local)
+        mesh.arc(detour, CB_NODE_LOCAL, local, CB_NODE_LOCAL, local + 1);
+
+    Route expected{direct};
+    mesh.ground(expected, anchor, landing_node);
+    mesh.finalize();
+
+    Route prefix;
+    size_t remaining = state_limit;
+    require(pnr::dockTakeoffFromDriver(mesh.tile(driver), NodeMask{0, 1} << output_local,
+                                      mesh.tile(anchor), landing_node, prefix, remaining),
+            "the perpendicular detour exhausted Docking before the direct SRC was tried");
+    require(state_limit - remaining == 2, "fixed Takeoff expanded nodes outside the direct path");
+    prefix.insert(prefix.end(), std::next(expected.begin()), expected.end());
+    expectPath(prefix, expected);
+    mesh.audit();
+}
+
 void case46()
 {
     using namespace fpga;
@@ -79,6 +111,7 @@ void case46()
     expectPath(result.fragments, accepted);
     mesh.audit();
     checkDeepReachability();
+    checkDirectionPriority();
 }
 // Verify that disconnected reverse anchors leave enough work to reach the real Takeoff.
 // Called by runRoutingEngineRegression() for 4.6_fixed_takeoff_skips_disconnected_anchors.

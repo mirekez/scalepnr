@@ -181,9 +181,11 @@ Forward and backward transit try direct JUMPs first and increase the path depth 
      DST with `max(abs(dx), abs(dy)) <= 5` from the fixed driver’s routing Tile,
      `TraceRouteBackward::next()` calls `dockTakeoffFromDriver()`. It starts at
      the mapped output LOCAL and searches forward through free Crossbar arcs
-     and physical connections within eight Tiles of the driver. The search
-     joins the exact DST of the existing sink suffix and shares the trace's
-     expansion allowance. If it fails, the trace can try its next reverse hop.
+     and physical connections within eight Tiles of the driver. At each node,
+     it tries direct SRCs in angle order toward the exact DST, then follows
+     intra-Crossbar JOINT and LOCAL arcs if those exits fail. The search
+     joins the existing sink suffix and counts its work toward the connection's
+     expansion total. If it fails, the trace can try its next reverse hop.
      Before tracing Grounding entries, inspect each fixed driver's free typed
      component under the projected leases. A closed component rules out Docking
      to an absent DST for this attempt. A capped walk leaves the usual search
