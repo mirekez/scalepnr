@@ -15,16 +15,16 @@ The reduced replay keeps the bound route’s leases and omits unrelated owners.
 
 Audit the captured source-to-sink reachability.
 Cancel exact GAP Repair and compare the retained binding byte for byte.
-Reject the exact GAP while preserving its live endpoint fragments.
+Reject the exact GAP and compare the surviving fragments on both sides.
+Release DST3539 and keep the outgoing JUMP from SRC3075.
 Release the captured binding before attempting ordinary source routing.
 Complete the resulting vacant binding within 16,384 states.
-The companion control raises that allowance to 32,768 states.
 Keep both fixed endpoints and the 200-hop ceiling.
 Audit owned leases and registrations before and after teardown.
 
 ## History
 
 Departure-based priority starved a free jump from `(136,84)/SRC3073`.
-Its landing is ten Tiles closer, at `(126,84)/DST3078`.
-The original replay exhausted 32,768 states without expanding the landing.
+The JUMP reaches `(126,84)/DST3078`, ten Tiles closer.
+The original replay exhausted 32,768 states before expanding that DST.
 The replay now exercises that source frontier through ordinary routing.

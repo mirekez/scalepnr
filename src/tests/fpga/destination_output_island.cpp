@@ -170,8 +170,8 @@ static void checkDestinationOutputIsland(int mode) {
   }
   rtl::Net* victim=nullptr;
   if(preempt) {
-    // The bridge needs Grounding preemption. Compare a bypass that reaches
-    // the retained DST with one that requires ordinary same-stage routing.
+    // The bridge needs Grounding preemption. Compare bypasses that reach
+    // the mapped input through the original DST and through an alternate DST.
     const C va{62,16},vb{65,18};slots(f,va,va,0);slots(f,vb,vb,0);
     output(va,"LUT5",3,201);input(vb,"LUT5","I0",3,202);
     auto* a=f.cell("FILL_TRANSIT_DRIVER","LUT5",{{"O",true}},va,3);
@@ -245,36 +245,21 @@ static void checkDestinationOutputIsland(int mode) {
     require(router.pending_route_todo.empty() && router.repair_restart_todo.empty(),
         "Moving requeued the exhausted output");
   }
-  if (victim && exact_victim_gap) {
+  if (victim) {
     auto &binding = victim->routes.front();
     const auto *repaired = fpga::routeBindingStorage(binding);
+    const int bypass_dst = exact_victim_gap ? 3911 : 3912;
     require(router.route_stats.preempt_success && repaired &&
-            fpga::isRouteComplete(*repaired) && router.repair_restart_todo.empty() &&
+            fpga::isRouteComplete(*repaired) && repaired->size() >= 3 &&
+            repaired->front().from == C{62,16} && repaired->front().local == 201 &&
+            (*repaired)[1].jump == 3910 && (*repaired)[1].dst == 3910 &&
+            router.repair_restart_todo.empty() &&
             std::ranges::any_of(*repaired, [&](const W &wire) {
-              return wire.from == load_cb && wire.jump == 3912 && wire.dst == 3911;
-            }), "exact GAP did not rejoin the retained victim Grounding");
-  } else if (victim) {
-    const auto &binding = victim->routes.front();
-    require(router.route_stats.preempt_success && binding.owner &&
-                binding.owner->wires.at(binding.route_index).empty() &&
-                !f.tile({62,16}).isPinNodeLeased(201) &&
-                !f.tile({65,18}).isPinNodeLeased(202),
-            "failed exact GAP Repair retained the displaced transit");
-    require(router.repair_restart_todo.size() == 1 &&
-                router.repair_restart_todo.front().net == victim &&
-                router.repair_restart_todo.front().from == binding.from &&
-                router.repair_restart_todo.front().to == binding.to,
-            "output Grounding did not queue one restart for the displaced transit");
-    const auto victim_task = router.repair_restart_todo.front();
-    f.auditAll();
-    std::vector<pnr::RouteDesign::RouteTask> moving_source_retries;
-    const auto restart = router.routeRepairRestarts("Moving destinations", 200, true, nullptr,
-                                                   moving_source_retries);
-    require(!restart.failed && restart.completed == 1 && router.routeTaskIsComplete(victim_task) &&
-                router.repair_restart_todo.empty(),
-            "ordinary restart did not use the transit owner's free bypass");
+              return wire.from == load_cb && wire.jump == 3912 && wire.dst == bypass_dst;
+            }) && f.tile({65,18}).isPinNodeLeased(202),
+        "GAP Repair did not rejoin the transit owner's mapped input through its bypass");
     require(router.routeTaskIsComplete(task) && router.routeTaskIsComplete(output_task),
-            "the victim's restart disturbed the completed input or output");
+            "Repair disturbed the completed input or output");
   }
   require(moving->tile.peer==&f.tile(candidate),"unexpected selected placement");
   require(endpoint->tile.peer==moving->tile.peer && endpoint->pos==129,

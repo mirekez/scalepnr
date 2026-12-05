@@ -8,9 +8,9 @@ Off-angle branches also have candidate outputs.
 ## Supported paths
 
 Run the same chain with direct transit, one JOINT or one LOCAL.
-The angle-ranked predecessor must win over the side branches.
+Try angle-ranked direct Takeoffs before entering each bridged predecessor.
 Count one expansion per accepted Tile hop.
-Check the ordered driver probes along the chain.
+Check that side Takeoffs precede bridge descent and that direct transit follows its angle-ranked chain.
 The returned fragments must run from driver to sink.
 Keep both typed arcs of every LOCAL bridge.
 Stop after the selected cancellation point in each supported path.
@@ -26,5 +26,5 @@ Free sink ingress must still be reported in these controls.
 
 ## History
 
-Transit cases now cover direct and single-bridge paths.
+Updated the probe order to cover recursive direct-first search.
 The companion typed ingress checks still exercise the sink endpoint.

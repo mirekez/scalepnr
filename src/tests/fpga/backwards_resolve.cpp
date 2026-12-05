@@ -587,8 +587,7 @@ static void destinationForwardResolvedLocalSource()
                 "rejected remote LOCAL link changed live leases");
 }
 
-// Side branches have packable endpoints but must not become a breadth-first
-// frontier. The relocation trace follows the first free angle-priority chain.
+// Direct candidates are tried in angle order before a bridged predecessor is followed.
 static void sourceMovingTrace()
 {
     for (int path_kind : {0, 1, 2}) for (bool cancel : {false, true}) {
@@ -622,19 +621,25 @@ static void sourceMovingTrace()
         std::vector<fpga::Coord> probes;
         auto result = pnr::traceBackwardToTakeoff(*target, bit(local), {1, 1}, index,
             [&](fpga::Tile& tile, int node, pnr::BackwardTakeoffChoice& choice) {
-                require(node == src && tile.coord.y == 1,
-                        "relocation expanded an off-angle side branch: kind=" + std::to_string(path_kind));
+                require(node == src, "relocation probed an unrelated SRC");
                 probes.push_back(tile.coord);
                 choice.local = local;
-                return tile.coord.x == 1;
+                return tile.coord == fpga::Coord{1, 1};
             }, [&] { return cancel && probes.size() == 4; });
-        // No alternate frontier states: exactly one expansion per accepted hop.
-        require(result.success == !cancel && result.expanded == (cancel ? 4 : 9) &&
-                    result.incoming_edges == result.expanded && probes.size() == result.expanded,
+        std::vector<fpga::Coord> expected_probes;
+        for (int x = 9; x > 0; --x)
+        {
+            expected_probes.push_back({x, 1});
+            if (path_kind != 0 && x != 1)
+                expected_probes.push_back({x, 0});
+        }
+        if (cancel)
+            expected_probes.resize(4);
+        const size_t expected_expanded = cancel ? (path_kind == 0 ? 4 : 2) : 9;
+        require(result.success == !cancel && result.expanded == expected_expanded &&
+                    result.incoming_edges == expected_probes.size() && probes == expected_probes,
                 "relocation lost or expanded beyond its angle-guided path: kind=" +
                     std::to_string(path_kind));
-        for (size_t i = 0; i < probes.size(); ++i)
-            require(probes[i] == fpga::Coord{9 - int(i), 1}, "reverse trace restarted or changed direction");
         if (!cancel) {
             require(result.fragments.size() == (path_kind == 2 ? 27 : 11) &&
                         result.source_tile->coord == fpga::Coord{1, 1},
@@ -731,6 +736,8 @@ static void sourceMovingTrace()
                 "relay trace changed packing reservations");
     }
 }
+// Verify direct probes precede bridged transit and preserve occupancy when routing or cancelling.
+// Called by main() in source_trace mode.
 
 static void typedSourceIngress()
 {
@@ -943,7 +950,7 @@ static void typedSourceIngress()
 // Check backward Grounding through typed terminal arcs and resolved LOCAL links.
 // Called by main() for backward_typed_ingress and moving_source_trace.
 
-// Compare fast transit with fixed-driver Docking through a two-LOCAL Crossbar.
+// Compare bridged transit with fixed-driver Docking through a two-LOCAL Crossbar.
 // Used by the backward_midtrace_local regression.
 static void backwardMidtraceLocalChain()
 {
@@ -975,9 +982,16 @@ static void backwardMidtraceLocalChain()
             choice.local = 5;
             return true;
         });
-    require(!result.success && result.free_terminal_ingress && result.expanded == 2 &&
-                result.fragments.empty(),
-            "backward fast trace searched through a two-LOCAL transit chain");
+    require(result.success && result.source_tile == &source && result.free_terminal_ingress &&
+                result.expanded == 3 && result.fragments.back().from == target.coord &&
+                std::ranges::any_of(result.fragments, [&](const fpga::Wire &edge)
+                {
+                    return edge.type == fpga::Wire::WIRE_ROUTE_EDGE &&
+                           edge.from == relay.coord && edge.to == relay.coord &&
+                           edge.from_node_type == fpga::CB_NODE_LOCAL && edge.from_node == 31 &&
+                           edge.to_node_type == fpga::CB_NODE_LOCAL && edge.to_node == 32;
+                }),
+            "backward fast trace lost the two-LOCAL transit chain");
     const pnr::FixedDriverTakeoff fixed{&source, bit(5)};
     size_t outside_budget = 100;
     std::vector<fpga::Wire> outside_prefix;
@@ -1029,6 +1043,8 @@ static void backwardMidtraceLocalChain()
                 target.pin_state.leased_nodes.testBit(0),
             "the joined path could not lease the anchor and sink together");
 }
+// Verify a two-LOCAL bridge with the dynamic trace and compare it with bounded Takeoff Docking.
+// Called by main() in backward_midtrace_local mode.
 
 // Verify that a packed input reservation blocks only its own single LOCAL bridge.
 // Used by the backward_remote_local_reservation regression.
@@ -1321,11 +1337,14 @@ static void backwardLocalSuccessorReturn()
         auto& relay = *device.getTile(1, 0);
         auto& target = *device.getTile(3, 0);
         source.cb_type->local_src[5].nodes = bit(11);
+        source.cb_type->local_src[6].nodes = bit(10);
         relay.cb_type->dst_local[20].nodes = bit(32);
         relay.cb_type->dst_local[21].nodes = bit(33);
         relay.cb_type->local_src[32].nodes = bit(12);
         relay.cb_type->local_src[33].nodes = bit(12);
         addTargetPin(*target.cb_type, 30);
+        addMapping(device, 4, source.coord, 10, relay.coord,
+                   {20}, relay.cb_type->type_id);
         addMapping(device, 4, source.coord, 11, relay.coord,
                    {21}, relay.cb_type->type_id);
         addMapping(device, 4, relay.coord, 12, target.coord,
@@ -1339,10 +1358,12 @@ static void backwardLocalSuccessorReturn()
                               tile.pin_state.leased_nodes});
         auto index = pnr::buildBackwardResolveIndex(device, target.coord, 4);
         int polls = 0;
+        std::vector<int> probes;
         std::ostringstream decisions;
         const auto result = pnr::traceBackwardToTakeoff(target, bit(0),
             source.coord, index,
             [&](fpga::Tile& tile, int src, pnr::BackwardTakeoffChoice& choice) {
+                probes.push_back(src);
                 if (&tile != &source || src != 11) return false;
                 choice.local = 5;
                 return true;
@@ -1361,7 +1382,8 @@ static void backwardLocalSuccessorReturn()
                     selected_second |= edge.to_node == 33;
                     selected_dead |= edge.to_node == 32;
                 }
-            require(result.source_tile == &source && result.probe_calls == 2 &&
+            require(result.source_tile == &source && probes == std::vector<int>{12, 10, 11} &&
+                        result.probe_calls == probes.size() &&
                         result.expanded == 3 && result.fragments.size() == 6 &&
                         selected_second && !selected_dead,
                     "backward LOCAL trace selected the dead first successor");
@@ -1378,6 +1400,8 @@ static void backwardLocalSuccessorReturn()
         }
     }
 }
+// Check that reverse transit resumes the next equally ranked LOCAL bridge after a dead driver probe.
+// Called by main() in backward_local_successor_return mode.
 
 int main(int argc, char** argv)
 {

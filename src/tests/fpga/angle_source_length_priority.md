@@ -7,7 +7,7 @@ The driver arrives through a retained prefix and the far DST20 keeps its Groundi
 ## Fixture
 
 - Direct SRC1 jumps ten Tiles east to the retained suffix.
-- JOINT31 feeds SRC30 for a one-Tile hop in the same direction.
+- Direct SRC30 makes a one-Tile hop in the same direction.
 - The next Tile provides a second jump to the retained suffix.
 - Both alternatives are free and legally ordered by jump length.
 - The short first jump appears first in the Crossbar angle cursor.
@@ -27,4 +27,4 @@ The numeric node names designate abstract fixture Crossbar resources.
 
 ## History
 
-2026-11-29: switched the ordering assertion to GAP decision events.
+Both departures now use direct arcs so the comparison isolates jump length.

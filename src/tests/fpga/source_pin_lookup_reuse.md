@@ -20,11 +20,11 @@ Require a real cut through a registered transit owner.
 Verify each repaired bypass from the retained driver DST to the original Grounding.
 Require all victims to be complete at return.
 Check that the replaced transit SRC was released.
-Require pin lookup hits to exceed the configured multiple of misses.
+Require a single preview of the legal position and more pin lookup hits than misses.
 Check that the call releases its lookup scope.
 Audit the live binding and lease registries.
 
 ## History
 
 Updated the pin lookup case to check synchronous Repair during the same call.
-Require the queue to be empty when the call returns.
+Direct-first routing reaches the legal output with fewer repeated endpoint probes.

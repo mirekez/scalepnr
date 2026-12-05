@@ -260,18 +260,9 @@ void fanout_numeric_grounding_regression(int mode)
 
     check(hops == 18 && internal_local && terminal_approach_local,
           "completion did not use the recorded 18-hop witness");
-    auto &router = f.tech.route;
-    const auto &restarts = router.repair_restart_todo;
-    check(restarts.size() == 1 && restarts.front().net == f.victim &&
-              restarts.front().from == f.other_source && restarts.front().to == f.other_sink &&
-              !restarts.front().fanout && f.other_sink->wires[0].empty(),
-          "foreign-owned GAP start did not release and queue the exact victim");
-    std::vector<pnr::RouteDesign::RouteTask> deferred_sources;
-    const auto batch = router.routeRepairRestarts("Fanouts routing", 200, false, nullptr,
-                                                  deferred_sources);
-    check(!batch.failed && batch.attempted == 1 && batch.completed == 1 &&
-              restarts.empty() && deferred_sources.empty() && router.pending_route_todo.empty(),
-          "Fanouts did not finish the queued victim");
+    const auto &router = f.tech.route;
+    check(router.repair_restart_todo.empty() && router.pending_route_todo.empty(),
+          "Fanouts queued the transit despite completing its GAP Repair");
     const auto *repaired = fpga::routeBindingStorage(f.victim->routes[0]);
     std::ostringstream victim_history;
     fpga::dumpNetRouteHistory(*f.victim, victim_history);
@@ -282,7 +273,7 @@ void fanout_numeric_grounding_regression(int mode)
                          wire.from == Coord{25, 11} && wire.local == 257 &&
                          wire.jump == 18 && wire.dst == 19;
               }),
-          "the restarted victim did not take its physical bypass: " + victim_history.str());
+          "Repair did not use the displaced transit's physical bypass: " + victim_history.str());
     auto owners =
         fpga::findNetOwnersByNode(f.tile({25, 12}), fpga::CB_NODE_DST, 20);
     check(!owners.empty() && owners.front().net == f.net,
@@ -293,5 +284,5 @@ void fanout_numeric_grounding_regression(int mode)
               fpga::isRouteComplete(*repaired),
           "teardown damaged other routes");
 }
-// Verify numeric Fanout Grounding, protected controls and the displaced owner's ordinary restart.
+// Verify numeric Fanout Grounding, protected controls and the displaced owner's GAP Repair.
 // Called by the fanout_numeric_grounding modes in grounding_preemption().

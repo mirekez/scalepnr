@@ -157,6 +157,8 @@ struct Fixture {
 };
 }
 
+// Verify that source fallback chooses the one-victim path and Repair preserves it.
+// Called by the source_fallback_precedence mode in grounding_preemption().
 void source_fallback_precedence_regression() {
   debug_level=1;Fixture f;std::set<rtl::Net *> cut_owners;
   rtl::NetRouteBinding endpoints;endpoints.from=f.source;endpoints.to=f.sink;
@@ -191,13 +193,11 @@ void source_fallback_precedence_regression() {
       "BUG: replaced a previously successful one-victim approach with a two-victim choice: "+chosen);
   check(fpga::isRouteComplete(f.trunk_sink->wires[0])&&fpga::isRouteComplete(f.b_sink->wires[0])&&
       fpga::isRouteComplete(f.c_sink->wires[0]),"damaged unrelated completed routes");
-  check(!fpga::repairNetRouteGaps(*f.a,0),
-      "preferred transit used its foreign-owned GAP boundary");
-  auto victim_endpoints=f.a->routes.front();
-  check(fpga::unrouteNetRoute(*f.a,0),"could not release the preferred transit");
-  check(fpga::routeUnboundNetFromSource(*f.a,victim_endpoints,
-      f.pin({10,0},300,true),f.pin({13,0},301,false)),
-      "ordinary routing missed the preferred transit’s private outlet");
+  check(fpga::repairNetRouteGaps(*f.a,0) && fpga::isRouteComplete(f.a_sink->wires[0]),
+      "Repair did not reconnect the preferred transit from its surviving prefix");
+  const auto bypass_owners = fpga::findNetOwnersByNode(f.tile({11,0}), fpga::CB_NODE_SRC, 40);
+  check(std::ranges::any_of(bypass_owners, [&](const auto &owner) { return owner.net == f.a; }),
+      "the preferred transit did not take its private outlet");
   f.audit();
   check(fpga::unrouteNetRoute(*f.main,1),"requester teardown failed");f.audit();
   check(fpga::isRouteComplete(f.trunk_sink->wires[0]),"teardown damaged original source tree");

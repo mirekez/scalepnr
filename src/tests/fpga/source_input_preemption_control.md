@@ -15,9 +15,9 @@ The test uses the production routing and Moving entry points.
 ## Checks
 
 - The input and output outcomes match the fixture’s available paths.
-- The input completes and the released transit is queued exactly once.
-- Ordinary Grounding routes the transit back to its original input pin.
-- The lease audit passes before and after the ordinary routing dispatch.
+- The input completes and the displaced transit has no pending restart.
+- GAP Repair backs up to the prior DST and reconnects the original input using SRC1504.
+- The lease audit passes before and after the dispatch.
 - The ownership audit checks the final physical leases.
 
 ## Failure signal
@@ -27,4 +27,4 @@ Stopping after the first failed trace can miss a legal input fallback.
 ## History
 
 The original fixture reproduced competition for the control input.
-Updated for GAP-only Repair and same-stage ordinary routing.
+GAP Repair now reuses the surviving prefix after Grounding claims the cut DST.

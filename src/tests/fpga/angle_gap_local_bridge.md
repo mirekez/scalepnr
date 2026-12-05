@@ -2,22 +2,22 @@
 
 Check that the angle-guided far GAP search takes a direct LOCAL bridge.
 The retained prefix arrives at DST12 in Tile (10,2).
-The retained suffix starts at DST20 in Tile (20,2).
+The retained suffix keeps LOCAL22 in Tile (20,2) after normalization.
 The far GAP search has a fixed 16-state allowance.
 
 ## Fixture
 
-- SRC1 leads to 18 physical landings in the wrong direction.
-- Each landing exposes a LOCAL with no path to the retained suffix.
-- The eastward path enters LOCAL32 directly from DST12 and leaves through SRC30.
+- Direct SRC2 reaches one dead end and is tried first.
+- LOCAL32 reaches SRC1, which jumps to 18 dead ends in the wrong direction.
+- LOCAL32 also reaches the eastward SRC30 and the sink's DST20.
 - The fixture preserves the original Takeoff and Grounding leases.
 - The numeric node names denote abstract fixture Crossbar resources.
 
 ## Checks
 
 - Immediate cancellation preserves the binding and existing SRC marks.
-- Angle order finds the eastward route before the wrong-direction exits consume the allowance.
-- Repair joins the exact DST20 and keeps the original Takeoff and Grounding.
+- Three labels account for the root, the direct dead end and the successful arrival.
+- Repair reaches the mapped input via DST20 and preserves the original Takeoff.
 - The completed binding uses two physical jumps and starts no source search.
 - Teardown unroutes the binding and passes the ownership audit.
 
@@ -27,4 +27,4 @@ Mode 0 exercises the same geometry with a JOINT bridge.
 
 ## History
 
-2026-11-29: shared fast search exercises an eastward LOCAL bridge.
+The fixture now compares angle priority within the bridged exits after the direct trial.

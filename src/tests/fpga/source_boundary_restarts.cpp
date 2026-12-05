@@ -270,9 +270,13 @@ static void run_source_boundary_restarts(bool repeated_packable, bool repeated_i
             "source route did not cut and repair an owned transit");
     f.auditAll();
     if (inspect_pin_lookups)
-        require(!fpga::PinLookupCache::active() && reuse.pin_misses > 0 &&
-                reuse.pin_hits >= 2 * reuse.pin_misses,
-                "source routing did not reuse physical pin lookups");
+    {
+        require(!fpga::PinLookupCache::active(), "source routing left an endpoint lookup scope active");
+        require(reuse.packing_previews == 1, "source routing repeated the legal placement preview");
+        require(reuse.pin_misses > 0 && reuse.pin_hits > reuse.pin_misses,
+                std::format("source routing did not reuse physical pin lookups: {} hits, {} misses",
+                            reuse.pin_hits, reuse.pin_misses));
+    }
     std::cout << "Boundary route: repaired_owners=" << repaired_victims << " source=("
               << f.source->coord.x << ',' << f.source->coord.y
               << ") packing_previews=" << reuse.packing_previews

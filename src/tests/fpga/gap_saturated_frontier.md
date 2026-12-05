@@ -6,11 +6,11 @@ Recursive GAP label ceiling.
 - Use many first-hop arrivals with additional outgoing alternatives.
 - The disconnected control must stop at sixty-four labels.
 - No ancestor may keep scanning after the label ceiling.
-- Preserve every route registration and occupied resource on failure.
-- Keep learned deadends and normalize the failed sink boundary to its retained LOCAL.
+- Preserve registrations and leases outside the normalized sink-side visit.
+- Keep learned deadends and retain the mapped LOCAL at the failed GAP.
 - The direct terminal control reaches its goal at label sixty-four.
 - Its earlier branches consume twenty-one, twenty, and twenty-one labels.
-- Select nearby branches in full-search order.
+- Rank the direct departures using the same angle order as GAP Repair.
 - The root and successful arrival supply the remaining two.
 - The last permitted frame must still check its immediate terminal.
 - A second positive control grounds through two JOINTs.
@@ -26,7 +26,5 @@ History:
 - Updated the existing case for recursive routing.
 - Checked the label ceiling with one bounded search for the selected GAP pair.
 - Preserve immediate deadends independently of route leases.
-
-Implementation:
 
 - Exercise the production routing entry points directly.

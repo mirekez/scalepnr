@@ -7,7 +7,7 @@ The retained suffix starts at DST20 and reaches its original Grounding.
 
 ## Fixture
 
-- The Crossbar gives the short eastward SRC30 priority.
+- DST12 connects directly to both SRCs and gives the short eastward SRC30 priority.
 - A longer eastward jump from SRC1 goes directly to the retained suffix.
 - The fixture marks SRC30 as a deadend while leaving its lease free.
 - The SRC30 jump leads to an intermediate Tile, before the retained suffix.
@@ -27,4 +27,4 @@ The numeric node names designate abstract fixture Crossbar resources.
 
 ## History
 
-2026-11-29: switched the rejection assertion to GAP decision events.
+Both departures now use direct arcs so the preset mark is needed to skip SRC30.

@@ -1,6 +1,6 @@
 # backward_midtrace_local
 
-Check the difference between a backward fast hop and fixed-driver Docking.
+Check two-LOCAL transit in backward FastSearch and fixed-driver Docking.
 The sink is seven Tiles from the driver.
 The first reverse hop reaches a DST two Tiles from the driver.
 Connecting that DST to the driver requires a two-LOCAL relay.
@@ -9,9 +9,9 @@ Connecting that DST to the driver requires a two-LOCAL relay.
 
 Run the backward trace without a fixed-driver output mapping.
 The free sink ingress starts the trace.
-The middle SRC has no direct arc from a predecessor DST.
-Neither relay LOCAL alone connects the SRC to the predecessor DST.
-The trace stops after its second Tile expansion with an empty route.
+The middle SRC connects to its predecessor DST through two relay LOCALs.
+The bridged phase reaches the driver on the third Tile expansion.
+Verify that the emitted route includes the typed arc between the LOCALs.
 
 ## Fixed driver
 
@@ -27,5 +27,4 @@ Commit leases the shared boundary and the sink pin in one complete path.
 
 ## History
 
-The two-LOCAL chain first exercised the fast-transit limit.
-The fixed-driver control now checks the bounded forward Takeoff path.
+Updated the original fast-transit limit check for recursive typed bridges.

@@ -386,14 +386,11 @@ void basic_grounding_detour_regression(int mode) {
   require(hops>0 && hops<=witness_hops,"exceeded the validated 17-hop path");
   require(f.source->coord==Coord{41,8} && f.sink->coord==Coord{37,36},"fixed endpoints moved");
   require(fpga::hasRouteGaps(f.victim_sink->wires[0]),"transit victim was not retained around its gap");
-  require(!fpga::repairNetRouteGaps(*f.victim,0),
-      "exact GAP routed from the newly occupied transit arrival");
-  const auto endpoints_before=f.victim->routes[0];
-  const Wire source_pin=f.victim_sink->wires[0].front();
-  const Wire sink_pin=f.victim_sink->wires[0].back();
-  require(fpga::unrouteNetRoute(*f.victim,0),"could not release the cut transit");
-  require(fpga::routeUnboundNetFromSource(*f.victim,endpoints_before,source_pin,sink_pin),
-      "ordinary routing missed the transit's private outlet");
+  require(fpga::repairNetRouteGaps(*f.victim,0),
+      "GAP Repair did not back up to the transit's surviving prefix");
+  const auto bypass_owners = fpga::findNetOwnersByNode(f.tile({36,37}), fpga::CB_NODE_SRC, 4090);
+  require(std::ranges::any_of(bypass_owners, [&](const auto &owner) { return owner.net == f.victim; }),
+      "GAP Repair missed the transit's private outlet");
   f.audit();
   require(fpga::isRouteComplete(f.victim_sink->wires[0]) &&
       fpga::isRouteComplete(f.sink->wires[0]),"repair damaged requester");

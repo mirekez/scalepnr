@@ -20,12 +20,11 @@ The accepted path must contain all required LOCAL bridges.
 Its physical hop count must remain eighteen.
 The LOCAL bridge at (26,1) must be present in the stored route.
 The new sink must receive one complete route.
-The requester owns the victim's former GAP starting DST.
+The requester owns the displaced transit's former DST.
 The final jump must belong to the requesting net.
-The stage must restart the exact victim and route its independent bypass.
+Repair must move the GAP boundary back and use the displaced transit's independent bypass.
 Both complete routes must pass the ownership audit.
 Removing the new suffix must preserve the trunk and repaired victim.
 Protected and disconnected controls must refuse completion and cuts.
 History: separated the departure SRCs so only the sink DST needs preemption.
-GAP-only Repair queues the victim when the requester takes its boundary.
 The (26,1) continuation now uses direct DST-to-LOCAL connectivity.

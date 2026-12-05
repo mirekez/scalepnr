@@ -15,16 +15,16 @@ Remove the terminal arc from JOINT5 to the input LOCAL.
 
 Require the physical reachability audit to reject the disconnected terminal.
 Cancel exact GAP Repair and compare the retained binding byte for byte.
-Reject the exact GAP while preserving its live endpoint fragments.
-Preserve the bound fragments after the exhausted GAP attempt.
-Compare the saved binding before and after the search.
+Reject the exact GAP and compare the surviving fragments on both sides.
+Release DST3539 and keep the outgoing JUMP from SRC3075.
 Keep the search within the standard 16,384-state allowance.
 Keep both fixed endpoints and the 200-hop ceiling.
 Audit owned leases and registrations before and after the negative check.
+Return without releasing the surviving route or trying ordinary source routing.
 
 ## History
 
 Departure-based priority starved a free jump from `(136,84)/SRC3073`.
-Its landing is ten Tiles closer, at `(126,84)/DST3078`.
-The original replay exhausted 32,768 states without expanding the landing.
-The blocked control preserves the captured fragments for its history check.
+The JUMP reaches `(126,84)/DST3078`, ten Tiles closer.
+The original replay exhausted 32,768 states before expanding that DST.
+The blocked control compares the surviving route to the captured fragments.

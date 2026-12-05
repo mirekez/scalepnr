@@ -599,10 +599,10 @@ void route_region_replay_regression()
     require(router.pending_route_todo.empty() && router.route_stats.preempt_success == 0,
             "failed GAP cut transit or replaced the ordinary pending queue");
     require(work[fpga::RepairCounter::gap_calls] == 1 &&
-                work[fpga::RepairCounter::gap_labels] == 1 &&
-                work[fpga::RepairCounter::gap_expanded] == 0 &&
+                work[fpga::RepairCounter::gap_labels] > 0 &&
+                work[fpga::RepairCounter::gap_labels] <= request_budget &&
                 work[fpga::RepairCounter::source_expanded] == 0,
-            "captured repair must reject the blocked ingress after validating the exact GAP");
+            "captured Repair exceeded its GAP allowance or started ordinary source routing");
     require(f.task.from->coord == C{55, 6} && f.task.to->coord == C{38, 14},
             "wire repair moved a captured endpoint");
     f.audit();

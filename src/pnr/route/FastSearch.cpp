@@ -692,41 +692,26 @@ bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius)
 // Called by Docking::TerminalSearch::trace(), Docking::TerminalSearch::tried_compact_path(),
 // DriverDockingSearch::blockedStart(), dockGroundingFromSink(), fastSearch(),
 // routeBackwardToTakeoff() and visitBackwardPhysicalSources().
-// Each visitor result determines whether the remaining numeric interval must be searched.
-//
-// A successful visitor ends the scan.
+// Test the callback in numeric order because each candidate can end the scan.
 bool visitSearchRange(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit)
 {
-    if (begin >= end)
-        return false;
-    if (end - begin == 1)
-        return visit(begin);
-    const size_t middle = begin + (end - begin) / 2;
-    return visitSearchRange(begin, middle, visit) || visitSearchRange(middle, end, visit);
-}
-
-// Visit set bits recursively within one mask range.
-// Called by both numeric fastSearch() overloads and recursively by itself.
-template<typename Mask, typename Visit>
-static bool searchMaskRange(const Mask &mask, int begin, int end, const Visit &visit)
-{
-    const int first = mask.nextSetBit(begin);
-    if (first < 0 || first >= end)
-        return false;
-    const int second = mask.nextSetBit(first + 1);
-    if (second < 0 || second >= end)
-        return visit(first);
-    const int middle = first + (end - first) / 2;
-    return searchMaskRange(mask, first, middle, visit) ||
-           searchMaskRange(mask, middle, end, visit);
+    for (size_t index = begin; index < end; ++index)
+        if (visit(index))
+            return true;
+    return false;
 }
 
 // Search raw numeric mask ranges supplied without Crossbar type information.
 // Called by the compatibility numeric search and range-based tests.
+// Each set bit represents a candidate whose callback can finish the search.
 bool visitSearchNodes(const NodeMask &mask, int begin, int end,
                 absl::FunctionRef<bool(int)> visit)
 {
-    return searchMaskRange(mask, begin, end, visit);
+    for (int node = mask.nextSetBit(begin); node >= 0 && node < end;
+         node = mask.nextSetBit(node + 1))
+        if (visit(node))
+            return true;
+    return false;
 }
 
 // Search the selected 256-bit or 1024-bit bank in external numeric order.
@@ -734,11 +719,7 @@ bool visitSearchNodes(const NodeMask &mask, int begin, int end,
 bool visitSearchNodes(const CBType &type, CBNodeNameType kind, const NodeMask &mask,
                 absl::FunctionRef<bool(int)> visit)
 {
-    return visitSearchMask(type, kind, mask, 0, CB_MAX_NODES,
-        [&](const auto &packed, int begin, int end, const auto &decode)
-        {
-            return searchMaskRange(packed, begin, end, [&](int bit) { return visit(decode(bit)); });
-        });
+    return forEachSearchNode(type, kind, mask, visit);
 }
 
 #ifdef SCALEPNR_DEVICE_ROUTE_SEARCH

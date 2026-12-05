@@ -11,6 +11,7 @@ Keep diagnostic snapshot lookup proportional to reached recursive frames.
 - Require one original snapshot per Tile despite re-entry.
 - Check every saved occupancy mask against the initial state.
 - The successful mode must reach the final terminal.
+- Start without a destination coordinate and size the depth bound from the grid.
 - Check every returned physical hop in source-to-sink order.
 - The discarded side branch must not remain in the returned path.
 - The exhaustion mode uses JOINT leaves without outgoing arcs.
@@ -21,10 +22,9 @@ Keep diagnostic snapshot lookup proportional to reached recursive frames.
 - Persistent deadends must never be cleared during unwinding.
 - Check SRC, DST, JOINT and LOCAL occupancy after each attempt.
 - Bound snapshot lookups by reached frames, not elapsed time.
-- Keep source connectivity and node annotations abstract.
 
 History:
 
 - Restored observer calls before probes and exposed unexpected test failures.
 
-Fixture connectivity and node names are vendor-agnostic.
+The fixture keeps its numeric topology and node names vendor-agnostic.

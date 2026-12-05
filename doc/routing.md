@@ -107,6 +107,9 @@ Forward and backward transit try direct JUMPs first and increase the path depth 
      arrival, the trace can continue through that Crossbar. An exhausted
      child returns to its parent's next exit. A placement that can Ground
      the triggering input completes the suffix as in item 7.1.
+     A trace without a destination coordinate uses a depth bound based on
+     the farthest grid corner and keeps neutral exit ordering. Each frame
+     tries direct JUMPs before allocating the internal bridge masks.
    2.4. trace_forward_docking_5x5: **Fixed-sink Grounding after a landing.** `TraceRouteForward::next()` calls
      `Docking::appendTerminal()` to run the fixed-sink probe. The probe uses
      `localSearch()` to try the mapped input from the reached DST. A path

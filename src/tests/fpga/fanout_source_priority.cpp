@@ -209,9 +209,30 @@ void fanout_source_priority_regression(int mode) {
   {std::ofstream clear("source_priority.log",std::ios::trunc);}
   require(!fpga::repairNetRouteGaps(*f.net,0,{},mode==1?32768:16384,200),
       "exact GAP unexpectedly reached the retained boundary");
+  const auto &retained = f.sink->wires.front();
+  require(retained.size() == 36, "GAP normalization removed a surviving fragment");
+  const auto &gap = retained[22];
+  const auto &departure = retained[23];
+  require(gap.type == Wire::WIRE_GAP &&
+              gap.from == Coord{57,35} && gap.from_node_type == fpga::CB_NODE_DST &&
+              gap.from_node == 3810 &&
+              gap.to == Coord{49,30} && gap.to_node_type == fpga::CB_NODE_SRC &&
+              gap.to_node == 3075,
+          "failed GAP did not retain the expected driver DST and sink SRC");
+  require(departure.type == Wire::WIRE_ROUTE_EDGE && departure.from == gap.to &&
+              departure.from_node_type == fpga::CB_NODE_SRC && departure.from_node == 3075 &&
+              departure.to == Coord{40,30} && departure.to_node_type == fpga::CB_NODE_DST &&
+              departure.to_node == 3080 && departure.owns_from && departure.owns_dst &&
+              !f.tile(gap.to).cb.dst_busy.nodes.testBit(3539),
+          "GAP normalization did not free the old visit and keep its outgoing JUMP");
   std::ostringstream after;
   fpga::dumpNetRouteHistory(*f.net,after);
-  require(after.str()==before.str(),"failed GAP repair changed retained route");
+  const std::string old_history = before.str(), new_history = after.str();
+  require(old_history.substr(0, old_history.find("FRAGMENT index=22 ")) ==
+              new_history.substr(0, new_history.find("FRAGMENT index=22 ")) &&
+              old_history.substr(old_history.find("FRAGMENT index=24 ")) ==
+              new_history.substr(new_history.find("FRAGMENT index=24 ")),
+          "failed GAP changed the surviving route outside the cut Tile");
   f.audit();
   if(mode==2)
     return;

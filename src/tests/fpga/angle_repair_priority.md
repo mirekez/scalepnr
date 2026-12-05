@@ -6,18 +6,13 @@ synthetic; each tested jump resolves to a concrete tile and DST node. Each
 mode checks cancellation leaves the route and leases unchanged, verifies the
 completed physical path, audits ownership, and unroutes the result.
 
-- Mode 0: a raw low-number SRC opens 18 westward destinations, while a
-  higher-number SRC reaches the sink to the east through a JOINT. With a
-  16-label gap budget, the legacy FIFO walk filled its frontier and invoked
-  source fallback. Angle-first repair reaches the east path in two labels.
-- Mode 1: the east path crosses an intermediate LOCAL and JOINT. The old
-  CROSSBAR-only gap walk cannot represent that bridge. This checks the typed
-  source completion remains available without repeated fallback calls.
-- Mode 2: both exits point east. The shorter SRC is reached through a JOINT
-  and one intermediate tile; the longer direct SRC reaches the sink tile in
-  one jump. The source-only search must consider the shorter angle-priority
-  exit first and commit its path. A trace checks candidate order independently
-  of the completed-route assertion.
+- Mode 0: a direct exit dead-ends. The JOINT then offers a westward SRC
+  with 18 dead ends and an eastward SRC that reaches the sink. Repair
+  spends three labels and completes through the eastward SRC.
+- Mode 1: repeat that comparison with a LOCAL in place of the JOINT.
+- Mode 2: two direct exits point east. The shorter first jump reaches an
+  intermediate Tile, and the longer jump reaches the suffix directly.
+  The decision trace and completed route verify short-jump priority.
 - Mode 3: the best-angle SRC is occupied by a complete foreign route. A worse
   free SRC shares its JOINT, while a medium-angle free SRC uses another JOINT.
   The medium exit must be considered and committed before the worse exit;

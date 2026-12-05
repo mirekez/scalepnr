@@ -4,12 +4,13 @@ Resume the backward fast cursor after one LOCAL bridge reaches a dead DST.
 The middle SRC has two distinct one-LOCAL paths to predecessor DSTs.
 The first path uses LOCAL32 and reaches DST20.
 The second path uses LOCAL33 and reaches DST21.
-Only DST21 has a physical connection from the driver.
+Both DSTs have physical predecessors in the same direction bucket.
+Only the SRC mapped to DST21 accepts the driver placement.
 
 ## Required checks
 
 The trace expands the free sink ingress.
-It tries the bridge through LOCAL32 first and reaches the dead DST20.
+It tries LOCAL32 first, reaches DST20 and rejects its physical source probe.
 It returns to the parent's cursor and tries LOCAL33.
 The second bridge reaches the driver through DST21.
 The result keeps the chosen typed LOCAL arc.
@@ -26,4 +27,4 @@ Compare SRC, DST, JOINT, LOCAL and pin masks for every Tile.
 ## History
 
 The original fixture used successors of a two-LOCAL chain.
-The current graph exercises backtracking between single-LOCAL paths.
+Added equally ranked predecessor jumps so the trace must backtrack in the fixture.

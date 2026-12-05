@@ -13,7 +13,7 @@ Close exact GAPs while preserving private Grounding and same-source replicas.
 ## Checks
 
 - Read-only probes check the captured alternate source path.
-- Failure and cancellation keep the original leases and owner state.
+- Cancellation keeps the original state. Failure releases the obsolete DST and keeps the retained jump and input leases.
 - A new exact bypass reconnects the retained tail or a free terminal DST.
 - The two existing JOINT leases survive when Grounding was retained.
 - The physical alias and sibling replicas acquire the repaired GAP.
@@ -25,6 +25,6 @@ Close exact GAPs while preserving private Grounding and same-source replicas.
 
 ## History
 
-Replaced source-side restart with exact GAP closures at both recorded boundaries.
+Added checks for SRC boundary normalization before both recorded GAP closures.
 
 Connectivity and names are vendor-agnostic.

@@ -14,17 +14,15 @@ Allow only the exact Grounding cut whose resources belong to the victim.
 Count one accepted cut and one complete physical requester binding.
 Verify both fixed endpoints and the 17-hop route bound.
 The displaced route must retain a GAP and its unaffected fragments.
-Reject the victim’s occupied GAP origin and route the released victim through its private bypass.
+Back up from the occupied DST to the victim's surviving prefix.
+Verify that Repair uses the victim's private bypass and keeps the requester routed.
 Audit all leases and registrations before and after requester teardown.
 
 ## Controls
 
 The protected-owner variant reaches the same owner and refuses the cut.
 The disconnected variant removes the actual terminal continuation.
-The test supplies the search limit directly to the source-routing entry point.
-The fixture uses abstract numeric connectivity and registered owners.
-
-The fixture uses inter-Tile obstructions and JOINTs for its internal continuations.
+The fixture uses abstract numeric arcs, registered owners, and inter-Tile obstructions.
 
 ## History
 

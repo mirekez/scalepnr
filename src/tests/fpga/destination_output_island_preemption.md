@@ -15,9 +15,9 @@ The captured downstream component uses synthetic numeric nodes.
 - The move connects its triggering input at the new location.
 - The generated output endpoint moves with its driver.
 - The original output load remains at its fixed placement.
-- The output claims the JOINT, and the failed GAP releases the transit binding.
-- A single same-stage restart restores the transit through its free SRC.
-- An exact-landing control repairs the retained GAP without a queued task.
+- The output claims the JOINT, and Repair reconnects the displaced transit through its free SRC.
+- The two bypasses reach the preserved input LOCAL through different DSTs.
+- Both variants finish Repair without a queued task and keep the source's first JUMP.
 - The output never becomes a task for a later pass.
 - The final audit checks all physical leases and registered owners.
 

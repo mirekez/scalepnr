@@ -149,22 +149,24 @@ struct DockingHop
     const TypedGroundingPath *terminal_chain = nullptr;
 
     // Emit the accepted CB hops and the exact arcs into the mapped sink pin.
-    // Called by DockingHop::appendSuffix(), DockingHop::suffix() and routeBackwardToTakeoff().
+    // Called by DockingHop::suffix() and routeBackwardToTakeoff().
     // Each link describes a distinct programmable arc in route order.
     void appendSuffix(std::vector<fpga::Wire> &path) const
     {
-        for (auto *link = terminal_chain; link && link->parent; link = link->parent)
-            path.push_back(typedDockingEdge(link->node, link->parent->node));
-        path.insert(path.end(), internal_edges.begin(), internal_edges.end());
-        if (!toward_terminal)
-            return;
-        auto &edge = path.emplace_back(edge_to_terminal);
-        if (edge.type == fpga::Wire::WIRE_CROSSBAR && edge.jump >= 0)
-            edge.src_wire_name = srcWireName(
-                *tile, edge.pos == ROUTE_POS_SOURCE ? fpga::CB_NODE_LOCAL
-                                                   : fpga::CB_NODE_DST,
-                edge.local, edge.jump, edge.joint, edge.from_wire_name);
-        toward_terminal->appendSuffix(path);
+        for (auto *hop = this; hop; hop = hop->toward_terminal)
+        {
+            for (auto *link = hop->terminal_chain; link && link->parent; link = link->parent)
+                path.push_back(typedDockingEdge(link->node, link->parent->node));
+            path.insert(path.end(), hop->internal_edges.begin(), hop->internal_edges.end());
+            if (!hop->toward_terminal)
+                break;
+            auto &edge = path.emplace_back(hop->edge_to_terminal);
+            if (edge.type == fpga::Wire::WIRE_CROSSBAR && edge.jump >= 0)
+                edge.src_wire_name = srcWireName(
+                    *hop->tile, edge.pos == ROUTE_POS_SOURCE ? fpga::CB_NODE_LOCAL
+                                                            : fpga::CB_NODE_DST,
+                    edge.local, edge.jump, edge.joint, edge.from_wire_name);
+        }
     }
 
     // Materialize the Docking suffix and mark its physical arrivals.
@@ -555,14 +557,16 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
 
     BackwardDockingPath active_path;
     auto &index = *options.prebuilt_backward_index;
-    const auto sources_for = [&](const DockingHop &node)
+    const auto sources_for = [&](const fpga::Tile &tile, int dst)
     {
         const auto *sources = resolveBackwardSources(
-            index, {node.tile->coord.x, node.tile->coord.y, node.dst}, true);
+            index, {tile.coord.x, tile.coord.y, dst}, true);
         result.backward_mapping_scan_count = index.mapping_scan_count;
         result.backward_mapping_reaches_count = index.mapping_reaches_count;
         return sources;
     };
+    // Resolve physical predecessors and report shared index work for this DST.
+    // Called by the compact, typed and recursive Grounding probes.
 
     const auto remember = [&](const DockingHop &node, const char *reason)
     {
@@ -733,6 +737,13 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 const bool busy_landing = tile.cb.dst_busy.nodes.testBit(dst);
                 if (busy_landing && (landings || !options.allow_takeoff_preemption))
                     return false;
+                // This pass can join only the anchor or one of its first-hop Tiles.
+                const auto *previous = sources_for(tile, dst);
+                if (!previous || !std::ranges::any_of(*previous, [&](const BackwardSource &hop)
+                    {
+                        return need_relay ? landings->contains(hop.tile) : hop.tile == &anchor_tile;
+                    }))
+                    return false;
                 int joint2 = -1;
                 const int joint = selectGroundingJoint(tile, fpga::CB_NODE_DST, dst,
                                                        source.src, joint2, false);
@@ -746,16 +757,8 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                 const BackwardDockingPath::NodeMark path_src{active_path, tile, fpga::CB_NODE_SRC, source.src};
                 const BackwardDockingPath::NodeMark path_dst{active_path, tile, fpga::CB_NODE_DST, dst};
 
-                const auto *previous = sources_for(relay);
-                if (!previous)
-                    return false;
                 if (need_relay)
                 {
-                    // Discard this DST before descent when none of its physical
-                    // predecessors can be a Tile reached by the anchor's first jump.
-                    if (!std::ranges::any_of(*previous, [&](const BackwardSource &hop)
-                        { return landings->contains(hop.tile); }))
-                        return false;
                     if (!self(self, relay, *previous, landings))
                         return options.stopped();
                 }
@@ -793,7 +796,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
             return false;
         }
 
-        const auto *sources = sources_for(node);
+        const auto *sources = sources_for(*node.tile, node.dst);
         if (!sources)
         {
             remember(node, "no_incoming");
@@ -862,7 +865,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                     if (options.allow_takeoff_preemption && !blocked_terminal &&
                         tile.cb.dst_busy.nodes.testBit(dst) &&
                         canUsePhysicalJump(tile.cb, dst, source.src, joint, joint2, true))
-                        if (const auto *previous = sources_for(next))
+                        if (const auto *previous = sources_for(*next.tile, next.dst))
                             try_anchor(next, *previous, false, true);
                     return false;
                 }
@@ -940,7 +943,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                         else if (can_depart_by_src && (!busy_landing || cut_landing) &&
                                  options.max_depth > 0 &&
                                  !InputRepairBudget::stopped())
-                            if (const auto *incoming = sources_for(root))
+                            if (const auto *incoming = sources_for(*root.tile, root.dst))
                             {
                                 // Only the first Takeoff may cut its exact landing DST.
                                 if (cut_landing)
@@ -1004,7 +1007,7 @@ DockingResult dockGroundingFromSink(fpga::Tile &anchor_tile, int anchor_node,
                     {
                         if (options.max_depth == 0)
                             return false;
-                        if (const auto *sources = sources_for(root))
+                        if (const auto *sources = sources_for(*root.tile, root.dst))
                         {
                             if (exact_arrivals)
                                 try_anchor(root, *sources, false, false, true);
@@ -2385,8 +2388,10 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
         std::unordered_map<unsigned, std::vector<InternalNode>>;
     std::unordered_map<const fpga::CBType *, InternalInputs> bridge_inputs;
     using InternalPath = DockingPathLink<InternalNode>;
-    const auto visit_local_bridges = [&](fpga::Tile &tile, int src,
-                                         const auto &visit)
+    // Search typed LOCAL relays with their scratch masks outside the compact-hop frame.
+    // Called by walk() after testing the physical source's compact predecessors.
+    const auto visit_local_bridges = [&] [[gnu::noinline]] (
+        fpga::Tile &tile, int src, absl::FunctionRef<bool(const InternalPath &)> visit)
     {
         const auto &live = state(tile);
         if (live.src_busy.nodes.testBit(src))
