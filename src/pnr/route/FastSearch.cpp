@@ -1012,15 +1012,15 @@ bool fastSearch(Tile &tile, int dst, const CrossbarSearchLimits &limits,
 // Convert the selected transit path into a GAP departure while retaining explicit long chains.
 // Called by the forward GAP trace, reverse GAP search and Repair's connectivity checks.
 
-// Gather the DSTs with a free local chain to this SRC before exact reverse replay.
-// Called by reverse GAP searches and RouteRepair's retained endpoint checks.
-NodeMask candidateDstsForSrc(Tile &tile, int src)
+NodeMask candidateDstsForSrc(Tile &tile, int src, bool ignore_reverse_joint_deadends)
 {
     const auto &type = *tile.cb_type;
     const auto reserved = packedInputJointReservations(tile);
     NodeMask dsts;
     NodeMask seen_locals = blockedTransitLocals(tile);
-    NodeMask seen_joints = tile.cb.joint_busy.nodes | tile.cb.joint_dst_deadend.nodes | reserved;
+    NodeMask seen_joints = tile.cb.joint_busy.nodes | reserved;
+    if (!ignore_reverse_joint_deadends)
+        seen_joints |= tile.cb.joint_dst_deadend.nodes;
     const auto visit = [&](const auto &self, CBNodeNameType kind, int node) -> bool
     {
         if (kind == CB_NODE_DST)
@@ -1043,6 +1043,8 @@ NodeMask candidateDstsForSrc(Tile &tile, int src)
     visit(visit, CB_NODE_SRC, src);
     return dsts;
 }
+// Gather the DSTs with a free Crossbar path to this SRC using the caller's direction.
+// Called by reverse GAP searches, RouteRepair::run() and collectSmallFreeGapComponent().
 
 static bool visitReverseRoute(
     const ReverseRouteSearch &search, Tile &landing, int dst, int hops, bool &cutoff,

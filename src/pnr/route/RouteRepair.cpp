@@ -3112,7 +3112,8 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
 
         else
         {
-            auto candidate_dsts = pnr::candidateDstsForSrc(*finish, gap.to_node);
+            auto candidate_dsts = pnr::candidateDstsForSrc(*finish, gap.to_node,
+                                                          /*ignore_reverse_joint_deadends=*/true);
             if (shared_sink_approach)
                 for (const auto &[local, exits] : finish_type.local_src.values)
                     if (exits.nodes.testBit(gap.to_node))
@@ -3796,7 +3797,8 @@ static bool collectSmallFreeGapComponent(Tile &landing, int dst, Coord destinati
         }
         if (tile->cb.src_busy.nodes.testBit(src))
             return;
-        const NodeMask predecessors = pnr::candidateDstsForSrc(*tile, src) & ~tile->cb.dst_busy.nodes;
+        const NodeMask predecessors = pnr::candidateDstsForSrc(*tile, src, /*ignore_reverse_joint_deadends=*/true) &
+                                      ~tile->cb.dst_busy.nodes;
         complete = !pnr::visitSearchNodes(*tile->cb_type, CB_NODE_DST, predecessors, [&](int predecessor)
         {
             return pnr::fastSearch(*tile, predecessor, {}, [](pnr::CrossbarExit) { return true; },
