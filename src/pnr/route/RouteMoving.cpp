@@ -2482,7 +2482,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                 (toward_terminal && from == &toward_terminal->landing) ||
                                 from->cb.src_busy.nodes.testBit(source.src) != (toward_terminal == nullptr))
                                 continue;
-                            if (FullSearch::predecessors(*from->cb_type, CB_NODE_SRC, source.src,
+                            if (CrossbarTraversal::predecessors(*from->cb_type, CB_NODE_SRC, source.src,
                                     [&](CBNodeNameType kind, int predecessor)
                                     {
                                         if (kind != CB_NODE_DST)
@@ -2590,7 +2590,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const size_t limit = std::min(docking_expansions, full_search_states_per_hop);
         const bool may_cut_takeoff = router.route_preemption_enabled &&
             router.fanout_preemption_enabled && router.canCutRoutes();
-        RouteSearchBudget budget{"fullSearchRetainedGroundingComponent"};
+        RouteSearchBudget budget{"retainedGroundingComponent"};
         const auto is_retained_takeoff = [&](Tile &tile, int src)
         {
             if (!tile.cb_type)
@@ -2642,7 +2642,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     });
                 return retained_takeoff;
             }
-            if (FullSearch::predecessors(*tile.cb_type, type, node,
+            if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
                     [&](CBNodeNameType previous, int from)
                     { return self(self, tile, previous, from, false); },
                     tile.cb.joint_dst_deadend.nodes))
@@ -6718,7 +6718,7 @@ bool RouteDesign::routeOutTry(rtl::Inst &inst, Tile &resource_tile, int pos,
                                     route_tile->cb_type->dst_by_src.get(src).empty() ||
                                     (!required && pnr::TraceRouteForward::isDeadend(
                                         *route_tile, src, output.target)))
-                                    return SearchStep::full;
+                                    return SearchStep::expand;
 
                                 if (required)
                                 {

@@ -1,5 +1,5 @@
 #include "RoutePreemption.h"
-#include "FullSearch.h"
+#include "FastSearch.h"
 #include "Tile.h"
 #include "Device.h"
 #include "Net.h"
@@ -2087,7 +2087,7 @@ bool findInputPathFromNode(const CBType& cb, CBNodeNameType type, int node,
     visited[type].setBit(node);
     if (type == CB_NODE_LOCAL && node == local)
         return true;
-    const bool found = pnr::FullSearch::visitSuccessors(cb, type, node,
+    const bool found = pnr::CrossbarTraversal::visitSuccessors(cb, type, node,
         [&](CBNodeNameType next_type, int next_node) {
             return findInputPathFromNode(cb, next_type, next_node, local,
                                          excluded_joint, visited, path_joints);

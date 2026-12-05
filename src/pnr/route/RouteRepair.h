@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FullSearch.h"
+#include "FastSearch.h"
 #include "RoutePreemption.h"
 
 #include <absl/functional/function_ref.h>
@@ -331,6 +331,7 @@ struct RouteRepair
         int dst, parent, depth;
         Wire edge;
         int local_relay = -1;
+        std::vector<pnr::CrossbarBridge> bridges;
     };
 
     struct GapEdit

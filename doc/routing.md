@@ -5,7 +5,7 @@
 
 ## In brief
 
-We use two types of routing: fast (angle-guided) and full (combinational search). Tracing hands off to full search within five Tiles of its target. Full search can visit Tiles up to eight away from that target during Takeoff, Grounding and GAP Repair.
+Forward and backward transit try direct JUMPs first and increase the path depth when they need an internal LOCAL or JOINT connection. Docking can start within five Tiles of its target and inspect Tiles within eight of it.
 
 ### Routing stages, in order
 
@@ -20,11 +20,6 @@ We use two types of routing: fast (angle-guided) and full (combinational search)
 
 ### Routing engines
 
-`ROUTING_EFFORT` defaults to two intermediate LOCAL or JOINT nodes for fast
-Grounding and Takeoff. The mapped pin LOCAL and physical SRC or DST are
-endpoints. A physical landing within five Tiles can enter full Grounding,
-which has a standard allowance of 20,000 states.
-
 1. TraceRouteBackward.cpp fast trace
 
    1.1. start_from_local_also_preemption: **Ground the Moving Trunks sink.**
@@ -32,11 +27,11 @@ which has a standard allowance of 20,000 states.
      `TraceRouteBackward::run()`. Grounding connects the mapped input LOCAL
      to a physically connected DST in the sink Crossbar. Compact entries
      give the angle-guided trace its first starts. `Docking::TerminalSearch`
-     uses `fullSearch()` for longer LOCAL and JOINT paths, including directed
+     uses `fastSearch()` for longer LOCAL and JOINT paths, including directed
      SRC-to-JOINT arcs with a free SRC and resolved LOCAL links across Tiles.
      Compact Grounding entries check their current leases and packed input
      reservations even when a JOINT carries a learned reverse dead-end mark.
-     Full Grounding from a retained anchor DST can recheck marked JOINTs
+     Grounding from a retained anchor DST can recheck marked JOINTs
      within the sink Crossbar after resolving a free arrival there.
      The target Crossbar search follows nodes reachable from a DST or a
      resolved LOCAL ingress. Dedicated links can extend beyond the ordinary
@@ -49,8 +44,8 @@ which has a standard allowance of 20,000 states.
      See item 3.1 for
      Basic's Grounding to an anchor outside the sink Crossbar.
    1.2. trace_backward: **Fast transit through a Crossbar.** `TraceRouteBackward::next()` uses
-     `fastSearch()` to find a predecessor DST through a direct arc, one JOINT,
-     or one LOCAL. It skips bridges reserved by packed inputs, including
+     `visitBackwardTransit()` to find a predecessor DST through direct arcs or
+     a chain of available JOINTs and LOCALs. It skips bridges reserved by packed inputs, including
      mandatory JOINTs for pending Const loads. On exhaustion it advances to
      the next physical predecessor or returns to the parent hop. Within five
      Tiles of a fixed driver's output, it can try Docking as in item 4.1.
@@ -60,7 +55,7 @@ which has a standard allowance of 20,000 states.
      at a Tile that can host the driver, `TraceRouteBackward::next()` calls
      `Docking::tryDriver()`.
      The Moving placement probe calls `routeOutTry()`, which uses
-     `Docking::visitLocalEndpoint()` and `fullSearch()` to connect the mapped
+     `Docking::visitLocalEndpoint()` and `fastSearch()` to connect the mapped
      output LOCAL to that exact SRC in the candidate Crossbar. Success completes the
      trunk by joining this Takeoff to the suffix already traced from the sink.
      Before accepting a new placement, verify that its Const inputs remain
@@ -160,7 +155,7 @@ which has a standard allowance of 20,000 states.
      The longer reverse walk ranks each available predecessor DST toward the
      anchor using the loaded physical jump directions. This lets it try paths
      toward the anchor before spending its allowance on detours.
-     Follow resolved physical links only inside the Grounding window. `fullSearch()`
+     Follow resolved physical links only inside the Grounding window. `fastSearch()`
      can follow any number of free intermediate LOCALs and JOINTs to the
      mapped input within the search budget. Check live occupancy and
      packed input reservations for each intermediate node. For an ordinary
@@ -245,18 +240,17 @@ which has a standard allowance of 20,000 states.
    5.5. **Read active claims in the current Tile.** Track the live DST and
      departure used by each active frame to check local route ownership.
 
-6. RouteRepair.cpp forward full search
+6. RouteRepair.cpp GAP search
 
    !!! GAP driver's side must not finish with SRC, GAP sink's side mustnt finish with DST.
    !!! Release the cut visits before Repair, retaining the boundary nodes and the JUMPs that connect them to the surviving route.
 
-   6.1. **Close a nearby GAP.** Within five Tiles of the GAP end,
-     forward `fullSearch()` enumerates direct, JOINT, and LOCAL choices.
+   6.1. **Close a GAP.** The forward search `fastSearch()` enumerates direct, JOINT, and LOCAL choices.
      Different bridges to the same SRC remain separate choices. At the sink,
      connect an available DST through the Crossbar to the retained SRC or
      LOCAL. For a single compatible DST, the reverse search can follow its
      incoming JUMPs to the forward search or to an exact same-source segment.
-     Repair runs one forward pass for each selected pair of GAP boundaries.
+     Repair gives each selected pair of GAP boundaries its own root allowance.
      Replay checks the owner, resolved destination and active path for
      every shared departure. A forward root that times out ends this GAP Repair
      attempt and lets the scheduler requeue the binding.
@@ -309,7 +303,7 @@ which has a standard allowance of 20,000 states.
      probes packing at reached Crossbars. Check Grounding at each start and
      its first physical landings before tracing a longer detour. This also
      applies to a single retained DST or a mapped driver LOCAL. At each candidate,
-     `Docking::visitLocalEndpoint()` uses `fullSearch()` to connect the
+     `Docking::visitLocalEndpoint()` uses `fastSearch()` to connect the
      reached DST to the mapped input LOCAL in the same Crossbar, or
      `borrowCompleteRepairTerminal()` supplies an existing connection.
      A fixed DST and pin pair checks each typed node once under the current leases.
@@ -412,7 +406,7 @@ which has a standard allowance of 20,000 states.
      toward the old driver position. At a reached SRC, `Docking::tryDriver()`
      invokes the Moving placement probe. A cluster's dedicated input drivers
      are packed before the members that consume them. `routeOutTry()` checks
-     the exact Takeoff for the triggering output through `fullSearch()` in the
+     the exact Takeoff for the triggering output through `fastSearch()` in the
      reached Crossbar, and verifies access for the other outputs.
      The first trace selects the packing. After the search unwinds, discard
      its fragments, install the packing, and start a new backward trace
@@ -567,7 +561,7 @@ which has a standard allowance of 20,000 states.
 The routing searches use 3 shared algo primitives:
 
     1. fastSearch() FastSearch.cpp forward and backwards
-    2. fullSearch() FullSearch.cpp forward and backwards
+    2. fastSearch() FastSearch.cpp forward and backward
     3. localSearch() LocalSearch.cpp forward and backwards
     4. legacy routeNetTask() - similar to fastSearch() but can have more functions
 
@@ -652,32 +646,28 @@ returning success or routing failure.
 
 Repair may reuse a nearby route of the same signal.
 
-### Tracing (angle-guided) and routing (full search)
+### Angle-guided tracing
 
-**Angle-guided tracing (direction-driven routing):** try the target direction first, then nearby angles to go around obstacles; prefer short hops at the same angle.
-Select each next hop with precomputed array ordering, numeric masks and first-set-bit operations. Forward tracing ranks direct exits and exits through one free LOCAL or JOINT together by their encoded SRC offsets. For a given SRC, try the direct path before eligible bridges to that SRC. Its original node ID resolves the physical jump through `dst_by_src`.
+`fastSearch()` tries the target direction first, then nearby angles. At the
+same angle it prefers shorter JUMPs. `tryJoint()` walks connected LOCALs and
+JOINTs, excluding busy or reserved nodes and tracking the active chain with
+masks. It lets a path cross multiple internal nodes inside one Tile. A child
+failure returns to the parent's next choice. Hops that move away from the
+destination remain eligible.
 
-**Local search:** `localSearch()` connects a mapped LOCAL to an SRC for output
-Takeoff or a DST to a mapped input LOCAL. It can use direct arcs or up to two
-JOINTs in the same Crossbar. Reverse tracing uses `localSearchEntries()` to
-enumerate the ingress DSTs. The caller selects and leases the resulting path.
+Each recursive Tile call tries its direct JUMPs before searching internal
+LOCAL or JOINT routes. Both groups use angle order. On the internal fallback,
+the call computes `STEP = max(1, ceil(1.5 × square_distance))` using its
+own Tile and the destination. It tries bridged paths within STEP physical
+hops. A branch cut off by that bound can be tried again under 2 × STEP,
+3 × STEP, and up to 10 × STEP, within the enclosing hop limit.
+The root caps physical depth at ten times its STEP, subject to any smaller
+depth supplied by the caller. All passes share the root timer and state
+allowance. Endpoint checks and the active Tile visit limit also apply.
 
-**Recursive hop iteration:** each angle-guided frame represents one Tile/CB hop and keeps its next untried choice in local variables. After a child fails, resume that cursor rather than restarting explored paths.
-Forward and backward traces cap the depth of one branch at 512 frames. The
-forward trace checks Grounding on the final frame before applying the limit.
-When a fixed-position trace exhausts a bounded subtree, keep its root frame
-and continue from the next physical landing while the root search has time.
-Use direct `dst_src`, `local_src` and `joint_src` masks with `connected & ~(occupied | deadends)` for transit; retain the destination/eligible Moving endpoint exceptions described below.
-Each LOCAL or JOINT cursor step pops one available bit and takes that node's direct exit mask. A fast transit path uses at most one bridge. Forward transit recurses after a resolved SRC-to-DST jump. When either trace exhausts its fast choices, the parent resumes its cursor. Backward tracing uses inverse masks and the direction from destination toward source.
-Angle-guided tracing can enter a Tile twice through distinct resources. It
-ranks each available hop by angle regardless of whether the hop gets closer.
-Runtime vector enumeration belongs to `FullSearch`, used by Docking and RouteRepair. Docking can enumerate longer internal chains within the bounded Takeoff or Grounding search window. Database loading and its stored vectors are separate and unchanged.
+`localSearch()` supplies compact endpoint connections. Typed Docking paths
+can use additional LOCALs and JOINTs within their own allowance.
 
-**Full search (combinatorial routing):** explore usable alternatives within explicit limits instead of primarily following the target angle.
-For ordinary routes and Moving, limit full search to bounded Grounding and
-Takeoff helpers and nearby GAP repair. Clock and local Const routing have
-their own combinatorial engines. Docking uses the angle-guided prefix's active
-visit counts when it searches a continuation from that prefix.
 Fixed-endpoint Fanout branches try Grounding when they reach the target window.
 Grounding probes share one expansion allowance across the candidate branch
 points in a Fanout attempt. The scheduled Fanouts stage tries up to 64
@@ -695,9 +685,12 @@ The angle-guided trace
 bounds each candidate path using the same hop limit as fixed-endpoint Basic
 routing.
 
-`fastSearch()` in `FastSearch.cpp` selects angle-ordered SRCs and DSTs from loaded masks, including exits available through a single LOCAL or JOINT. `fullSearch()` in `FullSearch.cpp` visits numeric alternatives in order within the engine's bounded window. Each engine owns its recursive path and leases. Basic starts, retained continuations and Fanout branches all enter `TraceRouteForward`. Moving destinations and Moving Trunks use the corresponding trace direction with distinct counters. Repair advances forward in both its fast and full modes. A reverse Docking probe called by repair counts as Docking work.
+Basic starts, retained continuations and Fanout branches enter
+`TraceRouteForward`. Moving Destinations and Moving Trunks use the
+corresponding trace direction with distinct counters. Repair uses the
+same transit search and checks exact reverse joins near the retained endpoint.
 
-`ROUT_SEARCH_STATS` reports expanded search states for fast backward and forward traces, sink-originated and driver-originated Docking, fast and full forward repair, and Moving destination and source traces. Repair counts each expansion in the mode selected at that point, so one repair can contribute to both counters. Stage-end reports give stage and process totals. With `SCALEPNR_DEBUG_LEVEL=1` or higher, reports also appear every five seconds during routing, including during a blocking search. `interval` counts expansions since the previous report or stage start, and `interval_s` gives the elapsed time.
+`ROUT_SEARCH_STATS` reports expanded search states for fast backward and forward traces, sink-originated and driver-originated Docking, Repair outside and near the endpoint window, and Moving destination and source traces. Repair can contribute to both counters as it crosses the endpoint window. Stage-end reports give stage and process totals. With `SCALEPNR_DEBUG_LEVEL=1` or higher, reports also appear every five seconds during routing, including during a blocking search. `interval` counts expansions since the previous report or stage start, and `interval_s` gives the elapsed time.
 
 **Moving.** Moving Trunks finds Grounding at the original or a nearby sink,
 then traces backward to a routable driver placement. Moving Destinations
@@ -724,7 +717,7 @@ type. The owning table or Tile field identifies the node role.
 Typed Grounding keeps active-path membership in two independent node masks
 per visited Tile. LOCALs precede JOINTs in one numbering, and DSTs precede SRCs
 in the other. `CBType::size` selects 256 bits or 1024 bits per mask.
-`fastSearch()`, `localSearch()`, and `fullSearch()` use the same selected
+`fastSearch()` and `localSearch()` use the same selected
 bank width when iterating typed candidates. In the 256-bit case, the
 in-bank ID is a one-byte `CBNode`. Each Crossbar stores jump geometry by
 DST/SRC bank number for angle ranking. The searches translate candidate numbers
@@ -787,7 +780,7 @@ Moving a driver invalidates its output trees; moving a sink invalidates its priv
 **Grounding:** connect an arriving route to the sink's mapped input LOCAL. Reaching the Tile alone is not completion.
 
 **Docking:** find a connection between a source-side anchor and the mapped sink with bounded recursive exploration.
-Full Grounding uses a radius-eight square after the five-Tile handoff, including for I/O. Each recursive call holds one active hop and returns to its caller for the next candidate.
+Grounding uses a radius-eight square after the five-Tile handoff, including for I/O. Each recursive call holds one active hop and returns to its caller for the next candidate.
 
 **Transit / preemption:** transit passes through fabric without using that segment as its protected start or finish. Only Takeoff and Grounding may preempt eligible foreign transit.
 Try free alternatives first. Protect Takeoff, Grounding and the current source tree, and check all dependent owners before cutting. The requesting connection routes and takes ownership of its nodes first. Its routing call then attempts Repair for each cut binding before returning. A Repair that needs its own preemption follows the same order and protects the active requesters. An exhausted Repair follows the stage-specific release and retry rules in item 5.1.
@@ -798,13 +791,13 @@ Try free alternatives first. Protect Takeoff, Grounding and the current source t
 
 **Repair:** `RouteRepair.h/.cpp` routes partially routed nets from a source-connected anchor to the nearest retained routed fragment, preserving unaffected prefixes and islands. If those boundaries cannot connect, repair may start earlier in the connected source tree and finish later along the retained suffix or at the sink.
 `RouteRepair` supplies the GAP boundaries and ownership checks to the shared search engines. The parent search call keeps its next exit in a local cursor while the child searches from the next Tile's DST.
-Use angle-driven `fastSearch()` until the remaining square distance is five Tiles or less. From that point, `fullSearch()` or Docking can visit Tiles within eight of its target. Square distance is `max(abs(dx), abs(dy))`. Docking and RoutePreemption may call the repair API. The shared-prefix ownership check reports conflicting source trees without cutting them. The ordinary scheduler receives bindings released under item 5.1.
+Use angle-driven `fastSearch()` for GAP transit. Once a branch reaches the five-Tile approach window, Repair continues inside the eight-Tile endpoint window and can check reverse joins there. Square distance is `max(abs(dx), abs(dy))`. Docking and RoutePreemption may call the repair API. The shared-prefix ownership check reports conflicting source trees without cutting them. The ordinary scheduler receives bindings released under item 5.1.
 
 `Wire.cpp` contains route-vector operations. Ownership, lease release, cut
 validation and blocking repair of cut bindings belong in `RoutePreemption.cpp`.
 Partial-route completion, repair search, and repair diagnostics belong in
-`RouteRepair.cpp`. `FullSearch.cpp` supplies numeric enumeration and
-`FastSearch.cpp` supplies angle-ranked selection.
+`RouteRepair.cpp`. `FastSearch.cpp` supplies numeric Crossbar enumeration,
+recursive transit and angle-ranked selection.
 
 ### Work and failure
 

@@ -129,7 +129,7 @@ bool localSearch(const fpga::CBState &state, int local)
 }
 
 // Read the derived LOCAL-to-SRC candidate list for a mapped output.
-// Called by DriverDockingSearch::blockedStart(), FullSearch::srcNodes(), RouteDesign::routeOutTry(),
+// Called by DriverDockingSearch::blockedStart(), CrossbarTraversal::srcNodes(), RouteDesign::routeOutTry(),
 // RouteDesign::visitTakeoffJumps() and isRoutableOutputLocal().
 const std::vector<uint16_t> *localSearchOutputs(const fpga::CBType &type,
                                                int local)

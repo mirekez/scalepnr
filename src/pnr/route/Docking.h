@@ -6,7 +6,7 @@
 #include <array>
 
 #include "RouteRepair.h"
-#include "FullSearch.h"
+#include "FastSearch.h"
 #include "LocalSearch.h"
 #include "RoutePreemption.h"
 
@@ -536,7 +536,7 @@ struct Docking
                                                  fpga::CBNodeNameType from_type,
                                                  int from_value)
     {
-        return FullSearch::srcNodes(type, from_type, from_value);
+        return CrossbarTraversal::srcNodes(type, from_type, from_value);
     }
 
     // Retrieve SRCs ordered by the requested departure angle.
@@ -544,7 +544,7 @@ struct Docking
     static const std::vector<uint16_t> &orderedSrcNodes(fpga::CBType &type,
                                                         fpga::Coord angle)
     {
-        return FullSearch::orderedSrcNodes(type, angle);
+        return CrossbarTraversal::orderedSrcNodes(type, angle);
     }
 
     // Retrieve SRCs reachable from the typed node in departure-angle order.
@@ -554,7 +554,7 @@ struct Docking
     orderedSrcNodes(fpga::CBType &type, fpga::CBNodeNameType from_type,
                     int from_value, fpga::Coord angle)
     {
-        return FullSearch::orderedSrcNodes(type, from_type, from_value, angle);
+        return CrossbarTraversal::orderedSrcNodes(type, from_type, from_value, angle);
     }
 
     // Export and diagnostics read loaded aliases through Docking's full view.
@@ -563,7 +563,7 @@ struct Docking
     connName(const fpga::CBType &type, fpga::CBNodeNameType from_type,
              int from_value, fpga::CBNodeNameType to_type, int to_value)
     {
-        return FullSearch::connName(type, from_type, from_value, to_type,
+        return CrossbarTraversal::connName(type, from_type, from_value, to_type,
                                     to_value);
     }
 
@@ -573,7 +573,7 @@ struct Docking
     connNames(const fpga::CBType &type, fpga::CBNodeNameType from_type,
               int from_value, fpga::CBNodeNameType to_type, int to_value)
     {
-        return FullSearch::connNames(type, from_type, from_value, to_type,
+        return CrossbarTraversal::connNames(type, from_type, from_value, to_type,
                                      to_value);
     }
 
@@ -747,7 +747,7 @@ DockingResult dockGrounding(
     NodeMask reserved_terminal_joints = {},
     BackwardResolveIndex *backward_index = nullptr, bool source_local = false,
     bool allow_takeoff_preemption = false,
-    size_t *expansions_left = nullptr, std::optional<unsigned> endpoint_effort = std::nullopt);
+    size_t *expansions_left = nullptr);
 
 // Search forward from a mapped driver LOCAL to the exact DST in a traced suffix.
 // Called by TraceRouteBackward::tryFixedDriverDocking(), with calls in backwards_resolve.cpp.

@@ -28,7 +28,7 @@ bool packSearchNodes(const fpga::CBType &type, fpga::CBNodeNameType kind,
 }
 
 // Use the Crossbar's mask width and keep sparse numeric fixtures readable.
-// Called by forEachSearchNode() and the typed numeric fullSearch().
+// Called by forEachSearchNode() and the typed numeric fastSearch().
 template<typename Visit>
 bool visitSearchMask(const fpga::CBType &type, fpga::CBNodeNameType kind,
                      const NodeMask &source, int begin, int end, Visit &&visit)

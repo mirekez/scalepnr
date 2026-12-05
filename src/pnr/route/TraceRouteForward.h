@@ -137,8 +137,7 @@ struct TraceRouteForward
     // Run one angle-led trace from the start of a Tile/CB.
     // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
     bool run(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
-             fpga::Coord aim, size_t prefix_size = 0,
-             bool resume_root_landings = false);
+             fpga::Coord aim, size_t prefix_size = 0);
 
     // Record the deepest exhausted hop for failure reporting.
     // Called by TraceRouteForward::next().
@@ -146,7 +145,7 @@ struct TraceRouteForward
                             int node, size_t depth);
 
     // Map a coordinate delta to the octant used for LOCAL link priority.
-    // Called by FullSearch::backwardHopChoices() and straightenAnchoredTrees().
+    // Called by CrossbarTraversal::backwardHopChoices() and straightenAnchoredTrees().
     static int direction(fpga::Coord delta)
     {
         const int x = (delta.x > 0) - (delta.x < 0);
@@ -231,13 +230,13 @@ struct TraceRouteForward
         fpga::Tile &tile, fpga::CBNodeNameType type, int node,
         bool terminal_only, size_t cursor, RouteSearchBudget *budget);
 
-    // Each call owns one Tile hop; LOCAL/JOINT bridges use fixed mask checks.
+    // Trace one physical hop through an available LOCAL or JOINT chain.
     // Called by TraceRouteForward::next() and TraceRouteForward::run().
     bool next(fpga::Coord aim, size_t &queued,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,
-              RouteSearchBudget *net_budget, size_t expansion_end,
-              bool *limited_root_child, bool terminal_only = false);
+              RouteSearchBudget *net_budget, size_t depth_limit,
+              bool &cutoff, bool terminal_only = false);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.

@@ -13,7 +13,6 @@ list(TRANSFORM sources PREPEND "${CMAKE_SOURCE_DIR}/")
 add_executable(placing_synth_test placing_synth.cpp ${sources} "${CMAKE_SOURCE_DIR}/src/pnr/pnr.cpp")
 target_sources(placing_synth_test PRIVATE
     "${CMAKE_SOURCE_DIR}/src/pnr/route/FastSearch.cpp"
-    "${CMAKE_SOURCE_DIR}/src/pnr/route/FullSearch.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/LocalSearch.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteDump.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteFanouts.cpp"

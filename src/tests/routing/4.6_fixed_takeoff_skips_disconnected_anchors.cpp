@@ -3,6 +3,44 @@
 namespace routing_engines
 {
 
+// Check a fixed driver's reachable component when a dead-end branch is thousands of nodes long.
+// Called by case46() as a stack-depth control.
+// Each LOCAL-to-LOCAL arc advances the component toward the next Tile.
+static void checkDeepReachability()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord source{2, 4}, relay{5, 4}, sink{8, 4};
+    const auto accepted = mesh.line({source, relay, sink});
+    constexpr std::array dead_end{
+        Coord{1, 4}, Coord{0, 4}, Coord{0, 5},
+        Coord{1, 5}, Coord{2, 5}, Coord{2, 6},
+        Coord{1, 6}, Coord{0, 6}, Coord{0, 7}};
+    constexpr int first_local = 1000, last_local = 1975, decoy_dst = 90;
+    mesh.jump(source, dead_end.front(), output_local, decoy_dst, 1, true);
+    for (size_t i = 0; i < dead_end.size(); ++i)
+    {
+        const Coord at = dead_end[i];
+        mesh.arc(at, CB_NODE_DST, decoy_dst, CB_NODE_LOCAL, first_local);
+        for (int local = first_local; local < last_local; ++local)
+            mesh.arc(at, CB_NODE_LOCAL, local, CB_NODE_LOCAL, local + 1);
+        if (i + 1 < dead_end.size())
+            mesh.jump(at, dead_end[i + 1], last_local, decoy_dst, 1, true);
+    }
+
+    mesh.finalize();
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
+    const auto before = work(Engine::docking_forward);
+    const auto result = pnr::traceBackwardToTakeoff(
+        mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
+        nullptr, nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1});
+    require(result.success && work(Engine::docking_forward) - before >= 8000,
+            "the fixed Takeoff did not survive the deep reachable component");
+    expectPath(result.fragments, accepted);
+    mesh.audit();
+}
+
 void case46()
 {
     using namespace fpga;
@@ -40,6 +78,7 @@ void case46()
             "Docking ran on an unreachable reverse anchor");
     expectPath(result.fragments, accepted);
     mesh.audit();
+    checkDeepReachability();
 }
 // Verify that disconnected reverse anchors leave enough work to reach the real Takeoff.
 // Called by runRoutingEngineRegression() for 4.6_fixed_takeoff_skips_disconnected_anchors.

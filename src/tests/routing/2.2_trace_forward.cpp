@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "TraceRouteForward.h"
 
 #include <array>
 
@@ -35,9 +36,9 @@ void checkConnectedBranch()
     m.audit();
 }
 
-// Check that an exhausted fast trace outside Grounding range returns failure.
-// Used by case22() for Basic and Fanouts on a two-LOCAL relay.
-void checkExhaustedTrace(bool fanout)
+// Trace through two LOCALs outside the Grounding window and verify a disconnected control.
+// Used by case22() for Basic and Fanouts.
+void checkMultiLocalTrace(bool fanout, bool connected)
 {
     using namespace fpga;
     Mesh mesh;
@@ -46,7 +47,8 @@ void checkExhaustedTrace(bool fanout)
     const auto path = mesh.line({source, relay, near_sink, sink});
     mesh.tile(relay).cb_type->dst_src[landing_node].nodes.clearBit(path[2].jump);
     mesh.arc(relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, 306);
-    mesh.arc(relay, CB_NODE_LOCAL, 306, CB_NODE_LOCAL, 307);
+    if (connected)
+        mesh.arc(relay, CB_NODE_LOCAL, 306, CB_NODE_LOCAL, 307);
     mesh.arc(relay, CB_NODE_LOCAL, 307, CB_NODE_SRC, path[2].jump);
     if (fanout)
     {
@@ -65,11 +67,25 @@ void checkExhaustedTrace(bool fanout)
     const bool routed = fanout ? mesh.router.routeFanoutTask(task)
                                : mesh.router.routeNetTask(task);
     require(work(Engine::trace_forward) > trace_before &&
-                !routed && !mesh.router.routeTaskIsComplete(task),
-            "ordinary trace crossed the two-LOCAL relay outside Grounding range");
-    require(work(Engine::docking_backward) == docking_before &&
-                work(Engine::repair_fast) + work(Engine::repair_full) == repair_before,
-            "exhausted fast trace started another search");
+                routed == connected && mesh.router.routeTaskIsComplete(task) == connected,
+            std::format("two-LOCAL transit fanout={} connected={} routed={} complete={} expanded={}",
+                fanout, connected, routed, mesh.router.routeTaskIsComplete(task),
+                work(Engine::trace_forward) - trace_before));
+    if (connected)
+    {
+        expectPath(mesh.route(task), path);
+        require(std::ranges::any_of(mesh.route(task), [&](const Wire &edge)
+        {
+            return edge.type == Wire::WIRE_ROUTE_EDGE && edge.from == relay &&
+                   edge.from_node_type == CB_NODE_LOCAL && edge.from_node == 306 &&
+                   edge.to_node_type == CB_NODE_LOCAL && edge.to_node == 307;
+        }), "the stored path omitted the LOCAL-to-LOCAL arc");
+    }
+    else
+        require(work(Engine::docking_backward) == docking_before,
+                "the disconnected trace started Grounding");
+    require(work(Engine::repair_fast) + work(Engine::repair_full) == repair_before,
+            "the ordinary trace started GAP Repair");
     mesh.audit();
 }
 
@@ -212,7 +228,7 @@ void checkOccupiedFanoutTakeoffLanding(FanoutGrounding grounding)
 // Try an occupied one-hop Fanout before tracing other branches when its landing can Ground.
 // Called by case22() for an eligible cut, a leased Grounding JOINT and free compact or typed landings.
 
-void checkOtherLandingsAfterExpansionLimit()
+void checkOtherLandingsWithinExpansionLimit()
 {
     using namespace fpga;
     Mesh mesh;
@@ -240,15 +256,33 @@ void checkOtherLandingsAfterExpansionLimit()
     mesh.ground(expected, sink, landing_node);
     mesh.finalize();
 
-    const auto expanded = work(Engine::trace_forward);
-    const bool routed = mesh.router.routeNetTask(task);
-    require(work(Engine::trace_forward) - expanded > pnr::route_detail::fixed_trace_budget,
-            "the first physical landing did not consume the fixed trace allowance");
-    require(routed, "the fixed trace lost the second landing of the same Takeoff SRC");
-    expectPath(mesh.route(task), expected);
+    pnr::Docking docking;
+    docking.sink = [&](Tile &tile, int dst, bool, Route &input)
+    {
+        if (tile.coord != sink || dst != landing_node)
+            return false;
+        input.assign(expected.end() - 2, expected.end());
+        return true;
+    };
+    // Ground only on the exact DST reached by the second physical jump.
+    // Called by the forward trace at each reached Tile.
+
+    pnr::TraceRouteForward trace;
+    trace.docking = &docking;
+    trace.max_expansions = pnr::route_detail::fixed_trace_budget;
+    require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0) &&
+                trace.budget_exhausted && trace.expansions_used == trace.max_expansions,
+            "the first landing exhausted the root's state allowance");
+
+    trace.max_expansions = 4096;
+    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
+            "the trace skipped the second landing while it still had states");
+    expectPath(trace.fragments, expected);
+    trace.fragments.insert(trace.fragments.begin(), expected.front());
+    mesh.store(task, std::move(trace.fragments));
     mesh.audit();
 }
-// Keep the next physical landing of one SRC when an earlier landing exhausts its search.
+// Try a later landing when the root has states left and stop when it spends its allowance.
 // Called by case22().
 // Each decoy Tile needs both lanes to generate independent continuations.
 
@@ -330,14 +364,16 @@ void checkScheduledFanoutBranchLimit(bool closest_fork)
 void case22()
 {
     checkConnectedBranch();
-    checkExhaustedTrace(false);
-    checkExhaustedTrace(true);
+    checkMultiLocalTrace(false, true);
+    checkMultiLocalTrace(true, true);
+    checkMultiLocalTrace(false, false);
+    checkMultiLocalTrace(true, false);
     checkGroundingFromLaterSibling();
     checkOccupiedFanoutTakeoffLanding(FanoutGrounding::occupied_landing);
     checkOccupiedFanoutTakeoffLanding(FanoutGrounding::leased_joint);
     checkOccupiedFanoutTakeoffLanding(FanoutGrounding::free_landing);
     checkOccupiedFanoutTakeoffLanding(FanoutGrounding::typed_landing);
-    checkOtherLandingsAfterExpansionLimit();
+    checkOtherLandingsWithinExpansionLimit();
     checkScheduledFanoutBranchLimit(true);
     checkScheduledFanoutBranchLimit(false);
 }

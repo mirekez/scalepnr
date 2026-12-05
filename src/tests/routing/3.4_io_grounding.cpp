@@ -17,8 +17,10 @@ void case34()
     m.finalize();
     const NodeMask pins = NodeMask{0, 1} << input_local;
     Route ordinary;
-    require(!fixedTrace(m, task, anchor, landing_node, ordinary, true),
-            "ordinary trace completed an outside-window two-JOINT bridge");
+    require(fixedTrace(m, task, anchor, landing_node, ordinary, true),
+            "ordinary transit could not cross the outside-window two-JOINT bridge");
+    expectPath(ordinary, Route(proposed.begin() + 2, proposed.end()));
+    fpga::releaseRouteLeases(ordinary);
     const auto result = pnr::dockIOB(m.tile(anchor), landing_node, {}, m.tile(sink), pins);
     require(result.success, "explicit I/O Grounding could not search eight Tiles from the sink");
     expectPath(result.fragments, Route(proposed.begin() + 2, proposed.end()));
@@ -30,11 +32,14 @@ void case34()
     m.net(*task.from, "O", output, "I", "request");
     const auto io_task = m.task(*task.net, *task.from, output, "I");
     Route placed_io;
+    m.tile(relay).cb_type->joint_src[306].nodes.clearBit(proposed[3].jump);
+    m.finalize();
+    const bool indexed_before = m.router.docking_resolved_arcs_complete;
     require(!fixedTrace(m, io_task, anchor, landing_node, placed_io, true) && placed_io.empty(),
-            "the fixed I/O trace entered full search before reaching five Tiles");
-    require(!m.router.docking_resolved_arcs_complete,
+            "the disconnected fixed I/O trace tried Grounding before reaching five Tiles");
+    require(m.router.docking_resolved_arcs_complete == indexed_before,
             "a trace outside the handoff range unexpectedly built the reverse index");
-    m.arc(relay, fpga::CB_NODE_DST, landing_node, fpga::CB_NODE_SRC, proposed[3].jump);
+    m.arc(relay, fpga::CB_NODE_JOINT, 306, fpga::CB_NODE_SRC, proposed[3].jump);
     m.finalize();
     require(fixedTrace(m, io_task, anchor, landing_node, placed_io, true),
             "the placed I/O route could not trace to the five-Tile handoff");

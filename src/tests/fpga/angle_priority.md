@@ -28,3 +28,7 @@ An occupied JOINT, a leased LOCAL and a reverse-only PIP cannot drive transit.
 ## History
 
 Added encoded offset checks, then direct and bridged SRC ordering.
+
+The transit case follows a chain of two JOINTs and a LOCAL and checks that a
+cycle does not repeat a node. The depth-pass case checks limits of 3, 6 and 9
+hops for a square distance of two Tiles.

@@ -6,7 +6,7 @@
 
 #include "Clocks.h"
 #include "Device.h"
-#include "FullSearch.h"
+#include "FastSearch.h"
 #include "Tech.h"
 #include "Tile.h"
 #include "Wire.h"

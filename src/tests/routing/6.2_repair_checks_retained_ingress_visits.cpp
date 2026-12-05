@@ -1,5 +1,5 @@
 #include "Mesh.h"
-#include "FullSearch.h"
+#include "FastSearch.h"
 #include "RouteTileVisit.h"
 
 namespace routing_engines

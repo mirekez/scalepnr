@@ -51,7 +51,7 @@ struct TraceRouteBackward
     // Called by TraceRouteBackward::next().
     static void debug_probe(std::ostream *out, fpga::Tile &tile, int src,
                             bool accepted);
-    // Report the exact DST where the branch reached the stack limit.
+    // Report the exact DST where the branch reached the current depth limit.
     // Called by TraceRouteBackward::next().
     static void debug_depth_limit(std::ostream *out, fpga::Tile &tile,
                                   int dst, size_t depth);
@@ -205,6 +205,7 @@ struct TraceRouteBackward
               std::ostream *decisions, BackwardTakeoffRoute &result,
               bool &stopped, const TerminalIngress &ingress, size_t depth,
               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
+              size_t depth_limit, bool &cutoff,
               std::span<const FixedTakeoffReachability> reachability);
 
     // Finish only at the driver on an occupied first jump.

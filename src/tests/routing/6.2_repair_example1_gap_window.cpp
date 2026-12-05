@@ -2,7 +2,7 @@
 #include "Docking.h"
 #include "RouteDesign.h"
 #include "RouteDump.h"
-#include "FullSearch.h"
+#include "FastSearch.h"
 #include "RouteRepair.h"
 #include "TimingPath.h"
 #include "TraceRouteCommon.h"
@@ -95,7 +95,7 @@ void blockWindowExit(Device &device, Tile &start, int start_dst, int src, int ds
                      rtl::Net &net, rtl::Inst &driver, rtl::Inst &sink)
 {
     NodeMask available_exits;
-    pnr::fullSearch(start, start_dst, {}, [&](pnr::CrossbarExit exit)
+    pnr::fastSearch(start, start_dst, {}, [&](pnr::CrossbarExit exit)
     {
         const auto landings = device.resolveJumpTargets(start, exit.src);
         if (std::ranges::any_of(landings, [](const TileJumpTarget &target)

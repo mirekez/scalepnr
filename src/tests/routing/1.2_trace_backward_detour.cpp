@@ -1,5 +1,5 @@
 #include "Mesh.h"
-#include "FullSearch.h"
+#include "FastSearch.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -350,7 +350,7 @@ void checkFreePath(Device &device, const DetourCapture &capture)
         const auto &next = path[i + 1];
         if (node.kind != CB_NODE_SRC || next.kind != CB_NODE_DST)
         {
-            const bool connected = pnr::FullSearch::visitSuccessors(
+            const bool connected = pnr::CrossbarTraversal::visitSuccessors(
                 *tile.cb_type, node.kind, node.id,
                 [&](CBNodeNameType kind, int id) { return kind == next.kind && id == next.id; });
             require(connected, "nine-jump witness has a disconnected Crossbar arc");
@@ -395,7 +395,7 @@ Route expectedRoute(const std::vector<Node> &path)
 
 } // namespace
 
-// Reproduce the captured first-success detour and prove the free alternate path.
+// Prefer the nine-jump route in a capture with two longer alternatives.
 // Called by runRoutingEngineRegression() for 1.2_trace_backward_detour.
 void case12Detour()
 {
@@ -443,11 +443,9 @@ void case12Detour()
     const auto result = trace();
     require(result.success && !result.takeoff_needs_preemption,
             "backward trace did not finish through the captured free resources");
-    capture.expected_detour.push_back(detour.back());
-    require(result.fragments.size() == 343 && pnr::combinatorialRouteVisitsValid(result.fragments),
-            std::format("expected a legal 343-fragment trace before adding the driver pin, got {}",
-                        result.fragments.size()));
-    expectPath(result.fragments, capture.expected_detour);
+    require(pnr::combinatorialRouteVisitsValid(result.fragments),
+            "the backward trace exceeded the allowed Tile visits");
+    expectPath(result.fragments, short_path);
 
     loadStates(device, capture);
     auto &split = *device.getTile(22, 59);
@@ -456,14 +454,11 @@ void case12Detour()
     split.cb.dst_busy.nodes.setBit(3842);
     checkFreePath(device, capture);
     const auto alternate = trace();
-    require(alternate.success, "forcing the second lane did not complete the backward trace");
-    capture.expected_alternate.push_back(alternate_detour.back());
-    require(alternate.fragments.size() == 392 && pnr::combinatorialRouteVisitsValid(alternate.fragments),
-            std::format("expected a legal 392-fragment trace after forcing the alternate lane, got {}",
-                        alternate.fragments.size()));
-    expectPath(alternate.fragments, capture.expected_alternate);
+    require(alternate.success && pnr::combinatorialRouteVisitsValid(alternate.fragments),
+            "blocking a long-route lane prevented the free short path");
+    expectPath(alternate.fragments, short_path);
 }
-// Compare both three-visit traces against their exact jumps and retained endpoint.
+// Check the exact short route with and without an occupied lane on a detour.
 // Called by runRoutingEngineRegression() for 1.2_trace_backward_detour.
 
 } // namespace routing_engines

@@ -492,43 +492,92 @@ void testForwardBridgePriority()
     cb.local_src[south_local].nodes = bit(south_west) | bit(east);
     cb.rebuildOutgoingSrcs();
 
-    const auto masks = pnr::forwardSearchMasks(cb, fpga::CB_NODE_DST, arrival);
-    pnr::ForwardHopCursor cursor;
-    fpga::CBState state;
-    NodeMask pin_leases;
-    auto next = [&]()
+    const int relay_joint = 9;
+    const int relay_local = 12;
+    const int direct_reverse_dst = 20;
+    cb.dst_src[direct_reverse_dst].nodes = bit(south_west);
+    cb.joint_joint[west_joint].nodes = bit(relay_joint);
+    cb.joint_local[relay_joint].nodes = bit(relay_local);
+    cb.local_joint[relay_local].nodes = bit(west_joint);
+    cb.local_src[relay_local].nodes = bit(south_west);
+    cb.rebuildOutgoingSrcs();
+
+    using Choice = std::pair<int, std::vector<int>>;
+    const auto collect = [&](NodeMask locals, NodeMask joints, NodeMask sources)
     {
-        return pnr::fastSearch(cb, {-22, 6}, fpga::CB_NODE_DST, arrival, masks,
-                               cursor, state, pin_leases, false, {});
+        std::vector<Choice> choices;
+        pnr::fastSearch(cb, {-22, 6}, fpga::CB_NODE_DST, arrival, locals, joints, sources,
+            [&](int src, const pnr::CrossbarPath *path)
+            {
+                auto &nodes = choices.emplace_back(src, std::vector<int>{}).second;
+                for (auto *step = path; step; step = step->previous)
+                    nodes.push_back(step->bridge.node);
+                return false;
+            }, [] { return false; });
+        return choices;
     };
+    // Collect the selected SRCs and their exact internal paths in traversal order.
+    // Called by each occupancy case in this test.
+    // Each callback supplies one stack path whose node IDs must be copied for comparison.
 
-    auto choice = next();
-    require(choice.node == west && choice.bridge.type == fpga::CB_NODE_JOINT &&
-                choice.bridge.node == west_joint,
-            "direct northeast exit outranked the free westward JOINT exit");
-    choice = next();
-    require(choice.node == west && choice.bridge.node == second_west_joint,
-            "the cursor lost an alternate JOINT to the same westward SRC");
-    choice = next();
-    require(choice.node == south_west && choice.bridge.type == fpga::CB_NODE_LOCAL &&
-                choice.bridge.node == south_local,
-            "the cursor did not rank the available LOCAL transit exit");
-    choice = next();
-    require(choice.node == east && choice.bridge.node < 0,
-            "the eastward SRC did not use its free direct arc");
-    require(next().node < 0,
-            "the cursor repeated the direct SRC through a bridge or followed a reverse-only arc");
-
-    cursor = {};
-    state.joint_busy.nodes = bit(west_joint);
-    require(next().bridge.node == second_west_joint,
+    require(collect({}, {}, {}) == std::vector<Choice>{
+                {east, {}}, {west, {west_joint}}, {west, {second_west_joint}},
+                {south_west, {south_local}}, {south_west, {relay_local, relay_joint, west_joint}}},
+            "forward transit skipped a ranked exit or repeated the cyclic chain");
+    require(collect({}, bit(west_joint), {}) ==
+                std::vector<Choice>{{east, {}}, {west, {second_west_joint}}, {south_west, {south_local}}},
             "an occupied JOINT hid a free path to the same westward SRC");
+    require(collect(bit(south_local) | bit(relay_local), {}, bit(west)) ==
+                std::vector<Choice>{{east, {}}},
+            "an occupied SRC or leased LOCAL prevented the free direct fallback");
 
-    cursor = {};
-    state.src_busy.nodes = bit(west);
-    pin_leases = bit(south_local);
-    require(next().node == east && next().node < 0,
-            "occupied SRC or leased LOCAL prevented the free direct fallback");
+    std::vector<size_t> depths;
+    const bool found = pnr::iterativeFastSearch({1, 1}, {3, 2}, 100,
+        [&](size_t limit, bool &cutoff)
+        {
+            depths.push_back(limit);
+            cutoff = limit < 7;
+            return !cutoff;
+        }, [] { return false; });
+    require(found && depths == std::vector<size_t>{3, 6, 9},
+            "depth passes did not widen by 1.5 times the square distance");
+
+    depths.clear();
+    require(!pnr::iterativeFastSearch({4, 4}, {4, 4}, 100,
+                [&](size_t limit, bool &cutoff)
+                {
+                    depths.push_back(limit);
+                    cutoff = true;
+                    return false;
+                }, [&] { return depths.size() == 2; }) &&
+            depths == std::vector<size_t>{1, 2},
+            "depth passes did not stop when their shared allowance ran out");
+
+    depths.clear();
+    pnr::iterativeFastSearch({0, 0}, {2, 0}, 100,
+        [&](size_t limit, bool &cutoff)
+        {
+            depths.push_back(limit);
+            cutoff = true;
+            return false;
+        }, [] { return false; });
+    require(depths.size() == 10 && depths.back() == 30,
+            "the unconnected search exceeded ten depth passes");
+
+    const auto reverse_masks = pnr::CrossbarTraversal::backwardMasks(cb);
+    std::vector<Choice> reverse;
+    pnr::visitBackwardTransit(cb, reverse_masks, nullptr, {22, -6}, south_west, {}, {},
+        [&](int dst, const pnr::CrossbarPath *path)
+        {
+            auto &nodes = reverse.emplace_back(dst, std::vector<int>{}).second;
+            for (auto *step = path; step; step = step->previous)
+                nodes.push_back(step->bridge.node);
+            return false;
+        }, [] { return false; });
+    require(reverse == std::vector<Choice>{
+                {direct_reverse_dst, {}}, {arrival, {west_joint, relay_joint, relay_local}},
+                {arrival, {south_local}}},
+            "reverse transit lost the longer internal chain or repeated a JOINT");
 }
 
 // Check that dense SRC masks keep length and lane priority.

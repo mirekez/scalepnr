@@ -25,8 +25,9 @@ void checkTypedRelay()
         choice.local = output_local;
         return tile.coord == source && src == proposed[1].jump;
     };
-    require(!pnr::traceBackwardToTakeoff(m.tile(sink), pins, source, index, free_probe).success,
-            "fast trace crossed a two-LOCAL relay without Docking");
+    const auto traced = pnr::traceBackwardToTakeoff(m.tile(sink), pins, source, index, free_probe);
+    require(traced.success, "reverse fast transit could not cross the two-LOCAL relay");
+    expectPath(traced.fragments, proposed);
     const pnr::FixedDriverTakeoff fixed{&m.tile(source), NodeMask{0, 1} << output_local};
     const auto before = work(Engine::docking_forward);
     const auto result = pnr::traceBackwardToTakeoff(

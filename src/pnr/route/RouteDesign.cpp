@@ -6,9 +6,8 @@
 #include "Device.h"
 #include "Docking.h"
 #include "LocalSearch.h"
-#include "RoutingSettings.h"
 #include "RouteDiagnostic.h"
-#include "FullSearch.h"
+#include "FastSearch.h"
 #include "InputRepairBudget.h"
 #include "PinLookupCache.h"
 #include "RouteRepair.h"
@@ -2401,7 +2400,7 @@ bool traceFixedConnection(
                 return false;
             const auto entry = localSearch(*to.cb_type, LocalSearchDirection::input,
                 pin, dst, reserved_joints | to.cb.joint_busy.nodes | to.cb.joint_dst_deadend.nodes);
-            if (!entry || !withinRoutingEffort(entry->joint, entry->joint2))
+            if (!entry)
                 return false;
 
             Wire path;
@@ -2475,13 +2474,10 @@ bool traceFixedConnection(
                               node == from_pos &&
                               (source_local || (start_from_dst && branch_from_existing));
         const bool check_takeoff = !use_io_docking && can_preempt && allow_takeoff_preempt && takeoff;
-        // The fast probe from the driver uses the endpoint effort. Once the
-        // trace has a physical landing, its approach uses full Grounding.
         DockingResult path = dockGrounding(arrival, node, arrival_wire, to, pins,
             dockingHopLimit(radius), radius,
             debug_attempt, reserved_joints, router ? &index : nullptr,
-            source_local, check_takeoff, &docking_expansions,
-            source_local ? std::optional{ROUTING_EFFORT} : std::nullopt);
+            source_local, check_takeoff, &docking_expansions);
         if (congestion)
             congestion->stream() << "FIXED_DOCKING_END connected=" << path.success
                 << " states_left=" << docking_expansions << '\n';
@@ -2527,7 +2523,7 @@ bool traceFixedConnection(
         // shared backward Docking allowance has been spent.
         const int pin = (tile.cb_type->local_local.get(local).nodes & pins &
                          ~(tile.cb.local_busy.nodes | tile.pin_state.leased_nodes)).firstSetBit();
-        if (pin < 0 || ROUTING_EFFORT == 0 || inputLocalReserved(tile, local))
+        if (pin < 0 || inputLocalReserved(tile, local))
             return false;
         auto &edge = terminal.emplace_back();
         edge.type = Wire::WIRE_ROUTE_EDGE;
@@ -2571,7 +2567,7 @@ bool traceFixedConnection(
         {
             // The trace counts the current anchor and all new physical entrances.
             trace.run(&from, type, from_pos, to.coord,
-                      start_from_dst ? std::max<size_t>(1, retained_prefix.size()) : 0, true);
+                      start_from_dst ? std::max<size_t>(1, retained_prefix.size()) : 0);
             return true;
         }
 

@@ -1,6 +1,6 @@
 #include "Mesh.h"
 #include "LocalSearch.h"
-#include "FullSearch.h"
+#include "FastSearch.h"
 #include "TraceRouteForward.h"
 
 #include <chrono>
@@ -128,22 +128,22 @@ void case22AttemptBudget()
                 input_local, landing_node).has_value(),
             "a new LOCAL search inherited the previous timeout");
 
-    bool delay_full = true;
+    bool delay_typed = true;
     const auto visit_typed = [&](const pnr::TypedGroundingPath &path)
     {
         if (path.node.type != CB_NODE_DST)
-            return pnr::SearchStep::full;
-        if (delay_full)
+            return pnr::SearchStep::expand;
+        if (delay_typed)
             std::this_thread::sleep_for(1100ms);
         return pnr::SearchStep::done;
     };
-    const pnr::TypedGroundingSearch full{sink, 0, nullptr, visit_typed,
+    const pnr::TypedGroundingSearch endpoint{sink, 0, nullptr, visit_typed,
         [](const pnr::TypedGroundingPath &, const pnr::BackwardTerminalNode &) { return true; },
         [](const pnr::TypedGroundingPath &) {}, false};
     const pnr::TypedGroundingPath root{{&mesh.tile(sink), CB_NODE_LOCAL, input_local}, nullptr};
-    require(!pnr::fullSearch(full, root), "full search accepted a result after its root deadline");
-    delay_full = false;
-    require(pnr::fullSearch(full, root), "a new full search inherited the previous timeout");
+    require(!pnr::fastSearch(endpoint, root), "typed endpoint search accepted a result after its root deadline");
+    delay_typed = false;
+    require(pnr::fastSearch(endpoint, root), "a new typed endpoint search inherited the previous timeout");
 
     mesh.audit();
     mesh.router.complete_routes_only = true;
@@ -151,7 +151,7 @@ void case22AttemptBudget()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Verify independent fast, full and LOCAL timeouts, including active-task attribution.
+// Verify independent transit, typed endpoint and LOCAL timeouts, including active-task attribution.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward_attempt_budget.
 
 } // namespace routing_engines

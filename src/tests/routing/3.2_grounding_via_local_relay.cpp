@@ -1,6 +1,5 @@
 #include "Mesh.h"
 #include "FastSearch.h"
-#include "FullSearch.h"
 #include "LocalSearch.h"
 #include "RouteTileVisit.h"
 
@@ -186,9 +185,9 @@ void checkReservedGroundingJoint()
 // Preserve a packed input's Grounding chain when another search considers its terminal JOINT.
 // Called by case32() with a three-JOINT entry that requires full Grounding.
 
-// Check the fast endpoint limit in both directions on the 10×10 mesh.
+// Check that both endpoint directions accept mixed chains of more than two intermediate nodes.
 // Called by case32() with two and three intermediate nodes.
-void checkFastEndpointEffort(bool extra_joint)
+void checkLongEndpointPath(bool extra_joint)
 {
     using namespace fpga;
     Mesh mesh;
@@ -209,14 +208,10 @@ void checkFastEndpointEffort(bool extra_joint)
     pins.setBit(input_local);
     Route route;
     const auto fast = pnr::dockGrounding(driver, output_local, {}, target, pins, -1,
-        FULL_SEARCH_RADIUS, false, {}, nullptr, true, false, nullptr, pnr::ROUTING_EFFORT);
-    require(fast.success == !extra_joint,
-            "fast Grounding must use at most two intermediate nodes");
+        FULL_SEARCH_RADIUS, false, {}, nullptr, true, false);
+    require(fast.success, "Grounding could not use the free mixed LOCAL and JOINT chain");
     require(!target.cb.joint_dst_deadend.nodes.testBit(joint),
-            "effort pruning learned a deadend for a reachable JOINT");
-    require(pnr::dockGrounding(driver, output_local, {}, target, pins, -1,
-                               FULL_SEARCH_RADIUS, false, {}, nullptr, true).success,
-            "bounded fast Grounding hid a path from full Grounding");
+            "Grounding learned a deadend for a reachable JOINT");
 
     driver.cb_type->local_src[output_local].nodes.clearBit(jump.jump);
     mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, joint);
@@ -233,9 +228,8 @@ void checkFastEndpointEffort(bool extra_joint)
     size_t work = 64;
     NodeMask outputs;
     outputs.setBit(output_local);
-    require(pnr::dockTakeoffFromDriver(driver, outputs, target, landing_node, route, work)
-                == !extra_joint,
-            "fast Takeoff must use at most two intermediate nodes");
+    require(pnr::dockTakeoffFromDriver(driver, outputs, target, landing_node, route, work),
+            "Takeoff could not use the free mixed LOCAL and JOINT chain");
     mesh.audit();
 }
 
@@ -278,14 +272,14 @@ void checkTypedSearchNodeBanks(bool wide)
     const auto enter = [&](const pnr::TypedGroundingPath &path)
     {
         if (path.node.type != CB_NODE_DST)
-            return pnr::SearchStep::full;
+            return pnr::SearchStep::expand;
         require(path.size == 4, "typed node bank failed to cut the active-path cycle");
         ++arrivals;
         return pnr::SearchStep::stop;
     };
     const pnr::TypedGroundingSearch search{tile.coord, 0, nullptr, enter,
         [](const auto &, const auto &) { return true; }, [](const auto &) {}, false};
-    require(!pnr::fullSearch(search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}) && arrivals == 2,
+    require(!pnr::fastSearch(search, {{&tile, CB_NODE_LOCAL, sink}, nullptr}) && arrivals == 2,
             "a node visited on one sibling path remained marked on the next path");
     require(type.size == wide && type.bankNodeNumber(CB_NODE_DST, dst) == (wide ? 270 : 0) &&
                 type.bankNodeNumber(CB_NODE_LOCAL, relay) == (wide ? 270 : 0) &&
@@ -314,12 +308,12 @@ void checkTypedSearchNodeBanks(bool wide)
             "fastSearch retried a consumed or newly occupied SRC");
 
     std::vector<int> visited;
-    require(pnr::fullSearch(type, CB_NODE_SRC, sources, [&](int src)
+    require(pnr::visitSearchNodes(type, CB_NODE_SRC, sources, [&](int src)
         {
             visited.push_back(src);
             return src == second_src;
         }) && visited == std::vector<int>{first_src, second_src},
-        "fullSearch did not stop at the accepted SRC in its selected bank");
+        "numeric enumeration did not stop at the accepted SRC");
 }
 
 } // namespace
@@ -334,8 +328,8 @@ void case32()
     checkJointDstDeadend(false);
     checkJointDstDeadend(true);
     checkReservedGroundingJoint();
-    checkFastEndpointEffort(false);
-    checkFastEndpointEffort(true);
+    checkLongEndpointPath(false);
+    checkLongEndpointPath(true);
     checkTypedSearchNodeBanks(false);
     checkTypedSearchNodeBanks(true);
 }

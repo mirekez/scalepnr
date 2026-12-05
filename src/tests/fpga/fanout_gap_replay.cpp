@@ -6882,7 +6882,7 @@ void gap_saturated_frontier_regression()
         std::array<int, 4> first;
         if (mode)
         {
-            const auto *sources = pnr::FullSearch::srcNodes(
+            const auto *sources = pnr::CrossbarTraversal::srcNodes(
                 *f.tile({1, 0}).cb_type, fpga::CB_NODE_DST, 102);
             require(sources && sources->size() >= first.size(),
                     "fixture has fewer than four full-search exits");
@@ -7038,7 +7038,7 @@ static void gapFrameOwnerProofRegression()
     fixture.rebuild();
     fixture.device.rebuildIncomingDstMasks();
 
-    const auto *exits = pnr::FullSearch::srcNodes(
+    const auto *exits = pnr::CrossbarTraversal::srcNodes(
         *fixture.tile(start).cb_type, CB_NODE_DST, 52);
     require(exits && exits->size() == 3 && exits->front() == 100 && exits->back() == 103,
             "both shared departures and the foreign SRC must be available in the parent topology");

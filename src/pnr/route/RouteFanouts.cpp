@@ -4,7 +4,7 @@
 #include "Device.h"
 #include "Docking.h"
 #include "LocalSearch.h"
-#include "FullSearch.h"
+#include "FastSearch.h"
 #include "RouteRepair.h"
 #include "RouteDiagnostic.h"
 #include "RoutePreemption.h"
@@ -266,50 +266,29 @@ std::vector<SourceRouteBinding> completeIndexedFanoutSeedBindings(
 // Count the free exits that can fork from this Tile's connected DST.
 // Called by RouteDesign::routeFanoutConnection() and fanoutBranchStarts().
 // Exits from the same DST can have different bridge and SRC lease states.
-int countAvailableForkExits(Tile &tile, int dst_node,
-                            const std::string &incoming_wire,
-                            bool exact_count = true)
+int countAvailableForkExits(Tile &tile, int dst_node, bool exact_count = true)
 {
-    if (!tile.cb_type || dst_node < 0)
-    {
+    if (!tile.cb_type || !tile.cb.dst_busy.nodes.testBit(dst_node))
         return 0;
-    }
 
-    const std::vector<uint16_t> *src_nodes =
-        pnr::Docking::srcNodes(*(tile.cb_type), fpga::CB_NODE_DST, dst_node);
-    if (!src_nodes)
+    const auto count_sources = [&](const NodeMask &sources)
     {
-        return 0;
-    }
-
-    int count = 0;
-    for (uint16_t src_node : *src_nodes)
-    {
-        int joint = -1;
-        int joint2 = -1;
-        if (!tile.cb_type->canJump(dst_node, src_node, src_node, joint,
-                                   &joint2))
+        int count = 0;
+        sources.for_each_set_bit([&](int src)
         {
-            continue;
-        }
-
-        // Count the same unblocked sources used by tracing, without copying
-        // state.
-        if (pnr::canLeaseExistingDestinationFork(tile.cb, dst_node, src_node,
-                                                 joint, joint2))
-        {
+            if (tile.cb_type->dst_by_src.get(src).empty())
+                return false;
             ++count;
-            // Branch ordering uses only none/fallback/preferred. Once preferred
-            // is proven, further counting cannot change that decision. This
-            // does not restrict the SRC alternatives explored by the actual
-            // router.
-            if (!exact_count && pnr::fanoutBranchIsPreferred(count))
-                break;
-        }
-
-    }
-
-    return count;
+            return !exact_count && pnr::fanoutBranchIsPreferred(count);
+        });
+        return count;
+    };
+    // Count each physically resolved free SRC once.
+    // Called for direct exits and, when there are none, for internal transit.
+    // Each SRC needs its own physical-link check before it contributes to the count.
+    const int direct = count_sources(tile.cb_type->dst_src.get(dst_node).nodes &
+                                     ~tile.cb.src_busy.nodes);
+    return direct ? direct : count_sources(pnr::freeTransitSources(tile, dst_node));
 }
 
 struct FanoutBranchStart
@@ -380,7 +359,7 @@ std::vector<FanoutBranchStart> fanoutBranchStarts(rtl::Inst &inst,
             FanoutBranchStart candidate{target.tile, target.dst_node,
                                         target.dst_wire};
             int free_exits = countAvailableForkExits(
-                *target.tile, target.dst_node, target.dst_wire);
+                *target.tile, target.dst_node);
             if (!pnr::fanoutBranchIsUsableFallback(free_exits))
             {
                 continue;
@@ -1197,7 +1176,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         int target_dst = indexed_branch.dst;
         const std::string &target_wire = indexed_branch.dst_wire;
         int free_exits = countAvailableForkExits(
-            *target_tile, target_dst, target_wire,
+            *target_tile, target_dst,
             debug_fanout_net || RouteCongestionTrace::current);
         const bool at_destination =
             std::find(to_route_tiles.begin(), to_route_tiles.end(),

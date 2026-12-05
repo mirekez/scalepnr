@@ -2,7 +2,7 @@
 
 #include "Device.h"
 #include "Docking.h"
-#include "FullSearch.h"
+#include "FastSearch.h"
 #include "LocalSearch.h"
 #include "NetDesignatorIndex.h"
 #include "RouteMoving.h"
@@ -81,7 +81,7 @@ bool hasTypedDstInputEntry(const CBType &cb, int local, const NodeMask *incoming
         if (visited[type].testBit(node))
             return false;
         visited[type].setBit(node);
-        return FullSearch::predecessors(cb, type, node,
+        return CrossbarTraversal::predecessors(cb, type, node,
             [&](CBNodeNameType predecessor, int previous)
             {
                 return self(self, predecessor, previous);

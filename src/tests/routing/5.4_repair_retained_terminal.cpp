@@ -56,7 +56,7 @@ static void checkRetainedTerminal(bool blocked)
     mesh.audit();
 }
 
-static void checkDetourWithinFullSearchRadius(bool long_detour)
+static void checkDetourWithinRepairWindow(bool long_detour)
 {
     using namespace fpga;
     Mesh mesh;
@@ -91,7 +91,7 @@ static void checkDetourWithinFullSearchRadius(bool long_detour)
     const bool repaired = long_detour
         ? mesh.router.repairTaskGaps(task, binding)
         : fpga::repairNetRouteGaps(*task.net, binding);
-    require(repaired, "GAP Repair missed the LOCAL relay within the full-search radius");
+    require(repaired, "GAP Repair missed the LOCAL relay within the endpoint window");
     Route wanted{original[0], original[1], outward, back, last};
     wanted.insert(wanted.end(), original.end() - 2, original.end());
     expectPath(mesh.route(task), wanted);
@@ -264,8 +264,8 @@ void case54RetainedTerminal()
 {
     checkRetainedTerminal(false);
     checkRetainedTerminal(true);
-    checkDetourWithinFullSearchRadius(false);
-    checkDetourWithinFullSearchRadius(true);
+    checkDetourWithinRepairWindow(false);
+    checkDetourWithinRepairWindow(true);
     checkSaturatedSinkVisit();
     checkSharedLandingWithLongGrounding();
     checkTimedOutGapDoesNotReopenBoundary(false);

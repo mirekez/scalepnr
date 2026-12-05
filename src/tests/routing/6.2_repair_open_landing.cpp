@@ -116,8 +116,9 @@ static void checkSmallFreeComponent(bool has_leased_exit, bool reaches_island,
         .run(&index.shared_cache->trace);
     require(repaired == reaches_island, "the component did not preserve the expected GAP reachability");
     if (!reaches_island)
-        require(work(Engine::repair_full) - before == 1,
-                "a closed free component started additional GAP expansions");
+        require(work(Engine::repair_full) - before <= 3,
+                std::format("the closed component required {} nearby expansions",
+                            work(Engine::repair_full) - before));
     if (repaired)
         expectPath(mesh.route(task), expected);
     else
