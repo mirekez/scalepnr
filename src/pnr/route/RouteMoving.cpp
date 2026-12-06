@@ -1930,8 +1930,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             const auto joints = fpga::packedInputJointReservations(
                 *target, task.to, task.to_port);
             auto index = router.backwardResolveIndex(target->coord, radius);
+            const size_t approach_limit = std::min(docking_expansions, full_search_states_per_hop);
+            size_t approach_remaining = approach_limit;
             auto docked = fastSearchToGroundingAnchor(tile, node, {}, *target, pins, -1, radius,
-                false, joints, &index, driver_local, false, &docking_expansions);
+                false, joints, &index, driver_local, false, &approach_remaining);
+            docking_expansions -= approach_limit - approach_remaining;
             ++docking_calls;
             forward_join += docked.forward_pop_count;
             backward_join += docked.backward_pop_count;
@@ -1955,8 +1958,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
         return false;
     };
-    // Use one shared allowance for Grounding from a driver LOCAL or an arrival DST.
+    // Cap one Grounding probe within the shared allowance across branches and targets.
     // Called by the nearby driver approach and the DST probe in traceMovingConnection().
+    // Each mapped target has its own physical input LOCALs and packed reservations.
 
     auto probe = [&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
     {

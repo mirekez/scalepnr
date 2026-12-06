@@ -86,7 +86,8 @@ allowance can move closer or keep that coordinate while using the other axis.
 
 Fixed-endpoint Fanout branches try Grounding when they reach the target window.
 Grounding probes share one expansion allowance across the candidate branch
-points in a Fanout attempt. The scheduled Fanouts stage tries up to 64
+points in a Fanout attempt. Each fixed-endpoint approach can spend up to one
+hop's expansion allowance. The scheduled Fanouts stage tries up to 64
 branch and target pairs per attempt before deferral to Moving destinations.
 A Moving connection with fixed endpoints shares the
 same allowance across its Grounding probes and can still finish by a direct

@@ -2316,6 +2316,7 @@ bool traceFixedConnection(
     size_t local_docking_budget = full_search_states_per_hop * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
     size_t &docking_expansions = docking_budget ? *docking_budget
                                                 : local_docking_budget;
+    bool grounding_limit_reached = false;
     const RouteDesign::RouteTask task{.from = current_source,
                                       .to = &dst_inst,
                                       .net = current_net,
@@ -2476,10 +2477,14 @@ bool traceFixedConnection(
                               node == from_pos &&
                               (source_local || (start_from_dst && branch_from_existing));
         const bool check_takeoff = !use_io_docking && can_preempt && allow_takeoff_preempt && takeoff;
+        const size_t approach_limit = std::min(docking_expansions, full_search_states_per_hop);
+        size_t approach_remaining = approach_limit;
         ReverseJoinResult path = fastSearchToGroundingAnchor(arrival, node, arrival_wire, to, pins,
             -1, radius,
             debug_attempt, reserved_joints, router ? &index : nullptr,
-            source_local, check_takeoff, &docking_expansions);
+            source_local, check_takeoff, &approach_remaining);
+        docking_expansions -= approach_limit - approach_remaining;
+        grounding_limit_reached |= approach_remaining == 0;
         if (congestion)
             congestion->stream() << "FIXED_DOCKING_END connected=" << path.success
                 << " states_left=" << docking_expansions << '\n';
@@ -2508,7 +2513,7 @@ bool traceFixedConnection(
         append_docking_path(prefix, path.fragments);
         return Result::connected;
     };
-    // Ground a placed connection from its first eligible DST or mapped driver LOCAL.
+    // Ground from one eligible DST or driver LOCAL while leaving work for later approaches.
     // Called by TraceRouteForward::finishApproach() for eligible anchors.
 
     docking.local_terminal = [&](Tile &tile, int local, std::vector<Wire> &terminal)
@@ -2596,7 +2601,8 @@ bool traceFixedConnection(
         // A retained root that fails its own Grounding cannot extend this suffix.
         report->start_accepted |= trace.success || trace.expanded > 1;
         report->exhausted = !trace.success && !trace.cancelled &&
-                            !trace.timed_out && docking_expansions != 0;
+                            !trace.timed_out && !grounding_limit_reached &&
+                            docking_expansions != 0;
         report->root_tried |= trace.root_tried;
     }
 
