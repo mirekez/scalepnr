@@ -3336,8 +3336,8 @@ bool RouteRepair::run(const pnr::BackwardTraceIndex *prepared_trace, bool use_mo
                 advance_direct_probe(terminal_dsts == NodeMask{} ? 0 : prefix_size);
                 continue;
             }
-            // Timeout does not establish that the boundaries need to change.
-            // Return the timed-out binding to the scheduler's ordinary retry path.
+            // Only an exhausted search may change the GAP boundaries.
+            // An expired search throws before returning to this decision.
             const bool can_reopen = use_moving_fanout_recovery && !search_timed_out && !retried_both_sides &&
                                     (!moving_gap_budget || moving_gap_labels_left != 0) &&
                                     !(cancelled && cancelled()) && !pnr::InputRepairBudget::stopped();
