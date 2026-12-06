@@ -799,8 +799,6 @@ enum class RouteSearchEngine : std::size_t
     trace_forward,
     forward_join,
     backward_join,
-    repair_fast,
-    repair_full,
     moving_destination,
     moving_trunk,
     count
@@ -811,7 +809,7 @@ inline constexpr auto route_search_engine_count =
 
 inline constexpr std::array<std::string_view, route_search_engine_count>
     route_search_engine_names{"trace_backward", "trace_forward", "forward_join",
-                              "backward_join", "repair_fast", "repair_full",
+                              "backward_join",
                               "moving_destination", "moving_trunk"};
 
 using RouteSearchCounts = std::array<std::uint64_t, route_search_engine_count>;

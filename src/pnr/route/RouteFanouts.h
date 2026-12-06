@@ -290,16 +290,6 @@ inline size_t fanoutSiblingBindingOrdinal(size_t prior_failed_attempts,
     return 1 + (prior_failed_attempts % (complete_binding_count - 1));
 }
 
-// Fanout-demoted Generic seeds get a bounded repair window.
-// Called by RouteDesign::routeDesign(), with calls in routing_test.cpp.
-//
-// A seed still blocked after two recursion windows is conserved for Moving with its tree.
-inline bool fanoutSeedRepairPassesExhausted(bool repair_active, int stage_pass,
-                                            int recursion_limit)
-{
-    return repair_active && stage_pass >= std::max(2, recursion_limit * 2);
-}
-
 // Fanout partial movement is bounded; persistent low completion belongs to Moving.
 // Called by RouteDesign::routeDesign(), with calls in routing_test.cpp.
 inline bool fanoutShouldHandOff(int stage_pass, size_t completed,

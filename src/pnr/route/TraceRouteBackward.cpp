@@ -27,87 +27,9 @@
 namespace pnr
 {
 
-struct FixedTakeoffReachability
-{
-    absl::flat_hash_set<std::pair<fpga::Tile *, int>> landings;
-    bool complete = false;
-};
-
 namespace
 {
 constexpr int ROUTE_POS_TRANSIT = 1;
-FixedTakeoffReachability fixedTakeoffReachability(const FixedDriverTakeoff &driver, const RouteEndpoints &docking)
-{
-    using namespace fpga;
-    FixedTakeoffReachability proof;
-    if (!driver.tile || !driver.tile->cb_type)
-        return proof;
-
-    constexpr size_t allowance = route_detail::full_search_states_per_hop * searchHopLimit(ROUTE_DIAGNOSTIC_RADIUS);
-    absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int>> visited;
-    std::vector<BackwardTerminalNode> pending;
-    const auto &device = Device::current();
-    RouteSearchBudget budget{"fixedTakeoffReachability"};
-    RouteSearchBudget::enterSearch(&budget);
-    // Later reverse hops can only add leases to this projected state.
-    // A busy DST is still a possible exact join, so mark it before checking transit.
-    const auto queue = [&](Tile &tile, CBNodeNameType type, int node, bool root = false)
-    {
-        if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES ||
-            !withinSearchWindow(tile.coord, driver.tile->coord, ROUTE_DIAGNOSTIC_RADIUS))
-            return;
-        if (type == CB_NODE_DST)
-            proof.landings.emplace(&tile, node);
-        if ((type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) ||
-            (!root && congestionNodeMask(docking.driverState(tile), type).testBit(node)) ||
-            !visited.emplace(&tile, type, node).second)
-            return;
-        pending.push_back({&tile, type, node});
-    };
-    // Collect one unseen free node or remember a DST that can join the trace.
-    // Called for the mapped output nodes and for their physical and Crossbar successors.
-
-    visitSearchNodes(*driver.tile->cb_type, CB_NODE_LOCAL, driver.output_locals, [&](int local)
-    {
-        queue(*driver.tile, CB_NODE_LOCAL, local, true);
-        return false;
-    });
-    while (!pending.empty())
-    {
-        if (visited.size() > allowance || docking.searchStopped() ||
-            RouteSearchBudget::expired(&budget) || !InputRepairBudget::expand())
-            return {};
-
-        const auto [tile, type, node] = pending.back();
-        pending.pop_back();
-        countRouteSearchExpansion(RouteSearchEngine::forward_join);
-        if (type == CB_NODE_SRC)
-        {
-            Device::JumpTargetCursor cursor;
-            TileJumpTarget target;
-            while (device.nextJumpTarget(*tile, node, cursor, target))
-                if (target.tile)
-                    queue(*target.tile, CB_NODE_DST, target.dst_node);
-        }
-        CrossbarTraversal::visitSuccessors(*tile->cb_type, type, node,
-            [&](CBNodeNameType next_type, int next_node)
-            {
-                queue(*tile, next_type, next_node);
-                return false;
-            });
-        if (type == CB_NODE_LOCAL)
-            device.visitLocalTargets(*tile, node, [&](const TileLocalTarget &target)
-            {
-                if (target.tile)
-                    queue(*target.tile, target.node_type, target.node);
-                return false;
-            });
-    }
-    proof.complete = !RouteSearchBudget::expired(&budget);
-    return proof;
-}
-// Collect all possible RouteEndpoints anchors reachable from one fixed driver.
-// Called by TraceRouteBackward::run().
 
 // Identify persistent reverse marks in focused routing failure reproductions.
 // Called by TraceRouteBackward::markDeadend().
@@ -325,7 +247,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
     return false;
 }
 
-// Recognize DSTs that can be the last backward hop before fixed-driver RouteEndpoints.
+// Check whether the trace has reached the five-Tile direction switch distance.
 // Called by TraceRouteBackward::next().
 // A fixed resource can expose its output on more than one routing Tile.
 bool TraceRouteBackward::nearFixedDriver(const fpga::Tile &anchor) const
@@ -339,16 +261,14 @@ bool TraceRouteBackward::nearFixedDriver(const fpga::Tile &anchor) const
 
 bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                                                BackwardTakeoffRoute &result,
-                                               const TerminalIngress &ingress,
-                                               std::span<const FixedTakeoffReachability> reachability)
+                                               const TerminalIngress &ingress)
 {
-    for (size_t i = 0; i < fixed_driver_tiles.size(); ++i)
+    for (const auto &driver : fixed_driver_tiles)
     {
-        const auto &driver = fixed_driver_tiles[i];
         if (!driver.tile ||
             !withinSearchWindow(anchor.coord, driver.tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
             continue;
-        const auto dock = [&](const FixedTakeoffPreemptionProbe &preempt)
+        const auto search_from_driver = [&](const FixedTakeoffPreemptionProbe &preempt)
         {
             const size_t allowance =
                 route_detail::full_search_states_per_hop * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
@@ -359,17 +279,9 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             result.expansions_used += allowance - docking_left;
             return joined;
         };
-        // Projected Grounding may open a route from a free driver Takeoff.
-        const auto &proof = reachability[i];
-        const bool may_reach = !proof.complete || proof.landings.contains({&anchor, dst});
-        if (!may_reach && RouteCongestionTrace::current)
-            RouteCongestionTrace::current->stream()
-                << "FIXED_TAKEOFF_DISCONNECTED driver=(" << driver.tile->coord.x << ','
-                << driver.tile->coord.y << ") anchor=(" << anchor.coord.x << ','
-                << anchor.coord.y << ")/" << dst << '\n';
-        const bool free_takeoff = may_reach && dock({});
+        const bool free_takeoff = search_from_driver({});
         const auto &preempt = docking->fixed_takeoff_preemption;
-        if (!free_takeoff && (!preempt || !dock(preempt)))
+        if (!free_takeoff && (!preempt || !search_from_driver(preempt)))
             continue;
 
         result.source_tile = driver.tile;
@@ -408,7 +320,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
 
     return false;
 }
-// Join the suffix through free RouteEndpoints or an independently proved occupied Takeoff.
+// Switch to a forward search from each eligible fixed driver output to the exact DST.
 // Called by TraceRouteBackward::next().
 // A fixed endpoint can expose different output LOCALs on several routing Tiles.
 
@@ -419,8 +331,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               BackwardTakeoffRoute &result, bool &stopped,
                               const TerminalIngress &ingress, size_t depth,
                               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
-                              size_t depth_limit, bool &cutoff,
-                              std::span<const FixedTakeoffReachability> reachability)
+                              size_t depth_limit, bool &cutoff)
 {
     const RouteTileVisit visit{entering_tile ? &arrival_tile : nullptr};
     if (!visit.accepted)
@@ -443,9 +354,9 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     ++result.expanded;
     countRouteSearchExpansion(engine);
     debug_trace(decisions, arrival_tile, arrival_dst, source_hint);
-    if (!fixed_driver_tiles.empty())
+    if (nearFixedDriver(arrival_tile))
     {
-        if (tryForwardJoin(arrival_tile, arrival_dst, result, ingress, reachability))
+        if (tryForwardJoin(arrival_tile, arrival_dst, result, ingress))
             return true;
         if (docking->searchStopped())
         {
@@ -453,6 +364,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
             return true;
         }
+        return false;
     }
 
     if (depth >= depth_limit)
@@ -617,7 +529,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                         ? tryBlockedTakeoff(tile, dst, source_hint, index, result, ingress)
                         : next(tile, dst, source_hint, index, decisions, result, stopped,
                                ingress, depth + 1, &tile != &arrival_tile, root_budget,
-                               remaining_expansions, limit, pass_cutoff, reachability);
+                               remaining_expansions, limit, pass_cutoff);
                 }))
                     return true;
                 reverse_edges.resize(path_size);
@@ -676,7 +588,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     const bool joined = trace.next(*ingress.tile, ingress.dst, source_hint, index, decisions,
                                    result, stopped, ingress, 0,
                                    RouteTileVisit::visits(*ingress.tile) == 0, &budget,
-                                   remaining_expansions, depth_limit, cutoff, reachability);
+                                   remaining_expansions, depth_limit, cutoff);
     result.expansions_used += trace.max_expansions - remaining_expansions;
     if (!RouteSearchBudget::expired(&budget) && !result.expansion_limit_reached)
         return joined;
@@ -711,11 +623,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         return result;
     RouteEndpoints::prepareBackwardTrace(index);
     size_t grounding_expansions = max_expansions;
-    std::vector<FixedTakeoffReachability> reachability;
-    reachability.reserve(fixed_driver_tiles.size());
-    for (const auto &driver : fixed_driver_tiles)
-        reachability.push_back(fixedTakeoffReachability(driver, *docking));
-    const IngressVisitor visit{*this, source_hint, index, decisions, result, stopped, reachability};
+    const IngressVisitor visit{*this, source_hint, index, decisions, result, stopped};
     if (grounding)
         docking->visitLeasedIngress(*grounding, target, visit);
     else

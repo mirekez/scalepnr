@@ -711,8 +711,7 @@ void fpga::preserveSurvivingSourcePrefix(
             const size_t common_removed_end = std::min(common, removal_end);
             for (size_t index = first_removed_fragment; index < common_removed_end; ++index)
             {
-                if (!(*removed)[index].shared)
-                    transferSharedWireOwnership((*removed)[index], (*sibling)[index]);
+                transferSharedWireOwnership((*removed)[index], (*sibling)[index]);
             }
 
             // A Gap or its replacement can put a shared island at different
