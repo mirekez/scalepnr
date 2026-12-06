@@ -25,6 +25,7 @@ void case37();
 void case38();
 void case39();
 void case310();
+void case311();
 void case41();
 void case42();
 void case43();
@@ -73,6 +74,7 @@ void case740();
 void case741();
 void case742();
 void case743();
+void case744();
 void case81();
 void case82();
 void case83();
@@ -124,6 +126,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.8_reverse_search_short_grounding", case38},
         Test{"3.9_forward_resumes_after_grounding_failure", case39},
         Test{"3.10_reverse_grounding_filters_short_arrivals", case310},
+        Test{"3.11_grounding_preserves_later_approach", case311},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},
@@ -172,6 +175,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.41_moving_skips_disconnected_retained_grounding", case741},
         Test{"7.42_moving_preserves_requester_grounding_joint", case742},
         Test{"7.43_moving_joins_paired_grounding_from_retained_relay", case743},
+        Test{"7.44_moving_checks_placed_fanout_source", case744},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

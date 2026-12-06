@@ -1930,8 +1930,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             const auto joints = fpga::packedInputJointReservations(
                 *target, task.to, task.to_port);
             auto index = router.backwardResolveIndex(target->coord, radius);
+            const size_t approach_limit = std::min(docking_expansions, full_search_states_per_hop);
+            size_t approach_remaining = approach_limit;
             auto docked = fastSearchToGroundingAnchor(tile, node, {}, *target, pins, -1, radius,
-                false, joints, &index, driver_local, false, &docking_expansions);
+                false, joints, &index, driver_local, false, &approach_remaining);
+            docking_expansions -= approach_limit - approach_remaining;
             ++docking_calls;
             forward_join += docked.forward_pop_count;
             backward_join += docked.backward_pop_count;
@@ -1955,8 +1958,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
         return false;
     };
-    // Use one shared allowance for Grounding from a driver LOCAL or an arrival DST.
+    // Cap one Grounding probe within the shared allowance across branches and targets.
     // Called by the nearby driver approach and the DST probe in traceMovingConnection().
+    // Each mapped target has its own physical input LOCALs and packed reservations.
 
     auto probe = [&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
     {
@@ -1986,12 +1990,16 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         if (driver_local && !docking_expansions)
             return Result::continue_trace;
         if (!dock_from(tile, node, owns_arrival, driver_local, terminal))
-            return docking_expansions ? Result::failed : Result::budget_exhausted;
+        {
+            if (!docking_expansions)
+                return Result::budget_exhausted;
+            return driver_local ? Result::continue_trace : Result::failed;
+        }
         path.insert(path.end(), std::make_move_iterator(terminal.begin()),
                     std::make_move_iterator(terminal.end()));
         return Result::connected;
     };
-    // End the fixed-placement trace with an exact reverse Grounding attempt.
+    // Check exact reverse Grounding within the shared allowance before continuing from the driver.
     // Called by TraceRouteForward after reaching a mapped Moving sink's approach.
 
     auto local_probe = [&](Tile &tile, int local, std::vector<Wire> &terminal)
@@ -2526,7 +2534,15 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Rejoin a retained numeric DST through typed Grounding or a Generic trunk's compact Grounding.
     // Called after immediate branch and driver checks in traceMovingConnection().
 
-    const auto retained_grounding_disconnected = [&]
+    RouteStartNodes source_starts;
+    decltype(prefixes) source_prefixes;
+    enum class PlacedGrounding
+    {
+        may_reach_retained,
+        retained_disconnected,
+        disconnected,
+    };
+    const auto check_placed_grounding = [&]
     {
         auto &device = fpga::Device::current();
         auto index = router.backwardResolveIndex(sink_aim,
@@ -2535,7 +2551,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const size_t limit = std::min(docking_expansions, full_search_states_per_hop);
         const bool may_cut_takeoff = router.route_preemption_enabled &&
             router.fanout_preemption_enabled && router.canCutRoutes();
-        RouteSearchBudget budget{"retainedGroundingComponent"};
+        RouteSearchBudget budget{"placedGroundingComponent"};
+        bool source_reachable = false;
         const auto is_retained_takeoff = [&](Tile &tile, int src)
         {
             if (!tile.cb_type)
@@ -2556,6 +2573,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 return false;
             if (type == CB_NODE_DST && retained_landings.contains({tile.coord.x, tile.coord.y, node}))
                 return true;
+            if (type == CB_NODE_LOCAL &&
+                std::ranges::find(source_starts, RouteStartNodes::value_type{&tile, node, type}) !=
+                    source_starts.end())
+                source_reachable = true;
             const bool occupied = congestionNodeMask(tile.cb, type).testBit(node);
             // A busy compact Grounding starts its own cut check, even if the
             // ordinary predecessor walk has already reached that DST.
@@ -2589,8 +2610,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             }
             if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
                     [&](CBNodeNameType previous, int from)
-                    { return self(self, tile, previous, from, false); },
-                    tile.cb.joint_dst_deadend.nodes))
+                    { return self(self, tile, previous, from, false); }))
                 return true;
             bool reachable = false;
             visitBackwardPhysicalSources(index, tile.coord, type, node,
@@ -2600,15 +2620,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         if (auto *source = device.getTile(at.x, at.y))
                             reachable = self(self, *source, previous, from, false);
                 });
-            if (!reachable && type == CB_NODE_JOINT && !stop_trace())
-            {
-                const auto reserved = fpga::packedInputJointReservations(tile, task.to, task.to_port);
-                markJointDstDeadend(tile, node, &index, &budget, &reserved);
-            }
             return reachable || (may_cut_takeoff && type == CB_NODE_SRC &&
                                  is_retained_takeoff(tile, node));
         };
-        // Stop on a retained DST or an incomplete proof while walking a typed predecessor component.
+        // Record reachable driver LOCALs and stop at a retained DST or an incomplete proof.
         // Called recursively and for each input LOCAL and compact Grounding DST below.
 
         const bool reachable_or_incomplete = std::ranges::any_of(targets, [&](Tile *tile)
@@ -2628,17 +2643,20 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         });
         docking_expansions -= visited.size();
         if (reachable_or_incomplete || stop_trace() || RouteSearchBudget::expired(&budget))
-            return false;
+            return PlacedGrounding::may_reach_retained;
         connection_event(std::format(
             "CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding net=\"{}\" anchors={} expanded={}",
             task.net_name, anchors.size(), visited.size()));
-        return true;
+        if (source_reachable || router.route_preemption_enabled)
+            return PlacedGrounding::retained_disconnected;
+        connection_event(std::format(
+            "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding net=\"{}\"",
+            task.net_name));
+        return PlacedGrounding::disconnected;
     };
-    // Rule out a free retained Grounding approach or an immediate retained Takeoff.
-    // Called before retained Grounding or a deeper forward trace for a placed Fanout.
+    // Classify the retained branch points and driver LOCALs using the live sink component.
+    // Called by traceMovingConnection() before its deeper placed Fanout probes.
 
-    RouteStartNodes source_starts;
-    decltype(prefixes) source_prefixes;
     const auto gather_source_starts = [&]
     {
         const auto add_source_start = [&](Tile *tile, int local)
@@ -2705,6 +2723,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     bool source_gathered = false;
     bool source_nearby_tried = false;
+    auto placed_grounding = PlacedGrounding::may_reach_retained;
     if (probe_nearby_retained && !result.success && !result.cancelled)
     {
         if (probe_nearby_source)
@@ -2727,8 +2746,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         if (!result.success && !result.cancelled)
         {
-            if (probe_nearby_source && !anchors.empty() && docking_expansions &&
-                retained_grounding_disconnected())
+            if (probe_nearby_source && !anchors.empty() && docking_expansions)
+                placed_grounding = check_placed_grounding();
+            if (placed_grounding != PlacedGrounding::may_reach_retained)
             {
                 try_retained_grounding_cut(result);
             }
@@ -2758,7 +2778,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // A relocation probe keeps its immediate Takeoff after the retained limit.
     const bool immediate_source_only =
         retained_limit_reached && !sink_held_by_parent && !protected_endpoint;
-    if (!result.success && (!result.cancelled || retained_limit_reached) &&
+    if (!result.success && placed_grounding != PlacedGrounding::disconnected &&
+        (!result.cancelled || retained_limit_reached) &&
         !router.routeStageSearchCancelled() &&
         (!immediate_source_only || !source_nearby_tried))
     {
@@ -2816,7 +2837,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection from a retained branch or a mapped driver Takeoff.
+// Finish a placed Moving connection or rule out its reachable Grounding component.
 // Called by RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
 // RouteDesign::routeTaskOrFail() and RouteDesign::routeMovingConnections().
 // Also called by SourceInputFixture.h, destination_prefix_output.cpp, fanout_gap_replay.cpp,
@@ -2828,7 +2849,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.39_moving_rejoins_retained_branch_through_typed_grounding.cpp,
 // 7.40_moving_rejoins_retained_generic_trunk.cpp, 7.41_moving_skips_disconnected_retained_grounding.cpp,
 // 7.42_moving_preserves_requester_grounding_joint.cpp, 7.43_moving_joins_paired_grounding_from_retained_relay.cpp,
-// 8.7_moving_trunks_bounds_fixed_forward_probe.cpp and 9.1_const_repair_during_preemption.cpp.
+// 7.44_moving_checks_placed_fanout_source.cpp and 9.1_const_preemption_replacement.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving() and RouteDesign::driverMoving().

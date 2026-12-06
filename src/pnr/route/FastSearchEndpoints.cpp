@@ -497,8 +497,7 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
     const TypedGroundingSearch search{tile.coord, exact_arrivals ? 0 : options.radius,
         options.prebuilt_backward_index,
         enter, available, [](const TypedGroundingPath &) {}, false, false, stopped,
-        &options.reserved_terminal_joints, unleased_target_visits,
-        exact_arrivals == nullptr || options.source_local};
+        &options.reserved_terminal_joints, unleased_target_visits, exact_arrivals == nullptr};
     const TypedGroundingPath root{{&tile, CB_NODE_LOCAL, pin}, nullptr};
     return fastSearch(search, root);
 }
