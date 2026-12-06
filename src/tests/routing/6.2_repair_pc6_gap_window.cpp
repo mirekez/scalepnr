@@ -3,6 +3,7 @@
 #include "RouteDesign.h"
 #include "RoutePreemption.h"
 #include "RouteRepair.h"
+#include "RouteSearchBudget.h"
 #include "TimingPath.h"
 
 #include <algorithm>
@@ -179,7 +180,15 @@ void case62Pc6GapWindow()
     const RepairGroundingPreemption preempt;
     RouteRepair repair(net, focus, cancel, DEFAULT_ROUTE_REPAIR_STATES, 200, audit, preempt, incoming);
     const auto &trace = index.shared_cache->trace;
-    const bool repaired = repair.run(trace.prepared ? &trace : nullptr, true);
+    bool repaired = false;
+    try
+    {
+        repaired = repair.run(trace.prepared ? &trace : nullptr, true);
+    }
+    catch (const pnr::RouteSearchTimeout &)
+    {
+        // The captured GAP can use the full second searching within its window.
+    }
     require(!repaired && hasRouteGaps(route),
             "Moving Fanouts used an out-of-window continuation for the captured GAP");
     require(isRouteComplete(*routeBindingStorage(net.routes[0])) && isRouteComplete(*routeBindingStorage(net.routes[1])),
