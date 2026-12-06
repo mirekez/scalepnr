@@ -147,9 +147,13 @@ void checkJointDstDeadend(bool reserved_predecessor)
             "an exhausted JOINT with an unavailable predecessor was not marked");
     tile.cb.restoreLeases(free_state);
     reserved = {};
-    require(tile.cb.joint_dst_deadend.nodes.testBit(joint) && !probe(64).success,
-            "Grounding reused a learned JOINT deadend after removing the blocker");
+    const auto proof = probe(64);
+    require(tile.cb.joint_dst_deadend.nodes.testBit(joint) && proof.success &&
+                !proof.fragments.empty() && proof.fragments.front().dst == landing_node,
+            "the exact physical arrival did not recheck the released JOINT path");
 }
+// Keep a learned JOINT mark while permitting an exact proof after its blocker is released.
+// Called by case32() for leased LOCAL and reserved JOINT predecessors.
 
 void checkReservedGroundingJoint()
 {

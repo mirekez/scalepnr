@@ -28,8 +28,9 @@ already reached by the first direction.
   exit of a driver or branch is its Takeoff. Within five Tiles of a mapped
   sink, reverse direction from its input LOCAL and join the exact forward
   anchor through available typed arcs. Resume the parent frame's next exit if
-  the join fails. Choose branch points by distance to the mapped sink before
-  applying attempt limits.
+  the join fails. A mapped driver that starts inside the window can try its
+  Takeoff exits after a failed reverse probe. Choose branch points by distance
+  to the mapped sink before applying attempt limits.
 - **Backward**. Start at the mapped sink LOCAL. Ground through available
   JOINTs and LOCALs to its incoming DSTs. Follow resolved predecessors
   toward the driver. Within five Tiles of a mapped driver, search forward
@@ -96,6 +97,8 @@ Fanout reserves part of that allowance for the driver Takeoff. Moving can
 skip deeper retained branch searches
 after exhausting the sink's reverse component with no path to a branch.
 The component includes eligible occupied compact Grounding entries.
+With preemption disabled, a completed component that reaches neither a
+branch nor the mapped driver lets Moving proceed directly to sink relocation.
 The angle-guided trace
 bounds each candidate path using the same hop limit as fixed-endpoint Basic
 routing.

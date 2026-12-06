@@ -2456,7 +2456,7 @@ bool traceFixedConnection(
             (router && router->routeStageSearchCancelled()))
             return Result::continue_trace;
 
-        const auto failure = Result::failed;
+        const auto failure = source_local ? Result::continue_trace : Result::failed;
         auto *congestion = RouteCongestionTrace::current;
         if (congestion)
             congestion->stream() << "FIXED_DOCKING_BEGIN from=(" << arrival.coord.x << ','
@@ -2508,7 +2508,7 @@ bool traceFixedConnection(
         append_docking_path(prefix, path.fragments);
         return Result::connected;
     };
-    // Ground a placed connection and end the forward root at its first eligible DST.
+    // Ground a placed connection from its first eligible DST or mapped driver LOCAL.
     // Called by TraceRouteForward::finishApproach() for eligible anchors.
 
     docking.local_terminal = [&](Tile &tile, int local, std::vector<Wire> &terminal)
@@ -2699,9 +2699,9 @@ bool traceFixedConnection(
     (void)iteration_limit;
     return true;
 }
-// Route a fixed connection with the shared forward trace and report remaining proof work.
+// Route a fixed connection, allowing a mapped driver to try Takeoff when its reverse probe fails.
 // Called by routePlacedConnection(), extendPartialRoute() and routeFanoutConnection().
-// Also called by Mesh::fixedTrace(), fanout_gap_replay.cpp, 2.4_trace_forward_docking_5x5.cpp
+// Also called by Mesh::fixedTrace(), fanout_gap_replay.cpp,
 // 3.2_grounding_via_local_relay.cpp and 3.9_forward_resumes_after_grounding_failure.cpp.
 
 // Records the resource pin after the router has selected the concrete LOCAL.
