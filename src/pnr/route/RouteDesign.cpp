@@ -9713,15 +9713,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             active_this_pass = static_cast<int>(batch.active);
             advanced_this_pass = static_cast<int>(batch.advanced);
             changed_this_pass = static_cast<int>(batch.changed);
-            if (batch.deferred_fanout != 0)
-            {
-                PNR_LOG1(
-                    "ROUT",
-                    "routeDesign moving: deferred {} fanout tasks until base "
-                    "routes complete",
-                    batch.deferred_fanout);
-            }
-
             if (fanout_stage && completed_this_pass == 0 &&
                 !batch.attempted_names.empty())
             {
@@ -10260,7 +10251,9 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
         if (!pending_route_todo.empty())
         {
-            PNR_ASSERT(!moving_stage, "Moving left connections outside the recursive call");
+            if (moving_stage)
+                failRouting(&pending_route_todo.front(),
+                            "Moving left a connection outside its recursive call");
             bool appended_route = false;
             bool appended_fanout = false;
             bool appended_moving = false;
@@ -11121,7 +11114,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             start_moving_trunks_after_pass = true;
             PNR_LOG1("ROUT",
                      "routeDesign Basic routing {} with {} trunks; "
-                     "parked {} suffixes until Moving Trunks reaches zero",
+                     "{} suffixes for the Fanouts stage",
                      basic_timeout_handoff
                          ? "budget exhausted"
                          : (task_failed_this_pass
@@ -11208,7 +11201,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
             PNR_LOG1("ROUT",
                      "routeDesign stage: Moving Trunks, trunks={}, "
-                     "deferred_from_basic={}, parked_suffixes={}",
+                     "deferred_from_basic={}, fanout_stage_tasks={}",
                      route_todo.size(), failed_basic_trunks, fanout_route_todo.size());
             if (route_todo.empty())
             {
