@@ -30,15 +30,13 @@ void case77()
     require(driver.coord == selected, "the fixed sink did not require driver relocation");
     expectPath(mesh.route(trigger), trunk_path);
     require(mesh.router.fanout_route_todo.empty(), "a displaced output went back to the finished Fanouts stage");
-    auto &deferred = mesh.router.moving_deferred_todo;
-    require(deferred.size() == 1 && deferred.front().to == &load && deferred.front().fanout,
-            "Moving destinations did not receive the displaced sibling");
-    require(mesh.router.routeTaskOrFail(deferred.front(), "Moving destinations", 80, true, true),
-            "the displaced sibling did not route from the new Takeoff");
+    require(mesh.router.moving_deferred_todo.empty() && mesh.router.pending_route_todo.empty() &&
+                mesh.router.routeTaskIsComplete(displaced),
+            "the recursive input move did not reconnect the displaced sibling before returning");
     expectPath(mesh.route(displaced), branch_path);
     mesh.audit();
 }
-// Verify that outputs displaced by a recursive trunk move reach the current destination stage.
+// Verify that a recursive trunk move reconnects its displaced fanout before returning.
 // Called by runRoutingEngineRegression for 7.7_nested_trunk_displaced_fanout.
 
 } // namespace routing_engines

@@ -1,4 +1,5 @@
 #include "Design.h"
+#include "RouteSearchBudget.h"
 #include "Tech.h"
 #include "pnr.h"
 
@@ -45,7 +46,12 @@ route_design_cmd(
     }
 
     auto& tech = Tech::current();
-    tech.routeDesign();
+    try {
+        tech.routeDesign();
+    } catch (const pnr::RouteSearchTimeout &error) {
+        Tcl_SetObjResult(interp, Tcl_NewStringObj(error.what(), -1));
+        return TCL_ERROR;
+    }
 
     Tcl_Obj *list_obj = Tcl_NewListObj(0, NULL);
     Tcl_SetObjResult(interp, list_obj);
@@ -53,6 +59,8 @@ route_design_cmd(
     return TCL_OK;
 
 }
+// Run the routing command and return a fatal search timeout to Tcl.
+// Registered by Tcl_AppInit() as route_design.
 
 int
 route_clocks_cmd(

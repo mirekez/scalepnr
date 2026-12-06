@@ -257,8 +257,8 @@ Forward and backward transit try direct JUMPs first and increase the path depth 
      incoming JUMPs to the forward search or to an exact same-source segment.
      Repair gives each selected pair of GAP boundaries its own root allowance.
      Replay checks the owner, resolved destination and active path for
-     every shared departure. A forward root that times out ends this GAP Repair
-     attempt and lets the scheduler requeue the binding.
+     every shared departure. A forward root that times out throws a hard
+     routing failure and aborts the stage.
      Index up to three free forward hops within the
      shared GAP allowance. At each reverse-search Tile, check every incoming jump
      for an exact join to those DSTs before following angle-ranked predecessors.
@@ -347,15 +347,15 @@ Forward and backward transit try direct JUMPs first and increase the path depth 
    7.4. moving_destination_to_io: **Fixed or I/O sink.** `moveUnfinishedDestination()` can call
      `moveUnfinishedTrunk()` for an eligible upstream driver.
       Use fast tracing here and throw failed routing
-   7.5. **Pending Fanouts after a move.** A deferred branch that has never
-     run has no physical binding. When either endpoint moves, keep the
-     unfinished task in its queue until it can route from the live Takeoff.
+   7.5. **Unbound Fanouts after a move.** A branch that has never run has no
+     physical binding. When either endpoint moves, collect the unfinished
+     branch from the admitted work and route it inside that move.
    7.6. **First attempt at the placed sink.** After a Fanout handoff, route a
      deferred branch with no previous attempt or binding through the ordinary
      Moving task dispatcher. It checks the current Grounding before moving
      the cell and changing its other connections.
      If destination relocation exhausts its placements without publishing
-     a move, the task dispatcher and the relocation queue can finish a placed
+     a move, the current recursive attempt can finish a placed
      Fanout or Generic connection by proving an occupied Takeoff or Grounding.
      Repair the resulting cuts through the requesting task.
      When blocking Repair releases a net and a queued task has no committed or
@@ -366,9 +366,9 @@ Forward and backward transit try direct JUMPs first and increase the path depth 
      While a focus is active, a released trunk can use the same backward search
      when its physical driver, including the owner of an adapter, is the focus.
    7.7. **Displaced outputs after Fanouts.** If a recursive Moving Trunks call
-     moves an input driver during Moving destinations, its former outputs
-     resume as deferred branches of the current stage. Their replacement
-     paths must use the driver's new Takeoff.
+     moves an input driver during Moving destinations, it reconnects the
+     displaced outputs before returning. Their replacement paths use the
+     driver's new Takeoff.
      An output cut by a destination move gets a bounded forward probe when
      its sink can move. This includes logic admitted in an earlier run that
      Moving can reopen. Exhausting the probe lets Moving try another sink
@@ -549,8 +549,8 @@ Forward and backward transit try direct JUMPs first and increase the path depth 
      Moving Trunks can prove an occupied Takeoff and Grounding together,
      then finish Repair without changing either placement.
      If the placed endpoints still fail, the scheduler can move an eligible
-     driver while holding the sink. The moved driver becomes the focus and
-     its displaced output bindings stay queued for routing.
+     driver while holding the sink. The recursive move reconnects the driver's
+     displaced outputs before it returns.
 10. Const routing inside the Crossbar
    10.1. **Competing local paths.** Search compact paths from the available
      constant roots before taking a longer detour. A JOINT on the detour may
@@ -577,27 +577,19 @@ The routing searches use 3 shared algo primitives:
    current stage.
 2. A trace failure in Moving Trunks or Moving destinations is hard. Report
    `routing failed`, write the full diagnostics and picture, and exit.
-3. An exhausted GAP Repair requeues its work in the current stage. Fanouts
-   and Moving Fanouts keep the trunk and sibling branches leased. Release the
-   failed binding's private suffix up to its branching point. On a cut trunk,
-   preserve its connected prefix. Moving Trunks releases and requeues the
-   failed trunk and its loads. If a completed route survives on that physical
-   output, Moving Trunks keeps it and requeues just the failed branch. Basic
-   also restarts the source tree. The requester stays routed and Repair still
-   processes the other cuts it caused.
-   Moving Fanouts checks its Repair restart queue between routing attempts.
-   Dispatch those retries before starting another ordinary placement attempt.
+3. An exhausted GAP Repair can release and restart the affected connection
+   in the same stage. Keep a surviving source tree and release the failed
+   binding's private suffix. If the driver needs a new trunk, release and
+   restart its physical source tree and loads. The requester stays routed
+   while Repair handles its cuts. Dispatch Repair restarts before starting
+   another ordinary Moving connection.
 
-The root of each fast, full and LOCAL search gets one second of elapsed
-time. Its recursive calls share that root's timer. Moving's recursive
-placement and reconnection calls have no one-second timer of their own.
-The stage deadline and watchdog still apply. An expired search returns
-failure and logs its engine, active connection, and enclosing tasks with
-their CPU times and expansion counters. An expired forward anchor or
-backward Grounding ingress discards its proof. The next anchor or ingress
-gets a fresh timer and expansion allowance while the stage remains open.
-An enclosing operation, such as input Repair, can enforce its own total
-work limit across those roots.
+The first expansion of each search root starts a one-second elapsed-time timer.
+The root and its recursive children share that timer. Expiration immediately
+throws a hard routing failure, including inside GAP Repair. Report the active
+search, its enclosing tasks, their CPU times, and their expansion counters
+before unwinding. Ordinary search exhaustion still follows the stage's failure
+policy. The stage deadline and watchdog also apply.
 
 #### Loop prevention
 
@@ -909,8 +901,8 @@ retains source-connected prefix ownership until the suffix is complete.
 Basic defers failed trunks to Moving Trunks. Fanouts defers failed suffixes
 to Moving destinations. Keep the connection's retained route and leases
 and continue dispatching the stage's other tasks. Enter the following
-Moving stage once the active queue is empty. Moving Trunks keeps suffixes
-parked until every trunk completes. A deadline or watchdog cancellation
+Moving stage once the active queue is empty. The ordinary Fanouts stage starts after Moving Trunks completes.
+A deadline or watchdog cancellation
 ends dispatch and adds the remaining active work to the same handoff.
 
 Moving and Const terminate when their own connection fails. Rejected
@@ -942,7 +934,7 @@ active connection, enclosing tasks and engine counters while the search is
 still active. A stage may recover from the stall and reach its deadline between
 tasks, when the earlier search stack is no longer available.
 A drained queue starts a fresh observation window when the same stage receives
-more tasks from Repair or relocation. The stage deadline continues to apply.
+more tasks from failed Repair. The stage deadline continues to apply.
 Moving Fanouts samples distinct unfinished bindings across the stage queues.
 Connections completed during recursive routing count as progress before the
 scheduler removes their queue entries.
@@ -1162,8 +1154,8 @@ starts.
 
 1. Select one unfinished physical source-port-to-sink connection. If its live
    binding is already complete, skip it without changing placement or leases.
-   After moving a driver or its cluster, keep pending trunks for other outputs,
-   including those that have no route binding yet.
+   After moving a driver or its cluster, route its other outputs within that
+   move, including connections that have no binding yet.
 2. Check Grounding at the old sink position. If there is no legal reverse
    ingress there, check nearby sink positions in square spiral order. Move to
    the first position with a legal packing and Grounding entry.
@@ -1264,9 +1256,9 @@ Failure to complete a selected suffix sends it to Moving destinations without
 leasing a speculative partial route. Fanouts continues with other branches that
 still have source trunks. After failed Repair, only the cut binding needs another routing attempt.
 The Repair restart dispatcher tries each binding once per dispatch. If another
-restart cuts a previously attempted binding, queue that binding for Moving in
-an ordinary stage. During Moving, put it behind the current work in the same
-stage. Each requester keeps its completed route until ordinary preemption cuts it.
+restart cuts a previously attempted binding, leave it on the Repair restart
+queue in the same stage. Each requester keeps its completed route until
+ordinary preemption cuts it.
 
 ### 6. Moving Destinations
 
@@ -1278,8 +1270,8 @@ same persistent SRC deadend mask as other forward searches.
    unfinished suffix at a valid source-connected branch point in its trunk or
    an existing routed sibling. Never use a disconnected route island as an
    anchor or unroute the trunk merely to create a new branch point.
-   If Repair released the source tree, dispatch its queued replacement Generic
-   trunk before relocating a dependent sibling from either Moving queue.
+   If Repair released the source tree, restore its replacement Generic trunk
+   within the dependent sibling's call.
    Try the released trunk at its existing endpoints first. When that route
    fails, trace backward from Grounding before attempting to move the sink.
 2. Trace forward with angle priority toward the old destination and short-hop
@@ -1305,13 +1297,14 @@ same persistent SRC deadend mask as other forward searches.
    ownership. Exhausting parent positions reports the failed connection.
    Completing only the trigger at a rejected position cannot make that move
    successful.
-5. Recheck incident completion after nested changes and keep all displaced
-   tasks accounted for. When a driver moves, its deferred Fanouts can still be
-   waiting for a first attempt. Keep these branches queued because they have
-   no physical binding from which Moving could reconstruct them. Outer task
-   lists consult the current binding and skip
-   inputs already completed recursively. A successful placement alone is not
-   a successful move if one of its required inputs remains unfinished.
+5. Recheck incident completion after nested changes. A move routes its inputs
+   and outputs within the same recursive attempt. That includes known connections
+   that lack a physical binding because their first route attempt is still due.
+   Independent work stays in its original stage order. A dependent Fanout
+   completes its pending trunk in the same call before continuing the branch.
+   The stage skips a connection already completed by a nested call.
+   Failed GAP Repair is the only exception that can restart a Moving connection
+   in the scheduler.
 
 ## Constant Routing
 

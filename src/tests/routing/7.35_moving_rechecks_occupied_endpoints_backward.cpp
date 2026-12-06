@@ -106,9 +106,8 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
     {
         router.route_todo.push_back(task);
         pnr::MovingStageState<Task> moving;
-        int low_progress = 0;
         std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-        router.performMovingRelocation(moving, low_progress, reports, [](const char *) {});
+        router.routeMovingConnections(moving, reports);
     }
 
     require(task.from->coord == source && task.to->coord == sink && !router.moving_focus_inst,

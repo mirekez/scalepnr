@@ -78,8 +78,8 @@ void checkActiveFeedbackDriver(bool at_current_placement)
     mesh.audit();
 }
 
-// Keep a moved driver's former trunk as a Fanout task rooted at its new Takeoff.
-// Used by case82() to check Moving Trunks' handoff of a disconnected output.
+// Reconnect a moved driver's former trunk as a Fanout rooted at its new Takeoff.
+// Used by case82() to check that Moving Trunks completes a displaced output.
 void checkDisplacedDriverOutput()
 {
     Mesh mesh;
@@ -103,13 +103,9 @@ void checkDisplacedDriverOutput()
     const bool moved = mesh.router.moveUnfinishedTrunk(trigger, nullptr, &reason);
     require(moved, reason);
     expectPath(mesh.route(trigger), trunk);
-    auto &fanouts = mesh.router.fanout_route_todo;
-    require(driver.coord == selected && fanouts.size() == 1 &&
-                fanouts.front().to == &consumer && fanouts.front().fanout &&
-                !mesh.router.routeTaskIsComplete(displaced),
-            "Moving must hand the former driver output to Fanouts");
-    mesh.router.fanout_stage = true;
-    require(mesh.router.routeFanoutTask(fanouts.front()), "Fanouts could not reconnect the former trunk");
+    require(driver.coord == selected && mesh.router.fanout_route_todo.empty() &&
+                mesh.router.pending_route_todo.empty() && mesh.router.routeTaskIsComplete(displaced),
+            "Moving did not reconnect the former driver output before returning");
     expectPath(mesh.route(displaced), branch);
     mesh.audit();
 }

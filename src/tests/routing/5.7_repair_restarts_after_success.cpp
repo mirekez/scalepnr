@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-// Check that Fanouts hands off a binding cut again by another restart in the same dispatch.
+// Check that Fanouts keeps a binding cut again on the same-stage Repair queue.
 // Called by case57() to exercise two drivers competing for one destination ingress.
 static void checkCompetingRestarts()
 {
@@ -48,9 +48,9 @@ static void checkCompetingRestarts()
     auto &deferred = mesh.router.moving_destination_todo;
     const auto result = mesh.router.routeRepairRestarts("Fanouts routing", 8, false, &deferred, source_retries);
     require(!result.failed && result.attempted == 2 && result.completed == 2 &&
-                mesh.router.repair_restart_todo.empty() && deferred.size() == 1 &&
-                pnr::route_detail::sameRouteTask(deferred.front(), second),
-            "repeated preemption must hand off the cut binding after its first retry");
+                deferred.empty() && mesh.router.repair_restart_todo.size() == 1 &&
+                pnr::route_detail::sameRouteTask(mesh.router.repair_restart_todo.front(), second),
+            "repeated preemption must keep the cut binding in the same stage");
     expectPath(mesh.route(first_trunk), first_path);
     expectPath(mesh.route(second_trunk), second_path);
     expectPath(mesh.route(first), first_branch);
@@ -122,7 +122,7 @@ void case57()
     expectPath(mesh.route(second_request), second_path);
     checkCompetingRestarts();
 }
-// Check separate successful restarts and defer a branch caught in alternating cuts.
+// Check separate successful restarts and keep a branch caught in alternating cuts in its current stage.
 // Called by runRoutingEngineRegression() for 5.7_repair_restarts_after_success.
 
 } // namespace routing_engines

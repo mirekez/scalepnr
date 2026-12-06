@@ -21,7 +21,7 @@ void case12RootTimeout()
     mesh.ground(expected, sink, alternate_dst);
     mesh.finalize();
 
-    bool cancel_on_slow = false, stage_cancelled = false;
+    bool delay_slow = true, cancel_on_slow = false, stage_cancelled = false;
     size_t slow_probes = 0, alternate_probes = 0;
     const auto search = [&]
     {
@@ -33,9 +33,10 @@ void case12RootTimeout()
                 if (tile.coord == slow && src == slow_jump.jump)
                 {
                     ++slow_probes;
-                    std::this_thread::sleep_for(1100ms);
+                    if (delay_slow)
+                        std::this_thread::sleep_for(1100ms);
                     stage_cancelled = cancel_on_slow;
-                    return true;
+                    return delay_slow || cancel_on_slow;
                 }
                 if (tile.coord != alternate || src != expected[1].jump)
                     return false;
@@ -47,29 +48,39 @@ void case12RootTimeout()
     // Trace two Grounding ingresses with separate timers and expansion allowances.
     // Called by case12RootTimeout() for a root timeout and a stage cancellation.
 
-    const auto recovered = search();
-    require(recovered.success && recovered.source_tile == &mesh.tile(alternate) &&
-                slow_probes == 1 && alternate_probes == 1 &&
-                recovered.expansions_used == 2 && !recovered.expansion_limit_reached,
-            "a reverse root timeout prevented the alternate Grounding ingress");
-    expectPath(recovered.fragments, expected);
+    bool timed_out = false;
+    try
+    {
+        (void)search();
+    }
+    catch (const std::runtime_error &error)
+    {
+        timed_out = std::string_view(error.what()).starts_with("routing failed: search timeout");
+    }
+    require(timed_out && slow_probes == 1 && alternate_probes == 0,
+            "a reverse search timeout let the next Grounding ingress run");
     require(!mesh.tile(sink).isPinNodeLeased(input_local) &&
             !mesh.tile(sink).cb.dst_busy.nodes.testBit(landing_node),
-            "an expired ingress kept its search leases");
+            "the throwing search kept its active leases");
 
+    delay_slow = false;
     cancel_on_slow = true;
     const auto stopped = search();
     require(stage_cancelled && !stopped.success && stopped.fragments.empty() &&
-                slow_probes == 2 && alternate_probes == 1,
+                slow_probes == 2 && alternate_probes == 0,
             "stage cancellation allowed another Grounding ingress to start");
 
+    stage_cancelled = cancel_on_slow = false;
+    const auto recovered = search();
+    require(recovered.success && recovered.source_tile == &mesh.tile(alternate),
+            "an independent search failed after the earlier exception");
     Route complete{expected.front()};
     complete.insert(complete.end(), recovered.fragments.begin(), recovered.fragments.end());
     mesh.store(task, std::move(complete));
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Resume reverse routing from a fresh Grounding ingress after a search-root timeout.
+// Verify that a reverse search timeout throws before trying another Grounding ingress.
 // Called by runRoutingEngineRegression() for 1.2_trace_backward_root_timeout.
 
 } // namespace routing_engines

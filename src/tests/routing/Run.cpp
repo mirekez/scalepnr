@@ -161,7 +161,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.4_repair_deadline_identifies_cut_connection", case54},
         Test{"5.5_gap_indexes_active_tile_claims", case55},
         Test{"5.7_repair_restarts_after_success", case57},
-        Test{"5.8_repair_defers_external_moving_restart", case58},
+        Test{"5.8_repair_restarts_external_moving_net", case58},
         Test{"6.1_close_nearby_gap", case61},
         Test{"6.1_repair_skips_disconnected_nearby_arrivals", case61DisconnectedNearby},
         Test{"6.2_finish_retained_gap", case62},

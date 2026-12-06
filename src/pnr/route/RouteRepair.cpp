@@ -5774,17 +5774,20 @@ bool RouteDesign::trimFailedFanout(const RouteTask &task)
 
 bool RouteDesign::queueRepairRestart(const RouteTask &task)
 {
-    if (!task.net || !task.from || task.net->distributed_source)
+    if (!task.net || !task.from || task.net->distributed_source ||
+        route_stage_failed || routeTaskIsComplete(task))
         return false;
     // A stage cancellation left an unresolved GAP for diagnostics. Only a
     // stage that can process the restart should release the retained tree.
     if (routeStageSearchCancelled() &&
         (route_stage_deadline_expired || route_stage_watchdog_expired))
         return false;
-    if (repairKeepsSourceTree(task))
+    const bool moving = moving_stage || moving_trunks_stage ||
+        route_progress_stage == route_detail::MOVING_TRUNKS_STAGE_INDEX ||
+        route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    if (repairKeepsSourceTree(task) &&
+        (!moving || sourceTreeHasCompleteExit(*task.from, task.from_port)))
     {
-        if (route_stage_failed || routeTaskIsComplete(task))
-            return false;
         trimFailedFanout(task);
         if (repairRestartQueued(task))
             return true;
@@ -5814,7 +5817,7 @@ bool RouteDesign::queueRepairRestart(const RouteTask &task)
     route_progress_remaining_tasks += routes.size();
     return true;
 }
-// Queue the cut binding when its source tree survives, or the released loads when a new trunk is needed.
+// Restart a failed Repair from a surviving driver tree, or release the physical net when it needs a new trunk.
 // Called by repairTaskGaps(), repairCutRoute() and BlockingRouteRepair::finish().
 
 } // namespace pnr

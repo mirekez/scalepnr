@@ -4,9 +4,9 @@
 namespace routing_engines
 {
 
-// Exercise a first in-place Fanout attempt from one Moving queue.
-// Called by case76() with the active and deferred queues.
-static void routeQueuedFanout(bool deferred)
+// Exercise a first in-place Fanout attempt from the active Moving stage.
+// Called by case76().
+static void routeQueuedFanout()
 {
     Mesh mesh;
     const Coord source{0, 3}, branch{2, 3}, sibling{2, 6};
@@ -27,28 +27,23 @@ static void routeQueuedFanout(bool deferred)
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    auto &queue = deferred ? router.moving_deferred_todo : router.route_todo;
-    queue.push_back(task);
+    router.route_todo.push_back(task);
     pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    int low_progress = 0;
-    router.performMovingRelocation(moving, low_progress, reports, [](const char *) {});
-    require(load.coord == placed && router.route_todo.size() == 1,
-            "Moving relocated an untouched branch whose placed sink was reachable");
-    require(router.routeTaskOrFail(router.route_todo.front(), "Moving destinations", 80, true, true),
-            "whole-task routing could not complete the deferred connection");
+    router.routeMovingConnections(moving, reports);
+    require(router.route_todo.empty() && router.pending_route_todo.empty(),
+            "Moving parked an unattempted Fanout before its placed search");
     require(load.coord == placed && router.routeTaskIsComplete(task),
             "the branch did not finish at the original sink");
     expectPath(mesh.route(trunk), trunk_path);
     mesh.audit();
 }
 
-// Verify a pending Fanout gets its first attempt at the existing sink in either queue.
+// Verify that an unattempted Fanout connects at the existing sink.
 // Called by runRoutingEngineRegression() for 7.6_unattempted_fanout_at_placed_sink.
 void case76()
 {
-    routeQueuedFanout(true);
-    routeQueuedFanout(false);
+    routeQueuedFanout();
 }
 
 } // namespace routing_engines

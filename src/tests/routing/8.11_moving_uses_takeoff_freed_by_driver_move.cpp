@@ -38,9 +38,8 @@ void case811()
 
     auto &router = mesh.router;
     router.route_preemption_enabled = true;
-    std::vector<Task> outputs;
     std::string reason;
-    const bool complete = router.moveUnfinishedTrunk(task, &outputs, &reason);
+    const bool complete = router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(complete, reason);
     require(driver.coord == selected && router.routeTaskIsComplete(task),
             "Moving lost the now-free first jump of the selected trunk");
@@ -48,11 +47,9 @@ void case811()
     if (!router.routeTaskIsComplete(victim.task))
         routeReleasedTransit(mesh, victim.task, victim.bypass, true);
     expectPath(mesh.route(victim.task), victim.bypass);
-    require(std::ranges::any_of(outputs, [&](const Task &output)
-                { return output.from == &driver && output.from_port == "O5" && output.to == &other_load; }),
-            "Moving did not queue the retired output at its new placement");
-    require(router.routeNetTask(displaced, 0) && router.routeTaskIsComplete(displaced),
-            "the retired output did not reconnect through its new Takeoff");
+    require(router.routeTaskIsComplete(displaced) && router.fanout_route_todo.empty() &&
+                router.pending_route_todo.empty(),
+            "Moving returned before reconnecting the former output through its new Takeoff");
     expectPath(mesh.route(displaced), new_output);
     mesh.audit();
 }

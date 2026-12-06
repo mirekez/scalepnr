@@ -5,8 +5,8 @@ namespace routing_engines
 {
 
 // Restore a queued Generic trunk before relocating a sibling that lost its Takeoff.
-// Called by case79() for both queues used by Moving destinations.
-static void restoreMovingSeed(bool deferred)
+// Called by case79() with the sibling before its trunk in Moving work.
+static void restoreMovingSeed()
 {
     Mesh mesh;
     const Coord source{2, 4}, sink{7, 4}, disconnected{9, 8};
@@ -18,6 +18,9 @@ static void restoreMovingSeed(bool deferred)
     sibling.fanout = true;
     sibling.attempt = 1;
     const auto original = mesh.line({source, {4, 4}, sink});
+    Route branch{mesh.jump({4, 4}, {6, 6}, landing_node),
+                 mesh.jump({6, 6}, disconnected, landing_node)};
+    mesh.ground(branch, disconnected, landing_node);
     mesh.store(trunk, original);
     mesh.finalize();
 
@@ -28,29 +31,15 @@ static void restoreMovingSeed(bool deferred)
                 !router.sourceTreeHasCompleteExit(*trunk.from, trunk.from_port) &&
                 !router.movingSourceNeedsRelocation(trunk),
             "fixture must have an empty tree with a free Takeoff");
-    auto &queue = deferred ? router.moving_deferred_todo : router.route_todo;
-    queue.swap(router.pending_route_todo);
-    if (deferred)
-        queue.push_back(sibling);
-    else
-        queue.insert(queue.begin(), sibling);
+    router.route_todo.swap(router.pending_route_todo);
+    router.route_todo.insert(router.route_todo.begin(), sibling);
 
     pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    int low_progress = 0;
-    router.performMovingRelocation(moving, low_progress, reports, [](const char *) {});
-    require(router.route_todo.size() == 2 && router.moving_deferred_todo.empty() &&
-                !router.route_stage_failed,
-            "Moving must dispatch the queued trunk and account for the waiting sibling");
-    const auto result = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving,
-                                              router.route_todo, 1, 80);
-    require(result.completed == 1 && router.routeTaskIsComplete(trunk) &&
-                !router.routeTaskIsComplete(sibling),
-            "the first Moving attempt must restore the trunk");
-    require(result.deferred_fanout == 1 && router.pending_route_todo.size() == 1 &&
-                router.pending_route_todo.front().to == &peer &&
-                router.pending_route_todo.front().fanout,
-            "the waiting sibling lost its queued attempt");
+    router.routeMovingConnections(moving, reports);
+    require(router.routeTaskIsComplete(trunk) && router.routeTaskIsComplete(sibling) &&
+                router.route_todo.empty() && router.pending_route_todo.empty(),
+            "the waiting branch must restore its trunk and complete in the same call");
     require(trunk.from->coord == source && trunk.to->coord == sink &&
                 peer.coord == disconnected,
             "restoring a free Takeoff moved an endpoint");
@@ -58,12 +47,11 @@ static void restoreMovingSeed(bool deferred)
     mesh.audit();
 }
 
-// Check Generic priority in the active and the post-focus deferred queues.
+// Check a sibling restores its queued Generic trunk without parking.
 // Called by runRoutingEngineRegression() for 7.9_pending_generic_before_sibling.
 void case79()
 {
-    restoreMovingSeed(false);
-    restoreMovingSeed(true);
+    restoreMovingSeed();
 }
 
 } // namespace routing_engines

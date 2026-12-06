@@ -25,25 +25,17 @@ void case736()
     router.moving_stage = router.route_preemption_enabled = true;
     router.route_todo.push_back(task);
     pnr::MovingStageState<Task> moving;
-    int low_progress = 0;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    router.performMovingRelocation(moving, low_progress, reports, [](const char *) {});
+    router.routeMovingConnections(moving, reports);
 
     require(router.routeTaskIsComplete(task), "the scheduler did not recover the blocked Fanout");
     require(task.from->coord == alternative && task.to->coord == sink &&
-                sibling.coord == peer && router.moving_focus_inst == task.from,
-            "the scheduler did not transfer the focus to the relocated driver");
+                sibling.coord == peer && router.moving_focus_inst == nullptr,
+            "the source move or its recursive reconnection shifted an unrelated endpoint");
     expectPath(mesh.route(task), expected);
-    const auto displaced = [&](const auto &tasks)
-    {
-        return std::ranges::any_of(tasks, [&](const auto &queued)
-            { return queued.fanout && queued.from == task.from && queued.to == &sibling; });
-    };
-    // The move invalidates the old Takeoff and returns the sibling to the Fanout queue.
-    require(displaced(router.route_todo) || displaced(router.moving_deferred_todo),
-            "the displaced sibling disappeared from the Moving queues");
-    seed.fanout = true;
-    require(router.routeNetTask(seed, 0), "the sibling could not use the relocated driver's Takeoff");
+    require(router.routeTaskIsComplete(seed) && router.route_todo.empty() &&
+                router.moving_deferred_todo.empty() && router.pending_route_todo.empty(),
+            "the relocated driver left its existing sibling for a later scheduler attempt");
     expectPath(mesh.route(seed), new_seed);
     mesh.audit();
 }

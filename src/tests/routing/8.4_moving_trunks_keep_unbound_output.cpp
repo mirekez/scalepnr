@@ -32,18 +32,12 @@ static void checkUnboundOutputAfterMove()
     router.route_todo = {first_task, second_task};
     pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    int low_progress = 0;
-    router.performMovingRelocation(moving, low_progress, reports, [](const char *) {});
+    router.routeMovingConnections(moving, reports);
     require(driver.coord == selected && router.routeTaskIsComplete(first_task),
             "the first trunk did not move the driver to the packable Takeoff");
-    require(second.routes.empty() && router.route_todo.size() == 1 &&
-                router.route_todo.front().to == &other &&
-                router.route_todo.front().from_port == "O5" && !router.route_todo.front().fanout,
-            "Moving Trunks dropped or reclassified the unbound trunk of the second output");
-
-    router.performMovingRelocation(moving, low_progress, reports, [](const char *) {});
-    require(router.routeTaskIsComplete(second_task) && router.route_todo.empty(),
-            "the second output could not take off while the first kept its SRC");
+    require(router.routeTaskIsComplete(second_task) && router.route_todo.empty() &&
+                reports[pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX].attempted == 1 && router.pending_route_todo.empty(),
+            "the source move left its second output for a separate scheduler attempt");
     require(driver.coord == selected && load.coord == first_sink && other.coord == second_sink,
             "routing the second output shifted a placed endpoint");
     expectPath(mesh.route(first_task), first_path);
@@ -74,8 +68,7 @@ static void checkFixedInputTrunk()
     router.route_todo.push_back(task);
     pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    int low_progress = 0;
-    router.performMovingRelocation(moving, low_progress, reports, [](const char *) {});
+    router.routeMovingConnections(moving, reports);
     require(router.routeTaskIsComplete(task) && router.route_todo.empty(),
             "Moving Trunks did not finish the fixed I/O connection");
     require(input.coord == source && load.coord == sink, "the wire search moved an endpoint");

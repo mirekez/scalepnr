@@ -17,7 +17,8 @@ void case58()
     const auto original = mesh.line({old, former_relay, sink});
     const auto replacement = mesh.line({selected, relay, sink});
     mesh.finalize();
-    mesh.store(task, original);
+    const auto binding = mesh.store(task, original);
+    mesh.cut(task, binding, former_relay, original[2].jump);
 
     auto &router = mesh.router;
     router.moving_stage = true;
@@ -28,31 +29,18 @@ void case58()
     mesh.finalize();
     router.pending_route_todo.push_back(task);
 
-    const auto deferred = router.routeRepairRestarts("Moving destinations", 80, true,
-                                                     nullptr, moving.source_retry_todo, &moving);
-    require(!deferred.failed && deferred.attempted == 0 &&
-                router.moving_focus_inst == &focus && router.route_todo.empty() &&
-                router.pending_route_todo.empty() && router.repair_restart_todo.empty() &&
-                router.moving_deferred_todo.size() == 1,
-            "the foreign restart must wait in the existing Moving deferred queue");
-    require(mesh.route(task).empty() && driver.coord == old,
-            "routing the foreign task disturbed the active focus");
-
-    router.restoreMovingDeferredTasks(moving);
-    router.moving_focus_inst = nullptr;
-    std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    int low_progress = 0;
-    router.performMovingRelocation(moving, low_progress, reports, [](const char *) {});
-    require(router.route_todo.size() == 1 && router.moving_deferred_todo.empty(),
-            "the restart must return when Moving ends the previous focus");
-    require(router.routeTaskOrFail(router.route_todo.front(), "Moving destinations", 80, true, true),
-            "the restarted trunk must reach the placed sink from a legal new Takeoff");
+    const auto restarted = router.routeRepairRestarts("Moving destinations", 80, true,
+                                                      nullptr, moving.source_retry_todo, &moving);
+    require(!restarted.failed && restarted.attempted == 1 && restarted.completed == 1 &&
+                router.route_todo.empty() && router.pending_route_todo.empty() &&
+                router.repair_restart_todo.empty() && router.moving_deferred_todo.empty(),
+            "Moving deferred a failed Repair beyond its own restart dispatch");
     require(driver.coord == selected && receiver.coord == sink,
             "the released trunk did not move only its driver");
     expectPath(mesh.route(task), replacement);
     mesh.audit();
 }
-// Defer a foreign Repair restart until the current Moving focus is finished.
+// Restart a failed Repair in the same Moving stage even for a different cell.
 // Called by runRoutingEngineRegression() for 5.8_repair_defers_external_moving_restart.
 
 } // namespace routing_engines

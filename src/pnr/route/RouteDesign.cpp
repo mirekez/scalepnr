@@ -167,7 +167,7 @@ namespace pnr::route_detail
 
 // Read a boolean environment switch, treating an empty value or zero as disabled.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
-// RouteDesign::driverMoving(), RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(),
+// RouteDesign::driverMoving(), RouteDesign::routeMovingConnections(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routePlacedConnection(), RouteDesign::routeTaskBatch(),
 // TaskCongestionDiagnostic::refresh() and traceMovingConnection().
 bool envFlagEnabled(const char *name)
@@ -229,7 +229,7 @@ statArray(const std::array<size_t, RouteDesign::RouteStats::max_depth> &values)
 }
 
 // Format a node mask for routing diagnostics.
-// Called by RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(),
+// Called by RouteDesign::routeMovingConnections(), RouteDesign::routeDesign(),
 // RouteDesign::routePlacedConnection(), dumpFullRoutingState(), dumpRouteTileCandidates(),
 // dumpTaskLastHopOptions(), logTargetTileEntryTable() and routeTileCandidates().
 std::string maskString(NodeMask value)
@@ -419,7 +419,7 @@ int routeHeartbeatSeconds()
 }
 
 // Check whether the named routing diagnostic variable is set and nonempty.
-// Called by RouteDesign::performMovingRelocation(), RouteDesign::routeTaskDebugMatches() and routeTileCandidates().
+// Called by RouteDesign::routeMovingConnections(), RouteDesign::routeTaskDebugMatches() and routeTileCandidates().
 bool routeDebugEnabled(const char *env_name)
 {
     const char *value = std::getenv(env_name);
@@ -560,7 +560,7 @@ NodeMask routeTileInputNodes(const Tile &route_tile, rtl::Inst &inst,
 
 // Compare the net, endpoint instances and port identity of two routing tasks.
 // Called by RouteDesign::enqueueRouteTask(), RouteDesign::sinkMoving(),
-// RouteDesign::driverMoving(), RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(),
+// RouteDesign::driverMoving(), RouteDesign::routeMovingConnections(), RouteDesign::routeDesign(),
 // appendUniqueRouteTask(), deduplicateRouteTasks() and sameVisualizationRouteTask().
 bool sameRouteTask(const RouteDesign::RouteTask &left,
                    const RouteDesign::RouteTask &right)
@@ -597,7 +597,7 @@ size_t routeTaskHash(const RouteDesign::RouteTask &task)
 }
 
 // Merge retry and Fanout progress when two queue entries describe the same task.
-// Called by RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(), appendUniqueRouteTask() and deduplicateRouteTasks().
+// Called by RouteDesign::routeMovingConnections(), RouteDesign::routeDesign(), appendUniqueRouteTask() and deduplicateRouteTasks().
 void mergeRouteTaskState(RouteDesign::RouteTask &old,
                          const RouteDesign::RouteTask &task)
 {
@@ -2819,7 +2819,7 @@ incidentRouteNets(const std::unordered_set<rtl::Inst *> &endpoints,
 
 
 // Count incomplete physical bindings without changing ownership or queues.
-// Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
+// Called by RouteDesign::routeMovingConnections() and RouteDesign::routeDesign().
 // Completion depends on the actual fragment storage of each binding in each net.
 //
 // This separates scheduler task counts from the route state they represent.
@@ -2968,7 +2968,7 @@ size_t collectIncompleteRouteTasks(rtl::Design &design,
 
 
 // Recover the original source endpoint feeding a generated passthrough.
-// Called by RouteDesign::driverMoving(), RouteDesign::performMovingRelocation(), RouteDesign::routeTaskOrFail() and completeFanoutSeedBindings().
+// Called by RouteDesign::driverMoving(), RouteDesign::routeMovingConnections(), RouteDesign::routeTaskOrFail() and completeFanoutSeedBindings().
 // The passthrough's input must be identified from its connected ports.
 bool passthroughInputSourceEndpoint(rtl::Inst &inst, rtl::Inst *&source_inst,
                                     std::string &source_port)
@@ -4223,7 +4223,7 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
             std::format("BEGIN parent={} operation=\"{}\" net=\"{}\"",
                         parent_attempt, operation, task.net_name));
     current = this;
-    RouteSearchBudget::report_active_task = reportActiveTasks;
+    RouteSearchBudget::report_timeout = failSearchTimeout;
     refresh();
 }
 // Record the attempt identity, CPU time and live engine counters at entry.
@@ -4354,7 +4354,7 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
         auto summary = std::format(
                 "{}_TASK attempt={} parent={} operation='{}' net='{}' "
                 "elapsed_ms={} process_cpu_ms={:.1f} from='{}'/'{}' to='{}'/'{}' fragments={} "
-                "landing={} complete={} searches={} pops={} cuts={}",
+                "route_end={} complete={} searches={} pops={} cuts={}",
                 event, scope->attempt, scope->parent_attempt, scope->operation,
                 task.net_name,
                 std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -4377,8 +4377,21 @@ void TaskCongestionDiagnostic::reportActiveTasks(std::string_view event)
 
 }
 // Record the active connection's CPU time and search expansions before unwinding.
-// Called by RouteDesign::routeStageSearchCancelled() and BlockingRouteRepair's net budget reporter.
+// Called by RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::failSearchTimeout().
 // Each nested connection has its own starting clock and independent deltas for each engine.
+
+void TaskCongestionDiagnostic::failSearchTimeout(std::string_view engine)
+{
+    if (!current || current->router.route_stage_failed)
+        return;
+    reportActiveTasks("ROUTE_SEARCH_TIMEOUT");
+    RouteDesign::RouteTask failed = current->task;
+    current->router.rememberRouteTaskFailure(failed);
+    current->router.failRouting(&failed, std::format("search timeout after 1 second in {}", engine),
+                                fpga::CB_NODE_LOCAL, -1, true, false, true);
+}
+// Report the active search failure before the exception unwinds its callers.
+// Called by RouteSearchBudget::expired().
 
 // Record the completed task's CPU time, close its trace and hand watchdog accounting to its repair scope.
 // Called on scope exit in RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
@@ -4414,7 +4427,7 @@ TaskCongestionDiagnostic::~TaskCongestionDiagnostic()
 
     current = previous;
     if (!current)
-        RouteSearchBudget::report_active_task = nullptr;
+        RouteSearchBudget::report_timeout = nullptr;
 }
 
 // Write the net and endpoints that define the current diagnostic task.
@@ -4552,7 +4565,7 @@ void TaskCongestionDiagnostic::state(const char *phase)
 // RouteDesign::moveInputSources(), RouteDesign::sinkMoving(), RouteDesign::moveUnfinishedTrunk(),
 // RouteDesign::driverMoving(), RouteDesign::movingInputTasks(),
 // RouteDesign::movingSourceTrunksComplete(), RouteDesign::normalizeMovingQueue(),
-// RouteDesign::performMovingRelocation(), RouteDesign::prepareRouteTaskEndpoints(),
+// RouteDesign::routeMovingConnections(), RouteDesign::prepareRouteTaskEndpoints(),
 // RouteDesign::repairCutRoute(), RouteDesign::retireCompletedMovingTasks(), RouteDesign::routeDesign(),
 // RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch() and RouteDesign::routeTaskOrFail(), with calls
 // in moving_completed_retirement.cpp.
@@ -4574,7 +4587,8 @@ bool RouteDesign::canonicalizeRouteTaskSource(RouteTask &task)
 // Resolve the task's physical endpoints and prepare any required passthrough.
 // Called by RouteDesign::prepareFanoutBatchTask() and RouteDesign::routeNetTaskImpl().
 bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
-                                            bool allow_new_source_passthrough)
+                                            bool allow_new_source_passthrough,
+                                            std::vector<RouteTask> *displaced)
 {
     canonicalizeRouteTaskSource(task);
     const bool preserve_generic_seed =
@@ -4668,7 +4682,11 @@ bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
 
             requeued_task.fanout = pnr::retargetedSiblingTaskIsFanout(
                 preserve_generic_seed, requeued_task.fanout);
-            if (!routeWasCut(requeued_task))
+            if (routeWasCut(requeued_task))
+                continue;
+            if (displaced)
+                appendUniqueRouteTask(*displaced, requeued_task);
+            else
                 enqueueRouteTask(requeued_task, pending_route_todo);
         }
 
@@ -5249,7 +5267,7 @@ void RouteDesign::rememberRouteTaskFailure(RouteTask &task,
 // Called by RouteDesign::BlockingRouteRepair::finish(), RouteDesign::collectMovingSeedSources(),
 // RouteDesign::firstUnfinishedTask(), RouteDesign::moveInputSources(), RouteDesign::sinkMoving(),
 // RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::moveUnfinishedTrunk(),
-// RouteDesign::driverMoving(), RouteDesign::performMovingRelocation(),
+// RouteDesign::driverMoving(), RouteDesign::routeMovingConnections(),
 // RouteDesign::repairCutRoute(), RouteDesign::retireCompletedMovingTasks(), RouteDesign::routeDesign(),
 // RouteDesign::routeNetTaskImpl(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
 // RouteDesign::unrouteSourceTree() and traceMovingConnection(), with calls in
@@ -5296,12 +5314,23 @@ bool RouteDesign::routeTaskIsComplete(const RouteTask &task) const
 bool RouteDesign::routeNetTask(RouteTask &task, int depth, MovingForwardProbe probe)
 {
     BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
-    return repair.finish(routeNetTaskImpl(task, depth, probe));
+    std::vector<RouteTask> displaced;
+    const bool routed = routeNetTaskImpl(task, depth, probe,
+        moving_stage || moving_trunks_stage ? &displaced : nullptr);
+    if (!displaced.empty() && !routeStageSearchCancelled())
+    {
+        MovingConnectionFailure failure;
+        if (!rerouteMovedOutputs(displaced, nullptr, failure) &&
+            !routeStageSearchCancelled())
+            failRouting(failure.task ? &*failure.task : &task, failure.reason);
+    }
+    return repair.finish(routed);
 }
 
 // Trace a placed connection or advance its source-connected prefix.
 // Called by RouteDesign::routeNetTask().
-bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProbe probe)
+bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProbe probe,
+                                  std::vector<RouteTask> *displaced)
 {
     if (route_stage_failed)
         return false;
@@ -5388,7 +5417,7 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
     auto passthrough_start = std::chrono::steady_clock::now();
     if (!task.endpoints_prepared)
     {
-        if (prepareRouteTaskEndpoints(task, !task.fanout))
+        if (prepareRouteTaskEndpoints(task, !task.fanout, displaced))
         {
             logRouteTaskDecision(
                 "task.passthrough", task,
@@ -5929,7 +5958,7 @@ size_t RouteDesign::movingFanoutWatchdogRemainingTasks() const
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving(),
 // RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::moveUnfinishedTrunk(),
 // RouteDesign::driverMoving(), RouteDesign::noteRouteTaskRetired(),
-// RouteDesign::performMovingRelocation(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::routeMovingConnections(), RouteDesign::preemptGroundingTerminal(),
 // RouteDesign::preemptTakeoff(), RouteDesign::repairTaskGapsImpl(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskOrFail(),
 // RouteDesign::tryCompleteMovingSourcePrefix(), RouteDesign::updateRouteProgressRemaining(),
@@ -6073,7 +6102,7 @@ void RouteDesign::resetRouteProgressWatchdog(size_t stage,
 }
 
 // Queue compaction supplies the exact outstanding count after each pass.
-// Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign(), with calls in moving_test.cpp.
+// Called by RouteDesign::routeMovingConnections() and RouteDesign::routeDesign(), with calls in moving_test.cpp.
 void RouteDesign::updateRouteProgressRemaining(size_t remaining_tasks)
 {
     route_progress_remaining_tasks = remaining_tasks;
@@ -6596,6 +6625,28 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         return true;
     }
 
+    if (moving_stage && task.fanout && task.from &&
+        !sourceTreeHasCompleteExit(*task.from, task.from_port))
+    {
+        auto seed = std::ranges::find_if(route_todo, [&](RouteTask &candidate)
+        {
+            if (&candidate == &task || candidate.fanout || candidate.remove_after_pass)
+                return false;
+            canonicalizeRouteTaskSource(candidate);
+            return samePhysicalSource(candidate.from, candidate.from_port,
+                                      task.from, task.from_port) &&
+                   !routeTaskIsComplete(candidate);
+        });
+        if (seed != route_todo.end())
+        {
+            if (!routeTaskOrFail(*seed, stage, attempt_budget, hard_failure, allow_source_move))
+                return false;
+            if (routeTaskIsComplete(task))
+                return true;
+        }
+        task.fanout = sourceTreeHasCompleteExit(*task.from, task.from_port);
+    }
+
     bool released_trunk = allow_source_move && hard_failure && moving_stage &&
                           !moving_trunks_stage && movingTrunkWasReleased(task);
     BlockingRouteRepair repair(*this, task, hard_failure);
@@ -6776,20 +6827,13 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         rtl::Inst *target = movingPlacementTarget(task.to);
         if (target && target->tile.peer && !isIoBuffer(*target, Tech::current().buffers_ports))
         {
-            std::vector<RouteTask> affected;
             std::string reason;
             route_recursion_budget = std::max(1, attempt_budget);
-            task_complete = routeWithSinkMoving(task, &affected, &reason, false);
-            // Initial work discovered by the move still uses the scheduler.
-            // Cut bindings are repaired by this requesting task.
-            for (const RouteTask &replacement : affected)
-                if (!routeWasCut(replacement))
-                    enqueueRouteTask(replacement, pending_route_todo);
+            task_complete = routeWithSinkMoving(task, nullptr, &reason, false);
             PNR_LOG1(
                 "ROUT",
                 "Whole task destination relocation: net='{}', complete={}, "
-                "affected={}, reason='{}'",
-                task.net_name, task_complete, affected.size(), reason);
+                "reason='{}'", task.net_name, task_complete, reason);
 
             // Once the sink scan exhausts, prove the same placed endpoints
             // forward or backward before rejecting the active connection.
@@ -6803,6 +6847,14 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                         /*fixed_endpoints=*/true);
                 PNR_LOG1("ROUT", "Whole task placed recovery: net='{}', complete={}",
                          task.net_name, task_complete);
+            }
+            if (!task_complete && !moving_repair_queued() && !routeStageSearchCancelled())
+            {
+                MovingConnectionFailure failure;
+                task_complete = routeWithDriverMoving(task, nullptr, &reason, nullptr,
+                                                      nullptr, nullptr, &failure);
+                if (!task_complete && failure.published_move && !routeStageSearchCancelled())
+                    failRouting(failure.task ? &*failure.task : &task, reason);
             }
             if (task_complete)
             {
@@ -6822,6 +6874,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     task_complete = repair.finish(task_complete);
     if (route_stage_failed)
+        return false;
+    if (moving_stage && routeStageSearchCancelled())
         return false;
 
     if (!task_complete && moving_repair_queued() && !routeStageSearchCancelled())
@@ -6933,16 +6987,16 @@ bool RouteDesign::repairRestartQueued(const RouteTask &task) const
                        [&](const RouteTask &queued) { return sameRouteTask(task, queued); });
 }
 
-// Dispatch each cut binding once, deferring repeated cuts and work outside the Moving focus.
+// Dispatch each cut binding once in this stage and leave repeated cuts on the Repair queue.
 // Called by routeDesign() and routeReleasedTransit(), with calls in 4.2_docking_driver_preemption.cpp,
-// 5.1_repair_after_cut.cpp, 5.7_repair_restarts_after_success.cpp, 5.8_repair_defers_external_moving_restart.cpp,
+// 5.1_repair_after_cut.cpp, 5.7_repair_restarts_after_success.cpp, 5.8_repair_restarts_external_moving_net.cpp,
 // 8.7_moving_trunks_bounds_fixed_forward_probe.cpp, destination_output_island.cpp, fanout_numeric_grounding.cpp,
 // moving_input_peer_scope.cpp, moving_source_exit_preemption.cpp, moving_test.cpp,
 // source_boundary_restarts.cpp and source_input_preemption.cpp.
 // Each physical binding needs a separate trace, which can enqueue further bindings.
 RouteDesign::RouteBatchResult RouteDesign::routeRepairRestarts(
     std::string_view stage, int attempt_budget, bool moving, std::vector<RouteTask> *deferred,
-    std::vector<RouteTask> &moving_source_retries, MovingStageState<RouteTask> *moving_state)
+    std::vector<RouteTask> &moving_source_retries, MovingStageState<RouteTask> *)
 {
     RouteBatchResult result;
     using TaskKey = std::tuple<rtl::Net *, rtl::Inst *, rtl::Inst *, std::string, std::string, std::string>;
@@ -6958,31 +7012,14 @@ RouteDesign::RouteBatchResult RouteDesign::routeRepairRestarts(
             std::erase_if(*queue, stale);
 
         task.fanout = task.from && sourceTreeHasCompleteExit(*task.from, task.from_port);
-        if (moving && !moving_trunks_stage && moving_state && moving_focus_inst &&
-            !taskMatchesMovingFocus(*moving_state, task))
-        {
-            if (routeTaskDebugMatches(task))
-                PNR_LOG1("ROUT", "Moving defers Repair restart: net='{}', focus='{}'",
-                         task.net_name, moving_focus_inst->makeName(FULL_NAME_LIMIT));
-            moving_deferred_todo.push_back(std::move(task));
-            continue;
-        }
-
         if (!attempted.emplace(task.net, task.from, task.to, task.from_port,
                                task.to_port, task.net_name).second)
         {
             if (routeTaskIsComplete(task))
                 continue;
-            PNR_LOG1("ROUT", "Repair restart deferred after another cut: stage='{}', net='{}'",
+            PNR_LOG1("ROUT", "Repair restart stays in current stage after another cut: stage='{}', net='{}'",
                      stage, task.net_name);
-            if (deferred)
-            {
-                auto &next_stage = task.fanout && inFanoutRoutingStage()
-                    ? moving_destination_todo : moving_deferred_todo;
-                next_stage.push_back(std::move(task));
-            }
-            else
-                pending_route_todo.push_back(std::move(task));
+            repair_restart_todo[index] = std::move(task);
             continue;
         }
 
@@ -6995,19 +7032,18 @@ RouteDesign::RouteBatchResult RouteDesign::routeRepairRestarts(
         else if (!task.remove_after_pass || route_stage_failed)
         {
             result.failed = true;
-            // Preserve the current connection and any remaining work for the
-            // scheduler's stage failure or handoff.
-            route_todo.insert(route_todo.begin(), std::move(task));
-            route_todo.insert(route_todo.end(), std::make_move_iterator(repair_restart_todo.begin() + index + 1),
-                              std::make_move_iterator(repair_restart_todo.end()));
+            // Retain the failed binding in the stage failure report.
+            repair_restart_todo[index] = std::move(task);
             break;
         }
 
     }
 
-    repair_restart_todo.clear();
+    std::erase_if(repair_restart_todo, [](const RouteTask &task) { return !task.net; });
     return result;
 }
+// Dispatch failed Repairs in their current stage, retaining another Repair restart for the next dispatch.
+// Called by RouteDesign::routeDesign(), routeReleasedTransit() and Repair regression fixtures.
 
 // Dispatch a batch of connections and keep routing after deferring an ordinary soft failure.
 // Used by routeDesign(), Moving, and routing regression tests.
@@ -7094,12 +7130,9 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
                               mode == RouteTaskMode::Constant || moving_stage ||
                               moving_trunks_stage || moving_focus_inst;
     const bool defer_soft_failure = mode == RouteTaskMode::Fanout || mode == RouteTaskMode::Generic;
-    const bool moving_fanouts = mode == RouteTaskMode::Moving &&
-                               route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
-
     for (auto it = tasks.begin(); it != tasks.end();)
     {
-        if (moving_fanouts && !repair_restart_todo.empty())
+        if (mode == RouteTaskMode::Moving && !repair_restart_todo.empty())
             break;
         canonicalizeRouteTaskSource(*it);
         if (repairRestartQueued(*it))
@@ -7173,18 +7206,6 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
                            mode == RouteTaskMode::Constant, false),
                        "ordinary route '{}' entered the Const routing stage",
                        it->net_name);
-        }
-
-        if (pnr::movingFanoutWaitsForSourceSeed(
-                mode == RouteTaskMode::Moving, it->fanout,
-                mode == RouteTaskMode::Moving &&
-                    movingSourceSeedPending(moving_pending_seed_sources, *it)))
-        {
-            pending_route_todo.push_back(*it);
-            ++result.deferred_fanout;
-            it->remove_after_pass = true;
-            ++it;
-            continue;
         }
 
         if (!it->from || !it->to)
@@ -7550,13 +7571,14 @@ void RouteDesign::rememberFailureDecision(std::string decision)
 // Called by RouteDesign::BlockingRouteRepair::constRepair(), RouteDesign::BlockingRouteRepair::finish(),
 // RouteDesign::checkSharedRoutePrefixOwners(), RouteDesign::sinkMoving(),
 // RouteDesign::moveUnfinishedTrunk(), RouteDesign::driverMoving(),
-// RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(), RouteDesign::routeTaskBatch(),
+// RouteDesign::routeMovingConnections(), RouteDesign::routeDesign(), RouteDesign::routeTaskBatch(),
 // RouteDesign::routeTaskOrFail() and moveTrunkSink(), with calls in arena_test.cpp, basic_detour.cpp and
 // moving_test.cpp.
 //
 void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                               fpga::CBNodeNameType failure_node_type,
-                              int failure_node, bool hard_failure, bool continuing_stage)
+                              int failure_node, bool hard_failure, bool continuing_stage,
+                              bool search_timeout)
 {
     if (!continuing_stage || hard_failure)
         route_stage_failed = true;
@@ -8703,18 +8725,21 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
     }
 
     // Capture the original GAP for diagnosis before trimming the live binding.
-    if (inFanoutRoutingStage() && !route_stage_deadline_expired && !route_stage_watchdog_expired)
+    if (inFanoutRoutingStage() && !search_timeout &&
+        !route_stage_deadline_expired && !route_stage_watchdog_expired)
         trimFailedFanout(*task);
     std::fflush(stdout);
     std::fflush(stderr);
     if (!hard_failure)
         return;
+    if (search_timeout)
+        throw RouteSearchTimeout("routing failed: " + std::string(reason));
     if (preserve_routes)
         throw std::runtime_error("routing failed: " + std::string(reason));
     std::exit(EXIT_FAILURE);
 }
 // Capture failed routing and render the driver, sink, and failure locations from live state.
-// Called by the routing scheduler, Moving, and blocking Repair when a task fails.
+// Called by the routing scheduler, Moving, blocking Repair and TaskCongestionDiagnostic::failSearchTimeout().
 
 const RouteDesign::RouteTask *
 RouteDesign::firstUnfinishedTask(const MovingStageState<RouteTask> &moving) const
@@ -8726,7 +8751,7 @@ RouteDesign::firstUnfinishedTask(const MovingStageState<RouteTask> &moving) cons
         [&](const RouteTask &task) { return routeTaskIsComplete(task); });
 }
 // Find the latest unfinished route across active and deferred work.
-// Called by performMovingRelocation() and routeDesign().
+// Called by routeMovingConnections() and routeDesign().
 
 size_t RouteDesign::stageRemainingTasks(const MovingStageState<RouteTask> &moving,
                                         size_t stage_index) const
@@ -8762,7 +8787,7 @@ size_t RouteDesign::stageRemainingTasks(const MovingStageState<RouteTask> &movin
     return remaining;
 }
 // Count the live tasks remaining in the requested stage and its pending repairs.
-// Called by performMovingRelocation() and routeDesign().
+// Called by routeMovingConnections() and routeDesign().
 
 // Dispatch the routing stages and report unfinished connections.
 // Find an admitted incomplete binding for a Fanout driver that lost its Generic trunk.
@@ -9522,7 +9547,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         bool pass_entry_timeout = pnr::routeStageTimeoutIsFatal(
             stage_wall_seconds, pass_stage_timeout_seconds,
             !route_todo.empty() || !moving_deferred_todo.empty() ||
-                !moving.source_retry_todo.empty());
+                !moving.source_retry_todo.empty() || !repair_restart_todo.empty());
         if (pnr::routeStageEntryTimeoutRequiresFailure(pass_entry_timeout,
                                                        moving_stage))
         {
@@ -9568,53 +9593,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             Docking::prepareBackwardTrace(index);
             PNR_LOG1("ROUT", "Moving backward connectivity prepared: seconds={:.3f}",
                      elapsedSeconds(started, std::chrono::steady_clock::now()));
-        }
-
-        // After a focus ends, the remaining work may need relocation.
-        // Start the next relocation now instead of burning the stage budget on
-        // empty passes.
-        if (pnr::movingDeferredWorkNeedsRelocation(
-                moving_stage, moving_focus_inst != nullptr, !route_todo.empty(),
-                !moving_deferred_todo.empty() ||
-                    !moving.source_retry_todo.empty()))
-        {
-            moving.relocate_next = true;
-        }
-
-        const bool moving_fanouts = pass_stage_index == MOVING_DESTINATIONS_STAGE_INDEX;
-        if (moving_stage && moving.relocate_next &&
-            !(moving_fanouts && !repair_restart_todo.empty()))
-        {
-            moving.relocate_next = false;
-            performMovingRelocation(moving, low_progress_passes,
-                                    stage_reports, print_stage_report);
-            retryConstantRepairs();
-            if (routeStageSearchCancelled())
-            {
-                stage_time_charge.finish();
-                if (route_stage_watchdog_expired)
-                {
-                    fail_stage_watchdog(pass_stage_index);
-                }
-
-                fail_stage_timeout(pass_stage_index);
-            }
-
-            if (pnr::movingRelocationCanContinue(
-                    moving.relocate_next, !route_todo.empty(),
-                    !moving_deferred_todo.empty() ||
-                        !moving.source_retry_todo.empty(),
-                    !pending_route_todo.empty() || !repair_restart_todo.empty()))
-            {
-                continue;
-            }
-
-            moving.relocate_next = false;
-        }
-
-        if (moving_stage)
-        {
-            normalizeMovingQueue();
         }
 
         if (!fanout_stage && !moving_stage)
@@ -9678,9 +9656,27 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             task.remove_after_pass = false;
         }
 
+        if (moving_stage && repair_restart_todo.empty())
+        {
+            moving.relocate_next = false;
+            routeMovingConnections(moving, stage_reports);
+            low_progress_passes = 0;
+            retryConstantRepairs();
+            if (routeStageSearchCancelled())
+            {
+                stage_time_charge.finish();
+                if (route_stage_watchdog_expired)
+                {
+                    fail_stage_watchdog(pass_stage_index);
+                }
+
+                fail_stage_timeout(pass_stage_index);
+            }
+
+        }
+
         size_t before = route_todo.size();
         int completed_this_pass = 0;
-        int placement_completed_this_pass = 0;
         int active_this_pass = 0;
         int advanced_this_pass = 0;
         int changed_this_pass = 0;
@@ -9688,12 +9684,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         size_t attempted_this_pass = 0;
         bool task_failed_this_pass = false;
         size_t task_limit_this_pass = route_todo.size();
-        if (moving_trunks_stage && moving.source_generic_routing_pending)
-        {
-            task_limit_this_pass =
-                pnr::movingSourceGenericTaskLimit(route_todo.size());
-        }
-
         if (fanout_stage)
         {
             task_limit_this_pass =
@@ -9720,8 +9710,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             attempted_this_pass = batch.attempted;
             task_failed_this_pass = batch.failed;
             completed_this_pass = static_cast<int>(batch.completed);
-            placement_completed_this_pass =
-                static_cast<int>(batch.placement_completed);
             active_this_pass = static_cast<int>(batch.active);
             advanced_this_pass = static_cast<int>(batch.advanced);
             changed_this_pass = static_cast<int>(batch.changed);
@@ -9768,7 +9756,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
             for (auto it = route_todo.begin(); it != route_todo.end();)
             {
-                if (moving_fanouts && !repair_restart_todo.empty())
+                if (moving_stage && !repair_restart_todo.empty())
                     break;
                 canonicalizeRouteTaskSource(*it);
                 if (repairRestartQueued(*it))
@@ -9831,17 +9819,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                         false,
                         "constant route '{}' escaped into ordinary routing",
                         it->net_name);
-                }
-
-                if (pnr::movingFanoutWaitsForSourceSeed(
-                        moving_stage, it->fanout,
-                        moving_stage && movingSourceSeedPending(
-                                            moving_pending_seed_sources, *it)))
-                {
-                    pending_route_todo.push_back(*it);
-                    it->remove_after_pass = true;
-                    ++it;
-                    continue;
                 }
 
                 if (!it->from || !it->to)
@@ -10172,12 +10149,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 {
                     noteRouteTaskRetired();
                     ++completed_this_pass;
-                    if (pnr::movingCompletionRenewsPlacement(
-                            true, it->net && it->net->distributed_source))
-                    {
-                        ++placement_completed_this_pass;
-                    }
-
                     ++active_this_pass;
                     if (moving_stage && !it->fanout && it->from)
                     {
@@ -10287,46 +10258,14 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             fail_stage_watchdog(pass_stage_index);
         }
 
-        // Keep a useful moved placement after grounding one incident route. The
-        // remaining siblings receive a fresh finite window at this same
-        // location.
-        pnr::renewMovingTaskWindowsAfterCompletion(
-            route_todo,
-            moving_focus_inst && placement_completed_this_pass != 0);
-        if (moving_focus_inst && placement_completed_this_pass != 0)
-        {
-            moving.placement_has_completion = true;
-        }
-
         if (!pending_route_todo.empty())
         {
+            PNR_ASSERT(!moving_stage, "Moving left connections outside the recursive call");
             bool appended_route = false;
             bool appended_fanout = false;
             bool appended_moving = false;
             for (RouteTask &task : pending_route_todo)
             {
-                if (moving_trunks_stage && task.fanout)
-                {
-                    fanout_route_todo.push_back(std::move(task));
-                    appended_fanout = true;
-                    continue;
-                }
-
-                if (moving_focus_inst && !taskMatchesMovingFocus(moving, task))
-                {
-                    // Repeated source-tree repairs can invalidate the same
-                    // external sibling; merge its retry state instead of
-                    // growing the pool.
-                    pnr::mergeMovingDeferredTask(
-                        moving_deferred_todo, task,
-                        [](const RouteTask &left, const RouteTask &right)
-                        { return sameRouteTask(left, right); },
-                        [](RouteTask &old, const RouteTask &replacement)
-                        { mergeRouteTaskState(old, replacement); });
-                    appended_moving = true;
-                    continue;
-                }
-
                 // Fanout is a complete logical stage. Demoted Generic victims
                 // are conserved for Moving instead of interrupting all active
                 // branches.
@@ -10366,65 +10305,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             }
 
             pending_route_todo.clear();
-        }
-
-        // One amortized Generic pass consumes capacity released by a
-        // substantial source-move batch, then control returns immediately to
-        // backward routing.
-        if (moving_trunks_stage && moving.source_generic_routing_pending)
-        {
-            moving.source_generic_routing_pending = false;
-            moving.relocate_next = !route_todo.empty();
-        }
-
-        bool restored_moving_focus = false;
-        if (moving_focus_inst && route_todo.empty())
-        {
-            if (movingFocusIsComplete(*moving_focus_inst))
-            {
-                markMovingClusterFinished(move_finished_insts,
-                                          moving_focus_inst);
-            }
-
-            else
-            {
-                size_t requeued =
-                    collectMovingFocusTasks(*moving_focus_inst, route_todo);
-                PNR_LOG1("ROUT",
-                         "routeDesign moving: inst='{}' focus queue empty but "
-                         "incident "
-                         "routes remain, requeued {} incident tasks",
-                         moving_focus_inst->makeName(FULL_NAME_LIMIT),
-                         requeued);
-                if (requeued != 0)
-                {
-                    low_progress_passes = 0;
-                    moving.no_completion_passes = 0;
-                    moving.relocate_next = pnr::relocateAfterIncidentRequeue(
-                        requeued, moving.incident_retries);
-                    moving.force_incident_relocation = moving.relocate_next;
-                    ++moving.incident_retries;
-                    continue;
-                }
-
-            }
-
-            PNR_LOG1("ROUT",
-                     "routeDesign moving: inst='{}' rerouted, restoring {} "
-                     "deferred tasks",
-                     moving_focus_inst->makeName(FULL_NAME_LIMIT),
-                     moving_deferred_todo.size());
-            restoreMovingDeferredTasks(moving);
-            moving_focus_inst = nullptr;
-            low_progress_passes = 0;
-            moving.passes = 0;
-            moving.no_completion_passes = 0;
-            moving_stage = true;
-            // This focus already completed its Generic/Fanout incident routing.
-            // Select the next deferred endpoint without a global queue sweep.
-            moving.relocate_next =
-                pnr::movingRelocatesImmediatelyAfterFocus(moving_trunks_stage);
-            restored_moving_focus = true;
         }
 
         bool basic_mode = !fanout_stage && !fanout_seed_repair_active &&
@@ -10502,142 +10382,11 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             low_progress_passes = 0;
         }
 
-        if (moving_focus_inst && attempted_this_pass != 0 &&
-            active_this_pass == 0)
-        {
-            size_t dropped_complete =
-                dropCompletedMovingTasks(route_todo, "inactive focus queue");
-            // Focused preemption can invalidate siblings from another source
-            // tree. Preserve them for later without letting them abandon this
-            // focus.
-            size_t deferred_nonincident = pnr::partitionMovingReplacementTasks(
-                route_todo, [&](const RouteTask &task)
-                { return taskMatchesMovingFocus(moving, task); },
-                [&](const RouteTask &task)
-                { appendUniqueRouteTask(moving_deferred_todo, task); });
-            if (deferred_nonincident != 0)
-            {
-                PNR_LOG1("ROUT",
-                         "routeDesign moving: deferred {} non-incident tasks "
-                         "generated during focused routing for inst='{}'",
-                         deferred_nonincident,
-                         moving_focus_inst->makeName(FULL_NAME_LIMIT));
-            }
-
-            if (route_todo.empty())
-            {
-                if (movingFocusIsComplete(*moving_focus_inst))
-                {
-                    markMovingClusterFinished(move_finished_insts,
-                                              moving_focus_inst);
-                }
-
-                else
-                {
-                    size_t requeued = collectMovingFocusTasks(
-                        *moving_focus_inst, route_todo);
-                    PNR_LOG1(
-                        "ROUT",
-                        "routeDesign moving: inst='{}' inactive queue empty "
-                        "but "
-                        "incident routes remain, requeued {} incident tasks",
-                        moving_focus_inst->makeName(FULL_NAME_LIMIT), requeued);
-                    if (requeued != 0)
-                    {
-                        moving.relocate_next =
-                            pnr::relocateAfterIncidentRequeue(
-                                requeued, moving.incident_retries);
-                        moving.force_incident_relocation = moving.relocate_next;
-                        ++moving.incident_retries;
-                        low_progress_passes = 0;
-                        moving.no_completion_passes = 0;
-                        continue;
-                    }
-
-                    moving.blocked_until_epoch[movingClusterKey(
-                        moving_focus_inst)] =
-                        moving.relocation_epoch +
-                        movingCooldownEpochs(moving_focus_inst);
-                }
-
-                PNR_LOG1("ROUT",
-                         "routeDesign moving: focus inst='{}' had {} complete "
-                         "inactive "
-                         "tasks, restoring {} deferred tasks",
-                         moving_focus_inst->makeName(FULL_NAME_LIMIT),
-                         dropped_complete, moving_deferred_todo.size());
-                restoreMovingDeferredTasks(moving);
-                moving_focus_inst = nullptr;
-                low_progress_passes = 0;
-                moving.passes = 0;
-                moving.no_completion_passes = 0;
-                // This focus has no incomplete incident work; select the next
-                // deferred endpoint without a global queue sweep.
-                moving.relocate_next =
-                    pnr::movingRelocatesImmediatelyAfterFocus(
-                        moving_trunks_stage);
-                continue;
-            }
-
-            bool has_route_into_focus = std::any_of(
-                route_todo.begin(), route_todo.end(), [&](const RouteTask &task)
-                { return movingFocusContainsEndpoint(moving, task.to); });
-            bool has_route_out_of_focus = std::any_of(
-                route_todo.begin(), route_todo.end(),
-                [&](const RouteTask &task)
-                {
-                    return movingFocusContainsEndpoint(moving, task.from) &&
-                           !movingFocusContainsEndpoint(moving, task.to);
-                });
-            if (pnr::movingFocusHandsOffToLoads(moving_trunks_stage,
-                                                has_route_into_focus,
-                                                has_route_out_of_focus))
-            {
-                PNR_LOG1(
-                    "ROUT",
-                    "routeDesign moving: focus inst='{}' has only downstream "
-                    "load "
-                    "work; preserving its placement and handing off {} routes",
-                    moving_focus_inst->makeName(FULL_NAME_LIMIT),
-                    route_todo.size());
-                markMovingClusterFinished(move_finished_insts,
-                                          moving_focus_inst);
-                restoreMovingDeferredTasks(moving);
-                moving_focus_inst = nullptr;
-                moving.passes = 0;
-                low_progress_passes = 0;
-                moving.no_completion_passes = 0;
-                // Downstream loads are independent future focuses. Select the
-                // next deferred endpoint instead of globally routing the
-                // restored queue.
-                moving.relocate_next = true;
-                continue;
-            }
-
-            PNR_LOG1(
-                "ROUT",
-                "routeDesign moving: focus inst='{}' made no active route "
-                "work, dropped_complete={}, active_left={}; retaining the "
-                "placement for its bounded retry window with {} deferred tasks",
-                moving_focus_inst->makeName(FULL_NAME_LIMIT), dropped_complete,
-                route_todo.size(), moving_deferred_todo.size());
-        }
-
-        if (!route_todo.empty())
-        {
-            moving.no_completion_passes = pnr::updateMovingNoCompletionPasses(
-                moving.no_completion_passes, moving_stage, completed_this_pass);
-        }
-
-        else
-        {
-            moving.no_completion_passes = 0;
-        }
-
         bool route_blocked_this_pass = active_this_pass == 0;
         bool start_fanout_after_pass = false;
         bool start_moving_trunks_after_pass = false;
         bool start_moving_after_pass = false;
+        const bool repairs_finished = repair_restart_todo.empty();
         bool fanout_full_low_progress_cycle =
             fanout_stage && !route_todo.empty() &&
             fanout_low_progress_attempts >= route_todo.size() * 16;
@@ -10663,7 +10412,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
              basic_net_progress_handoff || route_stage_watchdog_expired ||
              pnr::fanoutSeedRepairPassesExhausted(
                  fanout_seed_repair_active, stage_pass, route_recursion_limit));
-        if (!fanout_stage && !fanout_seed_repair_active && !moving_stage &&
+        if (repairs_finished && !fanout_stage && !fanout_seed_repair_active && !moving_stage &&
             !moving_focus_inst &&
             (route_blocked_this_pass || low_progress_passes >= 3))
         {
@@ -10674,78 +10423,14 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
         }
 
-        int moving_focus_pass_limit =
-            moving_focus_inst && moving.placement_has_completion
-                ? pnr::movingUsefulPlacementRetryLimit(route_recursion_limit,
-                                                       route_todo.size())
-                : route_recursion_limit;
-        if (moving_focus_inst)
-        {
-            // Charge the current placement for each pass without completion.
-            moving.placement_passes =
-                pnr::updateMovingPlacementNoProgressPasses(
-                    moving.placement_passes,
-                    placement_completed_this_pass != 0);
-        }
-
-        bool focus_pass_exhausted =
-            moving_focus_inst &&
-            pnr::movingPlacementPassesExhausted(moving.placement_passes,
-                                                moving_focus_pass_limit);
-        bool unfocused_moving_pass_exhausted =
-            moving_stage && !moving_focus_inst &&
-            pnr::movingPlacementPassesExhausted(stage_pass,
-                                                route_recursion_limit);
-        bool unfocused_moving_no_completion_exhausted =
-            moving_stage && !moving_focus_inst &&
-            moving.no_completion_passes >= route_recursion_limit;
-        bool focus_moving_no_completion_exhausted =
-            moving_focus_inst &&
-            moving.no_completion_passes >=
-                pnr::movingFocusNoCompletionLimit(moving_focus_pass_limit);
-        bool focus_task_no_progress_exhausted =
-            moving_focus_inst &&
-            std::any_of(route_todo.begin(), route_todo.end(),
-                        [&](const RouteTask &task)
-                        {
-                            return pnr::movingTaskNoProgressExhausted(
-                                task.no_progress_passes,
-                                moving_focus_pass_limit);
-                        });
-        bool focus_retry_window_exhausted =
-            focus_moving_no_completion_exhausted ||
-            focus_task_no_progress_exhausted || focus_pass_exhausted;
-        bool focus_blocked_this_pass = pnr::focusedMovingPassIsBlocked(
-            route_blocked_this_pass, focus_retry_window_exhausted);
-        bool should_move_unfocused =
-            moving_stage && !moving_focus_inst &&
-            (route_blocked_this_pass || low_progress_passes >= 3 ||
-             unfocused_moving_pass_exhausted ||
-             unfocused_moving_no_completion_exhausted);
-        bool should_move_focus =
-            moving_focus_inst &&
-            (pnr::focusedMovingShouldRelocate(
-                focus_blocked_this_pass, low_progress_passes,
-                moving_focus_pass_limit,
-                focus_moving_no_completion_exhausted ||
-                    focus_task_no_progress_exhausted,
-                focus_pass_exhausted));
-        if (pnr::movingStageShouldRelocate(
-                restored_moving_focus, moving_focus_inst != nullptr,
-                route_todo.size(), before, should_move_unfocused,
-                should_move_focus))
-        {
-            start_moving_after_pass = true;
-        }
-
-        if (route_todo.empty() && fanout_stage && !moving_stage &&
+        if (repairs_finished && route_todo.empty() && fanout_stage && !moving_stage &&
             !fanout_route_todo.empty())
         {
             fanout_stage = false;
             start_fanout_after_pass = true;
         }
 
-        if (moving_trunks_stage &&
+        if (moving_trunks_stage && repairs_finished &&
             pnr::movingSourcesReachedZero(route_todo.size(),
                                           moving_deferred_todo.size() +
                                               moving.source_retry_todo.size(),
@@ -10763,19 +10448,19 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                      fanout_route_todo.size());
         }
 
-        if (route_todo.empty() && !fanout_stage && !moving_stage &&
+        if (repairs_finished && route_todo.empty() && !fanout_stage && !moving_stage &&
             !moving_trunks_completed)
         {
             start_moving_trunks_after_pass = true;
         }
 
-        else if (route_todo.empty() && !fanout_stage && !moving_stage &&
+        else if (repairs_finished && route_todo.empty() && !fanout_stage && !moving_stage &&
                  !fanout_route_todo.empty())
         {
             start_fanout_after_pass = true;
         }
 
-        if (moving_trunks_completed && route_todo.empty() &&
+        if (repairs_finished && moving_trunks_completed && route_todo.empty() &&
             fanout_route_todo.empty() && !moving_stage &&
             (!moving_destination_todo.empty() || !moving_deferred_todo.empty()))
         {
@@ -10962,25 +10647,13 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 "low_progress={}, low_progress_now={}, blocked={}, "
                 "basic_no_net_progress={}, "
                 "fanout_no_completion={}, fanout_no_completion_exhausted={}, "
-                "focus_exhausted={}, unfocused_exhausted={}, "
-                "no_completion_exhausted={}, focus_no_completion_exhausted={}, "
-                "no_completion_passes={}, focus_limit={}, moving_passes={}, "
-                "placement_passes={}, focus='{}', pending={}, "
-                "fanout_deferred={}, "
+                "pending={}, fanout_deferred={}, "
                 "moving_deferred={}, fanout_stage={}, moving_stage={}, "
                 "next_fanout={}, next_moving={}",
                 pass + 1, stage_pass, stage_name, low_progress_passes,
                 route_low_progress_this_pass, route_blocked_this_pass,
                 basic_no_net_progress_passes, fanout_no_completion_passes,
-                fanout_no_completion_exhausted, focus_pass_exhausted,
-                unfocused_moving_pass_exhausted,
-                unfocused_moving_no_completion_exhausted,
-                focus_moving_no_completion_exhausted,
-                moving.no_completion_passes, moving_focus_pass_limit,
-                moving.passes, moving.placement_passes,
-                moving_focus_inst ? moving_focus_inst->makeName(FULL_NAME_LIMIT)
-                                  : std::string{},
-                pending_route_todo.size(), fanout_route_todo.size(),
+                fanout_no_completion_exhausted, pending_route_todo.size(), fanout_route_todo.size(),
                 moving_deferred_todo.size(), fanout_stage, moving_stage,
                 start_fanout_after_pass, start_moving_after_pass);
             PNR_LOG1(
@@ -11297,7 +10970,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                      first_task.to_port);
         }
 
-        if (fanout_blocked_with_unfinished && !route_stage_watchdog_expired &&
+        if (repairs_finished && fanout_blocked_with_unfinished && !route_stage_watchdog_expired &&
             !task_failed_this_pass)
         {
             const RouteTask &first_task = route_todo.front();
@@ -11402,7 +11075,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                     std::chrono::steady_clock::now() -
                     stage_wall_starts[pass_stage_index])
                     .count(),
-                pass_stage_timeout_seconds, !route_todo.empty());
+                pass_stage_timeout_seconds,
+                !route_todo.empty() || !repair_restart_todo.empty());
         if (stage_timeout_reached)
             fail_stage_timeout(pass_stage_index);
         else if (route_stage_watchdog_expired)
@@ -11423,7 +11097,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 pass_stage_index == FANOUT_STAGE_INDEX, fanout_timeout_handoff,
                 route_stage_watchdog_expired) ||
             (task_failed_this_pass && pass_stage_index == FANOUT_STAGE_INDEX);
-        if (basic_stage_handoff)
+        if (repairs_finished && basic_stage_handoff)
         {
             const size_t unfinished_basic = route_todo.size();
             if (basic_congestion_handoff)
@@ -11461,7 +11135,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                      unfinished_basic, fanout_route_todo.size());
         }
 
-        else if (fanout_budget_handoff)
+        else if (repairs_finished && fanout_budget_handoff)
         {
             const size_t deferred_fanout_tasks = pnr::deferFanoutTimeoutTasks(
                 fanout_route_todo, moving_destination_todo,
@@ -11738,15 +11412,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             }
         }
 
-        if (start_moving_after_pass && moving_trunks_stage)
-        {
-            moving.relocate_next = true;
-            low_progress_passes = 0;
-            moving.no_completion_passes = 0;
-            stage_pass = 0;
-            start_moving_after_pass = false;
-        }
-
         if (start_moving_after_pass)
         {
             bool entering_moving_stage = !moving_stage || moving_trunks_stage;
@@ -11911,38 +11576,16 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             fanout_route_todo.empty() && moving_destination_todo.empty() &&
             moving_deferred_todo.empty() && moving.source_retry_todo.empty() &&
             moving_focus_inst == nullptr;
-        if (all_route_queues_empty && tech)
-        {
-            size_t audited =
-                collectIncompleteRouteTasks(tech->design, route_todo);
-            if (audited != 0)
-            {
-                moving_trunks_stage = false;
-                moving_stage = true;
-                fanout_stage = false;
-                fanout_preemption_enabled = true;
-                moving.relocate_next = false;
-                low_progress_passes = 0;
-                moving.no_completion_passes = 0;
-                stage_pass = 0;
-                PNR_LOG1(
-                    "ROUT",
-                    "routeDesign final binding audit requeued {} incomplete "
-                    "ordinary physical routes",
-                    audited);
-            }
-
-        }
+        if (all_route_queues_empty && tech &&
+            collectIncompleteRouteTasks(tech->design, route_todo) != 0)
+            failRouting(&route_todo.front(), "routing finished with an incomplete binding");
 
         bool scheduler_can_continue =
             route_todo.empty() || active_this_pass > 0 ||
             route_todo.size() < before || changed_this_pass > 0 ||
             (fanout_stage &&
              fanout_low_progress_attempts < route_todo.size() * 16) ||
-            pnr::focusedMovingMayRetryInactivePass(
-                moving_focus_inst != nullptr, focus_retry_window_exhausted) ||
-            pnr::movingRelocationSatisfiesProgress(moving_stage,
-                                                   moving.relocate_next) ||
+            !repair_restart_todo.empty() || start_moving_trunks_after_pass ||
             start_fanout_after_pass || start_moving_after_pass;
         if (!scheduler_can_continue)
         {
@@ -11966,8 +11609,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             moving.source_retry_todo.size());
     }
 
-    if (!pending_route_todo.empty() || !constant_repair_todo.empty() || !fanout_route_todo.empty() ||
-        !moving_destination_todo.empty() || !moving_deferred_todo.empty() ||
+    if (!pending_route_todo.empty() || !repair_restart_todo.empty() ||
+        !constant_repair_todo.empty() || !fanout_route_todo.empty() || !moving_destination_todo.empty() || !moving_deferred_todo.empty() ||
         !moving.source_retry_todo.empty())
     {
         failRouting(firstUnfinishedTask(moving),
@@ -12195,7 +11838,7 @@ void RouteDesign::recurseDrawDesign(rtl::Inst &inst, RegBunch *bunch,
 // RouteDesign::collectMovingSourceTasks(), RouteDesign::collectRouteTasks(), RouteDesign::indexSourceRoute(),
 // RouteDesign::driverMoving(), RouteDesign::movingSourceNeedsRelocation(),
 // RouteDesign::movingSourceSeedPending(), RouteDesign::normalizeMovingQueue(),
-// RouteDesign::performMovingRelocation(), RouteDesign::preemptGroundingTerminal(),
+// RouteDesign::routeMovingConnections(), RouteDesign::preemptGroundingTerminal(),
 // RouteDesign::preemptTakeoff(), RouteDesign::prepareRouteTaskEndpoints(), RouteDesign::routeDesign(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeTaskBatch(), RouteDesign::routeTaskIsComplete(),
 // RouteDesign::scheduleOneSeedPerSource(), RouteDesign::sourceTreeHasCompleteExit(),
@@ -12219,7 +11862,7 @@ std::string pnr::sourceRouteKey(const rtl::Inst *inst, const std::string &port)
 // Merge an existing task's state or append the new task to the queue.
 // Called by RouteDesign::collectMovingSourceTasks(), RouteDesign::sinkMoving(),
 // RouteDesign::moveUnfinishedTrunk(), RouteDesign::driverMoving(), RouteDesign::movingInputTasks(),
-// RouteDesign::normalizeMovingQueue(), RouteDesign::performMovingRelocation(), RouteDesign::routeDesign(),
+// RouteDesign::normalizeMovingQueue(), RouteDesign::routeMovingConnections(), RouteDesign::routeDesign(),
 // RouteDesign::scheduleOneSeedPerSource(), RouteDesign::unrouteSourceTree(),
 // collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks().
 // Task identity and retry state must be compared against individual queue entries.

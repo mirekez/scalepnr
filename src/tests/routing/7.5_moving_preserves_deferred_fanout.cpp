@@ -25,19 +25,18 @@ void case75()
     auto &router = mesh.router;
     router.moving_stage = true;
     router.route_todo.push_back(trigger);
-    router.moving_deferred_todo.push_back(branch);
+    router.route_todo.push_back(branch);
     pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    int low_progress = 0;
     require(branch_net.routes.empty(), "deferred branch already has a physical binding");
-    router.performMovingRelocation(moving, low_progress, reports, [](const char *) {});
+    router.routeMovingConnections(moving, reports);
     require(focus.coord == selected, "the trigger did not relocate the deferred branch's driver");
     expectPath(mesh.route(trigger), input_path);
-    require(router.moving_deferred_todo.size() == 1 &&
-                router.moving_deferred_todo.front().to == &load,
-            "moving the driver erased the pending Fanout before its first route attempt");
-    require(router.routeNetTask(router.moving_deferred_todo.front()),
-            "the preserved branch could not route from its relocated driver");
+    require(router.routeTaskIsComplete(branch) &&
+                reports[pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX].attempted == 1 &&
+                router.route_todo.empty() && router.moving_deferred_todo.empty() &&
+                router.pending_route_todo.empty(),
+            "moving the driver left an unbound output for a separate scheduler attempt");
     expectPath(mesh.route(branch), output_path);
     mesh.audit();
 }

@@ -515,6 +515,13 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             {
                 ++result.probe_calls;
                 accepted = docking->tryDriver(tile, source->src, takeoff);
+                RouteSearchBudget::expired(root_budget);
+                if (docking->searchStopped())
+                {
+                    stopped = true;
+                    retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
+                    return true;
+                }
                 debug_probe(decisions, tile, source->src, accepted);
             }
 

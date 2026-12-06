@@ -39,7 +39,8 @@ void case22AttemptBudget()
     {
         if (tile.coord == relay && delay_relay)
         {
-            std::this_thread::sleep_for(1100ms);
+            if (!cancel_on_relay)
+                std::this_thread::sleep_for(1100ms);
             stage_cancelled = cancel_on_relay;
             return false;
         }
@@ -53,24 +54,33 @@ void case22AttemptBudget()
         return true;
     };
 
+    const auto expect_timeout = [](auto &&search)
+    {
+        try
+        {
+            search();
+        }
+        catch (const std::runtime_error &error)
+        {
+            return std::string_view(error.what()).starts_with("routing failed: search timeout");
+        }
+
+        return false;
+    };
+    // Recognize the hard routing error raised by a timed search.
+    // Called by the forward, Moving, LOCAL and typed search cases below.
+
     pnr::TraceRouteForward trace;
     trace.docking = &docking;
+    const auto run = [&] { return trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0); };
     {
         pnr::RouteDesign::BlockingRouteRepair attempt(mesh.router, requester, true);
         pnr::route_detail::TaskCongestionDiagnostic enclosing(mesh.router, requester, "outer request");
         pnr::route_detail::TaskCongestionDiagnostic active(mesh.router, task, "active trace");
         std::this_thread::sleep_for(1100ms);
         require(!mesh.router.routeStageSearchCancelled(), "Moving inherited an elapsed-time budget");
-        require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
-                "trace continued across the relay after the root deadline");
-        require(trace.timed_out && !trace.cancelled && !trace.budget_exhausted && trace.expanded > 0,
-                "root expiration was lost or reported as state exhaustion");
-        require(trace.fragments.empty() && sink_probes == 0,
-                "timed-out trace reached the terminal or retained a prefix");
-        delay_relay = false;
-        require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0) &&
-                    !trace.timed_out && !trace.cancelled && sink_probes == 1,
-                "a new search root inherited the previous timeout");
+        require(expect_timeout(run) && sink_probes == 0 && mesh.router.route_stage_failed,
+                "trace continued or returned an ordinary failure after its deadline");
         const auto reports = [&](std::string_view route, std::string_view operation)
         {
             return std::ranges::count_if(mesh.router.failure_decisions, [&](const std::string &line)
@@ -85,11 +95,10 @@ void case22AttemptBudget()
                 "expiration lost or repeated the enclosing request's CPU record");
     }
 
+    delay_relay = false;
     delay_grounding = true;
-    require(!trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0),
+    require(expect_timeout(run) && sink_probes == 1,
             "trace accepted Grounding after the root deadline");
-    require(trace.timed_out && !trace.cancelled && trace.fragments.empty() && sink_probes == 2,
-            "an expired Grounding retained fragments or failed to cancel");
 
     delay_grounding = false;
     delay_relay = true;
@@ -101,18 +110,20 @@ void case22AttemptBudget()
         return pnr::routeForwardToPlacement(starts, docking, 64, nullptr, {}, sink,
             nullptr, nullptr, {}, pnr::RouteSearchEngine::moving_destination, 8, true);
     };
-    // Run ordered Moving anchors with one state allowance and separate elapsed timers.
-    // Called for the retry and the stage cancellation control.
-    const auto second = scan();
-    require(second.success && second.anchor == 1 && !second.cancelled && sink_probes == 3,
-            "Moving skipped the second anchor after the first root's elapsed timeout");
-    expectPath(second.fragments, alternate_path);
-    mesh.audit();
+    // Run ordered Moving anchors and distinguish search timeout from stage cancellation.
+    // Called for the timeout and the stage cancellation control.
+    require(expect_timeout(scan) && sink_probes == 1,
+            "Moving tried the second anchor after a search timeout");
 
     cancel_on_relay = true;
+    docking.approach = [&](Tile &, CBNodeNameType, int, Route &)
+    {
+        return stage_cancelled ? pnr::Docking::ApproachResult::failed
+                               : pnr::Docking::ApproachResult::continue_trace;
+    };
     const auto stopped_scan = scan();
     require(!stopped_scan.success && stopped_scan.cancelled && stopped_scan.anchor == 0 &&
-                sink_probes == 3,
+                sink_probes == 1,
             "Moving tried another anchor after stage cancellation");
 
     auto &crossbar = *mesh.tile(sink).cb_type;
@@ -121,8 +132,8 @@ void case22AttemptBudget()
         std::this_thread::sleep_for(1100ms);
         return true;
     };
-    require(!pnr::localSearch(crossbar, pnr::LocalSearchDirection::input,
-                input_local, landing_node, {}, slow_local),
+    require(expect_timeout([&] { pnr::localSearch(crossbar, pnr::LocalSearchDirection::input,
+                input_local, landing_node, {}, slow_local); }),
             "LOCAL search accepted a result after its root deadline");
     require(pnr::localSearch(crossbar, pnr::LocalSearchDirection::input,
                 input_local, landing_node).has_value(),
@@ -141,11 +152,13 @@ void case22AttemptBudget()
         [](const pnr::TypedGroundingPath &, const pnr::BackwardTerminalNode &) { return true; },
         [](const pnr::TypedGroundingPath &) {}, false};
     const pnr::TypedGroundingPath root{{&mesh.tile(sink), CB_NODE_LOCAL, input_local}, nullptr};
-    require(!pnr::fastSearch(endpoint, root), "typed endpoint search accepted a result after its root deadline");
+    require(expect_timeout([&] { pnr::fastSearch(endpoint, root); }),
+            "typed endpoint search accepted a result after its root deadline");
     delay_typed = false;
     require(pnr::fastSearch(endpoint, root), "a new typed endpoint search inherited the previous timeout");
 
     mesh.audit();
+    mesh.router.route_stage_failed = false;
     mesh.router.complete_routes_only = true;
     require(mesh.router.routeNetTask(task), "a fresh routing attempt inherited the expired deadline");
     expectPath(mesh.route(task), expected);

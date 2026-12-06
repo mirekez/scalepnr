@@ -48,10 +48,8 @@ static void finishIndependentCuts(size_t stage)
     const auto &queue = mesh.router.repair_restart_todo;
     require(queue.size() == 1 && pnr::route_detail::sameRouteTask(queue.front(), blocked),
             "only the failed victim should be queued again");
-    if (moving_fanouts)
-        expectConnectedPrefix(mesh.route(blocked), closed_path, 3);
-    else
-        require(mesh.route(blocked).empty(), "Moving Trunks did not release the failed trunk");
+    require(mesh.route(blocked).empty(),
+            "failed Repair retained a trunk whose driver has no completed route");
 
     mesh.audit();
 }

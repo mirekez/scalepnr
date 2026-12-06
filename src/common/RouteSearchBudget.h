@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 
@@ -14,12 +16,17 @@
 namespace pnr
 {
 
+struct RouteSearchTimeout : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
+
 // Bound one search root and the recursive calls that use its budget.
 struct RouteSearchBudget
 {
     using SteadyClock = std::chrono::steady_clock;
     using TimeoutHandler = void (*)(std::string_view);
-    inline static thread_local TimeoutHandler report_active_task = nullptr;
+    inline static thread_local TimeoutHandler report_timeout = nullptr;
 
     explicit RouteSearchBudget(std::string_view engine)
         : engine(engine)
@@ -57,14 +64,16 @@ struct RouteSearchBudget
             {
                 std::fprintf(stderr, "ROUTE_SEARCH_TIMEOUT engine=%.*s limit_ms=1000\n",
                              static_cast<int>(budget->engine.size()), budget->engine.data());
-                if (report_active_task)
-                    report_active_task("ROUTE_SEARCH_TIMEOUT");
+                if (report_timeout)
+                    report_timeout(budget->engine);
+                throw RouteSearchTimeout("routing failed: search timeout after 1 second in " +
+                                         std::string(budget->engine));
             }
         }
 
         return budget->timed_out;
     }
-    // Observe and report the first expiration without starting an idle attempt.
+    // Throw on the first expiration without starting an idle attempt.
     // Called by the recursive engines and their root result checks.
 
     // Report a timeout already observed by the search before route cleanup.
