@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "RouteSearchBudget.h"
 
 #include <chrono>
 #include <thread>
@@ -244,9 +245,18 @@ static void checkTimedOutGapDoesNotReopenBoundary(bool expire)
     // Delay the first forward expansion so the search root's timer expires.
     // Called by RouteRepair and its search engines.
     // Poll the clock while yielding the CPU to exercise an elapsed-time deadline.
-    const bool repaired = RouteRepair(*task.net, binding, cancel, DEFAULT_ROUTE_REPAIR_STATES,
-                                      30, {}, {}, {}).run(nullptr, true);
-    require(delayed == expire && repaired != expire, "a timed-out GAP opened another driver boundary");
+    bool repaired = false, threw_timeout = false;
+    try
+    {
+        repaired = RouteRepair(*task.net, binding, cancel, DEFAULT_ROUTE_REPAIR_STATES,
+                               30, {}, {}, {}).run(nullptr, true);
+    }
+    catch (const pnr::RouteSearchTimeout &)
+    {
+        threw_timeout = true;
+    }
+    require(delayed == expire && threw_timeout == expire && repaired != expire,
+            "GAP Repair failed to throw at the deadline or could not reopen a free boundary");
     if (expire)
     {
         require(hasRouteGaps(mesh.route(task)), "timed-out Repair consumed the retained GAP");
