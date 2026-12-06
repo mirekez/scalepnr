@@ -21,13 +21,12 @@ void takeoff_dst_deadends_regression();
 #include <vector>
 
 void numeric_transit_annotations_regression();
-void gap_repair_device_regression(bool bind_device);
+void partial_preemption_regressions();
 void route_owner_query_regressions();
 void fanout_trunk_handoff_regression(bool repair_control);
 void fanout_takeoff_handoff_regression(bool repair_control);
 void fanout_local_trunk_regression(bool blocked);
 void basic_transit_local_regression(int mode);
-void fanoutWindowReplay();
 void fixed_endpoint_routing_regression(int mode);
 void fixed_endpoint_preemption_regression(bool movable_owner);
 void fanout_private_grounding_repair_regression(bool direct_input);
@@ -654,28 +653,7 @@ void grounding_skips_takeoff_and_policy_rejections()
     }
 }
 
-void grounding_preflights_all_joint_owners_and_cuts_each_binding_once()
-{
-    for (bool reject : {false, true}) {
-        TerminalCutFixture f;
-        f.type->dst_joint[20].nodes |= bit(40);
-        f.type->joint_joint[40].nodes |= bit(41);
-        f.type->joint_local[41].nodes |= bit(f.local);
-        auto& first = f.occupy(20);
-        auto& second = f.occupy(21, false, 40, 41);
-        const size_t old_size = first.driver.wires[0].size();
-        if (reject) second.net.route_protected = true;
-        const auto path = f.preempt({20, 41, 40});
- else {
-            // Check: one binding owning both joints is cut once; both joints and the DST are released.
-            require(path.dst == 20 && !leased(*f.target, 20) &&
-                    !f.target->cb.joint_busy.nodes.testBit(40) && !f.target->cb.joint_busy.nodes.testBit(41) &&
-                    f.operation->cuts.size() == 2 &&
-                    f.router.pending_route_todo.empty(),
-                "grounding lost a multi-node owner or failed to release the complete terminal");
-        }
-    }
-}
+
 
 
 
@@ -1453,9 +1431,6 @@ int main(int argc, char **argv)
 
 
 
-        if (argc > 1 && std::string(argv[1]) == "window_replay") {
-            fanoutWindowReplay(); return 0;
-        }
 
 
 
@@ -1527,11 +1502,7 @@ int main(int argc, char **argv)
             return 0;
         }
 
-        if (argc > 1 && (std::string(argv[1]) == "gap_device_default" ||
-                         std::string(argv[1]) == "gap_device_explicit")) {
-            gap_repair_device_regression(std::string(argv[1]) == "gap_device_explicit");
-            return 0;
-        }
+
         if (argc > 1 && std::string(argv[1]) == "owner_query") {
             route_owner_query_regressions();
             return 0;
@@ -1772,7 +1743,6 @@ int main(int argc, char **argv)
         
         
         grounding_skips_takeoff_and_policy_rejections();
-        grounding_preflights_all_joint_owners_and_cuts_each_binding_once();
         
         
         

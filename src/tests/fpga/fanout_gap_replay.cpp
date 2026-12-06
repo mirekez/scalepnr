@@ -44,66 +44,11 @@ void require(bool ok, const char *message) {
 bool same(Coord a, Coord b) { return a.x == b.x && a.y == b.y; }
 
 // Capture existing production diagnostics; restore caller settings on failure.
-struct SourceRepairTrace {
-  char path[64]="/tmp/scalepnr-source-repair-XXXXXX";
-  std::map<std::string,std::string> old;
-  explicit SourceRepairTrace(const std::string &net) {
-    int fd=mkstemp(path);
-    require(fd>=0,"cannot create source-repair trace"); close(fd);
-    for (const char *key:{"SCALEPNR_AUDIT_SOURCE_REACHABILITY","SCALEPNR_SOURCE_REACHABILITY_LOG"})
-      if (const char *value=std::getenv(key)) old[key]=value;
-    setenv("SCALEPNR_AUDIT_SOURCE_REACHABILITY",net.c_str(),1);
-    setenv("SCALEPNR_SOURCE_REACHABILITY_LOG",path,1);
-  }
-  ~SourceRepairTrace() {
-    for (const char *key:{"SCALEPNR_AUDIT_SOURCE_REACHABILITY","SCALEPNR_SOURCE_REACHABILITY_LOG"}) {
-      auto it=old.find(key);
-      if(it==old.end()) unsetenv(key); else setenv(key,it->second.c_str(),1);
-    }
-    unlink(path);
-  }
-};
 
-struct RepairDecisionTrace {
-  std::FILE *file=std::tmpfile();
-  int saved=dup(STDERR_FILENO);
-  bool had_setting=std::getenv("SCALEPNR_DEBUG_ROUTE_REPAIR")!=nullptr;
-  std::string old=had_setting?std::getenv("SCALEPNR_DEBUG_ROUTE_REPAIR"):"";
-  RepairDecisionTrace() {
-    require(file && saved>=0,"cannot capture repair decisions");
-    std::fflush(stderr);
-    require(dup2(fileno(file),STDERR_FILENO)>=0,"cannot redirect repair decisions");
-    setenv("SCALEPNR_DEBUG_ROUTE_REPAIR","1",1);
-  }
-  ~RepairDecisionTrace() {
-    std::fflush(stderr); dup2(saved,STDERR_FILENO); close(saved); std::fclose(file);
-    if(had_setting) setenv("SCALEPNR_DEBUG_ROUTE_REPAIR",old.c_str(),1);
-    else unsetenv("SCALEPNR_DEBUG_ROUTE_REPAIR");
-  }
-  std::string read() {
-    std::fflush(stderr); std::rewind(file);
-    std::string text; char buffer[4096];
-    while(size_t n=std::fread(buffer,1,sizeof(buffer),file)) text.append(buffer,n);
-    return text;
-  }
-};
 
-struct GapFailureTrace {
-  std::ostringstream output;
-  std::streambuf *saved = nullptr;
-  bool had_setting = std::getenv("SCALEPNR_DEBUG_GAP_FAILURE_NET") != nullptr;
-  std::string old = had_setting ? std::getenv("SCALEPNR_DEBUG_GAP_FAILURE_NET") : "";
-  explicit GapFailureTrace(const char *route) {
-    setenv("SCALEPNR_DEBUG_GAP_FAILURE_NET", route, 1);
-    saved = std::cout.rdbuf(output.rdbuf());
-  }
-  ~GapFailureTrace() {
-    std::cout.rdbuf(saved);
-    if (had_setting) setenv("SCALEPNR_DEBUG_GAP_FAILURE_NET", old.c_str(), 1);
-    else unsetenv("SCALEPNR_DEBUG_GAP_FAILURE_NET");
-  }
-  std::string read() const { return output.str(); }
-};
+
+
+
 
 // Numeric replay of the two-state failed repair recorded in Example 1.
 // Preserve the victim's six paths, cut boundaries, outgoing choices and busy
@@ -422,154 +367,10 @@ struct Fixture {
     terminal(r,{12,32},260,97); install(162539,std::move(r));
   }
 
-  // A short owner route supplies a captured foreign transit or takeoff.
-  // Partial owners have a genuine retained prefix, GAP and downstream island.
-  void owner(int id, Coord from, int local, int src, Coord to, int dst,
-             bool partial, bool takeoff = false, int copies = 1, bool extend = false) {
-    const int tag = ++auxiliary;
-    auto &s = signal(id);
-    const Coord origin = s.sinks.empty() ? Coord{2,tag}
-        : s.sinks.front().wires.front().front().from;
-    Route base;
-    if (takeoff) base.push_back(pin(from,local,true));
-    else {
-      base = {pin(origin,3000,true), edge(origin,{3,tag},3000,3000+tag,3001,0)};
- else base.push_back(edge({3,tag},from,3001,3002,local));
-    }
-    base.push_back(edge(from,to,local,src,dst,takeoff ? 0 : 1));
-    if (extend) {
-      base.push_back(edge(to,{5,tag},dst,3300,3301));
-      to={5,tag}; dst=3301;
-    }
-    for (int i=0;i<copies;++i) {
-      Route r=base;
-      terminal(r,to,dst,3100+tag*4+i);
-      install(id,std::move(r));
-    }
-  }
-
-  void blockers() {
-    owner(163828,{16,28},150,193,{16,25},193,false,true);
-    owner(162752,{16,28},1025,242,{16,27},246,false);
-    owner(162401,{16,28},3846,247,{16,27},241,false);
-    owner(163546,{16,28},261,256,{21,28},256,false);
-    owner(162269,{16,28},977,737,{21,27},737,false);
-    owner(162269,{16,28},246,3842,{15,28},3847,true);
-    // SRC3809 at (16,28) is claimed by the actual second requester below.
-    owner(161803,{22,28},24,17,{22,29},20,true);
-    owner(162484,{22,28},150,65,{22,30},65,false,true);
-    owner(163213,{22,28},545,97,{22,34},97,false);
-    owner(163981,{22,28},817,161,{22,21},161,true);
-    owner(161776,{22,28},1029,193,{22,25},193,false);
-    owner(164370,{22,28},977,242,{22,27},246,true);
-    owner(161893,{22,28},3809,256,{25,28},256,false);
-    owner(166407,{22,28},261,258,{25,28},262,false);
-    owner(166556,{22,28},154,545,{25,29},545,false,true);
-    owner(163213,{22,28},545,737,{25,27},737,false);
-    owner(166412,{22,28},65,817,{26,32},817,false);
-    owner(161652,{22,28},193,977,{26,23},977,true);
-    owner(166408,{22,28},161,1027,{32,28},1029,false);
-    owner(162184,{26,28},1025,17,{26,29},20,true,false,4);
-    owner(162366,{16,32},3377,3617,{15,33},3617,true);
-    owner(162184,{21,28},3847,3617,{16,29},3617,true);
-    edge({16,28},{22,28},242,1026,1025);
-    edge({22,28},{26,28},1025,1026,1025);
-    edge({22,28},{16,32},1025,3377,3377);
-    edge({22,28},{21,28},1025,3842,3847);
-    // Busy choices still need the exact incoming DST's topology arcs.
-    for (int src : {193,242,247,256,737,3809,3842})
-      tile({16,28}).cb_type->dst_src[242].nodes.setBit(src);
-    for (int src : {17,65,97,161,193,242,256,258,545,737,817,977,1027})
-      tile({22,28}).cb_type->dst_src[1025].nodes.setBit(src);
-  }
-
-  // Exact additional arcs observed by the full-device, input-preserving
-  // source audit. No occupancy is removed, no new physical jumps invented.
-  // The two LOCALs are routing intermediates, not newly created cell pins.
-  void real_bypasses() {
-    // Reuse the existing source tree through (25,34)/DST819, then reconnect
-    // the first retained gap end. The first three physical hops already exist.
-    name({25,34},fpga::CB_NODE_LOCAL,165);
-    tile({25,34}).cb_type->dst_local[819].nodes.setBit(165);
-    edge({25,34},{15,34},165,3078,3079,0);
-    edge({15,34},{4,34},3079,3078,3079);
-    edge({4,34},{4,35},3079,3617,545);
-    edge({4,35},{11,31},545,977,977);
-    edge({11,31},{15,27},977,977,977);
-    edge({15,27},{15,25},977,247,241);
-
-    // Separate complete source-to-sink alternative: ten physical hops, using
-    // a free source exit and the already-reserved sink LOCAL106.
-    edge({25,28},{36,28},149,1025,1028,0);
-    edge({36,28},{36,25},1028,192,192);
-    edge({36,25},{25,25},192,3072,3077);
-    edge({25,25},{15,25},3077,3072,3077);
-    name({15,25},fpga::CB_NODE_LOCAL,178);
-    tile({15,25}).cb_type->dst_local[3077].nodes.setBit(178);
-    edge({15,25},{11,30},178,3376,3376,0);
-    edge({11,30},{4,30},3376,3074,3072);
-    edge({4,30},{4,23},3072,161,161);
-    edge({4,23},{11,19},161,977,977);
-    edge({11,19},{12,18},977,737,737);
-    edge({12,18},{12,17},737,242,246);
-    tile({12,17}).cb_type->dst_local[246].nodes.setBit(106);
-    rebuild();
-  }
-
+  // Refresh numeric connectivity after wiring a synthetic Crossbar.
+  // Called by the endpoint and deadend cases before starting search.
+  // Each Tile owns a distinct test Crossbar type.
   void rebuild() { for (auto &cb : device.cb_types) cb.rebuildOutgoingSrcs(); }
-
-  void cut(const std::vector<fpga::RouteCutNode> &cuts, int requester, Route replacement,
-           size_t expected_victims) {
-    rebuild();
-    const auto victims=fpga::findNetRouteCutVictims(cuts);
-    require(victims.size()==expected_victims,"cut affected unexpected route dependencies");
-    const auto released=fpga::previewNetRouteCuts(victims,cuts,true);
-    if (released.empty()) {
-      std::ostringstream details;
-      for (const auto &v : victims) fpga::dumpNetRouteHistory(*v.net,details);
-      throw std::runtime_error("cut had no validated release footprint for requester " +
-          std::to_string(requester) + "\n" + details.str());
-    }
-))
-      throw std::runtime_error("requester " + std::to_string(requester) +
-          " cannot take the released transit");
-    require(fpga::isRouteComplete(install(requester,std::move(replacement))),
-            "requester was left unfinished");
-  }
-
-  // Reproduce the raw whole-CB cuts that form the replay starting routes.
-  // Used by the captured Fanout gap fixture before exercising repair.
-  void preempt() {
-    // First cut: release two transit CBs and keep the sink's Grounding CB.
-    Route r{pin({12,13},3200,true),edge({12,13},{12,14},3200,3200,3201,0),
-            edge({12,14},{12,15},3201,16,19)};
-    terminal(r,{12,15},19,3202);
-    cut({{{12,14},fpga::CB_NODE_SRC,16},{{12,15},fpga::CB_NODE_DST,19}},
-        94436,std::move(r),1);
-    require(signal(162539).sinks[2].wires.front().size()==17,"first cut differs from replay");
-    // A second victim of the same four-resource cut, already partial, owns SRC20.
-    owner(93635,{15,27},1027,20,{15,28},24,true,false,1,true);
-    const Wire origin=signal(162184).sinks.front().wires.front().front();
-    r={origin,edge(origin.from,{17,29},origin.local,3400,3401,0),
-       edge({17,29},{16,28},3401,3200,3616),
-       edge({16,28},{15,27},3616,3809,3809),edge({15,27},{15,28},3809,20,24)};
-    terminal(r,{15,28},24,3202);
-    cut({{{16,28},fpga::CB_NODE_SRC,3809},{{15,27},fpga::CB_NODE_DST,3809},
-         {{15,27},fpga::CB_NODE_SRC,20},{{15,28},fpga::CB_NODE_DST,24}},
-        162184,std::move(r),2);
-    require(signal(162539).sinks[2].wires.front().size()==16,"second cut differs from replay");
-    // The final snapshot also contains a later, independently preempted sibling.
-    r={pin({12,26},3200,true),edge({12,26},{12,27},3200,3200,3201,0),
-       edge({12,27},{11,28},3201,3616,3616)};
-    terminal(r,{11,28},3616,3202);
-    cut({{{12,27},fpga::CB_NODE_SRC,3616},{{11,28},fpga::CB_NODE_DST,3616}},
-        920476,std::move(r),1);
-    r={pin({15,26},3200,true),edge({15,26},{15,27},3200,3200,3201,0),
-       edge({15,27},{15,29},3201,64,64)};
-    terminal(r,{15,29},64,3202);
-    cut({{{15,27},fpga::CB_NODE_SRC,64},{{15,29},fpga::CB_NODE_DST,64}},
-        920506,std::move(r),1);
-  }
 
   struct State {
     std::string routing;
@@ -1063,26 +864,7 @@ static void gapCostFabric(Fixture &f, int fanout, bool nearby) {
 // Called by gap_parent_work_regression().
 // Each layer has its own physical links and per-DST exit masks.
 
-struct GapCostProfile {
-  std::map<std::string, std::string> old;
-  GapCostProfile() {
-    for (const char *key : {"SCALEPNR_PROFILE_REPAIR", "SCALEPNR_FREE_SEARCH_STATES"})
-      if (const char *value = std::getenv(key))
-        old[key] = value;
-    setenv("SCALEPNR_PROFILE_REPAIR", "1", 1);
-    setenv("SCALEPNR_FREE_SEARCH_STATES", "64", 1);
-    fpga::resetRepairStatistics();
-  }
-  ~GapCostProfile() {
-    for (const char *key : {"SCALEPNR_PROFILE_REPAIR", "SCALEPNR_FREE_SEARCH_STATES"}) {
-      auto it = old.find(key);
-      if (it == old.end())
-        unsetenv(key);
-      else
-        setenv(key, it->second.c_str(), 1);
-    }
-  }
-};
+
 
 
 // End a GAP ancestry fixture at its explicitly retained DST.

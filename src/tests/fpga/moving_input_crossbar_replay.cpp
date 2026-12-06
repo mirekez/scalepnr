@@ -239,7 +239,7 @@ struct ReplayMesh
         restoreBeforeProbe(sample["state"]);
         auto &takeoff = tileAt(coord(sample["takeoff"]));
         auto &grounding = tileAt(coord(sample["grounding"]));
-        require(pnr::routeDistance(takeoff.coord, grounding.coord) >
+        require(pnr::routeSquareDistance(takeoff.coord, grounding.coord) >
                     fpga::ROUTE_DIRECTION_SWITCH_DISTANCE,
                 "captured Takeoff must start outside the five-Tile handoff");
         const auto source_locals = mask(sample["takeoff"][2]);

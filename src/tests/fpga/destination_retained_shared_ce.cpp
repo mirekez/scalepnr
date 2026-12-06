@@ -157,7 +157,7 @@ void destination_retained_shared_ce_regression(bool foreign) {
     require(!r.routeNetTask(ordinary),"ordinary tracing reused the occupied input LOCAL");
     f.auditAll();
   }
-  const bool done = r.repairMovedConnection(task);
+  const bool done = r.reuseMovedConnection(task);
   std::fprintf(stderr,"RETAINED_SHARED_CE done=%d foreign=%d continuations=%zu\n",
       done,foreign,size_t(r.route_stats.continuation_attempts));
   if(foreign) {require(!done,"borrowed a foreign CE terminal");f.auditAll();return;}

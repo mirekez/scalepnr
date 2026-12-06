@@ -21,6 +21,7 @@ void case33();
 void case34();
 void case35();
 void case36();
+void case37();
 void case41();
 void case42();
 void case43();
@@ -116,9 +117,10 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.4_io_grounding", case34},
         Test{"3.5_grounding_checks_released_joint_lease", case35},
         Test{"3.6_grounding_rechecks_exact_arrival", case36},
+        Test{"3.7_reverse_search_compact_grounding", case37},
         Test{"4.1_fixed_driver_takeoff", case41},
-        Test{"4.2_docking_driver_preemption", case42},
-        Test{"4.3_docking_driver_io", case43},
+        Test{"4.2_driver_takeoff_preemption", case42},
+        Test{"4.3_io_takeoff", case43},
         Test{"4.4_secondary_register_takeoff", case44},
         Test{"4.5_prepared_takeoff_local_ownership", case45},
         Test{"4.6_fixed_takeoff_skips_disconnected_anchors", case46},
@@ -176,7 +178,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.11_moving_uses_takeoff_freed_by_driver_move", case811},
         Test{"8.12_moving_cuts_transit_of_detached_input", case812},
         Test{"8.13_moving_uses_ingress_freed_by_grounding", case813},
-        Test{"9.1_const_repair_during_preemption", case91},
+        Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
         Test{"11.1_clock_repair_batches_released_branches", case111},

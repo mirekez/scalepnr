@@ -113,124 +113,10 @@ struct Fixture {
         throw std::runtime_error(report.str());
     }
   }
-  void cut(int x, int src) {
-    std::vector<fpga::RouteCutNode> nodes{{{x,0},src==33 ? fpga::CB_NODE_JOINT : fpga::CB_NODE_SRC,src}};
-    auto victims = fpga::findNetRouteCutVictims(nodes);
-    const auto preview = fpga::previewNetRouteCuts(victims,nodes,true);
-    check(!preview.empty(),"partial cut has no release preview");
-    check(std::none_of(preview.begin(),preview.end(),[](auto &n) {
-      return n.type == fpga::CB_NODE_LOCAL;
-    }),"partial preview releases a reserved endpoint pin");
-    check(fpga::unrouteNetRoutesFromNodes(victims,nodes,true),"partial transit cut failed");
-  }
+
 };
 
-void shared_hole_preserves_and_repairs_fanouts(bool preserved = false,
-                                            bool bind_device = false) {
-  Fixture f;
-  f.net.pnr_preserved = preserved;
-  f.driver.outline.fixed = f.driver.pnr_completed = preserved;
-  for (auto& sink : f.sinks) sink.outline.fixed = sink.pnr_completed = preserved;
-  std::vector<std::vector<fpga::Wire>> unaffected;
-  for (size_t i = 8; i < f.sinks.size(); ++i) unaffected.push_back(f.sinks[i].wires[0]);
-  f.audit();
-  rtl::Inst requester, request_driver;
-  requester.tile.set(&f.device.tile_grid[1]);
-  request_driver.tile.set(&f.device.tile_grid[5]);
-  Referable<rtl::Net> request_net;
-  pnr::RouteDesign router;
-  // Unbound repair must not dereference a null device for an optional reverse
-  // proof; the bound case must repair the same eight gaps with that proof.
-  if (bind_device) router.fpga = &f.device;
-  check((router.fpga != nullptr) == bind_device, "unexpected repair device binding");
-  router.preserve_routes = preserved;
-  f.cb->dst_joint[201].nodes.setBit(33);
-  f.cb->joint_local[33].nodes.setBit(80);
-  const auto request_takeoff = f.edge({0,1}, {1,0}, 301, 101, 201, 0);
-  f.cb->rebuildOutgoingSrcs();
-  pnr::RouteDesign::RouteTask request_task{.from=&request_driver,.to=&requester,.net=&request_net,
-      .from_port="OUT",.to_port="IN",.net_name="request_719"};
-  router.fanout_stage = true;
-  pnr::RouteDesign::ActiveRouteRequest repair(router, request_task, false);
-  const auto grounding = router.preemptGroundingTerminal(*f.device.getTile(1,0),80,
-      NodeMask{0,1} << 201,{},request_task,{201,33});
-  check(grounding.dst==201 && repair.cuts.size()==8 &&
-        router.pending_route_todo.empty(),
-        "production grounding did not cut exactly the eight dependent fanouts");
-  for (size_t i=0; i<32; ++i) {
-    const auto &w=f.sinks[i].wires[0];
-    check(fpga::routeState(w) == (i<8 ? fpga::RouteState::PartiallyRouted : fpga::RouteState::Routed),
-          "shared cut changed the wrong fanouts or reported disconnected sinks complete");
-    check(f.device.getTile(3,0)->cb.src_busy.nodes.testBit(400+i) &&
-          f.device.getTile(4,0)->isPinNodeLeased(600+i),"cut released a downstream fanout");
-  }
-  f.audit();
-  // A requester's grounding claims the released joint. The bypass must be
-  // found while every downstream lease and this grounding remain held.
-  fpga::Wire request; request.from=request.to={1,0}; request.local=201;
-  request.pos=1; request.joint=33;
-  fpga::Wire pin; pin.type=fpga::Wire::WIRE_TILE_PIN;
-  pin.from=pin.to={1,0}; pin.local=80; pin.setPinDirection(0);
-  auto source_pin = pin;
-  source_pin.from = source_pin.to = {0,1};
-  source_pin.local = 301;
-  source_pin.setPinDirection(1);
-  requester.wires.push_back({source_pin,request_takeoff,request,pin});
-  f.lease(requester.wires[0]);
-  fpga::attachNetRoute(request_net,requester,0,&request_driver,&requester,
-      "OUT","IN","request_719");
-  fpga::registerNetRouteTiles(request_net,requester.wires[0],0);
-  check(repair.finish(true) && router.pending_route_todo.empty() &&
-        router.fanout_route_todo.empty() && router.moving_deferred_todo.empty() &&
-        router.moving_destination_todo.empty(),
-        "the requesting connection returned with a deferred cut binding");
-  for (size_t i=0; i<32; ++i) check(fpga::isRouteComplete(f.sinks[i].wires[0]),"shared repair left a fanout disconnected");
-  check(f.device.getTile(1,0)->cb.src_busy.nodes.testBit(180) &&
-        f.device.getTile(1,1)->cb.src_busy.nodes.testBit(181),"repair did not take the bypass");
-  check(f.device.getTile(1,0)->cb.joint_busy.nodes.testBit(33) &&
-        f.device.getTile(1,0)->isPinNodeLeased(80),
-        "repair stole the requester's newly grounded path");
-  check(f.driver.tile.peer == f.device.getTile(0,0), "repair moved the fixed source");
-  size_t new_takeoff_landing_owners = 0;
-  for (size_t i = 0; i < f.sinks.size(); ++i) {
-    check(f.sinks[i].tile.peer == f.device.getTile(4,0), "repair moved a fixed sink");
-    if (i < 8) continue;
-    const auto& old = unaffected[i-8];
-    const auto& now = f.sinks[i].wires[0];
-    check(old.size() == now.size(), "repair rewrote an unaffected branch");
-    for (size_t j = 0; j < old.size(); ++j) {
-      check(old[j].type == now[j].type && old[j].from.x == now[j].from.x &&
-            old[j].from.y == now[j].from.y && old[j].to.x == now[j].to.x &&
-            old[j].to.y == now[j].to.y && old[j].local == now[j].local &&
-            old[j].jump == now[j].jump && old[j].dst == now[j].dst &&
-            old[j].joint == now[j].joint && old[j].joint2 == now[j].joint2,
-            "repair changed an unaffected branch's geometry");
-      const bool keeps_ownership = old[j].shared == now[j].shared &&
-          old[j].owns_dst == now[j].owns_dst && old[j].owns_landing == now[j].owns_landing;
-      const bool takes_shared_landing = j == 1 && old[j].shared &&
-          old[j].owns_dst == now[j].owns_dst && !old[j].owns_landing && now[j].owns_landing;
-      if (!keeps_ownership && !takes_shared_landing)
-        throw std::runtime_error("repair changed shared claims on branch " + std::to_string(i) +
-            " fragment " + std::to_string(j) + " SRC " + std::to_string(now[j].jump) +
-            " shared " + std::to_string(old[j].shared) + "->" + std::to_string(now[j].shared) +
-            " DST " + std::to_string(old[j].owns_dst) + "->" + std::to_string(now[j].owns_dst) +
-            " destination DST " + std::to_string(old[j].owns_landing) + "->" + std::to_string(now[j].owns_landing));
-      new_takeoff_landing_owners += takes_shared_landing;
-    }
-  }
-  check(new_takeoff_landing_owners <= 1,
-        "repair gave the old Takeoff landing to multiple survivors");
-  for (auto& tile : f.device.tile_grid) {
-    std::ostringstream proof;
-    const auto audit = fpga::auditTileCongestion(tile, proof, {&f.net, &request_net});
-    check(!audit.orphan_leases && !audit.missing_leases &&
-          !audit.missing_registrations && !audit.stale_registrations,
-          "repair left incorrect congestion ownership");
-  }
-  // Remove the synthetic requester, then audit the victim alone.
-  fpga::unrouteNet(request_net);
-  f.audit();
-}
+
 // Repair the eight affected fanouts while preserving every unaffected path and its live leases.
 // Called by the partial preemption, preserved route and optional device regressions.
 
@@ -400,15 +286,9 @@ void route_owner_query_regressions() {
   f.audit();
 }
 
-
-
-
-
-// Ordinary gap repair started requesting a reverse index for blocked ingress.
-// A standalone router has an optional device pointer, while these real routes
-// already belong to Device::current(). Only the default-pointer case crashed.
-// Both controls must repair all eight cut fanouts, preserve the other 24,
-// retain the requester's Grounding, keep fixed endpoints, and audit all leases.
-void gap_repair_device_regression(bool bind_device) {
-  shared_hole_preserves_and_repairs_fanouts(true,bind_device);
+// Validate distributed source handling without displacing ordinary fanouts.
+// Called by the main preemption suite and its partial-route test entry.
+void partial_preemption_regressions()
+{
+    distributed_local_preserves_transit_fanouts();
 }

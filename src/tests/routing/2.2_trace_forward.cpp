@@ -63,7 +63,6 @@ void checkMultiLocalTrace(bool fanout, bool connected)
     mesh.finalize();
     const auto trace_before = work(Engine::trace_forward);
     const auto docking_before = work(Engine::backward_join);
-    const auto repair_before = work(Engine::repair_fast) + work(Engine::repair_full);
     const bool routed = fanout ? mesh.router.routeFanoutTask(task)
                                : mesh.router.routeNetTask(task);
     require(work(Engine::trace_forward) > trace_before &&
@@ -84,8 +83,6 @@ void checkMultiLocalTrace(bool fanout, bool connected)
     else
         require(work(Engine::backward_join) == docking_before,
                 "the disconnected trace started Grounding");
-    require(work(Engine::repair_fast) + work(Engine::repair_full) == repair_before,
-            "the ordinary trace started GAP Repair");
     mesh.audit();
 }
 
@@ -218,8 +215,8 @@ void checkOccupiedFanoutTakeoffLanding(FanoutGrounding grounding)
     else
     {
         require(router.route_stats.preempt_success == 1, "the requesting Fanout did not cut the exact Takeoff");
-        require(router.routeTaskIsComplete(victim.task) || router.repairRestartQueued(victim.task),
-                "the cut transit was neither repaired nor queued");
+        require(router.routeTaskIsComplete(victim.task),
+                "the displaced transit did not have a complete replacement");
     }
     require(router.route_stats.route_searches - searches_before == 1,
             "Fanout traced other branches before the exact first hop");

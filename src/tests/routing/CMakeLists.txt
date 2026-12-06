@@ -15,9 +15,10 @@ set(routing_engine_cases
     3.4_io_grounding
     3.5_grounding_checks_released_joint_lease
     3.6_grounding_rechecks_exact_arrival
+    3.7_reverse_search_compact_grounding
     4.1_fixed_driver_takeoff
-    4.2_docking_driver_preemption
-    4.3_docking_driver_io
+    4.2_driver_takeoff_preemption
+    4.3_io_takeoff
     4.4_secondary_register_takeoff
     4.5_prepared_takeoff_local_ownership
     4.6_fixed_takeoff_skips_disconnected_anchors
@@ -75,7 +76,7 @@ set(routing_engine_cases
     8.11_moving_uses_takeoff_freed_by_driver_move
     8.12_moving_cuts_transit_of_detached_input
     8.13_moving_uses_ingress_freed_by_grounding
-    9.1_const_repair_during_preemption
+    9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
     11.1_clock_repair_batches_released_branches

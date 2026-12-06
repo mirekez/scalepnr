@@ -391,11 +391,6 @@ void nearby_source_routes_by_reverse_grounding()
 
 void routing_retries_parent_after_blocked_docking_endpoint()
 {
-    require(pnr::shouldTryDocking(3, 2, 5) && pnr::shouldTryDocking(4, 5, 5),
-        "routing did not try RouteEndpoints as soon as it entered the window");
-    require(pnr::shouldTryDocking(0, 4, 5) && pnr::shouldTryDocking(0, 5, 5) &&
-            !pnr::shouldTryDocking(0, 6, 5) && !pnr::shouldTryDocking(1, 6, 5),
-        "routing skipped nearby source-local RouteEndpoints or tried outside the window");
 
     auto run_mode = [&](pnr::RouteDesign::RouteTaskMode mode, bool moving) {
         constexpr int width = 10;

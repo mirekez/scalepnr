@@ -412,42 +412,9 @@ void blocked_fanout_continuation_retries_from_its_parent()
         "exhausted shared root did not advance to another branch");
 }
 
-void fanout_seed_repair_has_bounded_basic_window()
-{
-    // The initial Basic stage is governed by its cumulative stage budget and
-    // must not inherit the shorter nested Fanout repair limit.
-    require(!pnr::fanoutSeedRepairPassesExhausted(false, 100, 5),
-        "initial Basic routing inherited the Fanout repair pass limit");
 
-    // A demoted source seed gets two complete recursion windows before its
-    // unresolved tree is conserved for Moving.
-    require(!pnr::fanoutSeedRepairPassesExhausted(true, 9, 5)
-            && pnr::fanoutSeedRepairPassesExhausted(true, 10, 5),
-        "Fanout seed repair did not stop after two recursion windows");
-}
 
-void failed_near_target_docking_keeps_normal_suffix_depth()
-{
-    // A route already in the grounding window still needs the normal suffix
-    // depth when docking is blocked, so it can route around local congestion.
-    require(pnr::suffixDepthBeforeDocking(3, 5, 5) == 5,
-        "near-target route lost its normal suffix depth");
-    require(pnr::suffixDepthBeforeDocking(5, 5, 5) == 5,
-        "docking-window boundary shortened its bounded suffix");
 
-    // Outside the docking window, normal bounded incremental routing is unchanged.
-    require(pnr::suffixDepthBeforeDocking(6, 5, 5) == 5,
-        "far route unexpectedly shortened its bounded suffix");
-
-    require(pnr::shouldTryDocking(3, 1, 5),
-        "near-target arrival did not try RouteEndpoints before ordinary expansion");
-    // Short routes may start reverse Grounding at depth zero; that search
-    // includes Takeoff instead of requiring a forward hop first.
-    require(pnr::shouldTryDocking(0, 1, 5),
-        "nearby source LOCAL did not attempt reverse Grounding");
-    require(!pnr::shouldTryDocking(3, 6, 5),
-        "RouteEndpoints was attempted outside its window");
-}
 
 uint16_t elementBit(int index)
 {
@@ -1643,7 +1610,7 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
         "unrequested transit preemption was enabled");
 
     // Check: diagonal offsets use the same square window as the docking search.
-    require(pnr::routeDistance({122, 117}, {125, 114}) == 3,
+    require(pnr::routeSquareDistance({122, 117}, {125, 114}) == 3,
         "docking gate incorrectly used Manhattan distance for a diagonal arrival");
 }
 
@@ -5084,8 +5051,6 @@ int main(int argc, char** argv)
         fanout_branch_selection_skips_saturated_points();
         fanout_branch_selection_scans_trunk_before_siblings();
         blocked_fanout_continuation_retries_from_its_parent();
-        fanout_seed_repair_has_bounded_basic_window();
-        failed_near_target_docking_keeps_normal_suffix_depth();
         joint_mediated_src_nodes_are_indexed();
         joint_selection_matches_full_mask_reference();
         can_in_rejects_unconnected_double_joint_paths();

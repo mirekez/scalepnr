@@ -675,6 +675,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         return true;
     };
 
+    size_t hop_limit = 0;
+    bool depth_cutoff = false;
     const auto walk = [&](const auto &self, const ReverseTraceHop &node,
                           bool blocked_terminal) -> bool
     {
@@ -684,8 +686,9 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             node.tile == &anchor_tile && node.dst == anchor_node &&
             finish(node, blocked_terminal))
             return true;
-        if (node.depth >= options.max_depth)
+        if (static_cast<size_t>(node.depth) >= hop_limit)
         {
+            depth_cutoff = true;
             remember(node, "depth_limit");
             return false;
         }
@@ -837,8 +840,11 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     // Enumerate mapped inputs with different compact ingress arcs.
     // Called by the reverse root before typed Grounding and after free search.
 
-    visit_compact_entries(false);
-    if (!result.success && !options.stopped() && (can_depart_by_src || can_ground_through_locals))
+    const auto visit_free_entries = [&]
+    {
+        visit_compact_entries(false);
+        if (result.success || options.stopped() || !(can_depart_by_src || can_ground_through_locals))
+            return;
         visitSearchNodes(*target_tile.cb_type, fpga::CB_NODE_LOCAL, pin_nodes, [&](int pin)
         {
             if (target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.nodes.testBit(pin))
@@ -852,6 +858,19 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                     return terminal(root, false);
                 }, target_visit.tile ? 1 : 0);
         });
+    };
+    // Search every free sink ingress at this hop depth before deepening.
+    // Called by the iterative reverse join.
+
+    iterativeFastSearch(target_tile.coord, anchor_tile.coord, options.max_depth,
+        [&](size_t limit, bool &cutoff)
+        {
+            hop_limit = limit;
+            depth_cutoff = false;
+            visit_free_entries();
+            cutoff = depth_cutoff;
+            return result.success;
+        }, [&] { return options.stopped(); });
     if (!result.success && !options.stopped())
         visit_compact_entries(true);
     if (!result.success && options.stopped())
@@ -1848,7 +1867,7 @@ ReverseJoinResult fastSearchToGroundingAnchor(fpga::Tile &anchor_tile, int ancho
                             bool allow_takeoff_preemption, size_t *expansions_left)
 {
     if (max_depth < 0)
-        max_depth = std::max(1, 15 * routeSquareDistance(anchor_tile.coord, target_tile.coord));
+        max_depth = 10 * fastSearchStep(anchor_tile.coord, target_tile.coord);
     BackwardResolveIndex standalone_index;
     if (!backward_index)
     {
