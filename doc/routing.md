@@ -103,6 +103,10 @@ branch nor the mapped driver lets Moving proceed directly to sink relocation.
 During Moving destinations, a placed Fanout probe with relocation available
 returns to its parent frame when Grounding fails within five Tiles of every
 mapped sink.
+For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
+two more physical JUMPs from a landing six to ten Tiles from the sink. These
+short Grounding checks use part of the shared allowance before deeper Forward
+tracing begins.
 The angle-guided trace
 bounds each candidate path using the same hop limit as fixed-endpoint Basic
 routing.
