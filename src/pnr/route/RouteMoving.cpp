@@ -1903,18 +1903,20 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Ground the reached DST to a mapped input in the same Crossbar, including typed arcs.
     // Called by Moving's direct anchor checks, first physical exits and forward DST probe.
 
-    const auto dock_from = [&](Tile &tile, int node, bool owned,
-                               bool driver_local, std::vector<Wire> &terminal)
+    const auto ground_from = [&](Tile &tile, int node, bool owned,
+                                 bool driver_local, std::vector<Wire> &terminal,
+                                 size_t *short_work = nullptr)
     {
         ++terminal_probes;
+        const int window = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE * (short_work ? 2 : 1);
         // Each nearby Grounding probe spends the connection's remaining
         // allowance. Direct terminal checks still run after it is exhausted.
         for (Tile *target : targets)
         {
-            if (docking_expansions == 0)
+            if (docking_expansions == 0 || (short_work && *short_work == 0))
                 break;
             if (!target || !target->cb_type ||
-                !withinSearchWindow(tile.coord, target->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
+                !withinSearchWindow(tile.coord, target->coord, window) ||
                 router.routeStageSearchCancelled())
                 continue;
             NodeMask pins;
@@ -1930,11 +1932,24 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             const auto joints = fpga::packedInputJointReservations(
                 *target, task.to, task.to_port);
             auto index = router.backwardResolveIndex(target->coord, radius);
-            const size_t approach_limit = std::min(docking_expansions, full_search_states_per_hop);
+            const size_t approach_limit = short_work
+                ? std::min({docking_expansions, *short_work, fixed_trace_budget})
+                : std::min(docking_expansions, full_search_states_per_hop);
             size_t approach_remaining = approach_limit;
-            auto docked = fastSearchToGroundingAnchor(tile, node, {}, *target, pins, -1, radius,
+            const int max_hops = short_work ? 2 : -1;
+            auto docked = fastSearchToGroundingAnchor(tile, node, {}, *target, pins, max_hops, radius,
                 false, joints, &index, driver_local, false, &approach_remaining);
-            docking_expansions -= approach_limit - approach_remaining;
+            const size_t used = approach_limit - approach_remaining;
+            docking_expansions -= used;
+            if (short_work)
+            {
+                *short_work -= used;
+                if (auto *diagnostic = RouteCongestionTrace::current)
+                    diagnostic->stream() << std::format(
+                        "SHORT_TAKEOFF_GROUNDING landing=({},{})/{} sink=({},{}) expanded={} connected={}\n",
+                        tile.coord.x, tile.coord.y, node, target->coord.x, target->coord.y,
+                        used, docked.success);
+            }
             ++docking_calls;
             forward_join += docked.forward_pop_count;
             backward_join += docked.backward_pop_count;
@@ -1959,7 +1974,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         return false;
     };
     // Cap one Grounding probe within the shared allowance across branches and targets.
-    // Called by the nearby driver approach and the DST probe in traceMovingConnection().
+    // Called by the nearby driver approach, the DST probe and the first Takeoff check in traceMovingConnection().
     // Each mapped target has its own physical input LOCALs and packed reservations.
 
     auto probe = [&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
@@ -1977,23 +1992,24 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const bool driver_local = type == fpga::CB_NODE_LOCAL && path.empty();
         if (!driver_local && type != fpga::CB_NODE_DST)
             return Result::continue_trace;
-        if (!std::ranges::any_of(targets, [&](Tile *target)
-            {
-                return target && target->cb_type &&
-                       withinSearchWindow(tile.coord, target->coord,
-                                          fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
-            }))
+        const auto within_approach = [&](const Tile *target)
+        {
+            return target && target->cb_type &&
+                   withinSearchWindow(tile.coord, target->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+        };
+        if (!std::ranges::any_of(targets, within_approach))
             return Result::continue_trace;
 
         std::vector<Wire> terminal;
         const bool owns_arrival = !driver_local && tile.cb.dst_busy.nodes.testBit(node);
         if (driver_local && !docking_expansions)
             return Result::continue_trace;
-        if (!dock_from(tile, node, owns_arrival, driver_local, terminal))
+        if (!ground_from(tile, node, owns_arrival, driver_local, terminal))
         {
             if (!docking_expansions)
                 return Result::budget_exhausted;
-            return driver_local ? Result::continue_trace : Result::failed;
+            return driver_local || !std::ranges::all_of(targets, within_approach)
+                ? Result::continue_trace : Result::failed;
         }
         path.insert(path.end(), std::make_move_iterator(terminal.begin()),
                     std::make_move_iterator(terminal.end()));
@@ -2069,13 +2085,28 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         const auto prefix_size = [&](size_t index) { return start_prefixes[index].second; };
         const bool first_probe = traced.expansions_used == 0;
+        const bool short_trunk_takeoff = has_relocation_fallback && !protected_endpoint &&
+            !task.fanout && router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+            (!router.active_route_request || !router.active_route_request->previous) &&
+            starts.size() == 1 && std::get<2>(starts.front()) == fpga::CB_NODE_LOCAL &&
+            withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
+                               fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+        size_t short_work = short_trunk_takeoff ? full_search_states_per_hop : 0;
         RouteEndpoints nearby{[&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
         {
             ++terminal_probes;
-            return probe_terminal(tile, dst, owned, terminal);
+            if (probe_terminal(tile, dst, owned, terminal))
+                return true;
+            return short_work && !withinSearchWindow(tile.coord, sink_aim,
+                      fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) &&
+                   ground_from(tile, dst, owned, false, terminal, &short_work);
         }, local_probe};
+        // Check direct Grounding and short routes from long first JUMPs.
+        // Called by TraceRouteForward::next() during the immediate Takeoff scan.
         nearby.search_cancel = &stop_trace;
         nearby.terminal_tiles = targets;
+        nearby.sink_probe_runs_nested_work = true;
+        nearby.allow_long_takeoff = short_trunk_takeoff;
         // A retained landing may already have Grounding. Check all such
         // landings before any one of them starts consuming the search allowance.
         if (first_probe && (starts.size() > 1 || retained_landing_only))
@@ -2849,7 +2880,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.39_moving_rejoins_retained_branch_through_typed_grounding.cpp,
 // 7.40_moving_rejoins_retained_generic_trunk.cpp, 7.41_moving_skips_disconnected_retained_grounding.cpp,
 // 7.42_moving_preserves_requester_grounding_joint.cpp, 7.43_moving_joins_paired_grounding_from_retained_relay.cpp,
-// 7.44_moving_checks_placed_fanout_source.cpp and 9.1_const_preemption_replacement.cpp.
+// 7.44_moving_checks_placed_fanout_source.cpp, 7.45_moving_backtracks_from_failed_grounding.cpp,
+// 8.14_moving_trunks_check_short_grounding_after_long_takeoff.cpp and 9.1_const_preemption_replacement.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving() and RouteDesign::driverMoving().

@@ -611,6 +611,7 @@ struct RouteEndpoints
     // placement eligibility before trying to pack it.
     bool inspect_ineligible_arrivals = false;
     bool sink_probe_runs_nested_work = false;
+    bool allow_long_takeoff = false;
 
     // Moving may cross an ineligible Tile without attempting cell placement.
     // Called by RouteEndpoints::canPlaceAtReverseLanding(), RouteEndpoints::canProbeSink(),

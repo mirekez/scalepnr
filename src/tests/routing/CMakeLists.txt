@@ -69,6 +69,7 @@ set(routing_engine_cases
     7.42_moving_preserves_requester_grounding_joint
     7.43_moving_joins_paired_grounding_from_retained_relay
     7.44_moving_checks_placed_fanout_source
+    7.45_moving_backtracks_from_failed_grounding
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -81,6 +82,7 @@ set(routing_engine_cases
     8.11_moving_uses_takeoff_freed_by_driver_move
     8.12_moving_cuts_transit_of_detached_input
     8.13_moving_uses_ingress_freed_by_grounding
+    8.14_moving_trunks_check_short_grounding_after_long_takeoff
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

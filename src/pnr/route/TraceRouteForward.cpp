@@ -361,6 +361,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
     static const NodeMask empty_mask;
     const bool has_aim = aim.x >= 0 && aim.y >= 0;
     const bool fixed_target = !docking->terminal_tiles.empty();
+    const bool check_overshoot = fixed_target &&
+        !(root && type == fpga::CB_NODE_LOCAL && depth_limit == 1 && docking->allow_long_takeoff);
     const fpga::Coord angle = has_aim ? aim - tile.coord : fpga::Coord{0, 0};
     const auto stopped = [&]
     {
@@ -397,7 +399,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
         while (!stopped() && fpga::Device::current().nextJumpTarget(tile, src, landings, target))
         {
             if ((terminal_only && target.tile != &tile) ||
-                (fixed_target && (jumpOvershootsTarget(start, target.tile->coord, aim) ||
+                (check_overshoot && (jumpOvershootsTarget(start, target.tile->coord, aim) ||
                     jumpOvershootsTarget(tile.coord, target.tile->coord, aim))) ||
                 (marked && !canGroundMarkedLanding(*docking, *target.tile, aim)))
                 continue;

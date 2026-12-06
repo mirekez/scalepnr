@@ -102,6 +102,12 @@ after exhausting the sink's reverse component with no path to a branch.
 The component includes eligible occupied compact Grounding entries.
 With preemption disabled, a completed component that reaches neither a
 branch nor the mapped driver lets Moving proceed directly to sink relocation.
+During Moving, the placed trace returns to its parent frame when Grounding
+fails within five Tiles of every mapped sink.
+For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
+two more physical JUMPs from an arrival six to ten Tiles from the sink.
+The first JUMP can exceed the usual five-Tile margin for this short proof.
+Deeper forward tracing uses the usual margin.
 The angle-guided trace
 bounds each candidate path using the same hop limit as fixed-endpoint Basic
 routing.

@@ -925,13 +925,15 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     // Called before broad reverse Grounding and recursively for the second JUMP.
     // A single SRC can resolve to several physical landings with distinct leases.
 
-    if (withinSearchWindow(anchor_tile.coord, target_tile.coord,
+    constexpr int short_hop_limit = 2;
+    if (options.max_depth <= short_hop_limit ||
+        withinSearchWindow(anchor_tile.coord, target_tile.coord,
                            fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
     {
         NodeMask short_arrivals;
         if (!options.source_local && &anchor_tile == &target_tile)
             short_arrivals.setBit(anchor_node);
-        const size_t short_limit = std::min<size_t>(2, options.max_depth);
+        const size_t short_limit = std::min<size_t>(short_hop_limit, options.max_depth);
         for (hop_limit = 0; hop_limit <= short_limit && !result.success && !options.stopped(); ++hop_limit)
         {
             if (hop_limit > 0)
