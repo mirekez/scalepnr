@@ -100,6 +100,15 @@ void case22AttemptBudget()
     require(expect_timeout(run) && sink_probes == 1,
             "trace accepted Grounding after the root deadline");
 
+    docking.sink_probe_runs_nested_work = true;
+    delay_relay = true;
+    delay_grounding = false;
+    sink_probes = 0;
+    require(run() && sink_probes == 1,
+            "time in a nested Moving probe expired its parent forward trace");
+    expectPath(trace.fragments, expected);
+    docking.sink_probe_runs_nested_work = false;
+
     delay_grounding = false;
     delay_relay = true;
     const pnr::RouteStartNodes starts{

@@ -2465,7 +2465,7 @@ bool traceFixedConnection(
                 << radius << " driver_probe=" << source_local
                 << " states_left=" << docking_expansions << '\n';
         if (docking_expansions == 0)
-            return failure;
+            return source_local ? Result::continue_trace : Result::budget_exhausted;
 
         const auto *name = arrival.cb_type->nodeName(type, node);
         const std::string arrival_wire = name ? *name : start_dst_wire;
@@ -2500,7 +2500,7 @@ bool traceFixedConnection(
                                       false, path.blocked_pin,
                                       {path.blocked_dst, path.blocked_joint,
                                        path.blocked_joint2});
-            return failure;
+            return docking_expansions ? failure : Result::budget_exhausted;
         }
 
         if (path.fragments.empty())
@@ -2745,7 +2745,9 @@ void prependSourceEndpoint(std::vector<Wire> &route, rtl::Inst &from,
     Wire source;
     source.from = route.front().from;
     source.to = route.front().from;
-    source.local = route.front().local;
+    const Wire &first = route.front();
+    source.local = first.type == Wire::WIRE_ROUTE_EDGE && first.from_node_type == fpga::CB_NODE_LOCAL
+        ? first.from_node : first.local;
     fillTilePinEndpoint(source, from, from_port, fpga::TILE_PIN_OUTPUT);
     route.insert(route.begin(), std::move(source));
 }

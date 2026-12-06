@@ -4,6 +4,7 @@
 #include "RouteDiagnostic.h"
 #include "TraceRouteCommon.h"
 
+#include <absl/container/flat_hash_map.h>
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -102,6 +103,8 @@ struct TraceRouteForward
     RouteDiagnostic *diagnostic = nullptr;
     size_t max_expansions = 1000000;
     size_t max_hops = std::numeric_limits<size_t>::max();
+    const fpga::Tile *join_tile = nullptr;
+    int join_dst = -1;
     NodeMask root_exclusions;
     NodeMask root_tried;
     std::vector<fpga::Wire> *partial_prefix = nullptr;
@@ -231,7 +234,8 @@ struct TraceRouteForward
 
     // Trace one physical hop through an available LOCAL or JOINT chain.
     // Called by TraceRouteForward::next() and TraceRouteForward::run().
-    bool next(fpga::Coord aim, size_t &queued,
+    using ReentryCounts = absl::flat_hash_map<const fpga::Tile *, size_t>;
+    bool next(fpga::Coord start, fpga::Coord aim, size_t &queued, ReentryCounts &reentries,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,
               RouteSearchBudget *net_budget, size_t depth_limit,

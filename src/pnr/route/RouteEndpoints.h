@@ -589,7 +589,7 @@ struct RouteEndpoints
     SinkProbe sink;
     LocalTerminalProbe local_terminal;
     BlockedArrivalProbe blocked_arrival;
-    enum class ApproachResult { continue_trace, connected, failed };
+    enum class ApproachResult { continue_trace, connected, failed, budget_exhausted };
     // An eligible fixed arrival hands the rest of the trace to RouteEndpoints.
     std::function<ApproachResult(fpga::Tile &, fpga::CBNodeNameType, int,
                        std::vector<fpga::Wire> &)> approach;
@@ -610,6 +610,7 @@ struct RouteEndpoints
     // The Moving reporter classifies every reached candidate and checks
     // placement eligibility before trying to pack it.
     bool inspect_ineligible_arrivals = false;
+    bool sink_probe_runs_nested_work = false;
 
     // Moving may cross an ineligible Tile without attempting cell placement.
     // Called by RouteEndpoints::canPlaceAtReverseLanding(), RouteEndpoints::canProbeSink(),
@@ -633,16 +634,13 @@ struct RouteEndpoints
     // Protect an input LOCAL from use as an intermediate transit node.
     // Called by TraceRouteForward::next().
     bool blocksReservedTransit(fpga::Tile &tile, int node, bool root) const;
-    // Accept a reached terminal from the correct node perspective.
-    // Called by RouteEndpoints::appendTerminal().
-    bool tryTerminal(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
-                     bool root_dst, std::vector<fpga::Wire> &terminal) const;
     // Append a completed terminal to the caller-owned path, without a trace-local vector.
     // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
     // The terminal wires must be appended individually in their existing order.
     bool appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
                         bool root_dst, bool terminal_only,
-                        std::vector<fpga::Wire> &path) const;
+                        std::vector<fpga::Wire> &path,
+                        RouteSearchBudget *parent_budget = nullptr) const;
 
     // Preserve a blocked landing for the caller's later targeted cut attempt.
     // Called by TraceRouteForward::next().

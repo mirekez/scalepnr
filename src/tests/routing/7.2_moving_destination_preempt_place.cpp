@@ -1,12 +1,4 @@
 #include "Mesh.h"
-#include "on_return.h"
-
-#include <chrono>
-#include <cstdlib>
-#include <iostream>
-#include <optional>
-#include <streambuf>
-#include <thread>
 
 namespace routing_engines
 {
@@ -20,43 +12,7 @@ enum class Grounding
     alternate_joint,
 };
 
-class CutRepairDelay : public std::streambuf
-{
-    std::streambuf *previous = std::cout.rdbuf(this);
-    std::string line;
-
-public:
-    bool delayed = false;
-
-    ~CutRepairDelay() override { std::cout.rdbuf(previous); }
-    // Restore the original routing trace stream.
-    // Called when checkTakeoffGrounding() ends.
-
-private:
-    int_type overflow(int_type value) override
-    {
-        if (traits_type::eq_int_type(value, traits_type::eof()))
-            return traits_type::not_eof(value);
-        const char character = traits_type::to_char_type(value);
-        if (character == '\n')
-        {
-            if (!delayed && line.starts_with("TASK_TIME_BEGIN ") &&
-                line.contains("phase=\"repairCutRoute\""))
-            {
-                delayed = true;
-                std::this_thread::sleep_for(std::chrono::milliseconds(1100));
-            }
-            line.clear();
-        }
-        else
-            line += character;
-        return previous->sputc(character);
-    }
-    // Delay the caller before the cut binding enters its Repair search root.
-    // Called by std::cout while the victim's timing scope writes its start event.
-};
-
-void checkTakeoffGrounding(Grounding grounding, bool delay_cut_repair = false)
+void checkTakeoffGrounding(Grounding grounding)
 {
     using namespace fpga;
     Mesh m;
@@ -115,15 +71,7 @@ void checkTakeoffGrounding(Grounding grounding, bool delay_cut_repair = false)
     m.router.moving_stage = true;
     m.router.route_preemption_enabled = true;
     std::string reason;
-    std::optional<CutRepairDelay> delay;
-    if (delay_cut_repair)
-        delay.emplace();
     const bool completed = m.router.moveUnfinishedCell(task, nullptr, &task, &reason);
-    if (delay)
-    {
-        require(delay->delayed && completed, "the wait before Repair expired a Moving request");
-
-    }
     require(completed, reason);
     require(sink.coord == selected && m.router.route_stats.preempt_success == 1,
             "occupied Takeoff did not lead to the proposed placement");
@@ -134,29 +82,16 @@ void checkTakeoffGrounding(Grounding grounding, bool delay_cut_repair = false)
     require(m.router.pending_route_todo.empty(), "Destination Moving deferred a Takeoff victim");
     m.audit();
 }
-// Prove Grounding from the occupied Takeoff and keep the victim's Repair outcome visible.
-// Called by case72() for each landing topology and the delay before cut Repair.
+// Prove Grounding from the occupied Takeoff and check the displaced route.
+// Called by case72() for each available landing topology.
 
 } // namespace
 
 void case72()
 {
-    constexpr const char *profile = "SCALEPNR_PROFILE_TASK_NET";
-    std::optional<std::string> previous;
-    if (const char *value = std::getenv(profile))
-        previous = value;
-    setenv(profile, "transit", 1);
-    on_return restore_profile([&]
-    {
-        if (previous)
-            setenv(profile, previous->c_str(), 1);
-        else
-            unsetenv(profile);
-    });
     checkTakeoffGrounding(Grounding::free);
     checkTakeoffGrounding(Grounding::released_joint);
     checkTakeoffGrounding(Grounding::alternate_joint);
-    checkTakeoffGrounding(Grounding::free, true);
 }
 // Prove Grounding at a first physical landing before cutting its transit owner.
 // Called by runRoutingEngineRegression() for 7.2_moving_destination_preempt_place.

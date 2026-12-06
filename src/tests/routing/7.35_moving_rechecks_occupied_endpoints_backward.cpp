@@ -11,7 +11,8 @@ enum class RecoveryEntry
     scheduler,
     active_task,
     fixed_endpoints,
-    held_output
+    held_output,
+    active_feedback_sink
 };
 
 Transit installVictim(Mesh &mesh, const char *name, const Wire &contested,
@@ -75,9 +76,12 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
 
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
-    if (entry == RecoveryEntry::held_output)
+    if (entry == RecoveryEntry::held_output || entry == RecoveryEntry::active_feedback_sink)
     {
-        pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, feedback, true);
+        const bool active_sink = entry == RecoveryEntry::active_feedback_sink;
+        if (active_sink)
+            router.moving_input_cells.insert(task.to);
+        pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, active_sink ? trunk : feedback, true);
         std::vector outputs{task};
         pnr::RouteDesign::MovingConnectionFailure failure;
         std::string reason;
@@ -86,7 +90,11 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
                 reason.empty() ? "held output crossed protected Grounding" : reason);
         require(!router.route_stage_failed && enclosing_move.finish(complete) == complete,
                 "the held output changed the enclosing Repair result");
-        expectPath(mesh.route(feedback), feedback_path);
+        if (active_sink)
+            require(router.moving_input_cells.erase(task.to) == 1,
+                    "fixed-endpoint recovery removed the enclosing move's active sink");
+        else
+            expectPath(mesh.route(feedback), feedback_path);
     }
     else if (entry == RecoveryEntry::fixed_endpoints)
     {
@@ -133,7 +141,7 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
     mesh.audit();
 }
 // Check a placed Fanout with two occupied endpoint jumps and a protected-victim variant.
-// Called by case735() for scheduler selection, active dispatch, fixed endpoints and a held sink.
+// Called by case735() for scheduler selection, active dispatch, fixed endpoints and feedback.
 
 } // namespace
 
@@ -144,6 +152,7 @@ void case735()
     checkPlacedEndpoints(true, RecoveryEntry::fixed_endpoints);
     checkPlacedEndpoints(false, RecoveryEntry::held_output);
     checkPlacedEndpoints(true, RecoveryEntry::held_output);
+    checkPlacedEndpoints(false, RecoveryEntry::active_feedback_sink);
 }
 // Recover a placed Fanout by letting Moving Trunks prove both endpoint cuts together.
 // Called by runRoutingEngineRegression() for 7.35_moving_rechecks_occupied_endpoints_backward.

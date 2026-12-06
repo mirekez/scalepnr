@@ -270,8 +270,8 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             continue;
         const auto search_from_driver = [&](const FixedTakeoffPreemptionProbe &preempt)
         {
-            const size_t allowance =
-                route_detail::full_search_states_per_hop * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
+            const size_t allowance = route_detail::full_search_states_per_hop *
+                fastSearchStep(driver.tile->coord, anchor.coord);
             size_t docking_left = allowance;
             const bool joined = fastSearchToTakeoffAnchor(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,
@@ -285,7 +285,9 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             continue;
 
         result.source_tile = driver.tile;
-        result.takeoff.local = result.fragments.front().local;
+        const auto &first_edge = result.fragments.front();
+        result.takeoff.local = first_edge.type == fpga::Wire::WIRE_ROUTE_EDGE
+            ? first_edge.from_node : first_edge.local;
         if (!free_takeoff)
         {
             const auto &takeoff = result.fragments.front();
@@ -299,8 +301,14 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
         {
             for (const auto &edge : result.fragments)
             {
-                if (edge.from == driver.tile->coord && edge.from_node_type == fpga::CB_NODE_SRC &&
-                    edge.to_node_type == fpga::CB_NODE_DST)
+                if (edge.from != driver.tile->coord)
+                    continue;
+                if (edge.type == fpga::Wire::WIRE_CROSSBAR && edge.jump >= 0)
+                {
+                    result.source_src = edge.jump;
+                    break;
+                }
+                if (edge.from_node_type == fpga::CB_NODE_SRC && edge.to_node_type == fpga::CB_NODE_DST)
                 {
                     result.source_src = edge.from_node;
                     break;
@@ -356,6 +364,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     debug_trace(decisions, arrival_tile, arrival_dst, source_hint);
     if (nearFixedDriver(arrival_tile))
     {
+        const RouteSearchBudget::Pause pause{root_budget};
         if (tryForwardJoin(arrival_tile, arrival_dst, result, ingress))
             return true;
         if (docking->searchStopped())
@@ -392,7 +401,9 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             if (transit == CrossbarTransit::direct)
                 ++result.incoming_edges;
             auto &tile = *source->tile;
-            if (jumpOvershootsTarget(arrival_tile.coord, tile.coord, source_hint))
+            if (!fixed_driver_tiles.empty() &&
+                (jumpOvershootsTarget(ingress.tile->coord, tile.coord, source_hint) ||
+                 jumpOvershootsTarget(arrival_tile.coord, tile.coord, source_hint)))
                 continue;
             if (&tile != &arrival_tile && !RouteTileVisit::available(&tile))
             {

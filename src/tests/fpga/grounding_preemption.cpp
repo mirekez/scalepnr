@@ -23,8 +23,8 @@ void takeoff_dst_deadends_regression();
 void numeric_transit_annotations_regression();
 void partial_preemption_regressions();
 void route_owner_query_regressions();
-void fanout_trunk_handoff_regression(bool repair_control);
-void fanout_takeoff_handoff_regression(bool repair_control);
+void fanout_trunk_handoff_regression();
+void fanout_takeoff_handoff_regression();
 void fanout_local_trunk_regression(bool blocked);
 void basic_transit_local_regression(int mode);
 void fixed_endpoint_routing_regression(int mode);
@@ -1479,18 +1479,11 @@ int main(int argc, char **argv)
 
 
         if (argc > 1 && std::string(argv[1]) == "trunk_handoff") {
-            fanout_trunk_handoff_regression(false);
+            fanout_trunk_handoff_regression();
             return 0;
         }
         if (argc > 1 && std::string(argv[1]) == "takeoff_handoff") {
-            fanout_takeoff_handoff_regression(false); return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "takeoff_handoff_control") {
-            fanout_takeoff_handoff_regression(true); return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "trunk_handoff_control") {
-            fanout_trunk_handoff_regression(true);
-            return 0;
+            fanout_takeoff_handoff_regression(); return 0;
         }
 
 

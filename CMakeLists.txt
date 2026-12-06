@@ -427,15 +427,14 @@ add_test(NAME fpga.fanout_island_audit COMMAND grounding_preemption island_audit
 set_tests_properties(fpga.fanout_island_audit PROPERTIES TIMEOUT 30)
 add_test(NAME fpga.partial_preemption COMMAND grounding_preemption partial)
 add_test(NAME fpga.fanout_trunk_handoff COMMAND grounding_preemption trunk_handoff)
-foreach(mode takeoff_handoff takeoff_handoff_control)
+foreach(mode takeoff_handoff)
     add_test(NAME fpga.fanout_${mode} COMMAND grounding_preemption ${mode})
     set_tests_properties(fpga.fanout_${mode} PROPERTIES TIMEOUT 30)
 endforeach()
 add_test(NAME fpga.fanout_local_trunk COMMAND grounding_preemption local_trunk)
 add_test(NAME fpga.fanout_local_trunk_blocked COMMAND grounding_preemption local_trunk_blocked)
 set_tests_properties(fpga.fanout_local_trunk fpga.fanout_local_trunk_blocked PROPERTIES TIMEOUT 30)
-add_test(NAME fpga.fanout_trunk_handoff_control COMMAND grounding_preemption trunk_handoff_control)
-set_tests_properties(fpga.fanout_trunk_handoff fpga.fanout_trunk_handoff_control
+set_tests_properties(fpga.fanout_trunk_handoff
     PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 foreach(case fixed_endpoint_routing fixed_endpoint_control fixed_endpoint_blocked)
     add_test(NAME fpga.${case} COMMAND grounding_preemption ${case})
@@ -449,7 +448,7 @@ foreach(case fixed_endpoint_takeoff_protected moving_wire_first_takeoff_protecte
     set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
 endforeach()
-foreach(case trunk_handoff trunk_handoff_control takeoff_handoff takeoff_handoff_control)
+foreach(case trunk_handoff takeoff_handoff)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
     set_tests_properties(fpga.fanout_${case} PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")

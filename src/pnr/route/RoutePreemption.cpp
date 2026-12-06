@@ -4305,7 +4305,7 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
             return false;
         ++states;
         if (at == last)
-            return true;
+            return combinatorialRouteVisitsValid(path);
         auto *tile = device.getTile(at.tile.x, at.tile.y);
         if (!tile || !tile->cb_type || at.node < 0)
             return false;
@@ -4356,7 +4356,11 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
             // Called by the replacement trace at the sink and recursively for each usable predecessor.
             const auto size = path.size();
             if (ground(ground, last) && path.size() != size)
-                return true;
+            {
+                if (combinatorialRouteVisitsValid(path))
+                    return true;
+                path.resize(size);
+            }
         }
         if (!depth || stopped())
             return false;
@@ -4372,7 +4376,8 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
                 while (!stopped() && device.nextJumpTarget(*tile, src, cursor, target))
                 {
                     const ReplacementEndpoint arrived{target.tile->coord, CB_NODE_DST, target.dst_node};
-                    if (jumpOvershootsTarget(at.tile, arrived.tile, last.tile) ||
+                    if (jumpOvershootsTarget(first.tile, arrived.tile, last.tile) ||
+                        jumpOvershootsTarget(at.tile, arrived.tile, last.tile) ||
                         (arrived != last && occupied(*target.tile, CB_NODE_DST).testBit(arrived.node)))
                         continue;
                     const auto size = path.size();
@@ -4451,6 +4456,12 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
         auto &net = *proof.victim.net;
         auto &binding = net.routes[proof.victim.binding_index];
         auto &live = *fpga::routeBindingStorage(binding);
+        if (!net.distributed_source)
+        {
+            fpga::preserveSurvivingSourcePrefix(net, proof.victim.binding_index, nullptr,
+                                               proof.replacement_start);
+            std::copy_n(live.begin(), proof.replacement_start, proof.route.begin());
+        }
         old_routes[&net].push_back(std::exchange(live, std::move(proof.route)));
         for (const auto &edge : std::span(live).subspan(proof.replacement_start))
         {
@@ -4511,10 +4522,12 @@ static bool replacePreemptionVictims(
     {
         auto &binding = victim.net->routes[victim.binding_index];
         const auto &original = *fpga::routeBindingStorage(binding);
-        if (!fpga::isRouteComplete(original))
+        if (original.empty())
             return false;
         if (victim.net->distributed_source)
         {
+            if (!fpga::isRouteComplete(original))
+                return false;
             retained_sizes.push_back(0);
             continue;
         }
@@ -4563,60 +4576,123 @@ static bool replacePreemptionVictims(
 
         const size_t keep = retained_sizes[index];
         const auto first = replacementStart(original[keep - 1]);
-        const Wire &pin = original.back();
-        const ReplacementEndpoint last{pin.from, CB_NODE_LOCAL, pin.local};
-        const auto matches = [&](const ProvedVictimRoute &proof)
+        const auto prove_pin = [&](const Wire &pin) -> bool
         {
-            const auto &other = proof.victim.net->routes[proof.victim.binding_index];
-            return first == proof.first && last == proof.last &&
-                   rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port);
-        };
-        // Reuse a proved suffix when another binding needs the same physical connection.
-        // Called by replacePreemptionVictims() before considering another search.
-        const auto reusable = std::ranges::find_if(proved, matches);
-        ProvedVictimRoute proof{victim, first, last, keep, {original.begin(), original.begin() + keep}};
-        if (reusable != proved.end())
-        {
-            proof.route.insert(proof.route.end(), reusable->route.begin() + reusable->replacement_start,
-                               std::prev(reusable->route.end()));
-        }
-        else
-        {
-            const auto terminal = reserved.find(last.tile);
-            if (terminal != reserved.end() && terminal->second[last.type].testBit(last.node))
-                return false;
-            const auto share = [&](const ProvedVictimRoute &earlier)
+            const ReplacementEndpoint last{pin.from, CB_NODE_LOCAL, pin.local};
+            const auto matches = [&](const ProvedVictimRoute &proof)
             {
-                const auto &other = earlier.victim.net->routes[earlier.victim.binding_index];
-                if (earlier.first != first ||
-                    !rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port))
-                    return false;
-                const auto suffix = std::span(earlier.route).subspan(earlier.replacement_start);
-                for (size_t i = suffix.size(); i > 0 && !stopped(); --i)
-                {
-                    const auto &edge = suffix[i - 1];
-                    if (edge.type != Wire::WIRE_ROUTE_EDGE || edge.to_node_type != CB_NODE_DST)
-                        continue;
-                    proof.route.insert(proof.route.end(), suffix.begin(), suffix.begin() + i);
-                    if (proveReplacementSuffix(replacementStart(edge), last, binding,
-                                               released, reserved, proof.route, stopped))
-                        return true;
-                    proof.route.resize(keep);
-                }
-                return false;
+                const auto &other = proof.victim.net->routes[proof.victim.binding_index];
+                return first == proof.first && last == proof.last &&
+                       rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port);
             };
-            // Try departures from a previously proved route driven by the same output.
-            // Called while proving another victim after a shared transit cut.
-            if (!std::ranges::any_of(proved, share) &&
-                !proveReplacementSuffix(first, last, binding, released, reserved, proof.route, stopped))
+            // Reuse a proved suffix when another binding needs the same physical connection.
+            // Called by replacePreemptionVictims() before considering another search.
+            const auto reusable = std::ranges::find_if(proved, matches);
+            ProvedVictimRoute proof{victim, first, last, keep, {original.begin(), original.begin() + keep}};
+            if (reusable != proved.end())
+            {
+                proof.route.insert(proof.route.end(), reusable->route.begin() + reusable->replacement_start,
+                                   std::prev(reusable->route.end()));
+            }
+            else
+            {
+                const auto terminal = reserved.find(last.tile);
+                if (terminal != reserved.end() && terminal->second[last.type].testBit(last.node))
+                    return false;
+                const auto share = [&](const ProvedVictimRoute &earlier)
+                {
+                    const auto &other = earlier.victim.net->routes[earlier.victim.binding_index];
+                    if (earlier.first != first ||
+                        !rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port))
+                        return false;
+                    const auto suffix = std::span(earlier.route).subspan(earlier.replacement_start);
+                    for (size_t i = suffix.size(); i > 0 && !stopped(); --i)
+                    {
+                        const auto &edge = suffix[i - 1];
+                        if (edge.type != Wire::WIRE_ROUTE_EDGE || edge.to_node_type != CB_NODE_DST)
+                            continue;
+                        proof.route.insert(proof.route.end(), suffix.begin(), suffix.begin() + i);
+                        if (proveReplacementSuffix(replacementStart(edge), last, binding,
+                                                   released, reserved, proof.route, stopped))
+                            return true;
+                        proof.route.resize(keep);
+                    }
+                    return false;
+                };
+                // Try departures from a previously proved route driven by the same output.
+                // Called while proving another victim after a shared transit cut.
+                if (!std::ranges::any_of(proved, share) &&
+                    !proveReplacementSuffix(first, last, binding, released, reserved, proof.route, stopped))
+                {
+                    auto previous_start = first;
+                    bool found = false;
+                    for (size_t earlier = keep; earlier > 1 && !stopped();)
+                    {
+                        --earlier;
+                        const auto start = replacementStart(original[earlier - 1]);
+                        if (start == previous_start || start.node < 0 ||
+                            (start.type != CB_NODE_DST && start.type != CB_NODE_LOCAL))
+                            continue;
+                        previous_start = start;
+                        proof.route.assign(original.begin(), original.begin() + earlier);
+                        if (!proveReplacementSuffix(start, last, binding, released, reserved,
+                                                    proof.route, stopped))
+                            continue;
+                        proof.first = start;
+                        proof.replacement_start = earlier;
+                        found = true;
+                        break;
+                    }
+                    if (!found)
+                        return false;
+                }
+            }
+            if (proof.route.size() > proof.replacement_start)
+                proof.route[proof.replacement_start].owns_from = true;
+            proof.route.push_back(pin);
+            proof.route.back().shared = false;
+            addRouteNodes(reserved, proof.route);
+            proved.push_back(std::move(proof));
+            return true;
+        };
+        // Prove a complete path to one valid endpoint pin while keeping the original leases.
+        // Called for the old endpoint of a complete route and each pin of a relocated sink.
+        if (fpga::isRouteComplete(original))
+        {
+            if (!prove_pin(original.back()))
                 return false;
+            continue;
         }
-        if (proof.route.size() > keep)
-            proof.route[keep].owns_from = true;
-        proof.route.push_back(pin);
-        proof.route.back().shared = false;
-        addRouteNodes(reserved, proof.route);
-        proved.push_back(std::move(proof));
+
+        // A placement move can leave only the connected prefix of an input route.
+        // Resolve its endpoint from the new placement before releasing any transit.
+        if (!binding.to || !binding.to->tile.peer)
+            return false;
+        bool connected = false;
+        for (Tile *tile : route_detail::routeTileCandidates(*binding.to, binding.to_port, false))
+        {
+            if (stopped())
+                return false;
+            if (!tile || !tile->cb_type)
+                continue;
+            const auto pins = route_detail::routeTileInputNodes(*tile, *binding.to, binding.to_port);
+            connected = pins.for_each_set_bit([&](int local)
+            {
+                if (stopped())
+                    return true;
+                if (tile->isPinNodeLeased(local))
+                    return false;
+                Wire pin;
+                pin.from = pin.to = tile->coord;
+                pin.local = local;
+                route_detail::fillTilePinEndpoint(pin, *binding.to, binding.to_port, TILE_PIN_INPUT);
+                return prove_pin(pin);
+            });
+            if (connected)
+                break;
+        }
+        if (!connected || stopped())
+            return false;
     }
     if (stopped())
         return false;
