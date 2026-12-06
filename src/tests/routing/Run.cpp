@@ -24,6 +24,7 @@ void case36();
 void case37();
 void case38();
 void case39();
+void case310();
 void case41();
 void case42();
 void case43();
@@ -122,6 +123,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.7_reverse_search_compact_grounding", case37},
         Test{"3.8_reverse_search_short_grounding", case38},
         Test{"3.9_forward_resumes_after_grounding_failure", case39},
+        Test{"3.10_reverse_grounding_filters_short_arrivals", case310},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},

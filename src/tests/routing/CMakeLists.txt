@@ -18,6 +18,7 @@ set(routing_engine_cases
     3.7_reverse_search_compact_grounding
     3.8_reverse_search_short_grounding
     3.9_forward_resumes_after_grounding_failure
+    3.10_reverse_grounding_filters_short_arrivals
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff

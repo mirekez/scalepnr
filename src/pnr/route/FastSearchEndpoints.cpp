@@ -529,6 +529,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
 
     ActiveReversePath active_path;
     auto &index = *options.prebuilt_backward_index;
+    const auto anchor_type = options.source_local ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST;
     const auto sources_for = [&](const fpga::Tile &tile, int dst)
     {
         const auto *sources = resolveBackwardSources(
@@ -649,11 +650,9 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                 return false;
             }
 
-            const auto kind = options.source_local ? fpga::CB_NODE_LOCAL
-                                                   : fpga::CB_NODE_DST;
             int joint2 = -1;
             const int joint = selectGroundingJoint(
-                anchor_tile, kind, anchor_node, source.src, joint2, may_preempt);
+                anchor_tile, anchor_type, anchor_node, source.src, joint2, may_preempt);
             if (joint == -2 ||
                 (!options.source_local &&
                  active_path.contains(anchor_tile, fpga::CB_NODE_DST, anchor_node)))
@@ -848,7 +847,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     // Offer each compact grounding entry to the ordinary reverse trace.
     // Called first for free entries and then to prove occupied candidates.
 
-    const auto visit_compact_entries = [&](bool occupied)
+    const auto visit_compact_entries = [&](bool occupied, const NodeMask *arrivals = nullptr)
     {
         return visitSearchNodes(*target_tile.cb_type, fpga::CB_NODE_LOCAL, pin_nodes, [&](int pin)
         {
@@ -857,16 +856,19 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             const auto &entries = localSearchEntries(*target_tile.cb_type, pin);
             return visitSearchRange(0, entries.size(), [&](size_t index)
             {
-                return options.stopped() || compact_entry(pin, entries[index], occupied);
+                const auto &entry = entries[index];
+                return options.stopped() ||
+                    ((!arrivals || arrivals->testBit(entry.dst)) &&
+                     compact_entry(pin, entry, occupied));
             });
         });
     };
     // Enumerate mapped inputs with different compact ingress arcs.
     // Called by the reverse root before typed Grounding and after free search.
 
-    const auto visit_free_entries = [&]
+    const auto visit_free_entries = [&](const NodeMask *arrivals = nullptr)
     {
-        visit_compact_entries(false);
+        visit_compact_entries(false, arrivals);
         if (result.success || options.stopped() || !(can_depart_by_src || can_ground_through_locals))
             return;
         visitSearchNodes(*target_tile.cb_type, fpga::CB_NODE_LOCAL, pin_nodes, [&](int pin)
@@ -880,31 +882,87 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                         (options.source_local || root.tile != &anchor_tile || root.dst != anchor_node))
                         return false;
                     return terminal(root, false);
-                }, target_visit.tile ? 1 : 0);
+                }, target_visit.tile ? 1 : 0, arrivals);
         });
     };
     // Search every free sink ingress at this hop depth before deepening.
-    // Called by the iterative reverse join.
+    // Called by the short arrival checks and the iterative reverse join.
+
+    const auto mark_short_arrivals = [&](const auto &self, fpga::Tile &tile,
+                                         fpga::CBNodeNameType kind, int node,
+                                         size_t remaining, NodeMask &arrivals) -> void
+    {
+        const auto links = forwardSearchMasks(*tile.cb_type, kind, node);
+        const bool has_joint = (links.joints & ~tile.cb.joint_busy.nodes) != NodeMask{};
+        for (const auto &[src, mappings] : tile.cb_type->dst_by_src.values)
+        {
+            if (options.stopped())
+                return;
+            if (mappings.empty() || tile.cb.src_busy.nodes.testBit(src))
+                continue;
+            int joint2 = -1;
+            if (!links.sources.testBit(src) &&
+                (!has_joint || selectGroundingJoint(tile, kind, node, src, joint2, false) == -2))
+                continue;
+            fpga::Device::JumpTargetCursor cursor;
+            fpga::TileJumpTarget landing;
+            while (fpga::Device::current().nextJumpTarget(tile, src, cursor, landing))
+            {
+                if (landing.tile->cb.dst_busy.nodes.testBit(landing.dst_node))
+                    continue;
+                if (landing.tile == &target_tile)
+                    arrivals.setBit(landing.dst_node);
+                else if (remaining > 1 && withinSearchWindow(
+                             landing.tile->coord, anchor_tile.coord,
+                             fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+                    self(self, *landing.tile, fpga::CB_NODE_DST, landing.dst_node,
+                         remaining - 1, arrivals);
+            }
+        }
+    };
+    // Screen sink DSTs by the compact physical JUMPs from the exact anchor.
+    // Called before broad reverse Grounding and recursively for the second JUMP.
+    // A single SRC can resolve to several physical landings with distinct leases.
+
+    if (withinSearchWindow(anchor_tile.coord, target_tile.coord,
+                           fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+    {
+        NodeMask short_arrivals;
+        if (!options.source_local && &anchor_tile == &target_tile)
+            short_arrivals.setBit(anchor_node);
+        const size_t short_limit = std::min<size_t>(2, options.max_depth);
+        for (hop_limit = 0; hop_limit <= short_limit && !result.success && !options.stopped(); ++hop_limit)
+        {
+            if (hop_limit > 0)
+                mark_short_arrivals(mark_short_arrivals, anchor_tile, anchor_type,
+                                    anchor_node, hop_limit, short_arrivals);
+            if (short_arrivals != NodeMask{})
+                visit_free_entries(&short_arrivals);
+        }
+    }
 
     bool first_pass = true;
-    iterativeFastSearch(target_tile.coord, anchor_tile.coord, options.max_depth,
-        [&](size_t limit, bool &cutoff)
+    const auto search_depths = [&](size_t limit, bool &cutoff)
+    {
+        const size_t initial_depth = first_pass ? std::min<size_t>(1, limit) : limit;
+        for (size_t depth = initial_depth; depth <= limit; ++depth)
         {
-            // Try every compact and typed entry at short hop counts before
-            // exploring the full first pass from any one entry.
-            const size_t initial_depth = first_pass ? std::min<size_t>(1, limit) : limit;
-            for (size_t depth = initial_depth; depth <= limit; ++depth)
-            {
-                hop_limit = depth;
-                depth_cutoff = false;
-                visit_free_entries();
-                cutoff = depth_cutoff;
-                if (!cutoff || result.success || options.stopped())
-                    break;
-            }
-            first_pass = false;
-            return result.success;
-        }, [&] { return options.stopped(); });
+            hop_limit = depth;
+            depth_cutoff = false;
+            visit_free_entries();
+            cutoff = depth_cutoff;
+            if (!cutoff || result.success || options.stopped())
+                break;
+        }
+        first_pass = false;
+        return result.success;
+    };
+    // Try every compact and typed entry at short hop counts before the full first pass.
+    // Called by iterativeFastSearch() after checking the anchor's short arrivals.
+    // Each depth needs its own recursive proof, live path marks and cutoff result.
+    if (!result.success && !options.stopped())
+        iterativeFastSearch(target_tile.coord, anchor_tile.coord, options.max_depth,
+                            search_depths, [&] { return options.stopped(); });
     if (!result.success && !options.stopped())
     {
         hop_limit = std::max(hop_limit, std::min<size_t>(options.max_depth,

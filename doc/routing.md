@@ -73,8 +73,10 @@ The root caps physical depth at ten times its STEP, subject to any smaller
 depth supplied by the caller. All passes share the root timer and state
 allowance. Endpoint checks and the active Tile visit limit also apply.
 
-`localSearch()` supplies compact endpoint connections. On the first reverse
-Grounding pass, check each hop depth through STEP before deepening.
+`localSearch()` supplies compact endpoint connections. Reverse Grounding
+checks the short sink arrivals that the anchor can reach in at most two physical
+JUMPs. The reverse proof checks each connected node's live lease.
+On the first broader pass, check each hop depth through STEP before deepening.
 Each depth tries compact entries, then typed entries with available LOCALs
 and JOINTs. At the final hop, test the exact anchor without expanding
 unrelated predecessors. Reverse Grounding allows a JUMP to cross or move
