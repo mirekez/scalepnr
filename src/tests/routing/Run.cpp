@@ -75,6 +75,7 @@ void case741();
 void case742();
 void case743();
 void case744();
+void case745();
 void case81();
 void case82();
 void case83();
@@ -176,6 +177,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.42_moving_preserves_requester_grounding_joint", case742},
         Test{"7.43_moving_joins_paired_grounding_from_retained_relay", case743},
         Test{"7.44_moving_checks_placed_fanout_source", case744},
+        Test{"7.45_moving_backtracks_from_failed_grounding", case745},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

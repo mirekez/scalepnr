@@ -100,6 +100,9 @@ after exhausting the sink's reverse component with no path to a branch.
 The component includes eligible occupied compact Grounding entries.
 With preemption disabled, a completed component that reaches neither a
 branch nor the mapped driver lets Moving proceed directly to sink relocation.
+During Moving destinations, a placed Fanout probe with relocation available
+returns to its parent frame when Grounding fails within five Tiles of every
+mapped sink.
 The angle-guided trace
 bounds each candidate path using the same hop limit as fixed-endpoint Basic
 routing.

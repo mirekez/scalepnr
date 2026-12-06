@@ -1997,6 +1997,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const bool has_relocation_fallback =
         (router.moving_trunks_stage && !isIOBEndpoint(*task.from)) ||
         (forward_probe != MovingForwardProbe::normal && !protected_endpoint);
+    const bool backtrack_at_approach =
+        task.fanout && has_relocation_fallback && !protected_endpoint &&
+        router.route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX;
     const size_t forward_expansion_limit = has_relocation_fallback || protected_endpoint
         ? moving_trace_budget : 0;
     size_t forward_expansions_left = forward_expansion_limit;
@@ -2033,13 +2036,21 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         docking.approach = [&](Tile &tile, fpga::CBNodeNameType type, int node,
                                std::vector<Wire> &path)
         {
-            return type == fpga::CB_NODE_LOCAL && path.empty() &&
-                   dock_from(tile, node, false, true, path)
-                ? RouteEndpoints::ApproachResult::connected
-                : RouteEndpoints::ApproachResult::continue_trace;
+            using Result = RouteEndpoints::ApproachResult;
+            if (type == fpga::CB_NODE_LOCAL && path.empty() &&
+                dock_from(tile, node, false, true, path))
+                return Result::connected;
+            if (type == fpga::CB_NODE_DST && backtrack_at_approach &&
+                std::ranges::all_of(targets, [&](const Tile *target)
+                {
+                    return target && withinSearchWindow(
+                        tile.coord, target->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+                }))
+                return Result::failed;
+            return Result::continue_trace;
         };
-        // Join the exact placed driver LOCAL to a nearby mapped sink before forward detours.
-        // Called by TraceRouteForward::finishApproach() for the driver anchor.
+        // Join a nearby driver LOCAL or backtrack from an arrival whose Grounding failed.
+        // Called by TraceRouteForward::finishApproach() after testing the sink's Grounding.
         size_t nearby_limit = traced.max_expansions;
         if (forward_expansion_limit)
         {
@@ -2803,7 +2814,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.39_moving_rejoins_retained_branch_through_typed_grounding.cpp,
 // 7.40_moving_rejoins_retained_generic_trunk.cpp, 7.41_moving_skips_disconnected_retained_grounding.cpp,
 // 7.42_moving_preserves_requester_grounding_joint.cpp, 7.43_moving_joins_paired_grounding_from_retained_relay.cpp,
-// 7.44_moving_checks_placed_fanout_source.cpp and 9.1_const_preemption_replacement.cpp.
+// 7.44_moving_checks_placed_fanout_source.cpp, 7.45_moving_backtracks_from_failed_grounding.cpp,
+// and 9.1_const_preemption_replacement.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving() and RouteDesign::driverMoving().
