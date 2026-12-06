@@ -115,12 +115,17 @@ static void checkOutputIntoProtectedDriver(bool connected)
     std::vector<pnr::RouteDesign::RouteTask> outputs{incident_task};
     std::string reason;
     pnr::RouteDesign::MovingConnectionFailure failure;
-    const auto before = work(Engine::moving_destination);
+    const auto forward_before = work(Engine::trace_forward);
+    const auto moving_before = work(Engine::moving_destination);
     const bool complete = router.rerouteMovedOutputs(outputs, &reason, failure);
-    const auto expanded = work(Engine::moving_destination) - before;
+    const auto forward_expanded = work(Engine::trace_forward) - forward_before;
+    const auto moving_expanded = work(Engine::moving_destination) - moving_before;
     require(complete == connected, "unexpected result routing the protected output: " + reason);
-    require(expanded > 0 && expanded <= 32768 && !router.routeStageSearchCancelled(),
-            "the protected output spent " + std::to_string(expanded) + " states or cancelled the stage");
+    require(forward_expanded + moving_expanded > 0 &&
+                forward_expanded <= pnr::route_detail::fixed_trace_budget &&
+                moving_expanded <= 32768 && !router.routeStageSearchCancelled(),
+            "the protected output spent " + std::to_string(forward_expanded) + " Forward and " +
+                std::to_string(moving_expanded) + " Moving states or cancelled the stage");
     require(protected_driver.coord == protected_at && driver.coord == source,
             "output repair changed a protected endpoint placement");
     expectPath(mesh.route(enclosing_task), enclosing_path);

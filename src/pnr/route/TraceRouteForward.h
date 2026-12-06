@@ -119,7 +119,6 @@ struct TraceRouteForward
     } exhausted_hop;
     size_t expansions_used = 0;
     bool success = false;
-    bool grounding_failed = false;
     bool cancelled = false;
     bool budget_exhausted = false;
     // A search root can expire while the caller can still try another anchor.

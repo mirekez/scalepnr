@@ -609,8 +609,25 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     {
         if (!source.tile || !source.tile->cb_type)
             return false;
-        return !jumpOvershootsTarget(node.tile->coord, source.tile->coord, anchor_tile.coord);
+        const auto overshoots_axis = [](int from, int to, int anchor)
+        {
+            constexpr int allowance = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
+            if (to - anchor > allowance)
+                return from <= anchor || to > from;
+            if (anchor - to > allowance)
+                return from >= anchor || to < from;
+            return false;
+        };
+        // Check crossings and continued outward movement on one axis.
+        // Called by admit_from() for both coordinates of the reverse JUMP.
+        const auto from = node.tile->coord;
+        const auto to = source.tile->coord;
+        const auto anchor = anchor_tile.coord;
+        return !overshoots_axis(from.x, to.x, anchor.x) &&
+               !overshoots_axis(from.y, to.y, anchor.y);
     };
+    // Keep reverse Grounding JUMPs within the anchor's five-Tile overshoot allowance.
+    // Called by try_anchor() and the recursive Grounding walk.
 
     const auto try_anchor = [&](const ReverseTraceHop &node,
                                 const std::vector<BackwardSource> &sources,
@@ -707,6 +724,13 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
 
         if (marked)
             return false;
+        if (static_cast<size_t>(node.depth + 1) == hop_limit)
+        {
+            // The final JUMP must depart from the exact anchor tested above.
+            // Keep deeper passes eligible if another predecessor can be tried.
+            depth_cutoff = true;
+            return false;
+        }
         return visitSearchRange(0, sources->size(), [&](size_t source_index)
         {
             const auto &source = (*sources)[source_index];
@@ -862,17 +886,31 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     // Search every free sink ingress at this hop depth before deepening.
     // Called by the iterative reverse join.
 
+    bool first_pass = true;
     iterativeFastSearch(target_tile.coord, anchor_tile.coord, options.max_depth,
         [&](size_t limit, bool &cutoff)
         {
-            hop_limit = limit;
-            depth_cutoff = false;
-            visit_free_entries();
-            cutoff = depth_cutoff;
+            // Try every compact and typed entry at short hop counts before
+            // exploring the full first pass from any one entry.
+            const size_t initial_depth = first_pass ? std::min<size_t>(1, limit) : limit;
+            for (size_t depth = initial_depth; depth <= limit; ++depth)
+            {
+                hop_limit = depth;
+                depth_cutoff = false;
+                visit_free_entries();
+                cutoff = depth_cutoff;
+                if (!cutoff || result.success || options.stopped())
+                    break;
+            }
+            first_pass = false;
             return result.success;
         }, [&] { return options.stopped(); });
     if (!result.success && !options.stopped())
+    {
+        hop_limit = std::max(hop_limit, std::min<size_t>(options.max_depth,
+                              fastSearchStep(target_tile.coord, anchor_tile.coord)));
         visit_compact_entries(true);
+    }
     if (!result.success && options.stopped())
     {
         // A budget stop can leave a free sink entry untried.

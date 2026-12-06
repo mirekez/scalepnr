@@ -16,6 +16,8 @@ set(routing_engine_cases
     3.5_grounding_checks_released_joint_lease
     3.6_grounding_rechecks_exact_arrival
     3.7_reverse_search_compact_grounding
+    3.8_reverse_search_short_grounding
+    3.9_forward_resumes_after_grounding_failure
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff

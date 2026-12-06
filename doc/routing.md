@@ -73,8 +73,13 @@ The root caps physical depth at ten times its STEP, subject to any smaller
 depth supplied by the caller. All passes share the root timer and state
 allowance. Endpoint checks and the active Tile visit limit also apply.
 
-`localSearch()` supplies compact endpoint connections. Typed direction change paths
-can use additional LOCALs and JOINTs within their own allowance.
+`localSearch()` supplies compact endpoint connections. On the first reverse
+Grounding pass, check each hop depth through STEP before deepening.
+Each depth tries compact entries, then typed entries with available LOCALs
+and JOINTs. At the final hop, test the exact anchor without expanding
+unrelated predecessors. Reverse Grounding allows a JUMP to cross or move
+away from the anchor by up to five Tiles on each axis. A path outside the
+allowance can move closer or keep that coordinate while using the other axis.
 
 Fixed-endpoint Fanout branches try Grounding when they reach the target window.
 Grounding probes share one expansion allowance across the candidate branch

@@ -163,7 +163,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                             int node, fpga::Coord aim, size_t prefix_size)
 {
     assert(docking);
-    success = grounding_failed = cancelled = budget_exhausted = timed_out = false;
+    success = cancelled = budget_exhausted = timed_out = false;
     expansions_used = expanded = edge_checks = failed_states = failure_cache_hits = 0;
     tile_visit_rejects = snapshot_lookup_checks = 0;
     root_tried = {};
@@ -205,7 +205,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         budget_exhausted = false;
     }
 
-    if (timed_out || grounding_failed)
+    if (timed_out)
     {
         fragments.clear();
         if (partial_prefix)
@@ -305,8 +305,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
         return true;
     if (approach == RouteEndpoints::ApproachResult::failed)
     {
-        grounding_failed = true;
-        exhausted_hop = {tile.coord, type, arrival, depth};
+        rememberExhaustion(tile.coord, type, arrival, depth);
         return false;
     }
     if (cancelled)
@@ -348,7 +347,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
     const fpga::Coord angle = has_aim ? aim - tile.coord : fpga::Coord{0, 0};
     const auto stopped = [&]
     {
-        return cancelled || grounding_failed || RouteSearchBudget::expired(net_budget);
+        return cancelled || RouteSearchBudget::expired(net_budget);
     };
     const bool probe_local_terminal = docking->hasLocalTerminal() &&
         (docking->terminal_tiles.empty() ||
@@ -469,8 +468,6 @@ bool TraceRouteForward::next(fpga::Coord aim,
             }))
                 return true;
             fragments.resize(path_begin);
-            if (grounding_failed)
-                return true;
         }
         if (!stopped())
             recordDeadend(tile, src, depth, cursor);
@@ -539,7 +536,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Follow angle-ranked exits to Grounding within the overshoot and depth limits.
+// Follow angle-ranked exits and leave a failed Grounding to the parent frame.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.

@@ -2595,8 +2595,8 @@ bool traceFixedConnection(
         report->start_expanded |= trace.expanded != 0;
         // A retained root that fails its own Grounding cannot extend this suffix.
         report->start_accepted |= trace.success || trace.expanded > 1;
-        report->exhausted = !trace.success && !trace.budget_exhausted &&
-                            !trace.timed_out && !trace.grounding_failed;
+        report->exhausted = !trace.success && !trace.cancelled &&
+                            !trace.timed_out && docking_expansions != 0;
         report->root_tried |= trace.root_tried;
     }
 
@@ -2699,10 +2699,10 @@ bool traceFixedConnection(
     (void)iteration_limit;
     return true;
 }
-// Route a fixed connection with the shared forward trace, including any retained Tile visits.
+// Route a fixed connection with the shared forward trace and report remaining proof work.
 // Called by routePlacedConnection(), extendPartialRoute() and routeFanoutConnection().
 // Also called by Mesh::fixedTrace(), fanout_gap_replay.cpp, 2.4_trace_forward_docking_5x5.cpp
-// and 3.2_grounding_via_local_relay.cpp.
+// 3.2_grounding_via_local_relay.cpp and 3.9_forward_resumes_after_grounding_failure.cpp.
 
 // Records the resource pin after the router has selected the concrete LOCAL.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
