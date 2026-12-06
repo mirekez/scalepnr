@@ -1,4 +1,4 @@
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "RouteDiagnostic.h"
 #include "Device.h"
 #include "RouteHelpers.h"
@@ -311,7 +311,7 @@ void RouteDiagnostic::enter(fpga::Tile &tile, fpga::CBNodeNameType type,
             {
                 const auto &[step, step_cursor] = path[i];
                 const auto *exits =
-                    pnr::Docking::srcNodes(*(step.tile->cb_type), step.type, step.node);
+                    pnr::RouteEndpoints::srcNodes(*(step.tile->cb_type), step.type, step.node);
                 const auto locals =
                     step.type == fpga::CB_NODE_DST
                         ? step.tile->cb_type->dst_local.get(step.node).nodes
@@ -358,7 +358,7 @@ void RouteDiagnostic::enter(fpga::Tile &tile, fpga::CBNodeNameType type,
         else if (visit.visits == 2 || visit.visits == 128 ||
                  (visit.visits % 1000000) == 0)
         {
-            const auto *sources = pnr::Docking::srcNodes(*(tile.cb_type), type, dst);
+            const auto *sources = pnr::RouteEndpoints::srcNodes(*(tile.cb_type), type, dst);
             *audit << "FORWARD_AUDIT_REENTRY first=" << visit.first
                    << " first_parent=" << visit.first_parent
                    << " current=" << cursor << " parent=" << parent
@@ -594,7 +594,7 @@ void RouteDiagnostic::audit_candidates(
     if (!enabled)
         return;
     std::vector<uint16_t> expected_active, expected_unresolved;
-    for (uint16_t src : pnr::Docking::orderedSrcNodes(type, from_type, from_node, angle))
+    for (uint16_t src : pnr::RouteEndpoints::orderedSrcNodes(type, from_type, from_node, angle))
     {
         if (!allowed.testBit(src))
             continue;

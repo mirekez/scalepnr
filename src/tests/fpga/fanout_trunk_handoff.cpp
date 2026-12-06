@@ -114,7 +114,7 @@ struct Fixture {
     if(takeoff) {
       // The requester has a completed seed with no useful downstream fork.
       // The suffix needs the victim's transit SRC. The requester's LOCAL
-      // is five Tiles from the sink, so Docking can prove the occupied Takeoff.
+      // is five Tiles from the sink, so RouteEndpoints can prove the occupied Takeoff.
       edge({1,1},{0,0},300,110,201,true); terminal({0,0},201);
       edge({1,1},{2,1},300,246,20,true);
       edge({2,1},{6,1},20,142,222); terminal({6,1},222);
@@ -217,53 +217,47 @@ struct Fixture {
 };
 } // namespace
 
+static void check_missing_trunk_handoff()
+{
+  Fixture fixture;
+  auto &router = fixture.tech.route;
+  router.fanout_stage = true;
+  const std::string name = fixture.second->conns[0].makeNetName(
+      nullptr, std::numeric_limits<size_t>::max());
+  std::vector<pnr::RouteDesign::RouteTask> tasks{{
+      .from = fixture.source, .to = fixture.second, .net = fixture.signal,
+      .from_port = "O", .to_port = "I0", .net_name = name, .fanout = true}};
+
+  const auto result = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Fanout,
+                                             tasks, 1, 4);
+  require(!result.failed && tasks.size() == 1 && tasks.front().remove_after_pass &&
+              router.fanout_route_todo.empty(),
+          "Fanouts put the trunk-dependent connection back in its own stage");
+  require(router.moving_destination_todo.size() == 1 &&
+              router.moving_destination_todo.front().to == fixture.second,
+          "Fanouts did not send the trunk-dependent connection to Moving destinations");
+}
+// Check the stage handoff for a Fanout with no routed source exit.
+// Called by fanout_trunk_handoff_regression().
+
 static void run_handoff_regression(bool repair_control,bool takeoff) {
   debug_level=1;
   Fixture f(takeoff);
   std::string failure;
   try { f.tech.route.routeDesign(f.bunches); }
   catch(const std::runtime_error &e) { failure=e.what(); }
-  if(!failure.empty()) {
-    require(failure=="routing failed: Fanout missing Generic trunk",
-            "unexpected fixture failure: "+failure);
-    auto *trunk=f.route(*f.signal,*f.first);
-    auto *replacement=f.route(*f.request,*f.request_sink);
-    require(trunk && fpga::hasRouteGaps(*trunk),"failure did not retain the preempted trunk gap");
-    require(replacement && fpga::isRouteComplete(*replacement),"preempting Grounding did not complete");
-    require(!f.route(*f.signal,*f.second),"deferred sibling was already attempted");
-    require(!f.tech.route.sourceTreeHasCompleteExit(*f.source,"O"),"source still has a complete trunk");
-    f.checkPreemption();
-    f.audit();
-    std::puts("REPRODUCED: completed replacement + gapped trunk + untouched sibling; all Tile owners valid");
-    if(repair_control) {
-      // Control only: manually run the repair the scheduler failed to attempt.
-      // The ordinary regression never changes task order or repairs by hand.
-      auto &b=f.signal->routes.front();
-      pnr::RouteDesign::RouteTask task{.from=b.from,.to=b.to,.net=f.signal,
-          .from_port=b.from_port,.to_port=b.to_port,.net_name=b.route_name,
-          .fanout=true,.endpoints_prepared=true};
-      pnr::RouteDesign::RouteTask sibling{.from=f.source,.to=f.second,.net=f.signal,
-          .from_port="O",.to_port="I0",
-          .net_name=f.second->conns[0].makeNetName(nullptr,std::numeric_limits<size_t>::max()),
-          .fanout=true};
-      std::vector<pnr::RouteDesign::RouteTask> work{task,sibling};
-      f.tech.route.fanout_stage=true;
-      auto result=f.tech.route.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Fanout,
-                                             work,work.size(),200);
-      require(result.completed==2,"control: repair then sibling did not complete");
-      f.checkComplete();
-      std::puts("CONTROL PASSED: gap repaired, sibling routed, replacement and ownership intact");
-      return;
-    }
-    throw std::runtime_error("trunk repair was deferred past its sibling's Generic-trunk barrier: "+failure);
-  }
+  require(failure.empty(), "unexpected synchronous Fanout failure: "+failure);
+  (void)repair_control;
   // Full-flow contract: repair the existing trunk, then route its sibling.
   f.checkComplete();
 }
 
 void fanout_trunk_handoff_regression(bool repair_control) {
+  check_missing_trunk_handoff();
   run_handoff_regression(repair_control,false);
 }
+// Exercise the missing-trunk stage handoff and Grounding preemption when the trunk can be repaired.
+// Called by the trunk handoff and control cases in grounding_preemption.cpp.
 
 void fanout_takeoff_handoff_regression(bool repair_control) {
   run_handoff_regression(repair_control,true);

@@ -47,7 +47,7 @@ void case733()
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    pnr::RouteDesign::BlockingRouteRepair enclosing_move(router, parent, true);
+    pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, parent, true);
     std::vector outputs{branch};
     pnr::RouteDesign::MovingConnectionFailure failure;
     std::string reason;

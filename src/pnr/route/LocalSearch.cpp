@@ -45,7 +45,7 @@ static bool visitCompactLocalPaths(fpga::CBType &type, LocalSearchDirection dire
 }
 
 // Visit exact LOCAL paths under an independent elapsed-time budget.
-// Called by DriverDockingSearch::blockedStart(), sinkMoving(), localSearch(),
+// Called by ForwardJoinSearch::blockedStart(), sinkMoving(), localSearch(),
 // localInputPaths(), attachSharedDestinationLocalFanout() and traceMovingConnection().
 bool localSearch(fpga::CBType &type, LocalSearchDirection direction,
                  int local, int jump, const NodeMask &blocked_joints,
@@ -129,7 +129,7 @@ bool localSearch(const fpga::CBState &state, int local)
 }
 
 // Read the derived LOCAL-to-SRC candidate list for a mapped output.
-// Called by DriverDockingSearch::blockedStart(), CrossbarTraversal::srcNodes(), RouteDesign::routeOutTry(),
+// Called by ForwardJoinSearch::blockedStart(), CrossbarTraversal::srcNodes(), RouteDesign::routeOutTry(),
 // RouteDesign::visitTakeoffJumps() and isRoutableOutputLocal().
 const std::vector<uint16_t> *localSearchOutputs(const fpga::CBType &type,
                                                int local)
@@ -143,9 +143,9 @@ const std::vector<uint16_t> *localSearchOutputs(const fpga::CBType &type,
 }
 
 // Populate the Crossbar's existing lazy table using the shared local search.
-// Called by Docking::TerminalSearch::tried_compact_path(), Docking::visitBackwardTerminals(),
+// Called by RouteEndpoints::TerminalSearch::tried_compact_path(), RouteEndpoints::visitBackwardTerminals(),
 // RouteDesign::failRouting(), RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// dockGroundingFromSink(), dumpBackwardTerminalReport(), fixedInputHasUsablePredecessor(),
+// reverseFastSearchToAnchor(), dumpBackwardTerminalReport(), fixedInputHasUsablePredecessor(),
 // groundFromSiblingLanding(), groundingPreemptionPath(), printMovingTerminalAlternatives(),
 // routeBackwardToTakeoff(), targetPinsMayHaveUnreservedEntry() and visitTrunkGrounding(), with calls in
 // backwards_resolve.cpp, cb_sharing_test.cpp, docking_test.cpp, incremental_constant_packing.cpp,
@@ -182,7 +182,7 @@ localSearchEntries(fpga::CBType &type, int local)
 }
 
 // Collect all paths for a single exact input, in local-search order.
-// Called by dumpTargetCandidateSummaryLog(), logDockingBackwardState() and logTargetTileEntryTable().
+// Called by dumpTargetCandidateSummaryLog(), logBackwardJoinState() and logTargetTileEntryTable().
 std::vector<LocalPath> localInputPaths(fpga::CBType &type, int local, int dst)
 {
     std::vector<LocalPath> paths;
@@ -204,9 +204,9 @@ bool canUseLocalInput(const fpga::CBState &state, int dst, int local,
                                               state.joint_busy.nodes);
 }
 // Validate the live leases of an exact input path after local search selects it.
-// Called by Docking::visitBackwardTerminals(), RouteDesign::sinkMoving(),
+// Called by RouteEndpoints::visitBackwardTerminals(), RouteDesign::sinkMoving(),
 // dumpBackwardTerminalReport(), dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), leaseLocalInput(),
-// logDockingBackwardState(), logTargetTileEntryTable(), routeBackwardToTakeoff(), traceFixedConnection(),
+// logBackwardJoinState(), logTargetTileEntryTable(), routeBackwardToTakeoff(), traceFixedConnection(),
 // traceMovingConnection() and visitTrunkGrounding(), with calls in 7.1_moving_destination_find_place.cpp.
 
 // Apply an available DST-to-LOCAL lease in place.
@@ -306,7 +306,7 @@ bool targetPinsMayHaveUnreservedEntry(const fpga::Tile &tile, NodeMask pins,
 }
 
 // Test whether an intermediate LOCAL has a directed arc to the input.
-// Called by targetPinsMayHaveUnreservedEntry() and dockGroundingFromSink().
+// Called by targetPinsMayHaveUnreservedEntry() and reverseFastSearchToAnchor().
 // The outgoing table stores a separate destination mask for each LOCAL.
 bool hasLocalGroundingPredecessor(const fpga::CBType &type, int pin)
 {

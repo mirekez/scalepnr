@@ -26,7 +26,7 @@ void case727()
     std::vector<Task> outputs{output};
     pnr::RouteDesign::MovingConnectionFailure failure;
     std::string reason;
-    pnr::RouteDesign::BlockingRouteRepair enclosing_move(router, parent, true);
+    pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, parent, true);
     const bool complete = router.rerouteMovedOutputs(outputs, &reason, failure);
     require(complete, reason);
     require(enclosing_move.finish(true) && !failure.task &&

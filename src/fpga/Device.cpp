@@ -3837,7 +3837,7 @@ bool Device::nextJumpTarget(const Tile& from, int src_node,
     return false;
 }
 // Stream distinct physical landings in loaded order and preserve the first wire annotation.
-// Called by forward and backward routing, Docking, Repair, Device::rebuildIncomingDstMasks() and Device::resolveJumpTargets().
+// Called by forward and backward routing, RouteEndpoints, Repair, Device::rebuildIncomingDstMasks() and Device::resolveJumpTargets().
 // Each mapping has its own coordinate space, so overlapping DST masks alone cannot establish equivalence.
 
 std::vector<TileJumpTarget> Device::resolveJumpTargets(const Tile& from, int src_node) const
@@ -3882,7 +3882,7 @@ bool Device::visitLocalTargets(
 }
 
 // Collect resolved LOCAL links for callers that need to retain them together.
-// Used by Docking, route repair validation, and routing tests.
+// Used by RouteEndpoints, route repair validation, and routing tests.
 std::vector<TileLocalTarget> Device::resolveLocalTargets(const Tile& from, int local_node) const
 {
     std::vector<TileLocalTarget> targets;

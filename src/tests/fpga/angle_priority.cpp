@@ -1,6 +1,6 @@
 #include "FastSearch.h"
 #include "Crossbar.h"
-#include "Docking.h"
+#include "RouteEndpoints.h"
 
 #include <algorithm>
 #include <array>
@@ -295,7 +295,7 @@ void testNodeSpecificPriorityExcludesUnreachableSources()
     cb.local_src[unrelated_local].nodes = bit(exact_north_but_unreachable);
     cb.rebuildOutgoingSrcs();
 
-    const std::vector<uint16_t> &ordered = pnr::Docking::orderedSrcNodes(
+    const std::vector<uint16_t> &ordered = pnr::RouteEndpoints::orderedSrcNodes(
         cb, fpga::CB_NODE_LOCAL, selected_local, fpga::Coord{-20, 0});
     // Check: the hot-path cache preserves angle/length ordering while omitting
     // a globally valid source that cannot be reached from this local node.
@@ -609,12 +609,12 @@ void testDenseColdPriority()
     for (int x = -7; x <= 7; ++x)
         for (int y = -7; y <= 7; ++y)
         {
-            const auto &ordered = pnr::Docking::orderedSrcNodes(cb, {x, y});
+            const auto &ordered = pnr::RouteEndpoints::orderedSrcNodes(cb, {x, y});
             require(
                 ordered == expected,
                 "dense cold priority lost lanes, fallback order, or a source");
             require(
-                pnr::Docking::orderedSrcNodes(cb, fpga::CB_NODE_LOCAL, 17,
+                pnr::RouteEndpoints::orderedSrcNodes(cb, fpga::CB_NODE_LOCAL, 17,
                                               {x, y}) == expected,
                 "node-specific priority differs from the reachable full order");
         }
@@ -671,12 +671,12 @@ void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
 
         // Loading physical priorities leaves the encoded angle order intact.
         require(
-            pnr::Docking::orderedSrcNodes(cb, target) == expected,
+            pnr::RouteEndpoints::orderedSrcNodes(cb, target) == expected,
             "loaded priority order changed when skipping the empty fallback");
         cb.priority_srcs_by_delta.clear();
         cb.ordered_srcs_by_target.clear();
         // An empty physical priority table preserves exactly the same order.
-        require(pnr::Docking::orderedSrcNodes(cb, target) == expected,
+        require(pnr::RouteEndpoints::orderedSrcNodes(cb, target) == expected,
                 "numeric fallback omitted or reordered source bits");
         cb.ordered_srcs_by_target.clear();
         for (size_t i = 0; i < expected.size(); i += 2)
@@ -686,11 +686,30 @@ void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
         }
 
         require(
-            pnr::Docking::orderedSrcNodes(cb, target) == expected,
+            pnr::RouteEndpoints::orderedSrcNodes(cb, target) == expected,
             "partially loaded priority masks affected the encoded order");
     }
 
 }
+
+static void testResolvedJumpOvershoot()
+{
+    const fpga::Coord gap_end{32, 90};
+    require(pnr::jumpOvershootsTarget({26, 88}, {50, 88}, gap_end),
+            "gap search would consider the 24-tile overshooting jump");
+    require(!pnr::jumpOvershootsTarget({26, 88}, {32, 92}, gap_end),
+            "shorter departure toward the same gap was rejected");
+    require(!pnr::jumpOvershootsTarget({26, 88}, {37, 95}, gap_end),
+            "five tiles beyond the target must be allowed");
+    require(pnr::jumpOvershootsTarget({26, 88}, {37, 96}, gap_end),
+            "one excessive axis must reject a diagonal jump");
+    require(pnr::jumpOvershootsTarget({32, 90}, {20, 88}, {26, 88}),
+            "reverse search accepted a jump six tiles beyond its target");
+    require(!pnr::jumpOvershootsTarget({26, 88}, {50, 88}, {-1, -1}),
+            "a trace without a target must allow its ordinary exits");
+}
+// Verify the five-tile boundary, diagonal and reverse crossings, and the Example 1 GAP choices.
+// Called by main().
 
 } // namespace
 
@@ -711,6 +730,7 @@ int main()
         testForwardBridgePriority();
         testDenseColdPriority();
         testCompletePriorityOrderWithAndWithoutLoadedBuckets();
+        testResolvedJumpOvershoot();
     }
 
     catch (const TestFailure &failure)

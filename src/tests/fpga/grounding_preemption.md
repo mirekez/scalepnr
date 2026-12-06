@@ -27,6 +27,8 @@ a shared landing, and an unused terminal path.
 A retained lease on a released DST would prevent the requester from using its
 selected Grounding. Removing a protected Takeoff or one side of a shared
 landing would damage bindings whose transit cannot legally be cut.
+An unavailable Const load must fail inside the active move and preserve a
+sibling's complete route.
 
 ## History
 

@@ -67,10 +67,10 @@ static void checkGroundingThroughReconvergingCrossbar()
     mesh.finalize();
 
     mesh.router.moving_stage = true;
-    const auto before = work(Engine::docking_backward);
+    const auto before = work(Engine::backward_join);
     std::string reason;
     require(mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason), reason);
-    const auto expanded = work(Engine::docking_backward) - before;
+    const auto expanded = work(Engine::backward_join) - before;
     require(expanded > 2 * layers && expanded <= 96,
             "Grounding visited " + std::to_string(expanded) + " nodes on the reconverging input");
     require(sink.coord == selected, "Moving lost the second landing after the Grounding rejection");
@@ -160,7 +160,7 @@ void case71()
     require(m.tile(old).unassign(&sink), "could not release the old placement");
 
     std::vector<Coord> packed;
-    const pnr::Docking placement{[&](fpga::Tile &tile, int dst, bool reuse_dst, Route &terminal)
+    const pnr::RouteEndpoints placement{[&](fpga::Tile &tile, int dst, bool reuse_dst, Route &terminal)
     {
         constexpr int pos = 3;
         if (tile.coord == old || tile.tile_type->elements.empty() ||

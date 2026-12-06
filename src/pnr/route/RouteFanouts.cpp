@@ -2,10 +2,9 @@
 #include "RouteDesign.h"
 #include "RouteHelpers.h"
 #include "Device.h"
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "LocalSearch.h"
 #include "FastSearch.h"
-#include "RouteRepair.h"
 #include "RouteDiagnostic.h"
 #include "RoutePreemption.h"
 #include "RouteSource.h"
@@ -458,7 +457,7 @@ void RouteDesign::scheduleOneSeedPerSource(
         { appendUniqueRouteTask(queue, task); });
 }
 
-// Prepare one Fanout task for the batch or defer it until its trunk exists.
+// Prepare one Fanout task for the batch or hand a missing-trunk connection to Moving destinations.
 // Called by RouteDesign::routeTaskBatch().
 bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &result)
 {
@@ -477,8 +476,7 @@ bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &resu
     const bool has_complete_seed = sourceTreeHasCompleteExit(*task.from, task.from_port);
     const auto *route = findBoundRoute(task.net, task.from, task.to, task.from_port,
                                        task.to_port, task.net_name);
-    if (!(route && fpga::hasRouteGaps(*route)) &&
-        pnr::fanoutWaitsForGenericSeed(true, task.fanout,
+    if (pnr::fanoutWaitsForGenericSeed(true, task.fanout,
                                       route && routeIsComplete(*route),
                                       has_complete_seed))
     {
@@ -491,10 +489,11 @@ bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &resu
 
         else
         {
-            logRouteTaskDecision("batch.fanout.defer_missing_seed", task,
-                                 "fanout task waits until Generic creates a routed source exit");
-            fanout_route_todo.push_back(std::move(task));
+            logRouteTaskDecision("batch.fanout.handoff_missing_seed", task,
+                                 "fanout has no routed source exit; hand off to Moving destinations");
+            moving_destination_todo.push_back(std::move(task));
             task.remove_after_pass = true;
+            noteRouteTaskRetired();
             ++result.deferred_fanout;
             return false;
         }
@@ -503,6 +502,8 @@ bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &resu
 
     return true;
 }
+// Prepare the endpoints and resolve an absent source exit in the active call or in the next allowed stage.
+// Called by RouteDesign::routeTaskBatch().
 
 // Route one Fanout and complete repairs for any displaced bindings.
 // Called by RouteDesign::routeNetTaskImpl(), with calls in 2.2_trace_forward.cpp, 6.1_close_nearby_gap.cpp,
@@ -510,7 +511,7 @@ bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &resu
 // fanout_docking_owner.cpp, fanout_numeric_seed.cpp and moving_test.cpp.
 bool RouteDesign::routeFanoutTask(RouteTask &task, int depth, MovingForwardProbe probe)
 {
-    BlockingRouteRepair repair(*this, task, moving_stage || moving_trunks_stage);
+    ActiveRouteRequest repair(*this, task, moving_stage || moving_trunks_stage);
     return repair.finish(routeFanoutConnection(task, depth, probe));
 }
 
@@ -575,8 +576,6 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
                             task.to_port, task.net_name);
     std::vector<Wire> *existing_route =
         existing_binding ? fpga::routeBindingStorage(*existing_binding) : nullptr;
-    if (existing_route && fpga::hasRouteGaps(*existing_route) && repairKeepsSourceTree(task))
-        return repairTaskGaps(task, existing_binding - task.net->routes.data());
     if (existing_route && routeIsComplete(*existing_route))
     {
         task.search.clear();
@@ -1198,7 +1197,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             route_preemption_enabled && fanout_preemption_enabled &&
             movingRouteMayPreempt(moving_stage, moving_focus_inst != nullptr,
                                    moving_trunks_stage) &&
-            pnr::Docking::srcNodes(*target_tile->cb_type, fpga::CB_NODE_DST,
+            pnr::RouteEndpoints::srcNodes(*target_tile->cb_type, fpga::CB_NODE_DST,
                                   target_dst);
         // A saturated live branch may have a proven first jump into free
         // Grounding. Keep it behind branch points with an available exit.
@@ -1545,7 +1544,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             const auto exact = std::ranges::find_if(branches, [&](const BranchPoint &branch)
             {
                 if (branch.free_exits != 0 || branch.tile == &tile ||
-                    !withinSearchWindow(branch.tile->coord, tile.coord, fpga::FULL_SEARCH_START_RADIUS))
+                    !withinSearchWindow(branch.tile->coord, tile.coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
                     return false;
                 return visitTakeoffJumps(*this, *branch.tile, branch.local, fpga::CB_NODE_DST,
                     tile.coord, [&](const Wire &takeoff, Tile &landing)
@@ -1560,14 +1559,14 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
             {
                 // A free typed ingress can Ground even when none of the
                 // compact entries can. Keep the normal order in that case.
-                auto index = backwardDockingIndex(tile.coord, fpga::FULL_SEARCH_RADIUS);
-                Docking::prepareBackwardTrace(index);
-                Docking grounding;
+                auto index = backwardResolveIndex(tile.coord, fpga::ROUTE_DIAGNOSTIC_RADIUS);
+                RouteEndpoints::prepareBackwardTrace(index);
+                RouteEndpoints grounding;
                 const std::function<bool()> cancelled = [&] { return routeStageSearchCancelled(); };
                 grounding.search_cancel = &cancelled;
                 BackwardTakeoffRoute proof;
                 bool stopped = false;
-                size_t remaining = full_search_states_per_hop * dockingHopLimit(fpga::FULL_SEARCH_RADIUS);
+                size_t remaining = full_search_states_per_hop * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
                 grounding.visitBackwardTerminals(tile, pins, exact->tile->coord, index,
                     nullptr, proof, stopped, remaining, unavailable,
                     [&](const BackwardTerminalIngress &)
@@ -1733,7 +1732,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     // preemption, only that branch's Takeoff or the sink's Grounding qualifies.
     int fanout_attempt_budget = fanout_attempt_limit;
     size_t fanout_docking_budget = route_detail::full_search_states_per_hop *
-        dockingHopLimit(fpga::FULL_SEARCH_RADIUS);
+        searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
     for (size_t branch_index = 0; branch_index < branches.size();
          ++branch_index)
     {
@@ -1959,13 +1958,441 @@ void RouteDesign::resetPassPreemptionState()
 }
 
 // Classify repairs that can keep their source-connected Takeoff.
-// Called by RouteDesign::BlockingRouteRepair::finish().
-bool pnr::routeNeedsFanoutRepair(const std::vector<Wire> *route)
+// Called by RouteDesign::ActiveRouteRequest::finish().
+bool pnr::hasRetainedFanoutPrefix(const std::vector<Wire> *route)
 {
-    // A retained gap has a Takeoff even when its prefix is private (the
-    // original trunk). Repair it in the current routing stage, just like a
-    // shared branch; it does not need a new Generic seed or relocation of its
-    // fixed endpoints.
-    return route &&
-           (fpga::hasRouteGaps(*route) || routeStartsWithSharedPrefix(route));
+    return routeStartsWithSharedPrefix(route);
 }
+
+namespace pnr
+{
+// Reuse a source-connected branch that can enter another mapped sink input.
+// Called by RouteDesign::routeFanoutConnection() and reuseCompletedMovedInput().
+bool attachSharedDestinationLocalFanout(
+    RouteDesign::RouteTask &task,
+    const RouteDesign::FanoutBranchIndex &branch_index,
+    const std::vector<Tile *> &to_route_tiles)
+{
+    using namespace route_detail;
+
+    // Complete a fanout at an endpoint already reached by the same source tree.
+    // Reuse either its exact local or its terminal dst/joints and lease only a
+    // new local.
+    if (!task.net || !task.to || !task.to->tile.peer)
+    {
+        return false;
+    }
+
+    for (Tile *to_route_tile : to_route_tiles)
+    {
+        if (!to_route_tile)
+        {
+            continue;
+        }
+
+        NodeMask pin_nodes =
+            routeTileInputNodes(*to_route_tile, *task.to, task.to_port);
+        if (pin_nodes == NodeMask{})
+        {
+            continue;
+        }
+
+        auto endpoints = branch_index.endpoints_by_tile.find(to_route_tile);
+        if (endpoints == branch_index.endpoints_by_tile.end())
+        {
+            continue;
+        }
+
+        for (const RouteDesign::FanoutEndpointIndexEntry &endpoint :
+             endpoints->second)
+        {
+            if (!endpoint.owner ||
+                endpoint.route_index >= endpoint.owner->wires.size())
+            {
+                continue;
+            }
+
+            const std::vector<Wire> &base =
+                endpoint.owner->wires[endpoint.route_index];
+            if (endpoint.fragment_index >= base.size())
+            {
+                continue;
+            }
+
+            const size_t fragment_index = endpoint.fragment_index;
+            const Wire &fragment = base[fragment_index];
+            if (fragment.type != Wire::WIRE_TILE_PIN ||
+                !sameCoord(fragment.from, to_route_tile->coord) ||
+                !sameCoord(fragment.to, to_route_tile->coord))
+            {
+                continue;
+            }
+
+            int selected_pin = -1;
+            size_t shared_end = fragment_index;
+            Wire numeric_terminal;
+            bool append_numeric_terminal = false;
+            bool maps_to_target =
+                (pin_nodes & (NodeMask{0, 1} << fragment.local)) != NodeMask{};
+            bool has_foreign_owner = false;
+            if (maps_to_target)
+            {
+                std::vector<NetRouteRef> owners = findNetOwnersByNode(
+                    *to_route_tile, fpga::CB_NODE_LOCAL, fragment.local, false);
+                has_foreign_owner = std::any_of(
+                    owners.begin(), owners.end(),
+                    [&](const NetRouteRef &owner)
+                    {
+                        if (!owner.net ||
+                            owner.binding_index >= owner.net->routes.size())
+                        {
+                            return false;
+                        }
+
+                        const rtl::NetRouteBinding &binding =
+                            owner.net->routes[owner.binding_index];
+                        return !samePhysicalSource(binding.from,
+                                                   binding.from_port, task.from,
+                                                   task.from_port);
+                    });
+            }
+
+            bool reuse_exact_local = pnr::fanoutMayReuseExactLocal(
+                maps_to_target, has_foreign_owner);
+            if (reuse_exact_local)
+            {
+                selected_pin = fragment.local;
+            }
+
+            else if (fragment_index > 0 && to_route_tile->cb_type)
+            {
+                const Wire &terminal = base[fragment_index - 1];
+                bool terminal_on_target =
+                    terminal.type == Wire::WIRE_CROSSBAR && terminal.jump < 0 &&
+                    terminal.local >= 0 &&
+                    sameCoord(terminal.from, to_route_tile->coord) &&
+                    sameCoord(terminal.to, to_route_tile->coord);
+                if (terminal_on_target)
+                {
+                    pin_nodes.for_each_set_bit(
+                        [&](int pin)
+                        {
+                            NodeMask pin_bit = NodeMask{0, 1} << pin;
+                            if (to_route_tile->isPinNodeLeased(pin) ||
+                                (to_route_tile->cb.local_busy.nodes & pin_bit) !=
+                                    NodeMask{})
+                            {
+                                return false;
+                            }
+
+                            const bool shares_terminal = localSearch(
+                                *to_route_tile->cb_type, LocalSearchDirection::input,
+                                pin, terminal.local, {}, [&](LocalPath entry)
+                                {
+                                    return entry.joint == terminal.joint &&
+                                           entry.joint2 == terminal.joint2;
+                                });
+                            if (shares_terminal)
+                            {
+                                selected_pin = pin;
+                                return true;
+                            }
+
+                            return false;
+                        });
+                }
+
+                // A numeric repair can end in an arbitrary JOINT chain. Reuse
+                // its connected prefix up to the node feeding the new pin, not
+                // its old pin.
+                if (selected_pin < 0 && terminal.type == Wire::WIRE_ROUTE_EDGE)
+                {
+                    for (size_t end = fragment_index;
+                         end > 0 && selected_pin < 0; --end)
+                    {
+                        const Wire &edge = base[end - 1];
+                        if (edge.type != Wire::WIRE_ROUTE_EDGE ||
+                            !sameCoord(edge.from, to_route_tile->coord) ||
+                            !sameCoord(edge.to, to_route_tile->coord))
+                            break;
+                        const int node = edge.from_node;
+                        if (node < 0 || node >= CB_MAX_NODES)
+                            continue;
+                        const auto kind = static_cast<fpga::CBNodeNameType>(
+                            edge.from_node_type);
+                        const CBType &cb = *to_route_tile->cb_type;
+                        NodeMask reachable;
+                        if (kind == fpga::CB_NODE_DST)
+                            reachable = cb.dst_local.get(node).nodes;
+                        else if (kind == fpga::CB_NODE_JOINT)
+                            reachable = cb.joint_local.get(node).nodes;
+                        else if (kind == fpga::CB_NODE_LOCAL)
+                            reachable = cb.local_local.get(node).nodes;
+                        else
+                            continue;
+                        NodeMask free_pins =
+                            reachable & pin_nodes &
+                            ~to_route_tile->cb.local_busy.nodes &
+                            ~to_route_tile->pin_state.leased_nodes;
+                        if (free_pins == NodeMask{} ||
+                            !fpga::congestionNodeMask(to_route_tile->cb, kind)
+                                 .testBit(node))
+                            continue;
+                        const auto owners = findNetOwnersByNode(
+                            *to_route_tile, kind, node, false);
+                        if (owners.empty() ||
+                            std::any_of(
+                                owners.begin(), owners.end(),
+                                [&](const NetRouteRef &owner)
+                                {
+                                    if (!owner.net ||
+                                        owner.binding_index >=
+                                            owner.net->routes.size())
+                                        return true;
+                                    const auto &binding =
+                                        owner.net->routes[owner.binding_index];
+                                    return !samePhysicalSource(
+                                        binding.from, binding.from_port,
+                                        task.from, task.from_port);
+                                }))
+                            continue;
+                        selected_pin = free_pins.firstSetBit();
+                        shared_end = end - 1;
+                        append_numeric_terminal = true;
+                        numeric_terminal.type = Wire::WIRE_ROUTE_EDGE;
+                        numeric_terminal.from = numeric_terminal.to =
+                            to_route_tile->coord;
+                        numeric_terminal.from_node_type = kind;
+                        numeric_terminal.from_node = node;
+                        numeric_terminal.to_node_type = fpga::CB_NODE_LOCAL;
+                        numeric_terminal.to_node = selected_pin;
+                        if (const auto *name = cb.nodeName(kind, node))
+                            numeric_terminal.from_wire_name = *name;
+                        if (const auto *name =
+                                cb.nodeName(fpga::CB_NODE_LOCAL, selected_pin))
+                            numeric_terminal.dst_wire_name = *name;
+                    }
+
+                }
+
+            }
+
+            if (selected_pin < 0)
+            {
+                continue;
+            }
+
+            std::vector<Wire> shared_route(
+                base.begin(),
+                base.begin() + static_cast<std::ptrdiff_t>(shared_end));
+            if (!routeHasFabricFragments(&shared_route))
+            {
+                continue;
+            }
+
+            for (Wire &shared_fragment : shared_route)
+            {
+                shared_fragment.shared = true;
+            }
+
+            if (!reuse_exact_local)
+            {
+                if (!to_route_tile->leasePinNode(selected_pin))
+                {
+                    continue;
+                }
+
+                to_route_tile->cb.local_busy.nodes |= NodeMask{0, 1} << selected_pin;
+                // This branch shares the terminal dst/joints and must not
+                // release them.
+                if (!append_numeric_terminal)
+                    shared_route.back().owns_dst = false;
+            }
+
+            if (append_numeric_terminal)
+                shared_route.push_back(std::move(numeric_terminal));
+            Wire pin;
+            pin.from = to_route_tile->coord;
+            pin.to = to_route_tile->coord;
+            pin.local = selected_pin;
+            pin.shared = reuse_exact_local;
+            fillTilePinEndpoint(pin, *task.to, task.to_port,
+                                   fpga::TILE_PIN_INPUT);
+            shared_route.push_back(std::move(pin));
+            task.to->wires.emplace_back(std::move(shared_route));
+            size_t binding_index = fpga::attachNetRoute(
+                *task.net, *task.to, task.to->wires.size() - 1, task.from,
+                task.to, task.from_port, task.to_port, task.net_name);
+            fpga::registerNetRouteTiles(*task.net, task.to->wires.back(),
+                                        binding_index);
+            PNR_LOG3("ROUT",
+                     "routeFanoutTask shared terminal reuse: net='{}', "
+                     "tile=({},{}), local={}, exact_local={}",
+                     task.net_name, to_route_tile->coord.x,
+                     to_route_tile->coord.y, selected_pin, reuse_exact_local);
+            return true;
+        }
+
+    }
+
+    return false;
+}
+
+// Borrow an exact Grounding path already owned by the same physical source.
+// Called by RouteDesign::sinkMoving() for a reached candidate at a leased input.
+std::vector<Wire> route_detail::borrowCompleteTerminal(
+    const RouteDesign::RouteTask &task, Tile &tile, int dst, int pin,
+    absl::FunctionRef<bool(rtl::Inst *)> moved_endpoint)
+{
+    std::vector<Wire> borrowed;
+    if (!tile.cb_type || !tile.isPinNodeLeased(pin))
+        return borrowed;
+    auto owner_matches = [&](const fpga::NetRouteRef &owner)
+    {
+        if (!owner.net ||
+            owner.binding_index >= owner.net->routes.size())
+            return false;
+        auto &binding = owner.net->routes[owner.binding_index];
+        const auto *route = fpga::routeBindingStorage(binding);
+        return samePhysicalSource(binding.from, binding.from_port,
+                                  task.from,
+                                  task.from_port) &&
+               !moved_endpoint(binding.from) &&
+               !moved_endpoint(binding.to) && route &&
+               routeIsComplete(*route);
+    };
+
+    auto leased_by_source = [&](fpga::CBNodeNameType type, int node)
+    {
+        return node >= 0 && node < CB_MAX_NODES &&
+               fpga::congestionNodeMask(tile.cb, type).testBit(node) &&
+               fpga::allNetOwnersMatch(tile, type, node, owner_matches,
+                                       false);
+    };
+
+    if (!leased_by_source(fpga::CB_NODE_DST, dst) ||
+        !leased_by_source(fpga::CB_NODE_LOCAL, pin))
+        return borrowed;
+    const auto owners = fpga::findNetOwnersByNode(
+        tile, fpga::CB_NODE_LOCAL, pin, false);
+    for (const auto &owner : owners)
+    {
+        if (!owner_matches(owner))
+            return std::vector<Wire>{};
+        auto &binding = owner.net->routes[owner.binding_index];
+        const auto *route = fpga::routeBindingStorage(binding);
+        if (route->size() < 3)
+            return std::vector<Wire>{};
+        const Wire &last = route->back();
+        if (last.type != Wire::WIRE_TILE_PIN ||
+            last.endpoint().pin_dir != fpga::TILE_PIN_INPUT || last.local != pin ||
+            !sameCoord(last.to, tile.coord))
+            return std::vector<Wire>{};
+        size_t start = route->size() - 2;
+        const Wire &terminal = (*route)[start];
+        if (terminal.type == Wire::WIRE_CROSSBAR)
+        {
+            if (terminal.jump >= 0 || terminal.local != dst ||
+                !sameCoord(terminal.from, tile.coord) ||
+                !sameCoord(terminal.to, tile.coord))
+                return std::vector<Wire>{};
+            bool mapped = false;
+            for (const auto &entry : pnr::localSearchEntries(*(tile.cb_type), pin))
+                mapped |= entry.dst == dst &&
+                          entry.joint == terminal.joint &&
+                          entry.joint2 == terminal.joint2;
+            if (!mapped ||
+                (terminal.joint >= 0 &&
+                 !leased_by_source(fpga::CB_NODE_JOINT,
+                                   terminal.joint)) ||
+                (terminal.joint2 >= 0 &&
+                 !leased_by_source(fpga::CB_NODE_JOINT,
+                                   terminal.joint2)))
+                return std::vector<Wire>{};
+        }
+
+        else if (terminal.type == Wire::WIRE_ROUTE_EDGE)
+        {
+            if (terminal.to_node_type != fpga::CB_NODE_LOCAL ||
+                terminal.to_node != pin ||
+                !sameCoord(terminal.to, tile.coord))
+                return std::vector<Wire>{};
+            while ((*route)[start].from_node_type != fpga::CB_NODE_DST)
+            {
+                if (start == 0 ||
+                    (*route)[start - 1].type != Wire::WIRE_ROUTE_EDGE ||
+                    !sameCoord((*route)[start - 1].to,
+                               (*route)[start].from) ||
+                    (*route)[start - 1].to_node_type !=
+                        (*route)[start].from_node_type ||
+                    (*route)[start - 1].to_node !=
+                        (*route)[start].from_node)
+                    return std::vector<Wire>{};
+                --start;
+            }
+
+            if ((*route)[start].from_node != dst ||
+                !sameCoord((*route)[start].from, tile.coord))
+                return std::vector<Wire>{};
+            for (size_t i = start; i + 1 < route->size(); ++i)
+                if ((*route)[i].type != Wire::WIRE_ROUTE_EDGE ||
+                    (i > start && (*route)[i].from_node_type !=
+                                      fpga::CB_NODE_JOINT) ||
+                    (i + 2 < route->size() &&
+                     (*route)[i].to_node_type != fpga::CB_NODE_JOINT) ||
+                    (i + 2 == route->size() &&
+                     (*route)[i].to_node_type != fpga::CB_NODE_LOCAL) ||
+                    !sameCoord((*route)[i].from, tile.coord) ||
+                    !sameCoord((*route)[i].to, tile.coord) ||
+                    !numericRouteEdgeExists((*route)[i]) ||
+                    !leased_by_source(static_cast<fpga::CBNodeNameType>(
+                                          (*route)[i].to_node_type),
+                                      (*route)[i].to_node))
+                    return std::vector<Wire>{};
+        }
+
+        else
+        {
+            return std::vector<Wire>{};
+        }
+
+        if (start == 0)
+            return std::vector<Wire>{};
+        const Wire &prefix_end = (*route)[start - 1];
+        const bool connected =
+            (prefix_end.type == Wire::WIRE_CROSSBAR &&
+             prefix_end.jump >= 0 && prefix_end.dst == dst &&
+             sameCoord(prefix_end.to, tile.coord)) ||
+            (prefix_end.type == Wire::WIRE_ROUTE_EDGE &&
+             prefix_end.to_node_type == fpga::CB_NODE_DST &&
+             prefix_end.to_node == dst &&
+             sameCoord(prefix_end.to, tile.coord));
+        if (!connected)
+            return std::vector<Wire>{};
+        if (borrowed.empty())
+        {
+            borrowed.assign(route->begin() +
+                                static_cast<std::ptrdiff_t>(start),
+                            route->end() - 1);
+            Wire endpoint;
+            endpoint.from = endpoint.to = tile.coord;
+            endpoint.local = pin;
+            fillTilePinEndpoint(endpoint, *task.to,
+                                   task.to_port,
+                                   fpga::TILE_PIN_INPUT);
+            borrowed.push_back(std::move(endpoint));
+            for (Wire &wire : borrowed)
+            {
+                wire.shared = true;
+                wire.owns_dst = false;
+                wire.owns_landing = false;
+            }
+
+        }
+
+    }
+
+    return borrowed;
+}
+
+} // namespace pnr

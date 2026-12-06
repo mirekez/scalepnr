@@ -21,8 +21,8 @@
 namespace fpga {
 
 // Handoff distance for tracing and maximum range for the ensuing full search.
-inline constexpr int FULL_SEARCH_START_RADIUS = 5;
-inline constexpr int FULL_SEARCH_RADIUS = 8;
+inline constexpr int ROUTE_DIRECTION_SWITCH_DISTANCE = 5;
+inline constexpr int ROUTE_DIAGNOSTIC_RADIUS = 8;
 
 struct Tile;
 
@@ -49,7 +49,6 @@ struct Wire
       // No physical resources. Both sides remain leased, but the source and
       // sink are disconnected until this DST-to-DST (or terminal DST-to-LOCAL)
       // gap is repaired. A LOCAL endpoint stays owned while its arrival changes.
-      WIRE_GAP,
     } type = WIRE_CROSSBAR;
 
     // must have
@@ -107,7 +106,6 @@ private:
 bool isRouteComplete(const std::vector<Wire>& route);
 enum class RouteState { Unrouted, PartiallyRouted, Routed };
 RouteState routeState(const std::vector<Wire>& route);
-bool hasRouteGaps(const std::vector<Wire>& route);
 
 // A physical landing can describe a next visit even when its DST is free.
 int routeLandingDst(const Wire &wire);

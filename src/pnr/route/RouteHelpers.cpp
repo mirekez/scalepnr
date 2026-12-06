@@ -1,7 +1,7 @@
 #include "RouteHelpers.h"
 
 #include "Device.h"
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "FastSearch.h"
 #include "LocalSearch.h"
 #include "NetDesignatorIndex.h"
@@ -664,7 +664,7 @@ bool hasCompleteSourceExitBinding(rtl::Inst &inst, const std::string &port)
 // RouteRepair::collectSharedRepairEdges(), RouteRepair::repairFromSource(),
 // attachNetRoute(), attachSharedDestinationLocalFanout(), auditRouteCompletion(), auditTileCongestionImpl(),
 // canPreemptNetRouteFromNodes(), commitPreparedRoute(), dumpContinuationOptionsLog(),
-// dumpRouteFragmentDiagnostics(), firstTakeoffEnd(), logDockingBackwardState(), movingConnectedPrefixSize(),
+// dumpRouteFragmentDiagnostics(), firstTakeoffEnd(), logBackwardJoinState(), movingConnectedPrefixSize(),
 // netNodeBindingSummary(), preserveSurvivingSourcePrefix(), retainedRoutePrefixSize(),
 // reuseCompletedMovedInput(), routeNodeCut(), routeUsesNode(), samePhysicalFragment(),
 // srcOwnerBindingForDump() and traceHistoryOwnerLookup().
@@ -997,7 +997,7 @@ bool offsetMatchesDirection(int dx, int dy, int direction)
     return directionIndexForDelta(dx, dy) == direction;
 }
 
-// Test whether a candidate coordinate lies inside the square Docking window.
+// Test whether a candidate coordinate lies inside the square RouteEndpoints window.
 // No in-tree callers.
 bool inDockWindow(const fpga::Coord &coord, const fpga::Coord &target,
                   int radius)
@@ -1171,8 +1171,7 @@ bool samePhysicalFragment(const Wire &left, const Wire &right)
 // A Tile visit consists of its own routing fragments and any endpoint pin.
 bool beginsTileVisit(const Wire &previous, const Wire &current)
 {
-    return previous.type == Wire::WIRE_GAP || current.type == Wire::WIRE_GAP ||
-           previous.from != current.from || previous.to != current.from;
+    return previous.from != current.from || previous.to != current.from;
 }
 
 // Find the first fragment of the Tile visit containing the specified index.
@@ -1236,8 +1235,6 @@ bool partialRouteEndpoint(const std::vector<Wire> &route, Tile *&tile,
     for (auto it = route.rbegin(); it != route.rend(); ++it)
     {
         const Wire &fragment = *it;
-        if (fragment.type == Wire::WIRE_GAP)
-            return false;
         if (fragment.type == Wire::WIRE_ROUTE_EDGE)
         {
             const int dst = fpga::routeLandingDst(fragment);
@@ -1301,7 +1298,7 @@ bool routeHasSharedPrefix(rtl::NetRouteBinding &binding)
 }
 
 // Test whether the leading fragment of this route is shared.
-// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection(), routeHasSharedBranchSuffix() and routeNeedsFanoutRepair().
+// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection(), routeHasSharedBranchSuffix() and hasRetainedFanoutPrefix().
 bool routeStartsWithSharedPrefix(const std::vector<Wire> *route)
 {
     return route && !route->empty() && route->front().shared;
@@ -1380,10 +1377,10 @@ bool routeDebugMatches(const char *env_name, const std::string &text)
 
 // Resolve a typed Crossbar node's physical name for diagnostics.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
-// RouteDesign::routeFanoutConnection(), brutalLocalExitFailure(), dockingAttemptPath(),
+// RouteDesign::routeFanoutConnection(), brutalLocalExitFailure(), backwardJoinPath(),
 // dumpContinuationOptionsLog(), dumpFullRoutingState(), dumpRouteFragmentDiagnostics(),
-// dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), extendPartialRoute(), logDockingAttemptPaths(),
-// logDockingBackwardState(), logMovedSuffixLeaseAudit(), logTargetTileEntryTable(), srcCandidateOwnersForDump()
+// dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), extendPartialRoute(), logBackwardJoinAttempts(),
+// logBackwardJoinState(), logMovedSuffixLeaseAudit(), logTargetTileEntryTable(), srcCandidateOwnersForDump()
 // and visualizationNodeName().
 std::string nodeDebugName(const Tile &tile, fpga::CBNodeNameType type, int node)
 {
@@ -1396,8 +1393,8 @@ std::string nodeDebugName(const Tile &tile, fpga::CBNodeNameType type, int node)
     return name ? *name : std::string{};
 }
 
-// Reuse the stored annotation of an ingress DST while building Docking hops.
-// Called by dockGroundingFromSink(), routeBackwardToTakeoff(), terminalWires() and visitTypedGroundingEntries().
+// Reuse the stored annotation of an ingress DST while building RouteEndpoints hops.
+// Called by reverseFastSearchToAnchor(), routeBackwardToTakeoff(), terminalWires() and visitTypedGroundingEntries().
 fpga::InternedString dstName(const fpga::Tile &tile, int dst)
 {
     if (const auto *name = tile.cb_type->internedNodeName(fpga::CB_NODE_DST, dst))

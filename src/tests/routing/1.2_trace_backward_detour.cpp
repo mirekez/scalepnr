@@ -66,7 +66,7 @@ NodeMask &captureMask(CrossbarState &state, std::string_view name)
         return state.crossbar.src_deadend.nodes;
     if (name == "DST_DEADEND")
         return state.crossbar.dst_deadend.nodes;
-    return pnr::Docking::terminalMask(state.crossbar, nodeKind(name));
+    return pnr::RouteEndpoints::terminalMask(state.crossbar, nodeKind(name));
 }
 
 // Read a node and translate its wire namespace for the router.

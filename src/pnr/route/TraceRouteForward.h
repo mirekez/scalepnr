@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "RouteDiagnostic.h"
 #include "TraceRouteCommon.h"
 
@@ -97,7 +97,7 @@ struct TraceRouteForward
     static constexpr int offsets[] = {0, -1, 1, -2, 2, -3, 3, 4};
 
     // The caller owns sink decisions for the lifetime of one forward trace.
-    const Docking *docking = nullptr;
+    const RouteEndpoints *docking = nullptr;
     RouteSearchEngine engine = RouteSearchEngine::trace_forward;
     RouteDiagnostic *diagnostic = nullptr;
     size_t max_expansions = 1000000;
@@ -226,7 +226,7 @@ struct TraceRouteForward
 
     // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
     // Called by TraceRouteForward::next().
-    Docking::ApproachResult finishApproach(
+    RouteEndpoints::ApproachResult finishApproach(
         fpga::Tile &tile, fpga::CBNodeNameType type, int node,
         bool terminal_only, size_t cursor, RouteSearchBudget *budget);
 
@@ -244,7 +244,7 @@ struct TraceRouteForward
 // 2.3_trace_forward_moving_destination.cpp, 7.0_moving_destination_find_branch.cpp,
 // 7.1_moving_destination_find_place.cpp, backwards_resolve.cpp and moving_test.cpp.
 TraceRouteForward routeForwardToPlacement(
-    const RouteStartNodes &starts, const Docking &docking,
+    const RouteStartNodes &starts, const RouteEndpoints &docking,
     size_t max_expansions = 0, std::ostream *decisions = nullptr,
     const RouteDiagnostic::Observer &observe = {},
     fpga::Coord aim = {-1, -1}, std::ostream *audit = nullptr,

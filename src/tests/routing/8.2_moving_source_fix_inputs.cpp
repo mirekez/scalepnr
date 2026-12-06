@@ -131,7 +131,7 @@ void checkPublishedSourceRemainsPlaced(bool at_current_placement)
     mesh.finalize();
 
     auto &router = mesh.router;
-    pnr::RouteDesign::BlockingRouteRepair parent_request(router, enclosing, true);
+    pnr::RouteDesign::ActiveRouteRequest parent_request(router, enclosing, true);
     std::string reason;
     const bool complete = router.moveUnfinishedTrunk(nested, nullptr, &reason);
     require(complete == at_current_placement && driver.coord == old &&
@@ -167,7 +167,7 @@ void checkPublishedDriverAsSink(bool backward)
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    pnr::RouteDesign::BlockingRouteRepair parent_request(router, enclosing, true);
+    pnr::RouteDesign::ActiveRouteRequest parent_request(router, enclosing, true);
     std::string reason;
     const bool complete = backward
         ? router.moveUnfinishedTrunk(nested, nullptr, &reason)

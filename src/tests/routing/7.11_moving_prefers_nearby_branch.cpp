@@ -71,7 +71,7 @@ void checkDriverTakeoffAfterRetainedBranches()
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    pnr::RouteDesign::BlockingRouteRepair parent(router, enclosing, true);
+    pnr::RouteDesign::ActiveRouteRequest parent(router, enclosing, true);
     std::vector inputs{input};
     std::string reason;
     const auto backward_before = work(Engine::moving_trunk);

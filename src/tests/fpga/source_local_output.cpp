@@ -287,7 +287,7 @@ void moving_source_local_output_regression() {
     router.route_preemption_enabled=occupied;
     router.iteration_limit=router.route_suffix_depth_limit=200;router.route_recursion_budget=100;
     if (occupied) {
-      auto index=router.backwardDockingIndex(f.sink->coord,100);
+      auto index=router.backwardResolveIndex(f.sink->coord,100);
       NodeMask pin;pin.setBit(80);
       const auto blocked=pnr::traceBackwardToTakeoff(f.tile({22,7}),pin,
           f.source->coord,index,

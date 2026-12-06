@@ -56,7 +56,7 @@ void case718()
     router.route_preemption_enabled = true;
     router.fanout_preemption_enabled = true;
     {
-        pnr::RouteDesign::BlockingRouteRepair repair(router, trigger, true);
+        pnr::RouteDesign::ActiveRouteRequest repair(router, trigger, true);
         std::vector<RouteCutNode> releases;
         require(pnr::RouteDesign::preemptTakeoff(&router, bad, trigger, true, &releases),
                 "bad Takeoff must be eligible before placing the candidate");
@@ -79,7 +79,7 @@ void case718()
                 bypass.size() == 1 && bypass.front().net == &external &&
                 !mesh.tile(selected).cb.src_busy.nodes.testBit(foreign_path[2].jump),
             "the synchronous bypass did not preserve the new Grounding and release the old transit");
-    require(router.repair_restart_todo.empty() && router.pending_route_todo.empty(),
+    require(router.pending_route_todo.empty(),
             "the completed foreign bypass left routing work queued");
     require(router.route_stats.preempt_success == 1,
             "the rejected placement must leave its Takeoff owner intact");

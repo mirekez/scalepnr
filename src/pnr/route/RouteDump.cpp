@@ -1,7 +1,8 @@
 #include "RouteDump.h"
+#include "RouteSource.h"
 
 #include "Device.h"
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "LocalSearch.h"
 #include "Element.h"
 #include "RouteHelpers.h"
@@ -10,6 +11,11 @@
 #include "TraceRouteCommon.h"
 
 #include <algorithm>
+#include <deque>
+#include <format>
+#include <iostream>
+#include <map>
+#include <set>
 #include <cstdlib>
 #include <iomanip>
 #include <ostream>
@@ -22,49 +28,7 @@ namespace pnr
 {
 
 #ifdef SCALEPNR_ROUTE_DESIGN_DUMP
-void dumpGapWindowState(Device &device, const std::vector<Wire> &route, std::ostream &out)
-{
-    const auto gap = std::ranges::find(route, Wire::WIRE_GAP, &Wire::type);
-    if (gap == route.end())
-        return;
-    const auto origin = [](int start, int end, int size)
-    {
-        return std::clamp(end >= start ? start : start - 9, 0, std::max(0, size - 10));
-    };
-    // Choose ten coordinates extending from the driver toward the sink within the device.
-    // Called by dumpGapWindowState() for each axis.
-    const Coord first{origin(gap->from.x, gap->to.x, device.size_width),
-                      origin(gap->from.y, gap->to.y, device.size_height)};
-    out << "GAP_WINDOW origin=(" << first.x << ',' << first.y << ") width="
-        << std::min(10, device.size_width) << " height=" << std::min(10, device.size_height) << '\n';
-    for (size_t i = 0; i < route.size(); ++i)
-    {
-        const auto &w = route[i];
-        out << "GAP_ROUTE index=" << i << " type=" << int(w.type) << " from=(" << w.from.x << ','
-            << w.from.y << ") to=(" << w.to.x << ',' << w.to.y << ") local=" << w.local
-            << " pos=" << w.pos << " src=" << w.jump << " route_jump=" << w.route_jump
-            << " dst=" << w.dst << " joint=" << w.joint << " joint2=" << w.joint2
-            << " from_node=" << w.from_node_type << ':' << w.from_node
-            << " to_node=" << w.to_node_type << ':' << w.to_node << " shared=" << int(w.shared)
-            << " owns_dst=" << int(w.owns_dst) << " owns_from=" << int(w.owns_from)
-            << " owns_landing=" << int(w.owns_landing)
-            << " landing_unrouted=" << int(w.landing_unrouted) << '\n';
-    }
-    for (int y = first.y; y < std::min(first.y + 10, device.size_height); ++y)
-        for (int x = first.x; x < std::min(first.x + 10, device.size_width); ++x)
-        {
-            auto *tile = device.getTile(x, y);
-            if (!tile || !tile->cb_type)
-                continue;
-            printMovingCandidateState(out, *tile, tile->cb);
-            const auto joints = packedInputJointReservations(*tile);
-            NodeMask locals;
-            for (const auto &[local, owner] : tile->input_local_reservations)
-                locals.setBit(local);
-            out << "PACKED_INPUT_LOCALS=" << route_detail::maskBitsForDump(locals, CB_MAX_NODES)
-                << " PACKED_INPUT_JOINTS=" << route_detail::maskBitsForDump(joints, CB_MAX_NODES) << '\n';
-        }
-}
+
 // Record the complete retained route and exact packing reservations in its failure window.
 // Called by RouteDesign::failRouting() for hard failures with a retained GAP.
 // Route order, fragment ownership, and reservations across Tiles cannot be recovered from one mask.
@@ -531,8 +495,6 @@ std::string wireTypeForDump(const Wire &wire)
 {
     switch (wire.type)
     {
-    case Wire::WIRE_GAP:
-        return "gap";
     case Wire::WIRE_CROSSBAR:
         return "crossbar";
     case Wire::WIRE_TILE_PIN:
@@ -568,7 +530,7 @@ std::string instTypeForDump(const rtl::Inst *inst)
 // Return the Tile label used in routing reports.
 // Called by dumpContinuationOptionsLog(), dumpFullRoutingState(), dumpRouteFragmentDiagnostics(),
 // dumpRouteTileCandidates(), dumpRouteTileStateLog(), dumpTargetCandidateSummaryLog(),
-// dumpTaskLastHopOptions(), logDockingBackwardState(), logTargetTileEntryTable() and routeTileCandidates().
+// dumpTaskLastHopOptions(), logBackwardJoinState(), logTargetTileEntryTable() and routeTileCandidates().
 std::string tileNameForDump(const Tile *tile)
 {
     if (!tile)
@@ -907,7 +869,7 @@ void dumpTaskLastHopOptions(std::ostream &out, const char *queue_name,
 }
 
 // List set bits in a bounded diagnostic string.
-// Called by RouteDesign::failRouting(), dumpContinuationOptionsLog(), dumpRouteTileStateLog(), dumpTargetCandidateSummaryLog() and logDockingBackwardState().
+// Called by RouteDesign::failRouting(), dumpContinuationOptionsLog(), dumpRouteTileStateLog(), dumpTargetCandidateSummaryLog() and logBackwardJoinState().
 std::string maskBitsForDump(NodeMask value, size_t limit)
 {
     std::ostringstream out;
@@ -944,7 +906,7 @@ std::string maskBitsForDump(NodeMask value, size_t limit)
 
 // Look up a live node owner for a report.
 // Called by dumpContinuationOptionsLog(), dumpRouteFragmentDiagnostics(), dumpTargetCandidateSummaryLog(),
-// logDockingBackwardState(), logMovedSuffixLeaseAudit() and srcCandidateOwnersForDump().
+// logBackwardJoinState(), logMovedSuffixLeaseAudit() and srcCandidateOwnersForDump().
 std::string nodeOwnerForDump(Tile *tile, fpga::CBNodeNameType type, int node,
                              bool transit_only)
 {
@@ -1213,7 +1175,7 @@ void dumpContinuationOptionsLog(const RouteDesign::RouteTask &task,
         std::format("routeDesign unfinished[{}] endpoint", task_index).c_str(),
         endpoint_tile);
     const std::vector<uint16_t> *srcs =
-        pnr::Docking::srcNodes(*(endpoint_tile->cb_type), fpga::CB_NODE_DST, endpoint_dst);
+        pnr::RouteEndpoints::srcNodes(*(endpoint_tile->cb_type), fpga::CB_NODE_DST, endpoint_dst);
     if (!srcs || srcs->empty())
     {
         PNR_LOG1(
@@ -1692,4 +1654,844 @@ void pnr::RouteDesign::dumpFailureDecisions(std::ostream &out) const
         out << failure_decisions[i % failure_decision_limit] << '\n';
 }
 
+#endif
+
+using pnr::sameCoord;
+
+// Check physical reachability from the route's source pin to its sink pin.
+// Called by auditNetRouteReachability() and auditUnroutedReachability().
+static bool auditRouteReachability(rtl::Net &net, size_t binding_index,
+                                   const rtl::NetRouteBinding &binding,
+                                   const std::vector<Wire> *route,
+                                   std::ostream &out, bool preserve_inputs,
+                                   size_t max_states)
+{
+    if (!route || route->empty() ||
+        route->front().type != Wire::WIRE_TILE_PIN ||
+        route->back().type != Wire::WIRE_TILE_PIN)
+        return false;
+    using Node = std::tuple<int, int, int, int>;
+    auto node = [](Coord c, int kind, int id)
+    { return Node{c.x, c.y, kind, id}; };
+    auto &device = Device::current();
+    const Node sink =
+        node(route->back().from, CB_NODE_LOCAL, route->back().local);
+    auto same_source = [&](const rtl::NetRouteBinding &b)
+    {
+        return rtl::sameRouteSource(b.from, b.from_port, binding.from,
+                                    binding.from_port);
+    };
+
+    auto print_node = [&](const Node &n)
+    {
+        auto [x, y, kind, id] = n;
+        out << "tile=" << x << ',' << y << " kind=" << kind << " node=" << id;
+    };
+
+    // Recover physical input arcs, including replicas and downstream islands.
+    // A same-source busy bit is not permission to short two distinct inputs.
+    std::map<Node, std::set<Node>> inputs;
+    std::unordered_set<rtl::Net *> nets{&net};
+    for (auto &tile : device.tile_grid)
+        for (auto &ref : tile.routedNets)
+            if (ref.peer)
+                nets.insert(ref.peer);
+    for (auto *n : nets)
+        for (auto &b : n->routes)
+        {
+            if (!same_source(b))
+                continue;
+            const auto *wires = routeBindingStorage(b);
+            if (!wires)
+                continue;
+            for (size_t i = 0; i < wires->size(); ++i)
+            {
+                const auto &w = (*wires)[i];
+                if (w.type == Wire::WIRE_ROUTE_EDGE)
+                {
+                    inputs[node(w.to, w.to_node_type, w.to_node)].insert(
+                        node(w.from, w.from_node_type, w.from_node));
+                }
+
+                else if (w.type == Wire::WIRE_CROSSBAR)
+                {
+                    Node previous =
+                        node(w.from, w.pos == 0 ? CB_NODE_LOCAL : CB_NODE_DST,
+                             w.local);
+                    auto arc = [&](Node next)
+                    {
+                        inputs[next].insert(previous);
+                        previous = next;
+                    };
+
+                    if (w.joint2 >= 0)
+                        arc(node(w.from, CB_NODE_JOINT, w.joint2));
+                    if (w.joint >= 0)
+                        arc(node(w.from, CB_NODE_JOINT, w.joint));
+                    if (w.jump >= 0)
+                    {
+                        arc(node(w.from, CB_NODE_SRC, w.jump));
+                        arc(node(w.to, CB_NODE_DST, w.dst));
+                    }
+
+                    else if (i + 1 < wires->size() &&
+                             (*wires)[i + 1].type == Wire::WIRE_TILE_PIN)
+                    {
+                        arc(node((*wires)[i + 1].from, CB_NODE_LOCAL,
+                                 (*wires)[i + 1].local));
+                    }
+
+                }
+
+            }
+
+        }
+
+    struct Lease
+    {
+        bool busy = false, foreign = false, private_sink = false;
+        std::string owners;
+    };
+
+    std::map<Node, Lease> leases;
+    auto lease = [&](const Node &n) -> const Lease &
+    {
+        auto [it, inserted] = leases.try_emplace(n);
+        if (!inserted)
+            return it->second;
+        auto [x, y, kind, id] = n;
+        auto *tile = device.getTile(x, y);
+        auto &l = it->second;
+        if (!tile || !tile->cb_type || id < 0)
+        {
+            l.foreign = true;
+            return l;
+        }
+
+        switch (kind)
+        {
+        case CB_NODE_LOCAL:
+            l.busy =
+                tile->cb.local_busy.nodes.testBit(id) || tile->isPinNodeLeased(id);
+            break;
+        case CB_NODE_DST:
+            l.busy = tile->cb.dst_busy.nodes.testBit(id);
+            break;
+        case CB_NODE_SRC:
+            l.busy = tile->cb.src_busy.nodes.testBit(id);
+            break;
+        case CB_NODE_JOINT:
+            l.busy = tile->cb.joint_busy.nodes.testBit(id);
+            break;
+        default:
+            l.foreign = true;
+            return l;
+        }
+
+        if (!l.busy)
+            return l;
+        const auto owners =
+            findNetOwnersByNode(*tile, static_cast<CBNodeNameType>(kind), id);
+        l.foreign = owners.empty();
+        for (const auto &ref : owners)
+        {
+            if (!l.owners.empty())
+                l.owners += ';';
+            l.owners += ref.net->name + ":" + std::to_string(ref.binding_index);
+            l.foreign |= !same_source(ref.net->routes[ref.binding_index]);
+        }
+
+        if (binding_index < net.routes.size() && !l.foreign &&
+            (n == sink || (kind == CB_NODE_JOINT && x == std::get<0>(sink) &&
+                           y == std::get<1>(sink))))
+            l.private_sink = std::all_of(
+                owners.begin(), owners.end(),
+                [&](const auto &ref)
+                {
+                    return ref.net == &net && ref.binding_index == binding_index;
+                });
+        return l;
+    };
+
+    const Node source =
+        node(route->front().from, CB_NODE_LOCAL, route->front().local);
+    const std::array goals{sink};
+
+    struct Step
+    {
+        Node node;
+        int parent;
+    };
+
+    std::vector<Step> steps{{source, -1}};
+    std::map<Node, int> seen{{source, 0}};
+    std::vector<int> reached(goals.size(), -1);
+    size_t foreign = 0, conflicting_input = 0, packed = 0;
+    bool limited = false;
+    out << "SOURCE_REACH begin net=" << net.name << " binding=" << binding_index
+        << " preserve_inputs=" << preserve_inputs
+        << " max_states=" << max_states << '\n';
+    out.flush();
+    for (size_t i = 0; i < steps.size(); ++i)
+    {
+        const Node current = steps[i].node;
+        for (size_t g = 0; g < goals.size(); ++g)
+            if (current == goals[g])
+                reached[g] = i;
+        if (std::all_of(reached.begin(), reached.end(),
+                        [](int r) { return r >= 0; }))
+            break;
+        auto [x, y, kind, id] = current;
+        auto *tile = device.getTile(x, y);
+        if (!tile || !tile->cb_type)
+            continue;
+        const auto &cb =
+            *tile->cb_type; // const tables: no lazy insertions into topology
+        auto add = [&](Node next)
+        {
+            const auto [nx, ny, nkind, nid] = next;
+            if (nkind == CB_NODE_JOINT ||
+                (nkind == CB_NODE_LOCAL && next != sink && next != source))
+            {
+                auto *at = device.getTile(nx, ny);
+                if (!at || !at->cb_type)
+                    return;
+                const bool terminal =
+                    nx == std::get<0>(sink) && ny == std::get<1>(sink);
+                const auto reserved = packedInputJointReservations(
+                    *at, terminal ? binding.to : nullptr,
+                    terminal ? binding.to_port : std::string{});
+                if ((nkind == CB_NODE_JOINT && reserved.testBit(nid)) ||
+                    (nkind == CB_NODE_LOCAL &&
+                     at->input_local_reservations.count(nid)))
+                {
+                    ++packed;
+                    return;
+                }
+
+            }
+
+            const auto &l = lease(next);
+            if (l.foreign)
+            {
+                ++foreign;
+                return;
+            }
+
+            if (preserve_inputs && l.busy && !l.private_sink)
+            {
+                auto old = inputs.find(next);
+                if (old != inputs.end() &&
+                    (old->second.size() != 1 || !old->second.count(current)))
+                {
+                    ++conflicting_input;
+                    return;
+                }
+
+            }
+
+            if (seen.count(next))
+                return;
+            if (steps.size() >= max_states)
+            {
+                limited = true;
+                return;
+            }
+
+            seen[next] = steps.size();
+            steps.push_back({next, static_cast<int>(i)});
+        };
+
+        auto mask = [&](const NodeMask &bits, int to_kind)
+        {
+            bits.for_each_set_bit(
+                [&](int to)
+                {
+                    add(Node{x, y, to_kind, to});
+                    return false;
+                });
+        };
+
+        switch (kind)
+        {
+        case CB_NODE_LOCAL:
+            mask(cb.local_src[id].nodes, CB_NODE_SRC);
+            mask(cb.local_joint[id].nodes, CB_NODE_JOINT);
+            mask(cb.local_local[id].nodes, CB_NODE_LOCAL);
+            for (const auto &t : device.resolveLocalTargets(*tile, id))
+                if (t.tile)
+                    add(node(t.tile->coord, t.node_type, t.node));
+            break;
+        case CB_NODE_DST:
+            mask(cb.dst_src[id].nodes, CB_NODE_SRC);
+            mask(cb.dst_joint[id].nodes, CB_NODE_JOINT);
+            mask(cb.dst_local[id].nodes, CB_NODE_LOCAL);
+            break;
+        case CB_NODE_JOINT:
+            mask(cb.joint_src[id].nodes, CB_NODE_SRC);
+            mask(cb.joint_joint[id].nodes, CB_NODE_JOINT);
+            mask(cb.joint_local[id].nodes, CB_NODE_LOCAL);
+            break;
+        case CB_NODE_SRC:
+            mask(cb.src_joint[id].nodes, CB_NODE_JOINT);
+            for (const auto &t : device.resolveJumpTargets(*tile, id))
+                if (t.tile && t.dst_node >= 0)
+                    add(node(t.tile->coord, CB_NODE_DST, t.dst_node));
+            break;
+        }
+
+    }
+
+    out << "SOURCE_REACH end states=" << steps.size() << " limited=" << limited
+        << " foreign_rejections=" << foreign
+        << " input_rejections=" << conflicting_input
+        << " packed_rejections=" << packed << '\n';
+    // A bounded router's frontier is not the whole free component. Preserve
+    // witnesses from this independent audit before its temporary state goes
+    // away, so a failed sink does not hide reachable Grounding approaches.
+    int closest = 0, closest_distance = std::numeric_limits<int>::max();
+    std::map<std::pair<int, int>, std::pair<size_t, int>> region;
+    for (size_t i = 0; i < steps.size(); ++i)
+    {
+        const auto [x, y, kind, id] = steps[i].node;
+        const int distance = std::max(std::abs(x - std::get<0>(sink)),
+                                      std::abs(y - std::get<1>(sink)));
+        if (distance < closest_distance)
+        {
+            closest_distance = distance;
+            closest = i;
+        }
+
+        if (distance <= ROUTE_DIRECTION_SWITCH_DISTANCE)
+        {
+            auto [it, inserted] =
+                region.try_emplace({x, y}, std::pair<size_t, int>{0, int(i)});
+            ++it->second.first;
+            // Prefer a reached DST over an internal bridge as the Tile witness.
+            if (kind == CB_NODE_DST &&
+                std::get<2>(steps[it->second.second].node) != CB_NODE_DST)
+                it->second.second = i;
+        }
+
+    }
+
+    out << "SOURCE_CLOSEST distance=" << closest_distance << ' ';
+    print_node(steps[closest].node);
+    out << " grounding_tiles=" << region.size() << '\n';
+    auto witness = [&](int end, const char *tag)
+    {
+        std::vector<int> path;
+        for (int p = end; p >= 0; p = steps[p].parent)
+            path.push_back(p);
+        std::reverse(path.begin(), path.end());
+        for (size_t p = 0; p < path.size(); ++p)
+        {
+            out << tag << " step=" << p << ' ';
+            print_node(steps[path[p]].node);
+            out << '\n';
+        }
+
+    };
+
+    witness(closest, "SOURCE_CLOSEST_PATH");
+    for (const auto &[coord, entry] : region)
+    {
+        out << "SOURCE_REGION tile=" << coord.first << ',' << coord.second
+            << " states=" << entry.first << " witness=" << entry.second << '\n';
+        witness(entry.second, "SOURCE_REGION_PATH");
+    }
+
+    for (size_t g = 0; g < goals.size(); ++g)
+    {
+        out << "SOURCE_GOAL goal=" << g << " reached=" << (reached[g] >= 0)
+            << ' ';
+        print_node(goals[g]);
+        out << '\n';
+        if (reached[g] < 0)
+            continue;
+        std::vector<int> path;
+        for (int p = reached[g]; p >= 0; p = steps[p].parent)
+            path.push_back(p);
+        std::reverse(path.begin(), path.end());
+        for (size_t p = 0; p < path.size(); ++p)
+        {
+            const auto &n = steps[path[p]].node;
+            const auto &l = lease(n);
+            out << "SOURCE_PATH goal=" << g << " step=" << p << ' ';
+            print_node(n);
+            out << " busy=" << l.busy << " foreign=" << l.foreign
+                << " owners=" << l.owners << '\n';
+        }
+
+    }
+
+    out.flush();
+    for (size_t g = 0; g < goals.size(); ++g)
+        if (goals[g] == sink && reached[g] >= 0)
+            return true;
+    return false;
+}
+
+// Read-only whole-source diagnostic.
+// Called by RouteDesign::failRouting().
+bool fpga::auditNetRouteReachability(rtl::Net &net, size_t binding_index,
+                                     std::ostream &out, bool preserve_inputs,
+                                     size_t max_states)
+{
+    if (binding_index >= net.routes.size())
+        return false;
+    auto &binding = net.routes[binding_index];
+    return auditRouteReachability(net, binding_index, binding,
+                                  routeBindingStorage(binding), out,
+                                  preserve_inputs, max_states);
+}
+
+// Same read-only search for a task which has no stored route yet.
+// Called by RouteDesign::failRouting() and auditMovingInputFailure(), with calls in basic_detour.cpp,
+// basic_free_detour.cpp, basic_grounding_detour.cpp, basic_local_templates.cpp, basic_search_budget.cpp,
+// basic_transit_local.cpp, fanout_gap_replay.cpp, fanout_search_budget.cpp, fanout_transit_local.cpp,
+// moving_test.cpp, moving_tile_reentry.cpp and source_candidate_inputs.cpp.
+bool fpga::auditUnroutedReachability(rtl::Net &net,
+                                     const rtl::NetRouteBinding &endpoints,
+                                     const Wire &source, const Wire &sink,
+                                     std::ostream &out, size_t max_states)
+{
+    // Diagnostic endpoints are not registered or leased. In particular, do not
+    // append a fake binding to the live net just to inspect an unrouted task.
+    const std::vector<Wire> route{source, sink};
+    return auditRouteReachability(net, std::numeric_limits<size_t>::max(),
+                                  endpoints, &route, out, true, max_states);
+}
+
+namespace pnr
+{
+namespace
+{
+constexpr int ROUTE_POS_SOURCE = 0;
+}
+
+// Format a route node identifier using its physical name or typed numeric fallback.
+// Called by appendRouteFragmentNodes(), routeOwnedLeaseNodes() and routeSharedLeaseNodes().
+static std::string routeNodeId(const Coord &coord, const std::string &wire_name,
+                        const char *fallback_type, int fallback_node)
+{
+    if (!wire_name.empty())
+    {
+        return std::format("({},{})/{}", coord.x, coord.y, wire_name);
+    }
+
+    return std::format("({},{})/{}{}", coord.x, coord.y, fallback_type,
+                       fallback_node);
+}
+
+// Append the ordered diagnostic node identifiers represented by a route fragment.
+// Called by routeTreeNodes().
+static void appendRouteFragmentNodes(std::vector<std::string> &nodes,
+                              const Wire &fragment)
+{
+    auto push_unique = [&](std::string node)
+    {
+        if (node.empty())
+        {
+            return;
+        }
+
+        if (nodes.empty() || nodes.back() != node)
+        {
+            nodes.push_back(std::move(node));
+        }
+
+    };
+
+    if (fragment.type == Wire::WIRE_TILE_PIN)
+    {
+        push_unique(routeNodeId(fragment.from, fragment.src_wire_name, "L",
+                                fragment.local));
+        return;
+    }
+
+    if (fragment.type != Wire::WIRE_CROSSBAR)
+    {
+        return;
+    }
+
+    push_unique(routeNodeId(fragment.from, fragment.from_wire_name,
+                            fragment.pos == ROUTE_POS_SOURCE ? "L" : "D",
+                            fragment.local));
+    push_unique(
+        routeNodeId(fragment.from, fragment.src_wire_name, "S", fragment.jump));
+    push_unique(routeNodeId(fragment.to, fragment.dst_wire_name, "D",
+                            fragment.dst >= 0 ? fragment.dst : fragment.local));
+}
+
+// Numeric route nodes used by the scheduler's routing diagnostics.
+// Called by RouteDesign::routeTaskBatch(), RouteDesign::unrouteSourceTree() and logMalformedRouteTrees().
+// Node order comes from the sequence of route fragments.
+std::vector<std::string> routeTreeNodes(const std::vector<Wire> &route)
+{
+    std::vector<std::string> nodes;
+
+    for (const Wire &fragment : route)
+    {
+        appendRouteFragmentNodes(nodes, fragment);
+    }
+
+    return nodes;
+}
+
+} // namespace pnr
+
+#ifdef SCALEPNR_ROUTE_DESIGN_DUMP
+namespace pnr
+{
+// Enumerate node identifiers for leases owned by this route.
+// Called by RouteDesign::checkSharedRoutePrefixOwners().
+static std::vector<std::string> routeOwnedLeaseNodes(const std::vector<Wire> &route)
+{
+    std::vector<std::string> nodes;
+    auto append = [&](const Coord &coord, const char *type, int node)
+    {
+        if (node >= 0)
+        {
+            nodes.push_back(routeNodeId(coord, {}, type, node));
+        }
+
+    };
+
+    for (size_t index = 0; index < route.size(); ++index)
+    {
+        const Wire &fragment = route[index];
+        if (fragment.shared)
+        {
+            continue;
+        }
+
+        if (fragment.type == Wire::WIRE_TILE_PIN)
+        {
+            if (index + 1 == route.size())
+            {
+                append(fragment.from, "L", fragment.local);
+            }
+
+            continue;
+        }
+
+        if (fragment.type != Wire::WIRE_CROSSBAR)
+        {
+            continue;
+        }
+
+        append(fragment.from, "S", fragment.jump);
+        append(fragment.from, "J", fragment.joint);
+        append(fragment.from, "J", fragment.joint2);
+        if (fragment.pos == ROUTE_POS_SOURCE)
+        {
+            append(fragment.from, "L", fragment.local);
+        }
+
+        else if (fragment.owns_dst)
+        {
+            append(fragment.from, "D", fragment.local);
+        }
+
+    }
+
+    return nodes;
+}
+
+// Enumerate node identifiers for shared leases referenced by this route.
+// Called by RouteDesign::checkSharedRoutePrefixOwners().
+// Each shared fragment contributes the node identities it leases at its coordinates.
+static std::vector<std::string> routeSharedLeaseNodes(const std::vector<Wire> &route)
+{
+    std::vector<std::string> nodes;
+    auto append = [&](const Coord &coord, const char *type, int node)
+    {
+        if (node >= 0)
+        {
+            nodes.push_back(routeNodeId(coord, {}, type, node));
+        }
+
+    };
+
+    for (const Wire &fragment : route)
+    {
+        if (!fragment.shared)
+        {
+            continue;
+        }
+
+        if (fragment.type != Wire::WIRE_CROSSBAR)
+        {
+            continue;
+        }
+
+        append(fragment.from, "S", fragment.jump);
+        append(fragment.from, "J", fragment.joint);
+        append(fragment.from, "J", fragment.joint2);
+        if (fragment.pos == ROUTE_POS_SOURCE)
+        {
+            append(fragment.from, "L", fragment.local);
+        }
+
+        else
+        {
+            // A shared replica does not own this destination, but another route
+            // in the same physical source tree must own it.
+            append(fragment.from, "D", fragment.local);
+        }
+
+    }
+
+    return nodes;
+}
+
+namespace
+{
+constexpr size_t FULL_NAME_LIMIT = std::numeric_limits<size_t>::max();
+}
+
+// Check shared-prefix owners and report conflicted source trees.
+// Called by RouteDesign::routeDesign(), with calls in repair_prefixes.cpp.
+void RouteDesign::checkSharedRoutePrefixOwners(rtl::Design &design)
+{
+    std::unordered_map<std::string, std::unordered_set<std::string>>
+        owned_nodes_by_source;
+    std::unordered_map<std::string, std::unordered_set<std::string>>
+        sources_by_owned_node;
+    std::unordered_map<std::string, std::string> source_labels;
+    std::unordered_set<std::string> protected_sources;
+    std::unordered_set<std::string> stale_sources;
+    for (auto &module : design.modules)
+    {
+        for (auto &net : module.nets)
+        {
+            for (rtl::NetRouteBinding &binding : net.routes)
+            {
+                std::vector<Wire> *route = fpga::routeBindingStorage(binding);
+                // An incomplete route can still own a valid source prefix while
+                // Moving reroutes its suffix; include that owner for sibling
+                // checks.
+                if (!route || route->empty() || !binding.from)
+                {
+                    continue;
+                }
+
+                std::string source_key =
+                    sourceRouteKey(binding.from, binding.from_port);
+                if (!net.routeCanBePreempted())
+                {
+                    protected_sources.insert(source_key);
+                }
+
+                // Route names remain stable even when tests intentionally
+                // rebuild endpoint storage.
+                source_labels[source_key] =
+                    binding.route_name + " (" + binding.from_port + ")";
+                auto &owned = owned_nodes_by_source[source_key];
+                for (const std::string &node : routeOwnedLeaseNodes(*route))
+                {
+                    owned.insert(node);
+                    sources_by_owned_node[node].insert(source_key);
+                }
+
+            }
+
+        }
+
+    }
+
+    // Recover ownership metadata damaged inside one physical source tree. A
+    // shared prefix may become its owner's only survivor after branch edits; it
+    // can take ownership only when no different source owns any prefix lease.
+    for (auto &module : design.modules)
+    {
+        for (auto &net : module.nets)
+        {
+            if (!net.routeCanBePreempted())
+            {
+                continue;
+            }
+
+            for (rtl::NetRouteBinding &binding : net.routes)
+            {
+                std::vector<Wire> *route = fpga::routeBindingStorage(binding);
+                if (!routeHasSharedFragments(route) || !binding.from)
+                {
+                    continue;
+                }
+
+                const std::string source_key =
+                    sourceRouteKey(binding.from, binding.from_port);
+                std::vector<std::string> prefix_nodes =
+                    routeSharedLeaseNodes(*route);
+                auto owned_it = owned_nodes_by_source.find(source_key);
+                bool missing_owner = false;
+                bool foreign_owner = false;
+                for (const std::string &node : prefix_nodes)
+                {
+                    if (owned_it == owned_nodes_by_source.end() ||
+                        !owned_it->second.contains(node))
+                    {
+                        missing_owner = true;
+                    }
+
+                    auto source_it = sources_by_owned_node.find(node);
+                    if (source_it != sources_by_owned_node.end())
+                    {
+                        for (const std::string &owner_source :
+                             source_it->second)
+                        {
+                            foreign_owner |= owner_source != source_key;
+                        }
+
+                    }
+
+                }
+
+                if (!missing_owner || foreign_owner)
+                {
+                    continue;
+                }
+
+                for (Wire &fragment : *route)
+                {
+                    if (!fragment.shared)
+                    {
+                        continue;
+                    }
+
+                    fragment.shared = false;
+                    if (fragment.type == Wire::WIRE_CROSSBAR &&
+                        fragment.pos != ROUTE_POS_SOURCE)
+                    {
+                        fragment.owns_dst = true;
+                    }
+
+                }
+
+                auto &owned = owned_nodes_by_source[source_key];
+                for (const std::string &node : routeOwnedLeaseNodes(*route))
+                {
+                    owned.insert(node);
+                    sources_by_owned_node[node].insert(source_key);
+                }
+
+            }
+
+        }
+
+    }
+
+    // A physical route node cannot be privately owned by independent source
+    // trees. Report this as inconsistent ownership.
+    size_t ownership_conflicts = 0;
+    for (const auto &[node, sources] : sources_by_owned_node)
+    {
+        if (sources.size() < 2)
+        {
+            continue;
+        }
+
+        for (const std::string &source : sources)
+        {
+            if (!protected_sources.contains(source))
+            {
+                stale_sources.insert(source);
+            }
+
+        }
+
+        if (++ownership_conflicts <= 32)
+        {
+            std::ostringstream source_list;
+            bool first = true;
+            for (const std::string &source : sources)
+            {
+                auto label = source_labels.find(source);
+                source_list
+                    << (first ? "" : ", ")
+                    << (label == source_labels.end() ? source : label->second);
+                first = false;
+            }
+
+            PNR_LOG1("ROUT",
+                     "routeDesign cross-source ownership conflict: node='{}', "
+                     "sources=[{}]",
+                     node, source_list.str());
+        }
+
+    }
+
+    for (auto &module : design.modules)
+    {
+        for (auto &net : module.nets)
+        {
+            if (!net.routeCanBePreempted())
+            {
+                continue;
+            }
+
+            for (size_t binding_index = 0; binding_index < net.routes.size();
+                 ++binding_index)
+            {
+                rtl::NetRouteBinding &binding = net.routes[binding_index];
+                std::vector<Wire> *route = fpga::routeBindingStorage(binding);
+                if (!route || route->empty() ||
+                    !routeHasSharedFragments(route) ||
+                    !fpga::isRouteComplete(*route) || !binding.from ||
+                    !binding.to)
+                {
+                    continue;
+                }
+
+                std::vector<std::string> prefix_nodes =
+                    routeSharedLeaseNodes(*route);
+                if (prefix_nodes.empty())
+                {
+                    continue;
+                }
+
+                std::string source_key =
+                    sourceRouteKey(binding.from, binding.from_port);
+                auto owned_it = owned_nodes_by_source.find(source_key);
+                std::string missing_node;
+                for (const std::string &node : prefix_nodes)
+                {
+                    if (owned_it == owned_nodes_by_source.end() ||
+                        !owned_it->second.contains(node))
+                    {
+                        missing_node = node;
+                        break;
+                    }
+
+                }
+
+                if (missing_node.empty())
+                {
+                    continue;
+                }
+
+                stale_sources.insert(source_key);
+                if (stale_sources.size() <= 32)
+                {
+                    PNR_LOG1("ROUT",
+                             "routeDesign shared-prefix ownership conflict: net='{}', "
+                             "route_name='{}', binding={}, missing='{}', "
+                             "source='{}'",
+                             net.makeName(FULL_NAME_LIMIT), binding.route_name,
+                             binding_index, missing_node, source_key);
+                }
+
+            }
+
+        }
+
+    }
+
+    if (!stale_sources.empty())
+        failRouting(nullptr, "inconsistent shared route ownership");
+}
+
+} // namespace pnr
 #endif

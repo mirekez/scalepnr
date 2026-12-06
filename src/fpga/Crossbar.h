@@ -473,7 +473,7 @@ struct CBState
     CBType* type;
 
     // Restore occupancy while retaining the deadends learned since the snapshot.
-    // Called by route repair, Moving and Docking when restoring leases.
+    // Called by route repair, Moving and RouteEndpoints when restoring leases.
     void restoreLeases(const CBState& saved) {
         NodeMask learned = src_deadend.nodes;
         NodeMask learned_dst = dst_deadend.nodes;

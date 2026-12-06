@@ -163,7 +163,7 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
                 bypass.size() == 1 && bypass.front().net == net_a &&
                 !f.tile({3, 0}).cb.src_busy.nodes.testBit(102),
             "foreign Repair did not release the old transit or preserve exclusive ownership");
-    require(router.repair_restart_todo.empty() && router.pending_route_todo.empty(),
+    require(router.pending_route_todo.empty(),
             "completed foreign Repair left work in the route queues");
     require(router.preemption_protected_source_keys.size() == 1 &&
                 router.preemption_protected_source_keys.contains(retained_key),

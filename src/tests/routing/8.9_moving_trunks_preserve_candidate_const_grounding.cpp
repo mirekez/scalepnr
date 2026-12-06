@@ -63,8 +63,7 @@ void case89()
     expectPath(mesh.route(task), {takeoff, landing, mesh.pin(target, input_local, false)});
     require(mesh.router.routeTaskIsComplete(load) &&
                 mesh.route(load).front().from == target &&
-                mesh.route(load).front().to_node == alternate_joint &&
-                mesh.router.constant_repair_todo.empty(),
+                mesh.route(load).front().to_node == alternate_joint,
             "Moving did not reconnect the driver's Const input at the accepted placement");
     mesh.audit();
 }

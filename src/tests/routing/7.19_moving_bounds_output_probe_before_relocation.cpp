@@ -111,7 +111,7 @@ static void checkOutputIntoProtectedDriver(bool connected)
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    pnr::RouteDesign::BlockingRouteRepair enclosing(router, enclosing_task, true);
+    pnr::RouteDesign::ActiveRouteRequest enclosing(router, enclosing_task, true);
     std::vector<pnr::RouteDesign::RouteTask> outputs{incident_task};
     std::string reason;
     pnr::RouteDesign::MovingConnectionFailure failure;

@@ -80,8 +80,7 @@ void case728()
     expectPath(mesh.route(data), expected);
     expectPath(mesh.route(peer), peer_path);
     require(router.routeTaskIsComplete(reset) && mesh.route(reset).front().from == selected &&
-                router.routeTaskIsComplete(remote_reset) && mesh.route(remote_reset).front().from == remote &&
-                router.constant_repair_todo.empty(), "Moving released a Const load after Grounding");
+                router.routeTaskIsComplete(remote_reset) && mesh.route(remote_reset).front().from == remote, "Moving released a Const load after Grounding");
     mesh.audit();
 }
 // Skip an otherwise usable Grounding when its LOCAL would block the moved sink's Const path.

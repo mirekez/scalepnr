@@ -24,7 +24,7 @@ void case35()
 
     auto &target = mesh.tile(sink);
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
-    pnr::Docking::prepareBackwardTrace(index);
+    pnr::RouteEndpoints::prepareBackwardTrace(index);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
     const NodeMask pins = NodeMask{0, 1} << input_local;
     const auto trace = [&](const NodeMask &reserved)

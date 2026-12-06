@@ -53,8 +53,7 @@ void checkGroundingIngress(bool protected_owner)
     expectPath(mesh.route(task), proposed);
     require(router.routeTaskIsComplete(victim.task), "Repair did not finish the displaced transit path");
     expectPath(mesh.route(victim.task), victim.bypass);
-    require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty() &&
-                router.repair_restart_todo.empty(),
+    require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
             "Grounding left unhandled work or made an extra cut");
     expectPath(mesh.route(unrelated_task), unrelated);
     mesh.audit();

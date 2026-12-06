@@ -353,7 +353,7 @@ void Mesh::ground(Route &route, Coord at, int dst, int local, int joint)
 }
 
 // Create a typed physical pin for a test endpoint.
-// Used by Mesh::line(), Mesh::ground(), and Repair or Docking setup.
+// Used by Mesh::line(), Mesh::ground(), and Repair or RouteEndpoints setup.
 Wire Mesh::pin(Coord at, int node, bool output)
 {
     nameNode(tile(at), fpga::CB_NODE_LOCAL, node);
@@ -420,14 +420,7 @@ const Route &Mesh::route(const Task &task)
     return *result;
 }
 
-// Make a real whole-CB cut in the chosen binding.
-// Used by gap and blocking-repair fixtures.
-void Mesh::cut(const Task &task, size_t binding, Coord at, int src)
-{
-    require(fpga::unrouteNetRoutesFromNodes({{task.net, binding}},
-                    {{at, fpga::CB_NODE_SRC, src}}, true), "failed to cut reference route");
-    require(fpga::hasRouteGaps(route(task)), "cut did not leave a retained GAP");
-}
+
 
 // Rebuild derived search masks after loading all test connections.
 // Used by every numbered test before its production search call.
@@ -488,57 +481,7 @@ void expectPath(const Route &route, const Route &expected)
     require(false, detail.str());
 }
 
-// Check that Repair retained the driver arrival and sink departure while releasing the cut visits.
-// Called by the numbered GAP regressions after a failed Repair.
-void expectTrimmedGap(const Route &route, const Route &before)
-{
-    using namespace fpga;
-    const auto gap = std::ranges::find(route, Wire::WIRE_GAP, &Wire::type);
-    const auto old_gap = std::ranges::find(before, Wire::WIRE_GAP, &Wire::type);
-    require(gap != route.end() && old_gap != before.end(), "the failed Repair must retain a GAP");
-    require((gap->from_node_type == CB_NODE_DST || gap->from_node_type == CB_NODE_LOCAL) &&
-                (gap->to_node_type == CB_NODE_SRC || gap->to_node_type == CB_NODE_LOCAL),
-            "Repair kept a boundary at the wrong side of a jump");
-    const auto prefix = gap - route.begin();
-    const auto suffix = route.end() - std::next(gap);
-    require(prefix && suffix, "Repair removed a surviving endpoint");
-    if (gap->from_node_type == CB_NODE_DST)
-    {
-        const auto &incoming = *std::prev(gap);
-        require(incoming.to == gap->from && routeLandingDst(incoming) == gap->from_node &&
-                !incoming.landing_unrouted, "the driver prefix lost its incoming JUMP");
-    }
-    if (gap->to_node_type == CB_NODE_SRC)
-    {
-        const auto &outgoing = *std::next(gap);
-        require(outgoing.from == gap->to && outgoing.type == Wire::WIRE_ROUTE_EDGE &&
-                outgoing.from_node_type == CB_NODE_SRC && outgoing.from_node == gap->to_node &&
-                outgoing.owns_from, "the sink island lost its outgoing JUMP");
-    }
-    Route expected;
-    const auto driver = std::find_if(std::make_reverse_iterator(old_gap), before.rend(), [&](const Wire &wire)
-    {
-        if (gap->from_node_type == CB_NODE_DST)
-            return wire.to == gap->from && routeLandingDst(wire) == gap->from_node;
-        return wire.to == gap->from && ((wire.type == Wire::WIRE_TILE_PIN && wire.local == gap->from_node) ||
-               (wire.to_node_type == CB_NODE_LOCAL && wire.to_node == gap->from_node));
-    });
-    require(driver != before.rend(), "Repair must retain a driver-side anchor from the cut route");
-    expected.insert(expected.end(), before.begin(), driver.base());
-    const auto sink = std::find_if(std::next(old_gap), before.end(), [&](const Wire &wire)
-    {
-        if (wire.from != gap->to)
-            return false;
-        if (gap->to_node_type == CB_NODE_SRC)
-            return (wire.type == Wire::WIRE_CROSSBAR && wire.jump == gap->to_node) ||
-                   (wire.from_node_type == CB_NODE_SRC && wire.from_node == gap->to_node);
-        return (wire.type == Wire::WIRE_TILE_PIN && wire.local == gap->to_node) ||
-               (wire.from_node_type == CB_NODE_LOCAL && wire.from_node == gap->to_node);
-    });
-    require(sink != before.end(), "Repair must retain a sink-side anchor from the cut route");
-    expected.insert(expected.end(), sink, before.end());
-    expectPath(route, expected);
-}
+
 
 // Read the cumulative expansion count for this engine.
 // Used by the numbered regressions that distinguish routing engines.
@@ -548,7 +491,7 @@ std::uint64_t work(Engine engine)
 }
 
 // Connect ordinary placed logic endpoints on the test netlist.
-// Used by fixed wire, Docking, and Repair regressions.
+// Used by fixed wire, RouteEndpoints, and Repair regressions.
 Task connection(Mesh &mesh, Coord source, Coord sink)
 {
     auto &from = mesh.cell(source, "driver", {{"O", true}});
@@ -589,29 +532,14 @@ Transit occupyJump(Mesh &mesh, const Wire &jump, bool landing_only)
 // Lease a transit owner with a GAP bypass at its retained boundary or an ordinary restart path.
 // Called by the numbered occupied Takeoff, Grounding and Repair fixtures.
 
-void routeReleasedTransit(Mesh &mesh, const Task &task, const Route &expected, bool moving)
-{
-    auto &router = mesh.router;
-    const auto &restarts = router.repair_restart_todo;
-    require(restarts.size() == 1 && restarts.front().net == task.net &&
-                restarts.front().from == task.from && restarts.front().to == task.to &&
-                !restarts.front().fanout && mesh.route(task).empty(),
-            "failed GAP Repair did not release and queue the exact transit trunk");
-    std::vector<Task> deferred_sources;
-    const auto batch = router.routeRepairRestarts(
-        moving ? "Moving Trunks" : "Basic routing", 64, moving, nullptr, deferred_sources);
-    require(!batch.failed && batch.attempted == 1 && batch.completed == 1 &&
-                restarts.empty() && deferred_sources.empty(),
-            "the stage did not complete the queued transit trunk");
-    expectPath(mesh.route(task), expected);
-}
+
 // Verify the released owner and the exact ordinary route built by the restart queue.
 // Called by 2.1_finish_to_local_also_preemption.cpp, 7.41_moving_skips_disconnected_retained_grounding.cpp,
 // 8.3_moving_trunks_move_grounding_preemption.cpp, 8.11_moving_uses_takeoff_freed_by_driver_move.cpp
 // and 8.12_moving_cuts_transit_of_detached_input.cpp.
 
 // Run the normal fixed-endpoint trace using a LOCAL or a retained DST.
-// Used by the forward exhaustion and Docking boundary regressions.
+// Used by the forward exhaustion and RouteEndpoints boundary regressions.
 bool fixedTrace(Mesh &mesh, const Task &task, Coord start, int node, Route &route,
                 bool from_dst, bool preempt)
 {
@@ -625,3 +553,4 @@ bool fixedTrace(Mesh &mesh, const Task &task, Coord start, int node, Route &rout
 }
 
 } // namespace routing_engines
+

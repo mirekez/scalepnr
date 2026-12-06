@@ -28,8 +28,8 @@ namespace pnr
 struct RouteDesign;
 
 // Classify repairs that can keep their source-connected Takeoff.
-// Called by RouteDesign::BlockingRouteRepair::finish().
-bool routeNeedsFanoutRepair(const std::vector<fpga::Wire> *route);
+// Called by RouteDesign::ActiveRouteRequest::finish().
+bool hasRetainedFanoutPrefix(const std::vector<fpga::Wire> *route);
 
 // Detect when a Fanout stage timeout requires handing off remaining work.
 // Called by RouteDesign::routeDesign(), with calls in routing_test.cpp.
@@ -394,7 +394,7 @@ inline bool incidentBindingIsFanout(bool has_other_complete_source_binding)
 
 // Once Fanout owns the active queue, a demoted Generic victim belongs to Moving routing; it must not re-enter Basic and interrupt every branch.
 // Called by RouteDesign::routeDesign(), with calls in routing_test.cpp.
-inline bool deferFanoutRepairToMoving(bool fanout_stage, bool task_is_fanout)
+inline bool deferDisplacedTrunkToMoving(bool fanout_stage, bool task_is_fanout)
 {
     return fanout_stage && !task_is_fanout;
 }

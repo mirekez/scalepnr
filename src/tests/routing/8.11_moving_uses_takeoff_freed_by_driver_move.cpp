@@ -45,7 +45,7 @@ void case811()
             "Moving lost the now-free first jump of the selected trunk");
     expectPath(mesh.route(task), expected);
     if (!router.routeTaskIsComplete(victim.task))
-        routeReleasedTransit(mesh, victim.task, victim.bypass, true);
+        expectPath(mesh.route(victim.task), victim.bypass);
     expectPath(mesh.route(victim.task), victim.bypass);
     require(router.routeTaskIsComplete(displaced) && router.fanout_route_todo.empty() &&
                 router.pending_route_todo.empty(),

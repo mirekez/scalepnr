@@ -37,7 +37,7 @@ void case742()
     router.moving_stage = router.moving_trunks_stage = true;
     router.fanout_preemption_enabled = router.route_preemption_enabled = true;
     router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
-    pnr::RouteDesign::BlockingRouteRepair repair(router, branch, true);
+    pnr::RouteDesign::ActiveRouteRequest repair(router, branch, true);
     const auto cut = RouteCutNode{relay_at, CB_NODE_SRC, incoming.jump};
     const pnr::GroundingTerminalPath path{arrival, joint, -1};
     const auto can_release_arrival = [&]

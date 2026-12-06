@@ -40,7 +40,7 @@ Transit occupyTakeoffJoint(Mesh &mesh, Coord takeoff, int joint)
 // Place a JOINT owner with a free bypass from its retained GAP boundary.
 // Called by checkDriverPreemption().
 
-// Run Moving Trunks through fixed-driver Docking with one blocked first Takeoff.
+// Run Moving Trunks through fixed-driver RouteEndpoints with one blocked first Takeoff.
 // Used by case42() for cut, repair and failure checks.
 void checkDriverPreemption(TakeoffBlocker blocker)
 {
@@ -103,39 +103,25 @@ void checkDriverPreemption(TakeoffBlocker blocker)
                 "the JOINT fixture also blocked the requested physical jump");
     mesh.router.route_preemption_enabled = true;
     std::string reason;
-    const auto before = work(Engine::docking_forward);
+    const auto before = work(Engine::forward_join);
     mesh.router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
     mesh.router.moving_stage = mesh.router.moving_trunks_stage = true;
     const bool routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
-    require(work(Engine::docking_forward) > before, "Moving Trunks skipped driver Docking");
+    require(work(Engine::forward_join) > before, "Moving Trunks skipped driver RouteEndpoints");
     if (blocker == TakeoffBlocker::no_repair)
     {
-        const auto &queued = mesh.router.repair_restart_todo;
-        require(routed && !mesh.router.route_stage_failed && mesh.router.routeTaskIsComplete(task) &&
-                    mesh.router.routeTaskIsComplete(*sibling) && mesh.router.route_stats.preempt_success == 1,
-                "failed Repair interrupted the requester or its victim's completed sibling");
+        require(!routed && !mesh.router.routeTaskIsComplete(task) &&
+                    mesh.router.routeTaskIsComplete(*sibling) && mesh.router.route_stats.preempt_success == 0,
+                "preemption accepted a candidate without a victim replacement");
+        expectPath(mesh.route(owner.task), owner.original);
         expectPath(mesh.route(*sibling), sibling_path);
-        require(queued.size() == 1 && queued.front().fanout &&
-                    pnr::route_detail::sameRouteTask(queued.front(), owner.task),
-                "Moving Trunks must queue only the cut load as a Fanout");
-        mesh.audit();
-        const auto &bypass = owner.bypass[owner.bypass.size() - 4];
-        mesh.arc(bypass.from, CB_NODE_DST, bypass.local, CB_NODE_SRC, bypass.jump);
-        mesh.finalize();
-        std::vector<Task> moving_retries;
-        const auto result = mesh.router.routeRepairRestarts("Moving Trunks", 5, true, nullptr, moving_retries);
-        require(!result.failed && result.attempted == 1 && result.completed == 1 && mesh.router.repair_restart_todo.empty() &&
-                    mesh.router.routeTaskIsComplete(owner.task) && mesh.router.routeTaskIsComplete(*sibling),
-                "the failed load did not finish its single retry after the bypass opened");
-        expectPath(mesh.route(*sibling), sibling_path);
-        expectPath(mesh.route(task), proposed);
     }
 
     else if (blocker == TakeoffBlocker::protected_src || blocker == TakeoffBlocker::disconnected)
     {
         require(!routed && !mesh.router.routeTaskIsComplete(task) &&
                     mesh.router.route_stats.preempt_success == 0,
-                "driver Docking cut a protected route or cut without reaching the anchor");
+                "driver RouteEndpoints cut a protected route or cut without reaching the anchor");
         expectPath(mesh.route(owner.task), owner.original);
     }
 
@@ -149,7 +135,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
                     "the completed Takeoff did not use the contested JOINT");
         require(mesh.router.route_stats.preempt_success == 1 &&
                     task.from->coord == source && mesh.router.pending_route_todo.empty(),
-                "driver Docking did not finish the requester and its transit repair in place");
+                "driver RouteEndpoints did not finish the requester and its transit repair in place");
     }
 
     mesh.audit();
@@ -159,7 +145,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
 
 } // namespace
 
-// Require a complete driver Docking path before cutting an occupied first Takeoff.
+// Require a complete driver RouteEndpoints path before cutting an occupied first Takeoff.
 // Used by runRoutingEngineRegression() for 4.2_docking_driver_preemption.
 void case42()
 {

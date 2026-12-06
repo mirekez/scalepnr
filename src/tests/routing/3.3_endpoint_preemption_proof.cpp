@@ -16,25 +16,49 @@ void checkBoundedEndpointProof()
     const auto proposed = m.line({source, {4, 3}, {6, 3}, sink});
     const auto victim = occupyJump(m, proposed[1]);
     m.finalize();
-    auto index = m.router.backwardDockingIndex(sink, 5);
-    const auto proof = pnr::dockGrounding(
+    auto index = m.router.backwardResolveIndex(sink, 5);
+    const auto proof = pnr::fastSearchToGroundingAnchor(
         m.tile(source), output_local, {}, m.tile(sink), NodeMask{0, 1} << input_local,
         -1, 5, false, {}, &index, true, true);
     require(!proof.success && !proof.blocked_bridges.empty(),
-            "Docking did not prove the occupied first jump");
-    pnr::DockingResult exact;
-    require(pnr::materializeDockingBridge(proof.blocked_bridges.front(), exact),
+            "RouteEndpoints did not prove the occupied first jump");
+    pnr::ReverseJoinResult exact;
+    require(pnr::materializeBlockedTakeoff(proof.blocked_bridges.front(), exact),
             "occupied first jump lacks a complete proof");
     expectPath(exact.fragments, proposed);
     expectPath(m.route(victim.task), victim.original);
 
     m.router.route_preemption_enabled = true;
-    require(m.router.routeNetTask(task), "normal routing rejected Docking's valid proof");
+    require(m.router.routeNetTask(task), "normal routing rejected RouteEndpoints's valid proof");
     expectPath(m.route(task), proposed);
     expectPath(m.route(victim.task), victim.bypass);
     require(m.router.route_stats.preempt_success == 1, "proof did not drive an eligible cut");
     m.audit();
 }
+
+static void checkUnprovedVictimPreservesBothRoutes()
+{
+    Mesh mesh;
+    const Coord source{3, 3}, sink{7, 3};
+    auto task = connection(mesh, source, sink);
+    const auto proposed = mesh.line({source, {4, 3}, {6, 3}, sink});
+    const auto victim = occupyJump(mesh, proposed[1]);
+    const auto &bypass = victim.bypass[3];
+    mesh.tile(bypass.from).cb_type->dst_src[bypass.local].nodes.clearBit(bypass.jump);
+    mesh.finalize();
+    mesh.router.route_preemption_enabled = true;
+    Route candidate;
+    require(!fixedTrace(mesh, task, source, output_local, candidate, false, true) &&
+                candidate.empty() && mesh.router.route_stats.preempt_success == 0,
+            "the requester took an occupied JUMP without a replacement for its owner");
+    expectPath(mesh.route(victim.task), victim.original);
+    require(fpga::isRouteComplete(mesh.route(victim.task)) &&
+                mesh.router.pending_route_todo.empty(),
+            "failed proof damaged the victim or parked its routing work");
+    mesh.audit();
+}
+// Reject a candidate before cutting when its requester is routable and the victim has no replacement.
+// Called by case33().
 
 // Check that an occupied Takeoff outside Grounding range ends the fast trace at that start.
 // Used by case33() for the out-of-range route.
@@ -48,10 +72,10 @@ void checkExhaustionOutsideGroundingWindow()
     m.finalize();
     m.router.route_preemption_enabled = true;
     Route path;
-    const auto before = work(Engine::docking_backward);
+    const auto before = work(Engine::backward_join);
     require(!fixedTrace(m, task, source, output_local, path, false, true) && path.empty(),
             "a failed remote trace restarted from a busy Takeoff");
-    require(work(Engine::docking_backward) == before && m.router.route_stats.preempt_success == 0,
+    require(work(Engine::backward_join) == before && m.router.route_stats.preempt_success == 0,
             "exhausted remote trace attempted endpoint work");
     expectPath(m.route(owner.task), owner.original);
     require(fpga::unrouteNetRoute(*owner.task.net, owner.binding), "cannot free the control Takeoff");
@@ -69,6 +93,7 @@ void checkExhaustionOutsideGroundingWindow()
 void case33()
 {
     checkBoundedEndpointProof();
+    checkUnprovedVictimPreservesBothRoutes();
     checkExhaustionOutsideGroundingWindow();
 }
 

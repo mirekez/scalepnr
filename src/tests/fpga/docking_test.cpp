@@ -1,7 +1,7 @@
 #include "route/RouteDump.h"
 #include "RoutePreemption.h"
 #include "Device.h"
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "LocalSearch.h"
 #include "RouteMoving.h"
 #include "RouteDiagnostic.h"
@@ -35,16 +35,16 @@ void docking_duplicate_checks_only_recent_entries() {
   // Suppression is bounded by stored entries, not by routing hops. More than
   // sixteen older entries must neither increase scan work nor hide a candidate.
   for (size_t size : {0u, 1u, 15u, 16u, 17u, 1024u}) {
-    std::vector<pnr::DockingFrontierNode> frontier;
+    std::vector<pnr::ReverseJoinFrontierNode> frontier;
     for (size_t i = 0; i < size; ++i)
       frontier.push_back({{static_cast<int>(i), 0}, 7, 4});
-    auto recent = pnr::recentDockingEntries(frontier);
+    auto recent = pnr::recentSearchEntries(frontier);
     const size_t count = std::min(size, size_t{16});
-    require(recent.size() == count, "Docking duplicate lookback exceeds sixteen");
+    require(recent.size() == count, "RouteEndpoints duplicate lookback exceeds sixteen");
     if (size == 0) continue;
     require(&recent.front() == &frontier[size - count] &&
                 &recent.back() == &frontier.back(),
-            "Docking duplicate lookback does not end at the latest entry");
+            "RouteEndpoints duplicate lookback does not end at the latest entry");
     size_t comparisons = 0;
     auto find = [&](int x) {
       comparisons = 0;
@@ -54,22 +54,22 @@ void docking_duplicate_checks_only_recent_entries() {
       });
     };
     require(find(static_cast<int>(size - count)) == recent.begin(),
-            "Docking lost the sixteenth-most-recent duplicate");
+            "RouteEndpoints lost the sixteenth-most-recent duplicate");
     auto last = find(static_cast<int>(size - 1));
-    require(last != recent.end(), "Docking missed its latest duplicate");
+    require(last != recent.end(), "RouteEndpoints missed its latest duplicate");
     last->depth = 2;
     require(frontier.back().depth == 2,
-            "Docking shorter-depth update did not reach the stored frontier");
+            "RouteEndpoints shorter-depth update did not reach the stored frontier");
     if (size > 16) {
       require(find(static_cast<int>(size - 17)) == recent.end() && comparisons == 16,
-              "Docking still scans old frontier history");
+              "RouteEndpoints still scans old frontier history");
     }
   }
-  std::vector<pnr::DockingBridgeBlocker> bridges(1024);
+  std::vector<pnr::BlockedTakeoff> bridges(1024);
   for (size_t i = 0; i < bridges.size(); ++i) bridges[i].src = static_cast<int>(i);
-  auto recent = pnr::recentDockingEntries(bridges);
+  auto recent = pnr::recentSearchEntries(bridges);
   require(recent.size() == 16 && recent.front().src == 1008 && recent.back().src == 1023,
-          "Docking bridge suppression did not use the same bounded window");
+          "RouteEndpoints bridge suppression did not use the same bounded window");
 }
 
 void terminal_entry_cache_refreshes_after_topology_growth() {
@@ -512,12 +512,12 @@ void docking_finds_one_random_free_path(unsigned seed) {
   // suffix targeting the same tile during a Moving placement attempt.
   pnr::BackwardResolveIndex backward_index =
       pnr::buildBackwardResolveIndex(fpga::Device::current(), target, 5);
-  pnr::DockingResult result =
-      pnr::dockGrounding(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5,
+  pnr::ReverseJoinResult result =
+      pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5,
                          false, {}, &backward_index);
   require(
       result.success,
-      "dockGrounding did not find the deliberately freed corridor for seed " +
+      "fastSearchToGroundingAnchor did not find the deliberately freed corridor for seed " +
           std::to_string(seed) + " source=(" + std::to_string(source.x) + "," +
           std::to_string(source.y) + ")" + " target=(" +
           std::to_string(target.x) + "," + std::to_string(target.y) + ")" +
@@ -527,20 +527,20 @@ void docking_finds_one_random_free_path(unsigned seed) {
           " bpop=" + std::to_string(result.backward_pop_count) +
           " bpush=" + std::to_string(result.backward_push_count));
   require(result.fragments.size() >= 2,
-          "dockGrounding returned an incomplete route suffix");
+          "fastSearchToGroundingAnchor returned an incomplete route suffix");
   require(result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
-          "dockGrounding did not finish at a tile pin");
+          "fastSearchToGroundingAnchor did not finish at a tile pin");
   require(result.fragments.back().local == 20,
-          "dockGrounding finished at the wrong local input");
+          "fastSearchToGroundingAnchor finished at the wrong local input");
 
   for (const fpga::Wire &fragment : result.fragments) {
     if (fragment.type != fpga::Wire::WIRE_CROSSBAR || fragment.jump < 0) {
       continue;
     }
     require(free_tiles.contains({fragment.from.x, fragment.from.y}),
-            "dockGrounding used a blocked source-side tile");
+            "fastSearchToGroundingAnchor used a blocked source-side tile");
     require(free_tiles.contains({fragment.to.x, fragment.to.y}),
-            "dockGrounding used a blocked destination-side tile");
+            "fastSearchToGroundingAnchor used a blocked destination-side tile");
   }
 }
 
@@ -570,15 +570,15 @@ void docking_extends_from_existing_anchor_dst() {
   // A continued partial route already owns its anchor dst; docking must only
   // allocate the new outgoing src from that anchor instead of rejecting it.
   source_tile->cb.dst_busy.nodes |= bit(0);
-  pnr::DockingResult result =
-      pnr::dockGrounding(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
+  pnr::ReverseJoinResult result =
+      pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
   require(result.success,
-          "dockGrounding rejected an already-leased anchor dst");
+          "fastSearchToGroundingAnchor rejected an already-leased anchor dst");
   require(!result.fragments.empty(),
-          "dockGrounding returned no continuation fragments");
+          "fastSearchToGroundingAnchor returned no continuation fragments");
   require(result.fragments.front().from.x == source.x &&
               result.fragments.front().from.y == source.y,
-          "dockGrounding did not start from the leased anchor tile");
+          "fastSearchToGroundingAnchor did not start from the leased anchor tile");
 }
 
 void docking_reaches_direct_target_with_other_numeric_exit() {
@@ -609,8 +609,8 @@ void docking_reaches_direct_target_with_other_numeric_exit() {
   fpga::Tile *target = fpga::Device::current().getTile(4, 5);
   require(source && target, "priority docking tiles are missing");
 
-  pnr::DockingResult result =
-      pnr::dockGrounding(*source, dst, "ENTRY", *target, bit(pin), 5, 5);
+  pnr::ReverseJoinResult result =
+      pnr::fastSearchToGroundingAnchor(*source, dst, "ENTRY", *target, bit(pin), 5, 5);
   require(result.success, "docking did not reach the adjacent target");
   require(!result.fragments.empty() && result.fragments.front().jump == west,
           "docking did not select the direct target connection");
@@ -647,7 +647,7 @@ void docking_backward_meets_an_existing_anchor_dst() {
   // Reproduce a continued route: its final destination node is already
   // leased by the same route before backward grounding starts.
   source_tile->cb.dst_busy.nodes |= bit(dst);
-  pnr::DockingResult result = pnr::dockGrounding(
+  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(
       *source_tile, dst, "ANCHOR_DST", *target_tile, bit(pin), 5, 5, true);
 
   require(
@@ -676,7 +676,7 @@ void docking_backward_meets_an_existing_anchor_dst() {
   // backward path that met the existing forward anchor.
   std::array<bool, 8> traced_seeds{};
   bool traced_meeting_path = false;
-  for (const pnr::DockingBackwardAttempt &attempt : result.backward_attempts) {
+  for (const pnr::BackwardJoinAttempt &attempt : result.backward_attempts) {
     if (attempt.result == "seed" && attempt.target_dst >= 0 &&
         attempt.target_dst < static_cast<int>(traced_seeds.size())) {
       traced_seeds[attempt.target_dst] = true;
@@ -774,8 +774,8 @@ void docking_late_terminal_entry_meets_anchor_after_width_limit() {
   // The first terminal entry has over 32 unusable branches. The second
   // entry is the only valid path and needs two physical hops.
   source_tile->cb.dst_busy.nodes |= bit(anchor_dst);
-  pnr::DockingResult result =
-      pnr::dockGrounding(*source_tile, anchor_dst, "ANCHOR", *target_tile,
+  pnr::ReverseJoinResult result =
+      pnr::fastSearchToGroundingAnchor(*source_tile, anchor_dst, "ANCHOR", *target_tile,
                          bit(pin), 5, 5, false, {}, &backward_index);
   require(result.success,
           "a late terminal entry was starved by earlier backward candidates"
@@ -856,7 +856,7 @@ void docking_reuses_beam_slots_from_dead_terminal_seeds() {
   // predecessor was discarded after three dead predecessors consumed its
   // rigid quota. Dead seeds must release their reserved beam capacity.
   source_tile->cb.dst_busy.nodes |= bit(anchor_dst);
-  pnr::DockingResult result = pnr::dockGrounding(
+  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(
       *source_tile, anchor_dst, "ANCHOR", *target_tile, bit(pin), 5, 5, false,
       {}, &backward_index);
   require(result.success,
@@ -872,7 +872,7 @@ void docking_reuses_beam_slots_from_dead_terminal_seeds() {
 }
 
 // Check that bounded reverse Grounding obeys DST marks along its route.
-// Used by the Docking aggregate and bounded deadend regression.
+// Used by the RouteEndpoints aggregate and bounded deadend regression.
 void docking_square_grounding_reuses_src_deadends() {
   fpga::CBType cb = makeDockingCrossbar();
   resetGrid(13, 13, cb);
@@ -888,8 +888,8 @@ void docking_square_grounding_reuses_src_deadends() {
           "deadend docking source or target tile missing");
 
   for (int attempt = 0; attempt < 2; ++attempt) {
-    pnr::DockingResult bounded =
-        pnr::dockGrounding(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
+    pnr::ReverseJoinResult bounded =
+        pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
     require(bounded.success && bounded.backward_push_count > 0 &&
                 bounded.fragments.back().type == fpga::Wire::WIRE_TILE_PIN &&
                 source_tile->cb.src_deadend.nodes != NodeMask{} &&
@@ -897,17 +897,17 @@ void docking_square_grounding_reuses_src_deadends() {
                 target_tile->cb.local_busy.nodes == NodeMask{},
             "square Grounding failed to reuse a marked free SRC or changed live leases");
   }
-  const auto io = pnr::dockIOB(*source_tile, 0, "D0", *target_tile, bit(20));
+  const auto io = pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20));
   require(io.success && io.forward_push_count == 0 &&
               io.backward_push_count > 0,
-          "I/O Docking must filter marked forward exits and use reverse DST search");
+          "I/O RouteEndpoints must filter marked forward exits and use reverse DST search");
   for (fpga::Tile &tile : fpga::Device::current().tile_grid)
     tile.cb.src_deadend.nodes = {};
-  pnr::DockingResult result =
-      pnr::dockGrounding(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
-  require(result.success, "unmarked free Docking control did not route");
+  pnr::ReverseJoinResult result =
+      pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
+  require(result.success, "unmarked free RouteEndpoints control did not route");
   require(result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
-          "unmarked Docking control did not finish at a tile pin");
+          "unmarked RouteEndpoints control did not finish at a tile pin");
 
   fpga::CBType linear = makeLinearDockingCrossbar();
   const auto corridor = resetGrid(5, 1, linear);
@@ -915,7 +915,7 @@ void docking_square_grounding_reuses_src_deadends() {
   const int forward_depth = 2;
   corridor.front()->cb.dst_busy.nodes.setBit(0);
   corridor[1]->cb.src_deadend.nodes.setBit(east);
-  const auto reverse = pnr::dockGrounding(
+  const auto reverse = pnr::fastSearchToGroundingAnchor(
       *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), forward_depth, 5);
   require(reverse.success && reverse.backward_push_count >= 3 &&
               reverse.forward_push_count == 0 &&
@@ -923,7 +923,7 @@ void docking_square_grounding_reuses_src_deadends() {
           "reverse Grounding rejected a marked SRC beyond the forward depth");
 
   corridor[2]->cb.dst_deadend.nodes.setBit(0);
-  const auto blocked = pnr::dockGrounding(
+  const auto blocked = pnr::fastSearchToGroundingAnchor(
       *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), forward_depth, 5);
   require(!blocked.success && corridor[2]->cb.dst_deadend.nodes.testBit(0),
           "reverse Grounding ignored or changed the marked transit DST");
@@ -937,14 +937,14 @@ void docking_steps_out_from_non_enterable_target_dst() {
   require(target_tile, "target tile missing");
 
   // The forward route has already reached the destination tile, but on a dst
-  // rail that cannot reach the required local pin. Docking must step out.
+  // rail that cannot reach the required local pin. RouteEndpoints must step out.
   target_tile->cb.dst_busy.nodes |= bit(1);
-  pnr::DockingResult result = pnr::dockGrounding(*target_tile, 1, "BLOCKED_DST",
+  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(*target_tile, 1, "BLOCKED_DST",
                                                  *target_tile, bit(20), 5, 5);
   require(result.success,
-          "dockGrounding could not step out from a non-enterable target dst");
+          "fastSearchToGroundingAnchor could not step out from a non-enterable target dst");
   require(result.fragments.size() >= 4,
-          "dockGrounding returned too few fragments for step-out docking");
+          "fastSearchToGroundingAnchor returned too few fragments for step-out docking");
   require(result.fragments.front().type == fpga::Wire::WIRE_CROSSBAR,
           "step-out docking did not start with a crossbar step");
   require(result.fragments.front().from.x == target.x &&
@@ -971,7 +971,7 @@ void docking_iob_respects_full_search_radius() {
   }
 
   for (fpga::Tile *tile : tiles) {
-    if (pnr::withinSearchWindow(tile->coord, target, fpga::FULL_SEARCH_RADIUS) &&
+    if (pnr::withinSearchWindow(tile->coord, target, fpga::ROUTE_DIAGNOSTIC_RADIUS) &&
         !free_tiles.contains({tile->coord.x, tile->coord.y})) {
       occupyBlockedTile(*tile);
     }
@@ -982,13 +982,13 @@ void docking_iob_respects_full_search_radius() {
   require(source_tile && target_tile,
           "source or target tile missing for IOB docking");
 
-  pnr::DockingResult clb_result =
-      pnr::dockGrounding(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
+  pnr::ReverseJoinResult clb_result =
+      pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20), 5, 5);
   require(!clb_result.success,
           "generic docking unexpectedly crossed the IOB-sized gap");
 
-  pnr::DockingResult iob_result =
-      pnr::dockIOB(*source_tile, 0, "D0", *target_tile, bit(20));
+  pnr::ReverseJoinResult iob_result =
+      pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile, bit(20));
   require(iob_result.success,
           "dockIOB did not find the deliberately freed I/O corridor");
   require(iob_result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN,
@@ -1000,11 +1000,11 @@ void docking_iob_respects_full_search_radius() {
           "dockIOB searched too many side branches for a one-tile-wide "
           "directed corridor");
   auto &outside = *fpga::Device::current().getTile(source.x - 1, source.y);
-  require(!pnr::dockIOB(outside, 0, "D0", *target_tile, bit(20)).success,
+  require(!pnr::fastSearchToGroundingAnchor(outside, 0, "D0", *target_tile, bit(20)).success,
           "dockIOB accepted an anchor nine Tiles from its target");
 }
 // Exercise I/O Grounding at eight and nine Tiles from the sink.
-// Called by the Docking aggregate regression.
+// Called by the RouteEndpoints aggregate regression.
 
 void docking_backward_uses_resolved_target_dst_namespace() {
   fpga::CBType forward_cb = makeForwardNamespaceCrossbar();
@@ -1028,9 +1028,9 @@ void docking_backward_uses_resolved_target_dst_namespace() {
        bit(7)) == NodeMask{},
       "namespace docking setup accidentally made previous-tile dst 7 valid");
 
-  pnr::DockingResult result = pnr::dockGrounding(*source_tile, 0, "ANCHOR_DST",
+  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(*source_tile, 0, "ANCHOR_DST",
                                                  *target_tile, bit(20), 5, 5);
-  require(result.success, "dockGrounding failed when previous dst and target "
+  require(result.success, "fastSearchToGroundingAnchor failed when previous dst and target "
                           "dst used different numeric namespaces");
   require(result.backward_push_count == 0,
           "namespace docking queued a node after target dst 7 met previous "
@@ -1068,9 +1068,9 @@ void docking_reports_only_the_reachable_blocked_terminal() {
   require(source_tile && target_tile, "blocked-terminal test tiles missing");
 
   // Both terminal rails are occupied, but dst_by_src physically reaches only
-  // dst 7. Docking must report dst 7 rather than an arbitrary busy entry.
+  // dst 7. RouteEndpoints must report dst 7 rather than an arbitrary busy entry.
   target_tile->cb.dst_busy.nodes |= bit(reachable_dst) | bit(unreachable_dst);
-  pnr::DockingResult result = pnr::dockGrounding(*source_tile, 0, "ANCHOR_DST",
+  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(*source_tile, 0, "ANCHOR_DST",
                                                  *target_tile, bit(pin), 5, 5);
   require(!result.success,
           "blocked-terminal docking unexpectedly leased an occupied entry");
@@ -1134,7 +1134,7 @@ void docking_builds_random_multi_hop_backward_routes(unsigned seed) {
           "random backward source or target tile missing");
   int source_dst = source_tile->cb_type->type_id == 0 ? first_dst : second_dst;
 
-  pnr::DockingResult result = pnr::dockGrounding(*source_tile, source_dst, "",
+  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(*source_tile, source_dst, "",
                                                  *target_tile, bit(20), 5, 5);
   require(result.success,
           "random multi-hop backward docking failed for seed " +
@@ -1196,7 +1196,7 @@ void docking_exhausts_backward_positions_without_negative_cache() {
   // can depart, but the backward search exhausts the in-window cyclic grid.
   source_tile->cb.src_busy.nodes = source_tile->cb_type->dst_src[0].nodes &
                                   ~bit(encodedJump(-1, 0));
-  pnr::DockingResult result = pnr::dockGrounding(
+  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(
       *source_tile, 0, "D0", *target_tile, bit(20), max_depth, radius);
   require(!result.success,
           "memoized docking unexpectedly reached the anchor in the search window");
@@ -1208,7 +1208,7 @@ void docking_exhausts_backward_positions_without_negative_cache() {
           "docking retained a duplicate negative cache instead of only cycle checks");
   // Traced search materializes rejected edges for diagnostics. The numeric
   // fast path must preserve its search and rejection accounting exactly.
-  auto traced = pnr::dockGrounding(*source_tile, 0, "D0", *target_tile,
+  auto traced = pnr::fastSearchToGroundingAnchor(*source_tile, 0, "D0", *target_tile,
                                   bit(20), max_depth, radius, true);
   require(traced.success == result.success &&
               traced.backward_pop_count == result.backward_pop_count &&
@@ -1235,7 +1235,7 @@ void docking_exhausts_backward_positions_without_negative_cache() {
           "index was built");
 }
 // Check backward cycle rejections and a single reverse-index build on exhaustion.
-// Called by the Docking regression executable's main().
+// Called by the RouteEndpoints regression executable's main().
 // The index-scan bound sums the independently sized SRC mapping tables of all Tiles.
 
 void docking_reports_busy_bridge_at_committed_forward_anchor() {
@@ -1247,17 +1247,17 @@ void docking_reports_busy_bridge_at_committed_forward_anchor() {
   int east = encodedJump(1, 0);
 
   // A continued route already owns the anchor destination, while another
-  // transit route owns its only exit. Docking must still resolve that exit's
+  // transit route owns its only exit. RouteEndpoints must still resolve that exit's
   // numeric landing and expose it as the exact separator to the free target.
   source->cb.dst_busy.nodes |= bit(0);
   source->cb.src_busy.nodes |= bit(east);
-  pnr::DockingResult result =
-      pnr::dockGrounding(*source, 0, "ENTRY", *target, bit(20), 5, 5, false, {}, nullptr, false, true);
+  pnr::ReverseJoinResult result =
+      pnr::fastSearchToGroundingAnchor(*source, 0, "ENTRY", *target, bit(20), 5, 5, false, {}, nullptr, false, true);
   require(!result.success,
           "docking crossed an occupied source at its committed anchor");
   auto blocker = std::find_if(
       result.blocked_bridges.begin(), result.blocked_bridges.end(),
-      [&](const pnr::DockingBridgeBlocker &candidate) {
+      [&](const pnr::BlockedTakeoff &candidate) {
         return candidate.valid && candidate.tile.x == 0 &&
                candidate.tile.y == 0 && candidate.dst == 0 &&
                candidate.src == east && candidate.landing_tile.x == 1 &&
@@ -1271,8 +1271,8 @@ void docking_reports_busy_bridge_at_committed_forward_anchor() {
   require(blocker->forward_prefix.empty() &&
               blocker->backward_suffix.size() >= 3,
           "anchor bridge blocker did not preserve the complete target suffix");
-  pnr::DockingResult materialized;
-  require(pnr::materializeDockingBridge(*blocker, materialized) &&
+  pnr::ReverseJoinResult materialized;
+  require(pnr::materializeBlockedTakeoff(*blocker, materialized) &&
               materialized.fragments.size() == blocker->backward_suffix.size() &&
               materialized.fragments.front().from.x == source->coord.x &&
               materialized.fragments.front().jump == east &&
@@ -1281,7 +1281,7 @@ void docking_reports_busy_bridge_at_committed_forward_anchor() {
 }
 
 // Check that one reverse traversal finds an occupied Takeoff behind many decoys.
-// Used by the Docking aggregate regression.
+// Used by the RouteEndpoints aggregate regression.
 void docking_finds_blocked_bridge_after_full_backward_beam() {
   fpga::CBType cb = makeLinearDockingCrossbar();
   resetGrid(13, 13, cb);
@@ -1324,14 +1324,14 @@ void docking_finds_blocked_bridge_after_full_backward_beam() {
   // additional backward queue slot remains.
   source->cb.dst_busy.nodes |= bit(0);
   source->cb.src_busy.nodes |= bit(east);
-  pnr::DockingResult result = pnr::dockGrounding(
+  pnr::ReverseJoinResult result = pnr::fastSearchToGroundingAnchor(
       *source, 0, "ANCHOR", *target, bit(20), 5, 5, true, {},
       &backward_index, false, true);
   require(!result.success,
           "docking crossed the occupied late bridge source");
   auto blocker = std::find_if(
       result.blocked_bridges.begin(), result.blocked_bridges.end(),
-      [&](const pnr::DockingBridgeBlocker &candidate) {
+      [&](const pnr::BlockedTakeoff &candidate) {
         return candidate.valid && candidate.tile.x == source_coord.x &&
                candidate.tile.y == source_coord.y && candidate.dst == 0 &&
                candidate.src == east &&
@@ -1362,8 +1362,8 @@ void docking_preserves_and_checks_both_terminal_joints() {
 
   // A successful terminal route must retain both intermediate nodes so the
   // committed route leases and exports the complete physical connection.
-  pnr::DockingResult result =
-      pnr::dockGrounding(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
+  pnr::ReverseJoinResult result =
+      pnr::fastSearchToGroundingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
   require(result.success, "two-joint terminal route was not found");
   require(result.fragments.size() >= 2,
           "two-joint terminal route omitted its endpoint fragments");
@@ -1381,7 +1381,7 @@ void docking_preserves_and_checks_both_terminal_joints() {
     tile = fpga::Device::current().getTile(0, 0);
     require(tile, "occupied two-joint docking tile missing");
     tile->cb.joint_busy.nodes |= bit(occupied_joint);
-    result = pnr::dockGrounding(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
+    result = pnr::fastSearchToGroundingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
     require(!result.success,
             "two-joint terminal route ignored an occupied intermediate node");
     require(result.target_busy_count > 0,
@@ -1401,14 +1401,14 @@ void docking_preserves_and_checks_both_terminal_joints() {
   }
 
   // Packed endpoint reservations are topology constraints rather than live
-  // leases. Docking must avoid either reserved joint just like direct entry.
+  // leases. RouteEndpoints must avoid either reserved joint just like direct entry.
   for (int reserved_joint : {-1, first_joint, second_joint, 4095}) {
     for (bool allow_preemption : {false, true}) {
       cb = makeTwoJointTerminalCrossbar();
       resetGrid(1, 1, cb);
       tile = fpga::Device::current().getTile(0, 0);
       require(tile, "reserved two-joint docking tile missing");
-      result = pnr::dockGrounding(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5,
+      result = pnr::fastSearchToGroundingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5,
           false, reserved_joint < 0 ? NodeMask{} : bit(reserved_joint),
           nullptr, false, allow_preemption);
       const bool blocked = reserved_joint == first_joint || reserved_joint == second_joint;
@@ -1536,7 +1536,7 @@ void backward_input_avoids_proposed_output(bool input_can_alternate) {
 }
 
 // Verify reverse Takeoff tries a deeper free placement and keeps occupied nodes.
-// Used by the aggregate Docking test.
+// Used by the aggregate RouteEndpoints test.
 void moving_source_explores_free_continuations()
 {
   constexpr int pin = 20;
@@ -1729,7 +1729,7 @@ void backward_closed_cycle_preserves_deadend_masks() {
 }
 
 // Verify reverse Takeoff probes placements as they are reached.
-// Used by the aggregate Docking test.
+// Used by the aggregate RouteEndpoints test.
 void moving_source_probes_before_exhausting_reverse_component()
 {
   constexpr int pin = 20;
@@ -2337,7 +2337,7 @@ void backward_route_seeds_only_physical_terminal_arrivals() {
 }
 
 // Reject an intra-Crossbar cycle and accept a free bridge in both bank widths.
-// Called by the aggregate Docking regression.
+// Called by the aggregate RouteEndpoints regression.
 void backward_anchor_masks_bound_local_bridge_cycles() {
   constexpr int anchor_dst = 7, relay_dst = 20, sink_dst = 21, pin = 50;
   constexpr int relay_local = 30, relay_joint = 30;
@@ -2372,7 +2372,7 @@ void backward_anchor_masks_bound_local_bridge_cycles() {
           target, bit(pin), anchor, anchor_dst, 5, 3, nullptr,
           [&] { return ++cancellation_checks >= 64; });
       require(cancellation_checks < 64 && result.success == open,
-              "backward Docking did not exhaust the cycle or lost its legal exit");
+              "backward RouteEndpoints did not exhaust the cycle or lost its legal exit");
       if (open)
         require(result.completed_from_anchor &&
                     std::ranges::any_of(result.fragments, [&](const fpga::Wire &wire) {
@@ -2383,11 +2383,11 @@ void backward_anchor_masks_bound_local_bridge_cycles() {
                           wire.to_node_type == fpga::CB_NODE_LOCAL &&
                           wire.to_node == relay_local;
                     }),
-                "Docking lost the typed bridge whose LOCAL and JOINT share a number");
+                "RouteEndpoints lost the typed bridge whose LOCAL and JOINT share a number");
       require(relay.cb.local_busy.nodes == NodeMask{} &&
                   relay.cb.joint_busy.nodes == NodeMask{} &&
                   anchor.cb.dst_busy.nodes == bit(anchor_dst),
-              "backward Docking path marks changed live leases");
+              "backward RouteEndpoints path marks changed live leases");
     }
   }
 }
@@ -2513,7 +2513,7 @@ void moving_input_proof_does_not_mistake_expansion_limit_for_no_path() {
           "input proof ignored cancellation or modified live leases");
 }
 // Compare a capped walk, its deepest failure evidence, and the complete linear route.
-// Called by main() for the Docking test.
+// Called by main() for the RouteEndpoints test.
 
 void moving_input_proof_keeps_its_incomplete_owned_prefix() {
   constexpr int pin = 20;
@@ -2806,12 +2806,12 @@ void docking_rejects_same_tile_jump(int relay_hops) {
   require(incoming && incoming->size() == 1 && incoming->front().tile == &middle &&
               incoming->front().src == 16,
           "reverse index lost the inter-Tile relay");
-  auto forward = pnr::dockGrounding(start, 0, "arrival_0", target, bit(20), 12, 5);
+  auto forward = pnr::fastSearchToGroundingAnchor(start, 0, "arrival_0", target, bit(20), 12, 5);
   require(forward.success && forward.fragments.size() == size_t(relay_hops + 4),
-          "forward Docking lost the inter-Tile relay");
+          "forward RouteEndpoints lost the inter-Tile relay");
   auto reverse = pnr::routeBackwardToAnchor(target, bit(20), start, 0, 12, 5);
   require(reverse.success && reverse.fragments.size() == forward.fragments.size(),
-          "reverse Docking lost the inter-Tile relay");
+          "reverse RouteEndpoints lost the inter-Tile relay");
   require(reverse.fragments[reverse.fragments.size() - 2].joint == 12 &&
               reverse.fragments[reverse.fragments.size() - 2].joint2 == 11,
           "continuity route lost its two terminal joints");
@@ -2829,10 +2829,10 @@ void docking_rejects_same_tile_jump(int relay_hops) {
   }
 }
 // Reject different-ID SRC-to-DST self-landings and trace the legal inter-Tile relay.
-// Called by the Docking regression executable for one and two relay hops.
+// Called by the RouteEndpoints regression executable for one and two relay hops.
 
 // Check an inbound jump or relay at the edge of the fixed Grounding window.
-// Called by the aggregate Docking test and the outside_deadend dispatch.
+// Called by the aggregate RouteEndpoints test and the outside_deadend dispatch.
 void docking_respects_incoming_window(int rotation, bool relay, bool shared,
                                       bool busy_local_terminal, bool outside_window) {
   auto rotate = [rotation](fpga::Coord p) {
@@ -2896,7 +2896,7 @@ void docking_respects_incoming_window(int rotation, bool relay, bool shared,
             "bounded index returned the wrong inbound window");
   }
   auto run = [&](int depth) {
-    return pnr::dockGrounding(root, 0, "arrival_0", target, bit(20), depth,
+    return pnr::fastSearchToGroundingAnchor(root, 0, "arrival_0", target, bit(20), depth,
                               5, true, {}, shared ? &index : nullptr);
   };
   auto result = run(5);
@@ -2975,7 +2975,7 @@ void docking_preserves_local_path_when_outside_choices_grow(int outside_count,
   index.center = target.coord;
   index.radius = 5;
   index.shared_cache = &cache;
-  auto result = pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
+  auto result = pnr::fastSearchToGroundingAnchor(root, 0, "entry_0", target, bit(20),
                                   5, 5, true, {}, &index);
   require(result.success,
           "outside predecessors consumed the local route's backward beam");
@@ -2985,7 +2985,7 @@ void docking_preserves_local_path_when_outside_choices_grow(int outside_count,
   require(result.backward_push_count == 1,
           "local success unnecessarily explored the outside dead-end population");
   root.cb.src_busy.nodes = bit(500);
-  auto blocked = pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
+  auto blocked = pnr::fastSearchToGroundingAnchor(root, 0, "entry_0", target, bit(20),
                                    5, 5, true, {}, &index, false, true);
   require(!blocked.success && !blocked.blocked_bridges.empty(),
           "widening ignored a lease or lost the local blocked-bridge proof");
@@ -2995,7 +2995,7 @@ void docking_preserves_local_path_when_outside_choices_grow(int outside_count,
 }
 
 // Check the explicit jump budget on a unique corridor inside the fixed Grounding window.
-// Called by the aggregate Docking test for each supported fixture radius.
+// Called by the aggregate RouteEndpoints test for each supported fixture radius.
 void docking_hop_budget_tracks_radius(int radius, bool beyond_limit) {
   const int hops = 2 * radius + (beyond_limit ? 1 : 0);
   fpga::CBType cb;
@@ -3026,23 +3026,23 @@ void docking_hop_budget_tracks_radius(int radius, bool beyond_limit) {
   auto &root = *device.getTile(positions.front().x, positions.front().y);
   auto &target = *device.getTile(positions.back().x, positions.back().y);
   root.cb.dst_busy.nodes = bit(0);
-  const auto bounded = pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
+  const auto bounded = pnr::fastSearchToGroundingAnchor(root, 0, "entry_0", target, bit(20),
                                          radius, radius);
   require(bounded.success == !beyond_limit,
-          "explicit Docking jump budget accepted the wrong corridor length");
-  const auto result = pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
+          "explicit RouteEndpoints jump budget accepted the wrong corridor length");
+  const auto result = pnr::fastSearchToGroundingAnchor(root, 0, "entry_0", target, bit(20),
                                         -1, radius);
   require(result.success, "default Grounding could not finish the in-window corridor");
   require(result.forward_push_count == 0,
           "hop-budget fixture did not isolate sink-originated Grounding");
-  if (radius == fpga::FULL_SEARCH_RADIUS)
-    require(pnr::dockGrounding(root, 0, "entry_0", target, bit(20)).success,
+  if (radius == fpga::ROUTE_DIAGNOSTIC_RADIUS)
+    require(pnr::fastSearchToGroundingAnchor(root, 0, "entry_0", target, bit(20)).success,
             "default Grounding did not use the configured window");
   require(result.fragments.size() == size_t(hops + 2),
           "docking returned an incomplete corridor");
   auto &middle = *device.getTile(positions[1].x, positions[1].y);
   middle.cb.src_busy.nodes = bit(65);
-  require(!pnr::dockGrounding(root, 0, "entry_0", target, bit(20),
+  require(!pnr::fastSearchToGroundingAnchor(root, 0, "entry_0", target, bit(20),
                               -1, radius).success,
           "larger hop budget ignored an occupied corridor");
   require(root.cb.dst_busy.nodes == bit(0) && target.cb.local_busy.nodes == NodeMask{},
@@ -3052,7 +3052,7 @@ void docking_hop_budget_tracks_radius(int radius, bool beyond_limit) {
 // No DST feeds the source's exit: only the requested output LOCAL can
 // complete the reverse search. Include a same-numbered leased DST to catch
 // accidental LOCAL/DST aliasing and a two-JOINT Takeoff variant.
-// Docking must find the two-hop attachment in a dense matrix without
+// RouteEndpoints must find the two-hop attachment in a dense matrix without
 // flooding the reverse component. Count expansions, not elapsed time.
 void grounding_dense_source_local(int rotation, int width) {
   auto rotate = [&](fpga::Coord delta) {
@@ -3089,23 +3089,23 @@ void grounding_dense_source_local(int rotation, int width) {
   source.cb.dst_busy.nodes = bit(output); // LOCAL and DST namespaces must not alias.
   source.cb.local_busy.nodes = bit(output); // A sibling already uses this output.
   source.cb.src_deadend.nodes = bit(0);
-  const auto marked = pnr::dockGrounding(source, output, "launch", target, bit(input),
+  const auto marked = pnr::fastSearchToGroundingAnchor(source, output, "launch", target, bit(input),
       -1, 5, false, {}, nullptr, true);
   require(marked.success && marked.forward_push_count == 0 &&
               source.cb.src_deadend.nodes.testBit(0),
           "Grounding failed reverse completion or forward-filtered SRC handling");
   source.cb.src_deadend.nodes = {};
-  auto result = pnr::dockGrounding(source, output, "launch", target, bit(input),
+  auto result = pnr::fastSearchToGroundingAnchor(source, output, "launch", target, bit(input),
       -1, 5, false, {}, nullptr, true);
   require(result.success && result.fragments.size() == 4 &&
               result.fragments.front().pos == 0 &&
               result.fragments.front().local == output &&
               result.fragments.front().jump == 0 &&
               result.fragments.back().local == input,
-          "dense source-local Docking lost the two-hop route");
+          "dense source-local RouteEndpoints lost the two-hop route");
   require(result.backward_pop_count <= 8 && result.forward_pop_count <= 8 &&
               result.backward_push_count <= 2 * width,
-          "dense source-local Docking flooded the backward component: pops=" +
+          "dense source-local RouteEndpoints flooded the backward component: pops=" +
               std::to_string(result.backward_pop_count) + " pushes=" +
               std::to_string(result.backward_push_count));
   for (auto *tile : tiles)
@@ -3117,7 +3117,7 @@ void grounding_dense_source_local(int rotation, int width) {
 }
 
 // Ground to the exact driver LOCAL at the window boundary and reject a more distant driver.
-// Called by the aggregate Docking test and bounded_deadend dispatch.
+// Called by the aggregate RouteEndpoints test and bounded_deadend dispatch.
 void grounding_routes_backwards_to_source_local(int rotation, bool joints,
                                                 bool outside_window) {
   auto rotate = [&](fpga::Coord delta) {
@@ -3158,7 +3158,7 @@ void grounding_routes_backwards_to_source_local(int rotation, bool joints,
   source.cb.dst_busy.nodes = bit(output);
   source.cb.local_busy.nodes = bit(output); // Existing sibling's output.
   auto run = [&](int requested_output = 7) {
-    return pnr::dockGrounding(source, requested_output, "output_7", target,
+    return pnr::fastSearchToGroundingAnchor(source, requested_output, "output_7", target,
                               bit(input), -1, 5, true, {}, nullptr, true);
   };
   auto result = run();
@@ -3188,7 +3188,7 @@ void grounding_routes_backwards_to_source_local(int rotation, bool joints,
       device.tile_grid[i].cb = clean[i];
   };
   // Each occupancy control starts from the same free fixture.
-  // Full Docking reads directional deadends without changing either mask.
+  // Full RouteEndpoints reads directional deadends without changing either mask.
   fresh();
   require(!run(output + 1).success, "Grounding connected an unrelated output LOCAL");
   fresh();
@@ -3207,10 +3207,10 @@ void grounding_routes_backwards_to_source_local(int rotation, bool joints,
   require(run().success && source.cb.src_deadend.nodes.testBit(first_src),
           "reverse source-local Takeoff incorrectly filtered SRC deadends");
   fresh();
-  require(!pnr::dockGrounding(source, output, "output_7", target, bit(input)).success &&
+  require(!pnr::fastSearchToGroundingAnchor(source, output, "output_7", target, bit(input)).success &&
               !source.cb.src_deadend.nodes.testBit(first_src),
           "DST-only failure poisoned a source-local takeoff");
-  require(!pnr::dockGrounding(source, output, "output_7", target, bit(input)).success &&
+  require(!pnr::fastSearchToGroundingAnchor(source, output, "output_7", target, bit(input)).success &&
               !source.cb.src_deadend.nodes.testBit(first_src),
           "repeated DST-only probe poisoned a source-local takeoff");
   require(source.cb.dst_busy.nodes == bit(output) && source.cb.src_busy.nodes == NodeMask{} &&
@@ -3314,7 +3314,7 @@ void docking_checks_late_join_after_all_predecessors()
                   !target->isPinNodeLeased(pin),
               "late-join probing mutated live leases");
     };
-    const auto result = pnr::dockGrounding(*source, reached_dst, "REACHED_937",
+    const auto result = pnr::fastSearchToGroundingAnchor(*source, reached_dst, "REACHED_937",
         *target, bit(pin), 4, 5, true);
     require(result.success && result.fragments.size() == 4 &&
                 result.fragments[0].local == reached_dst &&
@@ -3325,12 +3325,12 @@ void docking_checks_late_join_after_all_predecessors()
             "backward docking missed the complete path after the decoys");
     require(result.backward_push_count > 0 &&
                 result.backward_push_count <= 1 + decoys,
-            "recursive Docking expanded more predecessors than the fixture contains");
+            "recursive RouteEndpoints expanded more predecessors than the fixture contains");
     unchanged();
   }
 }
-// Verify backward Docking reaches the in-window predecessor after lower-numbered decoys.
-// Used by the aggregate Docking test.
+// Verify backward RouteEndpoints reaches the in-window predecessor after lower-numbered decoys.
+// Used by the aggregate RouteEndpoints test.
 
 void docking_preserves_interned_edge_names() {
   fpga::CBType cb{};
@@ -3351,7 +3351,7 @@ void docking_preserves_interned_edge_names() {
   cb.rebuildOutgoingSrcs();
   auto tiles = resetGrid(3, 1, cb);
   for (bool traced : {false, true}) {
-    auto result = pnr::dockGrounding(*tiles.front(), 0, incoming,
+    auto result = pnr::fastSearchToGroundingAnchor(*tiles.front(), 0, incoming,
                                     *tiles.back(), bit(20), 5, 5, traced);
     require(result.success, "named corridor docking failed");
     size_t hops = 0;
@@ -3360,7 +3360,7 @@ void docking_preserves_interned_edge_names() {
       ++hops;
       require(edge.from_wire_name == incoming && edge.src_wire_name == outgoing
                   && edge.dst_wire_name == incoming,
-              "Docking lost or changed an interned edge annotation");
+              "RouteEndpoints lost or changed an interned edge annotation");
     }
     require(hops == 2 && result.fragments.back().local == 20,
             "named corridor did not retain both jumps and its terminal");

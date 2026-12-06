@@ -41,8 +41,7 @@ void checkLaterSink(bool protected_takeoff)
         require(complete, reason);
         require(task.to->coord == destination && router.routeTaskIsComplete(task),
                 "Moving did not accept the sink one jump past Takeoff");
-        require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty() &&
-                    router.repair_restart_todo.empty(),
+        require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
                 "the legal Takeoff did not finish its blocking Repair");
         expectPath(mesh.route(task), expected);
         expectPath(mesh.route(victim.task), victim.bypass);

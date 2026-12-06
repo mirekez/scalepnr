@@ -62,7 +62,7 @@ void checkMultiLocalTrace(bool fanout, bool connected)
 
     mesh.finalize();
     const auto trace_before = work(Engine::trace_forward);
-    const auto docking_before = work(Engine::docking_backward);
+    const auto docking_before = work(Engine::backward_join);
     const auto repair_before = work(Engine::repair_fast) + work(Engine::repair_full);
     const bool routed = fanout ? mesh.router.routeFanoutTask(task)
                                : mesh.router.routeNetTask(task);
@@ -82,7 +82,7 @@ void checkMultiLocalTrace(bool fanout, bool connected)
         }), "the stored path omitted the LOCAL-to-LOCAL arc");
     }
     else
-        require(work(Engine::docking_backward) == docking_before,
+        require(work(Engine::backward_join) == docking_before,
                 "the disconnected trace started Grounding");
     require(work(Engine::repair_fast) + work(Engine::repair_full) == repair_before,
             "the ordinary trace started GAP Repair");
@@ -256,7 +256,7 @@ void checkOtherLandingsWithinExpansionLimit()
     mesh.ground(expected, sink, landing_node);
     mesh.finalize();
 
-    pnr::Docking docking;
+    pnr::RouteEndpoints docking;
     docking.sink = [&](Tile &tile, int dst, bool, Route &input)
     {
         if (tile.coord != sink || dst != landing_node)

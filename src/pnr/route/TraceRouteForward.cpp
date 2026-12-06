@@ -4,7 +4,7 @@
 #include "RouteDiagnostic.h"
 #include "RouteHelpers.h"
 #include "Device.h"
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "RouteSearchBudget.h"
 #include "RouteTaskTiming.h"
 #include "RouteTileVisit.h"
@@ -32,7 +32,7 @@ constexpr int ROUTE_POS_FORK = 2;
 
 // Check whether a marked jump can finish at this mapped or placeable endpoint.
 // Called by TraceRouteForward::canFinishJump() and TraceRouteForward::next().
-bool canGroundMarkedLanding(const Docking &docking, fpga::Tile &tile,
+bool canGroundMarkedLanding(const RouteEndpoints &docking, fpga::Tile &tile,
                             fpga::Coord aim)
 {
     if (!docking.terminal_tiles.empty())
@@ -278,7 +278,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
         diagnostic->state(cursor, parent, tile, type, arrival);
     }
 
-    // Docking owns terminal enumeration; this call owns only one Tile hop.
+    // RouteEndpoints owns terminal enumeration; this call owns only one Tile hop.
     if (diagnostic &&
         ((type == fpga::CB_NODE_DST && docking->canProbeSink(tile)) ||
          (type == fpga::CB_NODE_LOCAL && docking->hasLocalTerminal() &&
@@ -301,9 +301,9 @@ bool TraceRouteForward::next(fpga::Coord aim,
 
     // The caller checks its endpoint window before any fast exit is tried.
     const auto approach = finishApproach(tile, type, arrival, terminal_only, cursor, net_budget);
-    if (approach == Docking::ApproachResult::connected)
+    if (approach == RouteEndpoints::ApproachResult::connected)
         return true;
-    if (approach == Docking::ApproachResult::failed)
+    if (approach == RouteEndpoints::ApproachResult::failed)
     {
         grounding_failed = true;
         exhausted_hop = {tile.coord, type, arrival, depth};
@@ -381,6 +381,7 @@ bool TraceRouteForward::next(fpga::Coord aim,
         while (!stopped() && fpga::Device::current().nextJumpTarget(tile, src, landings, target))
         {
             if ((terminal_only && target.tile != &tile) ||
+                jumpOvershootsTarget(tile.coord, target.tile->coord, aim) ||
                 (marked && !canGroundMarkedLanding(*docking, *target.tile, aim)))
                 continue;
             if (diagnostic)
@@ -538,16 +539,16 @@ bool TraceRouteForward::next(fpga::Coord aim,
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Follow angle-ranked exits to Grounding within the current depth limit.
+// Follow angle-ranked exits to Grounding within the overshoot and depth limits.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
 // Called by TraceRouteForward::next().
-Docking::ApproachResult TraceRouteForward::finishApproach(
+RouteEndpoints::ApproachResult TraceRouteForward::finishApproach(
     fpga::Tile &tile, fpga::CBNodeNameType type, int node,
     bool terminal_only, size_t cursor, RouteSearchBudget *budget)
 {
-    using Result = Docking::ApproachResult;
+    using Result = RouteEndpoints::ApproachResult;
     if (!docking->approach || terminal_only || budget_exhausted)
         return Result::continue_trace;
     const size_t before_grounding = fragments.size();
@@ -569,7 +570,7 @@ Docking::ApproachResult TraceRouteForward::finishApproach(
 // Accept the endpoint-window Grounding only while the root search has time.
 // Called by TraceRouteForward::next().
 
-// Try this one LOCAL as an endpoint, leaving combinatorial completion to Docking.
+// Try this one LOCAL as an endpoint, leaving combinatorial completion to RouteEndpoints.
 // Called by TraceRouteForward::next().
 bool TraceRouteForward::tryLocalTerminal(fpga::Tile &tile,
                                          fpga::CBNodeNameType arrival_type,
@@ -619,7 +620,7 @@ void TraceRouteForward::blocked(
 // Trace candidate starts within one expansion allowance and a per-path hop limit.
 TraceRouteForward
 routeForwardToPlacement(const RouteStartNodes &starts,
-                        const Docking &docking, size_t max_expansions,
+                        const RouteEndpoints &docking, size_t max_expansions,
                         std::ostream *decisions,
                         const RouteDiagnostic::Observer &observe,
                         fpga::Coord aim, std::ostream *audit,

@@ -207,7 +207,7 @@ void fixed_endpoint_routing_regression(int mode) {
     const auto &router=f.tech.route;
     require(failure.starts_with("routing failed: Moving Trunks failed:") &&
             router.route_stage_failed && router.moving_trunks_stage &&
-            !f.complete(*f.signal,*f.owner) && router.repair_restart_todo.empty(),
+            !f.complete(*f.signal,*f.owner),
             "the failed fresh Basic trace did not hand off to a terminal Moving Trunks failure");
     require(!f.device.getTile(0,1)->cb.src_busy.nodes.testBit(100) &&
             !f.device.getTile(1,1)->cb.dst_busy.nodes.testBit(200) &&

@@ -1,6 +1,5 @@
 #include "RoutePreemption.h"
 #include "Tech.h"
-#include "RouteRepair.h"
 #include "route/RouteDiagnostic.h"
 #include "route/RouteMoving.h"
 
@@ -277,8 +276,6 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
   check(!router.moving_trunks_stage,"nested source move leaked its stage to the parent");
   // No input/output connection may be proved by a broad graph search in Moving.
   const auto &work=fpga::repairStatistics();
-  check(work[fpga::RepairCounter::source_calls]==0 && work[fpga::RepairCounter::gap_calls]==0 &&
-        work[fpga::RepairCounter::two_ended_calls]==0,"recursive moving launched a broad route search");
 }
 // Check that recursive source and destination moves finish each incident input or stop on the disconnected grandchild.
 // Used by the six recursive Moving cases in moving_test.

@@ -1,4 +1,4 @@
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "LocalSearch.h"
 #pragma once
 
@@ -21,8 +21,8 @@ inline constexpr std::size_t full_search_states_per_hop = 10 * fixed_trace_budge
 }
 
 // Placement invalidates both reservation maps; a remote LOCAL arrival may reach a tile before any DST placement probe has initialized those maps.
-// Called by Docking::TerminalSearch::consider(), Docking::blocksReservedTransit(),
-// Docking::canEnterReservedLocal(), Docking::visitLeasedIngress(), DriverDockingSearch::next(),
+// Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::blocksReservedTransit(),
+// RouteEndpoints::canEnterReservedLocal(), RouteEndpoints::visitLeasedIngress(), ForwardJoinSearch::next(),
 // RouteDiagnostic::local(), TraceRouteBackward::next(), TraceRouteForward::next() and routeBackwardToTakeoff().
 inline bool inputLocalReserved(fpga::Tile &tile, int node)
 {
@@ -45,7 +45,7 @@ inline bool inputJointReserved(fpga::Tile &tile, int node)
 // Multiple packed inputs own separate masks and any one can reserve this JOINT.
 
 // Check that the SRC, DST and bridge JOINTs permit this physical jump.
-// Called by TraceRouteBackward::next(), canLeaseJump(), dockGroundingFromSink(), dumpBackwardTerminalReport() and routeBackwardToTakeoff().
+// Called by TraceRouteBackward::next(), canLeaseJump(), reverseFastSearchToAnchor(), dumpBackwardTerminalReport() and routeBackwardToTakeoff().
 inline bool canUsePhysicalJump(const fpga::CBState &cb, int dst, int src,
                                int joint, int joint2,
                                bool allow_existing_dst = false)
@@ -154,7 +154,7 @@ inline int selectJointToSrc(const fpga::Tile &tile,
 }
 
 // Resolve the named SRC wire of a direct or bridged Crossbar exit.
-// Called by DockingHop::appendSuffix(), DriverDockingSearch::visitBlockedJumps(),
+// Called by ReverseTraceHop::appendSuffix(), ForwardJoinSearch::visitBlockedJumps(),
 // RouteDesign::visitTakeoffJumps(), TraceRouteBackward::EdgeBuilder::operator(), TraceRouteForward::next() and
 // routeBackwardToTakeoff().
 inline fpga::InternedString srcWireName(const fpga::Tile &tile,
@@ -169,13 +169,13 @@ inline fpga::InternedString srcWireName(const fpga::Tile &tile,
 
     if (joint >= 0)
     {
-        if (const fpga::CBConnName *conn = pnr::Docking::connName(*(tile.cb_type),
+        if (const fpga::CBConnName *conn = pnr::RouteEndpoints::connName(*(tile.cb_type),
                 fpga::CB_NODE_JOINT, joint, fpga::CB_NODE_SRC, src))
         {
             return conn->to;
         }
 
-        if (const fpga::CBConnName *conn = pnr::Docking::connName(*(tile.cb_type),
+        if (const fpga::CBConnName *conn = pnr::RouteEndpoints::connName(*(tile.cb_type),
                 fpga::CB_NODE_SRC, src, fpga::CB_NODE_JOINT, joint))
         {
             return conn->from;
@@ -183,7 +183,7 @@ inline fpga::InternedString srcWireName(const fpga::Tile &tile,
 
     }
 
-    if (const fpga::CBConnName *conn = pnr::Docking::connName(*(tile.cb_type),
+    if (const fpga::CBConnName *conn = pnr::RouteEndpoints::connName(*(tile.cb_type),
             from_type, from_node, fpga::CB_NODE_SRC, src))
     {
         if (!incoming_wire.empty() && conn->from != incoming_wire)
@@ -222,7 +222,7 @@ inline fpga::InternedString fromWireName(const fpga::Tile &tile,
 
     if (joint >= 0)
     {
-        if (const fpga::CBConnName *conn = pnr::Docking::connName(*(tile.cb_type),
+        if (const fpga::CBConnName *conn = pnr::RouteEndpoints::connName(*(tile.cb_type),
                 from_type, from_node, fpga::CB_NODE_JOINT, joint))
         {
             return conn->from;
@@ -230,7 +230,7 @@ inline fpga::InternedString fromWireName(const fpga::Tile &tile,
 
     }
 
-    if (const fpga::CBConnName *conn = pnr::Docking::connName(*(tile.cb_type),
+    if (const fpga::CBConnName *conn = pnr::RouteEndpoints::connName(*(tile.cb_type),
             from_type, from_node, fpga::CB_NODE_SRC, src))
     {
         if (!src_wire.empty() && conn->to != src_wire)
@@ -250,8 +250,8 @@ inline fpga::InternedString fromWireName(const fpga::Tile &tile,
 }
 
 // Mark a Crossbar departure when the following fragment supplies its graph arrival.
-// Called by DockingHop::suffix(), TraceRouteBackward::next(), TraceRouteBackward::tryBlockedTakeoff(),
-// TraceRouteBackward::tryFixedDriverDocking() and routeBackwardToTakeoff().
+// Called by ReverseTraceHop::suffix(), TraceRouteBackward::next(), TraceRouteBackward::tryBlockedTakeoff(),
+// TraceRouteBackward::tryForwardJoin() and routeBackwardToTakeoff().
 // Graph arrivals are identified by comparing adjacent pairs in the ordered route.
 inline void markGraphArrivals(std::vector<fpga::Wire> &route)
 {

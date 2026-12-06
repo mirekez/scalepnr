@@ -190,7 +190,7 @@ bool hasCompleteSourceExitBinding(rtl::Inst &inst, const std::string &port);
 // RouteRepair::collectSharedRepairEdges(), RouteRepair::repairFromSource(),
 // attachNetRoute(), attachSharedDestinationLocalFanout(), auditRouteCompletion(), auditTileCongestionImpl(),
 // canPreemptNetRouteFromNodes(), commitPreparedRoute(), dumpContinuationOptionsLog(),
-// dumpRouteFragmentDiagnostics(), firstTakeoffEnd(), logDockingBackwardState(), movingConnectedPrefixSize(),
+// dumpRouteFragmentDiagnostics(), firstTakeoffEnd(), logBackwardJoinState(), movingConnectedPrefixSize(),
 // netNodeBindingSummary(), preserveSurvivingSourcePrefix(), retainedRoutePrefixSize(),
 // reuseCompletedMovedInput(), routeNodeCut(), routeUsesNode(), samePhysicalFragment(),
 // srcOwnerBindingForDump() and traceHistoryOwnerLookup().
@@ -264,7 +264,7 @@ int directionIndexForDelta(int dx, int dy);
 // Check whether a physical offset points in the requested direction.
 // Called by routeTileCandidates().
 bool offsetMatchesDirection(int dx, int dy, int direction);
-// Test whether a candidate coordinate lies inside the square Docking window.
+// Test whether a candidate coordinate lies inside the square RouteEndpoints window.
 // No in-tree callers.
 bool inDockWindow(const fpga::Coord &coord, const fpga::Coord &target,
                   int radius);
@@ -324,7 +324,7 @@ bool partialRouteEndpoint(const std::vector<fpga::Wire> &route, fpga::Tile *&til
 // No in-tree callers.
 bool routeHasSharedPrefix(rtl::NetRouteBinding &binding);
 // Test whether the leading fragment of this route is shared.
-// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection(), routeHasSharedBranchSuffix() and routeNeedsFanoutRepair().
+// Called by RouteDesign::sinkMoving(), RouteDesign::routeFanoutConnection(), routeHasSharedBranchSuffix() and hasRetainedFanoutPrefix().
 bool routeStartsWithSharedPrefix(const std::vector<fpga::Wire> *route);
 // Detect the transition from a shared trunk to private branch fragments.
 // No in-tree callers.
@@ -344,15 +344,15 @@ bool routeHasSharedFragments(const std::vector<fpga::Wire> *route);
 bool routeDebugMatches(const char *env_name, const std::string &text);
 // Resolve a typed Crossbar node's physical name for diagnostics.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
-// RouteDesign::routeFanoutConnection(), brutalLocalExitFailure(), dockingAttemptPath(),
+// RouteDesign::routeFanoutConnection(), brutalLocalExitFailure(), backwardJoinPath(),
 // dumpContinuationOptionsLog(), dumpFullRoutingState(), dumpRouteFragmentDiagnostics(),
-// dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), extendPartialRoute(), logDockingAttemptPaths(),
-// logDockingBackwardState(), logMovedSuffixLeaseAudit(), logTargetTileEntryTable(), srcCandidateOwnersForDump()
+// dumpTargetCandidateSummaryLog(), dumpTaskLastHopOptions(), extendPartialRoute(), logBackwardJoinAttempts(),
+// logBackwardJoinState(), logMovedSuffixLeaseAudit(), logTargetTileEntryTable(), srcCandidateOwnersForDump()
 // and visualizationNodeName().
 std::string nodeDebugName(const fpga::Tile &tile, fpga::CBNodeNameType type,
                           int node);
 // Look up the physical wire name of an ingress DST.
-// Called by dockGroundingFromSink(), routeBackwardToTakeoff(), terminalWires() and visitTypedGroundingEntries().
+// Called by reverseFastSearchToAnchor(), routeBackwardToTakeoff(), terminalWires() and visitTypedGroundingEntries().
 fpga::InternedString dstName(const fpga::Tile &tile, int dst);
 // Decode the signed horizontal offset in a packed jump.
 // No in-tree callers.

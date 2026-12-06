@@ -93,10 +93,10 @@ void checkDriverDocking()
     mesh.finalize();
 
     mesh.router.moving_stage = true;
-    const auto before = work(Engine::docking_backward);
+    const auto before = work(Engine::backward_join);
     require(pnr::route_detail::traceMovingConnection(mesh.router, request),
             "a placed Moving driver could not Ground through its two-JOINT Takeoff");
-    require(work(Engine::docking_backward) > before,
+    require(work(Engine::backward_join) > before,
             "the placed driver completed without bounded Grounding");
     expectPath(mesh.route(request), expected);
     require(mesh.tile(source).cb.joint_busy.nodes.testBit(first_joint) &&

@@ -83,7 +83,7 @@ void checkDetachedInput(bool use_adapter)
     expectPath(mesh.route(task), expected);
     expectPath(mesh.route(input), new_input);
     if (!router.routeTaskIsComplete(victim.task))
-        routeReleasedTransit(mesh, victim.task, victim.bypass, true);
+        expectPath(mesh.route(victim.task), victim.bypass);
     expectPath(mesh.route(victim.task), victim.bypass);
     mesh.audit();
 }

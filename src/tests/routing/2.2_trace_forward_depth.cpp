@@ -26,7 +26,7 @@ void case22Depth()
         mesh.jump({1, y}, {1, y - 1}, landing_node, landing_node, 1);
     mesh.finalize();
 
-    pnr::Docking docking;
+    pnr::RouteEndpoints docking;
     docking.sink = [&](Tile &tile, int dst, bool, Route &input)
     {
         if (tile.coord != sink || dst != landing_node)
@@ -35,7 +35,7 @@ void case22Depth()
         return true;
     };
     // Ground only the exact mapped input at the end of either branch.
-    // Called by Docking::appendTerminal() during the forward trace.
+    // Called by RouteEndpoints::appendTerminal() during the forward trace.
     pnr::TraceRouteForward trace;
     trace.docking = &docking;
     require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, turn, 0),

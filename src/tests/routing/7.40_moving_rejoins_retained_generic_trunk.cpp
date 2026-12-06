@@ -109,11 +109,11 @@ void checkGroundingBeforeTipSearch()
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
     const auto forward = work(Engine::trace_forward);
-    const auto docking = work(Engine::docking_backward);
+    const auto docking = work(Engine::backward_join);
     require(router.reconnectPlacedConnection(
                 task, pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
             "the owned arrival did not Ground the moved input");
-    require(work(Engine::trace_forward) == forward && work(Engine::docking_backward) == docking,
+    require(work(Engine::trace_forward) == forward && work(Engine::backward_join) == docking,
             "the old tip started searching before the retained arrival could Ground");
     expectPath(mesh.route(task), expected);
     require(!mesh.tile(old_tip).cb.dst_busy.nodes.testBit(landing_node),

@@ -18,7 +18,7 @@ target_sources(placing_synth_test PRIVATE
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteFanouts.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteHelpers.cpp"
     "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteMoving.cpp"
-    "${CMAKE_SOURCE_DIR}/src/pnr/route/RouteRepair.cpp")
+    )
 target_compile_definitions(placing_synth_test PRIVATE
     SCALEPNR_DEVICE_ROUTE_SEARCH
     SCALEPNR_ROUTE_DESIGN_DUMP
@@ -31,7 +31,7 @@ set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/pnr/place/PlaceDesign.cpp" APPEND P
         SCALEPNR_PLACE_REDISTRIBUTION_STEP=${SCALEPNR_PLACE_REDISTRIBUTION_STEP}
         SCALEPNR_PLACE_REDISTRIBUTION_PASSES_FACTOR=${SCALEPNR_PLACE_REDISTRIBUTION_PASSES_FACTOR})
 target_link_libraries(placing_synth_test PRIVATE
-    PNG::PNG scalepnr_repair_hash Threads::Threads)
+    PNG::PNG scalepnr_search_hash Threads::Threads)
 if(WIN32)
     target_link_libraries(placing_synth_test PRIVATE stdc++exp.lib)
 else()

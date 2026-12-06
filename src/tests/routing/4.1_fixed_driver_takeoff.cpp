@@ -6,7 +6,7 @@ namespace
 {
 
 // Dock forward from the fixed driver to the exact reverse-trace anchor.
-// Used by case41() to exercise typed LOCAL relays in Docking.
+// Used by case41() to exercise typed LOCAL relays in RouteEndpoints.
 void checkTypedRelay()
 {
     using namespace fpga;
@@ -29,20 +29,20 @@ void checkTypedRelay()
     require(traced.success, "reverse fast transit could not cross the two-LOCAL relay");
     expectPath(traced.fragments, proposed);
     const pnr::FixedDriverTakeoff fixed{&m.tile(source), NodeMask{0, 1} << output_local};
-    const auto before = work(Engine::docking_forward);
+    const auto before = work(Engine::forward_join);
     const auto result = pnr::traceBackwardToTakeoff(
         m.tile(sink), pins, source, index, {}, {}, nullptr, nullptr, 256, {},
         Engine::trace_backward, {}, {&fixed, 1});
-    require(result.success && work(Engine::docking_forward) > before &&
+    require(result.success && work(Engine::forward_join) > before &&
                 result.source_tile == fixed.tile && result.expanded == 2,
-            "fixed-driver Docking did not finish at the reached anchor");
+            "fixed-driver RouteEndpoints did not finish at the reached anchor");
     expectPath(result.fragments, proposed);
     m.audit();
 }
 // Verify that a five-Tile Takeoff handoff can use a typed relay eight Tiles away.
 // Called by case41().
 
-// Keep trying Grounding entries after a Docking search exhausts its allowance.
+// Keep trying Grounding entries after a RouteEndpoints search exhausts its allowance.
 // Used by case41() to verify that both entries share the backward trace budget.
 void checkDockingLeavesBudgetForAnotherEntry()
 {
@@ -71,7 +71,7 @@ void checkDockingLeavesBudgetForAnotherEntry()
         mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
         nullptr, nullptr, trace_allowance, {}, Engine::trace_backward, {}, {&fixed, 1});
     require(result.success && result.expanded > 1 && result.expansions_used < trace_allowance,
-            "one Docking anchor consumed the entire backward trace allowance");
+            "one RouteEndpoints anchor consumed the entire backward trace allowance");
     expectPath(result.fragments, proposed);
     mesh.audit();
 }

@@ -205,11 +205,11 @@ void destination_input_preemption_regression(int mode) {
   require(complete(*other,sink) && complete(*trigger,sink) && complete(*onward,out),"moved endpoint retained unfinished routes");
   require((r.route_stats.preempt_success==0)==free_control,"preemption did not preserve the free-path control");
   if (free_control) {
-    require(complete(*victim,vs) && r.repair_restart_todo.empty(),
+    require(complete(*victim,vs),
             "the free input path disturbed the foreign transit");
   } else {
     const auto &binding = victim->routes.front();
-    require(binding.owner && complete(*victim,vs) && r.repair_restart_todo.empty(),
+    require(binding.owner && complete(*victim,vs),
             "exact GAP Repair did not finish the displaced transit within the move");
     const auto &repaired = binding.owner->wires.at(binding.route_index);
     require(f.tile(va).cb.src_busy.nodes.testBit(3000) &&

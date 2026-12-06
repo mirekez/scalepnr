@@ -310,8 +310,7 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
           }),
           "the reachable sibling did not rebuild its direct route in Basic");
   const auto &suffixes=f.tech.route.fanout_route_todo;
-  require(f.tech.route.repair_restart_todo.empty() &&
-          std::none_of(suffixes.begin(), suffixes.end(), [&](const auto &task) {
+  require(std::none_of(suffixes.begin(), suffixes.end(), [&](const auto &task) {
             return task.net==f.signal && task.from==f.source && task.to==f.stable &&
                    task.from_port=="O" && task.to_port=="I0";
           }),

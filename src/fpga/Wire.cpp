@@ -16,7 +16,7 @@ void Wire::setEndpoint(WireEndpoint endpoint)
             return;
         }
 
-        // Docking can identify a pin's direction before assigning a resource.
+        // RouteEndpoints can identify a pin's direction before assigning a resource.
         if (endpoint.pin_dir == TILE_PIN_INPUT || endpoint.pin_dir == TILE_PIN_OUTPUT)
         {
             static const auto input = std::make_shared<const WireEndpoint>(
@@ -65,8 +65,6 @@ bool fpga::isRouteComplete(const std::vector<Wire> &route)
     bool distinct_endpoints = false;
     for (const Wire &fragment : route)
     {
-        if (fragment.type == Wire::WIRE_GAP)
-            return false;
         if (fragment.type == Wire::WIRE_CROSSBAR ||
             fragment.type == Wire::WIRE_ROUTE_EDGE)
         {
@@ -100,11 +98,7 @@ bool fpga::isRouteComplete(const std::vector<Wire> &route)
     return has_crossbar || (!distinct_endpoints && tile_pin_count >= 2);
 }
 
-bool fpga::hasRouteGaps(const std::vector<Wire> &route)
-{
-    return std::any_of(route.begin(), route.end(),
-                       [](const Wire &w) { return w.type == Wire::WIRE_GAP; });
-}
+
 
 fpga::RouteState fpga::routeState(const std::vector<Wire> &route)
 {

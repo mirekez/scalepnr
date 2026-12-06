@@ -77,7 +77,7 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
     router.moving_stage = router.route_preemption_enabled = true;
     if (entry == RecoveryEntry::held_output)
     {
-        pnr::RouteDesign::BlockingRouteRepair enclosing_move(router, feedback, true);
+        pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, feedback, true);
         std::vector outputs{task};
         pnr::RouteDesign::MovingConnectionFailure failure;
         std::string reason;
@@ -124,8 +124,7 @@ void checkPlacedEndpoints(bool protected_grounding, RecoveryEntry entry)
     {
         require(router.routeTaskIsComplete(task) && router.route_todo.empty(),
                 "Moving destinations failed before recovering the placed Fanout backward");
-        require(router.route_stats.preempt_success == 2 && router.pending_route_todo.empty() &&
-                    router.repair_restart_todo.empty(),
+        require(router.route_stats.preempt_success == 2 && router.pending_route_todo.empty(),
                 "placed recovery did not finish both transit victims");
         expectPath(mesh.route(task), expected);
         expectPath(mesh.route(takeoff.task), takeoff.bypass);

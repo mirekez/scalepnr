@@ -136,11 +136,11 @@ void checkDriverPlacement(bool retain_placement)
 
     else
     {
-        const auto before_impossible = work(Engine::docking_forward);
+        const auto before_impossible = work(Engine::forward_join);
         pnr::BackwardTakeoffChoice impossible;
         require(!m.router.routeOutTry(driver, tile, mux_position, "O", tile, departure.jump + 1,
                                      impossible) &&
-                    work(Engine::docking_forward) - before_impossible == 2 * layers + 1,
+                    work(Engine::forward_join) - before_impossible == 2 * layers + 1,
                 "Takeoff to an unreachable SRC re-expanded reconverging JOINT paths");
     }
 

@@ -21,7 +21,7 @@ static void checkMarkedJumpToAlternateGrounding()
     driver.cb.src_deadend.nodes.setBit(expected.front().jump);
 
     Tile *mapped[] = {&mesh.tile(preferred), &mesh.tile(alternate)};
-    pnr::Docking docking{[&](Tile &tile, int dst, bool owns_dst, Route &terminal)
+    pnr::RouteEndpoints docking{[&](Tile &tile, int dst, bool owns_dst, Route &terminal)
     {
         if (&tile != mapped[1] || dst != arrival ||
             !pnr::targetDstCanEnterPin(tile, dst, NodeMask{0, 1} << input_local, owns_dst))
@@ -58,7 +58,7 @@ static void checkForwardDeadline()
     mesh.finalize();
 
     size_t arrivals = 0;
-    pnr::Docking docking{[&](fpga::Tile &tile, int, bool, Route &terminal)
+    pnr::RouteEndpoints docking{[&](fpga::Tile &tile, int, bool, Route &terminal)
     {
         if (++arrivals == 1)
         {
@@ -120,7 +120,7 @@ void case23()
     m.finalize();
 
     std::vector<Coord> arrivals;
-    const pnr::Docking placement{[&](fpga::Tile &tile, int dst, bool reuse_dst, Route &terminal)
+    const pnr::RouteEndpoints placement{[&](fpga::Tile &tile, int dst, bool reuse_dst, Route &terminal)
     {
         arrivals.push_back(tile.coord);
         if (tile.coord != selected)

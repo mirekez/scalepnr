@@ -25,7 +25,7 @@ void case43()
     mesh.arc(relay, CB_NODE_LOCAL, 307, CB_NODE_SRC, proposed[2].jump);
     mesh.finalize();
     const auto backwards_before = work(Engine::moving_trunk);
-    const auto docking_before = work(Engine::docking_forward);
+    const auto docking_before = work(Engine::forward_join);
     std::string reason;
     const bool routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(routed, reason);
@@ -34,10 +34,10 @@ void case43()
     require(driver.coord == source && sink.coord == io &&
                 path.back().endpoint().resource == io &&
                 path.back().endpoint().pin_dir == TILE_PIN_INPUT,
-            "driver Docking failed to bind the mapped I/O input at its fixed position");
+            "driver RouteEndpoints failed to bind the mapped I/O input at its fixed position");
     require(work(Engine::moving_trunk) - backwards_before == 2 &&
-                work(Engine::docking_forward) > docking_before,
-            "the I/O suffix did not enter driver Docking at the five-Tile anchor");
+                work(Engine::forward_join) > docking_before,
+            "the I/O suffix did not enter driver RouteEndpoints at the five-Tile anchor");
     mesh.audit();
 }
 

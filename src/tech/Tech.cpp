@@ -1,4 +1,4 @@
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "RouteDiagnostic.h"
 #include "RoutePreemption.h"
 #include "Tech.h"
@@ -279,7 +279,7 @@ const fpga::CBConnName* selectConcreteConn(const fpga::CBType* type,
     if (!type) {
         return nullptr;
     }
-    const std::vector<fpga::CBConnName>* conns = pnr::Docking::connNames(*(type), from_type, from_value, to_type, to_value);
+    const std::vector<fpga::CBConnName>* conns = pnr::RouteEndpoints::connNames(*(type), from_type, from_value, to_type, to_value);
     if (!conns || conns->empty()) {
         return nullptr;
     }

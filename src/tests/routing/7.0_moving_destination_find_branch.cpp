@@ -123,7 +123,7 @@ void checkBranchRootBudgets()
     mesh.ground(grounding, target, 48);
     mesh.finalize();
 
-    pnr::Docking docking{[&](fpga::Tile &at, int dst, bool, Route &terminal)
+    pnr::RouteEndpoints docking{[&](fpga::Tile &at, int dst, bool, Route &terminal)
     {
         if (at.coord != target || dst != 48)
             return false;

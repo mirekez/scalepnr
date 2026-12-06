@@ -29,7 +29,7 @@ void case22AttemptBudget()
     alternate_path.insert(alternate_path.end(), terminal.begin(), terminal.end());
     mesh.finalize();
 
-    pnr::Docking docking;
+    pnr::RouteEndpoints docking;
     size_t sink_probes = 0;
     bool delay_relay = true, delay_grounding = false;
     bool cancel_on_relay = false, stage_cancelled = false;
@@ -74,7 +74,7 @@ void case22AttemptBudget()
     trace.docking = &docking;
     const auto run = [&] { return trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink, 0); };
     {
-        pnr::RouteDesign::BlockingRouteRepair attempt(mesh.router, requester, true);
+        pnr::RouteDesign::ActiveRouteRequest attempt(mesh.router, requester, true);
         pnr::route_detail::TaskCongestionDiagnostic enclosing(mesh.router, requester, "outer request");
         pnr::route_detail::TaskCongestionDiagnostic active(mesh.router, task, "active trace");
         std::this_thread::sleep_for(1100ms);
@@ -118,8 +118,8 @@ void case22AttemptBudget()
     cancel_on_relay = true;
     docking.approach = [&](Tile &, CBNodeNameType, int, Route &)
     {
-        return stage_cancelled ? pnr::Docking::ApproachResult::failed
-                               : pnr::Docking::ApproachResult::continue_trace;
+        return stage_cancelled ? pnr::RouteEndpoints::ApproachResult::failed
+                               : pnr::RouteEndpoints::ApproachResult::continue_trace;
     };
     const auto stopped_scan = scan();
     require(!stopped_scan.success && stopped_scan.cancelled && stopped_scan.anchor == 0 &&

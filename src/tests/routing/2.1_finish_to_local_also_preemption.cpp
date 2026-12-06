@@ -15,7 +15,7 @@ void case21()
     m.router.route_preemption_enabled = true;
     require(m.router.routeNetTask(task), "Basic could not complete the mapped sink input");
     expectPath(m.route(task), proposed);
-    routeReleasedTransit(m, victim.task, victim.bypass, false);
+    expectPath(m.route(victim.task), victim.bypass);
     expectPath(m.route(task), proposed);
     require(m.router.route_stats.preempt_success == 1, "Basic never preempted the exact Grounding");
     m.audit();

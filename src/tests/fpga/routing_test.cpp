@@ -1,4 +1,4 @@
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "route/RouteFanouts.h"
 #include "RoutePreemption.h"
 #include "RegBunch.h"
@@ -10,7 +10,7 @@
 #include "Module.h"
 #include "NetDesignatorIndex.h"
 #include "Tile.h"
-#include "route/Docking.h"
+#include "route/RouteEndpoints.h"
 #include "route/FastSearch.h"
 #include "route/RouteDump.h"
 #include "route/RouteHelpers.h"
@@ -440,13 +440,13 @@ void failed_near_target_docking_keeps_normal_suffix_depth()
         "far route unexpectedly shortened its bounded suffix");
 
     require(pnr::shouldTryDocking(3, 1, 5),
-        "near-target arrival did not try Docking before ordinary expansion");
+        "near-target arrival did not try RouteEndpoints before ordinary expansion");
     // Short routes may start reverse Grounding at depth zero; that search
     // includes Takeoff instead of requiring a forward hop first.
     require(pnr::shouldTryDocking(0, 1, 5),
         "nearby source LOCAL did not attempt reverse Grounding");
     require(!pnr::shouldTryDocking(3, 6, 5),
-        "Docking was attempted outside its window");
+        "RouteEndpoints was attempted outside its window");
 }
 
 uint16_t elementBit(int index)
@@ -1643,7 +1643,7 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
         "unrequested transit preemption was enabled");
 
     // Check: diagonal offsets use the same square window as the docking search.
-    require(pnr::dockingWindowDistance({122, 117}, {125, 114}) == 3,
+    require(pnr::routeDistance({122, 117}, {125, 114}) == 3,
         "docking gate incorrectly used Manhattan distance for a diagonal arrival");
 }
 
@@ -1660,9 +1660,9 @@ void preempted_fanout_siblings_remain_deferred_during_basic_routing()
         "Moving routing deferred an incident fanout task");
     // Check: Fanout never re-enters Basic for a demoted transit victim; the
     // Generic repair waits in Moving while currently seeded branches continue.
-    require(pnr::deferFanoutRepairToMoving(true, false)
-            && !pnr::deferFanoutRepairToMoving(true, true)
-            && !pnr::deferFanoutRepairToMoving(false, false),
+    require(pnr::deferDisplacedTrunkToMoving(true, false)
+            && !pnr::deferDisplacedTrunkToMoving(true, true)
+            && !pnr::deferDisplacedTrunkToMoving(false, false),
         "Fanout demoted repair did not preserve stage ordering");
 
     // Check: a Generic repair cannot remain mislabeled inside the deferred Fanout queue.
@@ -1923,17 +1923,17 @@ void joint_mediated_src_nodes_are_indexed()
     type.joint_joint[4].nodes |= bit(5);
     type.joint_src[5].nodes |= bit(43);
 
-    require(pnr::Docking::srcNodes(type, fpga::CB_NODE_LOCAL, 7) == nullptr,
+    require(pnr::RouteEndpoints::srcNodes(type, fpga::CB_NODE_LOCAL, 7) == nullptr,
         "test setup expected no src index before rebuild");
 
     type.rebuildOutgoingSrcs();
 
-    const std::vector<uint16_t>* local_srcs = pnr::Docking::srcNodes(type, fpga::CB_NODE_LOCAL, 7);
+    const std::vector<uint16_t>* local_srcs = pnr::RouteEndpoints::srcNodes(type, fpga::CB_NODE_LOCAL, 7);
     require(local_srcs != nullptr, "local->joint->src path was not indexed as local outgoing src");
     require(std::find(local_srcs->begin(), local_srcs->end(), 42) != local_srcs->end(),
         "local->joint->src index missed source node");
 
-    const std::vector<uint16_t>* dst_srcs = pnr::Docking::srcNodes(type, fpga::CB_NODE_DST, 9);
+    const std::vector<uint16_t>* dst_srcs = pnr::RouteEndpoints::srcNodes(type, fpga::CB_NODE_DST, 9);
     require(dst_srcs != nullptr, "dst->joint->joint->src path was not indexed as dst outgoing src");
     require(std::find(dst_srcs->begin(), dst_srcs->end(), 43) != dst_srcs->end(),
         "dst->joint->joint->src index missed source node");

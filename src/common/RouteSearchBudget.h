@@ -36,7 +36,7 @@ struct RouteSearchBudget
     // Called by fast, full and local search roots.
 
     // Start on the first recursive expansion and report whether search may continue.
-    // Called by the fast traces, Docking and Repair.
+    // Called by the fast traces, RouteEndpoints and Repair.
     static bool enterSearch(RouteSearchBudget *budget)
     {
         if (!budget)

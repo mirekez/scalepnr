@@ -11,7 +11,7 @@ namespace
 {
 
 // Route a fixed input through a typed LOCAL relay and check the relay's live lease.
-// Called by case32() with a free or owned relay and with available or exhausted Docking.
+// Called by case32() with a free or owned relay and with available or exhausted RouteEndpoints.
 void checkLocalRelayGrounding(bool owned_relay, size_t docking_budget)
 {
     using namespace fpga;
@@ -85,7 +85,7 @@ void checkResolvedLocalGrounding()
 
     NodeMask pins;
     pins.setBit(input_local);
-    const auto proof = pnr::dockGrounding(mesh.tile(anchor), landing_node, {},
+    const auto proof = pnr::fastSearchToGroundingAnchor(mesh.tile(anchor), landing_node, {},
                                          mesh.tile(sink), pins);
     require(proof.success && proof.fragments.size() == 3,
             "a DST without a free SRC lost its resolved LOCAL Grounding");
@@ -133,8 +133,8 @@ void checkJointDstDeadend(bool reserved_predecessor)
     pins.setBit(input_local);
     auto probe = [&](size_t allowance)
     {
-        return pnr::dockGrounding(mesh.tile(source), output_local, {}, tile, pins,
-            -1, FULL_SEARCH_RADIUS, false, reserved, nullptr, true, false, &allowance);
+        return pnr::fastSearchToGroundingAnchor(mesh.tile(source), output_local, {}, tile, pins,
+            -1, ROUTE_DIAGNOSTIC_RADIUS, false, reserved, nullptr, true, false, &allowance);
     };
     require(!probe(1).success && !tile.cb.joint_dst_deadend.nodes.testBit(joint),
             "exhausted Grounding marked a JOINT without completing its visit");
@@ -176,8 +176,8 @@ void checkReservedGroundingJoint()
     const auto reserved = packedInputJointReservations(target, task.to, task.to_port);
     NodeMask pins;
     pins.setBit(input_local);
-    require(pnr::dockGrounding(mesh.tile(source), output_local, {}, target, pins,
-                               -1, FULL_SEARCH_RADIUS, false, reserved,
+    require(pnr::fastSearchToGroundingAnchor(mesh.tile(source), output_local, {}, target, pins,
+                               -1, ROUTE_DIAGNOSTIC_RADIUS, false, reserved,
                                nullptr, true).success,
             "the input owning the reservation could not Ground through the JOINT");
     mesh.audit();
@@ -207,8 +207,8 @@ void checkLongEndpointPath(bool extra_joint)
     NodeMask pins;
     pins.setBit(input_local);
     Route route;
-    const auto fast = pnr::dockGrounding(driver, output_local, {}, target, pins, -1,
-        FULL_SEARCH_RADIUS, false, {}, nullptr, true, false);
+    const auto fast = pnr::fastSearchToGroundingAnchor(driver, output_local, {}, target, pins, -1,
+        ROUTE_DIAGNOSTIC_RADIUS, false, {}, nullptr, true, false);
     require(fast.success, "Grounding could not use the free mixed LOCAL and JOINT chain");
     require(!target.cb.joint_dst_deadend.nodes.testBit(joint),
             "Grounding learned a deadend for a reachable JOINT");
@@ -228,7 +228,7 @@ void checkLongEndpointPath(bool extra_joint)
     size_t work = 64;
     NodeMask outputs;
     outputs.setBit(output_local);
-    require(pnr::dockTakeoffFromDriver(driver, outputs, target, landing_node, route, work),
+    require(pnr::fastSearchToTakeoffAnchor(driver, outputs, target, landing_node, route, work),
             "Takeoff could not use the free mixed LOCAL and JOINT chain");
     mesh.audit();
 }

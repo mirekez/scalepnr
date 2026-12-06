@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Device.h"
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "FastSearch.h"
 #include "RouteDiagnostic.h"
 #include "TraceRouteCommon.h"
@@ -28,7 +28,7 @@ struct TraceRouteBackward
 {
     using TerminalIngress = BackwardTerminalIngress;
     static constexpr int ROUTE_POS_TRANSIT = 1;
-    const Docking *docking = nullptr;
+    const RouteEndpoints *docking = nullptr;
     std::span<const FixedDriverTakeoff> fixed_driver_tiles;
     RouteSearchEngine engine = RouteSearchEngine::trace_backward;
     size_t max_expansions = 32768;
@@ -193,7 +193,7 @@ struct TraceRouteBackward
     bool nearFixedDriver(const fpga::Tile &anchor) const;
     // Complete a fully traced suffix from a fixed driver's mapped output LOCAL.
     // Called by TraceRouteBackward::next().
-    bool tryFixedDriverDocking(fpga::Tile &anchor, int dst,
+    bool tryForwardJoin(fpga::Tile &anchor, int dst,
                                BackwardTakeoffRoute &result,
                                const TerminalIngress &ingress,
                                std::span<const FixedTakeoffReachability> reachability);
@@ -217,7 +217,7 @@ struct TraceRouteBackward
                            const TerminalIngress &ingress,
                            const BackwardResolveSource *known_source = nullptr);
 
-    // Bind the attempt context once at Docking's ingress boundary.
+    // Bind the attempt context once at RouteEndpoints's ingress boundary.
     struct IngressVisitor
     {
         TraceRouteBackward &trace;
@@ -227,8 +227,8 @@ struct TraceRouteBackward
         BackwardTakeoffRoute &result;
         bool &stopped;
         std::span<const FixedTakeoffReachability> reachability;
-        // Docking leases terminal ingress; each visitor starts one Tile-hop trace.
-        // Passed by TraceRouteBackward::run() to Docking::visitBackwardTerminals().
+        // RouteEndpoints leases terminal ingress; each visitor starts one Tile-hop trace.
+        // Passed by TraceRouteBackward::run() to RouteEndpoints::visitBackwardTerminals().
         bool operator()(const BackwardTerminalIngress &ingress) const;
     };
 
@@ -254,7 +254,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     const BackwardTakeoffCancel &cancel = {},
     const BackwardTakeoffStateView *state_view = nullptr,
     std::ostream *decisions = nullptr, size_t max_expansions = 32768,
-    const Docking::PlacementAllowed &placement_allowed = {},
+    const RouteEndpoints::PlacementAllowed &placement_allowed = {},
     RouteSearchEngine engine = RouteSearchEngine::trace_backward,
     BackwardBlockedTakeoffProbe blocked_driver_probe = {},
     std::span<const FixedDriverTakeoff> fixed_driver_tiles = {},

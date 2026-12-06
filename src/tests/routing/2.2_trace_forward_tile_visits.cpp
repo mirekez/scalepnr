@@ -72,7 +72,7 @@ void case22TileVisits()
     expected.insert(expected.end(), terminal.begin(), terminal.end());
     mesh.finalize();
 
-    pnr::Docking docking;
+    pnr::RouteEndpoints docking;
     docking.sink = [&](Tile &tile, int dst, bool, Route &input)
     {
         if (tile.coord != sink || dst != landing_node)

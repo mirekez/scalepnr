@@ -23,14 +23,14 @@ void case36()
 
     auto &target = mesh.tile(sink);
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
-    pnr::Docking::prepareBackwardTrace(index);
+    pnr::RouteEndpoints::prepareBackwardTrace(index);
     const NodeMask pins = NodeMask{0, 1} << input_local;
     const NodeMask reservations = packedInputJointReservations(target, task.to, task.to_port);
     const auto ground = [&](const NodeMask &reserved)
     {
         size_t allowance = 2000;
-        return pnr::dockGrounding(mesh.tile(anchor), landing_node, {}, target, pins,
-                                  1, FULL_SEARCH_RADIUS, false, reserved, &index,
+        return pnr::fastSearchToGroundingAnchor(mesh.tile(anchor), landing_node, {}, target, pins,
+                                  1, ROUTE_DIAGNOSTIC_RADIUS, false, reserved, &index,
                                   false, false, &allowance);
     };
     // Check full Grounding from the physical anchor using the same one-hop allowance.

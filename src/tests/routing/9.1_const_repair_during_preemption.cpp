@@ -61,7 +61,7 @@ void checkGroundingPreservesUnboundConst()
 // Reserve the only Const JOINT before its lease is installed and allow an independent alternate.
 // Called by case91() for the Map Reduce D and CE conflict.
 
-void checkConstGrounding(bool alternate, bool shared_joint = false, bool occupy_bypass = false)
+void checkConstGrounding(bool alternate, bool shared_joint = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -134,51 +134,7 @@ void checkConstGrounding(bool alternate, bool shared_joint = false, bool occupy_
         mesh.router.moving_trunks_stage = false;
     }
 
-    if (occupy_bypass)
-    {
-        pnr::RouteDesign::BlockingRouteRepair repair(mesh.router, task, true);
-        require(mesh.router.preemptLocalConstBranch(tile, {{sink, CB_NODE_JOINT, contested}}, path, nullptr),
-                "the open replacement should admit a Const cut");
-        mesh.store(task, path);
 
-        const Coord other_source{6, 3};
-        auto &other_driver = mesh.cell(other_source, "other_driver", {{"O", true}});
-        auto &other_load = mesh.cell(sink, "other_load", {{"I0", false}}, false, "LUT6", 19);
-        auto &other_net = mesh.net(other_driver, "O", other_load, "I0", "other");
-        auto other = mesh.task(other_net, other_driver, other_load);
-        constexpr int other_pin = 106, other_dst = 78;
-        tile.tile_type->pin_map.input_nodes[tile.getNodeNum("LUT6", "I0", 19)] = NodeMask{0, 1} << other_pin;
-        Route crossing{mesh.pin(other_source, output_local, true),
-                       mesh.jump(other_source, sink, output_local, other_dst, 3, true)};
-        mesh.ground(crossing, sink, other_dst, other_pin, bypass);
-        mesh.finalize();
-        mesh.store(other, crossing);
-        require(repair.finish(true) && mesh.router.routeTaskIsComplete(task) &&
-                    mesh.router.routeTaskIsComplete(other) && !mesh.router.route_stage_failed,
-                "exhausted Const Repair damaged the requester or bypass owner");
-        const auto &queued = mesh.router.constant_repair_todo;
-        require(mesh.router.pending_route_todo.empty() && mesh.router.repair_restart_todo.empty() &&
-                    mesh.route(victim).empty() && mesh.route(sibling).empty() && queued.size() == 2 &&
-                    queued[0].to == &load && queued[1].to == &peer &&
-                    !queued[0].fanout && !queued[1].fanout && queued[0].net == &net && queued[1].net == &net,
-                "both Const loads must stay in the dedicated local retry queue");
-        mesh.audit();
-
-        constexpr int retry_joint = 108;
-        mesh.arc(sink, CB_NODE_LOCAL, root, CB_NODE_JOINT, retry_joint);
-        mesh.arc(sink, CB_NODE_JOINT, retry_joint, CB_NODE_LOCAL, secondary_local);
-        mesh.finalize();
-        mesh.router.retryConstantRepairs();
-        require(queued.empty() && mesh.router.pending_route_todo.empty() &&
-                    mesh.router.routeTaskIsComplete(victim) && mesh.router.routeTaskIsComplete(sibling) &&
-                    mesh.route(victim).front().to_node == retry_joint &&
-                    mesh.route(sibling).front().to_node == peer_joint,
-                "the Const retry did not rebuild both loads from their local root");
-        expectPath(mesh.route(task), path);
-        expectPath(mesh.route(other), crossing);
-        mesh.audit();
-        return;
-    }
 
     std::string reason;
     const bool routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
@@ -220,7 +176,6 @@ void case91()
     checkConstGrounding(true);
     checkConstGrounding(false);
     checkConstGrounding(true, true);
-    checkConstGrounding(true, false, true);
 }
 // Exercise mandatory Const reservations, synchronous repairs and restarts in one Crossbar.
 // Called by runRoutingEngineRegression() for 9.1_const_repair_during_preemption.

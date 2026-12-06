@@ -4,15 +4,12 @@ set(routing_engine_cases
     1.2_trace_backward_detour
     1.2_trace_backward_root_timeout
     1.3_trace_backward_moving_source
-    1.4_trace_docking_5x5
     2.1_finish_to_local_also_preemption
     2.2_trace_forward
     2.2_trace_forward_tile_visits
     2.2_trace_forward_attempt_budget
     2.2_trace_forward_depth
     2.3_trace_forward_moving_destination
-    2.4_trace_forward_docking_5x5
-    3.1_start_grounding_within_five
     3.2_grounding_via_local_relay
     3.3_endpoint_preemption_proof
     3.4_io_grounding
@@ -25,27 +22,7 @@ set(routing_engine_cases
     4.5_prepared_takeoff_local_ownership
     4.6_fixed_takeoff_skips_disconnected_anchors
     4.7_backward_index_resolves_each_physical_source
-    5.1_repair_after_cut
-    5.2_join_retained_fragment
-    5.3_failed_repair_preserves_other_bus_drivers
-    5.4_repair_deadline_identifies_cut_connection
-    5.5_gap_indexes_active_tile_claims
-    5.7_repair_restarts_after_success
-    5.8_repair_restarts_external_moving_net
-    6.1_close_nearby_gap
-    6.1_repair_skips_disconnected_nearby_arrivals
-    6.2_finish_retained_gap
-    6.2_repair_last_physical_hop
-    6.2_repair_example1_gap_window
-    6.2_repair_pc6_gap_window
-    5.3_repair_retained_island
-    5.4_repair_retained_terminal
-    6.2_repair_shared_state_allowance
-    6.2_repair_direct_retained_join
-    6.2_repair_open_landing
-    6.2_repair_checks_retained_ingress_visits
-    6.2_repair_resumes_from_resolved_local
-    6.2_repair_keeps_last_island_visit
+    5.1_prove_preemption_replacements
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
@@ -54,15 +31,11 @@ set(routing_engine_cases
     7.5_moving_preserves_deferred_fanout
     7.6_unattempted_fanout_at_placed_sink
     7.7_nested_trunk_displaced_fanout
-    7.8_restore_takeoff_after_failed_repair
-    7.9_pending_generic_before_sibling
-    7.10_watchdog_after_moving_requeue
     7.11_moving_prefers_nearby_branch
     7.12_moving_reports_rejected_destination
     7.13_moving_preserves_deadline_cancellation
     7.14_moving_checks_later_grounding_before_detour
     7.15_moving_branches_from_inter_tile_jump
-    7.16_start_fanouts_from_retained_trunks
     7.17_moving_checks_single_anchor_exits
     7.18_moving_rechecks_takeoff_after_packing
     7.19_moving_bounds_output_probe_before_relocation
@@ -90,14 +63,12 @@ set(routing_engine_cases
     7.41_moving_skips_disconnected_retained_grounding
     7.42_moving_preserves_requester_grounding_joint
     7.43_moving_joins_paired_grounding_from_retained_relay
-    7.44_moving_returns_nested_destination_failure
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
     8.4_moving_trunks_keep_unbound_output
     8.5_moving_trunks_respect_grounding_reservations
     8.6_moving_trunks_find_typed_only_grounding
-    8.7_moving_trunks_bounds_fixed_forward_probe
     8.8_nested_trunk_allows_parent_retry
     8.9_moving_trunks_preserve_candidate_const_grounding
     8.10_recursive_input_reuses_active_driver

@@ -1805,7 +1805,7 @@ int CBType::localNodeNum(const std::string& name) const
     return it->second.start_num + first_id - it->second.base_id;
 }
 
-// Find a DST-to-SRC transit path for RouteDesign and Docking's
+// Find a DST-to-SRC transit path for RouteDesign and RouteEndpoints's
 // forward trace; supports up to two JOINTs.
 bool CBType::canJump(int dst, int src, int orig_curr, int& joint, int* first_joint)
 {
@@ -1953,7 +1953,7 @@ Coord CBState::makeJump(const Coord& src, int curr, int orig_curr)
 }
 #endif
 
-// Map a target direction to the fixed angle table; used by Docking enumeration.
+// Map a target direction to the fixed angle table; used by RouteEndpoints enumeration.
 uint16_t CBType::directionIndex(Coord delta)
 {
     int dx = 0, dy = 0;

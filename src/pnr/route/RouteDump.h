@@ -21,6 +21,7 @@ namespace rtl
 {
 struct Inst;
 struct Net;
+struct NetRouteBinding;
 }
 
 namespace fpga
@@ -41,10 +42,7 @@ namespace pnr
 
 struct BackwardResolveIndex;
 
-// Record the failed binding and the live packing and routing masks around its first GAP.
-// Called by RouteDesign::failRouting() for hard failures with a retained GAP.
-void dumpGapWindowState(fpga::Device &device, const std::vector<fpga::Wire> &route,
-                        std::ostream &out);
+
 
 struct FailurePlacementCandidate
 {
@@ -176,7 +174,7 @@ void dumpRouteTileCandidates(std::ostream &out, rtl::Inst *inst,
 // Return the Tile label used in routing reports.
 // Called by dumpContinuationOptionsLog(), dumpFullRoutingState(), dumpRouteFragmentDiagnostics(),
 // dumpRouteTileCandidates(), dumpRouteTileStateLog(), dumpTargetCandidateSummaryLog(),
-// dumpTaskLastHopOptions(), logDockingBackwardState(), logTargetTileEntryTable() and routeTileCandidates().
+// dumpTaskLastHopOptions(), logBackwardJoinState(), logTargetTileEntryTable() and routeTileCandidates().
 std::string tileNameForDump(const fpga::Tile *tile);
 // Format one Tile coordinate.
 // Called by RouteDesign::sinkMoving(), TaskCongestionDiagnostic::definition(),
@@ -184,11 +182,11 @@ std::string tileNameForDump(const fpga::Tile *tile);
 // dumpTaskLastHopOptions().
 std::string coordForDump(const fpga::Coord &coord);
 // List set bits in a bounded diagnostic string.
-// Called by RouteDesign::failRouting(), dumpContinuationOptionsLog(), dumpRouteTileStateLog(), dumpTargetCandidateSummaryLog() and logDockingBackwardState().
+// Called by RouteDesign::failRouting(), dumpContinuationOptionsLog(), dumpRouteTileStateLog(), dumpTargetCandidateSummaryLog() and logBackwardJoinState().
 std::string maskBitsForDump(NodeMask value, size_t limit = 64);
 // Look up a live node owner for a report.
 // Called by dumpContinuationOptionsLog(), dumpRouteFragmentDiagnostics(), dumpTargetCandidateSummaryLog(),
-// logDockingBackwardState(), logMovedSuffixLeaseAudit() and srcCandidateOwnersForDump().
+// logBackwardJoinState(), logMovedSuffixLeaseAudit() and srcCandidateOwnersForDump().
 std::string nodeOwnerForDump(fpga::Tile *tile, fpga::CBNodeNameType type,
                              int node, bool transit_only);
 // Report which routes own a set of candidate SRCs.
@@ -199,3 +197,16 @@ std::string srcCandidateOwnersForDump(fpga::Tile *tile,
                                       NodeMask raw_src_mask);
 
 } // namespace pnr::route_detail
+
+namespace fpga
+{
+bool auditNetRouteReachability(rtl::Net &net, size_t binding_index, std::ostream &out,
+                               bool preserve_inputs = true, size_t max_states = 1000000);
+bool auditUnroutedReachability(rtl::Net &net, const rtl::NetRouteBinding &endpoints,
+                               const Wire &source, const Wire &sink, std::ostream &out,
+                               size_t max_states = 1000000);
+}
+namespace pnr
+{
+std::vector<std::string> routeTreeNodes(const std::vector<fpga::Wire> &route);
+}

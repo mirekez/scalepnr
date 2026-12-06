@@ -69,7 +69,7 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
     const auto before = work(Engine::moving_destination);
-    pnr::RouteDesign::BlockingRouteRepair repair(router, request, true);
+    pnr::RouteDesign::ActiveRouteRequest repair(router, request, true);
     const bool routed = repair.finish(pnr::route_detail::traceMovingConnection(router, request));
     const bool skipped = std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
@@ -80,7 +80,7 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
     if (transit)
     {
         expectPath(mesh.route(request), proposed);
-        routeReleasedTransit(mesh, transit->task, transit->bypass, true);
+        expectPath(mesh.route(transit->task), transit->bypass);
         expectPath(mesh.route(request), proposed);
     }
     else

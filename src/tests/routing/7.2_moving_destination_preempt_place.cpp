@@ -122,7 +122,7 @@ void checkTakeoffGrounding(Grounding grounding, bool delay_cut_repair = false)
     if (delay)
     {
         require(delay->delayed && completed, "the wait before Repair expired a Moving request");
-        require(m.router.repair_restart_todo.empty(), "the wait queued a repairable victim");
+
     }
     require(completed, reason);
     require(sink.coord == selected && m.router.route_stats.preempt_success == 1,

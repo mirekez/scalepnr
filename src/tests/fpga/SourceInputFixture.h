@@ -40,7 +40,7 @@ inline bool tracePlacedMovingConnection(
 
     } setting{router, router.route_preemption_enabled};
     router.route_preemption_enabled &= allow_preemption;
-    pnr::RouteDesign::BlockingRouteRepair repair(router, task, true);
+    pnr::RouteDesign::ActiveRouteRequest repair(router, task, true);
     return repair.finish(pnr::route_detail::traceMovingConnection(router, task, allow_complete_victim));
 }
 

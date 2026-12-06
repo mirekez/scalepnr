@@ -36,10 +36,10 @@ void checkPairedGrounding(bool protected_owner)
     router.moving_stage = router.moving_trunks_stage = true;
     router.fanout_preemption_enabled = router.route_preemption_enabled = true;
     router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
-    pnr::RouteDesign::BlockingRouteRepair repair(router, branch, true);
-    const auto before = work(Engine::docking_backward);
+    pnr::RouteDesign::ActiveRouteRequest repair(router, branch, true);
+    const auto before = work(Engine::backward_join);
     const bool completed = pnr::route_detail::traceMovingConnection(router, branch, true);
-    require(work(Engine::docking_backward) - before < 512, "the two-jump proof exhausted its allowance");
+    require(work(Engine::backward_join) - before < 512, "the two-jump proof exhausted its allowance");
     require(completed == !protected_owner, "the paired Grounding used the wrong owner policy");
     require(repair.finish(completed) == completed, "Repair could not finish the displaced transit");
     expectPath(mesh.route(seed), seed_route);
@@ -52,8 +52,7 @@ void checkPairedGrounding(bool protected_owner)
     else
         expectPath(mesh.route(branch), expected);
     expectPath(mesh.route(transit.task), protected_owner ? transit.original : transit.bypass);
-    require(router.route_stats.preempt_success == (protected_owner ? 0 : 1) &&
-                router.repair_restart_todo.empty(),
+    require(router.route_stats.preempt_success == (protected_owner ? 0 : 1),
             "the paired Grounding should cut only the eligible transit");
     mesh.audit();
 }

@@ -24,7 +24,7 @@ void case810()
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
     router.moving_input_cells.insert(&driver);
-    pnr::RouteDesign::BlockingRouteRepair enclosing_move(router, parent, true);
+    pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, parent, true);
     std::vector<Task> inputs{input};
     std::string reason;
     const auto before = work(Engine::moving_trunk);

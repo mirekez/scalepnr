@@ -112,7 +112,7 @@ void checkSinkRelocation(bool free_old_ingress, bool previously_completed = fals
     require(work(Engine::moving_trunk) > before,
             "no backward trace ran from the selected Grounding");
     expectPath(mesh.route(task), proposed);
-    routeReleasedTransit(mesh, victim.task, victim.bypass, true);
+    expectPath(mesh.route(victim.task), victim.bypass);
     expectPath(mesh.route(task), proposed);
     require(mesh.router.routeTaskIsComplete(const_input) &&
                 mesh.route(const_input).back().from == new_sink &&
@@ -275,7 +275,7 @@ void checkOccupiedGroundingWithFreeIngress(bool typed_driver_approach,
     require(task.from->coord == driver && task.to->coord == sink,
             "the proven occupied Grounding should keep both placements");
     expectPath(mesh.route(task), proposed);
-    routeReleasedTransit(mesh, victim.task, victim.bypass, true);
+    expectPath(mesh.route(victim.task), victim.bypass);
     expectPath(mesh.route(task), proposed);
     require(mesh.router.routeTaskIsComplete(victim.task) &&
                 mesh.router.route_stats.preempt_success == 1 &&

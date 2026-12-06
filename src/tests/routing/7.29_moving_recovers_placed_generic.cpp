@@ -23,7 +23,7 @@ void case729()
             "placed recovery relocated an endpoint");
     expectPath(mesh.route(task), expected);
     expectPath(mesh.route(victim.task), victim.bypass);
-    require(router.pending_route_todo.empty() && router.repair_restart_todo.empty(),
+    require(router.pending_route_todo.empty(),
             "the requester left its transit victim queued");
     mesh.audit();
 }

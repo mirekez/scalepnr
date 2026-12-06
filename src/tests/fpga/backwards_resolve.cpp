@@ -1,5 +1,5 @@
 #include "Device.h"
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "LocalSearch.h"
 #include "TraceRouteForward.h"
 #include "TraceRouteBackward.h"
@@ -397,7 +397,7 @@ static void destinationForwardChildRetry()
     root->cb.dst_busy.nodes |= bit(root_dst);
 
     std::ostringstream decisions;
-    pnr::Docking docking{[&](fpga::Tile &tile, int dst, bool,
+    pnr::RouteEndpoints docking{[&](fpga::Tile &tile, int dst, bool,
                              std::vector<fpga::Wire> &terminal)
     {
         if (&tile != target || dst != target_dst)
@@ -417,7 +417,7 @@ static void destinationForwardChildRetry()
                            std::vector<fpga::Wire> &)
     {
         approaches.push_back(tile.coord);
-        return pnr::Docking::ApproachResult::continue_trace;
+        return pnr::RouteEndpoints::ApproachResult::continue_trace;
     };
     // Record each optional approach probe before allowing the trace to keep looking.
     // Called by TraceRouteForward::finishApproach() during this test.
@@ -472,7 +472,7 @@ static void destinationForwardLocalTerminal()
     addMapping(device, 3, source->coord, src, target->coord, {dst}, target->cb_type->type_id);
     for (auto& cb : device.cb_types) cb.rebuildOutgoingSrcs();
     auto trace = [&](bool accepts_terminal) {
-        return pnr::routeForwardToPlacement({{source, output, fpga::CB_NODE_LOCAL}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
+        return pnr::routeForwardToPlacement({{source, output, fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile& tile, int local, std::vector<fpga::Wire>& terminal) {
                 if (!accepts_terminal || &tile != target || local != input) return false;
                 fpga::Wire pin;
                 pin.type = fpga::Wire::WIRE_TILE_PIN;
@@ -509,7 +509,7 @@ static void destinationForwardLocalTerminal()
     target->input_local_reservations.erase(input);
     auto direct_accepts = [&] {
         int callbacks = 0;
-        auto direct = pnr::routeForwardToPlacement({{target, input, fpga::CB_NODE_LOCAL}}, pnr::Docking{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile&, int, std::vector<fpga::Wire>&) {
+        auto direct = pnr::routeForwardToPlacement({{target, input, fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[](fpga::Tile&, int, bool, std::vector<fpga::Wire>&) { return false; }, [&](fpga::Tile&, int, std::vector<fpga::Wire>&) {
                 ++callbacks;
                 return true;
             }}, {}, nullptr, {}, target->coord);
@@ -565,7 +565,7 @@ static void destinationForwardResolvedLocalSource()
     for (auto &cb : device.cb_types)
         cb.rebuildOutgoingSrcs();
 
-    pnr::Docking docking{[&](fpga::Tile &tile, int dst, bool,
+    pnr::RouteEndpoints docking{[&](fpga::Tile &tile, int dst, bool,
                              std::vector<fpga::Wire> &)
     {
         require(&tile != &target || dst != final_dst,
@@ -950,7 +950,7 @@ static void typedSourceIngress()
 // Check backward Grounding through typed terminal arcs and resolved LOCAL links.
 // Called by main() for backward_typed_ingress and moving_source_trace.
 
-// Compare bridged transit with fixed-driver Docking through a two-LOCAL Crossbar.
+// Compare bridged transit with fixed-driver RouteEndpoints through a two-LOCAL Crossbar.
 // Used by the backward_midtrace_local regression.
 static void backwardMidtraceLocalChain()
 {
@@ -995,10 +995,10 @@ static void backwardMidtraceLocalChain()
     const pnr::FixedDriverTakeoff fixed{&source, bit(5)};
     size_t outside_budget = 100;
     std::vector<fpga::Wire> outside_prefix;
-    require(!pnr::dockTakeoffFromDriver(source, fixed.output_locals, target, 23,
+    require(!pnr::fastSearchToTakeoffAnchor(source, fixed.output_locals, target, 23,
                                        outside_prefix, outside_budget) &&
                 outside_budget == 100 && outside_prefix.empty(),
-            "Takeoff Docking searched outside the driver's five-Tile radius");
+            "Takeoff RouteEndpoints searched outside the driver's five-Tile radius");
     const auto trace_fixed = [&]
     {
         return pnr::traceBackwardToTakeoff(
@@ -1009,7 +1009,7 @@ static void backwardMidtraceLocalChain()
     auto blocked = trace_fixed();
     require(!blocked.success && blocked.fragments.empty() &&
                 relay.cb.local_busy.nodes == bit(32),
-            "fixed Takeoff Docking used or changed an occupied transit LOCAL");
+            "fixed Takeoff RouteEndpoints used or changed an occupied transit LOCAL");
     relay.cb.local_busy.nodes.clearBit(32);
     auto docked = trace_fixed();
     require(docked.success && docked.source_tile == &source &&
@@ -1024,14 +1024,14 @@ static void backwardMidtraceLocalChain()
                            edge.from_node == 12 && edge.to == anchor.coord &&
                            edge.to_node_type == fpga::CB_NODE_DST && edge.to_node == 22;
                 }),
-            "fixed Takeoff Docking missed the exact backward anchor");
+            "fixed Takeoff RouteEndpoints missed the exact backward anchor");
     for (const auto &tile : device.tile_grid)
         require(tile.cb.src_busy.nodes == NodeMask{} &&
                     tile.cb.dst_busy.nodes == NodeMask{} &&
                     tile.cb.local_busy.nodes == NodeMask{} &&
                     tile.cb.joint_busy.nodes == NodeMask{} &&
                     tile.pin_state.leased_nodes == NodeMask{},
-                "Takeoff Docking changed live leases before route commit");
+                "Takeoff RouteEndpoints changed live leases before route commit");
     fpga::Wire pin;
     pin.type = fpga::Wire::WIRE_TILE_PIN;
     pin.from = pin.to = source.coord;
@@ -1043,7 +1043,7 @@ static void backwardMidtraceLocalChain()
                 target.pin_state.leased_nodes.testBit(0),
             "the joined path could not lease the anchor and sink together");
 }
-// Verify a two-LOCAL bridge with the dynamic trace and compare it with bounded Takeoff Docking.
+// Verify a two-LOCAL bridge with the dynamic trace and compare it with bounded Takeoff RouteEndpoints.
 // Called by main() in backward_midtrace_local mode.
 
 // Verify that a packed input reservation blocks only its own single LOCAL bridge.

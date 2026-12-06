@@ -1,5 +1,5 @@
 #include "Device.h"
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "Module.h"
 #include "RegBunch.h"
 #include "RouteDesign.h"
@@ -239,8 +239,8 @@ struct ReplayMesh
         restoreBeforeProbe(sample["state"]);
         auto &takeoff = tileAt(coord(sample["takeoff"]));
         auto &grounding = tileAt(coord(sample["grounding"]));
-        require(pnr::dockingWindowDistance(takeoff.coord, grounding.coord) >
-                    fpga::FULL_SEARCH_START_RADIUS,
+        require(pnr::routeDistance(takeoff.coord, grounding.coord) >
+                    fpga::ROUTE_DIRECTION_SWITCH_DISTANCE,
                 "captured Takeoff must start outside the five-Tile handoff");
         const auto source_locals = mask(sample["takeoff"][2]);
         const auto sink_locals = mask(sample["grounding"][2]);
@@ -315,8 +315,8 @@ struct ReplayMesh
         require(start != std::string::npos, "Moving skipped the source-exit trace");
         const auto tail = std::string_view(history).substr(start);
         const auto event = tail.substr(0, tail.find('\n'));
-        const auto forward = traceCounter(event, " docking_forward=");
-        const auto backward = traceCounter(event, " docking_backward=");
+        const auto forward = traceCounter(event, " forward_join=");
+        const auto backward = traceCounter(event, " backward_join=");
         const auto typed = traceCounter(event, " typed_grounding=");
         const auto spent = [&](RouteSearchEngine engine)
         {
@@ -328,8 +328,8 @@ struct ReplayMesh
                     spent(RouteSearchEngine::moving_destination) > 2 &&
                     forward + backward > 0,
                 "Moving must map both Takeoffs and reach bounded Grounding");
-        require(spent(RouteSearchEngine::docking_forward) == forward &&
-                    spent(RouteSearchEngine::docking_backward) == backward + typed,
+        require(spent(RouteSearchEngine::forward_join) == forward &&
+                    spent(RouteSearchEngine::backward_join) == backward + typed,
                 "forward transit performed full search outside production Grounding");
     }
     // Replay one placed connection and verify that all full-search work belongs to Grounding.

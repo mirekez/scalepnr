@@ -63,7 +63,7 @@ void case738()
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
     const auto before = work(Engine::moving_destination);
-    pnr::RouteDesign::BlockingRouteRepair repair(router, task, true);
+    pnr::RouteDesign::ActiveRouteRequest repair(router, task, true);
     const bool complete = pnr::route_detail::traceMovingConnection(router, task, true);
     const auto expanded = work(Engine::moving_destination) - before;
     require(repair.finish(complete), "the first occupied Takeoff hid the later legal Takeoff after " +
@@ -72,7 +72,7 @@ void case738()
     expectPath(mesh.route(task), expected);
     expectPath(mesh.route(wrong_owner.task), wrong_owner.original);
     expectPath(mesh.route(right_owner.task), right_owner.bypass);
-    require(router.route_stats.preempt_success == 1 && router.repair_restart_todo.empty(),
+    require(router.route_stats.preempt_success == 1,
             "only the proved Takeoff's owner should require Repair");
     mesh.audit();
 }

@@ -31,18 +31,18 @@ static void checkDeepReachability()
     mesh.finalize();
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
-    const auto before = work(Engine::docking_forward);
+    const auto before = work(Engine::forward_join);
     const auto result = pnr::traceBackwardToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
         nullptr, nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1});
-    require(result.success && work(Engine::docking_forward) - before >= 8000,
+    require(result.success && work(Engine::forward_join) - before >= 8000,
             "the fixed Takeoff did not survive the deep reachable component");
     expectPath(result.fragments, accepted);
     mesh.audit();
 }
 
 // Check that fixed Takeoff tries the SRC pointing directly to the traced DST before a detour.
-// Called by case46() to isolate forward Docking from the backward anchor selection.
+// Called by case46() to isolate forward RouteEndpoints from the backward anchor selection.
 // The decoy requires sequential LOCAL arcs to consume the small state allowance in numeric order.
 static void checkDirectionPriority()
 {
@@ -64,9 +64,9 @@ static void checkDirectionPriority()
 
     Route prefix;
     size_t remaining = state_limit;
-    require(pnr::dockTakeoffFromDriver(mesh.tile(driver), NodeMask{0, 1} << output_local,
+    require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
                                       mesh.tile(anchor), landing_node, prefix, remaining),
-            "the perpendicular detour exhausted Docking before the direct SRC was tried");
+            "the perpendicular detour exhausted RouteEndpoints before the direct SRC was tried");
     require(state_limit - remaining == 2, "fixed Takeoff expanded nodes outside the direct path");
     prefix.insert(prefix.end(), std::next(expected.begin()), expected.end());
     expectPath(prefix, expected);
@@ -100,14 +100,14 @@ void case46()
     mesh.finalize();
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
-    const auto before = work(Engine::docking_forward);
+    const auto before = work(Engine::forward_join);
     const auto result = pnr::traceBackwardToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
         nullptr, nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1});
     require(result.success && result.used_fixed_takeoff && result.source_tile == fixed.tile,
-            "disconnected reverse anchors exhausted fixed-driver Docking");
-    require(work(Engine::docking_forward) - before < 32 && result.expanded > 2,
-            "Docking ran on an unreachable reverse anchor");
+            "disconnected reverse anchors exhausted fixed-driver RouteEndpoints");
+    require(work(Engine::forward_join) - before < 32 && result.expanded > 2,
+            "RouteEndpoints ran on an unreachable reverse anchor");
     expectPath(result.fragments, accepted);
     mesh.audit();
     checkDeepReachability();

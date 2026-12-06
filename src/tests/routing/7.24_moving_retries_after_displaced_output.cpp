@@ -52,7 +52,7 @@ void case724()
             !mesh.tile(rejected).isPinNodeLeased(input_local) &&
             !mesh.tile(rejected).cb.src_busy.nodes.testBit(isolated_jump.jump),
             "the rejected parent position kept private route leases");
-    require(router.pending_route_todo.empty() && router.repair_restart_todo.empty(),
+    require(router.pending_route_todo.empty(),
             "the displaced output remained queued after reconnection");
     mesh.audit();
 }

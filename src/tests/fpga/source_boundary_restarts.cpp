@@ -1,7 +1,6 @@
-#include "RouteRepair.h"
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "route/TraceRouteBackward.h"
 #include "PinLookupCache.h"
 
@@ -174,128 +173,15 @@ struct ReuseCounter : std::streambuf {
 
 } // namespace
 
-static void run_source_boundary_restarts(bool repeated_packable, bool repeated_input = false,
-                                         bool growing_input = false, bool inspect_pin_lookups = false,
-                                         bool bypass_requires_restart = false) {
-    if (inspect_pin_lookups)
-        require(!fpga::PinLookupCache::active(), "source routing inherited an endpoint lookup scope");
-    RestartFixture fixture(repeated_packable, repeated_input, growing_input, bypass_requires_restart);
-    auto& f = fixture.f;
-    auto& router = f.tech.route;
-    pnr::RouteDesign::RouteTask task{f.source,f.sink,f.signal,"Q","I0","boundary_restart_signal"};
-    task.endpoints_prepared = true;
-    for (auto* net : fixture.victims) {
-        const auto& binding = net->routes.front();
-        require(fpga::isRouteComplete(binding.owner->wires[binding.route_index]),
-                "transit owner was incomplete before source routing");
-    }
-    f.auditAll();
-    ReuseCounter reuse;
-    std::ostream output(&reuse);
-    {
-        pnr::RouteCongestionTrace trace(task.net_name,"boundary_route",{},&output);
-        require(router.routeTaskOrFail(task,"Moving Trunks",2,true,true),
-                "known CE-compatible source relocation was not completed");
-    }
-    f.auditAll();
-    const auto ref = f.signal->findRouteBinding(f.source,f.sink,"Q","I0",task.net_name);
-    require(ref.index < f.signal->routes.size(),"requester has no completed binding");
-    const auto& binding = f.signal->routes[ref.index];
-    require(binding.owner && binding.route_index < binding.owner->wires.size() &&
-            fpga::isRouteComplete(binding.owner->wires[binding.route_index]),
-            "requester's replacement route is incomplete");
-    std::ostringstream reachability;
-    require(fpga::auditNetRouteReachability(*f.signal,ref.index,reachability),
-            "replacement does not connect its real physical pins: "+reachability.str());
-    bool enable_complete = false;
-    for (const auto& b : f.enable->routes) {
-        if (b.from != f.control || b.to != f.source || b.to_port != "CE" ||
-                !b.owner || b.route_index >= b.owner->wires.size()) continue;
-        const auto& route = b.owner->wires[b.route_index];
-        enable_complete |= fpga::isRouteComplete(route) && !route.empty() &&
-            route.back().to.x == 1 && route.back().to.y == 0;
-    }
-    require(enable_complete,"relocated register lost its real CE route");
-    require(f.source->tile.peer == &f.tile({1,0}),"replay missed the CE-compatible relocation");
-    if (bypass_requires_restart) {
-        const auto &queued = router.repair_restart_todo;
-        require(!queued.empty(), "the blocked GAP did not queue ordinary Moving Trunks work");
-        for (const auto &restart : queued)
-            require(std::find(fixture.victims.begin(), fixture.victims.end(), restart.net) != fixture.victims.end(),
-                    "Moving Trunks retried a net outside the displaced transit set");
-        std::vector<pnr::RouteDesign::RouteTask> moving_source_retries;
-        const auto batch = router.routeRepairRestarts("Moving Trunks", 256, true,
-                                                     nullptr, moving_source_retries);
-        require(!batch.failed && moving_source_retries.empty(),
-                "ordinary Moving Trunks could not route the released transit");
-    }
-    require(router.repair_restart_todo.empty() && router.pending_route_todo.empty(),
-            "completed source routing left displaced transit work queued");
-    size_t repaired_victims = 0;
-    for (int n = 0; n < boundaries; ++n) {
-        auto* net = fixture.victims[n];
-        const auto& binding = net->routes.front();
-        const auto& route = binding.owner->wires[binding.route_index];
-        const Coord bypass_origin = bypass_requires_restart ? binding.from->coord : Coord{3, 2};
-        const int bypass_entry = bypass_requires_restart ? 500 + n : 1000 + n;
-        require(fpga::isRouteComplete(route), "Moving Trunks left a cut transit unfinished");
-        const bool uses_bypass = std::any_of(route.begin(), route.end(), [&](const fpga::Wire &wire)
-        {
-            return wire.type == fpga::Wire::WIRE_CROSSBAR &&
-                   wire.from == bypass_origin && wire.local == bypass_entry &&
-                   wire.jump == 3000 + n && wire.to == binding.to->coord &&
-                   fpga::routeLandingDst(wire) == 2300 + n;
-        });
-        if (!uses_bypass)
-            continue;
-        ++repaired_victims;
-        require(!f.tile({4,2}).cb.src_busy.nodes.testBit(2000+n),
-                "cut did not release its occupied transit");
-        const auto bypass = fpga::findNetOwnersByNode(f.tile(bypass_origin), fpga::CB_NODE_SRC, 3000+n);
-        const auto grounding = fpga::findNetOwnersByNode(f.tile(binding.to->coord), fpga::CB_NODE_DST, 2300+n);
-        require(bypass.size() == 1 && bypass.front().net == net &&
-                    grounding.size() == 1 && grounding.front().net == net &&
-                    route.back().local == 2700 + n,
-                "the repaired transit did not own its exact bypass and original Grounding");
-        const auto takeoff_landing = fpga::findNetOwnersByNode(f.tile({3,2}), fpga::CB_NODE_DST, 1000+n);
-        if (bypass_requires_restart)
-            require(takeoff_landing.empty() && route[1].jump == 3000 + n,
-                    "the restart did not replace the blocked Takeoff");
-        else
-            require(takeoff_landing.size() == 1 && takeoff_landing.front().net == net &&
-                        route[1].jump == 100 + n,
-                    "synchronous Repair did not preserve the original Takeoff and landing");
-    }
-    require(repaired_victims > 0 && router.route_stats.preempt_success > 0,
-            "source route did not cut and repair an owned transit");
-    f.auditAll();
-    if (inspect_pin_lookups)
-    {
-        require(!fpga::PinLookupCache::active(), "source routing left an endpoint lookup scope active");
-        require(reuse.packing_previews == 1, "source routing repeated the legal placement preview");
-        require(reuse.pin_misses > 0 && reuse.pin_hits > reuse.pin_misses,
-                std::format("source routing did not reuse physical pin lookups: {} hits, {} misses",
-                            reuse.pin_hits, reuse.pin_misses));
-    }
-    std::cout << "Boundary route: repaired_owners=" << repaired_victims << " source=("
-              << f.source->coord.x << ',' << f.source->coord.y
-              << ") packing_previews=" << reuse.packing_previews
-              << " pin_hits=" << reuse.pin_hits << " pin_misses=" << reuse.pin_misses
-              << " complete=1\n";
-}
+
 // Route through an owned reverse boundary and verify the exact synchronous bypass or blocked control.
 // Called by source_boundary_restarts_regression(), source_pin_lookup_reuse_regression() and source_boundary_growing_input_regression().
 
-void source_boundary_restarts_regression() {
-    run_source_boundary_restarts(false, false, false, false, true);
-}
+
 // Verify that an unreachable retained boundary dispatches a fresh Takeoff in Moving Trunks.
 // Called by the source_boundary_restarts Grounding regression mode.
 
-void source_pin_lookup_reuse_regression() {
-    // Endpoint lookup scope must close after the completed source route.
-    run_source_boundary_restarts(true,false,false,true);
-}
+
 
 // A real owned transit blocks the CE backward path. Releasing that owner
 // exposes the path from the fixed control source without changing topology.
@@ -326,7 +212,7 @@ void source_input_dependency_invalidation_regression() {
     auto id=fpga::attachNetRoute(*victim,*sink,0,driver,sink,"Q","I0",victim->name);
     fpga::registerNetRouteTiles(*victim,sink->wires.front(),id);
     f.auditAll();
-    auto index=router.backwardDockingIndex({2,0},16);
+    auto index=router.backwardResolveIndex({2,0},16);
     NodeMask pins; pins.setBit(63);
     auto trace=[&] {
         return pnr::traceBackwardToTakeoff(f.tile({2,0}),pins,{6,0},index,
@@ -344,6 +230,4 @@ void source_input_dependency_invalidation_regression() {
     f.auditAll();
 }
 
-void source_boundary_growing_input_regression() {
-    run_source_boundary_restarts(false,false,true);
-}
+

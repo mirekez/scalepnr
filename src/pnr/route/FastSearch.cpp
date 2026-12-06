@@ -1,6 +1,6 @@
 #include "FastSearch.h"
 #include "JumpEncoding.h"
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "LocalSearch.h"
 
 #include <algorithm>
@@ -229,7 +229,7 @@ static int nextDestination(const DirectionMasks *directions, fpga::Coord angle,
 }
 
 // Select a reverse DST using an already filtered mask.
-// Called by Docking::visitBackwardTerminals().
+// Called by RouteEndpoints::visitBackwardTerminals().
 int fastSearch(const fpga::CBType &type, const DirectionMasks *directions, fpga::Coord angle,
                BackwardDstCursor &cursor, const NodeMask &allowed)
 {
@@ -469,6 +469,22 @@ size_t fastSearchStep(fpga::Coord from, fpga::Coord destination)
     return std::max<size_t>(1, distance + (distance + 1) / 2);
 }
 
+bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destination)
+{
+    constexpr int max_overshoot = 5;
+    if (destination.x < 0 || destination.y < 0)
+        return false;
+    const auto crosses_too_far = [&](int start, int end, int aim)
+    {
+        return (start < aim && end - aim > max_overshoot) ||
+               (start > aim && aim - end > max_overshoot);
+    };
+    return crosses_too_far(from.x, to.x, destination.x) ||
+           crosses_too_far(from.y, to.y, destination.y);
+}
+// Reject a resolved JUMP that crosses the target on either axis and ends more than five tiles beyond it.
+// Called by both fast traces, GAP search, and Repair probes that follow JUMPs.
+
 // Reopen a bounded root at increasing depths while sharing its remaining states and time.
 // Called by TraceRouteForward::run(), TraceRouteBackward::IngressVisitor and GAP fastSearch().
 // A pass must tell the next one whether any live branch reached the depth boundary.
@@ -543,147 +559,15 @@ bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
     return withTransitLeases(tile, path->previous, visit);
 }
 
-// Follow one Tile hop at a time using the caller's endpoint and live route claims.
-// Called by fastSearch() and recursively by visitFastGapHop().
-static bool visitFastGapHop(const ForwardRouteSearch &search, const SearchPosition &position,
-                            const SearchJump *proof, bool replaying, bool direct_only, bool &cutoff)
-{
-    const auto stopped = search.stopped;
-    if (stopped())
-        return false;
-    const RouteTileVisit root{position.depth == 0 && !replaying ? &position.tile : nullptr};
-    if (!root.accepted)
-        return false;
-    CrossbarSearchLimits limits;
-    const auto step = search.enter(search, position, limits, replaying);
-    if (step == SearchStep::stop || step == SearchStep::done)
-        return step == SearchStep::done;
 
-    if (static_cast<size_t>(position.depth) >= position.depth_limit)
-    {
-        cutoff = true;
-        return false;
-    }
-
-    auto &tile = position.tile;
-    const bool stay_in_window = position.nearby_start_depth >= 0;
-    bool joined = false;
-    const auto jump = [&](CrossbarExit exit, size_t limit, bool &pass_cutoff)
-    {
-        fpga::Device::JumpTargetCursor cursor;
-        fpga::TileJumpTarget target;
-        while (search.has_capacity() && !stopped() &&
-               fpga::Device::current().nextJumpTarget(tile, exit.src, cursor, target))
-        {
-            if (proof && (target.tile != &proof->landing || target.dst_node != proof->dst))
-                continue;
-            if (stay_in_window &&
-                !withinSearchWindow(target.tile->coord, search.aim, fpga::FULL_SEARCH_RADIUS))
-                continue;
-            const RouteTileVisit entrance{!replaying && target.tile != &tile ? target.tile : nullptr};
-            if (!entrance.accepted)
-                continue;
-            const auto label = search.visit(position, limits, exit, target);
-            if (!label)
-                continue;
-            int nearby_start_depth = position.nearby_start_depth;
-            if (!stay_in_window &&
-                withinSearchWindow(target.tile->coord, search.aim, fpga::FULL_SEARCH_START_RADIUS))
-                nearby_start_depth = position.depth + 1;
-            const SearchPosition child{*target.tile, target.dst_node, *label, position.depth + 1,
-                                       nearby_start_depth, limit};
-            joined = visitFastGapHop(search, child, proof ? proof->suffix : nullptr, replaying,
-                                     direct_only, pass_cutoff);
-            search.backtrack(position, target);
-            if (joined)
-                return true;
-        }
-
-        return !search.has_capacity() || stopped();
-    };
-
-    if (replaying)
-    {
-        if (proof && !limits.used_sources.testBit(proof->exit.src) &&
-            !limits.used_locals.testBit(proof->exit.local) &&
-            !limits.used_joints.testBit(proof->exit.joint) &&
-            !limits.used_joints.testBit(proof->exit.joint2) &&
-            std::ranges::none_of(proof->exit.bridges, [&](const CrossbarBridge &relay)
-            {
-                return (relay.type == fpga::CB_NODE_LOCAL ? limits.used_locals : limits.used_joints)
-                    .testBit(relay.node);
-            }))
-            jump(proof->exit, position.depth_limit, cutoff);
-        return joined;
-    }
-
-    const auto exhausted = [&] { return !search.has_capacity() || stopped(); };
-    const auto follow = [&](CrossbarTransit transit, size_t limit, bool &pass_cutoff)
-    {
-        fastSearch(tile, position.dst, limits, [&](CrossbarExit exit)
-        {
-            return jump(std::move(exit), limit, pass_cutoff);
-        }, -1, false, search.aim - tile.coord, exhausted, transit);
-        return joined;
-    };
-    // Follow candidate physical JUMPs under the current depth and state limits.
-    // Called by the direct GAP trace and its bridged passes.
-
-    if (follow(CrossbarTransit::direct, position.depth_limit, cutoff) || direct_only || exhausted())
-        return joined;
-    if (search.nearby_probe)
-    {
-        const auto nearby = (*search.nearby_probe)(search, position, limits);
-        if (nearby != SearchStep::expand)
-            return nearby == SearchStep::done;
-    }
-
-    const size_t remaining = position.depth_limit - position.depth;
-    return iterativeFastSearch(tile.coord, search.aim, remaining,
-        [&](size_t limit, bool &pass_cutoff)
-        {
-            const bool found = follow(CrossbarTransit::bridged, position.depth + limit, pass_cutoff);
-            cutoff |= pass_cutoff && limit == remaining;
-            return found;
-        }, exhausted);
-}
-// Search each Tile's exits and continue recursively through the selected physical landing.
-// Called by fastSearch() and recursively by visitFastGapHop().
-// Give a GAP trace or replay its own root budget.
-// Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
-bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position,
-                const SearchJump *proof, bool replaying, bool *timed_out,
-                RouteSearchBudget *shared_budget, bool direct_only)
-{
-    RouteSearchBudget local_budget{replaying ? "fastSearchGapReplay" : "fastSearchGapForward"};
-    auto *budget = shared_budget ? shared_budget : &local_budget;
-    RouteSearchBudget::enterSearch(budget);
-    const auto stopped = [&] { return RouteSearchBudget::expired(budget) || search.stopped(); };
-    const ForwardRouteSearch bounded{search.aim, search.enter, search.visit, search.backtrack,
-                                     stopped, search.has_capacity, search.nearby_probe};
-    auto root = position;
-    if (root.nearby_start_depth < 0 &&
-        withinSearchWindow(root.tile.coord, search.aim, fpga::FULL_SEARCH_START_RADIUS))
-        root.nearby_start_depth = root.depth;
-    if (!replaying && !direct_only)
-        root.depth_limit = root.depth + 10 * fastSearchStep(root.tile.coord, search.aim);
-    bool cutoff = false;
-    const bool joined = visitFastGapHop(bounded, root, proof, replaying, direct_only, cutoff);
-    const bool expired = RouteSearchBudget::expired(budget);
-    if (timed_out)
-        *timed_out = expired;
-    return !expired && joined;
-}
-// Follow direct or bridged GAP paths within the supplied or root timer.
-// Called by RouteRepair::searchGap() and RouteRepair::joinGapBackward().
 #endif
 
 using namespace fpga;
 
 // Check whether both coordinate offsets fit the square search radius.
-// Called by DriverDockingSearch::land(), DriverDockingSearch::visitBlockedJumps(),
-// TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryFixedDriverDocking(),
-// buildBackwardResolveIndex(), dockGroundingFromSink(), dockTakeoffFromDriver(), dumpBackwardTerminalReport(),
+// Called by ForwardJoinSearch::land(), ForwardJoinSearch::visitBlockedJumps(),
+// TraceRouteBackward::nearFixedDriver(), TraceRouteBackward::tryForwardJoin(),
+// buildBackwardResolveIndex(), reverseFastSearchToAnchor(), fastSearchToTakeoffAnchor(), dumpBackwardTerminalReport(),
 // resolveBackwardSources(), routeBackwardToTakeoff(), traceFixedConnection() and withinEndpointSearchStart().
 bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius)
 {
@@ -692,8 +576,8 @@ bool withinSearchWindow(fpga::Coord candidate, fpga::Coord target, int radius)
 }
 
 // Exhaust numeric alternatives in order.
-// Called by Docking::TerminalSearch::trace(), Docking::TerminalSearch::tried_compact_path(),
-// DriverDockingSearch::blockedStart(), dockGroundingFromSink(), fastSearch(),
+// Called by RouteEndpoints::TerminalSearch::trace(), RouteEndpoints::TerminalSearch::tried_compact_path(),
+// ForwardJoinSearch::blockedStart(), reverseFastSearchToAnchor(), fastSearch(),
 // routeBackwardToTakeoff() and visitBackwardPhysicalSources().
 // Test the callback in numeric order because each candidate can end the scan.
 bool visitSearchRange(size_t begin, size_t end, absl::FunctionRef<bool(size_t)> visit)
@@ -718,7 +602,7 @@ bool visitSearchNodes(const NodeMask &mask, int begin, int end,
 }
 
 // Search the selected 256-bit or 1024-bit bank in external numeric order.
-// Called by fastSearch(), Docking and Repair.
+// Called by fastSearch(), RouteEndpoints and Repair.
 bool visitSearchNodes(const CBType &type, CBNodeNameType kind, const NodeMask &mask,
                 absl::FunctionRef<bool(int)> visit)
 {
@@ -835,7 +719,7 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
         deadends.setBit(joint);
 }
 // Mark a reverse JOINT deadend after checking its remaining predecessor component.
-// Called by visitTypedGroundingPath(), TraceRouteBackward::next(), reverse Docking and traceMovingConnection().
+// Called by visitTypedGroundingPath(), TraceRouteBackward::next(), reverse RouteEndpoints and traceMovingConnection().
 
 static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                                     const TypedGroundingPath &path, RouteSearchBudget &budget,
@@ -922,7 +806,7 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
 // Called by fastSearch() and recursively by visitTypedGroundingPath().
 
 // Start a typed search at a mapped LOCAL with the caller's endpoint depth and search timer.
-// Called by fastSearch(), Docking::visitLocalEndpoint(), Docking::TerminalSearch::run() and visitTypedGroundingEntries().
+// Called by fastSearch(), RouteEndpoints::visitLocalEndpoint(), RouteEndpoints::TerminalSearch::run() and visitTypedGroundingEntries().
 bool fastSearch(const TypedGroundingSearch &search, const TypedGroundingPath &path)
 {
     RouteSearchBudget budget{search.forward ? "fastSearchLocalForward" : "fastSearchLocalBackward"};
@@ -1049,385 +933,11 @@ NodeMask candidateDstsForSrc(Tile &tile, int src, bool ignore_reverse_joint_dead
 // Gather the DSTs with a free Crossbar path to this SRC using the caller's direction.
 // Called by reverse GAP searches, RouteRepair::run() and collectSmallFreeGapComponent().
 
-static bool visitReverseRoute(
-    const ReverseRouteSearch &search, Tile &landing, int dst, int hops, bool &cutoff,
-    const SearchJump *suffix,
-    absl::flat_hash_set<std::tuple<int, int, int>> &active, RouteSearchBudget &budget)
-{
-    const auto stopped = [&] { return RouteSearchBudget::expired(&budget) || search.stopped(); };
-    if (stopped())
-        return false;
-    if (search.join(landing, dst, suffix))
-        return true;
-    if (suffix && landing.cb.dst_deadend.nodes.testBit(dst))
-        return false;
-    if (hops == 0)
-    {
-        cutoff = true;
-        return false;
-    }
-    const RouteTileVisit entrance{suffix && &suffix->landing == &landing ? nullptr : &landing};
-    if (!entrance.accepted)
-        return false;
-    const auto key = std::tuple{landing.coord.x, landing.coord.y, dst};
-    if (active.contains(key))
-        return false;
-    if (!search.expand(landing, dst))
-        return false;
 
-    active.insert(key);
-    bool joined = false;
-    const auto visit_incoming = [&](auto &&visit)
-    {
-        search.incoming(landing.coord, CB_NODE_DST, dst, [&](Coord at, CBNodeNameType kind, int src)
-        {
-            if (joined || stopped() || kind != CB_NODE_SRC || src < 0)
-                return;
-            auto *tile = Device::current().getTile(at.x, at.y);
-            if (tile && tile->cb_type && !tile->cb.src_busy.nodes.testBit(src))
-                visit(*tile, src);
-        });
-    };
-    // Visit the free physical sources that can supply this exact landing.
-    // Called for the immediate joins and recursive predecessors in visitReverseRoute().
-
-    const auto direct_dsts = [&](Tile &tile, int src)
-    {
-        if (search.prepared_trace)
-        {
-            const auto &crossbars = search.prepared_trace->crossbars;
-            const auto found = crossbars.find(tile.cb_type);
-            if (found != crossbars.end())
-                return found->second.source_dsts.get(src).nodes;
-        }
-        NodeMask direct;
-        for (const auto &[node, row] : tile.cb_type->dst_src.values)
-            if (row.nodes.testBit(src))
-                direct.setBit(node);
-        return direct;
-    };
-    // Collect direct arrivals from the prepared inverse map or the loaded DST rows.
-    // Called by the direct reverse GAP pass.
-    // Each row associates a different predecessor with this specific SRC.
-
-    const auto follow = [&](CrossbarTransit transit, int limit, bool &pass_cutoff)
-    {
-        const auto predecessors = [&](Tile &tile, int src)
-        {
-            if (transit == CrossbarTransit::direct)
-                return direct_dsts(tile, src);
-            return candidateDstsForSrc(tile, src) & ~direct_dsts(tile, src);
-        };
-        // Select predecessors through the arcs permitted in this pass.
-        // Called by the immediate join and recursive predecessor checks below.
-
-        if (search.forward_arrivals)
-            visit_incoming([&](Tile &tile, int src)
-            {
-                const auto *arrivals = (*search.forward_arrivals)(tile);
-                if (!arrivals)
-                    return;
-                const NodeMask matches = predecessors(tile, src) & *arrivals;
-                joined = visitSearchNodes(*tile.cb_type, CB_NODE_DST, matches, [&](int previous)
-                {
-                    return fastSearch(tile, previous, {}, [&](CrossbarExit exit)
-                    {
-                        const SearchJump hop{std::move(exit), landing, dst, suffix};
-                        return search.join(tile, previous, &hop);
-                    }, src, false, search.anchor - tile.coord, stopped, transit);
-                });
-            });
-
-        if (!joined)
-            visit_incoming([&](Tile &tile, int src)
-            {
-                const auto visit_previous = [&](int previous)
-                {
-                    if (stopped())
-                        return true;
-                    return fastSearch(tile, previous, {}, [&](CrossbarExit exit)
-                    {
-                        const SearchJump hop{std::move(exit), landing, dst, suffix};
-                        joined = tile.cb.dst_busy.nodes.testBit(previous)
-                            ? search.join(tile, previous, &hop)
-                            : visitReverseRoute(search, tile, previous, limit - 1, pass_cutoff,
-                                                &hop, active, budget);
-                        return joined;
-                    }, src, false, search.anchor - tile.coord, stopped, transit);
-                };
-                // Prove one exact predecessor before trying other DSTs.
-                // Called for the sole join and each angle-ranked predecessor.
-                const NodeMask candidates = predecessors(tile, src);
-                if (limit == 1 && search.sole_join_tile)
-                {
-                    if (&tile == search.sole_join_tile && candidates.testBit(search.sole_join_dst))
-                        visit_previous(search.sole_join_dst);
-                    pass_cutoff |= candidates != NodeMask{};
-                    return;
-                }
-                const DirectionMasks *directions = nullptr;
-                if (search.prepared_trace)
-                {
-                    const auto &by_tile = search.prepared_trace->dst_directions;
-                    const auto found = by_tile.find(&tile);
-                    if (found != by_tile.end())
-                        directions = &found->second;
-                }
-                BackwardDstCursor order;
-                for (int previous; !stopped() &&
-                     (previous = fastSearch(*tile.cb_type, directions, search.anchor - tile.coord,
-                                            order, candidates)) >= 0;)
-                    if (visit_previous(previous))
-                        break;
-            });
-        return joined;
-    };
-    // Try exact joins before recursively following each compatible incoming JUMP.
-    // Called for the direct pass and each bridged pass of visitReverseRoute().
-
-    if (!follow(CrossbarTransit::direct, hops, cutoff))
-        iterativeFastSearch(landing.coord, search.anchor, hops,
-            [&](size_t limit, bool &pass_cutoff)
-            {
-                const bool found = follow(CrossbarTransit::bridged, limit, pass_cutoff);
-                cutoff |= pass_cutoff && static_cast<int>(limit) == hops;
-                return found;
-            }, stopped);
-    active.erase(key);
-    return joined;
-}
-// Check exact forward arrivals across every incoming jump before descending into any predecessor.
-// Called by fastSearch() and recursively by visitReverseRoute().
-
-bool fastSearch(const ReverseRouteSearch &search, Tile &tile, int dst, int max_hops)
-{
-    if (max_hops <= 0)
-        return false;
-    RouteSearchBudget budget{"fastSearchGapBackward"};
-    RouteSearchBudget::enterSearch(&budget);
-    absl::flat_hash_set<std::tuple<int, int, int>> active;
-    bool cutoff = false;
-    const int depth_limit = static_cast<int>(std::min<size_t>(max_hops,
-        10 * fastSearchStep(tile.coord, search.anchor)));
-    const bool joined = visitReverseRoute(search, tile, dst, depth_limit, cutoff, nullptr, active, budget);
-    return !RouteSearchBudget::expired(&budget) && joined;
-}
-// Trace incoming paths to an exact join once within the supplied hop limit.
-// Called by RouteRepair::joinGapBackward().
-
-bool findGapBridge(const ReverseRouteSearch &search, const SearchPosition &start,
-                   Tile &finish, const NodeMask &finish_dsts, int max_hops, size_t max_labels)
-{
-    if (finish_dsts == NodeMask{} || max_labels <= 2 ||
-        (&start.tile != &finish && !RouteTileVisit::available(&finish)))
-        return false;
-
-    RouteSearchBudget budget{"fastSearchGapBridge"};
-    RouteSearchBudget::enterSearch(&budget);
-    const auto stopped = [&] { return RouteSearchBudget::expired(&budget) || search.stopped(); };
-    using Arrival = std::pair<Tile *, int>;
-    struct Hop
-    {
-        Arrival arrival;
-        size_t parent;
-        CrossbarExit exit;
-        int depth;
-    };
-    struct Frontier
-    {
-        std::vector<Hop> hops;
-        absl::flat_hash_map<Arrival, size_t> by_arrival;
-        size_t next = 0;
-    };
-
-    const Arrival first{&start.tile, start.dst};
-    Frontier forward{{{first, 0, {-1}, 0}}, {{first, 0}}};
-    Frontier backward;
-    visitSearchNodes(*finish.cb_type, CB_NODE_DST, finish_dsts, [&](int dst)
-    {
-        const Arrival last{&finish, dst};
-        const size_t label = backward.hops.size();
-        backward.by_arrival.emplace(last, label);
-        backward.hops.push_back({last, label, {-1}, 0});
-        return label + 2 >= max_labels;
-    });
-    const auto replay_prefix = [&](const auto &replay, size_t label, const SearchJump *suffix) -> bool
-    {
-        if (!label)
-            return search.join(start.tile, start.dst, suffix);
-        const Hop &hop = forward.hops[label];
-        const auto [tile, dst] = hop.arrival;
-        const RouteTileVisit entrance{tile == forward.hops[hop.parent].arrival.first ? nullptr : tile};
-        const SearchJump edge{hop.exit, *tile, dst, suffix};
-        return entrance.accepted && replay(replay, hop.parent, &edge);
-    };
-    // Rebuild the forward part on the stack with its physical Tile visits held.
-    // Called by the suffix replay and recursively from the meeting to the start.
-
-    const auto replay_suffix = [&](const auto &replay, size_t label,
-                                   absl::FunctionRef<bool(const SearchJump *)> accept) -> bool
-    {
-        const Hop &hop = backward.hops[label];
-        if (hop.parent == label)
-            return accept(nullptr);
-        const auto [tile, dst] = backward.hops[hop.parent].arrival;
-        const RouteTileVisit entrance{tile == hop.arrival.first ? nullptr : tile};
-        return entrance.accepted && replay(replay, hop.parent, [&](const SearchJump *tail)
-        {
-            const SearchJump edge{hop.exit, *tile, dst, tail};
-            return accept(&edge);
-        });
-    };
-    // Hold visits in the reverse part while assembling the exact suffix for the join.
-    // Called by findGapBridge() and recursively from the meeting to the retained end.
-    bool joined = false;
-    const auto full = [&] { return forward.hops.size() + backward.hops.size() >= max_labels; };
-    const auto record = [&](Frontier &frontier, const Frontier &opposite, bool reversing,
-                            size_t parent, Arrival arrival, CrossbarExit exit)
-    {
-        const size_t label = frontier.hops.size();
-        if (frontier.by_arrival.try_emplace(arrival, label).second)
-        {
-            const int depth = frontier.hops[parent].depth + 1;
-            frontier.hops.push_back({arrival, parent, exit, depth});
-            const auto other = opposite.by_arrival.find(arrival);
-            if (other != opposite.by_arrival.end() && depth + opposite.hops[other->second].depth <= max_hops)
-            {
-                const size_t prefix = reversing ? other->second : label;
-                const size_t suffix = reversing ? label : other->second;
-                joined = replay_suffix(replay_suffix, suffix, [&](const SearchJump *tail)
-                {
-                    return replay_prefix(replay_prefix, prefix, tail);
-                });
-            }
-        }
-        return joined || full();
-    };
-    // Keep one shortest arrival from each end and recognize an exact physical meeting.
-    // Called by both directions of the free GAP search.
-
-    const CrossbarSearchLimits free_exits;
-    const auto forward_step = [&](const Hop &hop, size_t parent)
-    {
-        auto &[tile, dst] = hop.arrival;
-        fastSearch(*tile, dst, free_exits, [&](CrossbarExit exit)
-        {
-            Device::JumpTargetCursor cursor;
-            TileJumpTarget target;
-            while (!stopped() && Device::current().nextJumpTarget(*tile, exit.src, cursor, target))
-            {
-                const Arrival arrival{target.tile, target.dst_node};
-                if (!withinSearchWindow(target.tile->coord, finish.coord, FULL_SEARCH_RADIUS))
-                    continue;
-                if (target.tile != tile && !RouteTileVisit::available(target.tile))
-                    continue;
-                const bool is_end = target.tile == &finish && finish_dsts.testBit(target.dst_node);
-                if (!is_end && (!target.tile->cb_type ||
-                    target.tile->cb.dst_busy.nodes.testBit(target.dst_node) ||
-                    target.tile->cb.dst_deadend.nodes.testBit(target.dst_node)))
-                    continue;
-                if (target.tile != &finish && tile->cb.src_deadend.nodes.testBit(exit.src))
-                    continue;
-                if (record(forward, backward, false, parent, arrival, exit))
-                    return true;
-            }
-            return false;
-        }, -1, false, finish.coord - tile->coord, stopped);
-    };
-    // Follow free exits from the current DST.
-    // Called by the recursive frontier search.
-    // Each SRC can land on several physical DSTs with different leases.
-
-    const auto backward_step = [&](const Hop &hop, size_t parent)
-    {
-        auto &[landing, dst] = hop.arrival;
-        search.incoming(landing->coord, CB_NODE_DST, dst, [&](Coord at, CBNodeNameType kind, int src)
-        {
-            if (joined || full() || stopped() || kind != CB_NODE_SRC || src < 0 || src >= CB_MAX_NODES ||
-                !withinSearchWindow(at, finish.coord, FULL_SEARCH_RADIUS))
-                return;
-            auto *tile = Device::current().getTile(at.x, at.y);
-            if (!tile || !tile->cb_type || tile->cb.src_busy.nodes.testBit(src) ||
-                (landing != &finish && tile->cb.src_deadend.nodes.testBit(src)))
-                return;
-            // An intermediate Tile must have an entrance left under the
-            // retained path. The forward anchor already holds its own visit.
-            if (tile != landing && tile != &start.tile && !RouteTileVisit::available(tile))
-                return;
-            const NodeMask candidates = candidateDstsForSrc(*tile, src);
-            NodeMask predecessors = candidates & ~(tile->cb.dst_busy.nodes | tile->cb.dst_deadend.nodes);
-            if (tile == &start.tile)
-                predecessors.setBit(start.dst);
-            visitSearchNodes(*tile->cb_type, CB_NODE_DST, predecessors, [&](int previous)
-            {
-                const Arrival arrival{tile, previous};
-                if (backward.by_arrival.contains(arrival))
-                    return false;
-                fastSearch(*tile, previous, {}, [&](CrossbarExit exit)
-                {
-                    record(backward, forward, true, parent, arrival, exit);
-                    return true;
-                }, src, false, search.anchor - tile->coord, stopped);
-                return joined || full();
-            });
-        });
-    };
-    // Follow free incoming SRCs and include the exact retained start.
-    // Called by the recursive frontier search.
-
-    const auto visit_layer = [&](const auto &visit) -> void
-    {
-        const size_t forward_count = forward.hops.size() - forward.next;
-        const size_t backward_count = backward.hops.size() - backward.next;
-        if (joined || full() || !forward_count || !backward_count || stopped())
-            return;
-        const bool reversing = backward_count <= forward_count;
-        auto &frontier = reversing ? backward : forward;
-        const size_t end = frontier.hops.size();
-        for (; frontier.next < end && !joined && !full() && !stopped(); ++frontier.next)
-        {
-            const Hop hop = frontier.hops[frontier.next];
-            const auto [tile, dst] = hop.arrival;
-            if (hop.depth >= max_hops || !search.expand(*tile, dst))
-                return;
-            if (reversing)
-                backward_step(hop, frontier.next);
-            else
-                forward_step(hop, frontier.next);
-        }
-        visit(visit);
-    };
-    // Expand the smaller pending layer before increasing either side's hop depth.
-    // Called from findGapBridge() and recursively for each subsequent layer.
-    // Each arrival needs its own physical and lease checks before generating neighbors.
-    visit_layer(visit_layer);
-    return !RouteSearchBudget::expired(&budget) && joined;
-}
-// Search from both ends and replay each exact meeting through the live route checks.
-// Called by RouteRepair::joinGapBackward() and 6.2_repair_checks_retained_ingress_visits.cpp.
-
-// Replay an already routed prefix in front of a reverse proof.
-// Called by RouteRepair::joinGapBackward() and recursively by fastSearch().
-bool replaySearchPrefix(std::span<const Wire> prefix, const SearchJump *suffix,
-                absl::FunctionRef<bool(const SearchJump *)> join)
-{
-    if (prefix.empty())
-        return join(suffix);
-    const auto &wire = prefix.back();
-    auto *landing = Device::current().getTile(wire.to.x, wire.to.y);
-    auto *from = Device::current().getTile(wire.from.x, wire.from.y);
-    if (!landing || !from)
-        return false;
-    const RouteTileVisit entrance{from == landing || prefix.size() == 1 ? nullptr : from};
-    if (!entrance.accepted)
-        return false;
-    const SearchJump hop{{wire.jump, -1, wire.joint, wire.joint2}, *landing, wire.dst, suffix};
-    return replaySearchPrefix(prefix.first(prefix.size() - 1), &hop, join);
-}
 #endif
 
-// Return the first alias for Docking's route fragments and route tests; delegates the lookup to CrossbarTraversal::connNames.
-// Called by Docking::connName().
+// Return the first alias for RouteEndpoints's route fragments and route tests; delegates the lookup to CrossbarTraversal::connNames.
+// Called by RouteEndpoints::connName().
 const CBConnName *CrossbarTraversal::connName(const CBType &type,
                                        CBNodeNameType from_type, int from_value,
                                        CBNodeNameType to_type, int to_value)
@@ -1443,7 +953,7 @@ const CBConnName *CrossbarTraversal::connName(const CBType &type,
 }
 
 // Return aliases to Tech's selectConcreteConn, RouteDesign's route validation, and CrossbarTraversal::connName.
-// Called by Docking::connNames() and CrossbarTraversal::connName().
+// Called by RouteEndpoints::connNames() and CrossbarTraversal::connName().
 const std::vector<CBConnName> *
 CrossbarTraversal::connNames(const CBType &type, CBNodeNameType from_type,
                       int from_value, CBNodeNameType to_type, int to_value)
@@ -1462,7 +972,7 @@ CrossbarTraversal::connNames(const CBType &type, CBNodeNameType from_type,
 }
 
 // Read the loaded SRC candidates reachable from a typed Crossbar node.
-// Called by Docking::srcNodes(), CrossbarTraversal::orderedSrcNodes(), RouteRepair::run(), with calls in fanout_gap_replay.cpp.
+// Called by RouteEndpoints::srcNodes(), CrossbarTraversal::orderedSrcNodes(), RouteRepair::run(), with calls in fanout_gap_replay.cpp.
 const std::vector<uint16_t> *CrossbarTraversal::srcNodes(const CBType &type,
                                                   CBNodeNameType from_type,
                                                   int from_value)
@@ -1481,8 +991,8 @@ const std::vector<uint16_t> *CrossbarTraversal::srcNodes(const CBType &type,
     return it == type.outgoing_srcs.end() ? nullptr : &it->second;
 }
 
-// Enumerate the mask selector's complete order for bounded Docking callers.
-// Called by Docking::orderedSrcNodes() and CrossbarTraversal::orderedSrcNodes().
+// Enumerate the mask selector's complete order for bounded RouteEndpoints callers.
+// Called by RouteEndpoints::orderedSrcNodes() and CrossbarTraversal::orderedSrcNodes().
 // Sparse SRC and jump records contribute distinct offsets to the angle ordering.
 const std::vector<uint16_t> &CrossbarTraversal::orderedSrcNodes(CBType &type,
                                                          Coord angle)
@@ -1506,8 +1016,8 @@ const std::vector<uint16_t> &CrossbarTraversal::orderedSrcNodes(CBType &type,
     return ordered;
 }
 
-// Filter the complete numeric order for Docking's typed-node enumeration.
-// Called by Docking::orderedSrcNodes().
+// Filter the complete numeric order for RouteEndpoints's typed-node enumeration.
+// Called by RouteEndpoints::orderedSrcNodes().
 // Reachability must be combined with the order of the angle-ranked SRC list.
 const std::vector<uint16_t> &
 CrossbarTraversal::orderedSrcNodes(CBType &type, CBNodeNameType from_type,
@@ -1550,7 +1060,7 @@ BackwardHopChoices::range(uint16_t direction) const
 }
 
 // Build immutable physical-hop groups once, outside recursive trace calls.
-// Called by Docking::prepareBackwardTrace().
+// Called by RouteEndpoints::prepareBackwardTrace().
 // The sorted source records must be grouped into contiguous runs of equal rank.
 BackwardHopChoices
 CrossbarTraversal::backwardHopChoices(std::span<const BackwardResolveSource> sources,
@@ -1594,7 +1104,7 @@ CrossbarTraversal::backwardHopChoices(std::span<const BackwardResolveSource> sou
 }
 
 // Index direct reverse arcs for recursive transit through this Crossbar type.
-// Called by Docking::prepareBackwardTrace().
+// Called by RouteEndpoints::prepareBackwardTrace().
 // Each typed adjacency row contributes different reverse links to the destination masks.
 BackwardCrossbarMasks CrossbarTraversal::backwardMasks(const CBType &type)
 {
@@ -1651,7 +1161,7 @@ BackwardCrossbarMasks CrossbarTraversal::backwardMasks(const CBType &type)
 }
 
 // Visit direct CB arcs in typed numeric order until a candidate is accepted.
-// Called by DriverDockingSearch::next() and RouteRepair::RepairSuccessorSearch::visitSuccessors().
+// Called by ForwardJoinSearch::next() and RouteRepair::RepairSuccessorSearch::visitSuccessors().
 bool CrossbarTraversal::visitSuccessors(
     const fpga::CBType &cb, fpga::CBNodeNameType kind, int id,
     absl::FunctionRef<bool(fpga::CBNodeNameType, int)> visit)
@@ -1713,7 +1223,7 @@ bool isRoutableOutputLocal(const fpga::Tile &tile, int local)
 }
 
 // Visit every directed predecessor inside the Crossbar, stopping on acceptance.
-// Called by typed Grounding, reverse Docking, Moving reachability and input support checks.
+// Called by typed Grounding, reverse RouteEndpoints, Moving reachability and input support checks.
 // Reverse lookup must inspect the source rows containing this destination bit.
 bool CrossbarTraversal::predecessors(
     const CBType &cb, CBNodeNameType kind, int id,

@@ -17,7 +17,7 @@ struct RouteTileVisit
         const rtl::Net *previous;
 
         // Select the net for the current routing call.
-        // Called by RouteDesign::BlockingRouteRepair and standalone Repair.
+        // Called by RouteDesign::ActiveRouteRequest and standalone Repair.
         explicit Attempt(const rtl::Net *net)
             : previous(std::exchange(active_net, net))
         {
@@ -35,21 +35,21 @@ struct RouteTileVisit
     };
 
     // Check the current path's capacity before trying a physical Tile entrance.
-    // Called by the fast traces, Docking and RouteTileVisit().
+    // Called by the fast traces, RouteEndpoints and RouteTileVisit().
     static bool available(const fpga::Tile *tile)
     {
         return !tile || visits(*tile) < limit;
     }
 
     // Read the current net's entrance count at a Tile.
-    // Called by Docking joins and by available().
+    // Called by RouteEndpoints joins and by available().
     static uint8_t visits(const fpga::Tile &tile)
     {
         return tile.last_route_net == active_net ? tile.route_visits : 0;
     }
 
     // Count one entrance for the lifetime of its recursive call.
-    // Called by fast tracing, Docking and Repair at physical Tile boundaries.
+    // Called by fast tracing, RouteEndpoints and Repair at physical Tile boundaries.
     explicit RouteTileVisit(fpga::Tile *entered)
         : tile(entered), accepted(available(entered))
     {
@@ -67,7 +67,7 @@ struct RouteTileVisit
     }
 
     // Remove this entrance and recover any enclosing net's active count.
-    // Called when a fast, Docking or Repair path returns from a Tile.
+    // Called when a fast, RouteEndpoints or Repair path returns from a Tile.
     ~RouteTileVisit()
     {
         if (!tile || !accepted)

@@ -88,8 +88,7 @@ void source_input_preemption_regression(int mode) {
   }
   if (control_only) {
     const auto owners = fpga::findNetOwnersByNode(f.tile({6,0}), fpga::CB_NODE_SRC, 1504);
-    require(router.repair_restart_todo.empty() &&
-        std::ranges::any_of(owners, [&](const auto &owner) { return owner.net == victim; }),
+    require(std::ranges::any_of(owners, [&](const auto &owner) { return owner.net == victim; }),
         "Repair did not connect the displaced transit through its bypass");
   }
   require(router.route_stats.preempt_success>0,"reference did not actually preempt CE transit");

@@ -30,6 +30,9 @@ treats a disconnected downstream suffix as a completed source tree. A missing
 trunk with no queued repair still fails after Moving Trunks; an unsuccessful
 repair still follows normal fail-fast routing.
 
+A separate batch check starts with no trunk and verifies that an active Fanout
+hands off to Moving destinations without putting the connection back in Fanouts.
+
 Run with:
 
 ```sh

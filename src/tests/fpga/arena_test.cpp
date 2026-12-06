@@ -351,7 +351,7 @@ void nearby_source_routes_by_reverse_grounding()
     auto& device = fpga::Device::current();
     auto& source_tile = *device.getTile(1, 2);
     auto& target_tile = *device.getTile(6, 2);
-    // Keep the five-hop distance while giving Docking a single corridor.
+    // Keep the five-hop distance while giving RouteEndpoints a single corridor.
     // The dense arena's unrelated branches exercise the search cap instead.
     auto& cb = *source_tile.cb_type;
     const int east = encodeJump(1, 0, 0);
@@ -392,10 +392,10 @@ void nearby_source_routes_by_reverse_grounding()
 void routing_retries_parent_after_blocked_docking_endpoint()
 {
     require(pnr::shouldTryDocking(3, 2, 5) && pnr::shouldTryDocking(4, 5, 5),
-        "routing did not try Docking as soon as it entered the window");
+        "routing did not try RouteEndpoints as soon as it entered the window");
     require(pnr::shouldTryDocking(0, 4, 5) && pnr::shouldTryDocking(0, 5, 5) &&
             !pnr::shouldTryDocking(0, 6, 5) && !pnr::shouldTryDocking(1, 6, 5),
-        "routing skipped nearby source-local Docking or tried outside the window");
+        "routing skipped nearby source-local RouteEndpoints or tried outside the window");
 
     auto run_mode = [&](pnr::RouteDesign::RouteTaskMode mode, bool moving) {
         constexpr int width = 10;
@@ -1204,7 +1204,7 @@ void target_deadend_blocks_final_hop()
     }
 }
 
-// Verify Docking uses a free bypass and leaves occupied intermediate CBs alone.
+// Verify RouteEndpoints uses a free bypass and leaves occupied intermediate CBs alone.
 // Used by immediate_docking after the five-hop source control.
 void docking_preserves_occupied_transit()
 {
@@ -1381,25 +1381,25 @@ void docking_preserves_occupied_transit()
         const bool routed = router.routeNetTask(task);
         const bool should_route = free_alternative && !blocked_terminal;
         require(routed == should_route, std::format(
-                "Docking used the wrong completion: free={} blocked_terminal={} routed={}",
+                "RouteEndpoints used the wrong completion: free={} blocked_terminal={} routed={}",
                 free_alternative, blocked_terminal, routed));
         if (should_route)
             require(fpga::isRouteComplete(sink->wires.front()),
-                    "Docking did not publish its free bypass");
+                    "RouteEndpoints did not publish its free bypass");
         else
-            require(sink->wires.empty(), "failed Docking retained an unfinished suffix");
+            require(sink->wires.empty(), "failed RouteEndpoints retained an unfinished suffix");
         require(victim_sink->wires.front()[1].jump == shared.jump &&
                     fpga::isRouteComplete(victim_sink->wires.front()) &&
                     router.route_stats.preempt_success == 0 &&
                     router.pending_route_todo.empty(),
-                "Docking changed an occupied transit route");
+                "RouteEndpoints changed an occupied transit route");
         if (second_obstruction)
             require(fpga::isRouteComplete(second_sink->wires.front()),
-                    "Docking damaged the second transit owner");
+                    "RouteEndpoints damaged the second transit owner");
         if (shared_mode)
             require(fpga::isRouteComplete(sibling->wires.front()) &&
                         sibling->wires.front()[1].jump == shared.jump,
-                    "Docking changed a shared transit route");
+                    "RouteEndpoints changed a shared transit route");
         require(fpga::isRouteComplete(earlier->wires.front()) &&
                 device.getTile(10,8)->cb.src_busy.nodes.testBit(separate.jump) &&
                 earlier->tile->isPinNodeLeased(17),"preemption damaged an earlier sibling branch");
@@ -1631,216 +1631,7 @@ void routing_tasks_fail_fast(bool soft_only = false)
 // Verify stage failure behavior and the three view artifacts for a placed connection.
 // Called by the arena_test fail_fast and soft_failure_handoff selectors.
 
-void routing_gap_failure_boundaries()
-{
-    constexpr fpga::Coord start{4, 4}, far{18, 4};
-    constexpr int boundary = 258; // Arena east lane 2, a real numeric DST.
-    require(far.x - start.x > 5, "gap boundary is inside the center audit window");
-    for (int owner_case = 0; owner_case < 3; ++owner_case) {
-        auto tiles = resetArenaGrid(24, 10);
-        auto& device = fpga::Device::current();
-        ArenaDesign design;
-        auto* source = design.makeInst("gap_source", *device.getTile(2, 4));
-        auto* sink = design.makeInst("gap_sink", *device.getTile(20, 4));
-        auto* net = design.makeNet("gap_signal");
-        std::vector<rtl::Net*> nets{net};
-        auto pin = [](fpga::Coord coord, bool output) {
-            fpga::Wire wire;
-            wire.type = fpga::Wire::WIRE_TILE_PIN;
-            wire.from = wire.to = coord;
-            wire.local = output ? 16 : 17;
-            wire.setPinDirection(output ? fpga::TILE_PIN_OUTPUT : fpga::TILE_PIN_INPUT);
-            return wire;
-        };
-        auto hop = [&](int from, int to, bool source_hop, bool landing) {
-            fpga::Wire wire;
-            wire.from = {from, 4};
-            wire.to = {to, 4};
-            wire.local = source_hop ? 16 : boundary;
-            wire.jump = wire.dst = boundary;
-            wire.pos = source_hop ? 0 : 1;
-            wire.owns_landing = landing;
-            return wire;
-        };
-        auto lease = [&](const std::vector<fpga::Wire>& route) {
-            for (const auto& wire : route) {
-                if (wire.shared || wire.type == fpga::Wire::WIRE_GAP) continue;
-                auto* from = device.getTile(wire.from.x, wire.from.y);
-                if (wire.type == fpga::Wire::WIRE_TILE_PIN) {
-                    from->pin_state.leased_nodes.setBit(wire.local);
-                    continue;
-                }
-                if (wire.pos == 0) from->cb.local_busy.nodes.setBit(wire.local);
-                else if (wire.owns_dst) from->cb.dst_busy.nodes.setBit(wire.local);
-                from->cb.src_busy.nodes.setBit(wire.jump);
-                if (wire.owns_landing)
-                    device.getTile(wire.to.x, wire.to.y)->cb.dst_busy.nodes.setBit(wire.dst);
-            }
-        };
-        auto& retained = sink->wires.emplace_back();
-        retained = {pin({2, 4}, true), hop(2, 3, true, false),
-                    hop(3, 4, false, true)};
-        fpga::Wire gap;
-        gap.type = fpga::Wire::WIRE_GAP;
-        gap.from = start;
-        gap.to = far;
-        gap.from_node_type = gap.to_node_type = fpga::CB_NODE_DST;
-        gap.from_node = gap.to_node = boundary;
-        retained.push_back(gap);
-        lease(retained);
-        const size_t current_binding = fpga::attachNetRoute(
-            *net, *sink, 0, source, sink, "O", "I0", "gap_current");
-        fpga::registerNetRouteTiles(*net, retained, current_binding);
 
-        rtl::Net* far_net = nullptr;
-        rtl::Inst* far_sink = nullptr;
-        if (owner_case != 2) {
-            const bool sibling = owner_case == 1;
-            auto* far_source = sibling ? source :
-                design.makeInst("foreign_source", *device.getTile(16, 4));
-            far_sink = design.makeInst(sibling ? "sibling_sink" : "foreign_sink",
-                                       *device.getTile(21, 5));
-            far_net = sibling ? net : design.makeNet("foreign_signal");
-            if (!sibling) nets.push_back(far_net);
-            auto& owner_route = far_sink->wires.emplace_back();
-            if (sibling) {
-                owner_route.assign(retained.begin(), retained.begin() + 3);
-                for (auto& wire : owner_route) {
-                    wire.shared = true;
-                    wire.owns_landing = false;
-                }
-                for (int x = 4; x < 18; ++x) {
-                    auto wire = hop(x, x + 1, false, x == 17);
-                    if (x == 4) wire.owns_dst = false;
-                    owner_route.push_back(wire);
-                }
-            } else {
-                owner_route = {pin({16, 4}, true), hop(16, 17, true, false),
-                               hop(17, 18, false, true)};
-            }
-            lease(owner_route);
-            const size_t binding = fpga::attachNetRoute(*far_net, *far_sink, 0,
-                far_source, far_sink, "O", "I0",
-                sibling ? "far_sibling" : "far_foreign");
-            fpga::registerNetRouteTiles(*far_net, owner_route, binding);
-        }
-        auto audit = [&] {
-            for (auto* tile : tiles) {
-                std::ostringstream out;
-                const auto state = fpga::auditTileCongestion(*tile, out, nets);
-                require(!state.orphan_leases && !state.missing_leases &&
-                            !state.missing_registrations && !state.stale_registrations &&
-                            !state.conflicting_driver_nodes,
-                        "invalid gap boundary ownership: " + out.str());
-            }
-        };
-        audit();
-        pnr::RouteDesign router;
-        router.fpga = &device;
-        router.fpga_width = 24;
-        router.fpga_height = 10;
-        router.indexSourceRoute(net, source, "O");
-        if (far_net && far_net != net)
-            router.indexSourceRoute(far_net, far_net->routes[0].from, "O");
-        struct Snapshot {
-            fpga::CBState cb;
-            NodeMask pins;
-            std::vector<fpga::Tile::RoutedBinding> bindings;
-        };
-        std::vector<Snapshot> before;
-        for (auto* tile : tiles)
-            before.push_back({tile->cb, tile->pin_state.leased_nodes,
-                              tile->routed_bindings});
-        const auto retained_before = retained;
-        const auto owner_before = far_sink ? far_sink->wires[0] : std::vector<fpga::Wire>{};
-        pnr::RouteDesign::RouteTask task{
-            source, sink, net, "O", "I0", "gap_current"};
-        task.failure_coord = start;
-        char directory[] = "/tmp/scalepnr-gap-boundary-XXXXXX";
-        require(mkdtemp(directory) != nullptr, "cannot create gap diagnostic directory");
-        setenv("SCALEPNR_FAILURE_ARTIFACT_DIR", directory, 1);
-        router.failRouting(&task, "gap boundary diagnostic",
-                           fpga::CB_NODE_DST, boundary, false);
-        unsetenv("SCALEPNR_FAILURE_ARTIFACT_DIR");
-        std::ifstream input(std::filesystem::path(directory) / "routing_failure.txt");
-        const std::string report((std::istreambuf_iterator<char>(input)), {});
-        auto boundary_line = [&](const char* role) {
-            const auto begin = report.find(std::string("GAP_BOUNDARY role=") + role);
-            require(begin != std::string::npos,
-                    std::string("failure report omitted gap ") + role + " boundary");
-            return report.substr(begin, report.find('\n', begin) - begin);
-        };
-        require(report.find("failure_mode=soft") != std::string::npos,
-                "gap diagnostic did not use a soft failure");
-        require(report.contains("\nfailure_coord=4,4\n") &&
-                    report.contains("\nimage_coord=11,4\n") &&
-                    report.contains("\ntiles=100\n"),
-                "GAP rendering did not center its 10 by 10 view between the two boundaries");
-        const auto png_path = std::filesystem::path(directory) / "routing_failure3.png";
-        png_image image{};
-        image.version = PNG_IMAGE_VERSION;
-        const bool readable = png_image_begin_read_from_file(&image, png_path.string().c_str());
-        const bool full_size = image.width == 5120 && image.height == 5120;
-        png_image_free(&image);
-        require(readable && full_size, "GAP rendering did not write a 5120 by 5120 PNG");
-        const auto first = boundary_line("start");
-        const auto second = boundary_line("end");
-        require(first.find("coord=(4,4)") != std::string::npos &&
-                    first.find("node_type=DST") != std::string::npos &&
-                    first.find("node=258") != std::string::npos &&
-                    first.find("ownership=same_source") != std::string::npos &&
-                    first.find("owner=gap_current") != std::string::npos,
-                "gap start did not prove its same-source owner");
-        const char* relation = owner_case == 0 ? "foreign" :
-                               owner_case == 1 ? "same_source" : "free";
-        const char* owner = owner_case == 0 ? "far_foreign" :
-                            owner_case == 1 ? "far_sibling" : "none";
-        require(second.find("coord=(18,4)") != std::string::npos &&
-                    second.find("node_type=DST") != std::string::npos &&
-                    second.find("node=258") != std::string::npos &&
-                    second.find(std::string("ownership=") + relation) != std::string::npos &&
-                    second.find(std::string("owner=") + owner) != std::string::npos,
-                "gap far boundary did not distinguish owner from free space");
-        for (size_t i = 0; i < tiles.size(); ++i) {
-            const auto& current = *tiles[i];
-            const auto& saved = before[i];
-            require(current.cb.src_busy.nodes == saved.cb.src_busy.nodes &&
-                        current.cb.dst_busy.nodes == saved.cb.dst_busy.nodes &&
-                        current.cb.joint_busy.nodes == saved.cb.joint_busy.nodes &&
-                        current.cb.local_busy.nodes == saved.cb.local_busy.nodes &&
-                        current.pin_state.leased_nodes == saved.pins &&
-                        current.routed_bindings.size() == saved.bindings.size() &&
-                        std::equal(current.routed_bindings.begin(),
-                                   current.routed_bindings.end(), saved.bindings.begin(),
-                                   [](const auto& a, const auto& b) {
-                                       return a.net == b.net && a.route_id == b.route_id;
-                                   }),
-                    "soft gap diagnostic changed leases or route registrations");
-        }
-        auto same_route = [](const std::vector<fpga::Wire>& a,
-                             const std::vector<fpga::Wire>& b) {
-            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
-                [](const auto& left, const auto& right) {
-                    return left.type == right.type && left.from == right.from &&
-                        left.to == right.to && left.local == right.local &&
-                        left.jump == right.jump && left.dst == right.dst &&
-                        left.from_node_type == right.from_node_type &&
-                        left.from_node == right.from_node &&
-                        left.to_node_type == right.to_node_type &&
-                        left.to_node == right.to_node && left.shared == right.shared &&
-                        left.owns_dst == right.owns_dst &&
-                        left.owns_landing == right.owns_landing;
-                });
-        };
-        require(same_route(retained, retained_before) &&
-                    (!far_sink || same_route(far_sink->wires[0], owner_before)) &&
-                    net->routes.size() == (owner_case == 1 ? 2u : 1u) &&
-                    (!far_net || far_net == net || far_net->routes.size() == 1),
-                "soft gap diagnostic changed retained route bindings");
-        audit();
-        std::filesystem::remove_all(directory);
-    }
-}
 // Check GAP boundary ownership, its centered failure image and the unchanged live route.
 // Called by arena_test for the routing_gap_failure_boundaries regression.
 
@@ -1874,10 +1665,7 @@ int main(int argc, char** argv)
             routing_tasks_fail_fast(std::string(argv[1]) == "soft_failure_handoff");
             return EXIT_SUCCESS;
         }
-        if (argc == 2 && std::string(argv[1]) == "gap_failure_boundaries") {
-            routing_gap_failure_boundaries();
-            return EXIT_SUCCESS;
-        }
+
         takeoff_preemption_filters_exact_source_before_owner_policy();
         failed_uncommitted_hop_reports_downstream_congestion();
         fanout_tries_low_capacity_fork_after_preferred_forks_fail(1);

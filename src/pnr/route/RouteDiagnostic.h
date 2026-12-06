@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "Docking.h"
+#include "RouteEndpoints.h"
 #include "RouteMoving.h"
 #include "RoutePreemption.h"
 #include "Device.h"
@@ -350,7 +350,7 @@ class PackingTrace
     std::ofstream &replay;
 };
 
-// Opt-in diagnostic scope shared by Generic, Fanout and Docking routines.
+// Opt-in diagnostic scope shared by Generic, Fanout and RouteEndpoints routines.
 // No history is retained in normal routing. Repeated unchanged Tile snapshots
 // Explicit blocked events refer to their first snapshot; numeric edge traces
 // request snapshots only when state changes. Every rejected edge is printed.
@@ -797,8 +797,8 @@ enum class RouteSearchEngine : std::size_t
 {
     trace_backward,
     trace_forward,
-    docking_forward,
-    docking_backward,
+    forward_join,
+    backward_join,
     repair_fast,
     repair_full,
     moving_destination,
@@ -810,8 +810,8 @@ inline constexpr auto route_search_engine_count =
     static_cast<std::size_t>(RouteSearchEngine::count);
 
 inline constexpr std::array<std::string_view, route_search_engine_count>
-    route_search_engine_names{"trace_backward", "trace_forward", "docking_forward",
-                              "docking_backward", "repair_fast", "repair_full",
+    route_search_engine_names{"trace_backward", "trace_forward", "forward_join",
+                              "backward_join", "repair_fast", "repair_full",
                               "moving_destination", "moving_trunk"};
 
 using RouteSearchCounts = std::array<std::uint64_t, route_search_engine_count>;
@@ -822,10 +822,10 @@ inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
     route_search_expansions{};
 
 // Count each expansion in the corresponding routing engine.
-// Called by Docking::TerminalSearch::trace(), DriverDockingSearch::next(),
-// DriverDockingSearch::visitBlockedJumps(), RouteRepair::visitGapHop(), RouteRepair::searchFromDriver(),
+// Called by RouteEndpoints::TerminalSearch::trace(), ForwardJoinSearch::next(),
+// ForwardJoinSearch::visitBlockedJumps(), RouteRepair::visitGapHop(), RouteRepair::searchFromDriver(),
 // TraceRouteBackward::next(), TraceRouteForward::next(),
-// dockGroundingFromSink(), dockPrivateInputInTile(), repairThroughContinuedTakeoff(), routeBackwardToTakeoff()
+// reverseFastSearchToAnchor(), dockPrivateInputInTile(), repairThroughContinuedTakeoff(), routeBackwardToTakeoff()
 // and visitTypedGroundingEntries().
 inline void countRouteSearchExpansion(RouteSearchEngine engine)
 {

@@ -252,18 +252,7 @@ previewNetRouteCuts(const std::vector<NetRouteRef> &victims,
                     const std::vector<RouteCutNode> &cuts,
                     bool preserve_downstream = false,
                     OwnershipQueryWork *work = nullptr);
-// Preflight every dependent binding, trim them all, then release orphaned resources.
-// Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff(), with calls in Mesh.cpp,
-// basic_grounding_detour.cpp, destination_direct_move.cpp, fanout_docking_owner.cpp, fanout_gap_replay.cpp,
-// fanout_shared_terminal_gap.cpp, grounding_preemption.cpp, lease_release_owner_work.cpp,
-// moving_foreign_victim.cpp, moving_preemption_cycle.cpp, moving_test.cpp, partial_preemption.cpp,
-// source_fallback_precedence.cpp and truncated_shared_prefix.cpp.
-//
-// Unaffected branches and surviving prefix leases remain intact.
-bool unrouteNetRoutesFromNodes(const std::vector<NetRouteRef> &victims,
-                               const std::vector<RouteCutNode> &cuts,
-                               bool preserve_downstream = false,
-                               OwnershipQueryWork *release_work = nullptr);
+
 
 // Opt-in history for an exact RTL net (SCALEPNR_ROUTE_HISTORY_NET). Records
 // complete before/after route trees, including the task causing preemption.
@@ -350,7 +339,7 @@ size_t retargetNetRouteSourceBindings(rtl::Net &net, rtl::Inst *old_from,
                                       rtl::Inst *new_from,
                                       const std::string &new_from_port);
 // Register the route's Tile ownership starting with its first fragment.
-// Called by RouteDesign::BlockingRouteRepair::constRepair(), RouteDesign::sinkMoving(),
+// Called by RouteDesign::ActiveRouteRequest::constRepair(), RouteDesign::sinkMoving(),
 // RouteDesign::driverMoving(), RouteDesign::routeDistributedLocalTask(),
 // RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
 // RouteDesign::tryCompleteMovingSourcePrefix(), RouteRepair::repairFromSource(),
@@ -554,7 +543,7 @@ namespace pnr
 using RoutingNode = std::tuple<int, int, int, int>;
 
 // Validate one bounded Grounding completion and preview every required cut.
-// Exact nodes may not repeat, while Tile visits count only the Docking tail.
+// Exact nodes may not repeat, while Tile visits count only the RouteEndpoints tail.
 struct GroundingReplacement
 {
     std::span<const RoutingNode> prefix;
@@ -627,19 +616,19 @@ bool commitPreparedRouteWithPreemption(
 namespace pnr
 {
 
-struct DockingLocalNode;
+struct LocalEndpointNode;
 
 // Inspect the leases and foreign transit owners of a mandatory local path.
-// Called by RouteDesign::BlockingRouteRepair::constRepair(), RouteDesign::routeDistributedLocalTask(),
+// Called by RouteDesign::ActiveRouteRequest::constRepair(), RouteDesign::routeDistributedLocalTask(),
 // distributedLocalNodeAvailable() and proveConstCanUseOtherWay().
 NodeMask &leasedLocalRouteNodes(fpga::Tile &tile, fpga::CBNodeNameType type);
 // Check whether the specified net exclusively owns this local routing node.
 // Called by RouteDesign::routeDistributedLocalTask() and distributedLocalNodeAvailable().
-bool localRouteNodeOwnedByNet(fpga::Tile &tile, const DockingLocalNode &node,
+bool localRouteNodeOwnedByNet(fpga::Tile &tile, const LocalEndpointNode &node,
                               const rtl::Net &net);
 // Check a distributed local path uses a free or same-net node.
 // Called by findDistributedLocalPath().
-bool distributedLocalNodeAvailable(fpga::Tile &tile, const DockingLocalNode &node,
+bool distributedLocalNodeAvailable(fpga::Tile &tile, const LocalEndpointNode &node,
                                    const rtl::Net &net);
 
 } // namespace pnr
