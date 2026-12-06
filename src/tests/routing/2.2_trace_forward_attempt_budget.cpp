@@ -165,6 +165,11 @@ void case22AttemptBudget()
             "typed endpoint search accepted a result after its root deadline");
     delay_typed = false;
     require(pnr::fastSearch(endpoint, root), "a new typed endpoint search inherited the previous timeout");
+    auto nested_endpoint = endpoint;
+    nested_endpoint.dst_callback_runs_nested_search = true;
+    delay_typed = true;
+    require(pnr::fastSearch(nested_endpoint, root),
+            "the typed ingress timer counted a separate backward trace");
 
     mesh.audit();
     mesh.router.route_stage_failed = false;

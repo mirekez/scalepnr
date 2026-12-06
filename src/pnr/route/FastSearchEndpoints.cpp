@@ -3016,8 +3016,16 @@ bool RouteEndpoints::TerminalSearch::run(
     const auto &device = fpga::Device::current();
     const int local_link_range = std::max(device.size_width, device.size_height);
     const TypedGroundingSearch search{
-        target.coord, local_link_range, &index, enter_path, can_follow, exhausted,
-        true, false, stop_learning, &reserved_terminal_joints};
+        .target = target.coord,
+        .radius = local_link_range,
+        .incoming = &index,
+        .enter = enter_path,
+        .available = can_follow,
+        .exhausted = exhausted,
+        .stopped = stop_learning,
+        .root_reserved_joints = &reserved_terminal_joints,
+        .dst_callback_runs_nested_search = true,
+    };
     const bool joined = fastSearch(search, {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr});
     if (!joined && result.success)
     {

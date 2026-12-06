@@ -172,6 +172,7 @@ struct TypedGroundingSearch
     const NodeMask *root_reserved_joints = nullptr;
     uint8_t unleased_target_visits = 0;
     bool check_joint_deadends = true;
+    bool dst_callback_runs_nested_search = false;
 };
 
 // Numeric connectivity helpers used by transit, RouteEndpoints and Repair.

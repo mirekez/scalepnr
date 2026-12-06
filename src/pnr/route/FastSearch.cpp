@@ -738,7 +738,14 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
     if (!entrance.accepted)
         return false;
     bool found_dst = current.type == CB_NODE_DST;
-    const SearchStep step = search.enter(path);
+    const SearchStep step = [&]
+    {
+        const RouteSearchBudget::Pause pause{
+            found_dst && search.dst_callback_runs_nested_search ? &budget : nullptr};
+        return search.enter(path);
+    }();
+    // Give the visitor its own time when it starts a new backward trace.
+    // Called when this typed search offers a node to its caller.
     if (step == SearchStep::done)
         return true;
     if (step == SearchStep::stop)
