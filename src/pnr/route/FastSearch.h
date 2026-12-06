@@ -431,7 +431,8 @@ ForwardSearchMasks forwardSearchMasks(const fpga::CBType &type,
 // Called by RouteRepair::searchGap(), RouteRepair::joinGapBackward() and fastSearch().
 bool fastSearch(const ForwardRouteSearch &search, const SearchPosition &position,
                 const SearchJump *proof = nullptr, bool replaying = false,
-                bool *timed_out = nullptr);
+                bool *timed_out = nullptr, RouteSearchBudget *shared_budget = nullptr,
+                bool direct_only = false);
 
 // Build an ordering-only state that can expose leased sources to preemption checks.
 // No in-tree callers.

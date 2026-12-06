@@ -238,6 +238,10 @@ Forward and backward transit try direct JUMPs first and increase the path depth 
      or follows an available Takeoff from a LOCAL. More than five Tiles away
      on either axis, `fastSearch()` ranks direct exits and exits through one
      JOINT or LOCAL. Within five Tiles on both axes, use item 6.1.
+     For a retained SRC in Moving Fanouts, try up to four direct JUMPs
+     from the current and earlier retained DSTs before the deeper search.
+     Follow already routed jumps of the same signal and keep the retained
+     prefix leased until a bridge succeeds.
    5.3. **Preserve other bus drivers.** Repair releases bindings for the
      failed physical driver and leaves other bits' drivers and cuts owned.
    5.4. **Identify the cut at a deadline.** While the GAP search runs, the
@@ -255,7 +259,9 @@ Forward and backward transit try direct JUMPs first and increase the path depth 
      connect an available DST through the Crossbar to the retained SRC or
      LOCAL. For a single compatible DST, the reverse search can follow its
      incoming JUMPs to the forward search or to an exact same-source segment.
-     Repair gives each selected pair of GAP boundaries its own root allowance.
+     Moving Fanouts shares one time and state allowance for the direct pass and
+     deeper search of the same retained SRC GAP. Other GAP searches give each
+     selected pair of boundaries its own root allowance.
      Replay checks the owner, resolved destination and active path for
      every shared departure. A forward root that times out throws a hard
      routing failure and aborts the stage.
