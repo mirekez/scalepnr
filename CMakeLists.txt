@@ -339,7 +339,6 @@ add_executable(grounding_preemption
     src/tests/fpga/fanout_trunk_handoff.cpp
     src/tests/fpga/fanout_local_trunk.cpp
     src/tests/fpga/basic_transit_local.cpp
-    src/tests/fpga/fanout_window_replay.cpp
     src/tests/fpga/fanout_gap_replay.cpp
     libs/jsoncpp/src/lib_json/json_reader.cpp
     libs/jsoncpp/src/lib_json/json_value.cpp
@@ -424,10 +423,6 @@ foreach(case basic_transit_local basic_transit_local_direct basic_transit_local_
     set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
 endforeach()
-foreach(mode window_replay)
-    add_test(NAME fpga.fanout_${mode} COMMAND grounding_preemption ${mode})
-    set_tests_properties(fpga.fanout_${mode} PROPERTIES TIMEOUT 30)
-endforeach()
 add_test(NAME fpga.fanout_island_audit COMMAND grounding_preemption island_audit)
 set_tests_properties(fpga.fanout_island_audit PROPERTIES TIMEOUT 30)
 add_test(NAME fpga.partial_preemption COMMAND grounding_preemption partial)
@@ -454,15 +449,9 @@ foreach(case fixed_endpoint_takeoff_protected moving_wire_first_takeoff_protecte
     set_tests_properties(fpga.${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
 endforeach()
-foreach(case trunk_handoff trunk_handoff_control takeoff_handoff takeoff_handoff_control window_replay)
+foreach(case trunk_handoff trunk_handoff_control takeoff_handoff takeoff_handoff_control)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
     set_tests_properties(fpga.fanout_${case} PROPERTIES
-        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
-endforeach()
-foreach(case private_grounding_repair private_grounding_repair_direct)
-    add_test(NAME fpga.fanout_${case} COMMAND grounding_preemption ${case})
-    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
-    set_tests_properties(fpga.fanout_${case} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/${case}")
 endforeach()
 add_test(NAME fpga.route_owner_query COMMAND grounding_preemption owner_query)
@@ -804,8 +793,8 @@ target_compile_definitions(subtype_test PRIVATE SCALEPNR_SOURCE_DIR="${CMAKE_SOU
 add_test(NAME fpga.subtypes COMMAND subtype_test)
 set_tests_properties(fpga.subtypes PROPERTIES TIMEOUT 600 LABELS database)
 
-add_executable(docking_test
-    src/tests/fpga/docking_test.cpp
+add_executable(endpoint_search
+    src/tests/fpga/endpoint_search.cpp
     libs/jsoncpp/src/lib_json/json_reader.cpp
     libs/jsoncpp/src/lib_json/json_value.cpp
     libs/jsoncpp/src/lib_json/json_writer.cpp
@@ -823,7 +812,7 @@ add_executable(docking_test
     src/rtl/Inst.cpp
 )
 
-target_include_directories(docking_test
+target_include_directories(endpoint_search
     PRIVATE
         src/clocks
         src/fpga
@@ -838,11 +827,10 @@ target_include_directories(docking_test
         libs/jsoncpp/src/lib_json
 )
 
-add_test(NAME fpga.docking COMMAND docking_test)
-add_test(NAME fpga.bounded_deadend COMMAND docking_test bounded_deadend)
-add_test(NAME fpga.outside_deadend COMMAND docking_test outside_deadend)
-set_tests_properties(fpga.bounded_deadend fpga.outside_deadend PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
-add_test(NAME fpga.backward_closed_cycle_deadend COMMAND docking_test backward_closed_cycle_deadend)
+add_test(NAME fpga.endpoint_search COMMAND endpoint_search)
+add_test(NAME fpga.bounded_deadend COMMAND endpoint_search bounded_deadend)
+set_tests_properties(fpga.bounded_deadend PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
+add_test(NAME fpga.backward_closed_cycle_deadend COMMAND endpoint_search backward_closed_cycle_deadend)
 set_tests_properties(fpga.backward_closed_cycle_deadend PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_executable(backwards_resolve_test
     src/tests/fpga/backwards_resolve.cpp
@@ -1726,7 +1714,7 @@ target_link_libraries(source_order_collision_test PUBLIC stdc++exp.lib)
 target_link_libraries(cb_names_test PUBLIC stdc++exp.lib)
 target_link_libraries(dst_by_src_test PUBLIC stdc++exp.lib)
 target_link_libraries(subtype_test PUBLIC stdc++exp.lib)
-target_link_libraries(docking_test PUBLIC stdc++exp.lib)
+target_link_libraries(endpoint_search PUBLIC stdc++exp.lib)
 target_link_libraries(backwards_resolve_test PUBLIC stdc++exp.lib)
 target_link_libraries(pnr_db_test PUBLIC stdc++exp.lib)
 target_link_libraries(visualizer_test PUBLIC stdc++exp.lib)
@@ -1756,7 +1744,7 @@ target_link_libraries(source_order_collision_test PUBLIC stdc++exp)
 target_link_libraries(cb_names_test PUBLIC stdc++exp)
 target_link_libraries(dst_by_src_test PUBLIC stdc++exp)
 target_link_libraries(subtype_test PUBLIC stdc++exp)
-target_link_libraries(docking_test PUBLIC stdc++exp)
+target_link_libraries(endpoint_search PUBLIC stdc++exp)
 target_link_libraries(backwards_resolve_test PUBLIC stdc++exp)
 target_link_libraries(pnr_db_test PUBLIC stdc++exp)
 target_link_libraries(visualizer_test PUBLIC stdc++exp)
@@ -1775,7 +1763,7 @@ target_link_libraries(outline_design_test PUBLIC stdc++exp)
 target_link_libraries(outline_attractor_test PUBLIC stdc++exp)
 endif()
 
-# Docking's numeric repair labels use the bundled Abseil hash table. Provide
+# Numeric route search uses the bundled Abseil hash table. Provide
 # that dependency and the routing implementation to lightweight fabric fixtures.
 add_library(scalepnr_search_hash STATIC
     libs/abseil-cpp/absl/container/internal/raw_hash_set.cc

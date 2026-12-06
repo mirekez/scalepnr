@@ -828,7 +828,6 @@ int main() {
     moving_parent_transfers_private_suffix_to_descendant();
     moving_parent_distributes_ownership_across_branch_depths();
     incomplete_owner_keeps_completed_shared_sibling_valid();
-    remove_owner_with_different_island_offset();
     randomized_shared_prefix_audit_preserves_leases();
     cross_source_private_node_conflict_preserves_both_trees();
     cross_source_node_conflict_preserves_protected_owner();

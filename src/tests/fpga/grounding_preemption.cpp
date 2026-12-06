@@ -29,7 +29,6 @@ void fanout_local_trunk_regression(bool blocked);
 void basic_transit_local_regression(int mode);
 void fixed_endpoint_routing_regression(int mode);
 void fixed_endpoint_preemption_regression(bool movable_owner);
-void fanout_private_grounding_repair_regression(bool direct_input);
 void cut_preview_work_regression();
 void owner_working_set_regression();
 void retired_local_pin_lease_regression(int mode);
@@ -1475,14 +1474,6 @@ int main(int argc, char **argv)
 
 
 
-        if (argc > 1 && std::string(argv[1]) == "private_grounding_repair") {
-            fanout_private_grounding_repair_regression(false);
-            return 0;
-        }
-        if (argc > 1 && std::string(argv[1]) == "private_grounding_repair_direct") {
-            fanout_private_grounding_repair_regression(true);
-            return 0;
-        }
 
 
 

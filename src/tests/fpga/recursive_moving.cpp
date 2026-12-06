@@ -186,7 +186,7 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
     bool present;
     Profile():present(std::getenv("SCALEPNR_PROFILE_REPAIR")!=nullptr) {
       if(present)old=std::getenv("SCALEPNR_PROFILE_REPAIR");
-      setenv("SCALEPNR_PROFILE_REPAIR","1",1); fpga::resetRepairStatistics();
+      setenv("SCALEPNR_PROFILE_REPAIR","1",1);
     }
     ~Profile(){if(present)setenv("SCALEPNR_PROFILE_REPAIR",old.c_str(),1);else unsetenv("SCALEPNR_PROFILE_REPAIR");}
   } profile;
@@ -275,7 +275,6 @@ void recursive_moving_inputs(bool destination, bool binding_only, bool disconnec
   check(router.moving_input_cells.empty(),"recursive movement left an active parent");
   check(!router.moving_trunks_stage,"nested source move leaked its stage to the parent");
   // No input/output connection may be proved by a broad graph search in Moving.
-  const auto &work=fpga::repairStatistics();
 }
 // Check that recursive source and destination moves finish each incident input or stop on the disconnected grandchild.
 // Used by the six recursive Moving cases in moving_test.

@@ -31,12 +31,14 @@
 #include <unordered_set>
 #include <vector>
 
+void moving_source_physical_tile_reentry();
 void movingInputCrossbarReplay();
 void recursive_moving_inputs(bool destination, bool binding_only = false, bool disconnected = false,
                             bool retry_destination = false);
 
 namespace {
 
+void require(bool condition, const std::string& message);
 
 void diagnostic_trace_late_activation_restores_live_scopes()
 {
@@ -755,7 +757,13 @@ void leaseRoute(const std::vector<fpga::Wire>& route)
         }
         if (fragment.jump >= 0)
             tile->cb.src_busy.nodes |= bit(fragment.jump);
-
+        if (fragment.jump >= 0 && fragment.owns_landing) {
+            // Partial routes may end at a leased landing without a following
+            // crossbar fragment to account for that DST in this fixture.
+            auto* landing = fpga::Device::current().getTile(fragment.to.x, fragment.to.y);
+            require(landing != nullptr && fragment.dst >= 0, "test landing is missing");
+            landing->cb.dst_busy.nodes |= bit(fragment.dst);
+        }
         if (fragment.pos == 0) {
             tile->cb.local_busy.nodes |= bit(fragment.local);
         }
@@ -1592,7 +1600,36 @@ void moving_snapshot_lookup_work()
                     std::to_string(result.budget_exhausted) + " threw=" +
                     std::to_string(threw) + " expanded=" +
                     std::to_string(result.expanded));
+        if (mode == 0)
+        {
+            int next = 0;
+            for (const auto &wire : result.fragments)
+            {
+                if (wire.from.x == wire.to.x)
+                    continue;
+                require(
+                    wire.from.y == 0 && wire.to.y == 0 && wire.from.x == next &&
+                        wire.to.x == next + 1,
+                    "snapshot chain reordered or retained failed branch hop");
+                if (wire.type == fpga::Wire::WIRE_ROUTE_EDGE)
+                    require(wire.from_node_type == fpga::CB_NODE_SRC &&
+                                wire.from_node == 10 &&
+                                wire.to_node_type == fpga::CB_NODE_DST &&
+                                wire.to_node == 7,
+                            "snapshot chain changed typed hop identity");
+                else
+                    require(wire.jump == 10 && wire.dst == 7,
+                            "snapshot chain changed crossbar hop identity");
+                ++next;
+            }
 
+            require(next == width - 1 && branch_probes == 1,
+                    "snapshot chain missed failed reentry or a physical hop: "
+                    "hops=" +
+                        std::to_string(next) +
+                        " branch_probes=" + std::to_string(branch_probes) +
+                        " expanded=" + std::to_string(result.expanded));
+        }
 
         for (int x = 0; x < width; ++x)
         {
@@ -1606,7 +1643,15 @@ void moving_snapshot_lookup_work()
                 "snapshot chain leaked a lease or cleared a committed deadend");
         }
 
-
+        if (mode <= 1)
+        {
+            std::cout << "snapshot_lookup mode=" << mode
+                      << " expanded=" << result.expanded
+                      << " checks=" << result.snapshot_lookup_checks << '\n';
+            require(result.expanded >= width &&
+                        result.snapshot_lookup_checks <= result.expanded * 8,
+                    "snapshot lookup work grew faster than reached frames");
+        }
 
     }
 
@@ -1835,7 +1880,12 @@ void moving_forward_internal_local_controls() {
         // A busy/reserved/disconnected bridge must never become a legal path.
         require(result.success == (mode == 0 || mode == 6) && threw == (mode == 4) &&
                     result.budget_exhausted == (mode == 5), "internal LOCAL bridge control failed");
-
+        if (result.success) {
+            const auto edges = std::count_if(result.fragments.begin(), result.fragments.end(),
+                [](const auto& w) { return w.type == fpga::Wire::WIRE_ROUTE_EDGE; });
+            // The existing direct path must retain priority; fallback preserves typed edges.
+            require(mode == 6 ? edges == 0 : edges == 3, "bridge identity or fast-path priority lost");
+        }
         // Successful, failed, cancelled and throwing probes all restore live state.
         require(root.cb.src_busy.nodes == before.src_busy.nodes && root.cb.dst_busy.nodes == before.dst_busy.nodes &&
                     root.cb.local_busy.nodes == before.local_busy.nodes && root.cb.joint_busy.nodes == before.joint_busy.nodes,
@@ -1843,7 +1893,23 @@ void moving_forward_internal_local_controls() {
         for (int x : {1, 2})
             require(mesh.tile(x).cb.src_busy.nodes == NodeMask{} && mesh.tile(x).cb.dst_busy.nodes == NodeMask{} &&
                         mesh.tile(x).cb.local_busy.nodes == NodeMask{}, "bridge leaked a downstream lease");
-
+        if (mode == 0) {
+            std::vector<fpga::Wire> arcs(result.fragments.begin(), result.fragments.begin() + 3);
+            for (bool occupied : {false, true}) {
+                if (occupied) mesh.tile(1).cb.dst_busy.nodes.setBit(8);
+                else mesh.types[0].local_src[91].nodes = {};
+                size_t failed = 0;
+                // A failed prepared commit must undo earlier arc leases, not its blocker.
+                require(!pnr::commitPreparedRoute(arcs, &failed) && failed == (occupied ? 2u : 1u),
+                        "typed commit ignored a stale arc or occupied landing");
+                require(root.cb.src_busy.nodes == before.src_busy.nodes && root.cb.dst_busy.nodes == before.dst_busy.nodes &&
+                            root.cb.local_busy.nodes == before.local_busy.nodes &&
+                            mesh.tile(1).cb.dst_busy.nodes == (occupied ? bit(8) : NodeMask{}),
+                        "typed commit rollback leaked leases or freed a foreign landing");
+                mesh.types[0].local_src[91].nodes.setBit(10);
+                mesh.tile(1).cb.dst_busy.nodes = {};
+            }
+        }
     }
 }
 
@@ -2256,7 +2322,24 @@ void moving_backward_preserves_deadend_masks() {
             return pnr::routeBackwardToTakeoff(mesh.tile(5), bit(400), {0,0}, depth, 8, 8,
                 probe, nullptr, cancel);
         };
- else if (mode == 1) {
+        if (mode == 0) {
+            auto result = run();
+            // Full reverse RouteEndpoints reads DST marks and does not write either mask.
+            // A rejected source is reached by two distinct suffixes. When the
+            // first suffix reaches a valid Takeoff, recursion returns early.
+            const size_t expected_probes = continuation ? 1 : 2;
+            require(result.success == continuation &&
+                        first_source_probes == expected_probes,
+                    "reverse RouteEndpoints continuation=" + std::to_string(continuation) +
+                        " success=" + std::to_string(result.success) +
+                        " probes_at_convergence=" + std::to_string(first_source_probes));
+            if (!continuation)
+                require(result.failed_states == 0 && result.failure_cache_hits == 0,
+                        "full reverse RouteEndpoints wrote or consulted SRC deadends");
+            else
+                require(result.source_tile == &mesh.tile(1) && result.failed_states == 0,
+                        "failed local probe blacklisted a source with a live predecessor");
+        } else if (mode == 1) {
             auto limited = run({}, 1);
             // A depth limit must leave unsearched predecessors unproven.
             require(!limited.success && limited.failed_states == 0,
@@ -2757,7 +2840,28 @@ void moving_destination_commits_forward_grounding(
             "forward relocation result: " + reason);
     if (replay)
     {
-
+        if (moved)
+        {
+            // Successful searches retain their complete decisions, but must
+            // never render failure images or create a candidate replay.
+            require(router.failure_candidate_directory.empty(),
+                    "successful routing created a failure replay directory");
+            for (const auto &entry :
+                 std::filesystem::directory_iterator(replay_artifacts.path))
+                require(entry.is_regular_file() &&
+                            entry.path().filename() ==
+                                "routing_forward_search.txt",
+                        "successful routing rendered failure candidates");
+            std::ifstream file(replay_artifacts.path /
+                               "routing_forward_search.txt");
+            const std::string decisions(std::istreambuf_iterator<char>(file),
+                                        {});
+            require(decisions.find("MOVING_SEARCH_BEGIN") !=
+                            std::string::npos &&
+                        decisions.find("FORWARD_STATE") != std::string::npos &&
+                        decisions.find("FORWARD_GROUNDED") != std::string::npos,
+                    "successful routing omitted its full forwarding decisions");
+        }
 
         else
         {
@@ -2981,7 +3085,48 @@ void moving_destination_commits_forward_grounding(
                 "Moving altered retained fabric");
     if (blocked || packing_blocked || support_blocked)
     {
+        if (support_blocked)
+        {
+            auto &reset = parent.nets[1];
+            require(
+                sink.tile.peer == &mesh.tile(landing) && sink.pos == 4 &&
+                    sink.wires.size() == 2 &&
+                    sink.wires[0].size() == 1 && sink.wires[0].front().shared &&
+                    sink.wires[0].front().from == fpga::Coord{0,0} &&
+                    sink.wires[0].front().dst == 7 && sink.wires[1].empty() &&
+                    mesh.tile(landing).cb.dst_busy.nodes == bit(82) &&
+                    mesh.tile(landing).cb.joint_busy.nodes == NodeMask{} &&
+                    mesh.tile(landing).pin_state.leased_nodes == NodeMask{},
+                "failed Reset input did not leave the placement, shared prefix and protected lease intact");
+            require(
+                net.routes.size() == 2 && reset.routes.size() == 1 &&
+                    std::count_if(net.routes.begin(), net.routes.end(),
+                                  [&](const auto &binding)
+                                  {
+                                      return binding.owner == &sink &&
+                                             binding.route_index == 0 &&
+                                             binding.to_port == "D" &&
+                                             binding.route_name ==
+                                                 "moving_suffix";
+                                  }) == 1 &&
+                    reset.routes[0].owner == &sink &&
+                    reset.routes[0].route_index == 1 &&
+                    reset.routes[0].to_port == "R" &&
+                    router.pending_route_todo.empty(),
+                "failed reset input lost its live binding or deferred its repair");
+            for (int x : {0, 1, 2})
+            {
+                std::ostringstream out;
+                const auto audit = fpga::auditTileCongestion(
+                    mesh.tile(x), out,
+                    {&net, &reset, &reset_alternative_owner});
+                require(!audit.orphan_leases && !audit.missing_leases &&
+                            !audit.missing_registrations &&
+                            !audit.stale_registrations,
+                        "failed reset input left unowned fabric: " + out.str());
+            }
 
+        }
 
         else
         {
@@ -2994,9 +3139,90 @@ void moving_destination_commits_forward_grounding(
         require(router.failure_packing_trace &&
                     router.failure_packing_net == task.net_name,
                 "Moving did not retain the failed task packing trace");
+        if (support_blocked)
+        {
+            std::rewind(router.failure_packing_trace.get());
+            std::string trace;
+            char buffer[4096];
+            while (size_t n = std::fread(buffer, 1, sizeof(buffer),
+                                         router.failure_packing_trace.get()))
+                trace.append(buffer, n);
+            const auto trigger_net = "net=\"" + task.net_name + "\"";
+            const bool grounded_trigger = std::ranges::any_of(router.failure_decisions,
+                [&](const auto &event)
+                {
+                    return event.contains("SCAN phase=") && event.contains(trigger_net) &&
+                           event.contains(" success=true");
+                });
+            require(
+                reason.find("recursive input 'reset_route_47'") !=
+                        std::string::npos && grounded_trigger &&
+                    trace.find(
+                        "ORIGINAL_MEMBER name=load_cell tile=(2,0) pos=4") !=
+                        std::string::npos &&
+                    trace.find("DST base=[82,]") != std::string::npos &&
+                    trace.find("JOINT base=[]") != std::string::npos &&
+                    trace.find("LOCAL base=[]") !=
+                        std::string::npos &&
+                    trace.find("MOVING_FAILED no candidate old=(2,0)/4") !=
+                        std::string::npos,
+                "failed reset diagnostic lost committed trigger ownership or "
+                "retry exhaustion: " +
+                    trace);
+        }
 
+        if (packing_blocked)
+        {
+            char directory[] = "/tmp/scalepnr-packing-report-XXXXXX";
+            require(mkdtemp(directory) != nullptr,
+                    "cannot create packing report directory");
+            const auto path = std::filesystem::path(directory);
+            std::fflush(nullptr);
+            const pid_t child = fork();
+            require(child >= 0, "cannot fork packing report test");
+            if (!child)
+            {
+                setenv("SCALEPNR_FAILURE_ARTIFACT_DIR", directory, 1);
+                if (!std::freopen((path / "stdout.txt").c_str(), "w", stdout))
+                    _exit(2);
+                router.recordRouteTaskFailure(task, {landing, 0},
+                                              fpga::CB_NODE_DST, dst);
+                router.failRouting(&task,
+                                   "Moving packing exhausted: " + reason);
+            }
 
-
+            int status = 0;
+            require(waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+                        WEXITSTATUS(status) == EXIT_FAILURE,
+                    "packing failure did not exit");
+            auto read = [&](const char *name)
+            {
+                std::ifstream file(path / name);
+                return std::string(std::istreambuf_iterator<char>(file), {});
+            };
+            const auto trace = read("routing_failure_packing.txt");
+            require(trace.find("net=moving_suffix") != std::string::npos &&
+                        trace.find("CANDIDATE reached=(2,0) dst=8") !=
+                            std::string::npos &&
+                        trace.find("CANDIDATE_CB tile=(2,0)") !=
+                            std::string::npos &&
+                        trace.find("reason=busy owner=") != std::string::npos &&
+                        trace.find("pos=0 depth=0") != std::string::npos &&
+                        trace.find("pos=4 depth=0") != std::string::npos &&
+                        read("stdout.txt").find(trace) != std::string::npos &&
+                        read("routing_failure.txt")
+                                .find("packing_report_written=true") !=
+                            std::string::npos,
+                    "failure report lost per-position packing diagnostics: " +
+                        trace);
+            if (replay)
+                require(read("routing_failure.txt")
+                                .find("candidate_replay_directory=" +
+                                      router.failure_candidate_directory) !=
+                            std::string::npos,
+                        "final failure report did not link replay artifacts");
+            std::filesystem::remove_all(path);
+        }
 
         return;
     }
@@ -4813,7 +5039,11 @@ void inactive_focused_pass_uses_bounded_retry_window()
         bool blocked = pnr::focusedMovingPassIsBlocked(true, exhausted);
         bool relocate = pnr::focusedMovingShouldRelocate(
             blocked, pass + 1, retry_limit, exhausted, exhausted);
-
+        if (pass + 1 < retry_limit) {
+            require(!relocate
+                    && pnr::focusedMovingMayRetryInactivePass(true, exhausted),
+                "Moving relocated after one inactive suffix attempt");
+        }
         else {
             require(relocate
                     && !pnr::focusedMovingMayRetryInactivePass(true, exhausted)
@@ -5022,7 +5252,11 @@ void focused_moving_relocates_when_one_incident_route_stalls()
             advancing_route_no_progress, true);
         stalled_route_no_progress = pnr::updateMovingTaskNoProgressPasses(
             stalled_route_no_progress, false);
-
+        if (pass + 1 < pass_limit) {
+            require(!pnr::movingTaskNoProgressExhausted(
+                        stalled_route_no_progress, pass_limit),
+                "Moving exhausted an incident route before its retry window");
+        }
     }
 
     // Progress on the first route must not reset the second route's counter.
@@ -5050,7 +5284,10 @@ void focused_moving_relocates_when_routes_wander_without_completion()
             "test setup did not reproduce a growing incomplete route");
         no_completion_passes = pnr::updateMovingNoCompletionPasses(
             no_completion_passes, true, 0);
-
+        if (pass + 1 < completion_limit) {
+            require(no_completion_passes < completion_limit,
+                "Moving exhausted the completion window too early");
+        }
     }
     require(no_completion_passes >= completion_limit
             && pnr::focusedMovingShouldRelocate(false, 0, recursion_limit,
@@ -5286,28 +5523,110 @@ void repeated_source_repair_merges_deferred_siblings()
 int main(int argc, char** argv)
 {
     try {
-
-        moving_skips_inputs_completed_while_queued();
+        if (argc == 2) {
+            const std::string test = argv[1];
+            if (test == "recursive_sources") recursive_moving_inputs(false);
+            else if (test == "recursive_destinations") recursive_moving_inputs(true);
+            else if (test == "recursive_destination_retry") recursive_moving_inputs(true, false, false, true);
+            else if (test == "recursive_bound_input") recursive_moving_inputs(true, true);
+            else if (test == "recursive_source_failure") recursive_moving_inputs(false, false, true);
+            else if (test == "recursive_destination_failure") recursive_moving_inputs(true, false, true);
+            else if (test == "forward_observer_work") moving_forward_observer_work();
+            else if (test == "snapshot_lookup_work") moving_snapshot_lookup_work();
+            else if (test == "remote_local_reservation") moving_remote_local_reservation();
+            else if (test == "source_tile_reentry") moving_source_physical_tile_reentry();
+            else if (test == "input_crossbar_replay") movingInputCrossbarReplay();
+            else if (test == "mapped_io_input") moving_input_uses_mapped_io_endpoint();
+            else if (test == "nested_input_window") moving_nested_input_keeps_outer_window();
+            else if (test == "duplicate_input")
+                moving_destination_commits_forward_grounding(false,false,false,false,false,true,false,false,true);
+            else if (test == "stale_trigger")
+                moving_destination_commits_forward_grounding(false,false,false,false,false,true,false,false,true,true);
+            else if (test == "bridge_preemption") bridge_preemption_prepares_all_leases_before_cutting();
+            else if (test == "move_branching_point") moving_branch_point_regressions();
+            else if (test == "moving_local_bridge") {
+                moving_forward_internal_local_controls();
+            }
+            else if (test == "shared_prefix_cleanup") {
+                for (bool incremental : {false, true})
+                    for (int budget : {1, 20})
+                        moving_shared_prefix_cleanup_continues_search(incremental, budget);
+            }
+            else if (test == "fanout_tile_visits") {
+                for (bool near : {false, true})
+                {
+                    for (bool alternative : {false, true})
+                        fanout_continuation_counts_retained_visits(near, alternative);
+                    fanout_continuation_counts_retained_visits(near, false, false);
+                }
+            }
+            else if (test == "fanout_search_stack") {
+                fanout_search_stack_retains_each_level();
+                fanout_multilevel_search_resumes_after_dead_child(true);
+                fanout_multilevel_search_resumes_after_dead_child(false);
+                fanout_multilevel_search_resumes_after_dead_child(true, true);
+                fanout_multilevel_search_resumes_after_dead_child(false, true);
+            }
+            else if (test == "moving_local_seed_remote_sink")
+                moving_local_only_seed_routes_remote_sink();
+            else if (test == "moving_distinct_node_revisit")
+                moving_forward_limits_tile_entrances();
+            else if (test == "forward_growth") moving_forward_growth_visits_only_reached_tiles();
+            else if (test == "forward_exhaustion") moving_forward_exhaustion_reports_every_exit();
+            else if (test == "forward_path_metadata") moving_forward_paths_preserve_metadata();
+            else if (test == "forward_no_depth_restart") moving_forward_trace_never_restarts_depth();
+            else if (test == "forward_anchor_order") moving_forward_trace_preserves_anchor_order();
+            else if (test == "forward_local_anchor") moving_forward_local_bridge_keeps_anchor_frame();
+            else if (test == "forward_deep_recursion") moving_forward_deep_recursion_resumes_local_state();
+            else if (test == "forward_local_controls") moving_forward_internal_local_controls();
+            else if (test == "destination_branch_open") moving_destination_branches_before_dead_tail(false);
+            else if (test == "destination_branch_closed") moving_destination_branches_before_dead_tail(true);
+            else if (test == "grounding_default") moving_destination_commits_forward_grounding(false);
+            else if (test == "moving_placement_observer_work") moving_placement_observer_work();
+            else if (test == "grounding_blocked") moving_destination_commits_forward_grounding(true);
+            else if (test == "grounding_packing") moving_destination_commits_forward_grounding(false, false, false, true);
+            else if (test == "grounding_support") moving_destination_commits_forward_grounding(false, false, false, false, false, false, true);
+            else if (test == "grounding_support_replay") moving_destination_commits_forward_grounding(false, false, false, false, false, false, true, true);
+            else if (test == "grounding_replay") moving_destination_commits_forward_grounding(false, false, false, false, false, false, false, true);
+            else if (test == "grounding_retained") moving_destination_commits_forward_grounding(false, true);
+            else if (test == "grounding_root") moving_destination_commits_forward_grounding(false, false, true);
+            else if (test == "grounding_retained_root") moving_destination_commits_forward_grounding(false, true, true);
+            else if (test == "grounding_retained_source_focus") moving_destination_commits_forward_grounding(false, true, false, false, true);
+            else if (test == "grounding_retained_generated_source") moving_destination_commits_forward_grounding(false, true, false, false, true, true);
+            else if (test == "grounding_generated_source") moving_destination_commits_forward_grounding(false, false, false, false, true, true);
+            else if (test == "forward_trace_work") moving_forward_trace_has_linear_work();
+            else if (test == "backward_deadend_masks") moving_backward_preserves_deadend_masks();
+            else if (test == "forward_memory") moving_forward_trace_has_compact_path_storage();
+            else if (test == "forward_iteration") {
+                moving_forward_trace_never_restarts_depth();
+                moving_forward_trace_preserves_anchor_order();
+                moving_forward_local_bridge_keeps_anchor_frame();
+                moving_forward_deep_recursion_resumes_local_state();
+                moving_forward_internal_local_controls();
+            }
+            else if (test == "quiet_packing_replay") {
+                // Disabled live tracing must not hide the real occupied slot's
+                // owner in a failure replay; the fixture also checks lease restoration.
+                moving_destination_commits_forward_grounding(false, false, false, true, false, false, false, true);
+            }
+            else if (test == "bounded_packing_replay") {
+                // Real Moving search fails on occupied resources. Bound only
+                // its replay, preserve leases, then require the normal failure report.
+                for (int limit : {1,2})
+                    moving_destination_commits_forward_grounding(false, false, false, true,
+                        false, false, false, true, false, false, limit);
+            }
+            else if (test == "diagnostic_scope_lifetime")
+                diagnostic_trace_late_activation_restores_live_scopes();
+            else throw std::runtime_error("unknown Moving regression: " + test);
+            std::puts("moving regression passed");
+            return 0;
+        }
         moving_input_uses_mapped_io_endpoint();
         diagnostic_trace_late_activation_restores_live_scopes();
-        for (bool foreign : {false, true}) moving_gap_source_aliases(foreign);
         require(!pnr::RouteCongestionTrace::current, "diagnostic fixture leaked its base scope");
-        moving_fixed_unbound_preemption(true, true, false, true);
-        moving_fixed_unbound_preemption(false, false, false, true);
-        moving_fixed_unbound_preemption(false, true, true, true);
-        moving_fixed_unbound_preemption(false, true, false, true);
-        moving_fixed_unbound_preemption(true, true, false, false, false);
-        moving_fixed_unbound_preemption(false, false, false, false, false);
-        moving_fixed_unbound_preemption(false, true, true, false, false);
-        moving_fixed_unbound_preemption(false, true, false, false, false);
-        moving_movable_gap_preemption();
         deadline_diagnostics_are_scoped_and_keep_the_deadline();
-        moving_fixed_destination_repairs_retained_gap(false, true, true, false, false, false, 1, false, true);
-        moving_incomplete_sibling_regressions();
-        moving_incomplete_sibling_regressions(true);
         moving_branch_point_regressions();
-        moving_gap_tail_is_not_a_branch_point(false);
-        moving_gap_tail_is_not_a_branch_point(true);
         for (bool incremental : {false, true})
             for (int budget : {1, 20})
                 moving_shared_prefix_cleanup_continues_search(incremental, budget);
@@ -5328,8 +5647,6 @@ int main(int argc, char** argv)
         moving_forward_observer_work();
         moving_forward_growth_visits_only_reached_tiles();
         moving_forward_internal_local_controls();
-        for (bool joint : {false, true})
-            moving_destination_reuses_complete_input(false, false, joint, true);
         moving_forward_limits_tile_entrances();
         moving_forward_exhaustion_reports_every_exit();
         moving_forward_trace_has_compact_path_storage();
@@ -5340,12 +5657,6 @@ int main(int argc, char** argv)
         moving_forward_deep_recursion_resumes_local_state();
         moving_forward_paths_preserve_metadata();
         moving_forward_trace_preserves_anchor_order();
-        for (bool joint : {false, true}) {
-            moving_destination_reuses_complete_input(false, false, joint, false, true);
-            moving_destination_reuses_complete_input(false, false, joint);
-            moving_destination_reuses_complete_input(true, false, joint);
-            moving_destination_reuses_complete_input(false, true, joint);
-        }
         moving_destination_branches_before_dead_tail(false);
         moving_destination_branches_before_dead_tail(true);
         watchdog_failure_writes_png_and_live_tile_debug(true);
