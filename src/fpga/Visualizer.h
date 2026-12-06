@@ -17,7 +17,7 @@ struct Device;
 struct Tile;
 struct Wire;
 
-// Renders a fixed 5x5 window of numeric crossbar state and routed wires.
+// Renders a square window of numeric crossbar state and routed wires.
 class Visualizer
 {
 public:
@@ -70,11 +70,11 @@ public:
     };
 
     Visualizer();
-    explicit Visualizer(Device& device);
+    explicit Visualizer(Device& device, int tiles_per_side = region_tiles);
 
-    // Prepare and draw the crossbars in the 5x5 window centered on x,y.
+    // Prepare and draw the crossbars in the window centered on x,y.
     void drawCB(int x, int y);
-    // Draw every route fragment touching the prepared 5x5 window; the named
+    // Draw every route fragment touching the prepared window; the named
     // route is highlighted in red when a logical or physical name matches.
     void drawRoutes(const std::string& highlighted_net = {});
     void drawRoutes(int x, int y, const std::string& highlighted_net = {});
@@ -135,6 +135,7 @@ private:
     };
 
     Device& device;
+    const int tiles_per_side;
     png_draw image;
     Coord center{-1, -1};
     bool crossbars_drawn = false;
@@ -145,6 +146,7 @@ private:
     bool highlighted_label_drawn = false;
     Stats render_stats;
 
+    Coord regionOrigin() const;
     bool inRegion(Coord coord) const;
     Point tileOrigin(Coord coord) const;
     // Resolve a resource-side view to the tile owning its crossbar leases.

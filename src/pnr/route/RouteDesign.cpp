@@ -45,6 +45,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <print>
 #include <queue>
@@ -178,6 +179,7 @@ bool envFlagEnabled(const char *name)
 
 constexpr std::array failure_image_names{
     "routing_failure1.png", "routing_failure2.png", "routing_failure3.png"};
+constexpr int failure_image_tiles = 10;
 
 void clearFailureArtifacts()
 {
@@ -7683,8 +7685,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
         }
 
         std::string gap_diagnostics;
-        // Print the live congestion state at exactly the PNG center, not only
-        // the destination tile (which may be far from the failed search).
+        // Audit the recorded failure Tile even when the PNG centers on a GAP.
         if (Tile *tile = fpga->getTile(center.x, center.y))
         {
             PNR_LOG(
@@ -8446,14 +8447,13 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
 
             }
 
-            const bool has_retained_diagnostic = diagnostic_route != nullptr;
-            const std::vector<Wire> *focused_route = diagnostic_route;
-            if (!focused_route)
-            {
-                focused_route = findBoundRoute(task->net, task->from, task->to,
-                                               task->from_port, task->to_port,
-                                               task->net_name);
-            }
+            const auto *bound_route = findBoundRoute(task->net, task->from, task->to,
+                                                     task->from_port, task->to_port,
+                                                     task->net_name);
+            const std::vector<Wire> *focused_route = bound_route;
+            if (diagnostic_route && !(bound_route && fpga::hasRouteGaps(*bound_route)))
+                focused_route = diagnostic_route;
+            const bool has_retained_diagnostic = diagnostic_route && focused_route == diagnostic_route;
 
             if (focused_route && focused_route->empty())
             {
@@ -8554,12 +8554,19 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                      focused_route ? focused_route->size() : 0);
             if (focused_route)
             {
+                const auto gap = std::ranges::find(*focused_route, Wire::WIRE_GAP, &Wire::type);
+                if (gap != focused_route->end() && coord_valid(gap->from) && coord_valid(gap->to))
+                {
+                    const auto [left, right] = std::minmax(gap->from.x, gap->to.x);
+                    const auto [top, bottom] = std::minmax(gap->from.y, gap->to.y);
+                    failure_image.center = Coord{std::midpoint(left, right), std::midpoint(top, bottom)};
+                }
                 PNR_LOG1("ROUT",
                          "routeDesign VISUALIZATION highlighted path: {}",
                          visualizationRouteTrace(*fpga, *focused_route));
             }
 
-            fpga::Visualizer visualization(*fpga);
+            fpga::Visualizer visualization(*fpga, failure_image_tiles);
             for (auto *image : {&driver_image, &sink_image, &failure_image})
             {
                 if (!image->center)
@@ -8639,10 +8646,11 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
         catch (const std::exception &error)
         {
             failure_image.error = error.what();
+            const auto [x, y] = *failure_image.center;
             PNR_LOG("ROUT",
                     "routeDesign VISUALIZATION failed: reason='{}', net='{}', "
                     "center=({},{}), error='{}'",
-                    reason, task->net_name, center.x, center.y, error.what());
+                    reason, task->net_name, x, y, error.what());
         }
 
         std::ofstream report(report_path, std::ios::trunc);
@@ -8738,7 +8746,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
         throw std::runtime_error("routing failed: " + std::string(reason));
     std::exit(EXIT_FAILURE);
 }
-// Capture failed routing and render the driver, sink, and failure locations from live state.
+// Capture failed routing and render the driver, sink, and GAP midpoint or failure location from live state.
 // Called by the routing scheduler, Moving, blocking Repair and TaskCongestionDiagnostic::failSearchTimeout().
 
 const RouteDesign::RouteTask *

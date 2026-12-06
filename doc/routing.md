@@ -818,8 +818,11 @@ Rejected choices inside a still-active task are not task failures. Failure
 reports preserve live state and show the failed path and node ownership.
 `routing_failure1.png` centers on the placed driver and `routing_failure2.png`
 centers on the placed sink. An unplaced endpoint has no image.
-`routing_failure3.png` centers on the failure location. Each view highlights
-the failed net and `routing_failure.txt` records the image centers.
+`routing_failure3.png` centers on the midpoint of the first retained GAP or
+on the failure location for a route without a GAP. Each PNG covers a 10 × 10
+Tile window, shifted inside the device near its edges. Each view highlights
+the failed net and `routing_failure.txt` records the requested image centers
+and the routing failure location.
 
 The global execution contract is [run-based PnR](pnr.md). Routing must
 finish the current admitted part before the next run. Earlier runs' placements

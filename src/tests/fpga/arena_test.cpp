@@ -7,6 +7,8 @@
 #include "Conn.h"
 #include "Module.h"
 
+#include <png.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -1635,7 +1637,7 @@ void routing_gap_failure_boundaries()
     constexpr int boundary = 258; // Arena east lane 2, a real numeric DST.
     require(far.x - start.x > 5, "gap boundary is inside the center audit window");
     for (int owner_case = 0; owner_case < 3; ++owner_case) {
-        auto tiles = resetArenaGrid(24, 9);
+        auto tiles = resetArenaGrid(24, 10);
         auto& device = fpga::Device::current();
         ArenaDesign design;
         auto* source = design.makeInst("gap_source", *device.getTile(2, 4));
@@ -1736,7 +1738,7 @@ void routing_gap_failure_boundaries()
         pnr::RouteDesign router;
         router.fpga = &device;
         router.fpga_width = 24;
-        router.fpga_height = 9;
+        router.fpga_height = 10;
         router.indexSourceRoute(net, source, "O");
         if (far_net && far_net != net)
             router.indexSourceRoute(far_net, far_net->routes[0].from, "O");
@@ -1770,6 +1772,17 @@ void routing_gap_failure_boundaries()
         };
         require(report.find("failure_mode=soft") != std::string::npos,
                 "gap diagnostic did not use a soft failure");
+        require(report.contains("\nfailure_coord=4,4\n") &&
+                    report.contains("\nimage_coord=11,4\n") &&
+                    report.contains("\ntiles=100\n"),
+                "GAP rendering did not center its 10 by 10 view between the two boundaries");
+        const auto png_path = std::filesystem::path(directory) / "routing_failure3.png";
+        png_image image{};
+        image.version = PNG_IMAGE_VERSION;
+        const bool readable = png_image_begin_read_from_file(&image, png_path.string().c_str());
+        const bool full_size = image.width == 5120 && image.height == 5120;
+        png_image_free(&image);
+        require(readable && full_size, "GAP rendering did not write a 5120 by 5120 PNG");
         const auto first = boundary_line("start");
         const auto second = boundary_line("end");
         require(first.find("coord=(4,4)") != std::string::npos &&
@@ -1828,6 +1841,8 @@ void routing_gap_failure_boundaries()
         std::filesystem::remove_all(directory);
     }
 }
+// Check GAP boundary ownership, its centered failure image and the unchanged live route.
+// Called by arena_test for the routing_gap_failure_boundaries regression.
 
 int main(int argc, char** argv)
 {
