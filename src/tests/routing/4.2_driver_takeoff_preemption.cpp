@@ -147,12 +147,47 @@ void checkDriverPreemption(TakeoffBlocker blocker)
 // Verify the exact Takeoff and victim replacement, including skipped disconnected joins.
 // Called by case42() for SRC, JOINT and protected controls.
 
+void checkOccupiedTakeoffOvershoot()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{1, 4}, first{2, 4}, relay{2, 5}, anchor{3, 4};
+    constexpr Coord near_detour{5, 4}, far_detour{9, 4};
+    const auto start = mesh.jump(driver, first, output_local, landing_node, 0, true);
+    const auto owner = occupyJump(mesh, start);
+    Route expected{start, mesh.jump(first, relay, landing_node),
+        mesh.jump(relay, anchor, landing_node)};
+    mesh.ground(expected, anchor, landing_node);
+
+    mesh.jump(first, near_detour, landing_node);
+    mesh.jump(near_detour, far_detour, landing_node);
+    mesh.jump(far_detour, anchor, landing_node);
+    mesh.finalize();
+
+    size_t remaining = 64;
+    Route prefix;
+    require(pnr::fastSearchToTakeoffAnchor(
+        mesh.tile(driver), NodeMask{0, 1} << output_local, mesh.tile(anchor), landing_node,
+        prefix, remaining, nullptr, [&](const Wire &candidate, bool)
+        {
+            return candidate.jump == start.jump && candidate.to == start.to &&
+                candidate.dst == start.dst;
+        }), "the occupied Takeoff did not reach the exact anchored DST");
+    prefix.insert(prefix.end(), expected.end() - 2, expected.end());
+    expectPath(prefix, expected);
+    expectPath(mesh.route(owner.task), owner.original);
+    mesh.audit();
+}
+// Require the occupied Takeoff to stay within the driver's overshoot bounds.
+// Called by case42() with a closer angle that would escape those bounds.
+
 } // namespace
 
 // Require a complete driver RouteEndpoints path before cutting an occupied first Takeoff.
 // Used by runRoutingEngineRegression() for 4.2_docking_driver_preemption.
 void case42()
 {
+    checkOccupiedTakeoffOvershoot();
     checkDriverPreemption(TakeoffBlocker::src);
     checkDriverPreemption(TakeoffBlocker::joint);
     checkDriverPreemption(TakeoffBlocker::protected_src);
