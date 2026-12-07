@@ -435,6 +435,32 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
 // Called by TraceRouteBackward::next().
 // A fixed endpoint can expose different output LOCALs on several routing Tiles.
 
+bool TraceRouteBackward::RetainedBounds::narrow(fpga::Coord reached, fpga::Coord sink)
+{
+    const auto axis = [](int reached, int sink, int &lowest, int &highest)
+    {
+        if (reached > sink + route_overshoot_tiles)
+            lowest = std::max(lowest, reached - route_overshoot_tiles);
+        else if (reached < sink - route_overshoot_tiles)
+            highest = std::min(highest, reached + route_overshoot_tiles);
+        return lowest <= highest;
+    };
+    // Limit one coordinate to anchors whose forward corridor includes the reached Tile.
+    // Called for each axis by RetainedBounds::narrow().
+    return axis(reached.x, sink.x, lowest.x, highest.x) &&
+           axis(reached.y, sink.y, lowest.y, highest.y);
+}
+// Narrow the possible retained origins after adding one predecessor Tile.
+// Called before TraceRouteBackward::next() opens a retained predecessor's Crossbar.
+
+bool TraceRouteBackward::RetainedBounds::contains(fpga::Coord anchor) const
+{
+    return lowest.x <= anchor.x && anchor.x <= highest.x &&
+           lowest.y <= anchor.y && anchor.y <= highest.y;
+}
+// Check whether the exact retained origin can supply the complete suffix within the allowed corridor.
+// Called by TraceRouteBackward::next() before accepting the retained route.
+
 bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               fpga::Coord source_hint,
                               BackwardResolveIndex &index,
@@ -443,6 +469,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               const TerminalIngress &ingress, size_t depth,
                               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
                               size_t depth_limit, bool &cutoff, size_t *takeoff_work_left,
+                              const RetainedBounds *retained_bounds,
                               BridgeTakeoffWork *bridge_work)
 {
     const RouteTileVisit visit{entering_tile ? &arrival_tile : nullptr};
@@ -471,11 +498,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         const auto anchor = retained_anchors->find({&arrival_tile, arrival_dst});
         if (anchor != retained_anchors->end())
         {
-            const auto sink = ingress.tile->coord;
-            if (std::ranges::any_of(reverse_edges, [&](const fpga::Wire &edge)
-                {
-                    return jumpOvershootsTarget(arrival_tile.coord, edge.to, sink);
-                }))
+            if (!retained_bounds->contains(arrival_tile.coord))
                 return false;
             writeSuffix(result.fragments, reverse_edges, ingress);
             auto &first = result.fragments.front();
@@ -560,8 +583,19 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 (jumpOvershootsTarget(ingress.tile->coord, tile.coord, source_hint) ||
                  jumpOvershootsTarget(arrival_tile.coord, tile.coord, source_hint)))
                 continue;
-            if (retained_anchors && jumpOvershootsTarget(tile.coord, arrival_tile.coord, ingress.tile->coord))
-                continue;
+            RetainedBounds predecessor_bounds{};
+            if (retained_bounds)
+            {
+                predecessor_bounds = *retained_bounds;
+                if (jumpOvershootsTarget(tile.coord, arrival_tile.coord, ingress.tile->coord) ||
+                    !predecessor_bounds.narrow(tile.coord, ingress.tile->coord))
+                {
+                    if (decisions)
+                        *decisions << "RETAINED_BACKWARD_OVERSHOOT tile=(" << tile.coord.x << ','
+                                   << tile.coord.y << ") src=" << source->src << '\n';
+                    continue;
+                }
+            }
             if (&tile != &arrival_tile && !RouteTileVisit::available(&tile))
             {
                 ++result.tile_visit_reject_count;
@@ -728,6 +762,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                         : next(tile, dst, source_hint, index, decisions, result, stopped,
                                ingress, depth + 1, &tile != &arrival_tile, root_budget,
                                remaining_expansions, limit, pass_cutoff, takeoff_work_left,
+                               retained_bounds ? &predecessor_bounds : nullptr,
                                share_bridge_work ? &approach_work : nullptr);
                 }))
                     return true;
@@ -794,10 +829,21 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     RouteSearchBudget budget{"fastSearchBackward"};
     bool cutoff = false;
     const size_t depth_limit = 10 * fastSearchStep(ingress.tile->coord, source_hint);
+    RetainedBounds retained_bounds{source_hint, source_hint};
+    if (trace.retained_anchors)
+        for (const auto &[anchor, route] : *trace.retained_anchors)
+        {
+            const auto origin = anchor.first->coord;
+            retained_bounds.lowest.x = std::min(retained_bounds.lowest.x, origin.x);
+            retained_bounds.lowest.y = std::min(retained_bounds.lowest.y, origin.y);
+            retained_bounds.highest.x = std::max(retained_bounds.highest.x, origin.x);
+            retained_bounds.highest.y = std::max(retained_bounds.highest.y, origin.y);
+        }
     const bool joined = trace.next(*ingress.tile, ingress.dst, source_hint, index, decisions,
                                    result, stopped, ingress, 0,
                                    RouteTileVisit::visits(*ingress.tile) == 0, &budget,
-                                   remaining_expansions, depth_limit, cutoff, takeoff_work_left);
+                                   remaining_expansions, depth_limit, cutoff, takeoff_work_left,
+                                   trace.retained_anchors ? &retained_bounds : nullptr);
     const size_t used = trace.max_expansions - remaining_expansions;
     result.expansions_used += used;
     if (moving_work)

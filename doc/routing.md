@@ -129,6 +129,9 @@ proof can use the states reserved for it after the free probes spend their share
 A free DST followed by an occupied Grounding JOINT can also trace back through
 free JUMPs and typed Crossbar arcs to a retained branch. The branch and every
 displaced owner's complete route are proved before the JOINT is reassigned.
+Each reverse JUMP narrows the retained origins that can reach the sink within
+the forward overshoot limit. Stop following a JUMP when those bounds exclude
+every retained origin.
 A second Takeoff from the
 driver's existing output has its own Grounding allowance and can still
 complete the Fanout before Moving considers relocation. Each first landing

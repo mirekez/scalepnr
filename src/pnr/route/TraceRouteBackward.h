@@ -208,6 +208,15 @@ struct TraceRouteBackward
                         RouteSearchBudget *root_budget, BackwardResolveIndex &index,
                         BridgeTakeoffWork *bridge_work);
 
+    struct RetainedBounds
+    {
+        fpga::Coord lowest;
+        fpga::Coord highest;
+
+        bool narrow(fpga::Coord reached, fpga::Coord sink);
+        bool contains(fpga::Coord anchor) const;
+    };
+
     // Recurse for one physical reverse hop, using direct inverse masks.
     // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
     bool next(fpga::Tile &arrival_tile, int arrival_dst,
@@ -216,6 +225,7 @@ struct TraceRouteBackward
               bool &stopped, const TerminalIngress &ingress, size_t depth,
               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
               size_t depth_limit, bool &cutoff, size_t *takeoff_work_left,
+              const RetainedBounds *retained_bounds,
               BridgeTakeoffWork *bridge_work = nullptr);
 
     // Finish only at the driver on an occupied first jump.
