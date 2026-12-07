@@ -2169,9 +2169,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         // Called by TraceRouteForward::finishApproach() during the deeper placed trace.
         const bool single_driver_takeoff = starts.size() == 1 && starts_at_driver_outputs;
         const bool placed_takeoff = has_relocation_fallback && !protected_endpoint && single_driver_takeoff;
-        const bool remote_relocatable_start = !starts.empty() &&
-            (relocating_fanout || (top_level_trunk && placed_takeoff)) &&
-            (single_driver_takeoff || !starts_at_driver_outputs) &&
+        const bool remote_relocatable_start = has_relocation_fallback && !protected_endpoint &&
+            !starts.empty() && (single_driver_takeoff || !starts_at_driver_outputs) &&
             std::ranges::none_of(starts, [&](const auto &start)
             {
                 return withinSearchWindow(std::get<0>(start)->coord, sink_aim,
@@ -2363,7 +2362,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                      traced.success, traced.cancelled);
         return traced;
     };
-    // Try immediate Grounding and limit each departure, including remote driver probes before relocation.
+    // Try immediate Grounding and bound remote placed traces from a driver or retained branch before relocation.
     // Called for the retained tree, the driver Takeoff and post-cut retries in traceMovingConnection().
 
     bool suffix_leased = false;
@@ -3119,11 +3118,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection or rule out its reachable Grounding component.
+// Finish a placed Moving connection and bound its search when endpoint relocation can follow.
 // Called by RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
-// RouteDesign::routeTaskOrFail() and RouteDesign::routeMovingConnections().
+// and RouteDesign::routeTaskOrFail().
 // Also called by SourceInputFixture.h, destination_prefix_output.cpp, fanout_gap_replay.cpp,
-// moving_input_crossbar_replay.cpp, moving_terminal_ownership.cpp,
+// moving_input_crossbar_replay.cpp, moving_terminal_ownership.cpp and 2.2_trace_forward.cpp,
 // 7.14_moving_checks_later_grounding_before_detour.cpp, 7.15_moving_branches_from_inter_tile_jump.cpp,
 // 7.17_moving_checks_single_anchor_exits.cpp, 7.20_moving_validates_retained_prefix_once.cpp,
 // 7.21_moving_keeps_driver_probe_after_retained_limit.cpp, 7.25_moving_claims_typed_grounding_arrival.cpp,
@@ -3132,10 +3131,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.40_moving_rejoins_retained_generic_trunk.cpp, 7.41_moving_skips_disconnected_retained_grounding.cpp,
 // 7.42_moving_preserves_requester_grounding_joint.cpp, 7.43_moving_joins_paired_grounding_from_retained_relay.cpp,
 // 7.44_moving_checks_placed_fanout_source.cpp, 7.45_moving_backtracks_from_failed_grounding.cpp,
-// 7.46_moving_tries_later_retained_takeoff.cpp,
-// 7.51_moving_remote_fanout_leaves_work_for_relocation.cpp,
+// 7.46_moving_tries_later_retained_takeoff.cpp, 7.47_moving_held_fanout_tries_later_driver_takeoff.cpp,
+// 7.51_moving_remote_fanout_leaves_work_for_relocation.cpp, 7.53_moving_checks_later_occupied_takeoff.cpp,
+// 7.61_moving_bounds_placed_retained_departures.cpp, 7.63_moving_rejects_foreign_prefix_arrival.cpp,
+// 7.64_moving_shares_grounding_between_branches.cpp,
 // 8.14_moving_trunks_check_short_grounding_after_long_takeoff.cpp, 8.15_moving_trunks_check_typed_takeoff_return.cpp,
-// 8.16_moving_trunks_try_takeoff_after_expensive_landing.cpp and 9.1_const_preemption_replacement.cpp.
+// 8.16_moving_trunks_try_takeoff_after_expensive_landing.cpp, 8.24_moving_grounds_occupied_takeoff_before_typed_chains.cpp,
+// 8.32_moving_remote_trunk_leaves_work_for_driver_move.cpp and 9.1_const_preemption_replacement.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving() and RouteDesign::driverMoving().
