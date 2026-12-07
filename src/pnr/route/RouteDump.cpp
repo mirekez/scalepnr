@@ -2084,8 +2084,6 @@ static std::string routeNodeId(const Coord &coord, const std::string &wire_name,
                        fallback_node);
 }
 
-// Append the ordered diagnostic node identifiers represented by a route fragment.
-// Called by routeTreeNodes().
 static void appendRouteFragmentNodes(std::vector<std::string> &nodes,
                               const Wire &fragment)
 {
@@ -2115,14 +2113,23 @@ static void appendRouteFragmentNodes(std::vector<std::string> &nodes,
         return;
     }
 
-    push_unique(routeNodeId(fragment.from, fragment.from_wire_name,
+    // Compact Grounding stores the incoming DST name in dst_wire_name.
+    const auto &arrival_name = fragment.jump < 0 && fragment.from_wire_name.empty()
+                                   ? fragment.dst_wire_name
+                                   : fragment.from_wire_name;
+    push_unique(routeNodeId(fragment.from, arrival_name,
                             fragment.pos == ROUTE_POS_SOURCE ? "L" : "D",
                             fragment.local));
+    if (fragment.jump < 0)
+        return;
+
     push_unique(
         routeNodeId(fragment.from, fragment.src_wire_name, "S", fragment.jump));
     push_unique(routeNodeId(fragment.to, fragment.dst_wire_name, "D",
                             fragment.dst >= 0 ? fragment.dst : fragment.local));
 }
+// Append the ordered diagnostic node identifiers represented by a route fragment.
+// Called by routeTreeNodes().
 
 // Numeric route nodes used by the scheduler's routing diagnostics.
 // Called by RouteDesign::routeTaskBatch(), RouteDesign::unrouteSourceTree() and logMalformedRouteTrees().
