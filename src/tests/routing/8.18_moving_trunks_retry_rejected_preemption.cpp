@@ -5,17 +5,19 @@
 namespace routing_engines
 {
 
-void case818()
+static void checkRejectedReplacement(bool same_placement)
 {
     using namespace fpga;
     Mesh mesh;
-    const Coord old{1, 4}, first{3, 4}, second{3, 6}, sink{8, 4};
+    const Coord old{1, 4}, first{3, 4}, sink{8, 4};
+    const Coord second = same_placement ? first : Coord{3, 6};
     const Coord first_landing{5, 4}, second_landing{5, 6};
     auto &driver = mesh.cell(old, "driver", {{"O", true}}, true);
     auto &load = mesh.cell(sink, "receiver", {{"I0", false}});
     load.outline.fixed = true;
     mesh.packable(first);
-    mesh.packable(second);
+    if (!same_placement)
+        mesh.packable(second);
     auto &net = mesh.net(driver, "O", load, "I0", "needs_takeoff");
     auto task = mesh.task(net, driver, load);
     const auto rejected = mesh.line({first, first_landing, sink});
@@ -50,10 +52,15 @@ void case818()
     auto &router = mesh.router;
     router.route_preemption_enabled = true;
     std::string reason;
-    const bool complete = router.moveUnfinishedTrunk(task, nullptr, &reason);
+    pnr::RouteDesign::MovingConnectionFailure parent;
+    const bool complete = same_placement
+        ? router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr, &parent)
+        : router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(complete, reason);
     require(driver.coord == second && load.coord == sink && router.routeTaskIsComplete(task),
             "Moving Trunks did not continue to the available driver placement");
+    if (same_placement)
+        require(driver.pos == 3, "a replacement refusal displaced a driver that had another path in the same slot");
     require(std::ranges::any_of(router.failure_decisions, [](const std::string &decision)
             { return decision.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
                      decision.contains("resource=(3,4)/3"); }),
@@ -65,6 +72,14 @@ void case818()
     mesh.audit();
 }
 // Continue Moving Trunks past a rejected victim replacement and verify every resulting lease.
+// Called by case818() with the next Takeoff available at the same or a different placement.
+
+void case818()
+{
+    checkRejectedReplacement(false);
+    checkRejectedReplacement(true);
+}
+// Verify placement retries and route retries after an occupied Takeoff is refused.
 // Called by runRoutingEngineRegression() for 8.18_moving_trunks_retry_rejected_preemption.
 
 } // namespace routing_engines

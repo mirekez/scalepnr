@@ -8309,16 +8309,16 @@ bool RouteDesign::driverMoving(
     const size_t occupied_takeoff_allowance = fixed_endpoints && route_preemption_enabled
         ? moving_trace_budget : 0;
     size_t held_takeoff_work_left = moving_trace_budget + occupied_takeoff_allowance;
-    std::vector<std::vector<Wire>> rejected_held_routes;
-    const TakeoffPathAccept accept_new_held_route = [&](std::span<const Wire> route)
+    std::vector<std::vector<Wire>> rejected_routes;
+    const TakeoffPathAccept accept_new_route = [&](std::span<const Wire> route)
     {
-        return std::ranges::none_of(rejected_held_routes, [&](const auto &rejected)
+        return std::ranges::none_of(rejected_routes, [&](const auto &rejected)
         {
             return std::ranges::equal(rejected, route, samePhysicalFragment);
         });
     };
     // Skip only the exact path whose Takeoff and Grounding could not be granted together.
-    // Called by traceBackwardToTakeoff() during a retry of this held connection.
+    // Called by traceBackwardToTakeoff() during a retry from the same placed driver.
     const auto stop_backward = [&]
     {
         return routeStageSearchCancelled() || (fixed_endpoints && held_takeoff_work_left == 0);
@@ -8501,6 +8501,8 @@ bool RouteDesign::driverMoving(
         size_t reverse_probe_calls = 0;
         size_t reverse_tile_visit_rejects = 0;
         bool trunk_scan_limit_reached = false;
+        size_t free_scan_work = moving_trunk_scan_budget;
+        size_t occupied_scan_work = moving_trunk_scan_budget;
         bool free_terminal_ingress = false;
         size_t candidate_tiles_probed = 0;
         size_t candidate_positions_found = 0;
@@ -8516,13 +8518,17 @@ bool RouteDesign::driverMoving(
         // Search for a driver placement or route from the exact placement already installed.
         // Called by driverMoving() before relocation and again before leasing the fixed trunk.
         const auto search_trunk = [&](bool fixed_placement,
-                                      std::span<rtl::Inst *const> detached_cluster = {})
+                                      std::span<rtl::Inst *const> detached_cluster = {},
+                                      bool continue_scan = false)
         {
             backward_route = {};
             occupied_grounding.reset();
-            trunk_scan_limit_reached = false;
-            size_t free_scan_work = moving_trunk_scan_budget;
-            size_t occupied_scan_work = moving_trunk_scan_budget;
+            if (!continue_scan)
+            {
+                trunk_scan_limit_reached = false;
+                free_scan_work = moving_trunk_scan_budget;
+                occupied_scan_work = moving_trunk_scan_budget;
+            }
             Tile *driver_resource = fixed_placement ? selected_resource : old_tile;
             std::unordered_map<Tile *, std::vector<CandidatePosition>>
                 candidates_by_route_tile;
@@ -9030,7 +9036,7 @@ bool RouteDesign::driverMoving(
                         RouteSearchEngine::moving_trunk, std::move(blocked), takeoffs,
                         std::move(fixed_preemption), grounding, reserved,
                         fixed_endpoints ? &held_takeoff_work_left : nullptr,
-                        rejected_held_routes.empty() ? TakeoffPathAccept{} : accept_new_held_route,
+                        rejected_routes.empty() ? TakeoffPathAccept{} : accept_new_route,
                         &scan_work);
                     trunk_scan_limit_reached |= scan_work == 0;
                     reverse_expanded += route.expanded;
@@ -9348,10 +9354,20 @@ bool RouteDesign::driverMoving(
         };
 
         bool replacement_rejected = false;
+        const auto reject_current_route = [&]
+        {
+            auto &rejected = backward_route.fragments;
+            if (rejected.front().type == Wire::WIRE_TILE_PIN)
+                rejected.erase(rejected.begin());
+            rejected_routes.push_back(std::move(rejected));
+        };
+        // Remember the search fragments of an exact path refused at the current placement.
+        // Called by the in-place and relocated-driver retries after replacement proof fails.
         // Lease the selected backward trunk, after proving any required endpoint cuts.
         // Called by the fixed-placement and relocated-driver branches of driverMoving().
         const auto lease_trunk = [&](std::span<rtl::Inst *const> detached_source_cluster = {})
         {
+            replacement_rejected = false;
             if (backward_route.fragments.front().type == Wire::WIRE_ROUTE_EDGE &&
                 backward_route.fragments.front().from_node_type == fpga::CB_NODE_LOCAL)
                 prependSourceEndpoint(backward_route.fragments, *task.from, task.from_port);
@@ -9447,10 +9463,7 @@ bool RouteDesign::driverMoving(
             {
                 if (replacement_rejected && fixed_endpoints && !stop_backward())
                 {
-                    auto &rejected = backward_route.fragments;
-                    if (rejected.front().type == Wire::WIRE_TILE_PIN)
-                        rejected.erase(rejected.begin());
-                    rejected_held_routes.push_back(std::move(rejected));
+                    reject_current_route();
                     --held_takeoff_work_left;
                     continue;
                 }
@@ -10025,21 +10038,27 @@ bool RouteDesign::driverMoving(
                 rollback_route_first_move();
             return fail("fixed driver routing failed after selecting placement");
         }
-        PNR_LOG1("ROUT",
-                 "Moving driver fixed route: net='{}', placement_fragments={}, routed_fragments={}",
-                 task.net_name, placement_fragments, backward_route.fragments.size());
-
-        if (!backward_route.fragments.empty() &&
-            backward_route.fragments.back().type == Wire::WIRE_TILE_PIN)
+        bool leased = false;
+        do
         {
-            fillTilePinEndpoint(backward_route.fragments.back(), *task.to,
-                                   task.to_port, fpga::TILE_PIN_INPUT);
-        }
+            PNR_LOG1("ROUT",
+                     "Moving driver fixed route: net='{}', placement_fragments={}, routed_fragments={}",
+                     task.net_name, placement_fragments, backward_route.fragments.size());
+            if (!backward_route.fragments.empty() &&
+                backward_route.fragments.back().type == Wire::WIRE_TILE_PIN)
+                fillTilePinEndpoint(backward_route.fragments.back(), *task.to,
+                                    task.to_port, fpga::TILE_PIN_INPUT);
+            leased = lease_trunk(cluster);
+            if (leased || !replacement_rejected || can_move_sink || stop_backward())
+                break;
+            reject_current_route();
+        } while (search_trunk(true, cluster, true));
 
-        if (!lease_trunk(cluster))
+        if (!leased)
         {
             if (!route_stage_failed)
                 rollback_route_first_move();
+            rejected_routes.clear();
             // A failed proof publishes no cuts. The placement is already on the tried list.
             if (replacement_rejected && !route_stage_failed && !routeStageSearchCancelled())
             {
