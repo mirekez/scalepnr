@@ -2306,8 +2306,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             const bool bounded_driver_takeoff = starts_at_driver_outputs &&
                 (router.moving_trunks_stage || moving_fanout);
             const bool share_driver_grounding = bounded_driver_takeoff &&
-                has_relocation_fallback && !protected_endpoint;
-            if (remote_relocatable_start || share_driver_grounding)
+                (has_relocation_fallback || protected_endpoint);
+            if (remote_relocatable_start || (share_driver_grounding && !protected_endpoint))
                 remaining = std::min(remaining, initial_moving_placement_states);
             if (remaining == 0)
             {
@@ -2385,7 +2385,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                      traced.success, traced.cancelled);
         return traced;
     };
-    // Try immediate Grounding and bound both directions of remote placed traces before relocation.
+    // Try immediate Grounding and divide deeper Grounding work across the driver's first landings.
     // Called for the retained tree, the driver Takeoff and post-cut retries in traceMovingConnection().
 
     bool suffix_leased = false;
@@ -3172,7 +3172,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection and bound its search when endpoint relocation can follow.
+// Finish a placed Moving connection and leave Grounding work for alternate first landings.
 // Called by RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
 // and RouteDesign::routeTaskOrFail().
 // Also called by SourceInputFixture.h, destination_prefix_output.cpp, fanout_gap_replay.cpp,
@@ -9605,6 +9605,18 @@ bool RouteDesign::driverMoving(
                 }
                 if (!fixed_placement && !backward_route.success && try_local_driver())
                     return true;
+
+                // Try a free wider corridor before proving replacements for occupied resources.
+                if (fixed_endpoints && !fixed_placement && !backward_route.success &&
+                    wider_landing_seen && !fixed_takeoffs.empty() && free_scan_work &&
+                    !routeStageSearchCancelled())
+                {
+                    auto wider_route = run_backward({}, nullptr, false, false,
+                                                    moving_trace_budget, true);
+                    if (wider_route.success)
+                        backward_route = std::move(wider_route);
+                }
+
                 if (!backward_route.success && route_preemption_enabled && occupied_scan_work && !stop_backward())
                 {
                     if (backward_route.free_terminal_ingress)
@@ -9703,17 +9715,6 @@ bool RouteDesign::driverMoving(
 
                 }
 
-                // An observed landing outside five Tiles can justify one wider free search.
-                if (fixed_endpoints && !fixed_placement && !backward_route.success &&
-                    wider_landing_seen && !fixed_takeoffs.empty() && free_scan_work &&
-                    !routeStageSearchCancelled())
-                {
-                    auto wider_route = run_backward({}, nullptr, false, false,
-                                                    moving_trace_budget, true);
-                    if (wider_route.success)
-                        backward_route = std::move(wider_route);
-                }
-
                 if (backward_route.success && backward_route.used_fixed_takeoff && !fixed_placement)
                 {
                     selected_resource = old_tile;
@@ -9764,7 +9765,7 @@ bool RouteDesign::driverMoving(
 
             return backward_route.success;
         };
-        // Find and recheck an exact trunk while keeping the existing placement and trace ordering.
+        // Find and recheck an exact trunk, trying a free held detour before occupied endpoint paths.
         // Called by driverMoving() before installing a candidate and again at its fixed position.
         search_trunk(false);
         placement_fragments = backward_route.fragments.size();
@@ -10636,7 +10637,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward to a driver Takeoff and retry eligible sink Grounding after rejected preemption.
+// Trace backward to a driver Takeoff and try eligible free Grounding before preemption.
 // Called by RouteDesign::routeWithDriverMoving().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

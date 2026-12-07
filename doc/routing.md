@@ -64,7 +64,7 @@ already reached by the first direction.
   occupied Takeoff is eligible.
   If a held connection fails within five Tiles of overshoot and the trace
   encountered a JUMP that fits within seven, try one free search with
-  seven Tiles of overshoot before rejecting the held connection.
+  seven Tiles of overshoot before trying occupied Takeoff or Grounding.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. A driver with a completed
   tree first tries the new connection from its current placement. The relocation
@@ -107,8 +107,9 @@ already reached by the first direction.
   In a mixed set of retained starts, each remote branch still has this
   initial limit. A nearby branch's unused work cannot grow that limit.
   At a placed driver, divide the Grounding allowance using the first
-  arrivals found by the shallow scan. Alternate JOINT paths to the same
-  first landing use its one share of Grounding work.
+  arrivals found by the shallow scan, including when Moving holds the sink.
+  Alternate JOINT paths to the same first landing use its one share of
+  Grounding work.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
   Grounding approach through a LOCAL relay before trying longer detours.
