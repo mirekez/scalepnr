@@ -235,11 +235,19 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     };
     // Start a forward pass with the same root budget and active arrival.
     // Called at each hop limit for a Takeoff join, placement scan or fixed target searched forward.
-    if (join_tile || placement_bounds || (!docking->terminal_tiles.empty() && !docking->approach))
-        iterativeFastSearch(tile->coord, depth_target, limit, trace_root,
-            [&] { return cancelled || RouteSearchBudget::expired(&budget); });
-    else
-        trace_root(limit, cutoff);
+    constexpr size_t short_takeoff_hops = 2;
+    const bool short_takeoff = join_tile && limit > short_takeoff_hops &&
+        fastSearchStep(tile->coord, depth_target) > short_takeoff_hops;
+    if (short_takeoff)
+        trace_root(short_takeoff_hops, cutoff);
+    if (!short_takeoff || (!success && cutoff))
+    {
+        if (join_tile || placement_bounds || (!docking->terminal_tiles.empty() && !docking->approach))
+            iterativeFastSearch(tile->coord, depth_target, limit, trace_root,
+                [&] { return cancelled || RouteSearchBudget::expired(&budget); });
+        else
+            trace_root(limit, cutoff);
+    }
     if (!success && !cancelled && expansions_used >= max_expansions)
         budget_exhausted = cancelled = true;
     timed_out = RouteSearchBudget::expired(&budget);
@@ -263,7 +271,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Start a forward trace with one root budget and staged hop limits for placement or an exact target.
+// Start one forward root, giving an exact Takeoff up to two JUMPs before deeper paths.
 // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 
@@ -581,7 +589,9 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
     }
     else
     {
-        const auto try_direct = [&](bool exact_join_only)
+        // Keep both direct passes in this frame to avoid an extra frame at every JUMP.
+        const bool exact_first = root && join_tile;
+        for (bool exact_join_only = exact_first;; exact_join_only = false)
         {
             FastSearchCursor direct;
             while (!stopped())
@@ -589,17 +599,13 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
                 const int src = fastSearch(*tile.cb_type, angle, direct,
                     masks.sources & ~tile.cb.src_busy.nodes & ~(root ? root_exclusions : empty_mask));
                 if (src < 0)
-                    return false;
+                    break;
                 if (follow_jump(src, nullptr, depth_limit, cutoff, exact_join_only))
-                    return true;
+                    return success;
             }
-            return false;
-        };
-        // Try an exact direct JUMP before following other exits into deeper Tile paths.
-        // Called at the Takeoff root and for the ordinary direct phase in next().
-        // Each ordered SRC has separate physical targets and may consume the search budget.
-        if ((root && join_tile && try_direct(true)) || try_direct(false))
-            return success;
+            if (!exact_join_only)
+                break;
+        }
     }
     if (probe_local_terminal &&
         forEachSearchNode(*tile.cb_type, fpga::CB_NODE_LOCAL,

@@ -36,7 +36,8 @@ already reached by the first direction.
   Grounding stay within the connection's backward search radius. Follow resolved
   predecessors toward the driver. Within five Tiles of a mapped driver,
   search forward from its output LOCAL to the exact DST reached by the backward trace.
-  Try a direct JUMP to that DST before tracing other routes from the output.
+  Try direct and two-JUMP paths to that DST before deeper Takeoff paths.
+  Free Takeoff skips anchors whose physical ingress lies outside its overshoot bounds.
   Grounding and Takeoff check packed input reservations and numeric leases.
   A fixed I/O driver participates through the LOCAL mapped to its existing site.
   One forward Takeoff approach can use up to one hop's search allowance.
