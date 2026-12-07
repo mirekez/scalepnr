@@ -362,6 +362,7 @@ using BackwardBlockedTakeoffProbe =
 // Check transit ownership on the exact driver Takeoff during the reverse trace.
 // The traced landing already has a lease from the active backward suffix.
 using FixedTakeoffPreemptionProbe = std::function<bool(const fpga::Wire &, bool traced_landing)>;
+using TakeoffPathAccept = std::function<bool(std::span<const fpga::Wire>)>;
 // Materialize the proposed trunk only after cheap placement/takeoff checks.
 // The returned path is local to this probe; changing the choice updates
 // takeoff.
@@ -755,7 +756,8 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            fpga::Tile &anchor_tile, int anchor_dst,
                            std::vector<fpga::Wire> &prefix, size_t &expansions_left,
                            const BackwardTakeoffCancel *cancel = nullptr,
-                           const FixedTakeoffPreemptionProbe &occupied_takeoff = {});
+                           const FixedTakeoffPreemptionProbe &occupied_takeoff = {},
+                           const TakeoffPathAccept &accept_prefix = {});
 
 // Exact physical predecessors for the numeric reverse trace.
 // Called by RouteEndpoints::TerminalSearch::enter() and RouteDesign::repairTaskGapsImpl(), with calls in

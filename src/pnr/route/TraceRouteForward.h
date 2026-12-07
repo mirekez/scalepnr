@@ -105,6 +105,7 @@ struct TraceRouteForward
     size_t max_hops = std::numeric_limits<size_t>::max();
     const fpga::Tile *join_tile = nullptr;
     int join_dst = -1;
+    const TakeoffPathAccept *accept_join = nullptr;
     NodeMask root_exclusions;
     NodeMask root_tried;
     std::vector<fpga::Wire> *partial_prefix = nullptr;

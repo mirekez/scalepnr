@@ -8291,6 +8291,16 @@ bool RouteDesign::driverMoving(
     const size_t occupied_takeoff_allowance = fixed_endpoints && route_preemption_enabled
         ? moving_trace_budget : 0;
     size_t held_takeoff_work_left = moving_trace_budget + occupied_takeoff_allowance;
+    std::vector<std::vector<Wire>> rejected_held_routes;
+    const TakeoffPathAccept accept_new_held_route = [&](std::span<const Wire> route)
+    {
+        return std::ranges::none_of(rejected_held_routes, [&](const auto &rejected)
+        {
+            return std::ranges::equal(rejected, route, samePhysicalFragment);
+        });
+    };
+    // Skip only the exact path whose Takeoff and Grounding could not be granted together.
+    // Called by traceBackwardToTakeoff() during a retry of this held connection.
     const auto stop_backward = [&]
     {
         return routeStageSearchCancelled() || (fixed_endpoints && held_takeoff_work_left == 0);
@@ -8991,7 +9001,8 @@ bool RouteDesign::driverMoving(
                         { return !candidate_positions(tile).empty(); },
                         RouteSearchEngine::moving_trunk, std::move(blocked), takeoffs,
                         std::move(fixed_preemption), grounding, reserved,
-                        fixed_endpoints ? &held_takeoff_work_left : nullptr);
+                        fixed_endpoints ? &held_takeoff_work_left : nullptr,
+                        rejected_held_routes.empty() ? TakeoffPathAccept{} : accept_new_held_route);
                     reverse_expanded += route.expanded;
                     reverse_incoming_edges += route.incoming_edges;
                     reverse_near_source_edges += route.source_neighborhood_edges;
@@ -9389,6 +9400,15 @@ bool RouteDesign::driverMoving(
 
             if (!lease_trunk())
             {
+                if (replacement_rejected && fixed_endpoints && !stop_backward())
+                {
+                    auto &rejected = backward_route.fragments;
+                    if (rejected.front().type == Wire::WIRE_TILE_PIN)
+                        rejected.erase(rejected.begin());
+                    rejected_held_routes.push_back(std::move(rejected));
+                    --held_takeoff_work_left;
+                    continue;
+                }
                 // A rejected replacement leaves the Grounding owner in place.
                 // Moving the sink can expose a different terminal for this driver.
                 if (replacement_rejected && can_move_sink && !routeStageSearchCancelled() &&

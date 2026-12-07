@@ -291,6 +291,11 @@ bool TraceRouteBackward::tryBlockedTakeoff(
             continue;
         writeSuffix(result.fragments, reverse_edges, ingress);
         prependTakeoff(result.fragments, {arrival_tile, arrival_dst, *source}, takeoff);
+        if (accept_route && !(*accept_route)(result.fragments))
+        {
+            result.fragments.clear();
+            continue;
+        }
         result.source_tile = &tile;
         result.source_src = source->src;
         result.takeoff = takeoff;
@@ -321,6 +326,17 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                                                size_t *takeoff_work_left,
                                                RouteSearchBudget *root_budget)
 {
+    TakeoffPathAccept accept_prefix;
+    if (accept_route)
+        accept_prefix = [&](std::span<const fpga::Wire> prefix)
+        {
+            std::vector<fpga::Wire> route(prefix.begin(), prefix.end());
+            route.insert(route.end(), reverse_edges.rbegin(), reverse_edges.rend());
+            route.insert(route.end(), ingress.suffix.begin(), ingress.suffix.end());
+            return (*accept_route)(route);
+        };
+    // Compare the complete candidate, including its Grounding and Takeoff.
+    // Called by fastSearchToTakeoffAnchor() at its exact reverse DST.
     for (const auto &driver : fixed_driver_tiles)
     {
         if (!driver.tile ||
@@ -337,7 +353,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             const RouteSearchBudget::Pause pause{root_budget};
             const bool joined = fastSearchToTakeoffAnchor(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,
-                remaining, docking->search_cancel, preempt);
+                remaining, docking->search_cancel, preempt, accept_prefix);
             const size_t used = allowance - remaining;
             remaining_expansions -= used;
             if (takeoff_work_left)
@@ -537,11 +553,15 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             {
                 writeSuffix(result.fragments, reverse_edges, ingress);
                 prependTakeoff(result.fragments, {arrival_tile, arrival_dst, *source}, takeoff);
-                result.source_tile = &tile;
-                result.source_src = source->src;
-                result.takeoff = takeoff;
-                result.success = true;
-                return true;
+                if (!accept_route || (*accept_route)(result.fragments))
+                {
+                    result.source_tile = &tile;
+                    result.source_src = source->src;
+                    result.takeoff = takeoff;
+                    result.success = true;
+                    return true;
+                }
+                result.fragments.clear();
             }
 
             if (placement_allowed && transit == CrossbarTransit::direct &&
@@ -745,7 +765,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption,
     const BackwardTerminalIngress *grounding,
     const NodeMask &reserved_terminal_joints,
-    size_t *takeoff_work_left)
+    size_t *takeoff_work_left, const TakeoffPathAccept &accept_route)
 {
     RouteEndpoints docking;
     docking.placement_allowed = placement_allowed;
@@ -757,6 +777,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     TraceRouteBackward trace;
     trace.docking = &docking;
     trace.fixed_driver_tiles = fixed_driver_tiles;
+    trace.accept_route = accept_route ? &accept_route : nullptr;
     trace.engine = engine;
     trace.max_expansions = max_expansions;
     return trace.run(target, pins, source_hint, index, decisions, grounding,

@@ -319,7 +319,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
     ++expanded;
     countRouteSearchExpansion(engine);
     if (joins_suffix)
-        return success = true;
+        return success = !accept_join || (*accept_join)(fragments);
     RouteDiagnostic::PathScope diagnostic_scope{diagnostic, tile, type,
                                                        arrival, cursor};
     if (diagnostic)

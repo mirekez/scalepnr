@@ -79,10 +79,66 @@ static void checkHeldTakeoffAllowance(bool has_later_takeoff)
 // Called by case821() for the two endpoint fixtures.
 // The loops add each lane's physical JUMPs and terminal arcs to separate Crossbars.
 
+static void checkHeldTakeoffAfterReplacementRejection()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{2, 4}, sink{7, 4}, first{4, 4}, second{4, 3}, bypass{2, 2};
+    constexpr Coord first_owner_driver{1, 3}, first_owner_sink{4, 5};
+    constexpr Coord second_owner_driver{1, 5}, second_owner_sink{4, 1};
+    constexpr int first_arrival = 32, second_arrival = 33, first_terminal = 40, second_terminal = 41;
+    constexpr int first_owner_arrival = 61, second_owner_arrival = 62;
+    constexpr int first_owner_terminal = 65, second_owner_terminal = 66, bypass_arrival = 70;
+    auto task = connection(mesh, driver, sink);
+    auto first_owner = connection(mesh, first_owner_driver, first_owner_sink);
+    auto second_owner = connection(mesh, second_owner_driver, second_owner_sink);
+    const auto first_takeoff = mesh.jump(driver, first, output_local, first_arrival, 0, true);
+    const auto second_takeoff = mesh.jump(driver, second, output_local, second_arrival, 0, true);
+    Route rejected{first_takeoff, mesh.jump(first, sink, first_arrival, first_terminal)};
+    Route accepted{second_takeoff, mesh.jump(second, sink, second_arrival, second_terminal)};
+    mesh.ground(rejected, sink, first_terminal);
+    mesh.ground(accepted, sink, second_terminal);
+
+    Route first_live{mesh.pin(first_owner_driver, output_local, true),
+        mesh.jump(first_owner_driver, driver, output_local, first_owner_arrival, 0, true),
+        mesh.jump(driver, first, first_owner_arrival, first_arrival),
+        mesh.jump(first, first_owner_sink, first_arrival, first_owner_terminal)};
+    mesh.ground(first_live, first_owner_sink, first_owner_terminal);
+    Route second_live{mesh.pin(second_owner_driver, output_local, true),
+        mesh.jump(second_owner_driver, driver, output_local, second_owner_arrival, 0, true),
+        mesh.jump(driver, second, second_owner_arrival, second_arrival),
+        mesh.jump(second, second_owner_sink, second_arrival, second_owner_terminal)};
+    mesh.ground(second_live, second_owner_sink, second_owner_terminal);
+    Route replacement{second_live[0], second_live[1],
+        mesh.jump(driver, bypass, second_owner_arrival, bypass_arrival),
+        mesh.jump(bypass, second_owner_sink, bypass_arrival, second_owner_terminal)};
+    mesh.ground(replacement, second_owner_sink, second_owner_terminal);
+    mesh.store(first_owner, first_live);
+    mesh.store(second_owner, second_live);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_preemption_enabled = true;
+    std::string reason;
+    const bool complete = router.routeWithDriverMoving(task, nullptr, &reason, nullptr,
+        nullptr, nullptr, nullptr, /*fixed_endpoints=*/true);
+    require(complete, "the held trunk stopped at an unreplaceable Takeoff: " + reason);
+    expectPath(mesh.route(task), accepted);
+    expectPath(mesh.route(first_owner), first_live);
+    expectPath(mesh.route(second_owner), replacement);
+    require(task.from->coord == driver && task.to->coord == sink && router.pending_route_todo.empty(),
+            "preemption changed the held placement or queued work");
+    mesh.audit();
+}
+// Try the next complete held route after the first Takeoff's owner cannot be rerouted.
+// Called by case821() for two occupied Takeoffs with different replacement results.
+
 void case821()
 {
     checkHeldTakeoffAllowance(false);
     checkHeldTakeoffAllowance(true);
+    checkHeldTakeoffAfterReplacementRejection();
 }
 // Run the bounded and reachable held-driver controls.
 // Called by runRoutingEngineRegression() for 8.21_moving_held_trunk_bounds_repeated_takeoffs.

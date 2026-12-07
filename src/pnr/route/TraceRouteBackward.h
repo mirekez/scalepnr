@@ -29,6 +29,7 @@ struct TraceRouteBackward
     static constexpr int ROUTE_POS_TRANSIT = 1;
     const RouteEndpoints *docking = nullptr;
     std::span<const FixedDriverTakeoff> fixed_driver_tiles;
+    const TakeoffPathAccept *accept_route = nullptr;
     RouteSearchEngine engine = RouteSearchEngine::trace_backward;
     size_t max_expansions = 32768;
 
@@ -260,6 +261,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption = {},
     const BackwardTerminalIngress *grounding = nullptr,
     const NodeMask &reserved_terminal_joints = {},
-    size_t *takeoff_work_left = nullptr);
+    size_t *takeoff_work_left = nullptr,
+    const TakeoffPathAccept &accept_route = {});
 
 } // namespace pnr

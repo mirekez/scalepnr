@@ -1030,6 +1030,7 @@ struct ForwardJoinSearch
     size_t &expansions_left;
     const BackwardTakeoffCancel *cancel;
     std::vector<fpga::Wire> &prefix;
+    const TakeoffPathAccept &accept_prefix;
     bool shared_anchor;
     RouteSearchBudget *net_budget;
 
@@ -1048,6 +1049,16 @@ struct ForwardJoinSearch
     {
         return &tile == &anchor && type == fpga::CB_NODE_DST && node == anchor_dst;
     }
+
+    bool acceptPath(size_t before)
+    {
+        if (!accept_prefix || accept_prefix(std::span(prefix).subspan(before)))
+            return true;
+        prefix.resize(before);
+        return false;
+    }
+    // Keep a completed Takeoff prefix only when its caller accepts the route.
+    // Called by next() and visitBlockedJumps() when they reach the exact DST.
 
     // Descend across one resolved physical edge inside the driver's square.
     // Called by ForwardJoinSearch::next(), ForwardJoinSearch::visitBlockedJumps() and ForwardJoinSearch::visitJumps().
@@ -1101,8 +1112,9 @@ struct ForwardJoinSearch
             return false;
         if (isAnchor(tile, type, node))
         {
+            const size_t before = prefix.size();
             path->appendInOrder(prefix);
-            return true;
+            return acceptPath(before);
         }
 
         auto &occupied = RouteEndpoints::terminalMask(tile, type);
@@ -1232,18 +1244,22 @@ struct ForwardJoinSearch
                 {
                     if (traced_landing)
                     {
+                        const size_t before = prefix.size();
                         prefix.push_back(std::move(takeoff));
-                        return true;
+                        if (acceptPath(before))
+                            return true;
                     }
-
-                    const EndpointNodeLease local_lease{driver.cb.local_busy.nodes, local};
-                    const EndpointNodeLease src_lease{sources, src};
-                    const EndpointNodeLease entry_joint_lease{busy_joints, joints.joint2};
-                    const EndpointNodeLease exit_joint_lease{busy_joints, joints.joint};
-                    const Path first{std::move(takeoff), nullptr};
-                    if (land(target, fpga::CB_NODE_DST, landing.dst_node, driver, 1, first,
-                             busy_landing))
-                        return true;
+                    else
+                    {
+                        const EndpointNodeLease local_lease{driver.cb.local_busy.nodes, local};
+                        const EndpointNodeLease src_lease{sources, src};
+                        const EndpointNodeLease entry_joint_lease{busy_joints, joints.joint2};
+                        const EndpointNodeLease exit_joint_lease{busy_joints, joints.joint};
+                        const Path first{std::move(takeoff), nullptr};
+                        if (land(target, fpga::CB_NODE_DST, landing.dst_node, driver, 1, first,
+                                 busy_landing))
+                            return true;
+                    }
                 }
 
             }
@@ -2033,7 +2049,8 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            fpga::Tile &anchor_tile, int anchor_dst,
                            std::vector<fpga::Wire> &prefix, size_t &expansions_left,
                            const BackwardTakeoffCancel *cancel,
-                           const FixedTakeoffPreemptionProbe &occupied_takeoff)
+                           const FixedTakeoffPreemptionProbe &occupied_takeoff,
+                           const TakeoffPathAccept &accept_prefix)
 {
     if (!driver_tile.cb_type || !anchor_tile.cb_type ||
         anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
@@ -2049,6 +2066,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
         trace.docking = &endpoint;
         trace.join_tile = &anchor_tile;
         trace.join_dst = anchor_dst;
+        trace.accept_join = accept_prefix ? &accept_prefix : nullptr;
         trace.engine = RouteSearchEngine::forward_join;
         trace.max_hops = 10 * fastSearchStep(driver_tile.coord, anchor_tile.coord);
         RouteDiagnostic diagnostic;
@@ -2081,7 +2099,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
     RouteSearchBudget budget{"fastSearchOccupiedTakeoff"};
     RouteSearchBudget::enterSearch(&budget);
     ForwardJoinSearch search{driver_tile, anchor_tile, anchor_dst,
-                               expansions_left, cancel, prefix, shared_anchor, &budget};
+                               expansions_left, cancel, prefix, accept_prefix, shared_anchor, &budget};
     bool joined = false;
     const size_t original_prefix_size = prefix.size();
     visitSearchNodes(*driver_tile.cb_type, fpga::CB_NODE_LOCAL, output_locals, [&](int local)

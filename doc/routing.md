@@ -260,6 +260,9 @@ trace increases its hop limit one JUMP at a time through the first STEP.
 Later passes increase by STEP. All passes spend one shared state allowance.
 After every proof succeeds, publish complete replacements, transfer shared
 claims to surviving bindings and release claims with no owner.
+If an owner cannot be reconnected during a held trunk search, keep its route
+and continue searching from the same placements. Skip the complete rejected
+path and charge the new search to the remaining held Takeoff allowance.
 
 ### Work and failure
 
