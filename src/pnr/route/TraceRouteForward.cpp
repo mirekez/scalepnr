@@ -413,7 +413,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
          std::ranges::find(docking->terminal_tiles, &tile) != docking->terminal_tiles.end());
     if (diagnostic)
         diagnostic->busy_exits(cursor, tile, masks.sources, -1, *this);
-    const auto follow_jump = [&](int src, const CrossbarPath *path, size_t limit, bool &pass_cutoff)
+    const auto follow_jump = [&](int src, const CrossbarPath *path, size_t limit, bool &pass_cutoff,
+                                 bool exact_join_only = false)
     {
         const bool marked = markedForTransit(tile, src);
         if (marked && !canFinishJump(tile, src, aim))
@@ -439,6 +440,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
         const bool needs_mapped_landing = docking->require_mapped_last_landing && depth == limit;
         while (!stopped() && fpga::Device::current().nextJumpTarget(tile, src, landings, target))
         {
+            if (exact_join_only && (target.tile != join_tile || target.dst_node != join_dst))
+                continue;
             if ((terminal_only && target.tile != &tile) ||
                 (check_overshoot && (jumpOvershootsTarget(start, target.tile->coord, aim) ||
                     jumpOvershootsTarget(tile.coord, target.tile->coord, aim))) ||
@@ -564,12 +567,12 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
                     << " limit=" << first_landing_work << '\n';
             fragments.resize(path_begin);
         }
-        if (!stopped())
+        if (!stopped() && !exact_join_only)
             recordDeadend(tile, src, depth, cursor);
         return stopped();
     };
-// Follow the chosen physical exit within the supplied pass limit.
-    // Called by the direct phase and each bridged pass in next().
+    // Follow a physical exit, optionally requiring the exact Takeoff anchor.
+    // Called by the SRC, ordered direct, and bridged phases of next().
 
     if (type == fpga::CB_NODE_SRC)
     {
@@ -578,17 +581,25 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
     }
     else
     {
-        // Direct recursion only keeps the ordered SRC cursor live.
-        FastSearchCursor direct;
-        while (!stopped())
+        const auto try_direct = [&](bool exact_join_only)
         {
-            const int src = fastSearch(*tile.cb_type, angle, direct,
-                masks.sources & ~tile.cb.src_busy.nodes & ~(root ? root_exclusions : empty_mask));
-            if (src < 0)
-                break;
-            if (follow_jump(src, nullptr, depth_limit, cutoff))
-                return success;
-        }
+            FastSearchCursor direct;
+            while (!stopped())
+            {
+                const int src = fastSearch(*tile.cb_type, angle, direct,
+                    masks.sources & ~tile.cb.src_busy.nodes & ~(root ? root_exclusions : empty_mask));
+                if (src < 0)
+                    return false;
+                if (follow_jump(src, nullptr, depth_limit, cutoff, exact_join_only))
+                    return true;
+            }
+            return false;
+        };
+        // Try an exact direct JUMP before following other exits into deeper Tile paths.
+        // Called at the Takeoff root and for the ordinary direct phase in next().
+        // Each ordered SRC has separate physical targets and may consume the search budget.
+        if ((root && join_tile && try_direct(true)) || try_direct(false))
+            return success;
     }
     if (probe_local_terminal &&
         forEachSearchNode(*tile.cb_type, fpga::CB_NODE_LOCAL,
@@ -644,7 +655,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Follow angle-ranked exits, skipping alternate bridges if the SRC reached no landing.
+// Try an exact direct Takeoff before tracing angle-ranked exits and their internal paths.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
