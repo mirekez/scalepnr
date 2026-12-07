@@ -2047,6 +2047,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const bool has_relocation_fallback =
         (router.moving_trunks_stage && !isIOBEndpoint(*task.from)) ||
         (forward_probe != MovingForwardProbe::normal && !protected_endpoint);
+    const bool relocating_fanout = task.fanout && has_relocation_fallback && !protected_endpoint &&
+        router.route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX;
     const size_t forward_expansion_limit = has_relocation_fallback || protected_endpoint
         ? moving_trace_budget : 0;
     size_t forward_expansions_left = forward_expansion_limit;
@@ -2091,21 +2093,76 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         const auto prefix_size = [&](size_t index) { return start_prefixes[index].second; };
         const bool first_probe = traced.expansions_used == 0;
-        const bool short_trunk_takeoff = has_relocation_fallback && !protected_endpoint &&
-            !task.fanout && router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
-            (!router.active_route_request || !router.active_route_request->previous) &&
-            starts.size() == 1 && std::get<2>(starts.front()) == fpga::CB_NODE_LOCAL &&
+        const bool top_level_trunk = !task.fanout &&
+            router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+            (!router.active_route_request || !router.active_route_request->previous);
+        const bool placed_takeoff = has_relocation_fallback && !protected_endpoint &&
+            starts.size() == 1 && std::get<2>(starts.front()) == fpga::CB_NODE_LOCAL;
+        const bool short_trunk_takeoff = placed_takeoff && top_level_trunk &&
             withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
                                fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
         size_t short_work = short_trunk_takeoff ? full_search_states_per_hop : 0;
+        const auto trace_local_bridge = [&](Tile &tile, int dst, std::vector<Wire> &terminal)
+        {
+            const size_t limit = std::min({short_work, docking_expansions,
+                                           forward_expansions_left, fixed_trace_budget});
+            if (!limit || (tile.cb_type->dst_local.get(dst).nodes &
+                           ~blockedTransitLocals(tile)) == NodeMask{})
+                return false;
+            RouteEndpoints grounding{probe_terminal, local_probe};
+            grounding.search_cancel = &stop_trace;
+            grounding.terminal_tiles = targets;
+            grounding.require_mapped_last_landing = true;
+            grounding.sink_probe_runs_nested_work = true;
+            grounding.approach = [&](Tile &arrival, CBNodeNameType, int, std::vector<Wire> &)
+            {
+                using Result = RouteEndpoints::ApproachResult;
+                return withinSearchWindow(arrival.coord, sink_aim,
+                           2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)
+                    ? Result::continue_trace : Result::failed;
+            };
+            // Keep the short continuation within ten Tiles of the mapped sink.
+            // Called by TraceRouteForward::finishApproach() during the typed continuation.
+            TraceRouteForward suffix;
+            suffix.docking = &grounding;
+            suffix.engine = RouteSearchEngine::moving_destination;
+            suffix.max_expansions = limit;
+            suffix.max_hops = 2;
+            suffix.root_exclusions = tile.cb_type->dst_src.get(dst).nodes;
+            RouteDiagnostic probe_diagnostic;
+            if (auto *capture = RouteCongestionTrace::current)
+            {
+                probe_diagnostic.decisions = &capture->stream();
+                suffix.diagnostic = &probe_diagnostic;
+            }
+            const bool connected = suffix.run(&tile, CB_NODE_DST, dst, sink_aim, 1, true);
+            short_work -= suffix.expansions_used;
+            docking_expansions -= suffix.expansions_used;
+            charge_forward_work(suffix.expansions_used);
+            if (auto *diagnostic = RouteCongestionTrace::current)
+                diagnostic->stream() << std::format(
+                    "SHORT_TAKEOFF_LOCAL_BRIDGE landing=({},{})/{} expanded={} connected={}\n",
+                    tile.coord.x, tile.coord.y, dst, suffix.expanded, connected);
+            if (connected)
+            {
+                // The enclosing Takeoff already supplies this typed arc's incoming DST.
+                suffix.fragments.front().owns_from = false;
+                terminal = std::move(suffix.fragments);
+            }
+            return connected;
+        };
+        // Try a bounded Forward continuation when a long arrival can leave through a LOCAL.
+        // Called by the immediate first-Takeoff probe after compact Grounding fails.
         RouteEndpoints nearby{[&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
         {
             ++terminal_probes;
             if (probe_terminal(tile, dst, owned, terminal))
                 return true;
-            return short_work && !withinSearchWindow(tile.coord, sink_aim,
-                      fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) &&
-                   ground_from(tile, dst, owned, false, terminal, &short_work);
+            constexpr int window = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
+            return short_work && !withinSearchWindow(tile.coord, sink_aim, window) &&
+                   withinSearchWindow(tile.coord, sink_aim, 2 * window) &&
+                   (ground_from(tile, dst, owned, false, terminal, &short_work) ||
+                    trace_local_bridge(tile, dst, terminal));
         }, local_probe};
         // Check direct Grounding and short routes from long first JUMPs.
         // Called by TraceRouteForward::next() during the immediate Takeoff scan.
@@ -2155,6 +2212,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             }
             else
             {
+                const size_t first_landing_work =
+                    (placed_takeoff && top_level_trunk) || relocating_fanout
+                    ? full_search_states_per_hop : 0;
                 auto deeper = routeForwardToPlacement(
                     starts, docking, remaining,
                     RouteCongestionTrace::current
@@ -2166,7 +2226,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         ? &std::cout
                         : nullptr,
                     nullptr, prefix_size,
-                    RouteSearchEngine::moving_destination, hop_limit, forward_expansion_limit != 0);
+                    RouteSearchEngine::moving_destination, hop_limit, forward_expansion_limit != 0,
+                    first_landing_work);
                 charge_forward_work(deeper.expansions_used);
                 deeper.expanded += traced.expanded;
                 deeper.edge_checks += traced.edge_checks;
@@ -2893,7 +2954,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.40_moving_rejoins_retained_generic_trunk.cpp, 7.41_moving_skips_disconnected_retained_grounding.cpp,
 // 7.42_moving_preserves_requester_grounding_joint.cpp, 7.43_moving_joins_paired_grounding_from_retained_relay.cpp,
 // 7.44_moving_checks_placed_fanout_source.cpp, 7.45_moving_backtracks_from_failed_grounding.cpp,
-// 8.14_moving_trunks_check_short_grounding_after_long_takeoff.cpp and 9.1_const_preemption_replacement.cpp.
+// 7.46_moving_tries_later_retained_takeoff.cpp,
+// 8.14_moving_trunks_check_short_grounding_after_long_takeoff.cpp, 8.15_moving_trunks_check_typed_takeoff_return.cpp,
+// 8.16_moving_trunks_try_takeoff_after_expensive_landing.cpp and 9.1_const_preemption_replacement.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving() and RouteDesign::driverMoving().
@@ -8146,8 +8209,7 @@ bool RouteDesign::driverMoving(
     };
 
     if (!source || !task.from || !source->tile.peer || !task.from->tile.peer ||
-        !task.to || !task.to->tile.peer || !task.net ||
-            isIoBuffer(*source, Tech::current().buffers_ports))
+        !task.to || !task.to->tile.peer || !task.net)
     {
         return fail("source is not eligible for route-first relocation");
     }
@@ -8155,7 +8217,8 @@ bool RouteDesign::driverMoving(
     // A feedback connection can still route to an active driver. Its parent
     // owns that placement and will finish the driver's inputs.
     const bool active_driver = !moving_input_cells.insert(source).second;
-    const bool reconnect_driver_inputs = !active_driver && !fixed_endpoints;
+    const bool fixed_io_driver = isIoBuffer(*source, Tech::current().buffers_ports);
+    const bool reconnect_driver_inputs = !active_driver && !fixed_endpoints && !fixed_io_driver;
 
     struct ActiveInputCell
     {
@@ -8182,7 +8245,8 @@ bool RouteDesign::driverMoving(
         // A nested input can legalize this output through a passthrough.
         // Pack and route the live driver cluster on the next attempt.
         canonicalizeRouteTaskSource(task);
-        auto cluster = strictMoveCluster(source);
+        // The I/O buffer contributes a mapped Takeoff, but has no movable packing cluster.
+        auto cluster = fixed_io_driver ? std::vector<rtl::Inst *>{source} : strictMoveCluster(source);
         if (cluster.empty())
             cluster.push_back(source);
         if (std::ranges::find(cluster, task.from) == cluster.end())
@@ -8193,7 +8257,7 @@ bool RouteDesign::driverMoving(
         for (auto *member : cluster)
         {
             if (!member || !member->tile.peer ||
-                isIoBuffer(*member, Tech::current().buffers_ports))
+                (member != source && isIoBuffer(*member, Tech::current().buffers_ports)))
                 return fail("source cluster contains a non-movable member");
             if (reconnect_driver_inputs)
             {
@@ -9164,6 +9228,7 @@ bool RouteDesign::driverMoving(
             return false;
         };
 
+        bool replacement_rejected = false;
         // Lease the selected backward trunk, after proving any required endpoint cuts.
         // Called by the fixed-placement and relocated-driver branches of driverMoving().
         const auto lease_trunk = [&](std::span<rtl::Inst *const> detached_source_cluster = {})
@@ -9231,7 +9296,8 @@ bool RouteDesign::driverMoving(
             {
                 failed_fragment = backward_route.fragments.size();
                 phase = "replacement_proof";
-                return replacePreemptedRoutes(task, planned_cuts, backward_route.fragments);
+                replacement_rejected = !replacePreemptedRoutes(task, planned_cuts, backward_route.fragments);
+                return !replacement_rejected;
             }, &failed_fragment) || log_trunk_lease_rejection(phase, failed_fragment);
         };
 
@@ -9841,6 +9907,9 @@ bool RouteDesign::driverMoving(
         {
             if (!route_stage_failed)
                 rollback_route_first_move();
+            // A failed proof publishes no cuts. The placement is already on the tried list.
+            if (replacement_rejected && !route_stage_failed && !routeStageSearchCancelled())
+                continue;
             return fail(
                 "proven backward trunk could not be committed after move");
         }
@@ -9887,7 +9956,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward through Grounding to the existing Takeoff or an allowed driver placement.
+// Trace backward through Grounding to a placed Takeoff or an allowed new driver placement.
 // Called by RouteDesign::routeWithDriverMoving().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

@@ -889,6 +889,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     // Search every free sink ingress at this hop depth before deepening.
     // Called by the short arrival checks and the iterative reverse join.
 
+    constexpr int short_hop_limit = 2;
+    const bool bounded_short_proof = options.max_depth <= short_hop_limit;
     const auto mark_short_arrivals = [&](const auto &self, fpga::Tile &tile,
                                          fpga::CBNodeNameType kind, int node,
                                          size_t remaining, NodeMask &arrivals) -> void
@@ -913,9 +915,10 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                     continue;
                 if (landing.tile == &target_tile)
                     arrivals.setBit(landing.dst_node);
-                else if (remaining > 1 && withinSearchWindow(
-                             landing.tile->coord, anchor_tile.coord,
-                             fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+                else if (remaining > 1 && (withinSearchWindow(landing.tile->coord,
+                             anchor_tile.coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
+                         (bounded_short_proof && withinSearchWindow(landing.tile->coord,
+                             target_tile.coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))))
                     self(self, *landing.tile, fpga::CB_NODE_DST, landing.dst_node,
                          remaining - 1, arrivals);
             }
@@ -925,8 +928,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     // Called before broad reverse Grounding and recursively for the second JUMP.
     // A single SRC can resolve to several physical landings with distinct leases.
 
-    constexpr int short_hop_limit = 2;
-    if (options.max_depth <= short_hop_limit ||
+    if (bounded_short_proof ||
         withinSearchWindow(anchor_tile.coord, target_tile.coord,
                            fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
     {

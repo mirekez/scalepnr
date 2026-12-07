@@ -42,9 +42,7 @@ void checkTypedRelay()
 // Verify that a five-Tile Takeoff handoff can use a typed relay eight Tiles away.
 // Called by case41().
 
-// Keep trying Grounding entries after a RouteEndpoints search exhausts its allowance.
-// Used by case41() to verify that both entries share the backward trace budget.
-void checkDockingLeavesBudgetForAnotherEntry()
+void checkTakeoffLeavesBudgetForAnotherEntry()
 {
     using namespace fpga;
     Mesh mesh;
@@ -70,11 +68,14 @@ void checkDockingLeavesBudgetForAnotherEntry()
     const auto result = pnr::traceBackwardToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
         nullptr, nullptr, trace_allowance, {}, Engine::trace_backward, {}, {&fixed, 1});
-    require(result.success && result.expanded > 1 && result.expansions_used < trace_allowance,
+    require(result.success && result.expanded > 1 && result.expansions_used <=
+                pnr::route_detail::full_search_states_per_hop + 32,
             "one RouteEndpoints anchor consumed the entire backward trace allowance");
     expectPath(result.fragments, proposed);
     mesh.audit();
 }
+// Reach the second Grounding entry after the first exact Takeoff spends one hop's allowance.
+// Called by case41() to check forward Takeoff work within the backward trace.
 
 } // namespace
 
@@ -83,7 +84,9 @@ void checkDockingLeavesBudgetForAnotherEntry()
 void case41()
 {
     checkTypedRelay();
-    checkDockingLeavesBudgetForAnotherEntry();
+    checkTakeoffLeavesBudgetForAnotherEntry();
 }
+// Verify typed fixed-driver Takeoff and the work cap at each exact anchor.
+// Called by runRoutingEngineRegression() for 4.1_fixed_driver_takeoff.
 
 } // namespace routing_engines
