@@ -34,6 +34,7 @@ void case314();
 void case315();
 void case316();
 void case317();
+void case318();
 void case41();
 void case42();
 void case43();
@@ -173,7 +174,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.14_replacement_skips_equivalent_joint_chains", case314},
         Test{"3.15_replacement_rejects_unreachable_local_arrival", case315},
         Test{"3.16_replacement_skips_refused_tile_reentry", case316},
-        Test{"3.17_replacement_checks_short_retained_origins", case317},
+        Test{"3.17_replacement_uses_surviving_sibling", case317},
+        Test{"3.18_replacement_checks_short_retained_origins", case318},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},

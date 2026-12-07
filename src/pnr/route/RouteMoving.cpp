@@ -8022,6 +8022,16 @@ struct TrunkGrounding
     std::optional<fpga::RouteCutNode> incoming_cut;
 };
 
+static std::vector<fpga::RouteCutNode> trunkGroundingCuts(const TrunkGrounding &grounding)
+{
+    auto cuts = groundingTerminalCuts(*grounding.ingress.tile, grounding.path);
+    if (grounding.incoming_cut)
+        cuts.push_back(*grounding.incoming_cut);
+    return cuts;
+}
+// Identify the occupied resources shared by all approaches to this Grounding.
+// Called by driverMoving() when recording a refused replacement or selecting the next cut.
+
 static bool visitTrunkGrounding(
     RouteDesign &router, const RouteDesign::RouteTask &task, Tile &target,
     NodeMask pins, bool occupied_only,
@@ -8447,6 +8457,19 @@ bool RouteDesign::driverMoving(
         ? moving_trace_budget : 0;
     size_t held_takeoff_work_left = moving_trace_budget + occupied_takeoff_allowance;
     std::vector<std::vector<Wire>> rejected_routes;
+    std::vector<std::vector<fpga::RouteCutNode>> rejected_grounding_cuts;
+    const auto grounding_cut_was_rejected = [&](const auto &cuts)
+    {
+        return std::ranges::any_of(rejected_grounding_cuts, [&](const auto &rejected)
+        {
+            return std::ranges::is_permutation(rejected, cuts, [](const auto &left, const auto &right)
+            {
+                return left.tile == right.tile && left.type == right.type && left.node == right.node;
+            });
+        });
+    };
+    // Compare cut resources independently of the requester path and JOINT order.
+    // Called before trying or remembering an occupied Grounding in driverMoving().
     const TakeoffPathAccept accept_new_route = [&](std::span<const Wire> route)
     {
         return std::ranges::none_of(rejected_routes, [&](const auto &rejected)
@@ -8478,6 +8501,7 @@ bool RouteDesign::driverMoving(
             sink_placement = current_sink;
             placement_scan = {};
             fixed_scan = {};
+            rejected_grounding_cuts.clear();
         }
         // A nested input can legalize this output through a passthrough.
         // Pack and route the live driver cluster on the next attempt.
@@ -9342,10 +9366,26 @@ bool RouteDesign::driverMoving(
                         // Search one Grounding with the validated lease releases and retry the placement heading for a fixed driver.
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
-                        visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, trace_occupied_grounding);
-                        if (!backward_route.success && occupied_scan_work && !stop_backward())
-                            visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
-                                trace_occupied_grounding, &backward_index);
+                        const auto search_grounding = [&](bool retry_rejected)
+                        {
+                            const auto try_grounding = [&](TrunkGrounding &grounding)
+                            {
+                                if (!rejected_grounding_cuts.empty() && retry_rejected !=
+                                        grounding_cut_was_rejected(trunkGroundingCuts(grounding)))
+                                    return false;
+                                return trace_occupied_grounding(grounding);
+                            };
+                            visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, try_grounding);
+                            if (!backward_route.success && occupied_scan_work && !stop_backward())
+                                visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
+                                    try_grounding, &backward_index);
+                        };
+                        // Give different occupied resources a turn before retrying a refused cut.
+                        // Called by search_trunk() during the in-place occupied Grounding scan.
+                        search_grounding(false);
+                        if (!rejected_grounding_cuts.empty() && !backward_route.success &&
+                            occupied_scan_work && !stop_backward())
+                            search_grounding(true);
                     }
 
                 }
@@ -9522,12 +9562,18 @@ bool RouteDesign::driverMoving(
         bool replacement_rejected = false;
         const auto reject_current_route = [&]
         {
+            if (fixed_endpoints && occupied_grounding && !backward_route.takeoff_needs_preemption)
+            {
+                auto cuts = trunkGroundingCuts(*occupied_grounding);
+                if (!grounding_cut_was_rejected(cuts))
+                    rejected_grounding_cuts.push_back(std::move(cuts));
+            }
             auto &rejected = backward_route.fragments;
             if (rejected.front().type == Wire::WIRE_TILE_PIN)
                 rejected.erase(rejected.begin());
             rejected_routes.push_back(std::move(rejected));
         };
-        // Remember the search fragments of an exact path refused at the current placement.
+        // Remember an exact refused path and prefer a different occupied Grounding on the next pass.
         // Called by the in-place and relocated-driver retries after replacement proof fails.
         // Lease the selected backward trunk, after proving any required endpoint cuts.
         // Called by the fixed-placement and relocated-driver branches of driverMoving().
@@ -10225,6 +10271,7 @@ bool RouteDesign::driverMoving(
             if (!route_stage_failed)
                 rollback_route_first_move();
             rejected_routes.clear();
+            rejected_grounding_cuts.clear();
             // A failed proof publishes no cuts. The placement is already on the tried list.
             if (replacement_rejected && !route_stage_failed && !routeStageSearchCancelled())
             {

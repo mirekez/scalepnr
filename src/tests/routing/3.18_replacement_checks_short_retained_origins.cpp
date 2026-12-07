@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-void case317()
+void case318()
 {
     using namespace fpga;
     Mesh mesh;
@@ -53,7 +53,7 @@ void case317()
     mesh.audit();
 }
 // Prove the short replacement from an earlier retained arrival before deepening the first.
-// Called by runRoutingEngineRegression() for 3.17_replacement_checks_short_retained_origins.
+// Called by runRoutingEngineRegression() for 3.18_replacement_checks_short_retained_origins.
 // Each lane needs its own physical arc through the decoy corridor.
 
 } // namespace routing_engines

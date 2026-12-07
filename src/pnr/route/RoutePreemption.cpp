@@ -4643,6 +4643,7 @@ struct ProvedVictimRoute
     ReplacementEndpoint first, last;
     size_t replacement_start;
     std::vector<Wire> route;
+    bool uses_sibling_prefix = false;
 };
 
 static ReplacementEndpoint replacementStart(const Wire &previous)
@@ -4667,8 +4668,9 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
         if (!net.distributed_source)
         {
             fpga::preserveSurvivingSourcePrefix(net, proof.victim.binding_index, nullptr,
-                                               proof.replacement_start);
-            std::copy_n(live.begin(), proof.replacement_start, proof.route.begin());
+                                               proof.uses_sibling_prefix ? 0 : proof.replacement_start);
+            if (!proof.uses_sibling_prefix)
+                std::copy_n(live.begin(), proof.replacement_start, proof.route.begin());
         }
         old_routes[&net].push_back(std::exchange(live, std::move(proof.route)));
         for (const auto &edge : std::span(live).subspan(proof.replacement_start))
@@ -4803,7 +4805,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 if (last != proof.last || !rtl::sameRouteSource(other.from, other.from_port,
                                                                 binding.from, binding.from_port))
                     return false;
-                if (first == proof.first)
+                if (proof.uses_sibling_prefix || first == proof.first)
                     return true;
                 const size_t shared_prefix = proof.replacement_start;
                 return shared_prefix > 0 && shared_prefix <= keep &&
@@ -4817,11 +4819,16 @@ static bool replacePreemptionVictims(RouteDesign &router,
             ProvedVictimRoute proof{victim, first, last, keep, {original.begin(), original.begin() + keep}};
             if (reusable != proved.end())
             {
-                if (first != reusable->first)
+                if (reusable->uses_sibling_prefix || first != reusable->first)
                 {
                     proof.first = reusable->first;
                     proof.replacement_start = reusable->replacement_start;
                     proof.route.resize(proof.replacement_start);
+                }
+                if (reusable->uses_sibling_prefix)
+                {
+                    proof.uses_sibling_prefix = true;
+                    std::copy_n(reusable->route.begin(), proof.replacement_start, proof.route.begin());
                 }
                 proof.route.insert(proof.route.end(), reusable->route.begin() + reusable->replacement_start,
                                    std::prev(reusable->route.end()));
@@ -4895,10 +4902,59 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 // Try each retained origin at the given depth and keep its complete replacement.
                 // Called by the short and normal replacement passes in replacePreemptionVictims().
                 // Each retained origin must preserve its own exact prefix.
+                const auto try_sibling_origins = [&]()
+                {
+                    for (size_t sibling_index = 0; !stopped() && sibling_index < victim.net->routes.size();
+                         ++sibling_index)
+                    {
+                        auto &sibling = victim.net->routes[sibling_index];
+                        if (!rtl::sameRouteSource(sibling.from, sibling.from_port, binding.from, binding.from_port) ||
+                            std::ranges::any_of(victims, [&](const auto &ref)
+                                { return ref.net == victim.net && ref.binding_index == sibling_index; }))
+                            continue;
+                        const auto *sibling_route = fpga::routeBindingStorage(sibling);
+                        if (!sibling_route || !fpga::isRouteComplete(*sibling_route))
+                            continue;
+                        const size_t common = firstRouteMatch(0, std::min(keep, sibling_route->size()),
+                            [&](size_t i) { return !pnr::samePhysicalFragment(original[i], (*sibling_route)[i]); });
+                        // The displaced route's own proof has already checked the common prefix.
+                        const auto arrivals = std::span(*sibling_route).subspan(common);
+                        ReplacementDistances sibling_distances(last.tile);
+                        for (const auto &edge : arrivals)
+                            if (const auto start = replacementStart(edge); start.type == CB_NODE_DST)
+                                sibling_distances.includeOrigin(start.tile);
+                        if (sibling_route->size() < 2)
+                            continue;
+                        for (size_t size = sibling_route->size() - 1; size > std::max(common, size_t{1}) && !stopped(); --size)
+                        {
+                            const auto start = replacementStart((*sibling_route)[size - 1]);
+                            if (start.type != CB_NODE_DST || start.node < 0)
+                                continue;
+                            ++tried_prefixes;
+                            proof.route.assign(sibling_route->begin(), sibling_route->begin() + size);
+                            if (!proveReplacementSuffix(router, start, last, binding, released, reserved,
+                                                        sibling_distances, proof.route, stopped))
+                                continue;
+                            for (auto &wire : std::span(proof.route).first(size))
+                            {
+                                wire.shared = true;
+                                wire.owns_from = wire.owns_dst = wire.owns_landing = false;
+                            }
+                            proof.first = start;
+                            proof.replacement_start = size;
+                            proof.uses_sibling_prefix = true;
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                // Prove a replacement from a surviving sibling of the same physical driver.
+                // Called after checking the victim's own retained origins in replacePreemptionVictims().
                 constexpr size_t short_replacement_hops = 8;
                 if (!std::ranges::any_of(proved, share) &&
                     !(keep > 1 && try_retained_origins(short_replacement_hops)) &&
-                    !try_retained_origins(std::numeric_limits<size_t>::max()))
+                    !try_retained_origins(std::numeric_limits<size_t>::max()) &&
+                    !try_sibling_origins())
                 {
                     if (diagnose)
                         PNR_LOG1("ROUT", "PREEMPTION_VICTIM_REJECT route='{}'"
