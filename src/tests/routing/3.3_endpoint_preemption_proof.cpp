@@ -215,6 +215,62 @@ void checkReplacementWithBothSinksOnOneCrossbar(bool has_bypass)
 // Share a Crossbar between unrelated input pins only after proving the owner's alternate Grounding.
 // Called by case33() with and without a path to the owner's existing pin.
 
+static void checkReplacementReusesEarlierPrefixForSharedPin()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{1, 4}, sink{8, 4};
+    constexpr Coord owner_source{4, 7}, branch{5, 6}, relay{7, 5}, bypass{7, 6};
+    constexpr int request_dst = 41, relay_dst = 42, owner_dst = 43, bypass_dst = 44, joint = 63;
+    auto request = connection(mesh, source, sink);
+    Route requested{mesh.pin(source, output_local, true),
+                    mesh.jump(source, sink, output_local, request_dst, 0, true)};
+    mesh.ground(requested, sink, request_dst, input_local, joint);
+
+    auto &driver = mesh.cell(owner_source, "shared_pin_driver", {{"O", true}});
+    auto &first_load = mesh.cell(sink, "first_shared_input", {{"I1", false}});
+    auto &second_load = mesh.cell(sink, "second_shared_input", {{"I1", false}}, false, "LUT6", 7);
+    mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I1", 7}].setBit(secondary_local);
+    auto &net = mesh.net(driver, "O", first_load, "I1", "shared_pin_connection");
+    mesh.net(driver, "O", second_load, "I1", "shared_pin_connection");
+    const auto first = mesh.task(net, driver, first_load, "I1");
+    auto second = mesh.task(net, driver, second_load, "I1");
+    Route original{mesh.pin(owner_source, output_local, true),
+                   mesh.jump(owner_source, branch, output_local, landing_node, 0, true),
+                   mesh.jump(branch, relay, landing_node, relay_dst),
+                   mesh.jump(relay, sink, relay_dst, owner_dst)};
+    mesh.ground(original, sink, owner_dst, secondary_local, joint);
+    Route replacement{original[0], original[1],
+                      mesh.jump(branch, bypass, landing_node, bypass_dst, 1),
+                      mesh.jump(bypass, sink, bypass_dst, bypass_dst)};
+    mesh.ground(replacement, sink, bypass_dst, secondary_local);
+    mesh.finalize();
+    mesh.store(first, original);
+
+    auto &router = mesh.router;
+    require(router.reuseMovedConnection(second), "the two logical inputs do not share their physical pin");
+    expectPath(mesh.route(second), original);
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_preemption_enabled = true;
+    std::string reason;
+    const bool complete = router.routeWithDriverMoving(request, nullptr, &reason,
+        nullptr, nullptr, nullptr, nullptr, /*fixed_endpoints=*/true);
+    require(complete, "could not reuse a replacement from the owner's earlier shared prefix: " + reason);
+    expectPath(mesh.route(request), requested);
+    expectPath(mesh.route(first), replacement);
+    expectPath(mesh.route(second), replacement);
+    require(router.pending_route_todo.empty(), "a logical input sharing the replacement was queued");
+    mesh.audit();
+    const auto first_binding = net.findRouteBinding(first.from, first.to, first.from_port,
+                                                    first.to_port, first.net_name);
+    require(fpga::unrouteNetRoute(net, first_binding.index), "cannot remove one logical input from the shared pin");
+    expectPath(mesh.route(second), replacement);
+    expectPath(mesh.route(request), requested);
+    mesh.audit();
+}
+// Reconnect two logical inputs through their one physical pin after a replacement backs up.
+// Called by case33() to exercise an alternate departure before the last retained arrival.
+
 // Check that an occupied Takeoff outside Grounding range ends the fast trace at that start.
 // Used by case33() for the out-of-range route.
 void checkExhaustionOutsideGroundingWindow()
@@ -255,6 +311,7 @@ void case33()
     checkReplacementTriesShortRouteBeforeDeepening();
     checkReplacementWithBothSinksOnOneCrossbar(true);
     checkReplacementWithBothSinksOnOneCrossbar(false);
+    checkReplacementReusesEarlierPrefixForSharedPin();
     checkExhaustionOutsideGroundingWindow();
 }
 

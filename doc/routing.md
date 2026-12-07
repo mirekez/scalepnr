@@ -909,6 +909,8 @@ of the retained origins within the existing overshoot limit. A leased
 predecessor records a distance for a retained origin on that node and stops
 the reverse walk there. The forward proof still checks its exact origin,
 leases, and path before publishing a replacement.
+A proved replacement from an earlier retained prefix can feed both logical
+inputs when they share the same physical input, driver and preceding route.
 
 Publish all proved replacements in the requesting call, then release old
 nodes which no route uses. If a replacement search fails, reject that
