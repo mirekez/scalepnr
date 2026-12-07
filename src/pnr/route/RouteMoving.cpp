@@ -2214,9 +2214,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             }
             else
             {
-                const size_t first_landing_work =
-                    (placed_takeoff && top_level_trunk) || relocating_fanout ||
-                    (moving_fanout && driver_takeoff)
+                const bool bounded_driver_takeoff = driver_takeoff &&
+                    (router.moving_trunks_stage || moving_fanout);
+                const size_t first_landing_work = bounded_driver_takeoff || relocating_fanout
                     ? full_search_states_per_hop : 0;
                 auto deeper = routeForwardToPlacement(
                     starts, docking, remaining,
