@@ -64,7 +64,7 @@ already reached by the first direction.
   occupied Takeoff is eligible.
   If a held connection fails within five Tiles of overshoot and the trace
   encountered a JUMP that fits within seven, try one free search with
-  seven Tiles of overshoot before rejecting the held connection.
+  seven Tiles of overshoot before trying occupied Takeoff or Grounding.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. A driver with a completed
   tree first tries the new connection from its current placement. The relocation

@@ -9597,6 +9597,18 @@ bool RouteDesign::driverMoving(
                 }
                 if (!fixed_placement && !backward_route.success && try_local_driver())
                     return true;
+
+                // Try a free wider corridor before proving replacements for occupied resources.
+                if (fixed_endpoints && !fixed_placement && !backward_route.success &&
+                    wider_landing_seen && !fixed_takeoffs.empty() && free_scan_work &&
+                    !routeStageSearchCancelled())
+                {
+                    auto wider_route = run_backward({}, nullptr, false, false,
+                                                    moving_trace_budget, true);
+                    if (wider_route.success)
+                        backward_route = std::move(wider_route);
+                }
+
                 if (!backward_route.success && route_preemption_enabled && occupied_scan_work && !stop_backward())
                 {
                     if (backward_route.free_terminal_ingress)
@@ -9695,17 +9707,6 @@ bool RouteDesign::driverMoving(
 
                 }
 
-                // An observed landing outside five Tiles can justify one wider free search.
-                if (fixed_endpoints && !fixed_placement && !backward_route.success &&
-                    wider_landing_seen && !fixed_takeoffs.empty() && free_scan_work &&
-                    !routeStageSearchCancelled())
-                {
-                    auto wider_route = run_backward({}, nullptr, false, false,
-                                                    moving_trace_budget, true);
-                    if (wider_route.success)
-                        backward_route = std::move(wider_route);
-                }
-
                 if (backward_route.success && backward_route.used_fixed_takeoff && !fixed_placement)
                 {
                     selected_resource = old_tile;
@@ -9756,7 +9757,7 @@ bool RouteDesign::driverMoving(
 
             return backward_route.success;
         };
-        // Find and recheck an exact trunk while keeping the existing placement and trace ordering.
+        // Find and recheck an exact trunk, trying a free held detour before occupied endpoint paths.
         // Called by driverMoving() before installing a candidate and again at its fixed position.
         search_trunk(false);
         placement_fragments = backward_route.fragments.size();
@@ -10628,7 +10629,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward to a driver Takeoff and retry eligible sink Grounding after rejected preemption.
+// Trace backward to a driver Takeoff and try eligible free Grounding before preemption.
 // Called by RouteDesign::routeWithDriverMoving().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
