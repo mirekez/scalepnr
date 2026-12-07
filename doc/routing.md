@@ -117,6 +117,8 @@ is a single mapping. The placement scan checks each candidate's path against
 the same five-Tile overshoot bounds before trying its Grounding. Each JUMP
 restricts the coordinates at which the path can end. Stop descending once
 those restrictions leave no possible destination.
+Each first landing in the open placement scan can spend one hop's search
+allowance before the trace returns to the branch point or driver Takeoff.
 For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
 two more physical JUMPs from an arrival six to ten Tiles from the sink.
 The first JUMP can exceed the usual five-Tile margin for this short proof.
