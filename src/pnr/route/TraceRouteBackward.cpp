@@ -762,7 +762,9 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     return false;
                 }
 
-                tried_continuation = true;
+                // At the hop limit only an endpoint check can use a different bridge.
+                tried_continuation = depth + 1 < limit || occupied_dst || retained_dst ||
+                    nearFixedDriver(tile);
                 const size_t path_size = reverse_edges.size();
                 HopLeases leases;
                 leases.lease(tile.cb.src_busy.nodes, source->src);

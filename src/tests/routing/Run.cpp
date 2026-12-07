@@ -7,6 +7,7 @@ namespace routing_engines
 {
 void case11();
 void case12();
+void case12BridgeDepth();
 void case12Detour();
 void case12RootTimeout();
 void case13();
@@ -35,6 +36,7 @@ void case314();
 void case315();
 void case316();
 void case317();
+void case318();
 void case41();
 void case42();
 void case43();
@@ -100,6 +102,7 @@ void case756();
 void case757();
 void case758();
 void case759();
+void case760();
 void case81();
 void case82();
 void case83();
@@ -148,6 +151,7 @@ void runRoutingEngineRegression(std::string_view name)
     static constexpr std::array cases{
         Test{"1.1_start_from_local_also_preemption", case11},
         Test{"1.2_trace_backward", case12},
+        Test{"1.2_trace_backward_bridge_depth", case12BridgeDepth},
         Test{"1.2_trace_backward_detour", case12Detour},
         Test{"1.2_trace_backward_root_timeout", case12RootTimeout},
         Test{"1.3_trace_backward_moving_source", case13},
@@ -176,6 +180,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.15_replacement_rejects_unreachable_local_arrival", case315},
         Test{"3.16_replacement_skips_refused_tile_reentry", case316},
         Test{"3.17_replacement_uses_surviving_sibling", case317},
+        Test{"3.18_replacement_checks_short_retained_origins", case318},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},
@@ -241,6 +246,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.57_moving_checks_later_retained_placement_branch", case757},
         Test{"7.58_moving_shares_work_during_fixed_sink_retrace", case758},
         Test{"7.59_moving_prunes_landings_outside_packing_extent", case759},
+        Test{"7.60_moving_checks_short_placements_first", case760},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

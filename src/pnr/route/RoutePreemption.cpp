@@ -4387,7 +4387,7 @@ static Wire replacementEdge(ReplacementEndpoint from, ReplacementEndpoint to)
 static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint first, ReplacementEndpoint last,
     const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
     const RouteMasksByTile &reserved, ReplacementDistances &distances, std::vector<Wire> &path,
-    absl::FunctionRef<bool()> cancelled)
+    absl::FunctionRef<bool()> cancelled, size_t max_hops = std::numeric_limits<size_t>::max())
 {
     auto &device = fpga::Device::current();
     const auto finish = device.getTile(last.tile.x, last.tile.y);
@@ -4573,7 +4573,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             return false;
     }
 
-    const size_t depth = 10 * fastSearchStep(first.tile, last.tile);
+    const size_t depth = std::min(max_hops, 10 * fastSearchStep(first.tile, last.tile));
     bool first_pass = true;
     return iterativeFastSearch(first.tile, last.tile, depth, [&](size_t limit, bool &cutoff)
     {
@@ -4593,8 +4593,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         return false;
     }, stopped);
 }
-// Prove short replacement suffixes before spending the first full depth increment.
-// Called by replacePreemptionVictims() for each displaced binding.
+// Prove a replacement suffix within the requested JUMP depth.
+// Called by the short and normal retained-origin passes and by the shared-suffix search in replacePreemptionVictims().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,
                           const fpga::NetRouteRef &right)
@@ -4838,32 +4838,36 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 };
                 // Try departures from a previously proved route driven by the same output.
                 // Called while proving another victim after a shared transit cut.
-                if (!std::ranges::any_of(proved, share) &&
-                    !proveReplacementSuffix(router, first, last, binding, released, reserved, distances,
-                                            proof.route, stopped))
+                size_t tried_prefixes = 0;
+                const auto try_retained_origins = [&](size_t max_hops)
                 {
+                    size_t tried = 0;
                     auto previous_start = first;
-                    bool found = false;
-                    size_t tried_prefixes = 1;
-                    for (size_t earlier = keep; earlier > 1 && !stopped();)
+                    for (size_t kept = keep; kept > 0 && !stopped(); --kept)
                     {
-                        --earlier;
-                        const auto start = replacementStart(original[earlier - 1]);
-                        if (start == previous_start || start.node < 0 ||
-                            (start.type != CB_NODE_DST && start.type != CB_NODE_LOCAL))
+                        const auto start = replacementStart(original[kept - 1]);
+                        if (kept != keep && (start == previous_start || start.node < 0 ||
+                            (start.type != CB_NODE_DST && start.type != CB_NODE_LOCAL)))
                             continue;
                         previous_start = start;
-                        ++tried_prefixes;
-                        proof.route.assign(original.begin(), original.begin() + earlier);
+                        ++tried;
+                        proof.route.assign(original.begin(), original.begin() + kept);
                         if (!proveReplacementSuffix(router, start, last, binding, released, reserved,
-                                                    distances, proof.route, stopped))
+                                                    distances, proof.route, stopped, max_hops))
                             continue;
                         proof.first = start;
-                        proof.replacement_start = earlier;
-                        found = true;
-                        break;
+                        proof.replacement_start = kept;
+                        return true;
                     }
-                    for (size_t sibling_index = 0; !found && !stopped() && sibling_index < victim.net->routes.size();
+                    tried_prefixes = std::max(tried_prefixes, tried);
+                    return false;
+                };
+                // Try each retained origin at the given depth and keep its complete replacement.
+                // Called by the short and normal replacement passes in replacePreemptionVictims().
+                // Each retained origin must preserve its own exact prefix.
+                const auto try_sibling_origins = [&]()
+                {
+                    for (size_t sibling_index = 0; !stopped() && sibling_index < victim.net->routes.size();
                          ++sibling_index)
                     {
                         auto &sibling = victim.net->routes[sibling_index];
@@ -4882,6 +4886,8 @@ static bool replacePreemptionVictims(RouteDesign &router,
                         for (const auto &edge : arrivals)
                             if (const auto start = replacementStart(edge); start.type == CB_NODE_DST)
                                 sibling_distances.includeOrigin(start.tile);
+                        if (sibling_route->size() < 2)
+                            continue;
                         for (size_t size = sibling_route->size() - 1; size > std::max(common, size_t{1}) && !stopped(); --size)
                         {
                             const auto start = replacementStart((*sibling_route)[size - 1]);
@@ -4900,22 +4906,28 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             proof.first = start;
                             proof.replacement_start = size;
                             proof.uses_sibling_prefix = true;
-                            found = true;
-                            break;
+                            return true;
                         }
                     }
-                    if (!found)
-                    {
-                        if (diagnose)
-                            PNR_LOG1("ROUT", "PREEMPTION_VICTIM_REJECT route='{}'"
-                                " from=({},{})/{}:{} to=({},{})/{}:{} prefixes={} reverse_nodes={}"
-                                " reverse_candidates={} reverse_exhausted={} deadline_expired={}",
-                                binding.route_name, first.tile.x, first.tile.y, static_cast<int>(first.type),
-                                first.node, last.tile.x, last.tile.y, static_cast<int>(last.type),
-                                last.node, tried_prefixes, distances.explored, distances.hops.size(), distances.exhausted,
-                                std::chrono::steady_clock::now() >= deadline);
-                        return false;
-                    }
+                    return false;
+                };
+                // Prove a replacement from a surviving sibling of the same physical driver.
+                // Called after checking the victim's own retained origins in replacePreemptionVictims().
+                constexpr size_t short_replacement_hops = 8;
+                if (!std::ranges::any_of(proved, share) &&
+                    !(keep > 1 && try_retained_origins(short_replacement_hops)) &&
+                    !try_retained_origins(std::numeric_limits<size_t>::max()) &&
+                    !try_sibling_origins())
+                {
+                    if (diagnose)
+                        PNR_LOG1("ROUT", "PREEMPTION_VICTIM_REJECT route='{}'"
+                            " from=({},{})/{}:{} to=({},{})/{}:{} prefixes={} reverse_nodes={}"
+                            " reverse_candidates={} reverse_exhausted={} deadline_expired={}",
+                            binding.route_name, first.tile.x, first.tile.y, static_cast<int>(first.type),
+                            first.node, last.tile.x, last.tile.y, static_cast<int>(last.type),
+                            last.node, tried_prefixes, distances.explored, distances.hops.size(), distances.exhausted,
+                            std::chrono::steady_clock::now() >= deadline);
+                    return false;
                 }
             }
             if (proof.route.size() > proof.replacement_start)

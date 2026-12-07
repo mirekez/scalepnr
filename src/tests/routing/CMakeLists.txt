@@ -1,6 +1,7 @@
 set(routing_engine_cases
     1.1_start_from_local_also_preemption
     1.2_trace_backward
+    1.2_trace_backward_bridge_depth
     1.2_trace_backward_detour
     1.2_trace_backward_root_timeout
     1.3_trace_backward_moving_source
@@ -29,6 +30,7 @@ set(routing_engine_cases
     3.15_replacement_rejects_unreachable_local_arrival
     3.16_replacement_skips_refused_tile_reentry
     3.17_replacement_uses_surviving_sibling
+    3.18_replacement_checks_short_retained_origins
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff
@@ -94,6 +96,7 @@ set(routing_engine_cases
     7.57_moving_checks_later_retained_placement_branch
     7.58_moving_shares_work_during_fixed_sink_retrace
     7.59_moving_prunes_landings_outside_packing_extent
+    7.60_moving_checks_short_placements_first
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
