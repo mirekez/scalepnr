@@ -8235,6 +8235,7 @@ bool RouteDesign::driverMoving(
     // successful child moves and try another parent position, never an input
     // proof.
     const bool retrying_parent_placement = !recursive_input_failure.empty();
+    const bool can_move_sink = allow_sink_move && !active_driver && !retrying_parent_placement;
     for (;;)
     {
         // A nested input can legalize this output through a passthrough.
@@ -9110,7 +9111,7 @@ bool RouteDesign::driverMoving(
         };
         search_trunk(false);
         placement_fragments = backward_route.fragments.size();
-        if (allow_sink_move && !active_driver && !backward_route.success && !retrying_parent_placement &&
+        if (can_move_sink && !backward_route.success &&
             !routeStageSearchCancelled() &&
             moveTrunkSink(*this, task, sink_move))
             continue;
@@ -9321,6 +9322,11 @@ bool RouteDesign::driverMoving(
 
             if (!lease_trunk())
             {
+                // A rejected replacement leaves the Grounding owner in place.
+                // Moving the sink can expose a different terminal for this driver.
+                if (replacement_rejected && can_move_sink && !routeStageSearchCancelled() &&
+                    moveTrunkSink(*this, task, sink_move))
+                    continue;
                 return fail(
                     "proven backward trunk could not be committed in place");
             }

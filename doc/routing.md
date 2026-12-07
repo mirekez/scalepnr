@@ -577,6 +577,8 @@ starts.
 2. Check Grounding at the old sink position. If there is no legal reverse
    ingress there, check nearby sink positions in square spiral order. Move to
    the first position with a legal packing and Grounding entry.
+   Resume that sink scan if the placed driver's chosen Grounding needs a
+   preemption whose replacement proof fails.
    Trace backward from the mapped input through the numeric incoming index. Prioritize the angle toward the old source, then shorter hops within
    the same direction. Use existing numeric mappings, not wire-name lookups.
    A rejected packing location does not reject the routing node: continue

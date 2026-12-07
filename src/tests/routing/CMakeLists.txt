@@ -91,6 +91,7 @@ set(routing_engine_cases
     8.16_moving_trunks_try_takeoff_after_expensive_landing
     8.17_moving_trunks_prove_fixed_input_takeoff
     8.18_moving_trunks_retry_rejected_preemption
+    8.19_moving_trunks_move_sink_after_rejected_grounding
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
