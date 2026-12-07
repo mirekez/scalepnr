@@ -2457,7 +2457,6 @@ bool traceFixedConnection(
             (router && router->routeStageSearchCancelled()))
             return Result::continue_trace;
 
-        const auto failure = source_local ? Result::continue_trace : Result::failed;
         auto *congestion = RouteCongestionTrace::current;
         if (congestion)
             congestion->stream() << "FIXED_DOCKING_BEGIN from=(" << arrival.coord.x << ','
@@ -2505,11 +2504,12 @@ bool traceFixedConnection(
                                       false, path.blocked_pin,
                                       {path.blocked_dst, path.blocked_joint,
                                        path.blocked_joint2});
-            return docking_expansions ? failure : Result::budget_exhausted;
+            return source_local ? Result::continue_trace :
+                (docking_expansions ? Result::failed : Result::budget_exhausted);
         }
 
         if (path.fragments.empty())
-            return failure;
+            return source_local ? Result::continue_trace : Result::failed;
         append_docking_path(prefix, path.fragments);
         return Result::connected;
     };
@@ -2520,27 +2520,16 @@ bool traceFixedConnection(
     {
         if (&tile != &to)
             return false;
-        if (pins.testBit(local))
+        return forEachSearchNode(*tile.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
         {
-            terminal.push_back(make_pin(tile, local));
+            if (!appendLocalGrounding(tile, local, pin, reserved_joints, terminal))
+                return false;
+            terminal.push_back(make_pin(tile, pin));
             return true;
-        }
-
-        // A reached LOCAL can ground an adjacent input even after the
-        // shared backward RouteEndpoints allowance has been spent.
-        const int pin = (tile.cb_type->local_local.get(local).nodes & pins &
-                         ~(tile.cb.local_busy.nodes | tile.pin_state.leased_nodes)).firstSetBit();
-        if (pin < 0 || inputLocalReserved(tile, local))
-            return false;
-        auto &edge = terminal.emplace_back();
-        edge.type = Wire::WIRE_ROUTE_EDGE;
-        edge.from = edge.to = tile.coord;
-        edge.from_node_type = edge.to_node_type = fpga::CB_NODE_LOCAL;
-        edge.from_node = local;
-        edge.to_node = pin;
-        terminal.push_back(make_pin(tile, pin));
-        return true;
+        });
     };
+    // Finish a reached LOCAL through the sink Crossbar before trying more JUMPs.
+    // Called by RouteEndpoints::tryTerminal() during fixed forward tracing.
 
     std::vector<Wire> partial;
     TraceRouteForward trace;
@@ -2560,6 +2549,11 @@ bool traceFixedConnection(
             ? &RouteCongestionTrace::current->stream() : &std::cout;
         trace.diagnostic = &diagnostic;
     }
+
+    // Prepare the device-wide incoming topology before the recursive root starts its clock.
+    if (router && docking_expansions != 0 && !router->docking_resolved_arcs_complete &&
+        !router->routeStageSearchCancelled())
+        router->backwardResolveIndex(to.coord, radius);
 
     const auto trace_with_prefix_visits = [&](const auto &self, std::span<const Wire> prefix) -> bool
     {
@@ -2705,7 +2699,7 @@ bool traceFixedConnection(
     (void)iteration_limit;
     return true;
 }
-// Route a fixed connection, allowing a mapped driver to try Takeoff when its reverse probe fails.
+// Prepare the incoming topology and route a fixed connection from its selected starting node.
 // Called by routePlacedConnection(), extendPartialRoute() and routeFanoutConnection().
 // Also called by Mesh::fixedTrace(), fanout_gap_replay.cpp,
 // 3.2_grounding_via_local_relay.cpp and 3.9_forward_resumes_after_grounding_failure.cpp.
@@ -6617,6 +6611,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     // A Fanout can reopen a sink admitted by Outline and branch forward from its trunk.
     bool frozen_destination = false;
     bool blocked_takeoff = false;
+    bool driver_in_current_focus = true;
     if (!task_complete && allow_source_move && hard_failure && moving_stage &&
         !moving_trunks_stage)
     {
@@ -6627,7 +6622,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         frozen_destination = target && target->tile.peer &&
                              (((target->outline.fixed || target->pnr_completed) && !can_reopen_fanout) ||
                               isIoBuffer(*target, Tech::current().buffers_ports));
-        if ((frozen_destination || released_trunk) && moving_focus_inst)
+        if (moving_focus_inst)
         {
             rtl::Inst *source = pnr::movingSourcePlacementTarget(
                 task.from,
@@ -6640,9 +6635,9 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                                ? owner
                                : nullptr;
                 });
-            const bool focused_driver = moving_focus_inst == source;
-            frozen_destination &= focused_driver;
-            released_trunk &= focused_driver;
+            driver_in_current_focus = moving_focus_inst == source;
+            frozen_destination &= driver_in_current_focus;
+            released_trunk &= driver_in_current_focus;
         }
 
     }
@@ -6707,7 +6702,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                 PNR_LOG1("ROUT", "Whole task placed recovery: net='{}', complete={}",
                          task.net_name, task_complete);
             }
-            if (!task_complete && !routeStageSearchCancelled())
+            if (!task_complete && driver_in_current_focus && !routeStageSearchCancelled())
             {
                 MovingConnectionFailure failure;
                 task_complete = routeWithDriverMoving(task, nullptr, &reason, nullptr,
@@ -6821,7 +6816,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     return true;
 }
-// Complete a task through placed routing or eligible endpoint moves, or retire its stale copy after a Moving GAP restart.
+// Complete a task through placed routing or endpoint moves admitted by the current focus.
 // Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(), with
 // calls in 7.21_moving_keeps_driver_probe_after_retained_limit.cpp, 7.26_moving_recovers_placed_fanout.cpp,
 // 7.29_moving_recovers_placed_generic.cpp, 7.35_moving_rechecks_occupied_endpoints_backward.cpp,

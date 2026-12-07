@@ -27,3 +27,4 @@ Distinguish a reachable candidate from the protected alternatives.
 ## History
 
 Give the displaced owner a legal bypass before checking completion.
+Use fixed-bound auxiliary CE and D detours while retaining all 257 protected branches and the captured Q path.

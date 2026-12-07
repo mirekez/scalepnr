@@ -8,6 +8,40 @@ namespace routing_engines
 namespace
 {
 
+void checkLocalGroundingFromOutput(bool moving)
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord at{4, 4};
+    constexpr int joint = 50;
+    auto &driver = mesh.cell(at, "local_grounding_driver", {{"O", true}});
+    auto &sink = mesh.cell(at, "local_grounding_sink", {{"I0", false}}, false, "LUT6", 11);
+    mesh.tile(at).tile_type->pin_map.nodes[{"LUT6", "I0", 11}].setBit(input_local);
+    auto &net = mesh.net(driver, "O", sink, "I0", "local_grounding");
+    auto task = mesh.task(net, driver, sink);
+    mesh.arc(at, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, joint);
+    mesh.arc(at, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
+    mesh.jump(at, {5, 4}, output_local, landing_node, 0, true);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_trunks_stage = moving;
+    const bool routed = moving ? pnr::route_detail::traceMovingConnection(router, task)
+                               : router.routeNetTask(task);
+    require(routed, "the mapped output did not Ground through its free JOINT");
+    const auto &path = mesh.route(task);
+    require(path.size() == 4 && path.front().local == output_local &&
+                path.back().local == input_local &&
+                path[1].type == Wire::WIRE_ROUTE_EDGE && path[1].to_node_type == CB_NODE_JOINT &&
+                path[1].to_node == joint && path[2].from_node == joint &&
+                path[2].to_node_type == CB_NODE_LOCAL && path[2].to_node == input_local,
+            "Grounding did not retain the two typed arcs between the mapped LOCALs");
+    require(mesh.tile(at).cb.joint_busy.nodes.testBit(joint), "the terminal JOINT was not leased");
+    mesh.audit();
+}
+// Ground a placed driver LOCAL through a JOINT before exploring inter-Tile hops.
+// Called by case22() for Basic and Moving Trunks.
+
 // Complete a retained trace and branch a new Fanout from its connected DST.
 // Used by case22() for the successful trace and Fanout.
 void checkConnectedBranch()
@@ -367,6 +401,8 @@ void checkScheduledFanoutBranchLimit(bool closest_fork)
 
 void case22()
 {
+    checkLocalGroundingFromOutput(false);
+    checkLocalGroundingFromOutput(true);
     checkConnectedBranch();
     checkMultiLocalTrace(false, true);
     checkMultiLocalTrace(true, true);

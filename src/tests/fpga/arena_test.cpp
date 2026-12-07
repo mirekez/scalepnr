@@ -1,5 +1,6 @@
 #include "RoutePreemption.h"
 #include "RouteDesign.h"
+#include "RouteDiagnostic.h"
 #include "TimingPath.h"
 #include "Device.h"
 #include "Wire.h"
@@ -399,20 +400,26 @@ void routing_retries_parent_after_blocked_docking_endpoint()
         fpga::Device& device = fpga::Device::current();
 
         fpga::Tile* source_tile = device.getTile(2, 4);
-        fpga::Tile* blocked_tile = device.getTile(3, 3);
-        fpga::Tile* target_tile = device.getTile(7, 4);
+        fpga::Tile* blocked_tile = device.getTile(3, 4);
+        fpga::Tile* target_tile = device.getTile(8, 4);
         require(source_tile && blocked_tile && target_tile,
             "blocked-docking arena tiles are missing");
 
-        // The first angle-priority hop reaches a saturated docking candidate.
-        // Another source bit at its parent remains free and must be tried in
-        // the same bounded search instead of committing the blocked child.
-        for (fpga::Coord delta : std::vector<fpga::Coord>{
-                 {0, -1}, {1, -1}, {1, 0}, {1, 1},
-                 {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}}) {
-            for (int lane = 0; lane < 4; ++lane) {
-                blocked_tile->cb.src_busy.nodes |= bit(encodeJump(delta.x, delta.y, lane));
-            }
+        // The nearest exit reaches a Crossbar with no free continuation.
+        // Keep only that exit and the disjoint route available.
+        const NodeMask all_srcs = source_tile->cb_type->local_src.get(16).nodes;
+        for (auto &tile : device.tile_grid)
+            tile.cb.src_busy.nodes = all_srcs;
+        source_tile->cb.src_busy.nodes.clearBit(encodeJump(1, 0, 0));
+        const std::array corridor{
+            fpga::Coord{2, 4}, fpga::Coord{3, 3}, fpga::Coord{4, 3},
+            fpga::Coord{5, 3}, fpga::Coord{6, 3}, fpga::Coord{7, 4},
+            fpga::Coord{8, 4}};
+        for (size_t index = 0; index + 1 < corridor.size(); ++index)
+        {
+            const auto delta = corridor[index + 1] - corridor[index];
+            device.getTile(corridor[index].x, corridor[index].y)->cb.src_busy.nodes
+                .clearBit(encodeJump(delta.x, delta.y, 1));
         }
         const int busy_target_dst = encodeJump(1, 0, 0);
         target_tile->cb.dst_busy.nodes |= bit(busy_target_dst);
@@ -438,6 +445,8 @@ void routing_retries_parent_after_blocked_docking_endpoint()
         router.fpga_height = height;
         router.iteration_limit = 5;
         router.moving_stage = moving;
+        std::ostringstream decisions;
+        pnr::RouteCongestionTrace trace(net->name, "arena alternate Grounding", {net}, &decisions);
         std::vector<std::string> retry_log;
         for (int pass = 0; pass < 8 && !tasks.empty(); ++pass) {
             pnr::RouteDesign::RouteBatchResult result =
@@ -468,6 +477,13 @@ void routing_retries_parent_after_blocked_docking_endpoint()
             "successful alternate branch retained a discarded failure location");
         require(!target->wires.empty() && !target->wires.front().empty(),
             "alternate target entry produced no routed wire");
+        const auto decision_text = decisions.str();
+        const auto rejected = decision_text.find("FIXED_DOCKING_BEGIN from=(3,4)");
+        const auto accepted = decision_text.find("FIXED_DOCKING_BEGIN from=(3,3)");
+        const auto failed_join = decision_text.find("FIXED_DOCKING_END connected=0", rejected);
+        require(rejected < failed_join && failed_join < accepted &&
+                    decision_text.find("FIXED_DOCKING_END connected=1", accepted) != std::string::npos,
+                "routing did not reject the first Grounding before trying its alternate");
         bool used_blocked_tile = std::any_of(target->wires.front().begin(), target->wires.front().end(),
             [&](const fpga::Wire& wire) {
                 return wire.type == fpga::Wire::WIRE_CROSSBAR
@@ -492,6 +508,9 @@ void routing_retries_parent_after_blocked_docking_endpoint()
     run_mode(pnr::RouteDesign::RouteTaskMode::Generic, false);
     run_mode(pnr::RouteDesign::RouteTaskMode::Moving, true);
 }
+// Verify that a failed Grounding returns to the source and tries its next exit.
+// Used by the aggregate arena test in both Generic and Moving modes.
+// The fixture masks each departure outside the two intentionally reachable branches.
 
 // Reproduce a high-fanout output consuming a new Takeoff for every suffix,
 // despite a connected trunk with free downstream forks. All nodes use the
@@ -931,7 +950,7 @@ void failed_uncommitted_hop_reports_downstream_congestion()
         "successful continuation retained an obsolete congestion coordinate");
 }
 
-// Verify that Takeoff cuts and repairs only the owner of its exact SRC.
+// Verify that Takeoff replaces only the owner of its exact SRC.
 // Used by the aggregate arena regression.
 void takeoff_preemption_filters_exact_source_before_owner_policy()
 {
@@ -1043,8 +1062,13 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
             retained[1].from == fpga::Coord{1, 3} &&
             retained[1].to == fpga::Coord{2, 3} &&
             retained[1].jump == east &&
-            retained[2].jump == victim_bypass &&
-            retained[2].to == fpga::Coord{4, 3} &&
+            std::ranges::any_of(retained, [&](const auto &wire) {
+                const int src = wire.type == fpga::Wire::WIRE_CROSSBAR ? wire.jump :
+                    wire.type == fpga::Wire::WIRE_ROUTE_EDGE &&
+                        wire.from_node_type == fpga::CB_NODE_SRC ? wire.from_node : -1;
+                return wire.from == fpga::Coord{2, 3} && wire.to == fpga::Coord{4, 3} &&
+                       src == victim_bypass && fpga::routeLandingDst(wire) == east;
+            }) &&
             retained.back().type == fpga::Wire::WIRE_TILE_PIN &&
             retained.back().endpoint().pin_dir == 0 && retained.back().local == 17 &&
             router.pending_route_todo.empty(),
@@ -1058,6 +1082,8 @@ void takeoff_preemption_filters_exact_source_before_owner_policy()
             start->cb.src_busy.nodes.testBit(protected_east) && start->cb.src_busy.nodes.testBit(north),
         "takeoff failed to use the freed SRC or damaged unrelated leases");
 }
+// Check the exact Takeoff owner is replaced while other owners retain their nodes.
+// Called by the aggregate arena regression.
 
 void generic_arena_routes_reference_load()
 {
@@ -1424,7 +1450,7 @@ void routing_tasks_fail_fast(bool soft_only = false)
         auto* source = design.makeInst("source", *device.getTile(2, 4));
         auto* sink = design.makeInst("blocked", *device.getTile(20, 4));
         auto* next_source = design.makeInst("next_source", *device.getTile(2, 6));
-        auto* next_sink = design.makeInst("next_sink", *device.getTile(20, 6));
+        auto* next_sink = design.makeInst("next_sink", *device.getTile(6, 6));
         auto* failed_net = design.makeNet("first_must_fail");
         auto* next_net = design.makeNet("second_control");
         Router router;

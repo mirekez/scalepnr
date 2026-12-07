@@ -1,8 +1,7 @@
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
 
-#include <cstdio>
-#include <sstream>
+#include <algorithm>
 #include <tuple>
 
 using namespace routing_tests;
@@ -261,31 +260,22 @@ void source_input_branch_preemption_regression(int mode) {
     }
   }
   require(router.route_stats.preempt_success>0,"reference never preempted the branch transit");
-  if(mode==0) {
-    std::ostringstream history;
-    router.dumpFailureDecisions(history);
-    const std::string victim_id="victim=\""+victim->name+"\" route_id="+
-        std::to_string(victim->routeId(id));
-    std::istringstream events(history.str());
-    std::string event;
-    bool recorded_cut=false;
-    while(std::getline(events,event)) {
-      if(event.find("CUT kind=")==std::string::npos || event.find(victim_id)==std::string::npos)
-        continue;
-      const auto fragments=event.find("fragments=");
-      size_t before=0,after=0;
-      if(fragments!=std::string::npos &&
-          std::sscanf(event.c_str()+fragments,"fragments=%zu->%zu",&before,&after)==2 &&
-          before>after) recorded_cut=true;
-    }
-    require(recorded_cut,"actual Moving cut omitted victim binding ID or fragment change from failure history");
-  }
-  pnr::RouteDesign::RouteTask repair{driver,receiver,victim,"Q","I0",victim->name};
-  require(router.routeTaskOrFail(repair,"repair CE branch transit",200),"branch victim cannot use its free bypass");
-  require(fpga::isRouteComplete(receiver->wires[victim->routes[0].route_index]),"branch transit victim stayed incomplete");
+  const auto &replacement = receiver->wires.at(victim->routes.at(id).route_index);
+  require(fpga::isRouteComplete(replacement) &&
+          std::ranges::any_of(replacement, [](const fpga::Wire &wire)
+          {
+            const int src = wire.type == fpga::Wire::WIRE_CROSSBAR ? wire.jump :
+                wire.type == fpga::Wire::WIRE_ROUTE_EDGE &&
+                    wire.from_node_type == fpga::CB_NODE_SRC ? wire.from_node : -1;
+            return wire.from == fpga::Coord{5,1} && wire.to == fpga::Coord{5,2} &&
+                   src == 1504 && fpga::routeLandingDst(wire) == 1505;
+          }) && std::ranges::none_of(router.pending_route_todo, [&](const auto &task)
+          {
+            return task.net == victim;
+          }), "preemption returned without the branch transit owner's exact bypass");
   require(sibling->tile.peer==&f.tile({3,2}) && fpga::isRouteComplete(sibling->wires[0]),
       "branch routing damaged its retained control sibling");
   f.auditAll();
 }
-// Check a relocated source whose CE branch may require a transit cut.
+// Verify placement, CE branching, and the exact complete replacement for a transit cut.
 // Used by the source_input_branch_preemption cases in grounding_preemption.

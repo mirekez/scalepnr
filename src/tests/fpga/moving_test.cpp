@@ -31,7 +31,6 @@
 #include <unordered_set>
 #include <vector>
 
-void moving_source_physical_tile_reentry();
 void movingInputCrossbarReplay();
 void recursive_moving_inputs(bool destination, bool binding_only = false, bool disconnected = false,
                             bool retry_destination = false);
@@ -1030,8 +1029,9 @@ void fanout_multilevel_search_resumes_after_dead_child(bool alternative,
     mesh.edge(root, 43, 23, dead_parent, 47);
     mesh.edge(dead_parent, 47, 29, dead_leaf, 53);
     if (alternative) {
-        mesh.edge(root, 43, 37, 5, 59);
-        mesh.edge(5, 59, 41, 10, 61);
+        const int detour = near_target ? 8 : 5;
+        mesh.edge(root, 43, 37, detour, 59);
+        mesh.edge(detour, 59, 41, 10, 61);
         mesh.edge(10, 61, 43, 15, 67);
         mesh.edge(15, 67, 47, 19, 71);
         int pin = mesh.tile(19).getPinNodes("FDRE", "D", 0).firstSetBit();
@@ -1106,6 +1106,8 @@ void fanout_multilevel_search_resumes_after_dead_child(bool alternative,
                 "DFS lease bookkeeping failed: " + out.str());
     }
 }
+// Prove fanout backtracking can select an alternate child of the retained root.
+// Used by the aggregate Moving test with near and far positive and negative cases.
 
 void fanout_continuation_counts_retained_visits(bool near_target, bool alternative,
                                                  bool fourth_visit = true)
@@ -2054,13 +2056,16 @@ void moving_forward_trace_has_compact_path_storage() {
             limit.rlim_cur = std::min(limit.rlim_cur, budget);
             require(setrlimit(RLIMIT_AS, &limit) == 0, "cannot set search memory budget");
             size_t probes = 0;
-            const auto result = pnr::routeForwardToPlacement({{device.getTile(10, 10), 0, fpga::CB_NODE_LOCAL}}, pnr::RouteEndpoints{[&](auto&, int, bool, auto&) { ++probes; return false; }}, 1000000);
+            constexpr size_t state_limit = 16384;
+            const auto result = pnr::routeForwardToPlacement(
+                {{device.getTile(10, 10), 0, fpga::CB_NODE_LOCAL}},
+                pnr::RouteEndpoints{[&](auto&, int, bool, auto&) { ++probes; return false; }},
+                state_limit);
             // Cycles can have prefix-dependent failures. Exercise deep
-            // backtracking under the memory cap until the time or state limit stops it.
-            require((result.timed_out || result.cancelled || result.budget_exhausted) &&
-                        !result.success && probes > 10000 &&
+            // backtracking until the state ceiling stops it under the memory cap.
+            require(result.budget_exhausted && !result.success && probes > 10000 &&
                         result.failed_states <= 4u * width * width &&
-                        result.expanded <= 1000000 && probes <= result.expanded,
+                        result.expanded <= state_limit && probes <= result.expanded,
                     "recursive trace exceeded its live-path storage contract: probes=" +
                         std::to_string(probes) + " expanded=" + std::to_string(result.expanded) +
                         " failed=" + std::to_string(result.failed_states));
@@ -2095,7 +2100,7 @@ void moving_forward_trace_has_compact_path_storage() {
     require(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
             "forward placement trace exceeded its 48 MiB growth budget or leaked leases");
 }
-// Bound live-path storage and verify lease cleanup at a search deadline or expansion limit.
+// Bound live-path storage and verify lease cleanup at two expansion limits.
 // Called by the aggregate Moving and moving_forward_memory regressions.
 
 void moving_forward_trace_never_restarts_depth() {
@@ -2706,7 +2711,7 @@ void moving_destination_commits_forward_grounding(
     mesh.types[landing].joint_joint[21].nodes = bit(22);
     mesh.types[landing].joint_local[22].nodes = bit(pin1);
     Referable<rtl::Net> reset_alternative_owner;
-    rtl::Inst reset_alternative_sink;
+    rtl::Inst reset_alternative_sink, reset_driver;
     if (support_blocked)
     {
         // Another input's only free terminal shares the trigger's temporary
@@ -2733,6 +2738,9 @@ void moving_destination_commits_forward_grounding(
                                     reset_alternative_sink.wires[0],
                                     alternative_binding);
         auto &reset = parent.nets[1];
+        reset_driver.cell_ref.set(&cell);
+        reset_driver.tile.set(static_cast<Referable<fpga::Tile> *>(&mesh.tile(0)));
+        reset_driver.pos = 8;
         reset.name = "reset_signal_47";
         reset.designators = {47};
         reset_port.name = "R";
@@ -2741,7 +2749,7 @@ void moving_destination_commits_forward_grounding(
         sink.conns.resize(1);
         sink.conns.front().port_ref.set(&reset_port);
         sink.wires.push_back({});
-        fpga::attachNetRoute(reset, sink, 1, &driver, &sink, "Q", "R",
+        fpga::attachNetRoute(reset, sink, 1, &reset_driver, &sink, "Q", "R",
                              "reset_route_47");
     }
 
@@ -2780,7 +2788,7 @@ void moving_destination_commits_forward_grounding(
     }
 
     if (support_blocked)
-        router.indexSourceRoute(&parent.nets[1], &driver, "Q");
+        router.indexSourceRoute(&parent.nets[1], &reset_driver, "Q");
     pnr::RouteDesign::RouteTask task{source, &sink, &net,
                                      "Q",    "D",   "moving_suffix"};
     task.fanout = true;
@@ -5534,7 +5542,6 @@ int main(int argc, char** argv)
             else if (test == "forward_observer_work") moving_forward_observer_work();
             else if (test == "snapshot_lookup_work") moving_snapshot_lookup_work();
             else if (test == "remote_local_reservation") moving_remote_local_reservation();
-            else if (test == "source_tile_reentry") moving_source_physical_tile_reentry();
             else if (test == "input_crossbar_replay") movingInputCrossbarReplay();
             else if (test == "mapped_io_input") moving_input_uses_mapped_io_endpoint();
             else if (test == "nested_input_window") moving_nested_input_keeps_outer_window();

@@ -1,5 +1,6 @@
 #include "RoutePreemption.h"
 #include "SourceInputFixture.h"
+#include "../routing/Mesh.h"
 
 #include "route/RouteDesign.h"
 
@@ -40,18 +41,23 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
       SourceInputFixture::pin({4, 0}, 169, true),
       f.edge({4, 0}, {3, 0}, 169, 100, 80, true),
       f.edge({3, 0}, {1, 0}, 80, 102, 90)};
+  std::vector<fpga::Wire> expected_a;
   if (!peer_required)
   {
     route_a.push_back(f.edge({1, 0}, {2, 0}, 90, 105, 92));
-    f.edge({3, 0}, {2, 0}, 80, 106, 92);
+    expected_a = {route_a[0], route_a[1], f.edge({3, 0}, {2, 0}, 80, 106, 92),
+                  SourceInputFixture::pin({2, 0}, 63, false)};
   }
   route_a.push_back(f.terminal(peer_required ? fpga::Coord{1, 0}
                                            : fpga::Coord{2, 0},
                                peer_required ? 90 : 92, 63));
   route_a.push_back(SourceInputFixture::pin(
       peer_required ? fpga::Coord{1, 0} : fpga::Coord{2, 0}, 63, false));
-  f.edge({5, 0}, {3, 0}, 169, 101, 81, true);
-  f.edge({3, 0}, {1, 0}, 81, 103, 90);
+  const std::vector<fpga::Wire> expected_b{
+      SourceInputFixture::pin({5, 0}, 169, true),
+      f.edge({5, 0}, {3, 0}, 169, 101, 81, true),
+      f.edge({3, 0}, {1, 0}, 81, 103, 90),
+      SourceInputFixture::pin({1, 0}, 64, false)};
   arrival.cb_type->dst_local[90].nodes.setBit(64);
   for (fpga::Coord coord : {fpga::Coord{1, 0}, fpga::Coord{2, 0}, fpga::Coord{3, 0},
                             fpga::Coord{4, 0}, fpga::Coord{5, 0}})
@@ -132,31 +138,14 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
     require(complete, "unrelated transit owner could not be preempted: " + reason);
     require(router.route_stats.preempt_success > 0,
             "unrelated transit owner was not cut");
-    const auto matches_jump = [](const fpga::Wire &wire, fpga::Coord from,
-                                 fpga::Coord to, int entry, int src, int dst) {
-      return wire.type == fpga::Wire::WIRE_CROSSBAR && wire.from == from &&
-             wire.to == to && wire.local == entry && wire.jump == src &&
-             fpga::routeLandingDst(wire) == dst;
-    };
-    const auto matches_grounding = [](const fpga::Wire &wire, const fpga::Wire &pin,
-                                      fpga::Coord tile, int dst, int local) {
-      return wire.type == fpga::Wire::WIRE_CROSSBAR && wire.from == tile &&
-             wire.to == tile && wire.local == dst && wire.jump < 0 &&
-             pin.type == fpga::Wire::WIRE_TILE_PIN && pin.from == tile &&
-             pin.to == tile && pin.local == local;
-    };
-    require(fpga::isRouteComplete(a_route) && a_route.size() == 5 &&
-                a_route.front().from == fpga::Coord{4, 0} && a_route.front().local == 169 &&
-                matches_jump(a_route[1], {4, 0}, {3, 0}, 169, 100, 80) &&
-                matches_jump(a_route[2], {3, 0}, {2, 0}, 80, 106, 92) &&
-                matches_grounding(a_route[3], a_route[4], {2, 0}, 92, 63),
-            "foreign Repair did not preserve Takeoff and Grounding around the SRC106 bypass");
-    require(fpga::isRouteComplete(b_route) && b_route.size() == 5 &&
-                b_route.front().from == fpga::Coord{5, 0} && b_route.front().local == 169 &&
-                matches_jump(b_route[1], {5, 0}, {3, 0}, 169, 101, 81) &&
-                matches_jump(b_route[2], {3, 0}, {1, 0}, 81, 103, 90) &&
-                matches_grounding(b_route[3], b_route[4], {1, 0}, 90, 64),
-            "foreign Repair disturbed the requester's route to DST90 and LOCAL64");
+    require(fpga::isRouteComplete(a_route) && fpga::isRouteComplete(b_route) &&
+                a_route.front().from == expected_a.front().from &&
+                a_route.front().local == expected_a.front().local &&
+                b_route.front().from == expected_b.front().from &&
+                b_route.front().local == expected_b.front().local,
+            "a route lost its mapped Takeoff after preemption");
+    routing_engines::expectPath(a_route, expected_a);
+    routing_engines::expectPath(b_route, expected_b);
     const auto grounding = fpga::findNetOwnersByNode(f.tile({1, 0}), fpga::CB_NODE_DST, 90);
     const auto bypass = fpga::findNetOwnersByNode(f.tile({3, 0}), fpga::CB_NODE_SRC, 106);
     require(grounding.size() == 1 && grounding.front().net == net_b &&
@@ -171,7 +160,7 @@ void peerInputBridge(bool peer_required, bool reverse_order = false)
   }
   f.auditAll();
 }
-// Check peer protection and exact synchronous Repair of an eligible foreign transit owner.
+// Check peer protection and an eligible foreign transit owner's complete replacement.
 // Called by moving_input_peer_scope_regression() in both peer orders and the foreign control.
 
 } // namespace

@@ -517,26 +517,14 @@ Transit occupyJump(Mesh &mesh, const Wire &jump, bool landing_only)
                    mesh.jump(jump.to, continuation, jump.dst, 72, 7),
                    mesh.jump(continuation, sink, 72, 73, 7)};
     mesh.ground(original, sink, 73);
-    Route bypass{original[0], original[1]};
-    if (landing_only)
-        bypass.push_back(mesh.jump(departure, continuation, 70, 72, 8));
-    else
-    {
-        bypass.push_back(original[2]);
-        bypass.push_back(mesh.jump(jump.from, continuation, 71, 72, 8));
-    }
+    Route bypass(original.begin(), original.begin() + 3);
+    bypass.push_back(mesh.jump(jump.from, continuation, 71, 72, 8));
     bypass.insert(bypass.end(), original.end() - 3, original.end());
     const size_t binding = mesh.store(task, original);
     return {std::move(task), std::move(original), std::move(bypass), binding};
 }
-// Lease a transit owner with a GAP bypass at its retained boundary or an ordinary restart path.
-// Called by the numbered occupied Takeoff, Grounding and Repair fixtures.
-
-
-// Verify the released owner and the exact ordinary route built by the restart queue.
-// Called by 2.1_finish_to_local_also_preemption.cpp, 7.41_moving_skips_disconnected_retained_grounding.cpp,
-// 8.3_moving_trunks_move_grounding_preemption.cpp, 8.11_moving_uses_takeoff_freed_by_driver_move.cpp
-// and 8.12_moving_cuts_transit_of_detached_input.cpp.
+// Lease a transit owner and wire its alternative from the live DST before the contested jump.
+// Called by numbered Basic, Moving and endpoint preemption fixtures that use a transit owner.
 
 // Run the normal fixed-endpoint trace using a LOCAL or a retained DST.
 // Used by the forward exhaustion and RouteEndpoints boundary regressions.

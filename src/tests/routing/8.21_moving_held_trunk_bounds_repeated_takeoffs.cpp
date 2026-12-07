@@ -11,6 +11,7 @@ void case821()
     using namespace pnr::route_detail;
     Mesh mesh(20, 12);
     constexpr Coord driver{5, 5}, sink{17, 5};
+    constexpr int unmapped_output = 180;
     auto task = connection(mesh, driver, sink);
     constexpr std::array lane_path{
         Coord{6, 5}, Coord{7, 5}, Coord{8, 5}, Coord{8, 6}, Coord{7, 6},
@@ -30,7 +31,7 @@ void case821()
         {
             const int anchor_dst = 100 + lane;
             const int terminal_dst = anchor_dst + (row - 5) * 12;
-            mesh.jump({10, row}, {9, row}, output_local, anchor_dst, lane, true);
+            mesh.jump(driver, {9, row}, unmapped_output, anchor_dst, lane, true);
             mesh.jump({9, row}, {14, row}, anchor_dst, anchor_dst, lane);
             mesh.jump({14, row}, sink, anchor_dst, terminal_dst, lane);
             mesh.arc(sink, CB_NODE_DST, terminal_dst, CB_NODE_LOCAL, input_local);

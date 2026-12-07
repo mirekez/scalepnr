@@ -4299,7 +4299,8 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
     // Stop this candidate proof without failing the enclosing route search.
     // Called by the flight and Grounding recursion and by fastSearch().
 
-    const auto trace = [&](const auto &next, ReplacementEndpoint at, size_t depth) -> bool
+    const auto trace = [&](const auto &next, ReplacementEndpoint at, size_t depth,
+                           bool &cutoff) -> bool
     {
         if (stopped())
             return false;
@@ -4362,8 +4363,13 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
                 path.resize(size);
             }
         }
-        if (!depth || stopped())
+        if (stopped())
             return false;
+        if (depth == 0)
+        {
+            cutoff = true;
+            return false;
+        }
         auto sources = occupied(*tile, CB_NODE_SRC) | visit.nodes[CB_NODE_SRC];
         joints |= fpga::packedInputJointReservations(*tile);
         for (const auto &reservation : tile->input_local_reservations)
@@ -4403,7 +4409,7 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
                     path.push_back(std::move(jump));
                     for (size_t i = size; i + 1 < path.size(); ++i)
                         visit.nodes[path[i].to_node_type].setBit(path[i].to_node);
-                    const bool found = next(next, arrived, depth - 1);
+                    const bool found = next(next, arrived, depth - 1, cutoff);
                     if (found)
                         return true;
                     for (size_t i = size; i + 1 < path.size(); ++i)
@@ -4416,9 +4422,24 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
     // Trace eligible JUMPs under the predicted occupancy and record only the accepted suffix.
     // Called at the retained prefix and recursively for each resolved departure.
     const size_t depth = 10 * fastSearchStep(first.tile, last.tile);
-    return trace(trace, first, depth);
+    bool first_pass = true;
+    return iterativeFastSearch(first.tile, last.tile, depth, [&](size_t limit, bool &cutoff)
+    {
+        const size_t first_limit = first_pass ? 1 : limit;
+        first_pass = false;
+        for (size_t hops = first_limit; hops <= limit; ++hops)
+        {
+            cutoff = false;
+            if (trace(trace, first, hops, cutoff))
+                return true;
+            if (!cutoff || stopped())
+                break;
+        }
+
+        return false;
+    }, stopped);
 }
-// Prove a replacement suffix against the requested releases and already proved routes.
+// Prove short replacement suffixes before spending the first full depth increment.
 // Called by replacePreemptionVictims() for each displaced binding.
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,

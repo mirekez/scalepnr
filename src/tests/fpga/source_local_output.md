@@ -17,7 +17,7 @@ Provide genuine ownership for every busy node.
 Discover the exact eligible reverse blocker.
 Move the register to the captured position.
 Complete the Q output and both recursive inputs.
-Repair the displaced transit through its independent bypass.
+Verify the displaced transit's exact DST-to-SRC arc through its independent bypass.
 Require no cut in the free, protected or disconnected cases.
 Keep stationary loads and drivers in place.
 Audit all live route owners and leases.
@@ -27,3 +27,4 @@ Keep port mapping coordinated with the actual CB endpoints.
 ## History
 
 Provide a repair bypass for the exact occupied LOCAL bridge.
+Bound the auxiliary CE and D detours while preserving the captured Q bridge.

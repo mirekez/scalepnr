@@ -199,25 +199,25 @@ void fixed_endpoint_routing_regression(int mode) {
     try { f.run({f.request_sink}); }
     catch(const std::runtime_error& error) { failure=error.what(); }
   }
-  require(f.complete(*f.request,*f.request_sink),
-          "Basic Grounding did not complete its replacement before the handoff");
   require(f.complete(*f.signal,*f.stable),
           "preemption damaged the independent stable branch");
   if (blocked) {
     const auto &router=f.tech.route;
-    require(failure.starts_with("routing failed: Moving Trunks failed:") &&
+    require(failure.starts_with("routing failed: Moving Trunks:") &&
             router.route_stage_failed && router.moving_trunks_stage &&
-            !f.complete(*f.signal,*f.owner),
-            "the failed fresh Basic trace did not hand off to a terminal Moving Trunks failure");
-    require(!f.device.getTile(0,1)->cb.src_busy.nodes.testBit(100) &&
-            !f.device.getTile(1,1)->cb.dst_busy.nodes.testBit(200) &&
-            !f.device.getTile(1,1)->cb.src_busy.nodes.testBit(246) &&
-            !f.device.getTile(2,1)->cb.dst_busy.nodes.testBit(20) &&
-            !f.device.getTile(2,1)->cb.src_busy.nodes.testBit(140) &&
-            !f.device.getTile(3,1)->cb.dst_busy.nodes.testBit(220) &&
-            !f.device.getTile(3,1)->isPinNodeLeased(80),
-            "the blocked fixed owner kept its old Takeoff, transit, or Grounding");
+            !f.complete(*f.request,*f.request_sink) && f.complete(*f.signal,*f.owner),
+            "Moving did not reject the request while preserving the unreplaceable owner");
+    require(f.device.getTile(0,1)->cb.src_busy.nodes.testBit(100) &&
+            f.device.getTile(1,1)->cb.dst_busy.nodes.testBit(200) &&
+            f.device.getTile(1,1)->cb.src_busy.nodes.testBit(246) &&
+            f.device.getTile(2,1)->cb.dst_busy.nodes.testBit(20) &&
+            f.device.getTile(2,1)->cb.src_busy.nodes.testBit(140) &&
+            f.device.getTile(3,1)->cb.dst_busy.nodes.testBit(220) &&
+            f.device.getTile(3,1)->isPinNodeLeased(80) && router.route_stats.preempt_success == 0,
+            "the rejected request changed the owner's Takeoff, transit, or Grounding");
   } else {
+    require(f.complete(*f.request,*f.request_sink),
+            "Basic Grounding did not complete the requester");
     require(f.complete(*f.signal,*f.stable),
             "successful Repair damaged the stable branch");
     require(failure.empty(),"fixed owner was rejected without wire-only routing: "+failure);
@@ -241,3 +241,5 @@ void fixed_endpoint_routing_regression(int mode) {
   f.audit();
   std::puts(blocked?"BLOCKED FIXED-ENDPOINT CONTROL PASSED":"FIXED-ENDPOINT ROUTING PASSED");
 }
+// Check fixed Grounding with either a proved transit replacement or an unreplaceable owner.
+// Called by the fixed_endpoint_routing, fixed_endpoint_control and fixed_endpoint_blocked regressions.

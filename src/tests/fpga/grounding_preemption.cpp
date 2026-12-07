@@ -515,6 +515,8 @@ struct TerminalCutFixture
         device.cb_types.emplace_back();
         type = &device.cb_types.back();
         type->name = "terminal_matrix";
+        type->type_id = 0;
+        type->base_type_id = 0;
         device.grid_spec.size = {4, 1};
         device.size_width = 4;
         device.size_height = 1;
@@ -533,6 +535,8 @@ struct TerminalCutFixture
         task.to_port = "INPUT";
         task.net_name = "requesting_route";
     }
+    // Set up a physically resolvable Crossbar type and four Tiles for the Grounding controls.
+    // Called by the terminal cut and owner protection fixtures.
 
     Route& occupy(int dst, bool takeoff_at_target = false, int joint = -1, int joint2 = -1)
     {
@@ -604,12 +608,11 @@ struct TerminalCutFixture
         return *routes.back();
     }
 
-    // Run the cut for one explicit Grounding entry supplied by the fixture.
+    // Check preemption for one explicit Grounding entry supplied by the fixture.
     // Used by the terminal cut and owner protection regressions.
     pnr::GroundingTerminalPath preempt(pnr::GroundingTerminalPath entry = {20})
     {
-        // This fixture isolates the cut boundary. The partial-preemption test
-        // publishes the requester and verifies the blocking repairs.
+        // This fixture isolates the cut boundary and checks the victim's replacement.
         operation.emplace(router, task, false);
         type->rebuildOutgoingSrcs();
         return router.preemptGroundingTerminal(*target, local,
@@ -634,6 +637,20 @@ void grounding_skips_takeoff_and_policy_rejections()
         f.type->dst_local[21].nodes.setBit(f.local);
         auto& first = f.occupy(20, protected_takeoff);
         auto& second = f.occupy(21);
+        constexpr int bypass_src = 170;
+        const auto &second_path = second.driver.wires[0];
+        const auto &contested_jump = second_path[2];
+        const auto &sink_jump = second_path[3];
+        const auto bypass_from = contested_jump.from;
+        const auto bypass_to = sink_jump.to;
+        f.type->dst_src[contested_jump.local].nodes.setBit(bypass_src);
+        f.type->dst_local[sink_jump.dst].nodes.setBit(second_path.back().local);
+        fpga::CBType::ResolvedJump bypass{};
+        bypass.delta = bypass_to - bypass_from;
+        bypass.target_tile_coord = true;
+        bypass.target_cb_type_id = f.type->type_id;
+        bypass.dsts.nodes.setBit(sink_jump.dst);
+        f.type->dst_by_src[bypass_src].push_back(bypass);
         const size_t first_size = first.driver.wires[0].size();
         if (!protected_takeoff) first.net.route_protected = true;
         require(f.preempt({20, protected_takeoff ? 40 : -1}).dst < 0,
@@ -645,12 +662,23 @@ void grounding_skips_takeoff_and_policy_rejections()
         require(path.dst == 21 && protected_node_leased && !leased(*f.target, 21),
             "grounding stopped at a takeoff/policy rejection rather than trying another entry");
         require(first.driver.wires[0].size() == first_size &&
-                f.operation->cuts.size() == 1 &&
-                f.operation->cuts[0].net == &second.net &&
-                f.router.pending_route_todo.empty(),
-            "grounding changed a rejected owner or recorded the wrong cut");
+                f.router.route_stats.preempt_success == 1 &&
+                f.operation->cuts.empty() && f.router.pending_route_todo.empty(),
+            "grounding changed a rejected owner or left unfinished work");
+        require(fpga::isRouteComplete(second_path) &&
+                    std::ranges::any_of(second_path, [&](const auto &edge)
+                    {
+                        return edge.type == fpga::Wire::WIRE_ROUTE_EDGE &&
+                               edge.from == bypass_from && edge.to == bypass_to &&
+                               edge.from_node_type == fpga::CB_NODE_SRC &&
+                               edge.from_node == bypass_src;
+                    }),
+                "grounding did not publish the valid candidate's exact replacement");
     }
 }
+// Keep an ineligible Grounding owner in place and check the eligible owner's bypass.
+// Called by the grounding_preemption regression executable's aggregate mode.
+// The two variants protect unrelated resources through separate Takeoff and transit rules.
 
 
 

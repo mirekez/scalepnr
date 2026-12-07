@@ -17,15 +17,16 @@ Include a task with downstream congestion beyond its last committed hop.
 
 Require the exact requested SRC to change ownership.
 Keep the protected owner and the decoy's route intact.
-Repair the cut binding through its bypass before returning.
+Verify the victim's exact replacement JUMP with either route representation.
 Keep the victim's Takeoff and Grounding endpoints unchanged.
 Keep the cut binding out of deferred routing work.
 Check failure coordinates report the downstream congestion.
 Verify that later Fanouts reuse closer landings on completed sibling routes.
-Check routing retries after a blocked Docking endpoint.
+Check that the first exit to (3,4) fails Grounding before routing through (3,3).
 Route reference-load tasks through the ordinary scheduler.
 
 ## History
 
 Use blocking repair to check exact SRC preemption ownership.
 Give the victim a short bypass that only it can reach.
+Isolate the blocked endpoint and alternate corridor inside the original search allowance.

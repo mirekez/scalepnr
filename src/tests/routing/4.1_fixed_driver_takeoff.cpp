@@ -77,6 +77,32 @@ void checkTakeoffLeavesBudgetForAnotherEntry()
 // Reach the second Grounding entry after the first exact Takeoff spends one hop's allowance.
 // Called by case41() to check forward Takeoff work within the backward trace.
 
+void checkTakeoffSharesTraceAllowance(size_t allowance, bool connects)
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{1, 4}, relay{2, 4}, sink{4, 4};
+    const auto route = mesh.line({source, relay, sink});
+    mesh.finalize();
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
+    const auto before = work(Engine::forward_join);
+    const auto result = pnr::traceBackwardToTakeoff(
+        mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
+        nullptr, nullptr, allowance, {}, Engine::trace_backward, {}, {&fixed, 1});
+    const auto join_work = work(Engine::forward_join) - before;
+    require(result.expanded == 1 && join_work > 0 && result.expanded + join_work <= allowance,
+            "the fixed Takeoff started with extra states outside its backward root");
+    require(result.success == connects, "the bounded Takeoff returned the wrong result");
+    if (connects)
+        expectPath(result.fragments, route);
+    else
+        require(result.fragments.empty(), "an exhausted Takeoff retained a partial route");
+    mesh.audit();
+}
+// Verify that a fixed Takeoff spends states from the same backward trace root.
+// Called by case41() with a ceiling below and above the cost of the same two-JUMP path.
+
 } // namespace
 
 // Verify fixed-driver Takeoff at a reached anchor and across alternative ingress entries.
@@ -85,6 +111,8 @@ void case41()
 {
     checkTypedRelay();
     checkTakeoffLeavesBudgetForAnotherEntry();
+    checkTakeoffSharesTraceAllowance(2, false);
+    checkTakeoffSharesTraceAllowance(12, true);
 }
 // Verify typed fixed-driver Takeoff and the work cap at each exact anchor.
 // Called by runRoutingEngineRegression() for 4.1_fixed_driver_takeoff.

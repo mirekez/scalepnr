@@ -1,6 +1,8 @@
 #include "Mesh.h"
 #include "TraceRouteForward.h"
 
+#include <array>
+
 namespace routing_engines
 {
 
@@ -216,6 +218,47 @@ static void checkMovingTriesAnotherPositionOnOriginalTile()
     mesh.audit();
 }
 
+static void checkFixedSinkBoundsRetrace()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{1, 3}, relay{1, 4}, selected{4, 3}, old{1, 8};
+    constexpr std::array decoy{Coord{2, 3}, Coord{3, 3}, Coord{3, 2}, Coord{4, 2},
+                               Coord{5, 2}, Coord{5, 1}, Coord{6, 1}};
+    constexpr int first_decoy_dst = 100;
+    constexpr int lanes = 3;
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sink = mesh.cell(old, "sink", {{"I0", false}}, true);
+    auto &net = mesh.net(driver, "O", sink, "I0", "moving_sink_bounded_retrace");
+    auto task = mesh.task(net, driver, sink);
+    mesh.packable(selected);
+    const auto expected = mesh.line({source, relay, selected});
+    for (int lane = 0; lane < lanes; ++lane)
+    {
+        mesh.jump(source, decoy.front(), output_local, first_decoy_dst + lane, lane, true);
+        for (size_t hop = 1; hop < decoy.size(); ++hop)
+            for (int incoming = 0; incoming < lanes; ++incoming)
+                mesh.jump(decoy[hop - 1], decoy[hop], first_decoy_dst + incoming,
+                          first_decoy_dst + lane, lane);
+    }
+
+    mesh.finalize();
+    mesh.router.moving_stage = true;
+    const auto before = work(Engine::moving_destination);
+    std::string reason;
+    const bool routed = mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    require(routed, reason);
+    const auto expanded = work(Engine::moving_destination) - before;
+    require(expanded <= 80, "fixed sink retrace explored " + std::to_string(expanded) +
+            " states after finding a two-JUMP placement path");
+    require(sink.coord == selected, "fixed sink retrace changed the selected placement");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Keep the second trace within the hop count already proved to the selected sink.
+// Called by case71() with a deeper corridor ordered ahead of the useful Takeoff.
+// Each disconnected corridor lane has its own physical JUMP mapping.
+
 void case71()
 {
     checkFullSinkGrounding();
@@ -223,6 +266,7 @@ void case71()
     checkPlacedSinkReroutesTrigger();
     checkPlacedSinkTriesOtherExitsBeforeDeepening();
     checkPlacementTriesOtherExitsBeforeDeepening();
+    checkFixedSinkBoundsRetrace();
     checkMovingTriesAnotherPositionOnOriginalTile();
     Mesh m;
     const Coord source{0, 3}, branch{2, 3}, trunk_sink{2, 6};

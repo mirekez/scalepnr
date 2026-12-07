@@ -1,6 +1,6 @@
 # moving_wire_first_takeoff_protected
 
-Exercise wire repair after Grounding displaces a transit binding.
+Exercise a Grounding request when its incumbent transit cannot be replaced.
 The competing driver owns a real protected Takeoff on a separate net.
 
 ## Fixture
@@ -14,10 +14,10 @@ The competing driver owns a real protected Takeoff on a separate net.
 
 ## Checks
 
-- Complete and keep the requesting route.
-- Release the exhausted trunk's Takeoff, transit and Grounding and keep its route empty.
-- Rebuild the reachable sibling through SRC102 and DST223 during Basic.
-- Require explicit failure from Moving Trunks when the retry cannot route.
+- Reject the requester when it cannot take the contested Grounding.
+- Keep the original trunk complete with its Takeoff, transit and Grounding.
+- Verify the original sibling stays complete.
+- Require an explicit Moving Trunks failure for the unroutable requester.
 - Keep the originally placed endpoints at their coordinates.
 - Ensure Moving does not retain a placement focus.
 - Keep the protected foreign route complete and its route history identical.
@@ -26,5 +26,5 @@ The competing driver owns a real protected Takeoff on a separate net.
 
 ## History
 
-Updated the fixture to check the sibling's fresh route after whole-net restart.
+Updated to preserve every incumbent when replacement proof fails.
 Run `ctest --test-dir build-release -R '^fpga.moving_wire_first_takeoff_protected$'`.

@@ -5,7 +5,7 @@ Purpose: Directional mask filtering in bounded Grounding.
 Fixture:
 Grounding uses the sink-originated path through real numeric connectivity.
 A source LOCAL at five Tiles has a reachable Grounding path.
-The same topology with a source LOCAL at six Tiles is outside the window.
+The four-JUMP corridor is too long for a two-JUMP search allowance.
 Its marked SRC is useful to reverse Grounding, which already has the suffix.
 
 Focused checks:
@@ -26,5 +26,5 @@ Failure evidence:
 Lost valid completion indicates a wrong direction or endpoint filter.
 Changed unrelated masks indicate an incorrect lease restoration.
 
-History: full Docking remains a reader of both directional masks.
-History: covered the longer reverse path that incorrectly read SRC marks.
+History: the shared hop cap now applies to the reverse search.
+History: the four-JUMP control verifies the SRC mark is left in place.

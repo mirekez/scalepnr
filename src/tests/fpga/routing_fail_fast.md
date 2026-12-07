@@ -23,6 +23,7 @@ History:
 
 - Revised the existing regression for recursive routing and immediate deadends.
 - Check the two distinct placed endpoint centers in the three-view failure report.
+- Kept the independent success control within the fixture's short routing allowance.
 
 Coverage:
 

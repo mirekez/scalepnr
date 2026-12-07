@@ -65,6 +65,14 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
     }
     mesh.finalize();
     mesh.store(trunk_task, trunk);
+    if (transit)
+    {
+        const auto &entry = proposed[3];
+        require(!mesh.tile(entry.from).cb.src_busy.nodes.testBit(entry.jump) &&
+                    mesh.tile(entry.to).cb.dst_busy.nodes.testBit(entry.dst) &&
+                    entry.jump != transit->original[3].jump,
+                "the fixture must reach the owner's occupied DST through a distinct free SRC");
+    }
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
@@ -75,8 +83,12 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
     {
         return event.contains("CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding");
     });
-    require(routed == occupied_approach && skipped != occupied_approach,
-            "the retained trace did not distinguish disconnection from an occupied Grounding");
+    if (occupied_approach)
+        require(routed && !skipped, "the retained trace did not complete the occupied Grounding");
+    else
+        require(!routed && skipped, compact_component ?
+            "the retained trace did not skip the disconnected compact Grounding component" :
+            "the retained trace did not skip the disconnected typed Grounding component");
     if (transit)
     {
         expectPath(mesh.route(request), proposed);

@@ -2026,11 +2026,21 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     auto local_probe = [&](Tile &tile, int local, std::vector<Wire> &terminal)
     {
-        if (!pins_for(tile).testBit(local) || !terminal_available(tile, local))
+        const auto pins = pins_for(tile);
+        if (pins == NodeMask{})
             return false;
-        terminal = {endpoint(tile, local)};
-        return true;
+        const auto reserved = fpga::packedInputJointReservations(tile, task.to, task.to_port);
+        return forEachSearchNode(*tile.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
+        {
+            if (!terminal_available(tile, pin) ||
+                !appendLocalGrounding(tile, local, pin, reserved, terminal))
+                return false;
+            terminal.push_back(endpoint(tile, pin));
+            return true;
+        });
     };
+    // Finish a placed Moving input from a reached LOCAL on its Crossbar.
+    // Called by RouteEndpoints::tryTerminal() during the forward trace.
 
     // Selected per-connection summaries survive history eviction without
     // node-level logs.
@@ -2329,11 +2339,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                             if (!RouteDesign::preemptTakeoff(&router, takeoff, task,
                                     allow_complete_victim, &released))
                                 return false;
-                            // Let every exact landing try a short trace before one
-                            // landing can spend the remaining shared allowance.
+                            // Give each exact landing a short probe, then at
+                            // most one hop's allowance from the shared work.
                             const size_t remaining = work_limit - work_used;
-                            suffix.max_expansions = short_probe
-                                ? std::min(remaining, fixed_trace_budget) : remaining;
+                            suffix.max_expansions = std::min(
+                                remaining, short_probe ? fixed_trace_budget
+                                                       : full_search_states_per_hop);
                             const bool grounded = direct_grounding_only
                                 ? probe_terminal(landing, takeoff.dst,
                                     landing.cb.dst_busy.nodes.testBit(takeoff.dst), suffix.fragments)
@@ -2480,15 +2491,15 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                 grounding, preview, allow_complete_victim, fragments,
                                 incoming_busy ? &incoming_cut : nullptr).dst >= 0;
                         };
-                        // Validate or cut the exact last jump and its occupied terminal.
+                        // Validate the occupied Grounding and include its last SRC when occupied.
                         // Called by try_anchor() before publishing the prepared suffix.
                         std::vector<fpga::RouteCutNode> releases;
                         if (!release_grounding(&releases))
                         {
                             connection_event(std::format(
-                                "PAIRED_GROUNDING_REJECT net=\"{}\" anchor={} incoming=({},{})/{} landing=({},{})/{}",
+                                "RETAINED_GROUNDING_REJECT net=\"{}\" anchor={} incoming=({},{})/{} occupied_src={} landing=({},{})/{}",
                                 task.net_name, anchor, last.from.coord.x, last.from.coord.y, last.src,
-                                target->coord.x, target->coord.y, entry.dst));
+                                incoming_busy, target->coord.x, target->coord.y, entry.dst));
                             return false;
                         }
 
@@ -2519,11 +2530,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         result.fragments = std::move(fragments);
                         suffix_leased = true;
                         connection_event(std::format(
-                            "PAIRED_GROUNDING_JOIN net=\"{}\" anchor={} incoming=({},{})/{} landing=({},{})/{}",
+                            "RETAINED_GROUNDING_JOIN net=\"{}\" anchor={} incoming=({},{})/{} occupied_src={} landing=({},{})/{}",
                             task.net_name, anchor, last.from.coord.x, last.from.coord.y, last.src,
-                            target->coord.x, target->coord.y, entry.dst));
+                            incoming_busy, target->coord.x, target->coord.y, entry.dst));
                         PNR_LOG1("ROUT",
-                            "Moving retained paired Grounding: net='{}', fragments={}, dst=({},{})/{}",
+                            "Moving retained occupied Grounding: net='{}', fragments={}, dst=({},{})/{}",
                             task.net_name, result.fragments.size(),
                             target->coord.x, target->coord.y, entry.dst);
                         return true;
@@ -2584,7 +2595,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         return false;
     };
-    // Prove a short retained suffix before releasing an occupied Grounding pair.
+    // Prove a short retained suffix before releasing only its occupied Grounding resources.
     // Called by traceMovingConnection() after the retained component check or the deep trace fails.
 
     const auto join_retained_grounding = [&](TraceRouteForward &result, bool include_compact)
@@ -4801,7 +4812,8 @@ bool RouteDesign::sinkMoving(
         };
 
         RouteDiagnostic::DeadendReplay replay_deadends;
-        auto scan_move_candidate = [&](bool fixed_sink = false)
+        auto scan_move_candidate = [&](bool fixed_sink = false,
+                                       size_t hop_limit = std::numeric_limits<size_t>::max())
         {
             routing_placed_sink = fixed_sink;
             const auto fixed_targets = fixed_sink
@@ -5226,7 +5238,6 @@ bool RouteDesign::sinkMoving(
             auto trace_anchors = [&](const RouteStartNodes &starts,
                                      size_t first = 0)
             {
-                const size_t first_landing_work = fixed_sink ? 0 : full_search_states_per_hop;
                 const auto run = [&](size_t hops, Coord trace_aim)
                 {
                     return routeForwardToPlacement(
@@ -5236,10 +5247,10 @@ bool RouteDesign::sinkMoving(
                         {
                             return &starts == &source_starts
                                        ? 0 : branch_prefixes[first + index].size();
-                        }, RouteSearchEngine::moving_destination, hops, false, first_landing_work);
+                        }, RouteSearchEngine::moving_destination, hops, false, full_search_states_per_hop);
                 };
-                // Trace with the requested hop limit and bound each first landing for open placement.
-                // Called by the immediate and deep scans in trace_anchors(), including fixed-sink retries.
+                // Give each angle-ranked first landing one hop's allowance before trying the next.
+                // Called by the immediate and deep scans in trace_anchors().
 
                 TraceRouteForward nearby;
                 // A single LOCAL or retained DST can have several free exits.
@@ -5247,17 +5258,17 @@ bool RouteDesign::sinkMoving(
                 if (!replaying && !starts.empty())
                 {
                     docking.inspect_ineligible_arrivals = false;
-                    nearby = run(1, aim);
+                    nearby = run(std::min<size_t>(1, hop_limit), aim);
                     docking.inspect_ineligible_arrivals = !fixed_sink;
                     if (nearby.success || nearby.cancelled)
                         return nearby;
                 }
 
-                auto deeper = run(std::numeric_limits<size_t>::max(), aim);
+                auto deeper = run(hop_limit, aim);
                 // The original heading can reach this same placement from a different exit.
                 if (fixed_sink && !deeper.success && !deeper.cancelled && old_coord != aim)
                 {
-                    auto alternate = run(std::numeric_limits<size_t>::max(), old_coord);
+                    auto alternate = run(hop_limit, old_coord);
                     alternate.expansions_used += deeper.expansions_used;
                     alternate.expanded += deeper.expanded;
                     alternate.edge_checks += deeper.edge_checks;
@@ -5276,7 +5287,7 @@ bool RouteDesign::sinkMoving(
                 deeper.snapshot_lookup_checks += nearby.snapshot_lookup_checks;
                 return deeper;
             };
-            // Try immediate Grounding, then give each open-placement exit a share of deeper search.
+            // Try immediate Grounding before deeper passes through the first landings.
             // Used by the indexed, additional-branch and source-exit searches in scan_move_candidate.
             forward = trace_anchors(anchors.size() == indexed_anchor_count
                                         ? anchors
@@ -5330,21 +5341,23 @@ bool RouteDesign::sinkMoving(
                 TraceRouteForward suffix;
                 suffix.docking = &suffix_docking;
                 suffix.engine = RouteSearchEngine::moving_destination;
-                suffix.max_expansions = work_left;
-                suffix.max_hops = 2 * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
+                suffix.max_expansions = std::min(work_left, full_search_states_per_hop);
+                const size_t suffix_limit = fixed_sink ? hop_limit - 1 : hop_limit;
+                suffix.max_hops = std::min<size_t>(suffix_limit,
+                    2 * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS));
                 const bool found = suffix.run(&landing, fpga::CB_NODE_DST, takeoff.jump.dst,
                                               aim, 1);
-                work_left -= std::min(work_left, suffix.expansions_used);
+                work_left -= suffix.expansions_used;
                 forward.expanded += suffix.expanded;
                 terminal = std::move(suffix.fragments);
                 return found;
             };
-            // Trace a free continuation from the validated Takeoff's exact landing.
+            // Give an occupied Takeoff's exact landing one hop's work from the shared allowance.
             // Called by find_takeoff() after direct destination placement exhausts.
 
             auto find_takeoff = [&](const RouteStartNodes &starts, size_t *suffix_work_left = nullptr)
             {
-                if (forward.success || forward.cancelled || replaying ||
+                if (hop_limit == 0 || forward.success || forward.cancelled || replaying ||
                     !route_preemption_enabled || !canCutRoutes())
                     return;
                 for (size_t anchor = 0; anchor < starts.size(); ++anchor)
@@ -5457,7 +5470,7 @@ bool RouteDesign::sinkMoving(
                 forward.success);
             return forward.success;
         };
-        // Find candidate sink packing and Grounding from retained branch points or the driver Takeoff.
+        // Find sink packing and Grounding, then improve the selected route within its proved hop count.
         // Called by the open and fixed sinkMoving() passes and the failed-candidate replay.
 
         if (scan_move_candidate(false))
@@ -5484,11 +5497,17 @@ bool RouteDesign::sinkMoving(
             else
             {
                 const size_t placement_fragments = forward.fragments.size();
+                const size_t placement_hops = std::ranges::count_if(forward.fragments, [](const Wire &wire)
+                {
+                    return wire.from != wire.to;
+                });
+                // Count the fragments that can advance the trace by one hop.
+                // Called after selection by sinkMoving() to bound the fixed-placement trace.
                 forward = {};
                 selected_terminal.clear();
                 selected_borrowed_terminal.clear();
                 selected_takeoff_releases.clear();
-                if (!scan_move_candidate(true))
+                if (!scan_move_candidate(true, placement_hops))
                 {
                     restore_move_cluster();
                     restore_detached_passthroughs();

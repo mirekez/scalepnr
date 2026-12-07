@@ -15,7 +15,7 @@ Checks
 
 - Run Destination Moving and require zero expansions by the retired input proof.
 - Require the trigger, independent input, and output to be complete on return.
-- Require on-return exact GAP Repair through the bypass and no queued transit restart.
+- Require the exact bypass to be installed when Moving returns.
 - Verify the preserved transit Takeoff and Grounding alongside the requester.
 - Audit the relocated and stationary endpoints against their live routes.
 - Use the topology control to distinguish an available path from a cut.
@@ -23,8 +23,8 @@ Checks
 - Preserve stationary endpoint placements in the open control.
 - Check the route and lease registries for orphan or conflicting owners.
 - Keep placement and routing checks within the same operation.
-- The bypass rejoins the preserved Grounding inside the original GAP.
+- The bypass rejoins the original Grounding from the last live DST.
 
 History
 
-- Check exact GAP completion after the bypass was mapped to the retained DST.
+- Match the exact physical JUMP in either wire representation.

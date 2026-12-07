@@ -590,8 +590,9 @@ void moving_source_candidate_input_depth_regression() {
   sibling_route.push_back(f.terminal({3,0},1917,63));
   sibling_route.push_back(SourceInputFixture::pin({3,0},63,false));
   f.tile({6,0}).cb_type->local_src[169].nodes.clearBit(900);
+  // Keep the twelve-hop detour inside the retained anchor's direction bound.
   const std::vector<fpga::Coord> path{{0,1},{0,2},{1,2},{2,2},{3,2},
-      {4,2},{5,2},{6,2},{7,2},{5,0},{4,0},{3,0},{1,0}};
+      {4,2},{5,2},{2,0},{0,0},{5,0},{4,0},{3,0},{1,0}};
   for(size_t n=0;n+1<path.size();++n)
     f.edge(path[n],path[n+1],n?1800+int(n)-1:716,
            1800+int(n),1800+int(n));
@@ -642,6 +643,8 @@ void moving_source_candidate_input_depth_regression() {
       "input repair moved a fixed peer");
   f.audit();
 }
+// Verify that a one-hop Q route can finish with a twelve-hop retained CE connection.
+// Called by grounding_preemption in source_candidate_input_depth mode.
 
 void moving_fixed_sink_task_relocation_regression() {
   // The 50K run moved a register to repair its input, then hard-failed on its

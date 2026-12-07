@@ -28,5 +28,5 @@ The final audit checks all physical leases and registered owners.
 
 ## History
 
-Updated for synchronous output Repair followed by sink Moving.
+Check the exact bypass whether it is recorded as typed or compact fragments.
 The closed case now checks exhaustion of the parent placements as well.

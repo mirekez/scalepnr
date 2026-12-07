@@ -545,17 +545,20 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
             const size_t landing_end = first_landing_work
                 ? expansions_used + std::min(first_landing_work, max_expansions - expansions_used)
                 : expansion_end;
+            bool landing_cutoff = false;
             if (withTransitLeases(tile, path, [&]
             {
                 return next(start, aim, queued, reentries, *target.tile, target.dst_node,
                             fpga::CB_NODE_DST, cursor, depth + 1,
                             target.tile == &tile ? same_tile_depth + 1 : 1,
-                            net_budget, limit, landing_end, pass_cutoff, terminal_only || marked,
+                            net_budget, limit, landing_end, landing_cutoff, terminal_only || marked,
                             0, placement_bounds ? &landing_bounds : nullptr);
             }))
                 return true;
-            if (first_landing_work && expansions_used == landing_end &&
-                diagnostic && diagnostic->decisions)
+            // A landing that spent its state allowance cannot justify increasing depth.
+            const bool landing_exhausted = first_landing_work && expansions_used == landing_end;
+            pass_cutoff |= landing_cutoff && !landing_exhausted;
+            if (landing_exhausted && diagnostic && diagnostic->decisions)
                 *diagnostic->decisions << "FORWARD_TAKEOFF_LIMIT tile=(" << target.tile->coord.x
                     << ',' << target.tile->coord.y << ") dst=" << target.dst_node
                     << " limit=" << first_landing_work << '\n';
@@ -565,7 +568,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
             recordDeadend(tile, src, depth, cursor);
         return stopped();
     };
-    // Follow the chosen physical exit within the supplied pass limit.
+// Follow the chosen physical exit within the supplied pass limit.
     // Called by the direct phase and each bridged pass in next().
 
     if (type == fpga::CB_NODE_SRC)

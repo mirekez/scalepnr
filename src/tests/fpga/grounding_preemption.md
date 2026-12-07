@@ -2,35 +2,29 @@
 
 ## Purpose
 
-Exercise Grounding when the required Tile input can only be reached through
-occupied DST or JOINT nodes. Verify that the protection and cut rules agree
-with the requesting connection’s live ownership checks.
+Exercise Grounding through occupied DST or JOINT nodes.
+Verify that the protection and cut rules agree with live ownership.
 
 ## Fixture
 
-The tests register numeric routes through a terminal Tile. The requested
-LOCAL has direct or JOINT-mediated connections to those incoming DSTs.
-Separate cases include a protected Takeoff, a protected transit binding,
-a shared landing, and an unused terminal path.
+The tests register numeric routes through a terminal Tile.
+The input LOCAL connects to incoming DSTs with direct and JOINT-mediated arcs.
+Cases include a protected Takeoff, a protected transit, and a shared landing.
 
 ## Checks
 
-- A preview reports the nodes that a cut would release.
-- Previewing preserves the owners’ leases and route fragments.
-- A permitted cut releases a whole transit CB visit.
+- A preview reports releasable nodes while preserving existing leases and paths.
+- A permitted cut releases a whole transit CB visit after finding its replacement.
 - A protected owner prevents changes to every dependent binding.
-- A cut records each displaced binding once in the routing call.
+- The eligible owner's exact replacement is complete when preemption returns.
 - A free entry without a reachable approach cannot hide the proven Grounding.
 
 ## Failure signal
 
-A retained lease on a released DST would prevent the requester from using its
-selected Grounding. Removing a protected Takeoff or one side of a shared
-landing would damage bindings whose transit cannot legally be cut.
-An unavailable Const load must fail inside the active move and preserve a
-sibling's complete route.
+A retained DST lease blocks the requester's Grounding.
+Removing a protected Takeoff or one side of a shared landing damages live routes.
+An unavailable Const load fails inside its active move and preserves its sibling.
 
 ## History
 
-Updated cut-boundary checks for blocking repair. See partial_preemption for
-the full sequence through repair.
+The cut-boundary control now proves a numeric bypass from the eligible owner's surviving DST.

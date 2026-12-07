@@ -1666,7 +1666,8 @@ void compactCompleted(std::vector<pnr::RouteDesign::RouteTask>& tasks)
 
 void collectRouterWork(pnr::RouteDesign& router,
                        std::vector<pnr::RouteDesign::RouteTask>& generic,
-                       std::vector<pnr::RouteDesign::RouteTask>& fanout)
+                       std::vector<pnr::RouteDesign::RouteTask>& fanout,
+                       bool moving_stage = false)
 {
     auto collect = [&](std::vector<pnr::RouteDesign::RouteTask>& queued,
                        bool force_fanout) {
@@ -1679,8 +1680,13 @@ void collectRouterWork(pnr::RouteDesign& router,
     };
     collect(router.pending_route_todo, false);
     collect(router.fanout_route_todo, true);
-    collect(router.moving_deferred_todo, false);
+    if (moving_stage) {
+        collect(router.moving_deferred_todo, false);
+        collect(router.moving_destination_todo, true);
+    }
 }
+// Collect stage work and consume the Moving handoffs only in Moving.
+// Called by reroutePuzzle() after each batch and on entry to Moving.
 
 bool taskRouteIsComplete(const pnr::RouteDesign::RouteTask& task)
 {
@@ -1899,7 +1905,7 @@ StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
             break;
         }
     }
-    counts.left_after_basic = basic.size();
+    counts.left_after_basic = basic.size() + router.moving_deferred_todo.size();
 
     // Fanout is an explicit stage even when this single-sink puzzle supplies no
     // deferred branches. The same harness will route non-empty fanout queues in
@@ -1924,12 +1930,14 @@ StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
             break;
         }
     } while (counts.fanout_passes < 32);
-    counts.left_after_fanout = basic.size() + fanouts.size();
+    counts.left_after_fanout = basic.size() + fanouts.size() +
+        router.moving_deferred_todo.size() + router.moving_destination_todo.size();
 
     std::vector<pnr::RouteDesign::RouteTask> moving;
-    moving.reserve(basic.size() + fanouts.size());
+    moving.reserve(counts.left_after_fanout);
     moving.insert(moving.end(), basic.begin(), basic.end());
     moving.insert(moving.end(), fanouts.begin(), fanouts.end());
+    collectRouterWork(router, moving, moving, true);
     collectIncompleteOriginalTasks(router, puzzle.design.tasks, moving);
     router.moving_stage = true;
     router.route_progress_stage_name = "Moving";
@@ -1945,15 +1953,7 @@ StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
         pnr::RouteDesign::RouteBatchResult result = router.routeTaskBatch(
             pnr::RouteDesign::RouteTaskMode::Moving, moving, moving.size(), 5);
         compactCompleted(moving);
-        std::vector<pnr::RouteDesign::RouteTask> queued_generic;
-        std::vector<pnr::RouteDesign::RouteTask> queued_fanout;
-        collectRouterWork(router, queued_generic, queued_fanout);
-        for (pnr::RouteDesign::RouteTask& task : queued_generic) {
-            router.enqueueRouteTask(task, moving);
-        }
-        for (pnr::RouteDesign::RouteTask& task : queued_fanout) {
-            router.enqueueRouteTask(task, moving);
-        }
+        collectRouterWork(router, moving, moving, true);
         collectIncompleteOriginalTasks(router, puzzle.design.tasks, moving);
         printPassResult("Moving", counts.moving_passes, result, stats_before,
             router.route_stats, moving.size(), 0, pass_started);

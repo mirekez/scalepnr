@@ -40,6 +40,11 @@ struct Design;
 namespace pnr
 {
 
+// Append the available LOCAL/JOINT arcs between two LOCALs of one Crossbar.
+// Called by traceFixedConnection() and traceMovingConnection() before leaving a sink Crossbar.
+bool appendLocalGrounding(fpga::Tile &tile, int start, int pin,
+                          const NodeMask &reserved_joints, std::vector<fpga::Wire> &path);
+
 // Visit route or binding indices in order with logarithmic stack depth.
 // Called by RouteOwnerQueries::allMatch(), afterTileVisit(), endWithoutTilePins(), findNetRouteCutVictims(),
 // firstRouteMatch(), firstTakeoffEnd(), firstTileFragment(), liveSharedPrefixLength(),

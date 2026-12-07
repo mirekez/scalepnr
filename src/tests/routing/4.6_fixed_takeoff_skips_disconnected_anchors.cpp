@@ -3,9 +3,9 @@
 namespace routing_engines
 {
 
-// Skip a dead-end branch thousands of nodes long when the one direct exit succeeds.
-// Called by case46() as a stack-depth control.
-// Each LOCAL-to-LOCAL arc advances the component toward the next Tile.
+// Prefer the exact Takeoff without walking a deep irrelevant typed branch.
+// Called by case46() as an angle-order control.
+// Each LOCAL-to-LOCAL arc extends a distinct part of the decoy.
 static void checkDeepReachability()
 {
     using namespace fpga;
@@ -35,8 +35,10 @@ static void checkDeepReachability()
     const auto result = pnr::traceBackwardToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
         nullptr, nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1});
-    require(result.success && work(Engine::forward_join) - before < 32,
-            "the fixed Takeoff enumerated the unrelated long LOCAL chain");
+    const auto expansions = work(Engine::forward_join) - before;
+    require(result.success && expansions > 0 && expansions < 32,
+            "the exact Takeoff did not finish before the deep decoy: " +
+                std::to_string(expansions) + " forward expansions");
     expectPath(result.fragments, accepted);
     mesh.audit();
 }

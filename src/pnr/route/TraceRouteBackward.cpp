@@ -40,6 +40,61 @@ void logBackwardDeadend(const fpga::Tile &tile, int dst)
                      tile.coord.x, tile.coord.y, dst);
 }
 
+bool mayFeedTakeoffSource(const BackwardResolveSource &source, const fpga::Tile &driver,
+                          BackwardResolveIndex &index, RouteSearchBudget *budget)
+{
+    using namespace fpga;
+    if (source.tile == &driver)
+        return true;
+    const auto &tile = *source.tile;
+    const auto &local_incoming = index.shared_cache ? index.shared_cache->local_incoming
+                                                   : index.local_incoming;
+    std::array<NodeMask, CB_NODE_DST + 1> visited;
+    const auto may_feed = [&](const auto &recurse, CBNodeNameType type, int node) -> bool
+    {
+        if (RouteSearchBudget::expired(budget))
+            return true;
+        if (visited[type].testBit(node))
+            return false;
+        visited[type].setBit(node);
+
+        const auto at = tile.coord;
+        if (local_incoming.contains({at.x, at.y, type, node}))
+            return true;
+        if (type == CB_NODE_DST)
+            return resolveBackwardSources(index, {at.x, at.y, node}, true) != nullptr;
+        return CrossbarTraversal::predecessors(*tile.cb_type, type, node,
+            [&](CBNodeNameType predecessor, int id)
+            {
+                return recurse(recurse, predecessor, id);
+            });
+    };
+    return may_feed(may_feed, CB_NODE_SRC, source.src);
+}
+// Check whether a departure from a non-driver Tile has any physical ingress.
+// Called by mayFeedTakeoffAnchor() for each immediate predecessor SRC.
+
+bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, int dst,
+                          BackwardResolveIndex &index, RouteSearchBudget *budget)
+{
+    const auto &trace = index.shared_cache ? index.shared_cache->trace : index.trace;
+    if (!trace.complete_local_topology || &driver == &anchor)
+        return true;
+
+    const auto at = anchor.coord;
+    const auto &local_incoming = index.shared_cache ? index.shared_cache->local_incoming
+                                                   : index.local_incoming;
+    if (local_incoming.contains({at.x, at.y, fpga::CB_NODE_DST, dst}))
+        return true;
+    const auto *sources = resolveBackwardSources(index, {at.x, at.y, dst}, true);
+    return sources && std::ranges::any_of(*sources, [&](const auto &source)
+    {
+        return mayFeedTakeoffSource(source, driver, index, budget);
+    });
+}
+// Reject an exact DST anchor only when every possible physical ingress is disconnected.
+// Called by TraceRouteBackward::next() at the direction switch.
+
 } // namespace
 
 // Read the immutable direction views prepared for a reverse hop.
@@ -262,7 +317,9 @@ bool TraceRouteBackward::nearFixedDriver(const fpga::Tile &anchor) const
 bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                                                BackwardTakeoffRoute &result,
                                                const TerminalIngress &ingress,
-                                               size_t *takeoff_work_left)
+                                               size_t &remaining_expansions,
+                                               size_t *takeoff_work_left,
+                                               RouteSearchBudget *root_budget)
 {
     for (const auto &driver : fixed_driver_tiles)
     {
@@ -271,18 +328,20 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             continue;
         const auto search_from_driver = [&](const FixedTakeoffPreemptionProbe &preempt)
         {
-            constexpr size_t per_join = route_detail::full_search_states_per_hop;
-            const size_t allowance = takeoff_work_left ? std::min(*takeoff_work_left, per_join) : per_join;
-            if (!allowance)
+            const size_t per_join = route_detail::full_search_states_per_hop;
+            const size_t shared_limit = takeoff_work_left ? *takeoff_work_left : per_join;
+            const size_t allowance = std::min({remaining_expansions, shared_limit, per_join});
+            if (allowance == 0)
                 return false;
             size_t remaining = allowance;
+            const RouteSearchBudget::Pause pause{root_budget};
             const bool joined = fastSearchToTakeoffAnchor(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,
                 remaining, docking->search_cancel, preempt);
             const size_t used = allowance - remaining;
+            remaining_expansions -= used;
             if (takeoff_work_left)
                 *takeoff_work_left -= used;
-            result.expansions_used += used;
             if (auto *capture = RouteCongestionTrace::current)
                 capture->stream() << "FIXED_TAKEOFF_PROBE driver=(" << driver.tile->coord.x
                     << ',' << driver.tile->coord.y << ") anchor=(" << anchor.coord.x << ','
@@ -290,7 +349,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                     << " preemption=" << static_cast<bool>(preempt) << " connected=" << joined << '\n';
             return joined;
         };
-        // Give the exact join one hop's work within any allowance shared by the held proof.
+        // Charge each exact Takeoff to the backward root and any shared held-endpoint allowance.
         // Called for the free and occupied approaches in tryForwardJoin().
         const bool free_takeoff = search_from_driver({});
         const auto &preempt = docking->fixed_takeoff_preemption;
@@ -341,7 +400,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
 
     return false;
 }
-// Switch to a forward search from each eligible fixed driver output and charge the shared work.
+// Join an exact reverse DST from a fixed output within both Takeoff allowances.
 // Called by TraceRouteBackward::next().
 // A fixed endpoint can expose different output LOCALs on several routing Tiles.
 
@@ -377,12 +436,21 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     debug_trace(decisions, arrival_tile, arrival_dst, source_hint);
     if (nearFixedDriver(arrival_tile))
     {
-        const RouteSearchBudget::Pause pause{root_budget};
-        if (tryForwardJoin(arrival_tile, arrival_dst, result, ingress, takeoff_work_left))
+        const bool can_join = (!takeoff_work_left || *takeoff_work_left != 0) &&
+            std::ranges::any_of(fixed_driver_tiles, [&](const auto &driver)
+        {
+            return driver.tile && withinSearchWindow(arrival_tile.coord, driver.tile->coord,
+                         fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) &&
+                   mayFeedTakeoffAnchor(*driver.tile, arrival_tile, arrival_dst, index, root_budget);
+        });
+        if (can_join && !RouteSearchBudget::expired(root_budget) &&
+            tryForwardJoin(arrival_tile, arrival_dst, result, ingress, remaining_expansions,
+                           takeoff_work_left, root_budget))
             return true;
-        if (docking->searchStopped())
+        if (remaining_expansions == 0 || docking->searchStopped())
         {
             stopped = true;
+            result.expansion_limit_reached = remaining_expansions == 0;
             retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
             return true;
         }
@@ -627,7 +695,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     stopped = trace.docking->searchStopped();
     return stopped;
 }
-// Give this ingress a reverse trace budget and use the caller's allowance for any Takeoff joins.
+// Give one ingress a shared state allowance for reverse tracing and forward Takeoff.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one attempt context with the sink's packing reservations.

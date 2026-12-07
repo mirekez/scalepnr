@@ -1,7 +1,7 @@
 # moving_input_peer_scope
 
 Verify Moving Trunks protects other required inputs during recursive routing.
-A separate control exercises eligible foreign transit and synchronous Repair.
+A separate control exercises preemption with a proved replacement for eligible foreign transit.
 
 ## Fixture
 
@@ -19,7 +19,7 @@ A separate control exercises eligible foreign transit and synchronous Repair.
 - Compare its live fragments with their original physical nodes.
 - Finish before the peer-case deadline.
 - Release the contested Grounding DST for the requested input in the foreign case.
-- Repair from DST80 through SRC106 to DST92, preserving the foreign Takeoff and Grounding.
+- Replace the suffix from DST80 through SRC106 to DST92 and preserve Takeoff and Grounding.
 - Verify exclusive ownership of the bypass and the requester's DST90 with no queued work.
 - Leave the outer protection key in place.
 - Audit registered route owners and leases.

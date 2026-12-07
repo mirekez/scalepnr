@@ -100,6 +100,59 @@ void checkResolvedLocalGrounding()
 // Prove Grounding on another Tile through a resolved LOCAL when the anchor has no free SRC.
 // Called by case32() for the cross-Tile typed path.
 
+void checkBackwardGroundingDistance(int distance, bool connects)
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{0, 4}, sink{8, 4};
+    constexpr int relay = 150;
+    const Coord entry{sink.x - distance, sink.y};
+    const auto jump = mesh.jump(source, entry, output_local, landing_node, 0, true);
+    mesh.arc(entry, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay);
+    connection(mesh, source, sink);
+    for (int x = entry.x; x < sink.x; ++x)
+    {
+        auto &from = mesh.tile({x, sink.y});
+        const auto &to = mesh.tile({x + 1, sink.y});
+        CBType::ResolvedLocal link{};
+        link.delta = to.coord - from.coord;
+        link.target_cb_type_id = to.cb_type->type_id;
+        link.target_nodes.setBit(x + 1 == sink.x ? input_local : relay);
+        from.cb_type->local_by_local[relay].push_back(link);
+    }
+    mesh.finalize();
+
+    // The shared topology contains both chains. Only the connection's radius
+    // restricts the backward Grounding walk.
+    auto index = mesh.router.backwardResolveIndex(sink, 5);
+    NodeMask pins;
+    pins.setBit(input_local);
+    const auto takeoff = [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+    {
+        choice.local = output_local;
+        return tile.coord == source && src == jump.jump;
+    };
+    const auto result = pnr::traceBackwardToTakeoff(
+        mesh.tile(sink), pins, source, index, takeoff);
+    require(result.success == connects, "backward Grounding used the wrong LOCAL link distance");
+    if (connects)
+    {
+        expectPath(result.fragments, {jump, mesh.pin(sink, input_local, false)});
+        const auto local_links = std::ranges::count_if(result.fragments, [](const Wire &edge)
+        {
+            return edge.type == Wire::WIRE_ROUTE_EDGE && edge.from != edge.to &&
+                   edge.from_node_type == CB_NODE_LOCAL && edge.to_node_type == CB_NODE_LOCAL;
+        });
+        require(local_links == distance, "backward Grounding lost its resolved LOCAL links");
+    }
+    else
+        require(result.expanded == 0, "a remote DST started the angle-guided trace");
+    mesh.audit();
+}
+// Offer an incoming DST to the backward trace only when its LOCAL chain stays near the sink.
+// Called by case32() with chains ending on either side of the bounded index.
+// Each fixture Tile needs a separate resolved link to the next Crossbar.
+
 // Verify that an exhausted JOINT learns from a lease outside the current path.
 // Called by case32() for a leased LOCAL and a reserved JOINT.
 void checkJointDstDeadend(bool reserved_predecessor)
@@ -325,10 +378,13 @@ void checkTypedSearchNodeBanks(bool wide)
 void case32()
 {
     checkLocalRelayGrounding(false, 64);
+    checkLocalRelayGrounding(false, 1);
     checkLocalRelayGrounding(false, 0);
     checkLocalRelayGrounding(true, 64);
     checkLocalRelayGrounding(true, 0);
     checkResolvedLocalGrounding();
+    checkBackwardGroundingDistance(5, true);
+    checkBackwardGroundingDistance(6, false);
     checkJointDstDeadend(false);
     checkJointDstDeadend(true);
     checkReservedGroundingJoint();

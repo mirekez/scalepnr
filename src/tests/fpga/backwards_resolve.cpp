@@ -1045,7 +1045,7 @@ static void backwardMidtraceLocalChain()
                 target.pin_state.leased_nodes.testBit(0),
             "the joined path could not lease the anchor and sink together");
 }
-// Verify a two-LOCAL bridge with the dynamic trace and compare it with bounded Takeoff RouteEndpoints.
+// Verify a two-LOCAL bridge in both the backward trace and its five-Tile direction switch.
 // Called by main() in backward_midtrace_local mode.
 
 // Verify that a packed input reservation blocks only its own single LOCAL bridge.
@@ -1237,8 +1237,9 @@ static void backwardChildReturn()
         }
     }
 }
-// Check that a reverse child returns to its parent and cancellation retains the active suffix.
-// Called by main() for backward_child_return.
+// Verify a backward child can fail or cancel while retaining its exact suffix and live leases.
+// Called by main() in backward_child_return mode.
+// Each control builds a separate graph because its visited branches and cancellation differ.
 
 static void backwardRejectedPlacementPreservesSource()
 {

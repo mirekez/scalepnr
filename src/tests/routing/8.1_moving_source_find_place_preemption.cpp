@@ -499,8 +499,9 @@ void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_grounding)
     const bool completed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(completed, reason);
     require(task.from->coord == selected, "retrying the original heading changed the fixed driver");
-    require(work(Engine::moving_trunk) > before,
-            "Moving Trunks must search for a route past the disconnected cycle");
+    const auto expansions = work(Engine::moving_trunk) - before;
+    require(expansions > 0 && expansions < 10000,
+            "Moving spent its search allowance on the disconnected cycle");
     expectPath(mesh.route(task), expected);
     if (owner)
     {
@@ -510,8 +511,8 @@ void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_grounding)
     }
     mesh.audit();
 }
-// Recover the fixed driver after its new heading exhausts the trace at a free or occupied Grounding.
-// Called by case81() to verify the original-heading route and blocking transit Repair.
+// Keep the selected driver while finding the free or occupied Grounding on the original heading.
+// Called by case81() to verify the exact route and synchronous transit replacement.
 // Each directed hop connects the individual lanes at two distinct Tiles.
 
 } // namespace

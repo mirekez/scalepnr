@@ -137,7 +137,16 @@ void destination_input_preemption_regression(int mode) {
       tt.type=t.type=fpga::Tile::TILE_LUTS;t.tile_type=&tt;t.cb_type=t.cb.type=&cb;
     };
     std::vector<C> region;
-    for(int i=0;i<61;++i){C at{8+i%8,4+i/8};init(at);region.push_back(at);}
+    // Keep the 61-Tile corridor within the fixed endpoint trace bounds.
+    for (int i = 0; i < 61; ++i)
+    {
+        const int row = i / 4;
+        const int step = i % 4;
+        const int column = row % 2 ? 3 - step : step;
+        const C at{8 + column, 4 + row};
+        init(at);
+        region.push_back(at);
+    }
     f.edge(good,region.front(),1905,2700,2000);
     for(size_t i=0;i<region.size();++i) {
       auto at=region[i];auto& cb=*f.tile(at).cb_type;
@@ -210,13 +219,16 @@ void destination_input_preemption_regression(int mode) {
   } else {
     const auto &binding = victim->routes.front();
     require(binding.owner && complete(*victim,vs),
-            "exact GAP Repair did not finish the displaced transit within the move");
+            "preemption did not complete the displaced transit within the move");
     const auto &repaired = binding.owner->wires.at(binding.route_index);
     require(f.tile(va).cb.src_busy.nodes.testBit(3000) &&
                 f.tile(vb).isPinNodeLeased(87) &&
                 std::ranges::any_of(repaired, [&](const fpga::Wire &wire) {
-                    return wire.from == old && wire.to == vb && wire.jump == 3004 &&
-                           wire.dst == 3003;
+                    const int src = wire.type == fpga::Wire::WIRE_CROSSBAR ? wire.jump :
+                        wire.type == fpga::Wire::WIRE_ROUTE_EDGE &&
+                            wire.from_node_type == fpga::CB_NODE_SRC ? wire.from_node : -1;
+                    return wire.from == old && wire.to == vb && src == 3004 &&
+                           fpga::routeLandingDst(wire) == 3003;
                 }),
             "the bypass did not preserve the transit Takeoff and exact Grounding");
   }
@@ -225,5 +237,5 @@ void destination_input_preemption_regression(int mode) {
   require(sink->outline.fixed && !sink->pnr_completed && tight->outline.fixed && tight->pnr_completed,"Moving did not invalidate only the relocated cell completion");
   f.auditAll();
 }
-// Check blocking repair and retry an independent input through the legal slot of a reached Tile.
+// Check a complete transit replacement and retry an independent input at the legal placement.
 // Used by the destination input preemption cases and their controls.

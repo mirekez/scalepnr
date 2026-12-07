@@ -768,6 +768,21 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                     return false;
                 }
 
+                // With one JUMP left, only a physical departure from the anchor
+                // can join this DST. Keep deeper passes eligible for other paths.
+                if (static_cast<size_t>(node.depth + 2) == hop_limit)
+                {
+                    const auto *incoming = sources_for(tile, dst);
+                    if (!incoming)
+                        return false;
+                    if (std::ranges::none_of(*incoming, [&](const auto &candidate)
+                        { return candidate.tile == &anchor_tile; }))
+                    {
+                        depth_cutoff |= !tile.cb.dst_deadend.nodes.testBit(dst);
+                        return false;
+                    }
+                }
+
                 const auto name = dstName(tile, dst);
                 const auto edge = reverseTraceEdge(source, node, dst, joint, joint2,
                                               ROUTE_POS_TRANSIT, name);
@@ -866,9 +881,10 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     // Enumerate mapped inputs with different compact ingress arcs.
     // Called by the reverse root before typed Grounding and after free search.
 
-    const auto visit_free_entries = [&](const NodeMask *arrivals = nullptr)
+    const auto visit_free_entries = [&](const NodeMask *arrivals = nullptr, bool skip_compact = false)
     {
-        visit_compact_entries(false, arrivals);
+        if (!skip_compact)
+            visit_compact_entries(false, arrivals);
         if (result.success || options.stopped() || !(can_depart_by_src || can_ground_through_locals))
             return;
         visitSearchNodes(*target_tile.cb_type, fpga::CB_NODE_LOCAL, pin_nodes, [&](int pin)
@@ -886,7 +902,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                 visit_ingress, target_visit.tile ? 1 : 0, arrivals);
         });
     };
-    // Search every free sink ingress at this hop depth before deepening.
+    // Search free sink entries, omitting compact entries already covered at this depth.
     // Called by the short arrival checks and the iterative reverse join.
 
     constexpr int short_hop_limit = 2;
@@ -897,11 +913,25 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     {
         const auto links = forwardSearchMasks(*tile.cb_type, kind, node);
         const bool has_joint = (links.joints & ~tile.cb.joint_busy.nodes) != NodeMask{};
+        const auto owning_crossbar = [](const fpga::Tile &tile)
+        {
+            return tile.cb_coord.x >= 0 && tile.cb_coord.y >= 0 ? tile.cb_coord : tile.coord;
+        };
+        // Use the same owning Crossbar coordinate as physical JUMP resolution.
+        // Called by mark_short_arrivals() for both ends of a Crossbar-relative mapping.
+        const auto tile_offset = target_tile.coord - tile.coord;
+        const auto crossbar_offset = owning_crossbar(target_tile) - owning_crossbar(tile);
         for (const auto &[src, mappings] : tile.cb_type->dst_by_src.values)
         {
             if (options.stopped())
                 return;
             if (mappings.empty() || tile.cb.src_busy.nodes.testBit(src))
+                continue;
+            if (remaining == 1 && std::ranges::none_of(mappings, [&](const auto &mapping)
+                {
+                    return mapping.delta ==
+                           (mapping.target_tile_coord ? tile_offset : crossbar_offset);
+                }))
                 continue;
             int joint2 = -1;
             if (!links.sources.testBit(src) &&
@@ -924,13 +954,13 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             }
         }
     };
-    // Screen sink DSTs by the compact physical JUMPs from the exact anchor.
+    // Screen sink DSTs by the compact physical JUMPs from the anchor and the exact final location.
     // Called before broad reverse Grounding and recursively for the second JUMP.
     // A single SRC can resolve to several physical landings with distinct leases.
 
-    if (bounded_short_proof ||
-        withinSearchWindow(anchor_tile.coord, target_tile.coord,
-                           fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+    const bool short_compact_covered = withinSearchWindow(anchor_tile.coord, target_tile.coord,
+        fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+    if (bounded_short_proof || short_compact_covered)
     {
         NodeMask short_arrivals;
         if (!options.source_local && &anchor_tile == &target_tile)
@@ -953,8 +983,11 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         for (size_t depth = initial_depth; depth <= limit; ++depth)
         {
             hop_limit = depth;
-            depth_cutoff = false;
-            visit_free_entries();
+            // Inside the window, the short screen covers every compact path at these depths.
+            // A compact path can still exist at the next depth, and typed entries have their own scan.
+            const bool skip_compact = short_compact_covered && depth <= short_hop_limit;
+            depth_cutoff = skip_compact;
+            visit_free_entries(nullptr, skip_compact);
             cutoff = depth_cutoff;
             if (!cutoff || result.success || options.stopped())
                 break;
@@ -3015,13 +3048,11 @@ bool RouteEndpoints::TerminalSearch::run(
         return docking->searchStopped() || remaining_ingress_expansions == 0 ||
                remaining_expansions == 0;
     };
-    // This ingress walk leaves a Crossbar only through resolved LOCAL links.
-    // The reverse trace begins once the walk reaches a physical DST.
-    const auto &device = fpga::Device::current();
-    const int local_link_range = std::max(device.size_width, device.size_height);
+    // Keep resolved LOCAL links within the connection's backward search area
+    // before starting the angle-guided trace at an incoming physical DST.
     const TypedGroundingSearch search{
         .target = target.coord,
-        .radius = local_link_range,
+        .radius = index.radius,
         .incoming = &index,
         .enter = enter_path,
         .available = can_follow,

@@ -32,9 +32,10 @@ already reached by the first direction.
   five Tiles can try its Takeoff exits after a failed reverse probe. Choose
   branch points by distance to the mapped sink before applying attempt limits.
 - **Backward**. Start at the mapped sink LOCAL. Ground through available
-  JOINTs and LOCALs to its incoming DSTs. Follow resolved predecessors
-  toward the driver. Within five Tiles of a mapped driver, search forward
-  from its output LOCAL to the exact DST reached by the backward trace.
+  JOINTs and LOCALs to its incoming DSTs. Resolved LOCAL links used for this
+  Grounding stay within the connection's backward search radius. Follow resolved
+  predecessors toward the driver. Within five Tiles of a mapped driver,
+  search forward from its output LOCAL to the exact DST reached by the backward trace.
   Grounding and Takeoff check packed input reservations and numeric leases.
   A fixed I/O driver participates through the LOCAL mapped to its existing site.
   One forward Takeoff approach can use up to one hop's search allowance.
@@ -43,7 +44,8 @@ already reached by the first direction.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. The first pass selects a
   placement and releases its trial path. A fresh search routes the selected
-  fixed endpoint. Reconnect other connections affected by the relocation
+  fixed endpoint. The fixed sink trace uses at most the hop count already
+  proved during placement. Reconnect other connections affected by the relocation
   through recursive calls before returning. An input may use a completed
   sibling's Grounding and lease a different LOCAL on the same Crossbar.
   An unbound Fanout already
@@ -81,17 +83,20 @@ hops. A branch cut off by that bound can be tried again under 2 × STEP,
 3 × STEP, and up to 10 × STEP, within the enclosing hop limit.
 The root caps physical depth at ten times its STEP, subject to any smaller
 depth supplied by the caller. All passes share the root timer and state
-allowance. Endpoint checks and the active Tile visit limit also apply.
+allowance. A backward root also charges each forward Takeoff join against
+that allowance. Endpoint checks and the active Tile visit limit also apply.
 
 `localSearch()` supplies compact endpoint connections. Reverse Grounding
 checks the short sink arrivals that the anchor can reach in at most two physical
 JUMPs. The reverse proof checks each connected node's live lease.
 On the first broader pass, check each hop depth through STEP before deepening.
 Each depth tries compact entries, then typed entries with available LOCALs
-and JOINTs. At the final hop, test the exact anchor without expanding
-unrelated predecessors. Reverse Grounding allows a JUMP to cross or move
-away from the anchor by up to five Tiles on each axis. A path outside the
-allowance can move closer or keep that coordinate while using the other axis.
+and JOINTs. Inside the direction switch window, the short screen already
+covers compact paths through two JUMPs. At the final hop, test the exact
+anchor without expanding unrelated predecessors. Reverse Grounding allows
+a JUMP to cross or move away from the anchor by up to five Tiles on each
+axis. A path outside the allowance can move closer or keep that coordinate
+while using the other axis.
 
 Fixed-endpoint Fanout branches reverse search within five Tiles of the mapped sink.
 Grounding probes share one expansion allowance across the candidate branch
@@ -126,8 +131,10 @@ the old placement. The fresh search uses the mapped Crossbar for the target
 when there is a single mapping. Each JUMP in the placement scan narrows the
 range of destinations allowed by the same five-Tile overshoot bounds. The
 scan abandons a branch as soon as its JUMPs exclude every destination.
-Each first JUMP target in the open placement scan can spend one hop's search
-allowance before the trace returns to the branch point or driver Takeoff.
+During open placement and the fixed retrace, each first landing can spend
+one hop's search allowance before the trace tries another exit from the same
+branch point or driver. Increase the pass depth only when a landing reaches
+the depth limit with search states remaining.
 For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
 two more physical JUMPs from an arrival six to ten Tiles from the sink.
 The first JUMP can exceed the usual five-Tile margin for this short proof.
@@ -136,14 +143,11 @@ Forward tracing. If compact reverse Grounding fails at a long landing with an
 available LOCAL exit, the short probe can follow that typed exit Forward.
 It shares the active landing's Tile visit and uses the same two-JUMP limit.
 Its last JUMP must enter a mapped sink Crossbar. A two-JUMP reverse proof
-also screens relays within five Tiles of either endpoint. Deeper Forward
-tracing uses the usual margin. During the deeper
-placed Takeoff search, each first landing can spend up to one hop's work
-allowance before the trace returns to the driver or retained branch point
-and tries another exit.
-The angle-guided trace
-bounds each candidate path using the same hop limit as fixed-endpoint Basic
-routing.
+also screens relays within five Tiles of either endpoint. The deeper placed
+Takeoff search uses the usual margin and gives each free or occupied first
+landing up to one hop's work allowance before trying another exit from the
+driver or retained branch point. Each path uses the same hop limit as
+fixed-endpoint Basic routing.
 
 Basic starts, retained continuations and Fanout branches enter the forward
 trace. Moving selects the direction that reaches the endpoint it can relocate.
@@ -247,9 +251,11 @@ Ordinary routing may preempt eligible transit at Takeoff or Grounding.
 requester's resources aside in its search masks, and proves replacement
 suffixes from surviving source-connected prefixes. Each additional
 replacement respects the previous proofs. Start with the longest usable
-prefix and try earlier source-connected arrivals if needed. After every
-proof succeeds, publish complete replacements, transfer shared claims to
-surviving bindings and release claims with no owner.
+prefix and try earlier source-connected arrivals if needed. The replacement
+trace increases its hop limit one JUMP at a time through the first STEP.
+Later passes increase by STEP. All passes spend one shared state allowance.
+After every proof succeeds, publish complete replacements, transfer shared
+claims to surviving bindings and release claims with no owner.
 
 ### Work and failure
 

@@ -190,11 +190,12 @@ struct TraceRouteBackward
     // Called by TraceRouteBackward::next().
     // A fixed resource can expose its output on more than one routing Tile.
     bool nearFixedDriver(const fpga::Tile &anchor) const;
-    // Complete a fully traced suffix from a fixed driver's mapped output LOCAL.
+    // Complete a traced suffix from a fixed driver within this root's state allowance.
     // Called by TraceRouteBackward::next().
     bool tryForwardJoin(fpga::Tile &anchor, int dst,
-                               BackwardTakeoffRoute &result,
-                               const TerminalIngress &ingress, size_t *takeoff_work_left);
+                        BackwardTakeoffRoute &result, const TerminalIngress &ingress,
+                        size_t &remaining_expansions, size_t *takeoff_work_left,
+                        RouteSearchBudget *root_budget);
 
     // Recurse for one physical reverse hop, using direct inverse masks.
     // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().

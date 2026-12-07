@@ -8,6 +8,7 @@ Exercise a blocked recursive reset input at a genuinely packed position.
 Use a reachable trigger path with two occupied-by-route JOINT claims.
 Keep the original source-connected trunk or sibling.
 Give the new position a separate reset pin mapping.
+Drive Reset from its own physical output, separate from the triggering D signal.
 Use real owners for the blocked resources.
 Start the production Destination Moving operation.
 Verify the trigger grounds at the packed replacement position.
@@ -28,3 +29,4 @@ Run the replay variant separately to check its exported reports.
 
 Verify the Reset leases and diagnostic trace after the failed suffix is released.
 Audit the unchanged physical owners before leaving the fixture.
+Separated the Reset driver when sibling Grounding became reusable.

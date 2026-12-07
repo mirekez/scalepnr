@@ -107,7 +107,11 @@ void checkDriverPreemption(TakeoffBlocker blocker)
     mesh.router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
     mesh.router.moving_stage = mesh.router.moving_trunks_stage = true;
     const bool routed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
-    require(work(Engine::forward_join) > before, "Moving Trunks skipped driver RouteEndpoints");
+    const auto join_work = work(Engine::forward_join) - before;
+    if (blocker == TakeoffBlocker::disconnected)
+        require(join_work == 0, "Moving Trunks searched a disconnected driver join");
+    else
+        require(join_work > 0, "Moving Trunks skipped a reachable driver join");
     if (blocker == TakeoffBlocker::no_repair)
     {
         require(!routed && !mesh.router.routeTaskIsComplete(task) &&
@@ -140,7 +144,7 @@ void checkDriverPreemption(TakeoffBlocker blocker)
 
     mesh.audit();
 }
-// Verify the exact Takeoff, its victim's GAP, and the ordinary restart queue.
+// Verify the exact Takeoff and victim replacement, including skipped disconnected joins.
 // Called by case42() for SRC, JOINT and protected controls.
 
 } // namespace

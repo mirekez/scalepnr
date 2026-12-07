@@ -71,13 +71,14 @@ struct LocalOutputFixture : SourceInputFixture {
       {22,7,4,19},
       {22,7,0,80},
     };
+    // Keep the auxiliary CE and D detours within the fixed endpoint bounds.
     ce_path={
       {75,12,0,161},
       {75,12,3,259},
       {76,12,4,257},
       {76,12,3,737},
-      {81,11,4,737},
-      {81,11,3,3537},
+      {80,11,4,737},
+      {80,11,3,3537},
       {75,7,4,3537},
       {75,7,3,3537},
       {70,3,4,3537},
@@ -103,10 +104,10 @@ struct LocalOutputFixture : SourceInputFixture {
       {50,4,3,1029},
       {58,4,4,1030},
       {58,4,3,1029},
-      {67,4,4,1030},
-      {67,4,3,162},
-      {67,3,4,97},
-      {67,3,3,3076},
+      {62,4,4,1030},
+      {62,4,3,162},
+      {62,2,4,97},
+      {62,2,3,3076},
       {63,3,4,3073},
       {63,3,3,3844},
       {62,3,4,3840},
@@ -188,6 +189,9 @@ struct LocalOutputFixture : SourceInputFixture {
       install(path,*protected_net,*blocker_driver,*receiver,"I0");
     auditAll();
   }
+  // Build the typed output bridge, auxiliary input routes, and eligible transit bypass.
+  // Used by moving_source_local_output_regression() and moving_source_local_output_frontier_regression().
+
   rtl::Inst *data_driver=nullptr,*victim_source=nullptr,*victim_sink=nullptr;
   rtl::Net *data_net=nullptr,*victim=nullptr,*protected_net=nullptr;
   std::vector<Node> q_path,ce_path,data_path,victim_path;
@@ -319,7 +323,13 @@ void moving_source_local_output_regression() {
     if (occupied) {
       const auto &route = f.victim_sink->wires.front();
       require(fpga::isRouteComplete(route) && std::any_of(route.begin(),route.end(),[](const fpga::Wire &wire)
-        { return wire.from == fpga::Coord{58,4} && wire.local == 260 && wire.jump == 4000; }),
+        {
+          return wire.from == fpga::Coord{58,4} &&
+              ((wire.type == fpga::Wire::WIRE_CROSSBAR && wire.local == 260 && wire.jump == 4000) ||
+               (wire.type == fpga::Wire::WIRE_ROUTE_EDGE && wire.to == wire.from &&
+                wire.from_node_type == fpga::CB_NODE_DST && wire.from_node == 260 &&
+                wire.to_node_type == fpga::CB_NODE_SRC && wire.to_node == 4000));
+        }),
         "Moving Trunks did not finish the cut LOCAL bridge owner");
     }
     require(f.sink->tile.peer==&f.tile({22,7}) && f.control->tile.peer==&f.tile({75,12}) &&
@@ -345,6 +355,8 @@ void moving_source_local_output_regression() {
     f.auditAll();
   }
 }
+// Check typed Takeoff, exact replacement of its transit, and rejection of unreplaceable owners.
+// Called by grounding_preemption for fpga.source_local_output.
 
 // Verify a protected frontier does not hide the one eligible LOCAL bridge cut.
 // Used by source_local_output_frontier.

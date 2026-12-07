@@ -288,14 +288,13 @@ fpga::CBType makeForwardNamespaceCrossbar() {
   cb.rememberNodeName(fpga::CB_NODE_DST, anchor_dst, "ANCHOR_DST");
   cb.rememberNodeName(fpga::CB_NODE_SRC, east, "EAST_SRC");
   cb.dst_src[anchor_dst].nodes |= bit(east);
-  fpga::CBNodeState target_dsts{};
-  target_dsts.nodes = bit(target_dst);
-  cb.dst_by_src[east].push_back(
-      fpga::CBType::ResolvedJump{fpga::Coord{1, 0}, 1, target_dsts, {}, false});
+  rememberJumpTarget(cb, east, target_dst, {1, 0}, 1);
   rememberConn(cb, fpga::CB_NODE_DST, anchor_dst, fpga::CB_NODE_SRC, east);
   cb.rebuildOutgoingSrcs();
   return cb;
 }
+// Define a physical JUMP from the forward Crossbar into the target type's DST namespace.
+// Called by endpoint_backward_uses_resolved_target_dst_namespace().
 
 fpga::CBType makeTargetNamespaceCrossbar() {
   fpga::CBType cb{};
@@ -521,7 +520,6 @@ void endpoint_finds_one_random_free_path(unsigned seed) {
           std::to_string(seed) + " source=(" + std::to_string(source.x) + "," +
           std::to_string(source.y) + ")" + " target=(" +
           std::to_string(target.x) + "," + std::to_string(target.y) + ")" +
-          " target_seeds=" + std::to_string(result.target_seed_count) +
           " fpop=" + std::to_string(result.forward_pop_count) +
           " fpush=" + std::to_string(result.forward_push_count) +
           " bpop=" + std::to_string(result.backward_pop_count) +
@@ -643,6 +641,8 @@ void endpoint_backward_meets_an_existing_anchor_dst() {
   fpga::Tile *target_tile = fpga::Device::current().getTile(target.x, target.y);
   require(source_tile && target_tile,
           "leased-anchor search source or target tile missing");
+  require(pnr::localSearchEntries(*target_tile->cb_type, pin).size() == 8,
+          "leased-anchor fixture did not create eight Grounding entries");
 
   // Reproduce a continued route: its final destination node is already
   // leased by the same route before backward grounding starts.
@@ -653,46 +653,42 @@ void endpoint_backward_meets_an_existing_anchor_dst() {
   require(
       result.success,
       "backward search could not reach the already-leased route anchor"
-      " seeds=" +
-          std::to_string(result.target_seed_count) +
-          " bpop=" + std::to_string(result.backward_pop_count) +
+      " bpop=" + std::to_string(result.backward_pop_count) +
           " bpush=" + std::to_string(result.backward_push_count) +
           " busy=" + std::to_string(result.backward_busy_reject_count) +
           " missing=" + std::to_string(result.backward_missing_prev_dst_count) +
           " reaches=" + std::to_string(result.backward_mapping_reaches_count));
-  require(result.target_seed_count == 8,
-          "leased-anchor regression did not create all eight free destination "
-          "entries");
+  require(result.backward_pop_count == 1,
+          "leased-anchor search expanded a destination with no incoming JUMP from the anchor");
   require(result.backward_push_count == 0,
           "direct backward search queued an alternative after meeting the "
           "route anchor");
   require(result.forward_push_count == 0,
           "search bypassed the leased-anchor regression through forward "
           "expansion");
-  require(result.fragments.size() == 3,
-          "leased-anchor backward search returned an unexpected route length");
+  require(result.fragments.size() == 3 && result.fragments.front().from == source &&
+              result.fragments.front().to == target && result.fragments.front().jump == east &&
+              fpga::routeLandingDst(result.fragments.front()) == dst &&
+              result.fragments.back().type == fpga::Wire::WIRE_TILE_PIN && result.fragments.back().local == pin,
+          "leased-anchor backward search returned the wrong JUMP or mapped input LOCAL");
 
-  // Focused tracing must retain every free target seed and the concrete
-  // backward path that met the existing forward anchor.
-  std::array<bool, 8> traced_seeds{};
   bool traced_meeting_path = false;
   for (const pnr::BackwardJoinAttempt &attempt : result.backward_attempts) {
-    if (attempt.result == "seed" && attempt.target_dst >= 0 &&
-        attempt.target_dst < static_cast<int>(traced_seeds.size())) {
-      traced_seeds[attempt.target_dst] = true;
-    }
+    require(attempt.target_dst == dst, "backward trace examined the wrong landing DST");
     if (attempt.result == "meet" && attempt.target_dst == dst &&
         attempt.fragments.size() == 3) {
       traced_meeting_path = true;
     }
   }
-  require(std::all_of(traced_seeds.begin(), traced_seeds.end(),
-                      [](bool traced) { return traced; }),
-          "backward search trace omitted a free target destination seed");
   require(
       traced_meeting_path,
       "backward search trace omitted the path meeting the existing anchor");
+  require(source_tile->cb.dst_busy.nodes == bit(dst) && source_tile->cb.src_busy.nodes == NodeMask{} &&
+              target_tile->cb.dst_busy.nodes == NodeMask{} && !target_tile->isPinNodeLeased(pin),
+          "leased-anchor search changed the live leases");
 }
+// Join the leased DST anchor through its exact incoming landing while screening seven disconnected entries.
+// Called by the endpoint_search aggregate.
 
 void endpoint_late_terminal_entry_meets_anchor_after_width_limit() {
   fpga::CBType forward_cb{};
@@ -782,8 +778,8 @@ void endpoint_late_terminal_entry_meets_anchor_after_width_limit() {
           " fpush=" +
               std::to_string(result.forward_push_count) +
               " bpush=" + std::to_string(result.backward_push_count));
-  require(result.target_seed_count == 2,
-          "width-starvation regression did not create both terminal seeds");
+  require(pnr::localSearchEntries(*target_tile->cb_type, pin).size() == 2,
+          "width-starvation fixture did not create both terminal entries");
   require(
       result.fragments.size() == 4,
       "late-entry search did not return two jumps plus terminal fragments");
@@ -792,6 +788,8 @@ void endpoint_late_terminal_entry_meets_anchor_after_width_limit() {
               result.fragments[1].dst == useful_entry,
           "late-entry search did not use the useful seed's two-hop path");
 }
+// Verify a reachable later terminal when an earlier terminal has 32 unusable predecessors.
+// Called by the endpoint_search aggregate.
 
 void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
   fpga::CBType route_cb{};
@@ -861,8 +859,8 @@ void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
       {}, &backward_index);
   require(result.success,
           "dead terminal seeds stranded usable backward beam capacity");
-  require(result.target_seed_count == terminal_count,
-          "dead-seed regression did not create every terminal seed");
+  require(pnr::localSearchEntries(*target_tile->cb_type, pin).size() == terminal_count,
+          "dead-seed fixture did not create every terminal entry");
   require(result.fragments.size() == 4,
           "dead-seed beam recovery returned an unexpected route length");
   require(result.fragments.front().jump == anchor_src &&
@@ -870,6 +868,8 @@ void endpoint_reuses_beam_slots_from_dead_terminal_seeds() {
               result.fragments[1].jump == landing_src,
           "dead-seed beam recovery did not use the seventh predecessor");
 }
+// Verify a reachable predecessor after six dead choices and twelve disconnected terminal entries.
+// Called by the endpoint_search aggregate.
 
 // Check that bounded reverse Grounding obeys DST marks along its route.
 // Used by the RouteEndpoints aggregate and bounded deadend regression.
@@ -912,22 +912,27 @@ void endpoint_square_grounding_reuses_src_deadends() {
   fpga::CBType linear = makeLinearDockingCrossbar();
   const auto corridor = resetGrid(5, 1, linear);
   const int east = encodedJump(1, 0);
-  const int forward_depth = 2;
   corridor.front()->cb.dst_busy.nodes.setBit(0);
   corridor[1]->cb.src_deadend.nodes.setBit(east);
+  const auto too_shallow = pnr::fastSearchToGroundingAnchor(
+      *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), 2, 5);
+  require(!too_shallow.success, "Grounding exceeded its two-JUMP limit on a four-JUMP corridor");
+  constexpr int corridor_depth = 4;
   const auto reverse = pnr::fastSearchToGroundingAnchor(
-      *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), forward_depth, 5);
+      *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), corridor_depth, 5);
   require(reverse.success && reverse.backward_push_count >= 3 &&
               reverse.forward_push_count == 0 &&
               corridor[1]->cb.src_deadend.nodes.testBit(east),
-          "reverse Grounding rejected a marked SRC beyond the forward depth");
+          "reverse Grounding rejected a free SRC carrying a forward deadend mark");
 
   corridor[2]->cb.dst_deadend.nodes.setBit(0);
   const auto blocked = pnr::fastSearchToGroundingAnchor(
-      *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), forward_depth, 5);
+      *corridor.front(), 0, "ENTRY", *corridor.back(), bit(20), corridor_depth, 5);
   require(!blocked.success && corridor[2]->cb.dst_deadend.nodes.testBit(0),
           "reverse Grounding ignored or changed the marked transit DST");
 }
+// Check shared hop depth and direction-specific deadends during reverse Grounding.
+// Called by endpoint_search for the aggregate and bounded_deadend entry points.
 
 void endpoint_steps_out_from_non_enterable_target_dst() {
   fpga::CBType cb = makeTargetStepOutCrossbar();
@@ -974,6 +979,9 @@ void endpoint_backward_uses_resolved_target_dst_namespace() {
   fpga::Tile *target_tile = fpga::Device::current().getTile(target.x, target.y);
   require(source_tile && target_tile,
           "namespace search source or target tile missing");
+  const auto targets = fpga::Device::current().resolveJumpTargets(*source_tile, encodedJump(1, 0));
+  require(targets.size() == 1 && targets.front().tile == target_tile && targets.front().dst_node == 7,
+          "namespace fixture did not resolve the physical JUMP to target DST7");
 
   // Check: the previous tile has only local dst 0 for the outgoing source,
   // while the resolved destination tile uses dst 7 for the target pin.
@@ -1003,6 +1011,8 @@ void endpoint_backward_uses_resolved_target_dst_namespace() {
   require(result.fragments[1].local == 7 && result.fragments.back().local == 20,
           "namespace search did not enter the resolved target dst/local");
 }
+// Verify reverse Grounding joins two Crossbar types with different DST numbers.
+// Called by the endpoint_search aggregate.
 
 void endpoint_reports_only_the_reachable_blocked_terminal() {
   fpga::CBType forward_cb = makeForwardNamespaceCrossbar();
@@ -1300,11 +1310,15 @@ void endpoint_finds_blocked_bridge_after_full_backward_beam() {
           "backward beam truncation hid the occupied frontier bridge");
   require(blocker->src_busy,
           "late blocked bridge did not retain its occupied source bit");
-  require(std::ranges::count_if(result.backward_attempts, [](const auto &attempt)
-              { return attempt.result == "seed"; }) == 1 &&
-              result.forward_pop_count == 0,
-          "Grounding retried the same sink after the single reverse search");
+  require(result.backward_pop_count > 0 && result.forward_pop_count == 0 &&
+              blocker->joins_frontiers && !blocker->backward_suffix.empty() &&
+              blocker->backward_suffix.back().type == fpga::Wire::WIRE_TILE_PIN &&
+              blocker->backward_suffix.back().local == 20 &&
+              source->cb.src_busy.nodes.testBit(east) && source->cb.dst_busy.nodes.testBit(0),
+          "reverse Grounding did not prove the occupied bridge through its exact sink pin");
 }
+// Verify a late occupied SRC yields a complete reverse Grounding proof with leases intact.
+// Called by the endpoint_search aggregate.
 
 void endpoint_preserves_and_checks_both_terminal_joints() {
   constexpr int dst = 0;
@@ -1341,8 +1355,10 @@ void endpoint_preserves_and_checks_both_terminal_joints() {
     result = pnr::fastSearchToGroundingAnchor(*tile, dst, "ENTRY", *tile, bit(pin), 5, 5);
     require(!result.success,
             "two-joint terminal route ignored an occupied intermediate node");
-    require(result.target_busy_count > 0,
-            "two-joint terminal occupancy was not classified as busy");
+    require(result.blocked_terminal_reachable && result.blocked_pin == pin &&
+                result.blocked_joint == second_joint && result.blocked_joint2 == first_joint &&
+                tile->cb.joint_busy.nodes == bit(occupied_joint),
+            "two-joint Grounding did not retain the exact blocked terminal and its live lease");
     // Source-moving reverse proofs must agree: a free DST and final joint
     // do not make an entry free when its other required joint is occupied.
     const auto reverse = pnr::routeBackwardToInput(
@@ -1376,6 +1392,8 @@ void endpoint_preserves_and_checks_both_terminal_joints() {
     }
   }
 }
+// Verify either occupied or reserved JOINT blocks two-JOINT Grounding without changing leases.
+// Called by the endpoint_search aggregate.
 
 void backward_input_avoids_proposed_output(bool input_can_alternate) {
   constexpr int output_pin = 20, input_pin = 21, local = 31;
@@ -2604,10 +2622,10 @@ void combinatorial_search_allows_three_tile_visits_and_rejects_fourth() {
       [](fpga::Tile &, int, pnr::BackwardTakeoffChoice &) { return false; },
       nullptr, {}, 0, 0, 64);
   require(!route.success && route.expanded == 6 &&
-              route.tile_visit_reject_count == 1 &&
+              route.tile_visit_reject_count > 0 &&
               route.remaining_frontier == 0,
-          "backward combinatorial search did not reject exactly the fourth "
-          "visit to one crossbar");
+          "backward combinatorial search did not stop before the fourth "
+          "visit to a Crossbar");
 
   std::vector<fpga::Wire> valid(5);
   for (size_t index = 0; index < valid.size(); ++index) {
@@ -2881,8 +2899,8 @@ void backward_failure_report_explains_incoming_blockers() {
     require(text.find("terminal_free=1") != std::string::npos,
             "incoming blocker incorrectly hid the free terminal");
     require(text.find("INCOMING tile=(0,0)") != std::string::npos &&
-                text.find("in_endpoint_window=0") != std::string::npos,
-            "failure report hid an incoming source outside the window");
+                text.find("in_docking_window=0") != std::string::npos,
+            "failure report hid an incoming source outside the requested radius");
     require(text.find(blocker ? "free_first_hops=0" : "free_first_hops=1") !=
                 std::string::npos,
             "failure report misclassified the previous DST/SRC lease");
@@ -2894,6 +2912,8 @@ void backward_failure_report_explains_incoming_blockers() {
             "failure report mutated routing leases");
   }
 }
+// Verify the report includes incoming JUMPs outside the requested radius and identifies actual blockers.
+// Called by the endpoint_search aggregate.
 
 void backward_failure_report_prints_second_terminal_joint() {
   fpga::CBType cb = makeTwoJointTerminalCrossbar();

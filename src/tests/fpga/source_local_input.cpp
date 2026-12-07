@@ -167,6 +167,7 @@ struct LocalInputFixture : SourceInputFixture {
       {25,5,1,56},
       {25,5,0,64},
     };
+    // Keep the auxiliary D detour inside the fixed endpoint bounds.
     data_path={
       {31,1,0,161},
       {31,1,3,3845},
@@ -174,10 +175,10 @@ struct LocalInputFixture : SourceInputFixture {
       {26,1,3,3076},
       {22,1,4,3073},
       {22,1,3,3076},
-      {16,1,4,3073},
-      {16,1,3,97},
-      {16,7,4,97},
-      {16,7,3,1026},
+      {20,1,4,3073},
+      {20,1,3,97},
+      {20,7,4,97},
+      {20,7,3,1026},
       {22,7,4,1025},
       {22,7,3,737},
       {25,6,4,737},
@@ -196,6 +197,9 @@ struct LocalInputFixture : SourceInputFixture {
     for(auto& cb:device.cb_types)cb.rebuildOutgoingSrcs();
     device.rebuildIncomingDstMasks();
   }
+  // Build the captured CE relay and the other connections for the moved register.
+  // Used by the connected and disconnected controls in moving_source_local_input_regression().
+
   rtl::Inst* data_driver=nullptr;rtl::Net* data_net=nullptr;
   std::vector<Node> q_path,ce_path,data_path;
   fpga::Tile& tile(fpga::Coord co) {

@@ -1,30 +1,28 @@
 # source_local_input
 
-Verify Moving Trunks can route CE through a loaded LOCAL relay.
-The disconnected control checks failure before any foreign route is cut.
+Verify Moving Trunks can complete a moved register's CE through a long resolved LOCAL chain.
 
 ## Fixture
 
-- Place the source register and its fixed downstream sink.
-- Expose a candidate with a mapped CE input.
-- Use the fixture's numeric relay and terminal topology.
-- Keep an independently routed owner on the transit resource.
-- Provide a repair bypass for that owner.
-- Remove the required LOCAL connection in the disconnected control.
+- Place the original register at `(45,38)` and hold its downstream sink fixed.
+- Put a packable register slot at `(25,5)`.
+- Reproduce the captured Q and CE paths with numeric nodes.
+- Keep the CE path’s resolved LOCAL links and its typed terminal chain.
+- Provide an auxiliary D continuation inside the fixed endpoint direction bounds.
+- Remove one required CE relay in the disconnected control.
+- Disable preemption so the positive case requires three disjoint paths.
 
 ## Checks
 
-- Exercise the production Moving Trunks entry.
-- Move the register in the connected case.
-- Require a complete routed output and CE input.
-- Verify the ownership of the input relay.
-- Finish repair of a displaced route within the call.
-- Stop the stage explicitly when the control is disconnected.
-- Keep the foreign binding complete on failure.
-- Check there are no deferred repairs.
-- Audit live routes against their leases.
+- Install the three reference paths and audit their live leases.
+- Verify the output search reaches the candidate's exact Takeoff.
+- Check that a placement preview leaves the original packing unchanged.
+- Run Moving Trunks and require the register to move to slot 4.
+- Require Q, CE and D to be routed and leave fixed peers in place.
+- Require no unrelated preemption and audit route ownership.
+- In the disconnected control, require explicit failure at CE.
 
 ## History
 
-The replay protects resolved LOCAL Grounding after the shared full-search refactor.
-Run `ctest --test-dir build-release -R '^fpga.source_local_input$'`.
+- Captured a long resolved LOCAL Grounding after a register move.
+- Moved the unrelated D relay from x16 to x20 to respect the fixed endpoint bound.

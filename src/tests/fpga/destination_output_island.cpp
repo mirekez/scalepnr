@@ -253,11 +253,15 @@ static void checkDestinationOutputIsland(int mode) {
             repaired->front().from == C{62,16} && repaired->front().local == 201 &&
             (*repaired)[1].jump == 3910 && (*repaired)[1].dst == 3910 &&
             std::ranges::any_of(*repaired, [&](const W &wire) {
-              return wire.from == load_cb && wire.jump == 3912 && wire.dst == bypass_dst;
+              const int src = wire.type == W::WIRE_CROSSBAR ? wire.jump :
+                  wire.type == W::WIRE_ROUTE_EDGE &&
+                      wire.from_node_type == fpga::CB_NODE_SRC ? wire.from_node : -1;
+              return wire.from == load_cb && src == 3912 &&
+                     fpga::routeLandingDst(wire) == bypass_dst;
             }) && f.tile({65,18}).isPinNodeLeased(202),
-        "GAP Repair did not rejoin the transit owner's mapped input through its bypass");
+        "preemption did not reconnect the transit owner's mapped input through its bypass");
     require(router.routeTaskIsComplete(task) && router.routeTaskIsComplete(output_task),
-            "Repair disturbed the completed input or output");
+            "transit replacement disturbed the completed input or output");
   }
   require(moving->tile.peer==&f.tile(candidate),"unexpected selected placement");
   require(endpoint->tile.peer==moving->tile.peer && endpoint->pos==129,
@@ -266,7 +270,7 @@ static void checkDestinationOutputIsland(int mode) {
       "the affected output did not select the expected sink placement");
   f.auditAll();
 }
-// Check output Repair and sink Moving after initial Grounding, including exhausted parent retries.
+// Check output rerouting and sink Moving after the selected Grounding.
 // Called by the three destination_output_island cases in grounding_preemption().
 void destination_output_island_regression(int mode) {
   checkDestinationOutputIsland(mode);

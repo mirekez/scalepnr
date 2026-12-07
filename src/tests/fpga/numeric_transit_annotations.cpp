@@ -6,12 +6,12 @@ void numeric_transit_annotations_regression() {
   using namespace routing_tests;
   for (bool connected : {true, false}) {
     SourceInputFixture f(false, 0, 4, 20);
-    f.edge({7,0}, {15,2}, 141, 100, 200, true);
-    f.edge({15,2}, {12,2}, 200, 101, 201);
-    f.edge({12,2}, {0,0}, 201, 102, 202);
+    f.edge({7,0}, {10,2}, 141, 100, 200, true);
+    f.edge({10,2}, {8,2}, 200, 101, 201);
+    f.edge({8,2}, {0,0}, 201, 102, 202);
     f.terminal({0,0}, 202, 87);
     // Keeping node names and a resolved jump must not invent a missing CB edge.
-    if (!connected) f.tile({15,2}).cb_type->dst_src[200].nodes.clearBit(101);
+    if (!connected) f.tile({10,2}).cb_type->dst_src[200].nodes.clearBit(101);
     for (auto &cb : f.device.cb_types) cb.rebuildOutgoingSrcs();
     f.device.rebuildIncomingDstMasks();
     auto &router = f.tech.route;
@@ -35,3 +35,5 @@ void numeric_transit_annotations_regression() {
     f.auditAll();
   }
 }
+// Check that numeric transit follows the Crossbar masks without text connections.
+// Called by grounding_preemption in numeric_transit_annotations mode.

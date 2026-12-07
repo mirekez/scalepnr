@@ -5,6 +5,7 @@ Moving candidate replay and grounding support.
 - Exercise destination Moving with retained and sibling anchors.
 - Use both available and occupied packing positions.
 - Install real owners for blocked terminal support resources.
+- Drive Reset from an independent output so sibling Grounding cannot supply it.
 - Preserve the unresolved input binding after a nested support failure.
 - Keep the attempt's failure at the current input with no deferred work.
 - Replay every failed candidate for diagnostics.
@@ -23,6 +24,7 @@ History
 
 - Revised the existing regression for recursive routing and immediate deadends.
 - Updated the replay to inspect leases after the failed suffix is released.
+- Separated the Reset driver to preserve the failure after sibling Grounding reuse.
 
 - Uses production entry points and explicit ownership assertions.
 

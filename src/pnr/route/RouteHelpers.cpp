@@ -47,6 +47,50 @@ NodeMask fpga::congestionNodeMask(const CBState &state, CBNodeNameType type)
 
 namespace pnr
 {
+
+bool appendLocalGrounding(Tile &tile, int start, int pin,
+                          const NodeMask &reserved_joints, std::vector<Wire> &path)
+{
+    const auto busy_locals = tile.cb.local_busy.nodes | tile.pin_state.leased_nodes;
+    if (busy_locals.testBit(pin))
+        return false;
+    if (start == pin)
+        return true;
+    if (tile.input_local_reservations.contains(start))
+        return false;
+
+    const auto busy_joints = tile.cb.joint_busy.nodes | reserved_joints;
+    const auto nodes = searchLocalEndpointPath(tile, pin, NodeMask{0, 1} << start,
+        [&](const LocalEndpointNode &node)
+        {
+            if (node.type == CB_NODE_JOINT)
+                return !busy_joints.testBit(node.value);
+            return !busy_locals.testBit(node.value) &&
+                   (node.value == pin || !tile.input_local_reservations.contains(node.value));
+        });
+    if (nodes.empty())
+        return false;
+
+    for (size_t index = 1; index < nodes.size(); ++index)
+    {
+        const auto &from = nodes[index - 1];
+        const auto &to = nodes[index];
+        auto &edge = path.emplace_back();
+        edge.type = Wire::WIRE_ROUTE_EDGE;
+        edge.from = edge.to = tile.coord;
+        edge.from_node_type = from.type;
+        edge.from_node = from.value;
+        edge.to_node_type = to.type;
+        edge.to_node = to.value;
+        if (index == 1)
+            edge.local = start;
+    }
+
+    return true;
+}
+// Materialize a free path from a reached LOCAL to a mapped input in the same Crossbar.
+// Called by traceFixedConnection() and traceMovingConnection().
+// Each arc must record its two typed nodes in route order.
 namespace
 {
 

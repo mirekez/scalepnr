@@ -13,7 +13,7 @@ Run with `ctest -R '^puzzle.routing_50k_90$'`.
 
 ## Checks
 
-- Finish a Basic trunk for every source before extending its fanouts.
+- Attempt each Basic trunk and leave soft failures for the Moving stage.
 - Complete the Fanouts and any remaining Moving stages within the fixture deadline.
 - Verify every binding and every final route lease.
 - Keep the original mesh, seed and time limits when changing the encoding.
@@ -28,3 +28,4 @@ three-jump path from (18,51)/DST4087 to the input LOCAL in (16,46).
 ## History
 
 On 2026-11-26 generated IDs adopted the Crossbar parser's encoding. On 2026-11-28 the fixture gained stage-specific failure reporting and Grounding gained the two-relay join.
+On 2026-12-07 the fixture stopped recycling Moving Trunks work into Basic.
