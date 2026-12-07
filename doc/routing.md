@@ -48,6 +48,8 @@ already reached by the first direction.
   Grounding and Takeoff check packed input reservations and numeric leases.
   Reverse transit checks a blocked DST once for a given SRC. Other JOINT
   chains to that DST can matter once the search has tried continuing from it.
+  At the current hop limit, one bridge to a free transit DST is enough to
+  request a deeper pass. Endpoint checks can still try alternate bridges.
   A fixed I/O driver participates through the LOCAL mapped to its existing site.
   One forward Takeoff approach can use up to one hop's search allowance.
   With one mapped driver Crossbar, alternate LOCAL and JOINT chains from the
@@ -74,6 +76,9 @@ already reached by the first direction.
   a sink placement and when retracing it.
   Apply the per-departure allowance to retained branches in ordinary placed
   Moving traces as well, so a first JUMP leaves work for the other departures.
+  After the initial open placement scan fails, a full placement root tries
+  up to eight JUMPs before its deeper pass, using the same state and time
+  allowance for both depths.
   An unbound Fanout already
   scheduled in Moving destinations follows that queue when only its
   driver moves. A failed ordinary connection
@@ -85,6 +90,8 @@ already reached by the first direction.
   candidate leaves routes and leases intact. Continue through the
   requester's remaining candidates. Replacement search tries STEP depth
   passes and preserves stack space for unwinding the active typed path.
+  Try up to eight JUMPs from each retained origin before deepening the
+  replacement search under the same deadline.
   Try another LOCAL or JOINT chain to the same SRC only when the failed
   continuation entered that Crossbar again within its visit limit.
 
