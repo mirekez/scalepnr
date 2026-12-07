@@ -30,6 +30,7 @@ set(routing_engine_cases
     4.6_fixed_takeoff_skips_disconnected_anchors
     4.7_backward_index_resolves_each_physical_source
     5.1_prove_preemption_replacements
+    5.2_preemption_bounds_replacement_path_depth
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
