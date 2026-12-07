@@ -2099,6 +2099,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             (!router.active_route_request || !router.active_route_request->previous);
         const bool driver_takeoff =
             starts.size() == 1 && std::get<2>(starts.front()) == fpga::CB_NODE_LOCAL;
+        const bool remote_relocatable_takeoff = relocating_fanout && driver_takeoff &&
+            !withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
+                                2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
         const bool placed_takeoff = has_relocation_fallback && !protected_endpoint && driver_takeoff;
         const bool short_trunk_takeoff = placed_takeoff && top_level_trunk &&
             withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
@@ -2206,8 +2209,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         if (!traced.success && !traced.cancelled && !immediate_only)
         {
-            const size_t remaining = forward_expansion_limit
+            size_t remaining = forward_expansion_limit
                 ? forward_expansions_left : traced.max_expansions;
+            if (remote_relocatable_takeoff)
+                remaining = std::min(remaining, 2 * full_search_states_per_hop);
             if (remaining == 0)
             {
                 traced.cancelled = traced.budget_exhausted = true;
@@ -2216,8 +2221,16 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             {
                 const bool bounded_driver_takeoff = driver_takeoff &&
                     (router.moving_trunks_stage || moving_fanout);
-                const size_t first_landing_work = bounded_driver_takeoff || relocating_fanout
+                size_t first_landing_work = bounded_driver_takeoff || relocating_fanout
                     ? full_search_states_per_hop : 0;
+                if (remote_relocatable_takeoff)
+                {
+                    // The shallow scan counted the driver and every reachable first landing.
+                    // Divide the placed proof's work so early exits leave room for the others.
+                    first_landing_work = std::clamp(
+                        remaining / std::max<size_t>(1, traced.expansions_used),
+                        size_t{1}, full_search_states_per_hop);
+                }
                 auto deeper = routeForwardToPlacement(
                     starts, docking, remaining,
                     RouteCongestionTrace::current
@@ -2266,7 +2279,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                      traced.success, traced.cancelled);
         return traced;
     };
-    // Try immediate Grounding at the given starts, then trace up to the caller's hop limit.
+    // Try immediate Grounding, then trace within the hop and applicable Takeoff work limits.
     // Called for the retained tree, the driver Takeoff and post-cut retries in traceMovingConnection().
 
     bool suffix_leased = false;
@@ -2958,6 +2971,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.42_moving_preserves_requester_grounding_joint.cpp, 7.43_moving_joins_paired_grounding_from_retained_relay.cpp,
 // 7.44_moving_checks_placed_fanout_source.cpp, 7.45_moving_backtracks_from_failed_grounding.cpp,
 // 7.46_moving_tries_later_retained_takeoff.cpp,
+// 7.51_moving_remote_fanout_leaves_work_for_relocation.cpp,
 // 8.14_moving_trunks_check_short_grounding_after_long_takeoff.cpp, 8.15_moving_trunks_check_typed_takeoff_return.cpp,
 // 8.16_moving_trunks_try_takeoff_after_expensive_landing.cpp and 9.1_const_preemption_replacement.cpp.
 
