@@ -194,7 +194,7 @@ struct TraceRouteBackward
     // Called by TraceRouteBackward::next().
     bool tryForwardJoin(fpga::Tile &anchor, int dst,
                                BackwardTakeoffRoute &result,
-                               const TerminalIngress &ingress);
+                               const TerminalIngress &ingress, size_t *takeoff_work_left);
 
     // Recurse for one physical reverse hop, using direct inverse masks.
     // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
@@ -203,7 +203,8 @@ struct TraceRouteBackward
               std::ostream *decisions, BackwardTakeoffRoute &result,
               bool &stopped, const TerminalIngress &ingress, size_t depth,
               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
-              size_t depth_limit, bool &cutoff, const JumpPlacementBounds *placement_bounds);
+              size_t depth_limit, bool &cutoff, const JumpPlacementBounds *placement_bounds,
+              size_t *takeoff_work_left);
 
     // Finish only at the driver on an occupied first jump.
     // Called by TraceRouteBackward::next().
@@ -224,6 +225,7 @@ struct TraceRouteBackward
         std::ostream *decisions;
         BackwardTakeoffRoute &result;
         bool &stopped;
+        size_t *takeoff_work_left;
         // RouteEndpoints leases terminal ingress; each visitor starts one Tile-hop trace.
         // Passed by TraceRouteBackward::run() to RouteEndpoints::visitBackwardTerminals().
         bool operator()(const BackwardTerminalIngress &ingress) const;
@@ -236,7 +238,8 @@ struct TraceRouteBackward
                              BackwardResolveIndex &index,
                              std::ostream *decisions,
                              const BackwardTerminalIngress *grounding,
-                             const NodeMask &reserved_terminal_joints);
+                             const NodeMask &reserved_terminal_joints,
+                             size_t *takeoff_work_left);
 };
 
 // Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
@@ -257,6 +260,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     std::span<const FixedDriverTakeoff> fixed_driver_tiles = {},
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption = {},
     const BackwardTerminalIngress *grounding = nullptr,
-    const NodeMask &reserved_terminal_joints = {});
+    const NodeMask &reserved_terminal_joints = {},
+    size_t *takeoff_work_left = nullptr);
 
 } // namespace pnr
