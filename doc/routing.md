@@ -93,6 +93,14 @@ already reached by the first direction.
   allowance for that search root. When every retained start is remote and
   the Fanout can relocate, use the initial placement allowance for the
   placed trace before proceeding to relocation.
+  In a mixed set of retained starts, each remote branch still has this
+  initial limit. A nearby branch's unused work cannot grow that limit.
+  At a placed driver, divide the Grounding allowance using the first
+  arrivals found by the shallow scan. Alternate JOINT paths to the same
+  first landing use its one share of Grounding work.
+  Before relocating the driver, keep the deeper placed probe within the
+  initial placement allowance. Its two-JUMP Forward pass can reach a
+  Grounding approach through a LOCAL relay before trying longer detours.
   After the initial open placement scan fails, a full placement root tries
   up to eight JUMPs before its deeper pass, using the same state and time
   allowance for both depths.

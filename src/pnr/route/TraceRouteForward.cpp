@@ -240,14 +240,22 @@ struct TraceRouteForward::TakeoffDistances
 
 struct TraceRouteForward::FirstJumpWork
 {
+    struct Landing
+    {
+        size_t expanded = 0;
+        size_t grounding_left;
+    };
+
     size_t limit;
-    absl::flat_hash_map<std::tuple<int, const fpga::Tile *, int>, size_t> spent;
+    TakeoffGroundingBudget *grounding;
+    absl::flat_hash_map<std::tuple<int, const fpga::Tile *, int>, Landing> spent;
 };
 
 bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                             int node, fpga::Coord aim, size_t prefix_size,
                             bool share_arrival_visit, size_t first_jump_work,
-                            const fpga::Coord *forward_origin)
+                            const fpga::Coord *forward_origin,
+                            TakeoffGroundingBudget *takeoff_grounding)
 {
     assert(docking);
     success = cancelled = budget_exhausted = timed_out = false;
@@ -272,7 +280,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     RouteSearchBudget budget{join_tile ? "fastSearchTakeoff" :
         engine == RouteSearchEngine::moving_destination ? "fastSearchMovingDestination" : "fastSearchForward"};
     ReentryCounts reentries;
-    FirstJumpWork first_jumps{first_jump_work, {}};
+    FirstJumpWork first_jumps{first_jump_work, takeoff_grounding, {}};
     bool cutoff = false;
     const fpga::Coord destination = docking->fixed_sink_position.value_or(
         docking->terminal_tiles.size() == 1 ? docking->terminal_tiles.front()->coord : aim);
@@ -315,12 +323,15 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     constexpr size_t short_takeoff_hops = 2;
     const bool short_takeoff = join_tile && limit > short_takeoff_hops &&
         fastSearchStep(tile->coord, depth_target) > short_takeoff_hops;
+    const bool short_placed_takeoff = takeoff_grounding && limit > short_takeoff_hops;
+    const bool short_takeoff_pass = short_takeoff || short_placed_takeoff;
     constexpr size_t short_placement_hops = 8;
     const bool short_placement = placement_bounds &&
         engine == RouteSearchEngine::moving_destination &&
         max_expansions > route_detail::initial_moving_placement_states &&
         std::min(limit, fastSearchStep(tile->coord, depth_target)) > short_placement_hops;
-    if (short_takeoff)
+    // Check a short LOCAL or JOINT return before a direct departure can spend its whole share.
+    if (short_takeoff_pass)
         trace_root(short_takeoff_hops, cutoff);
     else if (short_placement)
         trace_root(short_placement_hops, cutoff);
@@ -341,7 +352,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
             *diagnostic->decisions << "TAKEOFF_DISTANCES examined=" << examined
                                    << " complete_hops=" << distances.covered << '\n';
     }
-    if (!success && !cancelled && (!short_takeoff || cutoff))
+    if (!success && !cancelled && (!short_takeoff_pass || cutoff))
     {
         if (join_tile || placement_bounds || (!docking->terminal_tiles.empty() && !docking->approach))
             iterativeFastSearch(tile->coord, depth_target, limit, trace_root,
@@ -600,9 +611,12 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             if (type == fpga::CB_NODE_DST && target.tile == &tile &&
                 target.dst_node == arrival)
                 continue;
-            size_t *jump_spent = first_jump_work
-                ? &first_jump_work->spent[{src, target.tile, target.dst_node}] : nullptr;
-            if (jump_spent && *jump_spent >= first_jump_work->limit)
+            auto *grounding = first_jump_work ? first_jump_work->grounding : nullptr;
+            auto *landing_work = first_jump_work
+                ? &first_jump_work->spent.try_emplace({src, target.tile, target.dst_node},
+                    FirstJumpWork::Landing{0, grounding ? grounding->per_landing : 0}).first->second
+                : nullptr;
+            if (landing_work && landing_work->expanded >= first_jump_work->limit)
                 continue;
 
             const size_t path_begin = fragments.size();
@@ -669,11 +683,14 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             }
 
             const size_t jump_start = expansions_used;
-            const size_t jump_end = jump_spent
-                ? jump_start + std::min(first_jump_work->limit - *jump_spent,
+            const size_t jump_end = landing_work
+                ? jump_start + std::min(first_jump_work->limit - landing_work->expanded,
                                         expansion_end - jump_start)
                 : expansion_end;
             bool jump_cutoff = false;
+            // Alternative JOINT chains to the same landing use the same Grounding allowance.
+            if (grounding)
+                grounding->remaining = &landing_work->grounding_left;
             const bool joined = withTransitLeases(tile, path, [&]
             {
                 return next(start, aim, destination, queued, reentries, *target.tile, target.dst_node,
@@ -682,12 +699,14 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                             net_budget, limit, jump_end, jump_cutoff, terminal_only || marked,
                             nullptr, placement_bounds ? &landing_bounds : nullptr, takeoff_distances);
             });
-            if (jump_spent)
-                *jump_spent += expansions_used - jump_start;
+            if (grounding)
+                grounding->remaining = nullptr;
+            if (landing_work)
+                landing_work->expanded += expansions_used - jump_start;
             if (joined)
                 return true;
             // A JUMP that spent its state allowance cannot justify increasing depth.
-            const bool jump_exhausted = jump_spent && *jump_spent >= first_jump_work->limit;
+            const bool jump_exhausted = landing_work && landing_work->expanded >= first_jump_work->limit;
             pass_cutoff |= jump_cutoff && !jump_exhausted;
             if (jump_exhausted && diagnostic && diagnostic->decisions)
                 *diagnostic->decisions << "FORWARD_TAKEOFF_LIMIT tile=(" << target.tile->coord.x
@@ -874,14 +893,14 @@ routeForwardToPlacement(const RouteStartNodes &starts,
                         const std::function<size_t(size_t)> &prefix_size,
                         RouteSearchEngine engine, size_t max_hops,
                         bool share_expansions, size_t first_jump_work,
-                        const std::function<void(size_t)> &begin_anchor)
+                        const std::function<size_t(size_t, size_t)> &prepare_anchor,
+                        TakeoffGroundingBudget *takeoff_grounding)
 {
     TraceRouteForward trace;
     trace.docking = &docking;
     trace.engine = engine;
     const size_t expansion_limit =
         max_expansions ? max_expansions : trace.max_expansions;
-    trace.max_expansions = expansion_limit;
     trace.max_hops = max_hops;
     RouteDiagnostic diagnostic;
     diagnostic.decisions = decisions;
@@ -900,17 +919,14 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     // Each candidate starts one atomic forward trace for this connection.
     for (size_t i = 0; i < starts.size(); ++i)
     {
-        if (share_expansions)
-        {
-            const size_t remaining = expansion_limit - total_expansions_used;
-            trace.max_expansions = std::max<size_t>(1, remaining / (starts.size() - i));
-        }
+        const size_t anchor_limit = share_expansions
+            ? std::max<size_t>(1, (expansion_limit - total_expansions_used) / (starts.size() - i))
+            : expansion_limit;
+        trace.max_expansions = prepare_anchor ? prepare_anchor(i, anchor_limit) : anchor_limit;
         diagnostic.attempt(i);
-        if (begin_anchor)
-            begin_anchor(i);
         const auto [tile, node, type] = starts[i];
         trace.run(tile, type, node, aim, prefix_size ? prefix_size(i) : 0, false,
-                  first_jump_work);
+                  first_jump_work, nullptr, takeoff_grounding);
         trace.anchor = i;
         total_expansions_used += trace.expansions_used;
         total_expanded += trace.expanded;
@@ -948,6 +964,8 @@ routeForwardToPlacement(const RouteStartNodes &starts,
     trace.diagnostic = nullptr;
     return trace;
 }
+// Divide the connection's Forward work among its starts and apply each start's own limit.
+// Called by RouteDesign::sinkMoving() and traceMovingConnection() and the Forward routing fixtures.
 
 } // namespace pnr
 

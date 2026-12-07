@@ -102,6 +102,7 @@ set(routing_engine_cases
     7.62_moving_grounds_held_sink_after_long_jump
     7.63_moving_rejects_foreign_prefix_arrival
     7.64_moving_shares_grounding_between_branches
+    7.65_moving_bounds_late_remote_retained_branch
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -136,6 +137,7 @@ set(routing_engine_cases
     8.33_moving_finishes_nested_inputs_after_parent_retry
     8.34_moving_bounds_remote_nested_input_probe
     8.35_moving_trunks_share_scan_work_with_grounding
+    8.36_moving_trunks_reserve_grounding_for_later_takeoffs
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
