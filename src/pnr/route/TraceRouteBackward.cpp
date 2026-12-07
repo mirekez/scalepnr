@@ -216,7 +216,8 @@ void TraceRouteBackward::prependTakeoff(std::vector<fpga::Wire> &path, const Edg
 bool TraceRouteBackward::tryBlockedTakeoff(
     fpga::Tile &arrival_tile, int arrival_dst, fpga::Coord source_hint,
     BackwardResolveIndex &index, BackwardTakeoffRoute &result,
-    const TerminalIngress &ingress, const BackwardResolveSource *known_source)
+    const TerminalIngress &ingress, const JumpPlacementBounds *placement_bounds,
+    const BackwardResolveSource *known_source)
 {
     if (!docking->blocked_driver_probe)
         return false;
@@ -227,6 +228,13 @@ bool TraceRouteBackward::tryBlockedTakeoff(
          source = known_source ? nullptr : fastSearch(incoming, source_hint - arrival_tile.coord))
     {
         auto &tile = *source->tile;
+        if (placement_bounds)
+        {
+            auto bounds = *placement_bounds;
+            if (!bounds.narrow(ingress.tile->coord, arrival_tile.coord, tile.coord) ||
+                !bounds.contains(tile.coord))
+                continue;
+        }
         if (&tile != &arrival_tile && !RouteTileVisit::available(&tile))
             continue;
         BackwardTakeoffChoice takeoff;
@@ -346,7 +354,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               BackwardTakeoffRoute &result, bool &stopped,
                               const TerminalIngress &ingress, size_t depth,
                               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
-                              size_t depth_limit, bool &cutoff)
+                              size_t depth_limit, bool &cutoff,
+                              const JumpPlacementBounds *placement_bounds)
 {
     const RouteTileVisit visit{entering_tile ? &arrival_tile : nullptr};
     if (!visit.accepted)
@@ -412,19 +421,33 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 (jumpOvershootsTarget(ingress.tile->coord, tile.coord, source_hint) ||
                  jumpOvershootsTarget(arrival_tile.coord, tile.coord, source_hint)))
                 continue;
+            JumpPlacementBounds predecessor_bounds;
+            if (placement_bounds)
+            {
+                predecessor_bounds = *placement_bounds;
+                if (!predecessor_bounds.narrow(ingress.tile->coord, arrival_tile.coord, tile.coord))
+                {
+                    if (decisions)
+                        *decisions << "BACKWARD_PLACEMENT_BOUNDS_EMPTY tile=(" << arrival_tile.coord.x
+                                   << ',' << arrival_tile.coord.y << ") predecessor=(" << tile.coord.x
+                                   << ',' << tile.coord.y << ") src=" << source->src << '\n';
+                    continue;
+                }
+            }
             if (&tile != &arrival_tile && !RouteTileVisit::available(&tile))
             {
                 ++result.tile_visit_reject_count;
                 continue;
             }
 
-            const bool placement_allowed = docking->canPlaceIn(tile);
+            const bool placement_allowed = (!placement_bounds || predecessor_bounds.contains(tile.coord)) &&
+                                           docking->canPlaceIn(tile);
             if (tile.cb.src_busy.nodes.testBit(source->src))
             {
                 if (placement_allowed && transit == CrossbarTransit::direct)
                 {
                     if (tryBlockedTakeoff(arrival_tile, arrival_dst, source_hint,
-                                          index, result, ingress, source))
+                                          index, result, ingress, placement_bounds, source))
                         return true;
                     docking->recordBackwardSourceBlock(result, tile,
                                                        source->src);
@@ -472,7 +495,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
             if (placement_allowed && transit == CrossbarTransit::direct &&
                 tryBlockedTakeoff(arrival_tile, arrival_dst, source_hint,
-                                  index, result, ingress, source))
+                                  index, result, ingress, placement_bounds, source))
                 return true;
 
             if (marked)
@@ -543,11 +566,12 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
                 if (withTransitLeases(tile, path, [&]
                 {
+                    const auto *bounds = placement_bounds ? &predecessor_bounds : nullptr;
                     return occupied_dst
-                        ? tryBlockedTakeoff(tile, dst, source_hint, index, result, ingress)
+                        ? tryBlockedTakeoff(tile, dst, source_hint, index, result, ingress, bounds)
                         : next(tile, dst, source_hint, index, decisions, result, stopped,
                                ingress, depth + 1, &tile != &arrival_tile, root_budget,
-                               remaining_expansions, limit, pass_cutoff);
+                               remaining_expansions, limit, pass_cutoff, bounds);
                 }))
                     return true;
                 reverse_edges.resize(path_size);
@@ -591,7 +615,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs toward the driver within the overshoot, visit, and depth limits.
+// Trace incoming JUMPs within the depth and visit limits and prune impossible driver coordinates.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
@@ -603,10 +627,14 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     RouteSearchBudget budget{"fastSearchBackward"};
     bool cutoff = false;
     const size_t depth_limit = 10 * fastSearchStep(ingress.tile->coord, source_hint);
+    const auto &device = fpga::Device::current();
+    const JumpPlacementBounds all_placements{{0, 0}, {device.size_width - 1, device.size_height - 1}};
+    const auto *placement_bounds = trace.engine == RouteSearchEngine::moving_trunk &&
+        trace.fixed_driver_tiles.empty() && trace.docking->placement_allowed ? &all_placements : nullptr;
     const bool joined = trace.next(*ingress.tile, ingress.dst, source_hint, index, decisions,
                                    result, stopped, ingress, 0,
                                    RouteTileVisit::visits(*ingress.tile) == 0, &budget,
-                                   remaining_expansions, depth_limit, cutoff);
+                                   remaining_expansions, depth_limit, cutoff, placement_bounds);
     result.expansions_used += trace.max_expansions - remaining_expansions;
     if (!RouteSearchBudget::expired(&budget) && !result.expansion_limit_reached)
         return joined;
