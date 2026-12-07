@@ -57,7 +57,8 @@ already reached by the first direction.
   owner's replacement before changing any existing route. A requester may
   claim an occupied endpoint only after those proofs succeed. A rejected
   candidate leaves routes and leases intact. Continue through the
-  requester's remaining candidates.
+  requester's remaining candidates. Replacement search tries STEP depth
+  passes and preserves stack space for unwinding the active typed path.
 
 A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the

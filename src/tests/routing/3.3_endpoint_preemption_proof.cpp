@@ -111,6 +111,35 @@ static void checkShortReplacementBeforeDeepDetour()
 // Called by case33().
 // Each lane must have an actual physical JUMP reachable from every previous lane.
 
+void checkReplacementTriesShortRouteBeforeDeepening()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{3, 3}, sink{7, 3}, victim_sink{8, 0};
+    constexpr int detour_dst = 90;
+    auto task = connection(mesh, source, sink);
+    const auto proposed = mesh.line({source, {4, 3}, {6, 3}, sink});
+    const auto victim = occupyJump(mesh, proposed[1]);
+    constexpr Coord detour[]{{4, 2}, {5, 2}, {6, 2}, {7, 2}, {8, 2}, {8, 3},
+                             {7, 3}, {6, 3}, {5, 3}, {5, 4}, {6, 4}, {7, 4},
+                             {8, 4}, {8, 1}};
+    mesh.jump(source, detour[0], victim.original[3].local, detour_dst);
+    for (size_t i = 1; i < std::size(detour); ++i)
+        mesh.jump(detour[i - 1], detour[i], detour_dst, detour_dst);
+    mesh.jump(detour[std::size(detour) - 1], victim_sink, detour_dst,
+              victim.original[victim.original.size() - 2].local);
+    mesh.finalize();
+
+    mesh.router.route_preemption_enabled = true;
+    require(mesh.router.routeNetTask(task), "the shorter replacement did not admit the requester");
+    expectPath(mesh.route(task), proposed);
+    expectPath(mesh.route(victim.task), victim.bypass);
+    mesh.audit();
+}
+// Prefer the short replacement despite an angle-ranked exit into a valid long detour.
+// Called by case33() to exercise the replacement proof's first depth pass.
+// The long path needs a separate physical JUMP for every Tile it visits.
+
 // Check that an occupied Takeoff outside Grounding range ends the fast trace at that start.
 // Used by case33() for the out-of-range route.
 void checkExhaustionOutsideGroundingWindow()
@@ -146,6 +175,7 @@ void case33()
     checkBoundedEndpointProof();
     checkUnprovedVictimPreservesBothRoutes();
     checkShortReplacementBeforeDeepDetour();
+    checkReplacementTriesShortRouteBeforeDeepening();
     checkExhaustionOutsideGroundingWindow();
 }
 
