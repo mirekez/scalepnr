@@ -8576,6 +8576,29 @@ static std::vector<Wire> groundLocalMovingDriver(Tile &crossbar, Tile &resource,
 // Ground a candidate driver directly inside the sink Crossbar and retain its route fragments.
 // Called by RouteDesign::driverMoving() for local placement and its fixed retrace.
 
+static bool placedTakeoffHasSevenTileExit(const FixedDriverTakeoff &driver, Coord sink)
+{
+    const auto &tile = *driver.tile;
+    const auto &device = fpga::Device::current();
+    const auto outputs = driver.output_locals & ~tile.cb.local_busy.nodes;
+    return outputs.for_each_set_bit([&](int local)
+    {
+        const auto free_sources = tile.cb_type->local_src.get(local).nodes & ~tile.cb.src_busy.nodes;
+        return free_sources.for_each_set_bit([&](int src)
+        {
+            return std::ranges::any_of(device.resolveJumpTargets(tile, src), [&](const auto &jump)
+            {
+                return jump.tile && !jump.tile->cb.dst_busy.nodes.testBit(jump.dst_node) &&
+                    jumpOvershootsTarget(tile.coord, jump.tile->coord, sink) &&
+                    !jumpOvershootsTarget(tile.coord, jump.tile->coord, sink, held_route_overshoot_tiles);
+            });
+        });
+    });
+}
+// Find a free direct Takeoff that fits the seven-Tile corridor but exceeds the ordinary bounds.
+// Called by RouteDesign::driverMoving() before deep relocation searches.
+// The mapped LOCALs and SRCs can lead to different Tile coordinates and independently leased DSTs.
+
 bool RouteDesign::driverMoving(
     RouteTask &task,
     std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
@@ -8957,6 +8980,7 @@ bool RouteDesign::driverMoving(
         BackwardTakeoffRoute backward_route;
         std::optional<TrunkGrounding> occupied_grounding;
         bool selected_local_path = false;
+        bool proved_placed_takeoff = false;
         size_t placement_fragments = 0;
         size_t reverse_expanded = 0;
         size_t reverse_incoming_edges = 0;
@@ -8984,7 +9008,10 @@ bool RouteDesign::driverMoving(
             backward_route = {};
             occupied_grounding.reset();
             if (!fixed_placement)
+            {
                 selected_local_path = false;
+                proved_placed_takeoff = false;
+            }
             auto &scan = fixed_placement ? fixed_scan : placement_scan;
             auto &[free_scan_work, occupied_scan_work] = scan;
             trunk_scan_limit_reached = free_scan_work == 0 ||
@@ -8997,9 +9024,8 @@ bool RouteDesign::driverMoving(
                 !std::getenv("SCALEPNR_ENDPOINT_DEBUG"))
                 pin_lookup_cache.emplace();
 
-            std::vector<FixedDriverTakeoff> fixed_takeoffs;
-            if ((fixed_driver || fixed_placement) &&
-                (fixed_placement || !retrying_parent_placement) &&
+            std::vector<FixedDriverTakeoff> placed_takeoffs;
+            if ((fixed_placement || !retrying_parent_placement) &&
                 std::ranges::all_of(cluster, [&](const rtl::Inst *member)
                 {
                     return member->tile.peer == driver_resource && member->pos >= 0;
@@ -9018,10 +9044,13 @@ bool RouteDesign::driverMoving(
                     });
                     locals &= ~foreign_locals;
                     if (locals != NodeMask{})
-                        fixed_takeoffs.push_back({tile, locals});
+                        placed_takeoffs.push_back({tile, locals});
                 }
 
             }
+            const auto fixed_takeoffs = fixed_driver || fixed_placement
+                ? std::span<const FixedDriverTakeoff>{placed_takeoffs}
+                : std::span<const FixedDriverTakeoff>{};
 
             Coord source_hint = driver_resource->coord;
             // Probe each reached reverse layer before expanding another one.
@@ -9509,12 +9538,17 @@ bool RouteDesign::driverMoving(
                                               bool original_heading = false,
                                               bool occupied_phase = false,
                                               size_t expansion_limit = moving_trace_budget,
-                                              bool wider_held_route = false)
+                                              bool wider_held_route = false,
+                                              size_t placed_probe_limit = 0)
                 {
                     auto &scan_work = occupied_phase ? occupied_scan_work : free_scan_work;
+                    const bool placed_only = placed_probe_limit != 0;
+                    const size_t work_limit = placed_only
+                        ? std::min(scan_work, placed_probe_limit) : scan_work;
+                    size_t work_left = work_limit;
                     const auto stop_scan = [&]
                     {
-                        return scan_work == 0 ||
+                        return work_left == 0 ||
                             (wider_held_route ? routeStageSearchCancelled() : stop_backward());
                     };
                     const RouteOvershoot overshoot{
@@ -9522,11 +9556,13 @@ bool RouteDesign::driverMoving(
                         .wider_landing_seen = fixed_endpoints && !wider_held_route
                             ? &wider_landing_seen : nullptr,
                         .held_sink = wider_held_route ? std::optional{target_tile->coord} : std::nullopt};
+                    const auto mapped_takeoffs = placed_only
+                        ? std::span<const FixedDriverTakeoff>{placed_takeoffs} : fixed_takeoffs;
                     const auto takeoffs = original_heading
-                        ? std::span<const FixedDriverTakeoff>{} : std::span<const FixedDriverTakeoff>{fixed_takeoffs};
+                        ? std::span<const FixedDriverTakeoff>{} : mapped_takeoffs;
                     std::optional<Coord> fixed_driver_position;
-                    if (fixed_takeoffs.size() == 1)
-                        fixed_driver_position = fixed_takeoffs.front().tile->coord;
+                    if (mapped_takeoffs.size() == 1)
+                        fixed_driver_position = mapped_takeoffs.front().tile->coord;
                     FixedTakeoffPreemptionProbe fixed_preemption;
                     if (blocked && !takeoffs.empty())
                         fixed_preemption = [&](const Wire &first, bool traced_landing)
@@ -9539,18 +9575,19 @@ bool RouteDesign::driverMoving(
                         *target_tile, pin_nodes, original_heading ? old_coord : source_hint, backward_index,
                         [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
                         {
-                            return current_placement_probe(tile, src, choice) ||
-                                   placement_probe(tile, src, choice);
+                            return !placed_only && (current_placement_probe(tile, src, choice) ||
+                                                    placement_probe(tile, src, choice));
                         },
                         stop_scan,
                         &route_first_states, debug_source() ? &std::cout : nullptr,
                         expansion_limit, [&](Tile &tile)
-                        { return !candidate_positions(tile).empty(); },
+                        { return !placed_only && !candidate_positions(tile).empty(); },
                         RouteSearchEngine::moving_trunk, std::move(blocked), takeoffs,
                         std::move(fixed_preemption), grounding, reserved,
                         fixed_endpoints && !wider_held_route ? &held_takeoff_work_left : nullptr,
                         rejected_routes.empty() ? TakeoffPathAccept{} : accept_new_route,
-                        &scan_work, fixed_driver_position, overshoot);
+                        &work_left, fixed_driver_position, overshoot);
+                    scan_work -= work_limit - work_left;
                     trunk_scan_limit_reached |= scan_work == 0;
                     reverse_expanded += route.expanded;
                     reverse_incoming_edges += route.incoming_edges;
@@ -9590,7 +9627,21 @@ bool RouteDesign::driverMoving(
                 const size_t occupied_takeoff_reserve = fixed_endpoints && route_preemption_enabled && !blocked_current
                     ? held_takeoff_work_left / 2 : 0;
                 held_takeoff_work_left -= occupied_takeoff_reserve;
-                if (!fixed_driver || fixed_placement)
+                // Test both free corridors at the mapped driver before exploring relocations.
+                if (!fixed_driver && !fixed_placement && free_scan_work && !stop_backward() &&
+                    std::ranges::any_of(placed_takeoffs, [&](const FixedDriverTakeoff &driver)
+                    { return placedTakeoffHasSevenTileExit(driver, target_tile->coord); }))
+                {
+                    constexpr size_t narrow_limit = initial_moving_placement_states / 2;
+                    backward_route = run_backward({}, nullptr, false, false,
+                                                  narrow_limit, false, narrow_limit);
+                    if (!backward_route.success && free_scan_work && !stop_backward())
+                        backward_route = run_backward({}, nullptr, false, false,
+                                                      narrow_limit, true, narrow_limit);
+                    proved_placed_takeoff = backward_route.success;
+                }
+                if (!backward_route.success && free_scan_work && !stop_backward() &&
+                    (!fixed_driver || fixed_placement))
                     backward_route = run_backward(blocked_current, nullptr, false, false,
                         full_search_states_per_hop);
                 // Let the original heading reach this same driver before the deeper
@@ -10008,7 +10059,7 @@ bool RouteDesign::driverMoving(
         // and reconnect the driver's inputs in the caller before returning.
         if (placement_unchanged)
         {
-            if (!fixed_driver && !search_trunk(true))
+            if (!fixed_driver && !proved_placed_takeoff && !search_trunk(true))
                 return fail("fixed driver routing failed at the selected placement");
 
             if (existing_route && !existing_route->empty())
