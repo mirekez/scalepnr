@@ -694,21 +694,27 @@ void testCompletePriorityOrderWithAndWithoutLoadedBuckets()
 
 static void testResolvedJumpOvershoot()
 {
-    const fpga::Coord gap_end{32, 90};
-    require(pnr::jumpOvershootsTarget({26, 88}, {50, 88}, gap_end),
-            "gap search would consider the 24-tile overshooting jump");
-    require(!pnr::jumpOvershootsTarget({26, 88}, {32, 92}, gap_end),
-            "shorter departure toward the same gap was rejected");
-    require(!pnr::jumpOvershootsTarget({26, 88}, {37, 95}, gap_end),
+    const fpga::Coord target{32, 90};
+    require(pnr::jumpOvershootsTarget({26, 88}, {50, 88}, target),
+            "forward search would consider the 24-tile overshooting jump");
+    require(!pnr::jumpOvershootsTarget({26, 88}, {32, 92}, target),
+            "shorter departure toward the same target was rejected");
+    require(!pnr::jumpOvershootsTarget({26, 88}, {37, 95}, target),
             "five tiles beyond the target must be allowed");
-    require(pnr::jumpOvershootsTarget({26, 88}, {37, 96}, gap_end),
+    require(pnr::jumpOvershootsTarget({26, 88}, {37, 96}, target),
             "one excessive axis must reject a diagonal jump");
     require(pnr::jumpOvershootsTarget({32, 90}, {20, 88}, {26, 88}),
             "reverse search accepted a jump six tiles beyond its target");
+    require(pnr::jumpOvershootsTarget({26, 88}, {20, 89}, target),
+            "forward search accepted a six-Tile jump away from the target");
+    require(!pnr::jumpOvershootsTarget({26, 88}, {21, 90}, target),
+            "a five-Tile retreat was rejected");
+    require(pnr::jumpOvershootsTarget({26, 90}, {29, 96}, target),
+            "a long jump away from an aligned axis was accepted");
     require(!pnr::jumpOvershootsTarget({26, 88}, {50, 88}, {-1, -1}),
             "a trace without a target must allow its ordinary exits");
 }
-// Verify the five-tile boundary, diagonal and reverse crossings, and the Example 1 GAP choices.
+// Verify the five-tile boundary, diagonal and reverse crossings, and physical jumps observed in Example 1.
 // Called by main().
 
 } // namespace

@@ -27,10 +27,10 @@ already reached by the first direction.
   branch DST. Follow available exits toward the sink. The first physical
   exit of a driver or branch is its Takeoff. Within five Tiles of a mapped
   sink, reverse direction from its input LOCAL and join the exact forward
-  anchor through available typed arcs. Resume the parent frame's next exit if
-  the join fails. A mapped driver that starts inside the window can try its
-  Takeoff exits after a failed reverse probe. Choose branch points by distance
-  to the mapped sink before applying attempt limits.
+  anchor through available typed arcs. A failed join returns to the parent
+  frame's next exit while Grounding states remain. A mapped driver within
+  five Tiles can try its Takeoff exits after a failed reverse probe. Choose
+  branch points by distance to the mapped sink before applying attempt limits.
 - **Backward**. Start at the mapped sink LOCAL. Ground through available
   JOINTs and LOCALs to its incoming DSTs. Follow resolved predecessors
   toward the driver. Within five Tiles of a mapped driver, search forward
@@ -52,9 +52,10 @@ already reached by the first direction.
 
 A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the
-visit count at their join. Each root starts its own search timer. A search
-timeout raises a routing failure while the active task is still on the call
-stack.
+visit count at their join. Each root starts its own search timer. The caller
+suspends its timer while a nested search or placement probe is active.
+A search timeout raises a routing failure while its connection is on the
+call stack.
 
 ### Angle-guided tracing
 
@@ -85,14 +86,15 @@ unrelated predecessors. Reverse Grounding allows a JUMP to cross or move
 away from the anchor by up to five Tiles on each axis. A path outside the
 allowance can move closer or keep that coordinate while using the other axis.
 
-Fixed-endpoint Fanout branches try Grounding when they reach the target window.
+Fixed-endpoint Fanout branches reverse search within five Tiles of the mapped sink.
 Grounding probes share one expansion allowance across the candidate branch
 points in a Fanout attempt. Each fixed-endpoint approach can spend up to one
 hop's expansion allowance. The scheduled Fanouts stage tries up to 64
 branch and target pairs per attempt before deferral to Moving destinations.
-A Moving connection with fixed endpoints shares the
-same allowance across its Grounding probes and can still finish by a direct
-terminal connection after that allowance runs out. A recursive input with a
+A Moving connection with fixed endpoints shares the same allowance across its
+Grounding probes. Once an approach exhausts it, the forward search ends and
+the caller can consider its next routing or placement option. Direct terminal
+connections are checked before a reverse probe. A recursive input with a
 protected driver and a displaced output with a protected sink use the bounded
 placed forward allowance so the parent can try another placement. A protected
 Fanout reserves part of that allowance for the driver Takeoff. Moving can
@@ -101,17 +103,18 @@ after exhausting the sink's reverse component with no path to a branch.
 The component includes eligible occupied compact Grounding entries.
 With preemption disabled, a completed component that reaches neither a
 branch nor the mapped driver lets Moving proceed directly to sink relocation.
-During Moving destinations, a placed Fanout probe with relocation available
-returns to its parent frame when Grounding fails within five Tiles of every
-mapped sink.
+During Moving, the placed trace returns to its parent frame when Grounding
+fails within five Tiles of every mapped sink.
 For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
-two more physical JUMPs from a landing six to ten Tiles from the sink. These
-short Grounding checks use part of the shared allowance before deeper Forward
-tracing begins. If compact reverse Grounding fails at a long landing with an
+two more physical JUMPs from an arrival six to ten Tiles from the sink.
+The first JUMP can exceed the usual five-Tile margin for this short proof.
+These checks use part of the shared Grounding allowance before deeper
+Forward tracing. If compact reverse Grounding fails at a long landing with an
 available LOCAL exit, the short probe can follow that typed exit Forward.
 It shares the active landing's Tile visit and uses the same two-JUMP limit.
 Its last JUMP must enter a mapped sink Crossbar. A two-JUMP reverse proof
-also screens relays within five Tiles of either endpoint. During the deeper
+also screens relays within five Tiles of either endpoint. Deeper Forward
+tracing uses the usual margin. During the deeper
 placed Takeoff search, each first landing can spend up to one hop's work
 allowance before the trace returns to the driver or retained branch point
 and tries another exit.
@@ -218,9 +221,10 @@ Ordinary routing may preempt eligible transit at Takeoff or Grounding.
 `RoutePreemption.cpp` resolves all dependent bindings, holds the proposed
 requester's resources aside in its search masks, and proves replacement
 suffixes from surviving source-connected prefixes. Each additional
-replacement respects the previous proofs. After every proof succeeds,
-publish complete replacements and release the old claims that have no
-remaining owner.
+replacement respects the previous proofs. Start with the longest usable
+prefix and try earlier source-connected arrivals if needed. After every
+proof succeeds, publish complete replacements, transfer shared claims to
+surviving bindings and release claims with no owner.
 
 ### Work and failure
 
@@ -254,9 +258,9 @@ sources. It does not prove input routability with a separate broad search
 before selecting the location.
 A committed move clears `pnr_completed` and updates the placement target.
 A reopened cell retains its outline freeze and stays eligible for later Moving
-requests until the run repairs its ordinary and protected clock routes.
+requests until the run reconnects its affected ordinary and protected clock routes.
 Earlier routes retain their ownership by default, but
-`pnr_preserved` does not forbid validated transit preemption and repair by a
+`pnr_preserved` does not forbid validated transit preemption by a
 later run. New fanouts may extend those trees. Infrastructure and endpoint
 protections still apply, and every affected connection must be complete
 before the current run succeeds.
@@ -312,13 +316,18 @@ nested call tries a new placement and tries to route that cell's inputs. Only bo
 grounding/takeoff helpers perform combinatorial wire search. They retain their
 own search limits; those limits are not input-proof budgets for Moving.
 
-Forward and backward traces check each JUMP's resolved Tile coordinates.
-Skip a JUMP if it crosses the search target on either axis and ends more
-than five Tiles beyond it. A trace without target coordinates skips this
-check. Direction reversal uses the same ordered routing nodes and typed
+Fixed-endpoint traces check each JUMP's resolved Tile coordinates.
+On either axis a JUMP can end up to five Tiles outside the range between
+its departure and the target, and up to five Tiles outside the full trace's
+start-to-target range. This also bounds a series of small retreats.
+Placement searches use the old coordinates to rank JUMPs while the new
+endpoint is still unknown. Direction reversal uses the same ordered routing nodes and typed
 Crossbar arcs as the rest of the search. The five-Tile distance triggers
 the reversal. The reversed search can explore the fabric within its
 ordinary time, depth, state and visit limits.
+When fixed Takeoff fails after a JUMP, it skips other chains to the same
+SRC if that attempt never returned to the departure Crossbar. In that case
+changing the chain cannot affect the rest of the route.
 
 **Report an unfinished connection as soon as its search ends.**
 Basic defers failed trunks to Moving Trunks. Fanouts defers failed suffixes
@@ -359,7 +368,8 @@ tasks, when the earlier search stack is no longer available.
 Moving Fanouts samples distinct unfinished bindings across the stage queues.
 Connections completed during recursive routing count as progress before the
 scheduler removes their queue entries.
-Fixed-endpoint Moving forward traces must poll the stage deadline during transit, including after their Grounding allowance is exhausted. Stop all remaining anchors on stage cancellation so diagnostics identify the active connection.
+Fixed-endpoint Moving forward traces poll the stage deadline during transit.
+Stage cancellation ends the remaining anchors and records the active connection.
 Forward placement traces also poll during Crossbar transit, including on paths that never reach a Tile eligible for a placement probe.
 The stage scheduler reports deadline or watchdog cancellation, including when it interrupts recursive input or output routing after a placement has been published.
 Report the active output connection and its enclosing Moving request when the
@@ -573,8 +583,8 @@ starts.
    typed numeric edges. An omitted compact terminal entry is not evidence
    that the pin has no free ingress. Temporary tracing leases are restored
    on success, failure, and cancellation before any real move is committed.
-   Test free Takeoff first at each reached driver candidate. Use item 1.4
-   for an occupied first jump and check the exact route to the selected Grounding.
+   Test free Takeoff first at each reached driver candidate. An occupied
+   first jump requires an exact route to the selected Grounding.
    A completed output at an unchanged placement keeps its existing Takeoff.
    A new placement must show that each connected output can reach the fabric.
    Preemption validates eligible transit owners and any same-Tile Const
@@ -595,8 +605,8 @@ starts.
    trees; moving an input invalidates its private suffix, preserving shared
    trunks and surviving branches. Move the cluster and commit the prepared
    trunk in source-to-sink order. Queue former sinks of the same driver port
-   for Fanouts from the new trunk. Repair any transit cuts made for the
-   selected Takeoff or Grounding before the requesting move returns.
+   for Fanouts from the new trunk. Prove all displaced transit routes before the
+   selected Takeoff or Grounding claims their resources.
 5. Reconstruct every live ordinary input, including inputs without a stored
    route binding. `moveInputSources()` first skips completed bindings and can
    try normal angle-guided routing at the existing source location. When an
@@ -620,7 +630,7 @@ starts.
 Fanout routing is direction-driven with immediate combinatorial Grounding/direction change
 attempts. It starts only after Moving Trunks reaches zero and routes every
 deferred suffix of each multi-fanout net from the trunk state established by
-Basic or repaired by Moving Trunks. Fanout routing uses the same persistent
+Basic or completed by Moving Trunks. Fanout routing uses the same persistent
 SRC deadend mask. It may preempt eligible transit on the first jump from a
 source-connected branch point or on the sink CB's final Grounding path.
 

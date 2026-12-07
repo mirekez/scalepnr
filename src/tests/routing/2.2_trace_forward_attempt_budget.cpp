@@ -100,6 +100,15 @@ void case22AttemptBudget()
     require(expect_timeout(run) && sink_probes == 1,
             "trace accepted Grounding after the root deadline");
 
+    docking.sink_probe_runs_nested_work = true;
+    delay_relay = true;
+    delay_grounding = false;
+    sink_probes = 0;
+    require(run() && sink_probes == 1,
+            "time in a nested Moving probe expired its parent forward trace");
+    expectPath(trace.fragments, expected);
+    docking.sink_probe_runs_nested_work = false;
+
     delay_grounding = false;
     delay_relay = true;
     const pnr::RouteStartNodes starts{
@@ -156,6 +165,11 @@ void case22AttemptBudget()
             "typed endpoint search accepted a result after its root deadline");
     delay_typed = false;
     require(pnr::fastSearch(endpoint, root), "a new typed endpoint search inherited the previous timeout");
+    auto nested_endpoint = endpoint;
+    nested_endpoint.dst_callback_runs_nested_search = true;
+    delay_typed = true;
+    require(pnr::fastSearch(nested_endpoint, root),
+            "the typed ingress timer counted a separate backward trace");
 
     mesh.audit();
     mesh.router.route_stage_failed = false;

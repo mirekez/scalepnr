@@ -875,14 +875,15 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         {
             if (target_tile.isPinNodeLeased(pin) || target_tile.cb.local_busy.nodes.testBit(pin))
                 return false;
+            const auto visit_ingress = [&](const ReverseTraceHop &root)
+            {
+                if (root.tile->cb.dst_busy.nodes.testBit(root.dst) &&
+                    (options.source_local || root.tile != &anchor_tile || root.dst != anchor_node))
+                    return false;
+                return terminal(root, false);
+            };
             return visitTypedGroundingEntries(target_tile, pin, options, result.backward_pop_count,
-                [&](const ReverseTraceHop &root)
-                {
-                    if (root.tile->cb.dst_busy.nodes.testBit(root.dst) &&
-                        (options.source_local || root.tile != &anchor_tile || root.dst != anchor_node))
-                        return false;
-                    return terminal(root, false);
-                }, target_visit.tile ? 1 : 0, arrivals);
+                visit_ingress, target_visit.tile ? 1 : 0, arrivals);
         });
     };
     // Search every free sink ingress at this hop depth before deepening.
@@ -1559,22 +1560,6 @@ bool RouteEndpoints::blocksReservedTransit(fpga::Tile &tile, int node, bool root
     return !root && inputLocalReserved(tile, node);
 }
 
-// Accept a reached terminal from the correct node perspective.
-// Called by RouteEndpoints::appendTerminal().
-//
-// The trace has already rejected occupied arrivals before calling this method.
-bool RouteEndpoints::tryTerminal(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
-                          bool root_dst,
-                          std::vector<fpga::Wire> &terminal) const
-{
-    if (type == fpga::CB_NODE_DST)
-        return canProbeSink(tile) && sink(tile, node, root_dst, terminal);
-    if (type != fpga::CB_NODE_LOCAL || !local_terminal ||
-        tile.cb.local_busy.nodes.testBit(node) || tile.isPinNodeLeased(node))
-        return false;
-    return local_terminal(tile, node, terminal);
-}
-
 // Keep terminal enumeration and its result buffer inside RouteEndpoints.
 // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
 // The terminal wires must be appended individually in their existing order.
@@ -1582,10 +1567,22 @@ bool RouteEndpoints::tryTerminal(fpga::Tile &tile, fpga::CBNodeNameType type, in
 // A marked arrival may finish here but cannot leave this routing CB again.
 bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
                              int node, bool root_dst, bool terminal_only,
-                             std::vector<fpga::Wire> &path) const
+                             std::vector<fpga::Wire> &path,
+                             RouteSearchBudget *parent_budget) const
 {
+    using namespace fpga;
     std::vector<fpga::Wire> terminal;
-    if (!tryTerminal(tile, type, node, root_dst, terminal))
+    if (type == CB_NODE_DST)
+    {
+        if (!canProbeSink(tile))
+            return false;
+        const RouteSearchBudget::Pause pause{sink_probe_runs_nested_work ? parent_budget : nullptr};
+        if (!sink(tile, node, root_dst, terminal))
+            return false;
+    }
+    else if (type != CB_NODE_LOCAL || !local_terminal ||
+             tile.cb.local_busy.nodes.testBit(node) || tile.isPinNodeLeased(node) ||
+             !local_terminal(tile, node, terminal))
         return false;
     if (terminal_only)
         for (const auto &wire : terminal)
@@ -1978,6 +1975,7 @@ ReverseJoinResult fastSearchToGroundingAnchor(fpga::Tile &anchor_tile, int ancho
         backward_index = &standalone_index;
     }
 
+    RouteEndpoints::prepareBackwardTrace(*backward_index);
     RouteSearchBudget budget{"fastSearchGrounding"};
     RouteSearchBudget::enterSearch(&budget);
     auto result = reverseFastSearchToAnchor(
@@ -2008,13 +2006,46 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
         anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
         return false;
 
-    if (occupied_takeoff)
-        driver_tile.cb_type->ensureDerivedMasks();
+    if (!occupied_takeoff)
+    {
+        RouteEndpoints endpoint;
+        endpoint.search_cancel = cancel;
+        fpga::Tile *target[] = {&anchor_tile};
+        endpoint.terminal_tiles = target;
+        TraceRouteForward trace;
+        trace.docking = &endpoint;
+        trace.join_tile = &anchor_tile;
+        trace.join_dst = anchor_dst;
+        trace.engine = RouteSearchEngine::forward_join;
+        trace.max_hops = 10 * fastSearchStep(driver_tile.coord, anchor_tile.coord);
+        RouteDiagnostic diagnostic;
+        if (RouteCongestionTrace::current)
+        {
+            diagnostic.decisions = &RouteCongestionTrace::current->stream();
+            trace.diagnostic = &diagnostic;
+        }
+        bool joined = false;
+        visitSearchNodes(*driver_tile.cb_type, fpga::CB_NODE_LOCAL, output_locals, [&](int local)
+        {
+            if (!expansions_left || driver_tile.isPinNodeLeased(local))
+                return !expansions_left;
+            trace.max_expansions = expansions_left;
+            joined = trace.run(&driver_tile, fpga::CB_NODE_LOCAL, local, anchor_tile.coord);
+            expansions_left -= std::min(expansions_left, trace.expansions_used);
+            return joined;
+        });
+        if (joined)
+            prefix.insert(prefix.end(), std::make_move_iterator(trace.fragments.begin()),
+                          std::make_move_iterator(trace.fragments.end()));
+        return joined;
+    }
+
+    driver_tile.cb_type->ensureDerivedMasks();
     const bool shared_anchor = RouteTileVisit::visits(anchor_tile) != 0;
     const RouteTileVisit start{shared_anchor && &driver_tile == &anchor_tile ? nullptr : &driver_tile};
     if (!start.accepted)
         return false;
-    RouteSearchBudget budget{"fastSearchTakeoff"};
+    RouteSearchBudget budget{"fastSearchOccupiedTakeoff"};
     RouteSearchBudget::enterSearch(&budget);
     ForwardJoinSearch search{driver_tile, anchor_tile, anchor_dst,
                                expansions_left, cancel, prefix, shared_anchor, &budget};
@@ -2024,9 +2055,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
     {
         if (search.stopped())
             return true;
-        joined = occupied_takeoff
-            ? search.blockedStart(local, occupied_takeoff)
-            : search.next(driver_tile, fpga::CB_NODE_LOCAL, local, 0, nullptr);
+        joined = search.blockedStart(local, occupied_takeoff);
         return joined;
     });
     if (RouteSearchBudget::expired(&budget))
@@ -2568,6 +2597,9 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
             if (!source.tile || !source.tile->cb_type ||
                 active_path.contains(*source.tile, fpga::CB_NODE_SRC, source.src))
                 return false;
+            if (!anchors_only && jumpOvershootsTarget(node.tile->coord, source.tile->coord,
+                                                     source_hint))
+                return false;
             if (source.tile == node.tile || RouteTileVisit::available(source.tile))
                 return true;
             ++result.tile_visit_reject_count;
@@ -2588,8 +2620,7 @@ routeBackwardToTakeoff(fpga::Tile &target_tile, NodeMask pin_nodes,
         return finish_walk(visitSearchRange(0, incoming->size(), [&](size_t at)
         {
             const auto &source = (*incoming)[at];
-            if (!source.tile || !source.tile->cb_type ||
-                active_path.contains(*source.tile, fpga::CB_NODE_SRC, source.src))
+            if (!usable_source(source))
                 return false;
             auto &tile = *source.tile;
             const RouteTileVisit entrance{node.tile == &tile ? nullptr : &tile};
@@ -2989,8 +3020,16 @@ bool RouteEndpoints::TerminalSearch::run(
     const auto &device = fpga::Device::current();
     const int local_link_range = std::max(device.size_width, device.size_height);
     const TypedGroundingSearch search{
-        target.coord, local_link_range, &index, enter_path, can_follow, exhausted,
-        true, false, stop_learning, &reserved_terminal_joints};
+        .target = target.coord,
+        .radius = local_link_range,
+        .incoming = &index,
+        .enter = enter_path,
+        .available = can_follow,
+        .exhausted = exhausted,
+        .stopped = stop_learning,
+        .root_reserved_joints = &reserved_terminal_joints,
+        .dst_callback_runs_nested_search = true,
+    };
     const bool joined = fastSearch(search, {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr});
     if (!joined && result.success)
     {

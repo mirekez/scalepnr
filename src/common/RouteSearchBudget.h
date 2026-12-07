@@ -58,7 +58,7 @@ struct RouteSearchBudget
         if (!budget->timed_out)
         {
             const auto &configuration = clock();
-            const auto now = ticks(configuration);
+            const auto now = budget->paused_at ? budget->paused_at : ticks(configuration);
             budget->timed_out = now >= budget->start && now - budget->start >= configuration.ticks_per_second;
             if (budget->timed_out)
             {
@@ -76,6 +76,43 @@ struct RouteSearchBudget
     // Throw on the first expiration without starting an idle attempt.
     // Called by the recursive engines and their root result checks.
 
+    // Suspend the parent timer while a nested search or placement probe owns the call stack.
+    // Called by the forward and backward traces and the occupied Grounding proof.
+    class Pause
+    {
+    public:
+        explicit Pause(RouteSearchBudget *parent)
+            : budget(parent && parent->started && !parent->paused_at ? parent : nullptr)
+        {
+            if (budget)
+            {
+                expired(budget);
+                budget->paused_at = ticks(clock());
+            }
+        }
+        // Stop the caller's timer after checking its deadline at the direction change.
+        // Called before entering a nested route search or placement callback.
+
+        Pause(const Pause &) = delete;
+        Pause &operator=(const Pause &) = delete;
+
+        ~Pause()
+        {
+            if (budget)
+            {
+                const auto now = ticks(clock());
+                if (now >= budget->paused_at)
+                    budget->start += now - budget->paused_at;
+                budget->paused_at = 0;
+            }
+        }
+        // Resume charging only the parent search once control returns to it.
+        // Called when the nested search or placement callback leaves scope.
+
+    private:
+        RouteSearchBudget *budget;
+    };
+
     // Report a timeout already observed by the search before route cleanup.
     // Called by TraceRouteForward::next() after an interrupted search.
     static bool timedOut(const RouteSearchBudget *budget)
@@ -87,6 +124,7 @@ private:
     bool started = false;
     bool timed_out = false;
     uint64_t start = 0;
+    uint64_t paused_at = 0;
     std::string_view engine;
 
     struct Clock

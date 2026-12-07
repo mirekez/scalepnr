@@ -499,8 +499,8 @@ void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_grounding)
     const bool completed = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(completed, reason);
     require(task.from->coord == selected, "retrying the original heading changed the fixed driver");
-    require(work(Engine::moving_trunk) - before > 10000,
-            "the fixed heading should spend its allowance on the disconnected cycle");
+    require(work(Engine::moving_trunk) > before,
+            "Moving Trunks must search for a route past the disconnected cycle");
     expectPath(mesh.route(task), expected);
     if (owner)
     {

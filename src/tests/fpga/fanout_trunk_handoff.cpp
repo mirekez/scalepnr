@@ -240,25 +240,24 @@ static void check_missing_trunk_handoff()
 // Check the stage handoff for a Fanout with no routed source exit.
 // Called by fanout_trunk_handoff_regression().
 
-static void run_handoff_regression(bool repair_control,bool takeoff) {
+static void run_handoff_regression(bool takeoff) {
   debug_level=1;
   Fixture f(takeoff);
   std::string failure;
   try { f.tech.route.routeDesign(f.bunches); }
   catch(const std::runtime_error &e) { failure=e.what(); }
   require(failure.empty(), "unexpected synchronous Fanout failure: "+failure);
-  (void)repair_control;
   // Full-flow contract: repair the existing trunk, then route its sibling.
   f.checkComplete();
 }
 
-void fanout_trunk_handoff_regression(bool repair_control) {
+void fanout_trunk_handoff_regression() {
   check_missing_trunk_handoff();
-  run_handoff_regression(repair_control,false);
+  run_handoff_regression(false);
 }
 // Exercise the missing-trunk stage handoff and Grounding preemption when the trunk can be repaired.
 // Called by the trunk handoff and control cases in grounding_preemption.cpp.
 
-void fanout_takeoff_handoff_regression(bool repair_control) {
-  run_handoff_regression(repair_control,true);
+void fanout_takeoff_handoff_regression() {
+  run_handoff_regression(true);
 }

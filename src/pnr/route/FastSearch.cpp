@@ -377,7 +377,8 @@ bool visitTransitPaths(const CBType &type, const ForwardSearchMasks &links,
                        absl::FunctionRef<ForwardSearchMasks(CBNodeNameType, int)> adjacency,
                        absl::FunctionRef<int(const NodeMask &, bool)> next,
                        absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                       absl::FunctionRef<bool()> stopped, CrossbarTransit transit)
+                       absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
+                       absl::FunctionRef<bool()> retry_bridge)
 {
     if (transit != CrossbarTransit::bridged)
         for (int node; !stopped() && (node = next(links.sources, false)) >= 0;)
@@ -398,7 +399,8 @@ bool visitTransitPaths(const CBType &type, const ForwardSearchMasks &links,
         tryJoint(type, links, blocked_locals, blocked_joints, seen_locals, seen_joints, nullptr,
                  no_shortcuts, adjacency, [&](const NodeMask &, const CrossbarPath *path)
                  {
-                     return joined = visit(node, path);
+                     joined = visit(node, path);
+                     return joined || !retry_bridge();
                  }, stopped, node);
         if (joined)
             return true;
@@ -414,7 +416,8 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
                 const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                 const NodeMask &blocked_sources,
                 absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                absl::FunctionRef<bool()> stopped, CrossbarTransit transit)
+                absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
+                absl::FunctionRef<bool()> retry_bridge)
 {
     if (arrival_type == CB_NODE_SRC)
         return transit != CrossbarTransit::bridged && !stopped() && visit(arrival, nullptr);
@@ -431,7 +434,7 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
         [&](const NodeMask &endpoints, bool bridged)
         {
             return fastSearch(type, angle, order[bridged], endpoints & ~blocked_sources);
-        }, visit, stopped, transit);
+        }, visit, stopped, transit, retry_bridge);
 }
 
 // Visit exact routes to reverse DSTs ordered by their incoming directions.
@@ -457,7 +460,7 @@ bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks
         [&](const NodeMask &endpoints, bool bridged)
         {
             return fastSearch(type, directions, angle, order[bridged], endpoints);
-        }, visit, stopped, transit);
+        }, visit, stopped, transit, [] { return true; });
 }
 
 // Estimate the hop increment from the current Tile to the target.
@@ -474,16 +477,16 @@ bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destinat
     constexpr int max_overshoot = 5;
     if (destination.x < 0 || destination.y < 0)
         return false;
-    const auto crosses_too_far = [&](int start, int end, int aim)
+    const auto goes_too_far = [&](int start, int end, int aim)
     {
-        return (start < aim && end - aim > max_overshoot) ||
-               (start > aim && aim - end > max_overshoot);
+        return end < std::min(start, aim) - max_overshoot ||
+               end > std::max(start, aim) + max_overshoot;
     };
-    return crosses_too_far(from.x, to.x, destination.x) ||
-           crosses_too_far(from.y, to.y, destination.y);
+    return goes_too_far(from.x, to.x, destination.x) ||
+           goes_too_far(from.y, to.y, destination.y);
 }
-// Reject a resolved JUMP that crosses the target on either axis and ends more than five tiles beyond it.
-// Called by both fast traces, GAP search, and Repair probes that follow JUMPs.
+// Reject a JUMP more than five Tiles past the start or target on either axis.
+// Called by forward and backward traces, endpoint joins and preemption replacement search.
 
 // Reopen a bounded root at increasing depths while sharing its remaining states and time.
 // Called by TraceRouteForward::run(), TraceRouteBackward::IngressVisitor and GAP fastSearch().
@@ -735,7 +738,14 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
     if (!entrance.accepted)
         return false;
     bool found_dst = current.type == CB_NODE_DST;
-    const SearchStep step = search.enter(path);
+    const SearchStep step = [&]
+    {
+        const RouteSearchBudget::Pause pause{
+            found_dst && search.dst_callback_runs_nested_search ? &budget : nullptr};
+        return search.enter(path);
+    }();
+    // Give the visitor its own time when it starts a new backward trace.
+    // Called when this typed search offers a node to its caller.
     if (step == SearchStep::done)
         return true;
     if (step == SearchStep::stop)

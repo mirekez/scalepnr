@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-// Check a fixed driver's reachable component when a dead-end branch is thousands of nodes long.
+// Skip a dead-end branch thousands of nodes long when the one direct exit succeeds.
 // Called by case46() as a stack-depth control.
 // Each LOCAL-to-LOCAL arc advances the component toward the next Tile.
 static void checkDeepReachability()
@@ -35,8 +35,8 @@ static void checkDeepReachability()
     const auto result = pnr::traceBackwardToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, source, index, {}, {},
         nullptr, nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1});
-    require(result.success && work(Engine::forward_join) - before >= 8000,
-            "the fixed Takeoff did not survive the deep reachable component");
+    require(result.success && work(Engine::forward_join) - before < 32,
+            "the fixed Takeoff enumerated the unrelated long LOCAL chain");
     expectPath(result.fragments, accepted);
     mesh.audit();
 }
@@ -68,6 +68,37 @@ static void checkDirectionPriority()
                                       mesh.tile(anchor), landing_node, prefix, remaining),
             "the perpendicular detour exhausted RouteEndpoints before the direct SRC was tried");
     require(state_limit - remaining == 2, "fixed Takeoff expanded nodes outside the direct path");
+    prefix.insert(prefix.end(), std::next(expected.begin()), expected.end());
+    expectPath(prefix, expected);
+    mesh.audit();
+}
+
+// Reach the exact DST after an earlier physical exit fails through many equivalent in-Tile chains.
+// Called by case46() to check that fixed Takeoff skips repeat attempts of the same JUMP.
+// Each JOINT independently connects the output LOCAL to the dead departure.
+static void checkEquivalentBridges()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord driver{2, 4}, decoy{3, 4}, anchor{5, 4};
+    constexpr int first_joint = 50, bridge_count = 12, accepted_joint = 62;
+    const auto dead = mesh.jump(driver, decoy, output_local, 90, 1, true, first_joint);
+    mesh.arc(decoy, CB_NODE_DST, 90, CB_NODE_LOCAL, 100);
+    for (int node = first_joint + 1; node < first_joint + bridge_count; ++node)
+    {
+        mesh.arc(driver, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, node);
+        mesh.arc(driver, CB_NODE_JOINT, node, CB_NODE_SRC, dead.jump);
+    }
+    Route expected{mesh.jump(driver, anchor, output_local, landing_node, 1, true, accepted_joint)};
+    mesh.ground(expected, anchor, landing_node);
+    mesh.finalize();
+
+    Route prefix;
+    size_t remaining = 3;
+    require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
+                                          mesh.tile(anchor), landing_node, prefix, remaining),
+            "retries of a dead physical departure exhausted the state allowance");
+    require(remaining == 0, "the short dead departure must be examined once");
     prefix.insert(prefix.end(), std::next(expected.begin()), expected.end());
     expectPath(prefix, expected);
     mesh.audit();
@@ -112,6 +143,7 @@ void case46()
     mesh.audit();
     checkDeepReachability();
     checkDirectionPriority();
+    checkEquivalentBridges();
 }
 // Verify that disconnected reverse anchors leave enough work to reach the real Takeoff.
 // Called by runRoutingEngineRegression() for 4.6_fixed_takeoff_skips_disconnected_anchors.

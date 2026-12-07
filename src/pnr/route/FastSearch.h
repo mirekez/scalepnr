@@ -172,6 +172,7 @@ struct TypedGroundingSearch
     const NodeMask *root_reserved_joints = nullptr;
     uint8_t unleased_target_visits = 0;
     bool check_joint_deadends = true;
+    bool dst_callback_runs_nested_search = false;
 };
 
 // Numeric connectivity helpers used by transit, RouteEndpoints and Repair.
@@ -347,7 +348,8 @@ bool fastSearch(const fpga::CBType &type, fpga::Coord angle,
                 const NodeMask &blocked_sources,
                 absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
                 absl::FunctionRef<bool()> stopped,
-                CrossbarTransit transit = CrossbarTransit::all);
+                CrossbarTransit transit = CrossbarTransit::all,
+                absl::FunctionRef<bool()> retry_bridge = [] { return true; });
 
 // Rank reverse predecessors by angle and walk their free LOCAL and JOINT chains.
 // Called by TraceRouteBackward::next() and candidateDstsForSrc().
