@@ -67,6 +67,8 @@ already reached by the first direction.
   proved during placement. Reconnect other connections affected by the relocation
   through recursive calls before returning. An input may use a completed
   sibling's Grounding and lease a different LOCAL on the same Crossbar.
+  Moving Trunks also checks driver placements on the sink Crossbar for
+  a free path from the output LOCAL to the input LOCAL before preemption.
   When an enclosing move holds a sink within five Tiles of its mapped driver,
   a free first JUMP can land one Tile beyond the overshoot limit if one free
   return JUMP reaches the sink Crossbar and Grounding completes there.
