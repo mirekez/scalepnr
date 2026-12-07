@@ -31,6 +31,7 @@ void case312();
 void case313();
 void case314();
 void case315();
+void case316();
 void case41();
 void case42();
 void case43();
@@ -95,6 +96,7 @@ void case755();
 void case756();
 void case757();
 void case758();
+void case759();
 void case81();
 void case82();
 void case83();
@@ -166,6 +168,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.13_reverse_grounding_through_local_transit", case313},
         Test{"3.14_replacement_skips_equivalent_joint_chains", case314},
         Test{"3.15_replacement_rejects_unreachable_local_arrival", case315},
+        Test{"3.16_replacement_skips_refused_tile_reentry", case316},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},
@@ -230,6 +233,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.56_moving_keeps_bounds_after_occupied_takeoff", case756},
         Test{"7.57_moving_checks_later_retained_placement_branch", case757},
         Test{"7.58_moving_shares_work_during_fixed_sink_retrace", case758},
+        Test{"7.59_moving_prunes_landings_outside_packing_extent", case759},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

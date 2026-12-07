@@ -83,8 +83,8 @@ already reached by the first direction.
   candidate leaves routes and leases intact. Continue through the
   requester's remaining candidates. Replacement search tries STEP depth
   passes and preserves stack space for unwinding the active typed path.
-  Alternate LOCAL or JOINT chains to the same SRC are needed only if a
-  failed candidate returns to their Crossbar.
+  Try another LOCAL or JOINT chain to the same SRC only when the failed
+  continuation entered that Crossbar again within its visit limit.
 
 A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the
@@ -169,9 +169,10 @@ the old placement. The fresh search uses the mapped Crossbar for the target
 when there is a single mapping. Retrying the old heading changes exit order
 within the fixed sink's hop and overshoot bounds. Each JUMP in the placement
 scan narrows the range of destinations allowed by the same five-Tile
-overshoot bounds. The first occupied Takeoff JUMP also narrows that range
-before its suffix is searched. The scan abandons a branch as soon as its
-JUMPs exclude every destination.
+overshoot bounds. Before deepening, intersect that range with the rectangle
+bounding the Crossbars attached to packing resources. The first occupied
+Takeoff JUMP also narrows that range before its suffix is searched. The scan
+abandons a branch as soon as its JUMPs exclude every destination.
 During open placement and the fixed retrace, each first landing can spend
 one hop's search allowance before the trace tries another exit from the same
 branch point or driver. Increase the pass depth only when a landing reaches
