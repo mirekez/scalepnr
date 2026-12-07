@@ -562,6 +562,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     ActiveReversePath active_path;
     auto &index = *options.prebuilt_backward_index;
     const auto anchor_type = options.source_local ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST;
+    constexpr int switch_distance = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
+    const bool anchor_in_sink_window = withinSearchWindow(anchor_tile.coord, target_tile.coord, switch_distance);
     const auto sources_for = [&](const fpga::Tile &tile, int dst)
     {
         const auto *sources = resolveBackwardSources(
@@ -658,10 +660,13 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         const auto from = node.tile->coord;
         const auto to = source.tile->coord;
         const auto anchor = anchor_tile.coord;
-        return !overshoots_axis(from.x, to.x, anchor.x) &&
-               !overshoots_axis(from.y, to.y, anchor.y);
+        if (!overshoots_axis(from.x, to.x, anchor.x) && !overshoots_axis(from.y, to.y, anchor.y))
+            return true;
+        return anchor_in_sink_window &&
+               withinSearchWindow(from, target_tile.coord, switch_distance) &&
+               withinSearchWindow(to, target_tile.coord, switch_distance);
     };
-    // Keep reverse Grounding JUMPs within the anchor's five-Tile overshoot allowance.
+    // Keep reverse Grounding JUMPs inside the sink window or within the anchor's overshoot allowance.
     // Called by try_anchor() and the recursive Grounding walk.
 
     const auto try_anchor = [&](const ReverseTraceHop &node,
@@ -1031,9 +1036,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     // Called before broad reverse Grounding and recursively for the second JUMP.
     // A single SRC can resolve to several physical landings with distinct leases.
 
-    const bool short_compact_covered = withinSearchWindow(anchor_tile.coord, target_tile.coord,
-        fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
-    if (bounded_short_proof || short_compact_covered)
+    if (bounded_short_proof || anchor_in_sink_window)
     {
         NodeMask short_arrivals;
         if (!options.source_local && &anchor_tile == &target_tile)
@@ -1063,7 +1066,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             hop_limit = depth;
             // Inside the window, the short screen covers every compact path at these depths.
             // A compact path can still exist at the next depth, and typed entries have their own scan.
-            const bool skip_compact = short_compact_covered && depth <= short_hop_limit;
+            const bool skip_compact = anchor_in_sink_window && depth <= short_hop_limit;
             depth_cutoff = skip_compact;
             visit_free_entries(nullptr, skip_compact);
             cutoff = depth_cutoff;
@@ -2137,6 +2140,64 @@ ReverseJoinResult fastSearchToGroundingAnchor(fpga::Tile &anchor_tile, int ancho
 // Ground the reached forward node through a reverse search from the mapped input LOCAL.
 // Called by RouteDesign::routeDesign(), traceFixedConnection(), traceMovingConnection() and the Grounding regression fixtures.
 
+static bool searchFreeTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
+    fpga::Tile &anchor_tile, int anchor_dst, std::vector<fpga::Wire> &prefix,
+    size_t &expansions_left, const BackwardTakeoffCancel *cancel,
+    const TakeoffPathAccept &accept_prefix, BackwardResolveIndex *incoming, RouteOvershoot overshoot,
+    size_t max_hops)
+{
+    if (!driver_tile.cb_type || !anchor_tile.cb_type || anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
+        return false;
+
+    RouteEndpoints endpoint;
+    endpoint.search_cancel = cancel;
+    fpga::Tile *target[] = {&anchor_tile};
+    endpoint.terminal_tiles = target;
+    TraceRouteForward trace;
+    trace.docking = &endpoint;
+    trace.join_tile = &anchor_tile;
+    trace.join_dst = anchor_dst;
+    trace.join_incoming = incoming;
+    trace.overshoot = overshoot;
+    trace.accept_join = accept_prefix ? &accept_prefix : nullptr;
+    trace.engine = RouteSearchEngine::forward_join;
+    trace.max_hops = max_hops;
+    RouteDiagnostic diagnostic;
+    if (RouteCongestionTrace::current)
+    {
+        diagnostic.decisions = &RouteCongestionTrace::current->stream();
+        trace.diagnostic = &diagnostic;
+    }
+    bool joined = false;
+    visitSearchNodes(*driver_tile.cb_type, fpga::CB_NODE_LOCAL, output_locals, [&](int local)
+    {
+        if (!expansions_left || driver_tile.isPinNodeLeased(local))
+            return !expansions_left;
+        trace.max_expansions = expansions_left;
+        joined = trace.run(&driver_tile, fpga::CB_NODE_LOCAL, local, anchor_tile.coord);
+        expansions_left -= std::min(expansions_left, trace.expansions_used);
+        return joined;
+    });
+    if (joined)
+        prefix.insert(prefix.end(), std::make_move_iterator(trace.fragments.begin()),
+                      std::make_move_iterator(trace.fragments.end()));
+    return joined;
+}
+// Trace the exact reverse DST from each free mapped output within the given number of JUMPs.
+// Called by fastSearchToTakeoffAnchor() and fastSearchToDirectTakeoffAnchor().
+// Each mapped output LOCAL can lead through different Crossbar resources and uses its own search states.
+
+bool fastSearchToDirectTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
+    fpga::Tile &anchor_tile, int anchor_dst, std::vector<fpga::Wire> &prefix,
+    size_t &expansions_left, const BackwardTakeoffCancel *cancel,
+    const TakeoffPathAccept &accept_prefix, BackwardResolveIndex &incoming, RouteOvershoot overshoot)
+{
+    return searchFreeTakeoffAnchor(driver_tile, output_locals, anchor_tile, anchor_dst, prefix,
+        expansions_left, cancel, accept_prefix, &incoming, overshoot, 1);
+}
+// Prove one free JUMP from the mapped output to a distant DST.
+// Called by TraceRouteBackward::tryForwardJoin() when Backward has resolved the mapped driver's SRC.
+
 // Join a fixed output to the exact traced DST through free arcs or one eligible occupied Takeoff.
 // Called by TraceRouteBackward::tryForwardJoin(), backwards_resolve.cpp and checkDirectionPriority().
 bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
@@ -2147,46 +2208,14 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            const TakeoffPathAccept &accept_prefix,
                            BackwardResolveIndex *incoming, RouteOvershoot overshoot)
 {
+    if (!occupied_takeoff)
+        return searchFreeTakeoffAnchor(driver_tile, output_locals, anchor_tile, anchor_dst, prefix,
+            expansions_left, cancel, accept_prefix, incoming, overshoot,
+            10 * fastSearchStep(driver_tile.coord, anchor_tile.coord));
+
     if (!driver_tile.cb_type || !anchor_tile.cb_type ||
         anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
         return false;
-
-    if (!occupied_takeoff)
-    {
-        RouteEndpoints endpoint;
-        endpoint.search_cancel = cancel;
-        fpga::Tile *target[] = {&anchor_tile};
-        endpoint.terminal_tiles = target;
-        TraceRouteForward trace;
-        trace.docking = &endpoint;
-        trace.join_tile = &anchor_tile;
-        trace.join_dst = anchor_dst;
-        trace.join_incoming = incoming;
-        trace.overshoot = overshoot;
-        trace.accept_join = accept_prefix ? &accept_prefix : nullptr;
-        trace.engine = RouteSearchEngine::forward_join;
-        trace.max_hops = 10 * fastSearchStep(driver_tile.coord, anchor_tile.coord);
-        RouteDiagnostic diagnostic;
-        if (RouteCongestionTrace::current)
-        {
-            diagnostic.decisions = &RouteCongestionTrace::current->stream();
-            trace.diagnostic = &diagnostic;
-        }
-        bool joined = false;
-        visitSearchNodes(*driver_tile.cb_type, fpga::CB_NODE_LOCAL, output_locals, [&](int local)
-        {
-            if (!expansions_left || driver_tile.isPinNodeLeased(local))
-                return !expansions_left;
-            trace.max_expansions = expansions_left;
-            joined = trace.run(&driver_tile, fpga::CB_NODE_LOCAL, local, anchor_tile.coord);
-            expansions_left -= std::min(expansions_left, trace.expansions_used);
-            return joined;
-        });
-        if (joined)
-            prefix.insert(prefix.end(), std::make_move_iterator(trace.fragments.begin()),
-                          std::make_move_iterator(trace.fragments.end()));
-        return joined;
-    }
 
     driver_tile.cb_type->ensureDerivedMasks();
     const bool shared_anchor = RouteTileVisit::visits(anchor_tile) != 0;

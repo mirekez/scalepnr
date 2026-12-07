@@ -775,6 +775,13 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            BackwardResolveIndex *incoming = nullptr,
                            RouteOvershoot overshoot = {});
 
+// Prove a single free JUMP to an exact reverse DST on a distant Crossbar.
+// Called by TraceRouteBackward::tryForwardJoin() when an incoming SRC is on the mapped driver's Tile.
+bool fastSearchToDirectTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
+    fpga::Tile &anchor_tile, int anchor_dst, std::vector<fpga::Wire> &prefix,
+    size_t &expansions_left, const BackwardTakeoffCancel *cancel,
+    const TakeoffPathAccept &accept_prefix, BackwardResolveIndex &incoming, RouteOvershoot overshoot);
+
 // Exact physical predecessors for the numeric reverse trace.
 // Called by RouteEndpoints::TerminalSearch::enter() and RouteDesign::repairTaskGapsImpl(), with calls in
 // 6.1_close_nearby_gap.cpp, backwards_resolve.cpp and source_candidate_inputs.cpp.

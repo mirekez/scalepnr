@@ -34,6 +34,7 @@ set(routing_engine_cases
     3.17_replacement_uses_surviving_sibling
     3.18_replacement_checks_short_retained_origins
     3.19_replacement_skips_geometrically_unreachable_origins
+    3.20_reverse_grounding_keeps_sink_window
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff
@@ -41,8 +42,10 @@ set(routing_engine_cases
     4.5_prepared_takeoff_local_ownership
     4.6_fixed_takeoff_skips_disconnected_anchors
     4.7_backward_index_resolves_each_physical_source
+    4.8_fixed_takeoff_follows_long_direct_jump
     5.1_prove_preemption_replacements
     5.2_preemption_bounds_replacement_path_depth
+    5.3_preemption_preserves_typed_first_jump
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
