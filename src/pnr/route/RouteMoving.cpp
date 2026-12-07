@@ -2256,7 +2256,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             {
                 const bool bounded_driver_takeoff = starts_at_driver_outputs &&
                     (router.moving_trunks_stage || moving_fanout);
-                const bool bounded_retained_branch = !starts_at_driver_outputs && forward_expansion_limit;
+                const bool bounded_retained_branch = !starts_at_driver_outputs;
                 size_t first_landing_work = bounded_driver_takeoff || bounded_retained_branch || relocating_fanout
                     ? full_search_states_per_hop : 0;
                 if (remote_relocatable_takeoff)

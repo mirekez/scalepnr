@@ -99,6 +99,7 @@ void case756();
 void case757();
 void case758();
 void case759();
+void case761();
 void case81();
 void case82();
 void case83();
@@ -238,6 +239,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.57_moving_checks_later_retained_placement_branch", case757},
         Test{"7.58_moving_shares_work_during_fixed_sink_retrace", case758},
         Test{"7.59_moving_prunes_landings_outside_packing_extent", case759},
+        Test{"7.61_moving_bounds_placed_retained_departures", case761},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
