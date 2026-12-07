@@ -801,6 +801,7 @@ enum class RouteSearchEngine : std::size_t
     backward_join,
     moving_destination,
     moving_trunk,
+    preemption_replacement,
     count
 };
 
@@ -810,7 +811,7 @@ inline constexpr auto route_search_engine_count =
 inline constexpr std::array<std::string_view, route_search_engine_count>
     route_search_engine_names{"trace_backward", "trace_forward", "forward_join",
                               "backward_join",
-                              "moving_destination", "moving_trunk"};
+                              "moving_destination", "moving_trunk", "preemption_replacement"};
 
 using RouteSearchCounts = std::array<std::uint64_t, route_search_engine_count>;
 
@@ -824,7 +825,7 @@ inline std::array<std::atomic<std::uint64_t>, route_search_engine_count>
 // ForwardJoinSearch::visitBlockedJumps(), RouteRepair::visitGapHop(), RouteRepair::searchFromDriver(),
 // TraceRouteBackward::next(), TraceRouteForward::next(),
 // reverseFastSearchToAnchor(), dockPrivateInputInTile(), repairThroughContinuedTakeoff(), routeBackwardToTakeoff()
-// and visitTypedGroundingEntries().
+// and visitTypedGroundingEntries(), ReplacementDistances::measure() and proveReplacementSuffix().
 inline void countRouteSearchExpansion(RouteSearchEngine engine)
 {
     route_search_expansions[static_cast<std::size_t>(engine)].fetch_add(

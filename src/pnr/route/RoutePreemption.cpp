@@ -4265,7 +4265,9 @@ struct ReplacementDistances
     bool exhausted = false;
     bool measured = false;
 
-    explicit ReplacementDistances(Coord sink) : lowest(sink), highest(sink) {}
+    explicit ReplacementDistances(Coord sink) : lowest(sink), highest(sink)
+    {
+    }
     // Start the envelope of eligible replacement routes at the sink.
     // Called by replacePreemptionVictims() for each input pin.
 
@@ -4297,10 +4299,9 @@ struct ReplacementDistances
         return exhausted ? std::numeric_limits<size_t>::max() : complete_layers;
     }
 
-    // Measure the reachable reverse component inside the replacement corridor under the prospective leases.
-    // Called by proveReplacementSuffix() when the shallow search needs to deepen.
     void measure(RouteDesign &router, ReplacementEndpoint finish, const RouteMasksByTile &released,
-                 const RouteMasksByTile &reserved, absl::FunctionRef<bool()> stopped)
+                 const RouteMasksByTile &reserved, const NodeMask &terminal_reservations,
+                 absl::FunctionRef<bool()> stopped)
     {
         measured = true;
         auto &device = Device::current();
@@ -4308,6 +4309,8 @@ struct ReplacementDistances
         std::vector<BackwardResolveKey> layer, next_layer;
         const auto available = [&](const Tile &tile, CBNodeNameType type, int node)
         {
+            if (type == CB_NODE_JOINT && tile.coord == finish.tile && terminal_reservations.testBit(node))
+                return false;
             if (const auto added = reserved.find(tile.coord);
                 added != reserved.end() && added->second[type].testBit(node))
                 return false;
@@ -4334,6 +4337,7 @@ struct ReplacementDistances
             if (explored == work_limit)
                 return true;
             ++explored;
+            countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
             if (type == CB_NODE_DST)
                 next_layer.push_back({tile.coord.x, tile.coord.y, node});
             return CrossbarTraversal::predecessors(*tile.cb_type, type, node,
@@ -4368,6 +4372,8 @@ struct ReplacementDistances
             }
         }
     }
+    // Measure reverse reachability under the projected leases within the retained corridor.
+    // Called by proveReplacementSuffix() after a failed local Grounding or a shallow trace.
 };
 
 static Wire replacementEdge(ReplacementEndpoint from, ReplacementEndpoint to)
@@ -4464,6 +4470,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             return false;
         }
         ++states;
+        countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
         if (at == last)
             return combinatorialRouteVisitsValid(path);
         auto *tile = device.getTile(at.tile.x, at.tile.y);
@@ -4586,6 +4593,19 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     };
     // Trace eligible JUMPs under the predicted occupancy and record only the accepted suffix.
     // Called at the retained prefix and recursively for each resolved departure.
+    if (first.tile == last.tile)
+    {
+        bool cutoff = false;
+        if (trace(trace, first, 0, cutoff))
+            return true;
+        if (stopped())
+            return false;
+        if (!distances.measured)
+            distances.measure(router, last, released, reserved, terminal_reservations, stopped);
+        if (distances.minimum(first) == std::numeric_limits<size_t>::max())
+            return false;
+    }
+
     const size_t depth = 10 * fastSearchStep(first.tile, last.tile);
     bool first_pass = true;
     return iterativeFastSearch(first.tile, last.tile, depth, [&](size_t limit, bool &cutoff)
@@ -4595,7 +4615,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         for (size_t hops = first_limit; hops <= limit; ++hops)
         {
             if (hops > 2 && !distances.measured)
-                distances.measure(router, last, released, reserved, stopped);
+                distances.measure(router, last, released, reserved, terminal_reservations, stopped);
             cutoff = false;
             if (trace(trace, first, hops, cutoff))
                 return true;

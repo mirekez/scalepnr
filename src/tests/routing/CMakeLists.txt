@@ -24,6 +24,7 @@ set(routing_engine_cases
     3.12_reverse_grounding_checks_both_short_windows
     3.13_reverse_grounding_through_local_transit
     3.14_replacement_skips_equivalent_joint_chains
+    3.15_replacement_rejects_unreachable_local_arrival
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff
