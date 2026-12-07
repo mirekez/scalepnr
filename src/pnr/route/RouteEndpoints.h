@@ -590,7 +590,14 @@ struct RouteEndpoints
     SinkProbe sink;
     LocalTerminalProbe local_terminal;
     BlockedArrivalProbe blocked_arrival;
-    enum class ApproachResult { continue_trace, connected, failed, budget_exhausted };
+    enum class ApproachResult
+    {
+        continue_trace,
+        connected,
+        failed,
+        anchor_budget_exhausted,
+        budget_exhausted,
+    };
     // An eligible fixed arrival hands the rest of the trace to RouteEndpoints.
     std::function<ApproachResult(fpga::Tile &, fpga::CBNodeNameType, int,
                        std::vector<fpga::Wire> &)> approach;

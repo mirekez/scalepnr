@@ -67,6 +67,8 @@ already reached by the first direction.
   proved during placement. Reconnect other connections affected by the relocation
   through recursive calls before returning. An input may use a completed
   sibling's Grounding and lease a different LOCAL on the same Crossbar.
+  Moving Trunks also checks driver placements on the sink Crossbar for
+  a free path from the output LOCAL to the input LOCAL before preemption.
   When an enclosing move holds a sink within five Tiles of its mapped driver,
   a free first JUMP can land one Tile beyond the overshoot limit if one free
   return JUMP reaches the sink Crossbar and Grounding completes there.
@@ -81,6 +83,10 @@ already reached by the first direction.
   a sink placement and when retracing it.
   Apply the per-departure allowance to retained branches in ordinary placed
   Moving traces as well, so a first JUMP leaves work for the other departures.
+  JOINT alternatives and depth passes to the same first JUMP share its
+  allowance for that search root. When every retained start is remote and
+  the Fanout can relocate, use the initial placement allowance for the
+  placed trace before proceeding to relocation.
   After the initial open placement scan fails, a full placement root tries
   up to eight JUMPs before its deeper pass, using the same state and time
   allowance for both depths.
@@ -147,15 +153,21 @@ points in a Fanout attempt. Each fixed-endpoint approach can spend up to one
 hop's expansion allowance. The scheduled Fanouts stage tries up to 64
 branch and target pairs per attempt before deferral to Moving destinations.
 A Moving connection with fixed endpoints shares the same allowance across its
-Grounding probes within its retained tree. Once an approach exhausts it, the
-forward search from those branch points ends. An eligible occupied Grounding
-proof can use the states reserved for it after the free probes spend their share.
+Grounding probes within its retained tree. Each forward start receives an
+equal share of the work left for the untried branches. Hitting that share
+ends the forward trace from the current branch. Unused work carries
+forward to the remaining branches. An eligible occupied Grounding proof can
+use the states reserved for it after the free probes spend their share.
 A free DST followed by an occupied Grounding JOINT can also trace back through
 free JUMPs and typed Crossbar arcs to a retained branch. The branch and every
 displaced owner's complete route are proved before the JOINT is reassigned.
 Each reverse JUMP narrows the retained origins that can reach the sink within
 the forward overshoot limit. Stop following a JUMP when those bounds exclude
 every retained origin.
+When a sink placement requires an occupied Takeoff, Moving proves the complete
+request and every affected owner's replacement before selecting that placement.
+It checks the Takeoff again at the fixed placement and tries the next candidate
+if the replacement cannot be made.
 A second Takeoff from the
 driver's existing output has its own Grounding allowance and can still
 complete the Fanout before Moving considers relocation. Each first landing
@@ -176,6 +188,9 @@ after exhausting the sink's reverse component with no path to a branch.
 The component includes eligible occupied compact Grounding entries.
 With preemption disabled, a completed component that reaches neither a
 branch nor the mapped driver lets Moving proceed directly to sink relocation.
+An incomplete prefix may end at a free arrival. If the arrival is occupied,
+Moving keeps it only when its registered owners share the prefix's physical
+driver. Otherwise Moving considers the earlier source-connected branches.
 During Moving, the placed trace returns to its parent frame when Grounding
 fails within five Tiles of every mapped sink.
 The Moving destination placement scan and the fresh forward search to a
@@ -335,7 +350,9 @@ If an owner cannot be reconnected during a held trunk search, keep its route
 and continue searching from the same placements. Skip the complete rejected
 path and charge the new search to the remaining held Takeoff allowance.
 If a recursive input holds its sink in place, a newly packed driver also tries
-other paths from its selected placement before trying another placement. The
+other paths from its selected placement before trying another placement. A
+failed fixed retrace rejects that driver position and leaves any remaining
+placement search work available to the same Moving call. The
 placement scan and fixed retrace each keep their own free and occupied
 search allowances across driver placements for the same sink. A new sink
 placement starts new allowances because it exposes different Grounding.

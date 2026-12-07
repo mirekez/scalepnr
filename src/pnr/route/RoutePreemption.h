@@ -639,6 +639,12 @@ namespace pnr
 
 struct RouteDesign;
 
+// Check whether every owner can be reconnected while the requester uses the contested nodes.
+// Called by RouteDesign::sinkMoving() during the uncommitted placement search.
+bool provePreemptionReplacements(RouteDesign &router,
+    const std::vector<fpga::RouteCutNode> &cuts, std::span<const fpga::Wire> requester,
+    bool diagnose);
+
 // Diagnostic history, not an eligibility policy. Grounding/takeoff can displace
 // transit, but cannot displace another endpoint. Route names are not resources.
 using PreemptionBlockers =

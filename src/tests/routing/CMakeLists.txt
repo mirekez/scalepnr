@@ -99,6 +99,8 @@ set(routing_engine_cases
     7.60_moving_checks_short_placements_first
     7.61_moving_bounds_placed_retained_departures
     7.62_moving_grounds_held_sink_after_long_jump
+    7.63_moving_rejects_foreign_prefix_arrival
+    7.64_moving_shares_grounding_between_branches
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -127,6 +129,8 @@ set(routing_engine_cases
     8.27_moving_rejects_out_of_bounds_driver_placement
     8.28_moving_relocated_driver_tries_other_grounding
     8.29_moving_retries_held_input_after_refused_preemption
+    8.30_moving_places_driver_on_sink_crossbar
+    8.31_moving_tries_next_driver_position_after_retrace_failure
     8.32_moving_remote_trunk_leaves_work_for_driver_move
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const

@@ -100,7 +100,7 @@ static void checkRetainedGroundingLimit()
     const auto takeoff = mesh.line({source, driver_relay, sink}, output_local, input_local, 1);
     mesh.jump(far_branch, branch_relay, landing_node);
     Route later_branch{mesh.jump(branch_relay, sink, landing_node, 35, 2)};
-    mesh.ground(later_branch, sink, 35);
+    mesh.ground(later_branch, sink, 35, secondary_local);
 
     constexpr int first_arrival = 100, lanes = 12, decoy_dst = 70;
     mesh.jump({9, 5}, sink, first_arrival, decoy_dst, 3);
@@ -112,6 +112,9 @@ static void checkRetainedGroundingLimit()
                                         first_arrival + lane, first_arrival + lane, lane);
             for (int entry = 0; entry < lanes; ++entry)
                 mesh.arc({x, 5}, CB_NODE_DST, first_arrival + entry, CB_NODE_SRC, edge.jump);
+            if (lane == 0)
+                for (int joint = 240; joint < 640; ++joint)
+                    mesh.arc({x, 5}, CB_NODE_JOINT, joint, CB_NODE_SRC, edge.jump);
         }
     mesh.finalize();
     mesh.store(seed, trunk);
@@ -121,6 +124,13 @@ static void checkRetainedGroundingLimit()
     require(pnr::route_detail::traceMovingConnection(router, branch, true,
                 pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
             "retained Grounding exhausted its allowance and skipped a free second Takeoff");
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &decision)
+    {
+        return decision.contains("CONNECTION_END phase=retained_tree") &&
+               decision.contains("docking_left=0") && decision.contains("success=false");
+    }), "the retained trace did not exhaust its Grounding allowance before the driver probe");
+    // Match the event showing that the fallback was needed after the retained Grounding limit.
+    // Called by any_of() for each decision recorded during this route.
     expectPath(mesh.route(seed), trunk);
     expectPath(mesh.route(branch), takeoff);
     mesh.audit();
