@@ -10413,7 +10413,15 @@ bool RouteDesign::driverMoving(
         {
             if (!route_stage_failed)
                 rollback_route_first_move();
-            return fail("fixed driver routing failed after selecting placement");
+            if (stop_backward())
+                return fail("fixed driver routing failed after selecting placement");
+            // The rejected position is already recorded. Try the remaining
+            // positions with the search work left for this sink.
+            logRouteTaskDecision("source.fixed_retrace_reject", task,
+                                 "fixed route failed at the selected driver position");
+            rejected_routes.clear();
+            rejected_grounding_cuts.clear();
+            continue;
         }
         bool leased = false;
         do
