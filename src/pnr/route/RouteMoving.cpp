@@ -7725,6 +7725,9 @@ bool RouteDesign::routeWithDriverMoving(
     bool driver_moved = false;
     std::vector<RouteTask> displaced_outputs;
     const bool allow_sink_move = parent_failure == nullptr && !fixed_endpoints;
+    bool try_held_takeoff = !fixed_endpoints && task.from &&
+        !moving_input_cells.contains(movingSourcePlacementOwner(task.from)) &&
+        sourceTreeHasCompleteExit(*task.from, task.from_port);
     if (!source_moved)
         source_moved = &driver_moved;
     *source_moved = false;
@@ -7734,7 +7737,19 @@ bool RouteDesign::routeWithDriverMoving(
         MovedRouteConnections connections;
         completed = driverMoving(
             task, fail_reason, released_prefixes, &moved_driver, candidate_retryable,
-            sink_move, connections, recursive_input_failure, allow_sink_move, fixed_endpoints);
+            sink_move, connections, recursive_input_failure,
+            allow_sink_move && !try_held_takeoff, fixed_endpoints || try_held_takeoff);
+        if (try_held_takeoff)
+        {
+            // A new branch can reach the placed driver without disturbing its existing tree.
+            // Try relocation only after the held Takeoff search has finished.
+            try_held_takeoff = false;
+            if (!completed && !routeStageSearchCancelled())
+            {
+                fail_reason->clear();
+                continue;
+            }
+        }
         *source_moved |= moved_driver;
         if (completed && connections.trigger_net)
         {

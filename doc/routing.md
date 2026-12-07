@@ -46,8 +46,9 @@ already reached by the first direction.
   ordinary allowance for the first free pass and reserve another when
   occupied Takeoff is eligible.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
-  along the backward trace for an unfixed driver. The first pass selects a
-  placement and releases its trial path. A fresh search routes the selected
+  along the backward trace for an unfixed driver. A driver with a completed
+  tree first tries the new connection from its current placement. The relocation
+  pass selects a placement and releases its trial path. A fresh search routes the selected
   fixed endpoint. The fixed sink trace uses at most the hop count already
   proved during placement. Reconnect other connections affected by the relocation
   through recursive calls before returning. An input may use a completed
