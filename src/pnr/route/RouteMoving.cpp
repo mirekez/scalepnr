@@ -5292,6 +5292,8 @@ bool RouteDesign::sinkMoving(
             docking.search_cancel = &move_search_cancelled;
             docking.inspect_ineligible_arrivals = !fixed_sink;
             docking.terminal_tiles = fixed_targets;
+            if (fixed_sink)
+                docking.fixed_sink_position = aim;
             docking.sink_probe_runs_nested_work = true;
             auto placement_resource = [&](const Tile &resource)
             {
@@ -5347,7 +5349,7 @@ bool RouteDesign::sinkMoving(
                 }
 
                 auto deeper = run(hop_limit, aim);
-                // The original heading can reach this same placement from a different exit.
+                // The original heading can reorder exits within the placed sink's bounds.
                 if (fixed_sink && !deeper.success && !deeper.cancelled && old_coord != aim)
                 {
                     auto alternate = run(hop_limit, old_coord);
@@ -5419,6 +5421,8 @@ bool RouteDesign::sinkMoving(
                 }};
                 suffix_docking.search_cancel = &move_search_cancelled;
                 suffix_docking.placement_allowed = docking.placement_allowed;
+                suffix_docking.terminal_tiles = docking.terminal_tiles;
+                suffix_docking.fixed_sink_position = docking.fixed_sink_position;
                 suffix_docking.sink_probe_runs_nested_work = true;
                 TraceRouteForward suffix;
                 suffix.docking = &suffix_docking;
@@ -5428,13 +5432,13 @@ bool RouteDesign::sinkMoving(
                 suffix.max_hops = std::min<size_t>(suffix_limit,
                     2 * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS));
                 const bool found = suffix.run(&landing, fpga::CB_NODE_DST, takeoff.jump.dst,
-                                              aim, 1);
+                                              aim, 1, false, 0, &takeoff.jump.from);
                 work_left -= suffix.expansions_used;
                 forward.expanded += suffix.expanded;
                 terminal = std::move(suffix.fragments);
                 return found;
             };
-            // Give an occupied Takeoff's exact landing one hop's work from the shared allowance.
+            // Give the occupied landing one hop's work within the original Takeoff's bounds.
             // Called by find_takeoff() after direct destination placement exhausts.
 
             auto find_takeoff = [&](const RouteStartNodes &starts, size_t *suffix_work_left = nullptr)
@@ -6037,6 +6041,14 @@ bool RouteDesign::sinkMoving(
         const bool starts_at_source = active_starts == &source_starts;
         const bool retains_trigger =
             !starts_at_source && anchor_retains_trigger[forward.anchor];
+        // A typed Takeoff needs the mapped output pin before its first arc can lease a node.
+        if (starts_at_source && !forward.fragments.empty() &&
+            forward.fragments.front().type == Wire::WIRE_ROUTE_EDGE &&
+            forward.fragments.front().from_node_type == fpga::CB_NODE_LOCAL)
+        {
+            prependSourceEndpoint(forward.fragments, *route_task.from, route_task.from_port);
+        }
+
         size_t rejected_fragment = forward.fragments.size();
         std::string_view failed_check = "route lease";
         const bool leased = [&]
