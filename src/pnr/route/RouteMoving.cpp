@@ -2047,8 +2047,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const bool has_relocation_fallback =
         (router.moving_trunks_stage && !isIOBEndpoint(*task.from)) ||
         (forward_probe != MovingForwardProbe::normal && !protected_endpoint);
-    const bool relocating_fanout = task.fanout && has_relocation_fallback && !protected_endpoint &&
+    const bool moving_fanout = task.fanout &&
         router.route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX;
+    const bool relocating_fanout = moving_fanout && has_relocation_fallback && !protected_endpoint;
     const size_t forward_expansion_limit = has_relocation_fallback || protected_endpoint
         ? moving_trace_budget : 0;
     size_t forward_expansions_left = forward_expansion_limit;
@@ -2096,8 +2097,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const bool top_level_trunk = !task.fanout &&
             router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
             (!router.active_route_request || !router.active_route_request->previous);
-        const bool placed_takeoff = has_relocation_fallback && !protected_endpoint &&
+        const bool driver_takeoff =
             starts.size() == 1 && std::get<2>(starts.front()) == fpga::CB_NODE_LOCAL;
+        const bool placed_takeoff = has_relocation_fallback && !protected_endpoint && driver_takeoff;
         const bool short_trunk_takeoff = placed_takeoff && top_level_trunk &&
             withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
                                fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
@@ -2213,7 +2215,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             else
             {
                 const size_t first_landing_work =
-                    (placed_takeoff && top_level_trunk) || relocating_fanout
+                    (placed_takeoff && top_level_trunk) || relocating_fanout ||
+                    (moving_fanout && driver_takeoff)
                     ? full_search_states_per_hop : 0;
                 auto deeper = routeForwardToPlacement(
                     starts, docking, remaining,
@@ -8240,6 +8243,7 @@ bool RouteDesign::driverMoving(
     // successful child moves and try another parent position, never an input
     // proof.
     const bool retrying_parent_placement = !recursive_input_failure.empty();
+    const bool can_move_sink = allow_sink_move && !active_driver && !retrying_parent_placement;
     for (;;)
     {
         // A nested input can legalize this output through a passthrough.
@@ -9115,7 +9119,7 @@ bool RouteDesign::driverMoving(
         };
         search_trunk(false);
         placement_fragments = backward_route.fragments.size();
-        if (allow_sink_move && !active_driver && !backward_route.success && !retrying_parent_placement &&
+        if (can_move_sink && !backward_route.success &&
             !routeStageSearchCancelled() &&
             moveTrunkSink(*this, task, sink_move))
             continue;
@@ -9326,6 +9330,11 @@ bool RouteDesign::driverMoving(
 
             if (!lease_trunk())
             {
+                // A rejected replacement leaves the Grounding owner in place.
+                // Moving the sink can expose a different terminal for this driver.
+                if (replacement_rejected && can_move_sink && !routeStageSearchCancelled() &&
+                    moveTrunkSink(*this, task, sink_move))
+                    continue;
                 return fail(
                     "proven backward trunk could not be committed in place");
             }

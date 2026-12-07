@@ -96,7 +96,9 @@ A Moving connection with fixed endpoints shares the same allowance across its
 Grounding probes within its retained tree. Once an approach exhausts it, the
 forward search from those branch points ends. A second Takeoff from the
 driver's existing output has its own Grounding allowance and can still
-complete the Fanout before Moving considers relocation. Direct terminal
+complete the Fanout before Moving considers relocation. Each first landing
+from the mapped driver has one hop's expansion allowance in Moving
+destinations, including when a parent move holds the sink. Direct terminal
 connections are checked before a reverse probe. A recursive input with a
 protected driver and a displaced output with a protected sink use the bounded
 placed forward allowance so the parent can try another placement. A protected
@@ -111,7 +113,8 @@ fails within five Tiles of every mapped sink.
 When a Moving destination is already packed and the search stays forward,
 the root bounds JUMPs by STEP and increases the depth only after checking
 the exits at that limit. Use the mapped Crossbar for the target when there
-is a single mapping.
+is a single mapping. The placement scan checks each candidate's path against
+the same five-Tile overshoot bounds before trying its Grounding.
 For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
 two more physical JUMPs from an arrival six to ten Tiles from the sink.
 The first JUMP can exceed the usual five-Tile margin for this short proof.
@@ -576,6 +579,8 @@ starts.
 2. Check Grounding at the old sink position. If there is no legal reverse
    ingress there, check nearby sink positions in square spiral order. Move to
    the first position with a legal packing and Grounding entry.
+   Resume that sink scan if the placed driver's chosen Grounding needs a
+   preemption whose replacement proof fails.
    Trace backward from the mapped input through the numeric incoming index. Prioritize the angle toward the old source, then shorter hops within
    the same direction. Use existing numeric mappings, not wire-name lookups.
    A rejected packing location does not reject the routing node: continue

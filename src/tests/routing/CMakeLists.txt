@@ -73,6 +73,8 @@ set(routing_engine_cases
     7.44_moving_checks_placed_fanout_source
     7.45_moving_backtracks_from_failed_grounding
     7.46_moving_tries_later_retained_takeoff
+    7.47_moving_held_fanout_tries_later_driver_takeoff
+    7.48_moving_rejects_overshooting_placement_path
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -90,6 +92,7 @@ set(routing_engine_cases
     8.16_moving_trunks_try_takeoff_after_expensive_landing
     8.17_moving_trunks_prove_fixed_input_takeoff
     8.18_moving_trunks_retry_rejected_preemption
+    8.19_moving_trunks_move_sink_after_rejected_grounding
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

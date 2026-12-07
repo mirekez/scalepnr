@@ -79,6 +79,8 @@ void case743();
 void case744();
 void case745();
 void case746();
+void case747();
+void case748();
 void case81();
 void case82();
 void case83();
@@ -96,6 +98,7 @@ void case815();
 void case816();
 void case817();
 void case818();
+void case819();
 void case91();
 void case92();
 void case101();
@@ -189,6 +192,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.44_moving_checks_placed_fanout_source", case744},
         Test{"7.45_moving_backtracks_from_failed_grounding", case745},
         Test{"7.46_moving_tries_later_retained_takeoff", case746},
+        Test{"7.47_moving_held_fanout_tries_later_driver_takeoff", case747},
+        Test{"7.48_moving_rejects_overshooting_placement_path", case748},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
@@ -206,6 +211,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.16_moving_trunks_try_takeoff_after_expensive_landing", case816},
         Test{"8.17_moving_trunks_prove_fixed_input_takeoff", case817},
         Test{"8.18_moving_trunks_retry_rejected_preemption", case818},
+        Test{"8.19_moving_trunks_move_sink_after_rejected_grounding", case819},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
