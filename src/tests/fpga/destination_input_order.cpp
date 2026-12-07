@@ -85,8 +85,11 @@ void run(int mode) {
  // A wide free component of the earlier I0 driver is unchanged for every
  // rejected candidate. The local I5 driver can reject those candidates cheaply.
  std::vector<C> layers;
- // Keep the saturated case's row transitions within five Tiles of the target column.
- for(int y=4;y<8;++y)for(int x=wide_success?21:8;x<(wide_success?33:20);++x){layers.push_back({x,y});init(f,{x,y});}
+ const C component_start=wide_success?C{21,2}:C{8,4};
+ for(int y=component_start.y;y<component_start.y+4;++y)
+  for(int x=component_start.x;x<component_start.x+12;++x) {
+   layers.push_back({x,y});init(f,{x,y});
+  }
  const int lanes=bounded?256:32;
  for(int lane=0;lane<lanes;++lane)f.edge(wide_at,layers.front(),152,2048+lane,2048+lane,true);
  for(size_t k=0;k+1<layers.size();++k)for(int lane=0;lane<lanes;++lane)f.edge(layers[k],layers[k+1],2048+lane,2048+lane,2048+lane);
@@ -150,6 +153,13 @@ void run(int mode) {
    const auto&route=binding.owner->wires[binding.route_index];
    require(fpga::isRouteComplete(route) && route.front().from==binding.from->tile->cb_coord
            && route.back().from==binding.to->tile->cb_coord,"incident route retained stale placement endpoints");
+   if(net==wi && wide_success) {
+    auto next_layer=layers.begin();
+    for(const auto&wire:route)
+     if(next_layer!=layers.end() && wire.from!=wire.to && wire.to==*next_layer)
+      ++next_layer;
+    require(next_layer==layers.end(),"saturated input skipped the dense component");
+   }
   }
  }
  require(r.route_stats.preempt_success==0,"proof-order regression preempted another owner");

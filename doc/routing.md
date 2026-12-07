@@ -69,6 +69,9 @@ already reached by the first direction.
   2,000-state search before retrying with the normal root allowance. The free
   and occupied scans each stop opening new search roots after spending their
   own placement scan allowance.
+  After the immediate Grounding scan, give each start an initial allowance
+  divided across its first landings before the full pass, both when selecting
+  a sink placement and when retracing it.
   An unbound Fanout already
   scheduled in Moving destinations follows that queue when only its
   driver moves. A failed ordinary connection
@@ -80,6 +83,8 @@ already reached by the first direction.
   candidate leaves routes and leases intact. Continue through the
   requester's remaining candidates. Replacement search tries STEP depth
   passes and preserves stack space for unwinding the active typed path.
+  Alternate LOCAL or JOINT chains to the same SRC are needed only if a
+  failed candidate returns to their Crossbar.
 
 A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the
@@ -412,6 +417,11 @@ Fixed-endpoint traces check each JUMP's resolved Tile coordinates.
 On either axis a JUMP can end up to five Tiles outside the range between
 its departure and the target, and up to five Tiles outside the full trace's
 start-to-target range. This also bounds a series of small retreats.
+When the backward trace retries the old heading after installing a driver
+with one mapped Crossbar, it still uses that Crossbar for the JUMP bounds
+and physical depth limit.
+Before selecting a driver placement, Moving Trunks checks that the candidate
+Crossbar admits every JUMP of the traced suffix under these same bounds.
 Placement searches use the old coordinates to rank JUMPs while the new
 endpoint is still unknown. Direction reversal uses the same ordered routing nodes and typed
 Crossbar arcs as the rest of the search. The five-Tile distance triggers

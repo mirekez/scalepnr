@@ -7,6 +7,7 @@
 #include "TraceRouteCommon.h"
 
 #include <array>
+#include <optional>
 #include <ostream>
 #include <span>
 #include <vector>
@@ -29,6 +30,7 @@ struct TraceRouteBackward
     static constexpr int ROUTE_POS_TRANSIT = 1;
     const RouteEndpoints *docking = nullptr;
     std::span<const FixedDriverTakeoff> fixed_driver_tiles;
+    std::optional<fpga::Coord> fixed_driver_position;
     const RouteLandingOffsets *retained_anchors = nullptr;
     const TakeoffPathAccept *accept_route = nullptr;
     size_t *moving_work_left = nullptr;
@@ -226,6 +228,7 @@ struct TraceRouteBackward
               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
               size_t depth_limit, bool &cutoff, size_t *takeoff_work_left,
               const RetainedBounds *retained_bounds,
+              const RoutePlacementBounds *placement_bounds,
               BridgeTakeoffWork *bridge_work = nullptr);
 
     // Finish only at the driver on an occupied first jump.
@@ -236,6 +239,7 @@ struct TraceRouteBackward
                            BackwardTakeoffRoute &result,
                            const TerminalIngress &ingress,
                            RouteSearchBudget *probe_parent_budget,
+                           const RoutePlacementBounds *placement_bounds,
                            const BackwardResolveSource *known_source = nullptr);
 
     // Bind the attempt context once at RouteEndpoints's ingress boundary.
@@ -284,6 +288,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     const BackwardTerminalIngress *grounding = nullptr,
     const NodeMask &reserved_terminal_joints = {},
     size_t *takeoff_work_left = nullptr,
-    const TakeoffPathAccept &accept_route = {}, size_t *moving_work_left = nullptr);
+    const TakeoffPathAccept &accept_route = {}, size_t *moving_work_left = nullptr,
+    std::optional<fpga::Coord> fixed_driver_position = std::nullopt);
 
 } // namespace pnr

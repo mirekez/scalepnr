@@ -23,6 +23,7 @@ set(routing_engine_cases
     3.11_grounding_preserves_later_approach
     3.12_reverse_grounding_checks_both_short_windows
     3.13_reverse_grounding_through_local_transit
+    3.14_replacement_skips_equivalent_joint_chains
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff
@@ -85,6 +86,8 @@ set(routing_engine_cases
     7.54_moving_keeps_bounds_when_retrying_old_heading
     7.55_moving_leases_typed_driver_takeoff
     7.56_moving_keeps_bounds_after_occupied_takeoff
+    7.57_moving_checks_later_retained_placement_branch
+    7.58_moving_shares_work_during_fixed_sink_retrace
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -109,6 +112,8 @@ set(routing_engine_cases
     8.23_moving_scans_grounding_entries_before_deepening
     8.24_moving_grounds_occupied_takeoff_before_typed_chains
     8.25_moving_keeps_takeoff_bounds_through_grounding
+    8.26_moving_keeps_backward_bounds_when_retrying_old_heading
+    8.27_moving_rejects_out_of_bounds_driver_placement
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

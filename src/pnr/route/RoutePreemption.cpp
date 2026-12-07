@@ -4426,6 +4426,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     {
         RouteNodeMasks nodes;
         unsigned visits = 0;
+        size_t reentries = 0;
     };
     std::map<const Tile *, ActiveTile> active;
     const auto occupied = [&](Tile &tile, CBNodeNameType type)
@@ -4469,6 +4470,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         if (!tile || !tile->cb_type || at.node < 0)
             return false;
         auto &visit = active[tile];
+        if (visit.visits != 0)
+            ++visit.reentries;
         if (visit.visits == RouteTileVisit::limit || visit.nodes[at.type].testBit(at.node))
             return false;
         ++visit.visits;
@@ -4532,11 +4535,11 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         joints |= fpga::packedInputJointReservations(*tile);
         for (const auto &reservation : tile->input_local_reservations)
             locals.setBit(reservation.first);
-        bool visited_target = false;
+        bool retry_bridge = false;
         return pnr::fastSearch(*tile->cb_type, last.tile - at.tile, at.type, at.node,
             locals, joints, sources, [&](int src, const CrossbarPath *bridge)
             {
-                const size_t states_at_departure = states;
+                const size_t reentries_at_departure = visit.reentries;
                 Device::JumpTargetCursor cursor;
                 TileJumpTarget target;
                 while (!stopped() && device.nextJumpTarget(*tile, src, cursor, target))
@@ -4576,9 +4579,10 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                         visit.nodes[path[i].to_node_type].clearBit(path[i].to_node);
                     path.resize(size);
                 }
-                visited_target = states != states_at_departure;
+                // Another chain to this SRC can affect a suffix only if it uses this Crossbar again.
+                retry_bridge = visit.reentries != reentries_at_departure;
                 return false;
-            }, stopped, CrossbarTransit::all, [&] { return visited_target; });
+            }, stopped, CrossbarTransit::all, [&] { return retry_bridge; });
     };
     // Trace eligible JUMPs under the predicted occupancy and record only the accepted suffix.
     // Called at the retained prefix and recursively for each resolved departure.

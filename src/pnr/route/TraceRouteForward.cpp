@@ -159,32 +159,6 @@ void TraceRouteForward::rememberExhaustion(fpga::Coord coord,
         exhausted_hop = {coord, type, node, depth};
 }
 
-bool TraceRouteForward::PlacementBounds::narrow(fpga::Coord start, fpga::Coord from,
-                                                fpga::Coord to)
-{
-    const auto narrow_axis = [](int root, int departure, int landing,
-                                int &lower, int &upper)
-    {
-        if (landing > std::min(root, departure) + route_overshoot_tiles)
-            lower = std::max(lower, landing - route_overshoot_tiles);
-        if (landing < std::max(root, departure) - route_overshoot_tiles)
-            upper = std::min(upper, landing + route_overshoot_tiles);
-        return lower <= upper;
-    };
-    return narrow_axis(start.x, from.x, to.x, minimum.x, maximum.x) &&
-           narrow_axis(start.y, from.y, to.y, minimum.y, maximum.y);
-}
-// Intersect the possible target coordinates with the bounds imposed by one JUMP.
-// Called by TraceRouteForward::next() for each landing in a placement scan.
-
-bool TraceRouteForward::PlacementBounds::contains(fpga::Coord tile) const
-{
-    return minimum.x <= tile.x && tile.x <= maximum.x &&
-           minimum.y <= tile.y && tile.y <= maximum.y;
-}
-// Check whether this Tile can Ground the path the placement scan has traced.
-// Called by TraceRouteForward::next() before a terminal probe.
-
 struct TraceRouteForward::TakeoffDistances
 {
     absl::flat_hash_map<BackwardResolveKey, size_t, BackwardResolveKeyHash> hops;
@@ -302,7 +276,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         depth_target = {tile->coord.x <= last_x / 2 ? last_x : 0,
                         tile->coord.y <= last_y / 2 ? last_y : 0};
     }
-    PlacementBounds all_placements{{0, 0}, {last_x, last_y}};
+    RoutePlacementBounds all_placements{{0, 0}, {last_x, last_y}};
     const auto *placement_bounds = docking->placement_allowed && docking->terminal_tiles.empty()
         ? &all_placements : nullptr;
     // A suffix from an occupied Takeoff already crossed its first JUMP.
@@ -386,7 +360,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                              size_t depth, size_t same_tile_depth,
                              RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
                              bool &cutoff, bool terminal_only, size_t first_landing_work,
-                             const PlacementBounds *placement_bounds,
+                             const RoutePlacementBounds *placement_bounds,
                              const TakeoffDistances *takeoff_distances)
 {
     if (!RouteSearchBudget::enterSearch(net_budget))
@@ -573,7 +547,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                 pass_cutoff = true;
                 continue;
             }
-            PlacementBounds landing_bounds;
+            RoutePlacementBounds landing_bounds;
             if (placement_bounds)
             {
                 landing_bounds = *placement_bounds;
