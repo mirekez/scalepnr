@@ -2617,6 +2617,9 @@ void moving_destination_commits_forward_grounding(
     for (int x : {1, 2, 3, 4})
         if (x != 1 || at_root)
             mesh.tile(x).tile_type = &resource;
+    // Keep the nonpacking arrival at x1 inside the replay's packing extent.
+    if (replay)
+        mesh.tile(0).tile_type = &resource;
     Referable<rtl::Module> parent;
     Referable<rtl::Module> primitive;
     primitive.is_blackbox = true;

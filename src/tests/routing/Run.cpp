@@ -7,6 +7,7 @@ namespace routing_engines
 {
 void case11();
 void case12();
+void case12BridgeDepth();
 void case12Detour();
 void case12RootTimeout();
 void case13();
@@ -146,6 +147,7 @@ void runRoutingEngineRegression(std::string_view name)
     static constexpr std::array cases{
         Test{"1.1_start_from_local_also_preemption", case11},
         Test{"1.2_trace_backward", case12},
+        Test{"1.2_trace_backward_bridge_depth", case12BridgeDepth},
         Test{"1.2_trace_backward_detour", case12Detour},
         Test{"1.2_trace_backward_root_timeout", case12RootTimeout},
         Test{"1.3_trace_backward_moving_source", case13},

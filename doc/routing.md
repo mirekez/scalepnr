@@ -48,6 +48,8 @@ already reached by the first direction.
   Grounding and Takeoff check packed input reservations and numeric leases.
   Reverse transit checks a blocked DST once for a given SRC. Other JOINT
   chains to that DST can matter once the search has tried continuing from it.
+  At the current hop limit, one bridge to a free transit DST is enough to
+  request a deeper pass. Endpoint checks can still try alternate bridges.
   A fixed I/O driver participates through the LOCAL mapped to its existing site.
   One forward Takeoff approach can use up to one hop's search allowance.
   With one mapped driver Crossbar, alternate LOCAL and JOINT chains from the
