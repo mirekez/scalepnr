@@ -23,8 +23,19 @@ static void checkHeldTakeoffAllowance(bool has_later_takeoff)
         for (int from = 0; from < 4; ++from)
             for (int to = 0; to < 4; ++to)
                 mesh.jump(lane_path[hop - 1], lane_path[hop], 70 + from, 70 + to, to);
+    // Every lane reaches the same Crossbar four times before it can enter a Grounding route.
+    constexpr Coord repeated{10, 7};
+    constexpr std::array turns{Coord{10, 8}, Coord{11, 7}, Coord{10, 6}};
+    constexpr int first_visit = 90;
     for (int lane = 0; lane < 4; ++lane)
-        mesh.arc(lane_path.back(), CB_NODE_DST, 70 + lane, CB_NODE_LOCAL, 181 + lane);
+        mesh.jump(lane_path.back(), repeated, 70 + lane, first_visit);
+    for (size_t visit = 0; visit < turns.size(); ++visit)
+    {
+        const int inbound = first_visit + static_cast<int>(2 * visit);
+        mesh.jump(repeated, turns[visit], inbound, inbound + 1);
+        mesh.jump(turns[visit], repeated, inbound + 1, inbound + 2);
+    }
+    constexpr int fourth_visit = first_visit + static_cast<int>(2 * turns.size());
 
     for (int row : {5, 6})
         for (int lane = 0; lane < (has_later_takeoff ? (row == 5 ? 10 : 0) : 12); ++lane)
@@ -32,6 +43,7 @@ static void checkHeldTakeoffAllowance(bool has_later_takeoff)
             const int anchor_dst = 100 + lane;
             const int terminal_dst = anchor_dst + (row - 5) * 12;
             mesh.jump(driver, {9, row}, unmapped_output, anchor_dst, lane, true);
+            mesh.jump(repeated, {9, row}, fourth_visit, anchor_dst, lane);
             mesh.jump({9, row}, {14, row}, anchor_dst, anchor_dst, lane);
             mesh.jump({14, row}, sink, anchor_dst, terminal_dst, lane);
             mesh.arc(sink, CB_NODE_DST, terminal_dst, CB_NODE_LOCAL, input_local);
@@ -75,7 +87,7 @@ static void checkHeldTakeoffAllowance(bool has_later_takeoff)
             "the failed held proof changed endpoint placements or queued work");
     mesh.audit();
 }
-// Check the work limit with disconnected Grounding and with a later free Takeoff.
+// Check the work limit with Grounding that exceeds the Tile visit limit and with a later free Takeoff.
 // Called by case821() for the two endpoint fixtures.
 // The loops add each lane's physical JUMPs and terminal arcs to separate Crossbars.
 

@@ -105,6 +105,7 @@ struct TraceRouteForward
     size_t max_hops = std::numeric_limits<size_t>::max();
     const fpga::Tile *join_tile = nullptr;
     int join_dst = -1;
+    BackwardResolveIndex *join_incoming = nullptr;
     const TakeoffPathAccept *accept_join = nullptr;
     NodeMask root_exclusions;
     NodeMask root_tried;
@@ -247,12 +248,14 @@ struct TraceRouteForward
     // Trace one physical hop through an available LOCAL or JOINT chain.
     // Called by TraceRouteForward::next() and TraceRouteForward::run().
     using ReentryCounts = absl::flat_hash_map<const fpga::Tile *, size_t>;
+    struct TakeoffDistances;
     bool next(fpga::Coord start, fpga::Coord aim, size_t &queued, ReentryCounts &reentries,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,
               RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
               bool &cutoff, bool terminal_only = false, size_t first_landing_work = 0,
-              const PlacementBounds *placement_bounds = nullptr);
+              const PlacementBounds *placement_bounds = nullptr,
+              const TakeoffDistances *takeoff_distances = nullptr);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.

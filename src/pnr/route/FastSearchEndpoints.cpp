@@ -2043,14 +2043,15 @@ ReverseJoinResult fastSearchToGroundingAnchor(fpga::Tile &anchor_tile, int ancho
     return result;
 }
 
-// Dock a fixed output to the exact traced DST through free arcs or one eligible occupied Takeoff.
+// Join a fixed output to the exact traced DST through free arcs or one eligible occupied Takeoff.
 // Called by TraceRouteBackward::tryForwardJoin(), backwards_resolve.cpp and checkDirectionPriority().
 bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_locals,
                            fpga::Tile &anchor_tile, int anchor_dst,
                            std::vector<fpga::Wire> &prefix, size_t &expansions_left,
                            const BackwardTakeoffCancel *cancel,
                            const FixedTakeoffPreemptionProbe &occupied_takeoff,
-                           const TakeoffPathAccept &accept_prefix)
+                           const TakeoffPathAccept &accept_prefix,
+                           BackwardResolveIndex *incoming)
 {
     if (!driver_tile.cb_type || !anchor_tile.cb_type ||
         anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
@@ -2066,6 +2067,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
         trace.docking = &endpoint;
         trace.join_tile = &anchor_tile;
         trace.join_dst = anchor_dst;
+        trace.join_incoming = incoming;
         trace.accept_join = accept_prefix ? &accept_prefix : nullptr;
         trace.engine = RouteSearchEngine::forward_join;
         trace.max_hops = 10 * fastSearchStep(driver_tile.coord, anchor_tile.coord);

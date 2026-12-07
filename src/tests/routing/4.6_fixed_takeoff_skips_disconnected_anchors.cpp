@@ -243,11 +243,45 @@ static void checkPredecessorOutsideTakeoffBounds()
 // Reject an anchor whose only physical predecessor lies beyond the forward search bounds.
 // Called by case46() before joining the adjacent anchor with a viable predecessor.
 
+static void checkExactTakeoffPrunesUnreachableArrivals()
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{2, 4}, sink{5, 4};
+    constexpr std::array detour{Coord{3, 4}, Coord{4, 4}, Coord{4, 3},
+                                Coord{3, 3}, Coord{2, 3}, Coord{1, 3}};
+    constexpr int first_dst = 90, lanes = 6;
+    mesh.jump(driver, detour.front(), output_local, first_dst, 0, true);
+    for (size_t i = 1; i < detour.size(); ++i)
+        for (int arrival = first_dst; arrival < first_dst + lanes; ++arrival)
+            for (int lane = 0; lane < lanes; ++lane)
+                mesh.jump(detour[i - 1], detour[i], arrival, first_dst + lane, lane);
+    const auto expected = mesh.line({driver, {2, 5}, {3, 5}, {4, 5}, {5, 5}, sink});
+    mesh.finalize();
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
+    const auto before = work(Engine::forward_join);
+    const auto result = pnr::traceBackwardToTakeoff(
+        mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
+        nullptr, nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1});
+    const auto expansions = work(Engine::forward_join) - before;
+    require(result.success && result.used_fixed_takeoff,
+            "the eastbound branches exhausted the Takeoff before the five-JUMP path: " +
+                std::to_string(expansions) + " states");
+    expectPath(result.fragments, expected);
+    mesh.audit();
+}
+// Find the exact DST without repeatedly exploring branches with no connection to it.
+// Called by case46() for a placed driver and a congested-style five-JUMP detour.
+// The decoy's physical lanes arrive at different nodes with their own onward arcs.
+
 void case46()
 {
     checkExactJumpBeforeShorterExits();
     checkPredecessorOutsideTakeoffBounds();
     checkTwoJumpsBeforeDeepDetour();
+    checkExactTakeoffPrunesUnreachableArrivals();
     using namespace fpga;
     Mesh mesh;
     const Coord source{2, 4}, relay{5, 4}, sink{8, 4};

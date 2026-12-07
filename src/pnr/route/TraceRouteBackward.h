@@ -197,7 +197,7 @@ struct TraceRouteBackward
     bool tryForwardJoin(fpga::Tile &anchor, int dst,
                         BackwardTakeoffRoute &result, const TerminalIngress &ingress,
                         size_t &remaining_expansions, size_t *takeoff_work_left,
-                        RouteSearchBudget *root_budget);
+                        RouteSearchBudget *root_budget, BackwardResolveIndex &index);
 
     // Recurse for one physical reverse hop, using direct inverse masks.
     // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().

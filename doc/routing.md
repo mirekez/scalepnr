@@ -38,6 +38,11 @@ already reached by the first direction.
   search forward from its output LOCAL to the exact DST reached by the backward trace.
   Try direct and two-JUMP paths to that DST before deeper Takeoff paths.
   Free Takeoff skips anchors whose physical ingress lies outside its overshoot bounds.
+  After the short search fails, use the complete incoming JUMP index to count
+  the minimum remaining JUMPs from possible arrivals. Use current Crossbar
+  leases and the same overshoot bounds in both directions. Skip an arrival when its
+  remaining JUMPs exceed the current depth limit. Charge this work to the
+  same Takeoff allowance and keep enough states for the forward search.
   Grounding and Takeoff check packed input reservations and numeric leases.
   A fixed I/O driver participates through the LOCAL mapped to its existing site.
   One forward Takeoff approach can use up to one hop's search allowance.

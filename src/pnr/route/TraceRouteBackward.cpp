@@ -327,7 +327,8 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                                                const TerminalIngress &ingress,
                                                size_t &remaining_expansions,
                                                size_t *takeoff_work_left,
-                                               RouteSearchBudget *root_budget)
+                                               RouteSearchBudget *root_budget,
+                                               BackwardResolveIndex &index)
 {
     TakeoffPathAccept accept_prefix;
     if (accept_route)
@@ -356,7 +357,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             const RouteSearchBudget::Pause pause{root_budget};
             const bool joined = fastSearchToTakeoffAnchor(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,
-                remaining, docking->search_cancel, preempt, accept_prefix);
+                remaining, docking->search_cancel, preempt, accept_prefix, &index);
             const size_t used = allowance - remaining;
             remaining_expansions -= used;
             if (takeoff_work_left)
@@ -419,7 +420,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
 
     return false;
 }
-// Join an exact reverse DST from a fixed output within both Takeoff allowances.
+// Join an exact reverse DST from a fixed output, using the indexed incoming JUMPs in the forward search.
 // Called by TraceRouteBackward::next().
 // A fixed endpoint can expose different output LOCALs on several routing Tiles.
 
@@ -465,7 +466,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         });
         if (can_join && !RouteSearchBudget::expired(root_budget) &&
             tryForwardJoin(arrival_tile, arrival_dst, result, ingress, remaining_expansions,
-                           takeoff_work_left, root_budget))
+                           takeoff_work_left, root_budget, index))
             return true;
         if (remaining_expansions == 0 || docking->searchStopped())
         {
