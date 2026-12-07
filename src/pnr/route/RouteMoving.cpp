@@ -8268,6 +8268,7 @@ bool RouteDesign::driverMoving(
     // proof.
     const bool retrying_parent_placement = !recursive_input_failure.empty();
     const bool can_move_sink = allow_sink_move && !active_driver && !retrying_parent_placement;
+    bool rejected_grounding_scan_exhausted = false;
     for (;;)
     {
         // A nested input can legalize this output through a passthrough.
@@ -9942,7 +9943,13 @@ bool RouteDesign::driverMoving(
                 rollback_route_first_move();
             // A failed proof publishes no cuts. The placement is already on the tried list.
             if (replacement_rejected && !route_stage_failed && !routeStageSearchCancelled())
+            {
+                // Another driver placement can still depend on this occupied Grounding.
+                // Try a different sink placement after restoring the driver and its leases.
+                if (occupied_grounding && can_move_sink && !rejected_grounding_scan_exhausted)
+                    rejected_grounding_scan_exhausted = !moveTrunkSink(*this, task, sink_move);
                 continue;
+            }
             return fail(
                 "proven backward trunk could not be committed after move");
         }
@@ -9989,7 +9996,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward through Grounding to a placed Takeoff or an allowed new driver placement.
+// Trace backward to a driver Takeoff and retry eligible sink Grounding after rejected preemption.
 // Called by RouteDesign::routeWithDriverMoving().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
