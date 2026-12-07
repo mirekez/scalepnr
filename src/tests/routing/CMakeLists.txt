@@ -98,6 +98,7 @@ set(routing_engine_cases
     8.18_moving_trunks_retry_rejected_preemption
     8.19_moving_trunks_move_sink_after_rejected_grounding
     8.20_moving_trunks_try_new_grounding_after_rejected_driver_move
+    8.21_moving_held_trunk_bounds_repeated_takeoffs
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

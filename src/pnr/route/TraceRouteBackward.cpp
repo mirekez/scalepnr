@@ -261,7 +261,8 @@ bool TraceRouteBackward::nearFixedDriver(const fpga::Tile &anchor) const
 
 bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                                                BackwardTakeoffRoute &result,
-                                               const TerminalIngress &ingress)
+                                               const TerminalIngress &ingress,
+                                               size_t *takeoff_work_left)
 {
     for (const auto &driver : fixed_driver_tiles)
     {
@@ -270,12 +271,17 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             continue;
         const auto search_from_driver = [&](const FixedTakeoffPreemptionProbe &preempt)
         {
-            constexpr size_t allowance = route_detail::full_search_states_per_hop;
+            constexpr size_t per_join = route_detail::full_search_states_per_hop;
+            const size_t allowance = takeoff_work_left ? std::min(*takeoff_work_left, per_join) : per_join;
+            if (!allowance)
+                return false;
             size_t remaining = allowance;
             const bool joined = fastSearchToTakeoffAnchor(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,
                 remaining, docking->search_cancel, preempt);
             const size_t used = allowance - remaining;
+            if (takeoff_work_left)
+                *takeoff_work_left -= used;
             result.expansions_used += used;
             if (auto *capture = RouteCongestionTrace::current)
                 capture->stream() << "FIXED_TAKEOFF_PROBE driver=(" << driver.tile->coord.x
@@ -284,7 +290,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                     << " preemption=" << static_cast<bool>(preempt) << " connected=" << joined << '\n';
             return joined;
         };
-        // Cap one exact Takeoff proof so the backward trace can reach later DSTs.
+        // Give the exact join one hop's work within any allowance shared by the held proof.
         // Called for the free and occupied approaches in tryForwardJoin().
         const bool free_takeoff = search_from_driver({});
         const auto &preempt = docking->fixed_takeoff_preemption;
@@ -335,7 +341,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
 
     return false;
 }
-// Switch to a forward search from each eligible fixed driver output to the exact DST.
+// Switch to a forward search from each eligible fixed driver output and charge the shared work.
 // Called by TraceRouteBackward::next().
 // A fixed endpoint can expose different output LOCALs on several routing Tiles.
 
@@ -346,7 +352,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               BackwardTakeoffRoute &result, bool &stopped,
                               const TerminalIngress &ingress, size_t depth,
                               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
-                              size_t depth_limit, bool &cutoff)
+                              size_t depth_limit, bool &cutoff, size_t *takeoff_work_left)
 {
     const RouteTileVisit visit{entering_tile ? &arrival_tile : nullptr};
     if (!visit.accepted)
@@ -372,7 +378,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     if (nearFixedDriver(arrival_tile))
     {
         const RouteSearchBudget::Pause pause{root_budget};
-        if (tryForwardJoin(arrival_tile, arrival_dst, result, ingress))
+        if (tryForwardJoin(arrival_tile, arrival_dst, result, ingress, takeoff_work_left))
             return true;
         if (docking->searchStopped())
         {
@@ -547,7 +553,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                         ? tryBlockedTakeoff(tile, dst, source_hint, index, result, ingress)
                         : next(tile, dst, source_hint, index, decisions, result, stopped,
                                ingress, depth + 1, &tile != &arrival_tile, root_budget,
-                               remaining_expansions, limit, pass_cutoff);
+                               remaining_expansions, limit, pass_cutoff, takeoff_work_left);
                 }))
                     return true;
                 reverse_edges.resize(path_size);
@@ -591,7 +597,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs toward the driver within the overshoot, visit, and depth limits.
+// Trace incoming JUMPs and share the caller's Takeoff work across recursive direction switches.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
@@ -606,7 +612,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     const bool joined = trace.next(*ingress.tile, ingress.dst, source_hint, index, decisions,
                                    result, stopped, ingress, 0,
                                    RouteTileVisit::visits(*ingress.tile) == 0, &budget,
-                                   remaining_expansions, depth_limit, cutoff);
+                                   remaining_expansions, depth_limit, cutoff, takeoff_work_left);
     result.expansions_used += trace.max_expansions - remaining_expansions;
     if (!RouteSearchBudget::expired(&budget) && !result.expansion_limit_reached)
         return joined;
@@ -621,7 +627,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     stopped = trace.docking->searchStopped();
     return stopped;
 }
-// Give the ingress one allowance for direct tracing and all bridged passes.
+// Give this ingress a reverse trace budget and use the caller's allowance for any Takeoff joins.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one attempt context with the sink's packing reservations.
@@ -631,7 +637,8 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
                                              BackwardResolveIndex &index,
                                              std::ostream *decisions,
                                              const BackwardTerminalIngress *grounding,
-                                             const NodeMask &reserved_terminal_joints)
+                                             const NodeMask &reserved_terminal_joints,
+                                             size_t *takeoff_work_left)
 {
     BackwardTakeoffRoute result;
     bool stopped = false;
@@ -641,7 +648,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         return result;
     RouteEndpoints::prepareBackwardTrace(index);
     size_t grounding_expansions = max_expansions;
-    const IngressVisitor visit{*this, source_hint, index, decisions, result, stopped};
+    const IngressVisitor visit{*this, source_hint, index, decisions, result, stopped, takeoff_work_left};
     if (grounding)
         docking->visitLeasedIngress(*grounding, target, visit);
     else
@@ -651,7 +658,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
     result.expansions_used += max_expansions - grounding_expansions;
     return result;
 }
-// Start a backward attempt with independent Grounding and transit allowances.
+// Start a backward attempt while retaining any shared Takeoff allowance across Grounding entries.
 // Called by traceBackwardToTakeoff().
 // Each driver's mapped routing Tile has its own five-Tile lease and connectivity checks.
 
@@ -669,7 +676,8 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     std::span<const FixedDriverTakeoff> fixed_driver_tiles,
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption,
     const BackwardTerminalIngress *grounding,
-    const NodeMask &reserved_terminal_joints)
+    const NodeMask &reserved_terminal_joints,
+    size_t *takeoff_work_left)
 {
     RouteEndpoints docking;
     docking.placement_allowed = placement_allowed;
@@ -684,7 +692,9 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     trace.engine = engine;
     trace.max_expansions = max_expansions;
     return trace.run(target, pins, source_hint, index, decisions, grounding,
-                     reserved_terminal_joints);
+                     reserved_terminal_joints, takeoff_work_left);
 }
+// Start the configured backward trace and pass any shared Takeoff allowance to its recursive joins.
+// Called by RouteDesign::driverMoving() and the routing fixtures listed at the definition.
 
 } // namespace pnr

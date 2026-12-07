@@ -8269,6 +8269,13 @@ bool RouteDesign::driverMoving(
     const bool retrying_parent_placement = !recursive_input_failure.empty();
     const bool can_move_sink = allow_sink_move && !active_driver && !retrying_parent_placement;
     bool rejected_grounding_scan_exhausted = false;
+    size_t held_takeoff_work_left = moving_trace_budget;
+    const auto stop_backward = [&]
+    {
+        return routeStageSearchCancelled() || (fixed_endpoints && held_takeoff_work_left == 0);
+    };
+    // Stop an exhausted held proof so the caller can try a different enclosing placement.
+    // Called by search_trunk() before retrying and by its recursive routing searches.
     for (;;)
     {
         // A nested input can legalize this output through a passthrough.
@@ -8957,12 +8964,13 @@ bool RouteDesign::driverMoving(
                             return current_placement_probe(tile, src, choice) ||
                                    placement_probe(tile, src, choice);
                         },
-                        [&] { return routeStageSearchCancelled(); },
+                        stop_backward,
                         &route_first_states, debug_source() ? &std::cout : nullptr,
                         expansion_limit, [&](Tile &tile)
                         { return !candidate_positions(tile).empty(); },
                         RouteSearchEngine::moving_trunk, std::move(blocked), takeoffs,
-                        std::move(fixed_preemption), grounding, reserved);
+                        std::move(fixed_preemption), grounding, reserved,
+                        fixed_endpoints ? &held_takeoff_work_left : nullptr);
                     reverse_expanded += route.expanded;
                     reverse_incoming_edges += route.incoming_edges;
                     reverse_near_source_edges += route.source_neighborhood_edges;
@@ -8993,12 +9001,17 @@ bool RouteDesign::driverMoving(
                     blocked_current = [&](Tile &tile, int src, Tile &landing, int dst,
                                           BackwardTakeoffChoice &choice)
                     { return placement_probe(tile, src, choice, &landing, dst, !fixed_placement); };
+                // Keep part of the held proof's allowance for the occupied Takeoff pass.
+                const size_t occupied_takeoff_reserve = fixed_endpoints && route_preemption_enabled && !blocked_current
+                    ? held_takeoff_work_left / 2 : 0;
+                held_takeoff_work_left -= occupied_takeoff_reserve;
                 backward_route = run_backward(blocked_current);
+                held_takeoff_work_left += occupied_takeoff_reserve;
                 // The fixed heading can send the trace through a longer corridor.
                 // Try the placement search's ordering with the same fixed endpoint.
                 if (fixed_placement &&
                     (!backward_route.success || backward_route.fragments.size() > placement_fragments) &&
-                    !routeStageSearchCancelled())
+                    !stop_backward())
                 {
                     auto alternate = run_backward(std::move(blocked_current), nullptr, true);
                     if (alternate.success &&
@@ -9009,8 +9022,7 @@ bool RouteDesign::driverMoving(
                                  task.net_name);
                     }
                 }
-                if (!backward_route.success && route_preemption_enabled &&
-                    !routeStageSearchCancelled())
+                if (!backward_route.success && route_preemption_enabled && !stop_backward())
                 {
                     if (backward_route.free_terminal_ingress)
                     {
@@ -9021,8 +9033,7 @@ bool RouteDesign::driverMoving(
 
                     // A free ingress can end in an isolated corridor. Start a
                     // fresh trace for each proved occupied entry.
-                    if (!backward_route.success &&
-                        !routeStageSearchCancelled())
+                    if (!backward_route.success && !stop_backward())
                     {
                         const auto trace_occupied_grounding = [&](TrunkGrounding &grounding)
                         {
@@ -9059,7 +9070,7 @@ bool RouteDesign::driverMoving(
                             }
                             projected_grounding = &grounding.ingress;
                             auto endpoint = run_backward(blocked_takeoff, projected_grounding);
-                            if (fixed_placement && !endpoint.success && !routeStageSearchCancelled())
+                            if (fixed_placement && !endpoint.success && !stop_backward())
                             {
                                 endpoint = run_backward(blocked_takeoff, projected_grounding, true);
                                 if (endpoint.success)
@@ -9077,7 +9088,7 @@ bool RouteDesign::driverMoving(
                                         .setBit(lease.node);
                             }
                             if (!endpoint.success)
-                                return routeStageSearchCancelled();
+                                return stop_backward();
                             backward_route = std::move(endpoint);
                             occupied_grounding.emplace(std::move(grounding));
                             return true;
@@ -9086,7 +9097,7 @@ bool RouteDesign::driverMoving(
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
                         visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, trace_occupied_grounding);
-                        if (!backward_route.success && !routeStageSearchCancelled())
+                        if (!backward_route.success && !stop_backward())
                             visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
                                 trace_occupied_grounding, &backward_index);
                     }
@@ -9133,7 +9144,7 @@ bool RouteDesign::driverMoving(
                 // all endpoint mappings.
                 free_terminal_ingress |=
                     backward_route.free_terminal_ingress;
-                if (backward_route.success)
+                if (backward_route.success || stop_backward())
                 {
                     break;
                 }
@@ -9165,6 +9176,8 @@ bool RouteDesign::driverMoving(
                 return fail(
                     "source routing cancelled before selecting Takeoff");
             }
+            if (fixed_endpoints && held_takeoff_work_left == 0)
+                return fail("held trunk exhausted its shared Takeoff allowance");
 
             return fail(
                 (recursive_input_failure.empty()
