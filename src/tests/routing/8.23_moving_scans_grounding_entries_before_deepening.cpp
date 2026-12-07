@@ -70,12 +70,39 @@ static void checkTrunkScan(bool has_short_takeoff)
 // Check a short placement behind expensive Grounding entries and bound a scan with no placement.
 // Called by case823() for the reachable and disconnected variants.
 
+static void checkMovingTakeoffOvershoot()
+{
+    Mesh mesh;
+    constexpr Coord source{9, 4}, sink{2, 4}, overshooting_source{1, 4}, overshooting_relay{8, 4};
+    constexpr Coord usable_source{4, 6}, usable_relay{4, 7};
+    auto task = connection(mesh, source, sink);
+    task.to->outline.fixed = true;
+    mesh.packable(overshooting_source);
+    mesh.packable(usable_source);
+    mesh.line({overshooting_source, overshooting_relay, sink});
+    const auto expected = mesh.line({usable_source, usable_relay, sink});
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    pnr::RouteDesign::MovingConnectionFailure parent;
+    std::string reason;
+    require(router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr, &parent),
+            "the backward placement scan stopped at a Takeoff six Tiles past the sink: " + reason);
+    require(task.from->coord == usable_source, "selected a driver placement with an overshooting Takeoff");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Find the legal driver placement after rejecting a suffix containing an overshooting forward JUMP.
+// Called by case823() with both takeoffs physically available.
+
 void case823()
 {
     checkTrunkScan(true);
     checkTrunkScan(false);
+    checkMovingTakeoffOvershoot();
 }
-// Run both placement scan cases.
+// Run the placement scan and overshoot cases.
 // Called by runRoutingEngineRegression() for 8.23_moving_scans_grounding_entries_before_deepening.
 
 } // namespace routing_engines

@@ -190,10 +190,12 @@ trace. Moving selects the direction that reaches the endpoint it can relocate.
 and moving placement searches.
 
 **Moving.** Moving Trunks finds Grounding at the original or a nearby sink,
-then traces backward to a routable driver placement. If replacement for
-occupied Grounding fails, restore the rejected driver placement and try an
-eligible sink placement before trying more driver positions. Moving Destinations
-traces forward to a routable Fanout sink placement.
+then traces backward to a routable driver placement. A forward JUMP crossing
+the fixed input's coordinate on either axis may go at most five Tiles past
+it. Check this before testing the next driver placement or Crossbar.
+If replacement for occupied Grounding fails, restore the rejected driver
+placement and try an eligible sink placement before trying more driver
+positions. Moving Destinations traces forward to a routable Fanout sink placement.
 Select a legal cell packing position along the trace before trying its other inputs; do not run broad input/output routability searches to approve a position.
 Then recursively route or move the input drivers. If an input fails, try another parent position; retain successful nested moves and recheck affected connections.
 
