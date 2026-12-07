@@ -107,6 +107,9 @@ already reached by the first direction.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
   Grounding approach through a LOCAL relay before trying longer detours.
+  For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
+  spans cannot reach Grounding range from any mapped driver output. Continue
+  with the ordinary Forward pass.
   After the initial open placement scan fails, a full Forward placement root
   tries up to three JUMPs, then up to eight, then its deeper pass. The passes
   keep the same angle order and share the root's state and time allowance
