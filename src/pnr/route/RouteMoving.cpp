@@ -8337,6 +8337,72 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
 // Place a sink with usable Grounding and retain its displaced outputs for the accepted placement.
 // Called by RouteDesign::routeWithDriverMoving() and RouteDesign::driverMoving().
 
+static std::vector<Wire> groundLocalMovingDriver(Tile &crossbar, Tile &resource,
+    const RouteDesign::RouteTask &task, int position, const NodeMask &pins,
+    const NodeMask &reserved_joints, std::span<const fpga::ElementPackingChoice> placements)
+{
+    if (!resource.tile_type || !task.from->cell_ref.peer || position < 0)
+        return {};
+    const auto &cell_type = task.from->cell_ref->type;
+    NodeMask outputs = resource.getPinNodesForRouteType(cell_type, task.from_port, position,
+        fpga::TILE_PIN_OUTPUT, crossbar.cb_type->name, crossbar.coord - resource.coord);
+    if (outputs == NodeMask{} && resource.tile_type->pin_map.endpoint_route_refs.empty())
+        outputs = resource.getOutputPinNodes(cell_type, task.from_port, position);
+
+    const auto input = std::ranges::find_if(task.to->conns, [&](const rtl::Conn &conn)
+    {
+        return conn.port_ref.peer && conn.port_ref.peer->type == rtl::Port::PORT_IN &&
+               conn.port_ref.peer->makeName() == task.to_port;
+    });
+    // Resolve the input's physical driver for the packed LOCAL reservation.
+    // Called while checking the mapped sink pin in groundLocalMovingDriver().
+    auto *input_driver = input == task.to->conns.end() ? nullptr : input->follow();
+    std::vector<Wire> route;
+    outputs.for_each_set_bit([&](int output)
+    {
+        if (crossbar.cb.local_busy.nodes.testBit(output) || crossbar.isPinNodeLeased(output) ||
+            sourceLocalOwnedByDifferentEndpoint(crossbar, output, *task.from, task.from_port, task.net))
+            return false;
+        return pins.for_each_set_bit([&](int pin)
+        {
+            if (crossbar.input_local_reservations.contains(pin) &&
+                !fpga::inputLocalReservedByDriver(crossbar, pin, input_driver))
+                return false;
+            if (!appendLocalGrounding(crossbar, output, pin, reserved_joints, route))
+                return false;
+
+            NodeMask used_locals = NodeMask{0, 1} << output;
+            used_locals.setBit(pin);
+            NodeMask used_joints;
+            for (const Wire &edge : route)
+                (edge.to_node_type == fpga::CB_NODE_LOCAL ? used_locals : used_joints).setBit(edge.to_node);
+            if (!std::ranges::all_of(placements, [&](const auto &placement)
+            {
+                return fpga::constantInputsAvailableForPlacement(resource, *placement.inst, placement.pos,
+                    crossbar, used_locals, used_joints);
+            }))
+            {
+                route.clear();
+                return false;
+            }
+
+            auto &terminal = route.emplace_back();
+            terminal.type = Wire::WIRE_TILE_PIN;
+            terminal.from = terminal.to = crossbar.coord;
+            terminal.local = pin;
+            return true;
+        });
+        // Prove the available local path and preserve the candidate's Const inputs.
+        // Called for each mapped sink pin in groundLocalMovingDriver().
+        // The exact path determines which LOCALs and JOINTs each Const check must avoid.
+    });
+    // Try each mapped output LOCAL that the candidate can drive.
+    // Called once for each mapped output by groundLocalMovingDriver().
+    return route;
+}
+// Ground a candidate driver directly inside the sink Crossbar and retain its route fragments.
+// Called by RouteDesign::driverMoving() for local placement and its fixed retrace.
+
 bool RouteDesign::driverMoving(
     RouteTask &task,
     std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
@@ -8717,6 +8783,7 @@ bool RouteDesign::driverMoving(
         int reverse_radius = std::max(12, search_distance + 12);
         BackwardTakeoffRoute backward_route;
         std::optional<TrunkGrounding> occupied_grounding;
+        bool selected_local_path = false;
         size_t placement_fragments = 0;
         size_t reverse_expanded = 0;
         size_t reverse_incoming_edges = 0;
@@ -8743,6 +8810,8 @@ bool RouteDesign::driverMoving(
         {
             backward_route = {};
             occupied_grounding.reset();
+            if (!fixed_placement)
+                selected_local_path = false;
             auto &scan = fixed_placement ? fixed_scan : placement_scan;
             auto &[free_scan_work, occupied_scan_work] = scan;
             trunk_scan_limit_reached = free_scan_work == 0 ||
@@ -9215,10 +9284,52 @@ bool RouteDesign::driverMoving(
                     return false;
                 };
 
-                auto backward_index = backwardResolveIndex(
-                    task.to->tile->coord, reverse_radius);
                 const NodeMask reserved = fpga::packedInputJointReservations(
                     *target_tile, task.to, task.to_port);
+                const auto try_local_driver = [&]
+                {
+                    if (!target_tile->cb_type || pin_nodes == NodeMask{} || stop_backward())
+                        return false;
+                    const auto connect = [&](Tile *resource, int source_pos, int endpoint_pos,
+                                             std::span<const fpga::ElementPackingChoice> placements)
+                    {
+                        if (!resource || fpga->routeTile(*resource) != target_tile)
+                            return false;
+                        auto route = groundLocalMovingDriver(*target_tile, *resource, task,
+                            endpoint_pos, pin_nodes, reserved, placements);
+                        if (route.empty())
+                            return false;
+                        if (!fixed_placement)
+                        {
+                            selected_resource = resource;
+                            selected_pos = source_pos;
+                            selected_placements.assign(placements.begin(), placements.end());
+                        }
+
+                        selected_local_path = true;
+                        backward_route.fragments = std::move(route);
+                        backward_route.success = true;
+                        return true;
+                    };
+                    // Accept the exact local route at a legal driver position.
+                    // Called for a selected placement or each candidate in try_local_driver().
+                    if (fixed_placement)
+                        return connect(selected_resource, selected_pos, task.from->pos, selected_placements);
+                    return std::ranges::any_of(candidate_positions(*target_tile), [&](const CandidatePosition &candidate)
+                    {
+                        return connect(candidate.tile, candidate.source_pos, candidate.endpoint_pos,
+                                       candidate.placements);
+                    });
+                    // Check each legal cluster position that can map to the sink Crossbar.
+                    // Called by try_local_driver() during the placement scan.
+                };
+                // Check a zero-JUMP route through the mapped outputs of packable driver positions.
+                // Called after the free trace fails and when retracing a selected local placement.
+                if (fixed_placement && selected_local_path && try_local_driver())
+                    return true;
+
+                auto backward_index = backwardResolveIndex(
+                    task.to->tile->coord, reverse_radius);
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *grounding = nullptr,
                                               bool original_heading = false,
@@ -9339,6 +9450,8 @@ bool RouteDesign::driverMoving(
                                  task.net_name);
                     }
                 }
+                if (!fixed_placement && !backward_route.success && try_local_driver())
+                    return true;
                 if (!backward_route.success && route_preemption_enabled && occupied_scan_work && !stop_backward())
                 {
                     if (backward_route.free_terminal_ingress)
@@ -9487,6 +9600,8 @@ bool RouteDesign::driverMoving(
 
             return backward_route.success;
         };
+        // Find and recheck an exact trunk while keeping the existing placement and trace ordering.
+        // Called by driverMoving() before installing a candidate and again at its fixed position.
         search_trunk(false);
         placement_fragments = backward_route.fragments.size();
         if (can_move_sink && !backward_route.success &&
@@ -9627,8 +9742,9 @@ bool RouteDesign::driverMoving(
         const auto lease_trunk = [&](std::span<rtl::Inst *const> detached_source_cluster = {})
         {
             replacement_rejected = false;
-            if (backward_route.fragments.front().type == Wire::WIRE_ROUTE_EDGE &&
-                backward_route.fragments.front().from_node_type == fpga::CB_NODE_LOCAL)
+            const Wire &first = backward_route.fragments.front();
+            if ((first.type == Wire::WIRE_ROUTE_EDGE && first.from_node_type == fpga::CB_NODE_LOCAL) ||
+                (selected_local_path && first.type == Wire::WIRE_TILE_PIN))
                 prependSourceEndpoint(backward_route.fragments, *task.from, task.from_port);
             size_t failed_fragment = backward_route.fragments.size();
             if (!occupied_grounding && !backward_route.takeoff_needs_preemption)
