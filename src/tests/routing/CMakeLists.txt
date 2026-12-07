@@ -78,6 +78,7 @@ set(routing_engine_cases
     7.49_moving_prunes_paths_without_a_possible_sink
     7.50_moving_placement_tries_later_takeoff
     7.51_moving_remote_fanout_leaves_work_for_relocation
+    7.52_moving_reuses_sibling_grounding
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

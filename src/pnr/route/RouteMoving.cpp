@@ -10340,9 +10340,9 @@ bool RouteDesign::movingSourceSeedPending(
 namespace pnr
 {
 
-// Attach a moved input to a complete route from the same driver at its mapped LOCAL.
+// Attach a moved input to the same driver's completed LOCAL or sibling Grounding.
 // Called by RouteDesign::reuseMovedConnection().
-static bool reuseCompletedMovedInput(RouteDesign::RouteTask &task)
+static bool reuseCompletedMovedInput(RouteDesign &router, RouteDesign::RouteTask &task)
 {
     if (!task.net || !task.from || !task.to || !task.to->tile.peer)
         return false;
@@ -10357,13 +10357,15 @@ static bool reuseCompletedMovedInput(RouteDesign::RouteTask &task)
 
     const auto targets = route_detail::routeTileCandidates(*task.to, task.to_port, false);
     RouteDesign::FanoutBranchIndex completed_input;
+    bool has_free_input = false;
     for (Tile *tile : targets)
     {
         if (!tile)
             continue;
-        const NodeMask occupied =
-            route_detail::routeTileInputNodes(*tile, *task.to, task.to_port) &
-            (tile->pin_state.leased_nodes | tile->cb.local_busy.nodes);
+        const NodeMask pins = route_detail::routeTileInputNodes(*tile, *task.to, task.to_port);
+        const NodeMask busy = tile->pin_state.leased_nodes | tile->cb.local_busy.nodes;
+        has_free_input |= (pins & ~busy) != NodeMask{};
+        const NodeMask occupied = pins & busy;
         occupied.for_each_set_bit(
             [&](int pin)
             {
@@ -10392,10 +10394,33 @@ static bool reuseCompletedMovedInput(RouteDesign::RouteTask &task)
             });
     }
 
+    if (attachSharedDestinationLocalFanout(task, completed_input, targets))
+        return true;
+    if (!has_free_input || !task.fanout)
+        return false;
+
+    completed_input.endpoints_by_tile.clear();
+    // A free input LOCAL can branch through the same Grounding as another LOCAL.
+    for (const auto &source : completeIndexedFanoutSeedBindings(router, *task.from, task.from_port))
+    {
+        auto &binding = *source.binding;
+        const auto *route = fpga::routeBindingStorage(binding);
+        if (!samePhysicalSource(binding.from, binding.from_port, task.from, task.from_port) ||
+            !route || route->size() < 2 || !fpga::isRouteComplete(*route))
+            continue;
+        const auto &terminal = route->back();
+        if (terminal.type != Wire::WIRE_TILE_PIN || terminal.endpoint().pin_dir != fpga::TILE_PIN_INPUT)
+            continue;
+        const auto tile = std::ranges::find_if(targets, [&](const Tile *target)
+        { return target && sameCoord(target->coord, terminal.from); });
+        if (tile != targets.end())
+            completed_input.endpoints_by_tile[*tile].push_back(
+                {binding.owner, binding.route_index, route->size() - 1});
+    }
     return attachSharedDestinationLocalFanout(task, completed_input, targets);
 }
 
-// Reconnect an incident route to an input already reached by the same source.
+// Reconnect an incident input through Grounding already reached by the same source.
 // Called by RouteDesign::moveInputSources() and RouteDesign::rerouteMovedOutputs().
 bool RouteDesign::reuseMovedConnection(RouteTask &task)
 {
@@ -10406,20 +10431,20 @@ bool RouteDesign::reuseMovedConnection(RouteTask &task)
         return false;
 
     task.fanout = sourceTreeHasCompleteExit(*task.from, task.from_port);
-    if (reuseCompletedMovedInput(task))
+    if (reuseCompletedMovedInput(*this, task))
     {
         task.search.clear();
         fanout_branch_indexes.clear();
         route_changed = route_progress = true;
         ++route_stats.completed;
         ++route_stats.new_completed;
-        logRouteTaskDecision("moving.reuse_terminal", task, "completed input LOCAL");
+        logRouteTaskDecision("moving.reuse_terminal", task, "completed source Grounding");
         return true;
     }
 
 
     return false;
 }
-// Reuse a completed input at its current placement.
+// Reuse the source's completed Grounding at the input's current placement.
 // Called by moveInputSources() and rerouteMovedOutputs().
 } // namespace pnr
