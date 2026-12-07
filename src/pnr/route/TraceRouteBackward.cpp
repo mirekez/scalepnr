@@ -750,16 +750,22 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 if (retained_anchors && decisions)
                     *decisions << "RETAINED_BACKWARD_PREDECESSOR dst=" << dst
                                << " busy=" << occupied_dst << " retained=" << retained_dst << '\n';
+                // Both landing checks may invoke the Moving packing callback.
                 if (occupied_dst && !retained_dst && !docking->blocked_driver_probe)
                 {
+                    const RouteSearchBudget::Pause pause{probe_parent_budget};
                     docking->recordBackwardDstBlock(result, tile, dst, index);
                     return false;
                 }
                 if (!retained_anchors && tile.cb.dst_deadend.nodes.testBit(dst) &&
-                    !docking->canPlaceAtReverseLanding(tile, dst, index) && !nearFixedDriver(tile))
+                    !nearFixedDriver(tile))
                 {
-                    ++result.failure_cache_hits;
-                    return false;
+                    const RouteSearchBudget::Pause pause{probe_parent_budget};
+                    if (!docking->canPlaceAtReverseLanding(tile, dst, index))
+                    {
+                        ++result.failure_cache_hits;
+                        return false;
+                    }
                 }
 
                 // At the hop limit only an endpoint check can use a different bridge.
@@ -861,7 +867,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs to a driver or a retained DST and account for nested Moving probes separately.
+// Trace incoming JUMPs to a driver or a retained DST and account for nested Moving placement probes separately.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
