@@ -40,6 +40,7 @@ void case316();
 void case317();
 void case318();
 void case319();
+void case320();
 void case41();
 void case42();
 void case43();
@@ -47,8 +48,10 @@ void case44();
 void case45();
 void case46();
 void case47();
+void case48();
 void case51();
 void case52();
+void case53();
 void case70();
 void case71();
 void case72();
@@ -206,6 +209,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.17_replacement_uses_surviving_sibling", case317},
         Test{"3.18_replacement_checks_short_retained_origins", case318},
         Test{"3.19_replacement_skips_geometrically_unreachable_origins", case319},
+        Test{"3.20_reverse_grounding_keeps_sink_window", case320},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},
@@ -213,8 +217,10 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"4.5_prepared_takeoff_local_ownership", case45},
         Test{"4.6_fixed_takeoff_skips_disconnected_anchors", case46},
         Test{"4.7_backward_index_resolves_each_physical_source", case47},
+        Test{"4.8_fixed_takeoff_follows_long_direct_jump", case48},
         Test{"5.1_prove_preemption_replacements", case51},
         Test{"5.2_preemption_bounds_replacement_path_depth", case52},
+        Test{"5.3_preemption_preserves_typed_first_jump", case53},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},

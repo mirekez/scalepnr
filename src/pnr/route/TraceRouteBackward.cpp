@@ -364,9 +364,17 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
     // Called by fastSearchToTakeoffAnchor() at its exact reverse DST.
     for (const auto &driver : fixed_driver_tiles)
     {
-        if (!driver.tile ||
-            !withinSearchWindow(anchor.coord, driver.tile->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+        if (!driver.tile)
             continue;
+        const bool nearby = withinSearchWindow(anchor.coord, driver.tile->coord,
+                                               fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+        if (!nearby)
+        {
+            const auto *incoming = resolveBackwardSources(index, {anchor.coord.x, anchor.coord.y, dst}, true);
+            if (!incoming || std::ranges::none_of(*incoming, [&](const auto &source)
+                { return source.tile == driver.tile; }))
+                continue;
+        }
         const auto search_from_driver = [&](const FixedTakeoffPreemptionProbe &preempt)
         {
             const size_t per_join = route_detail::full_search_states_per_hop;
@@ -380,9 +388,11 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                 return false;
             size_t remaining = allowance;
             const RouteSearchBudget::Pause pause{root_budget};
-            const bool joined = fastSearchToTakeoffAnchor(
-                *driver.tile, driver.output_locals, anchor, dst, result.fragments,
-                remaining, docking->search_cancel, preempt, accept_prefix, &index, overshoot);
+            const bool joined = nearby
+                ? fastSearchToTakeoffAnchor(*driver.tile, driver.output_locals, anchor, dst,
+                    result.fragments, remaining, docking->search_cancel, preempt, accept_prefix, &index, overshoot)
+                : fastSearchToDirectTakeoffAnchor(*driver.tile, driver.output_locals, anchor, dst,
+                    result.fragments, remaining, docking->search_cancel, accept_prefix, index, overshoot);
             const size_t used = allowance - remaining;
             *approach_work -= used;
             remaining_expansions -= used;
@@ -399,7 +409,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
         // Called for the free and occupied approaches in tryForwardJoin().
         const bool free_takeoff = search_from_driver({});
         const auto &preempt = docking->fixed_takeoff_preemption;
-        if (!free_takeoff && (!preempt || !search_from_driver(preempt)))
+        if (!free_takeoff && (!nearby || !preempt || !search_from_driver(preempt)))
             continue;
 
         result.source_tile = driver.tile;
@@ -446,8 +456,8 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
 
     return false;
 }
-// Join an exact reverse DST from a fixed output, using the indexed incoming JUMPs in the forward search.
-// Called by TraceRouteBackward::next().
+// Join the exact reverse DST from a fixed output within the switch distance or by a single resolved JUMP.
+// Called by TraceRouteBackward::next() at the direction switch and while checking direct predecessors.
 // A fixed endpoint can expose different output LOCALs on several routing Tiles.
 
 bool TraceRouteBackward::RetainedBounds::narrow(fpga::Coord reached, fpga::Coord sink)
@@ -607,6 +617,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     {
         auto incoming = incomingCursor(
             index, {arrival_tile.coord.x, arrival_tile.coord.y, arrival_dst});
+        bool checked_direct_takeoff = false;
         while (!search_stopped())
         {
             const auto *source = fastSearch(incoming, source_hint - arrival_tile.coord);
@@ -680,6 +691,22 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 }
 
                 continue;
+            }
+
+            if (!checked_direct_takeoff && direct &&
+                std::ranges::any_of(fixed_driver_tiles, [&](const auto &driver) { return driver.tile == &tile; }))
+            {
+                checked_direct_takeoff = true;
+                if (tryForwardJoin(arrival_tile, arrival_dst, result, ingress, remaining_expansions,
+                                   takeoff_work_left, root_budget, index, nullptr))
+                    return true;
+                if (remaining_expansions == 0 || docking->searchStopped())
+                {
+                    stopped = true;
+                    result.expansion_limit_reached = remaining_expansions == 0;
+                    retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
+                    return true;
+                }
             }
 
             if (direct && marked && !placement_allowed && !retained_anchors)

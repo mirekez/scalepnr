@@ -2918,7 +2918,7 @@ fpga::previewNetRouteCut(rtl::Net &net, size_t binding_index,
 // unrouteNetRoutesFromNodes(), with calls in basic_grounding_detour.cpp, fanout_gap_replay.cpp,
 // fixed_endpoint_preemption.cpp, moving_preemption_cycle.cpp, moving_source_exit_preemption.cpp,
 // moving_test.cpp, route_region_replay.cpp, source_fallback_precedence.cpp and source_local_output.cpp.
-// Cut eligibility depends on the fragments preceding the chosen boundary in route order.
+// Each fragment before the cut can represent a physical JUMP in one of two formats, so route order matters.
 bool fpga::canPreemptNetRouteFromNodes(rtl::Net &net,
                                        size_t route_binding_index,
                                        const std::vector<RouteCutNode> &nodes)
@@ -2940,8 +2940,10 @@ bool fpga::canPreemptNetRouteFromNodes(rtl::Net &net,
     for (size_t i = 0; i < cut; ++i)
     {
         const Wire &wire = (*route)[i];
-        if (wire.type == Wire::WIRE_CROSSBAR && wire.jump >= 0 &&
-            !sameCoord(wire.from, wire.to))
+        const bool compact_jump = wire.type == Wire::WIRE_CROSSBAR && wire.jump >= 0;
+        const bool typed_jump = wire.type == Wire::WIRE_ROUTE_EDGE &&
+            wire.from_node_type == CB_NODE_SRC && wire.to_node_type == CB_NODE_DST;
+        if ((compact_jump || typed_jump) && !sameCoord(wire.from, wire.to))
         {
             return cut < route->size() || routeNodeCut(*route, nodes) < route->size();
         }
