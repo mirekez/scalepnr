@@ -7641,6 +7641,9 @@ void RouteDesign::collectMovedConnections(std::span<rtl::Inst *const> cluster,
         // bindings were removed. Future Fanouts still have their own stage.
         const bool later_fanouts = route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
             tasks == &fanout_route_todo;
+        const bool scheduled_moving_destinations =
+            route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX &&
+            (tasks == &route_todo || tasks == &moving_destination_todo);
         for (const auto &queued : *tasks)
         {
             const bool moved_sink = moved(queued.to) || moved(movingPlacementTarget(queued.to));
@@ -7655,14 +7658,18 @@ void RouteDesign::collectMovedConnections(std::span<rtl::Inst *const> cluster,
             const bool moved_source = moved(task.from) || moved(movingSourcePlacementOwner(task.from));
             if (later_fanouts && moved_source)
                 continue;
+            if (scheduled_moving_destinations && task.fanout && moved_source && !moved_sink &&
+                !findBoundRoute(task.net, task.from, task.to, task.from_port, task.to_port,
+                                task.net_name))
+                continue;
             auto &incident = moved_source ? connections.outputs : connections.inputs;
             appendUniqueRouteTask(incident, task);
         }
     }
 }
-// Include incident inputs and active-stage outputs in the move's recursive work.
+// Include incident inputs and affected outputs while retaining untouched queued Fanouts.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and RouteDesign::routeWithDriverMoving().
-// Each scheduler entry has independent endpoints, a routing stage and live completion state.
+// Each queue entry has independent endpoint placement, stage and route storage.
 
 // Route backward from Grounding and finish the connections affected by any relocation.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), routeWithSinkMoving(),

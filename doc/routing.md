@@ -42,7 +42,9 @@ already reached by the first direction.
   along the backward trace for an unfixed driver. The first pass selects a
   placement and releases its trial path. A fresh search routes the selected
   fixed endpoint. Reconnect other connections affected by the relocation
-  through recursive calls before returning. A failed ordinary connection
+  through recursive calls before returning. An unbound Fanout already
+  scheduled in Moving destinations follows that queue when only its
+  driver moves. A failed ordinary connection
   hands off to its next routing stage. An unresolved Moving connection
   terminates routing.
 - **Preemption**. Prove the requester's entire connection and every affected

@@ -4,7 +4,7 @@
 namespace routing_engines
 {
 
-static void checkUnboundOutputAfterMove()
+static void checkUnboundOutputAfterMove(bool during_moving_destinations)
 {
     Mesh mesh;
     constexpr int secondary_output = 11;
@@ -40,17 +40,32 @@ static void checkUnboundOutputAfterMove()
     mesh.store(routed_fanout, former_fanout);
 
     auto &router = mesh.router;
-    router.moving_stage = router.moving_trunks_stage = true;
-    router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+    router.moving_stage = true;
+    router.moving_trunks_stage = !during_moving_destinations;
+    router.route_progress_stage = during_moving_destinations
+        ? pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX
+        : pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
     router.route_todo = {first_task, second_task};
-    router.fanout_route_todo = {routed_fanout, waiting_fanout};
-    pnr::MovingStageState<Task> moving;
-    std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    router.routeMovingConnections(moving, reports);
+    auto &fanouts = during_moving_destinations ? router.route_todo : router.fanout_route_todo;
+    fanouts.insert(fanouts.end(), {routed_fanout, waiting_fanout});
+    if (during_moving_destinations)
+    {
+        auto nested_trunk = first_task;
+        std::string reason;
+        require(router.moveUnfinishedTrunk(nested_trunk, nullptr, &reason), reason);
+    }
+    else
+    {
+        pnr::MovingStageState<Task> moving;
+        std::array<pnr::route_detail::RouteStageReport, 6> reports{};
+        router.routeMovingConnections(moving, reports);
+        require(router.route_todo.empty() &&
+                    reports[pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX].attempted == 1,
+                "the source move left its second output for a separate scheduler attempt");
+    }
     require(driver.coord == selected && router.routeTaskIsComplete(first_task),
             "the first trunk did not move the driver to the packable Takeoff");
-    require(router.routeTaskIsComplete(second_task) && router.route_todo.empty() &&
-                reports[pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX].attempted == 1 && router.pending_route_todo.empty(),
+    require(router.routeTaskIsComplete(second_task) && router.pending_route_todo.empty(),
             "the source move left its second output for a separate scheduler attempt");
     require(driver.coord == selected && load.coord == first_sink && other.coord == second_sink,
             "routing the second output shifted a placed endpoint");
@@ -59,9 +74,9 @@ static void checkUnboundOutputAfterMove()
     require(router.routeTaskIsComplete(routed_fanout), "moving the driver lost its routed Fanout");
     expectPath(mesh.route(routed_fanout), restored_fanout);
     require(!router.routeTaskIsComplete(waiting_fanout) &&
-                std::ranges::any_of(router.fanout_route_todo, [&](const auto &queued)
+                std::ranges::any_of(fanouts, [&](const auto &queued)
                 { return queued.to == &waiting; }),
-            "Moving Trunks started an untouched output already scheduled for Fanouts");
+            "moving a driver started an untouched Fanout before its scheduled turn");
 
     router.moving_stage = router.moving_trunks_stage = false;
     router.fanout_stage = true;
@@ -72,7 +87,7 @@ static void checkUnboundOutputAfterMove()
     mesh.audit();
 }
 
-// Finish affected routes and active trunks while retaining the original stage of untouched Fanouts.
+// Finish affected routes and active trunks while preserving queued, untouched Fanouts.
 // Called by case84() before the fixed I/O control.
 
 static void checkFixedInputTrunk()
@@ -107,7 +122,8 @@ static void checkFixedInputTrunk()
 
 void case84()
 {
-    checkUnboundOutputAfterMove();
+    checkUnboundOutputAfterMove(false);
+    checkUnboundOutputAfterMove(true);
     checkFixedInputTrunk();
 }
 // Check the batch preserves independent unbound routes and can finish a fixed input.
