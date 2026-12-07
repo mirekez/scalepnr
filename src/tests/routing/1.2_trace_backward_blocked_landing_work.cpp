@@ -34,7 +34,7 @@ void case12BlockedLandingWork()
     mesh.store(first_task, first_path);
     mesh.store(later_task, later_path);
 
-    size_t occupied_probes = 0;
+    size_t occupied_probes = 0, free_driver_probes = 0;
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     auto traced = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
@@ -45,14 +45,18 @@ void case12BlockedLandingWork()
         {
             if (tile.coord == first_owner || tile.coord == later_owner)
                 ++occupied_probes;
+            if (tile.coord == source)
+                ++free_driver_probes;
             return true;
         }, Engine::moving_trunk);
-    // Accept the request's free Takeoff and count packing checks at the occupied alternatives.
+    // Accept the request's free Takeoff and count packing checks at each driver.
     // Passed to traceBackwardToTakeoff() as the driver probe and placement callback.
     require(traced.success && traced.blocked_reverse_edges == 1,
             "Backward did not report the first occupied arrival and reach the free Takeoff");
     require(occupied_probes == 1, "the reverse trace queried packing for " +
             std::to_string(occupied_probes) + " occupied predecessors for one blockage report");
+    require(free_driver_probes == 1, "the reverse trace queried packing " +
+            std::to_string(free_driver_probes) + " times for one free Takeoff");
     traced.fragments.insert(traced.fragments.begin(), expected.front());
     mesh.store(request, std::move(traced.fragments));
     expectPath(mesh.route(request), expected);
@@ -60,7 +64,7 @@ void case12BlockedLandingWork()
     expectPath(mesh.route(later_task), later_path);
     mesh.audit();
 }
-// Keep the first occupied reverse landing diagnostic and reach the available Takeoff.
+// Check that a blocked diagnostic and an accepted Takeoff each consult packing once.
 // Called by runRoutingEngineRegression() for 1.2_trace_backward_blocked_landing_work.
 
 } // namespace routing_engines

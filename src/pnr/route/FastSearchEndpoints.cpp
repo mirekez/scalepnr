@@ -1775,13 +1775,12 @@ bool RouteEndpoints::hasDriver() const
     return driver_probe && static_cast<bool>(*driver_probe);
 }
 
-// Try the driver placement callback for an eligible Tile and SRC.
+// Invoke the driver placement callback after the caller checks Tile eligibility.
 // Called by TraceRouteBackward::next().
 bool RouteEndpoints::tryDriver(fpga::Tile &tile, int src,
                         BackwardTakeoffChoice &choice) const
 {
-    return hasDriver() && canPlaceIn(tile) &&
-           (*driver_probe)(tile, src, choice);
+    return hasDriver() && (*driver_probe)(tile, src, choice);
 }
 
 // Check the attempt time limit and caller cancellation during forward or backward routing.

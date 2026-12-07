@@ -303,7 +303,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
         BackwardTakeoffChoice takeoff;
         {
             const RouteSearchBudget::Pause pause{probe_parent_budget};
-            if (!docking->canPlaceIn(tile) ||
+            if ((!known_source && !docking->canPlaceIn(tile)) ||
                 !docking->blocked_driver_probe(tile, source->src, arrival_tile,
                                               arrival_dst, takeoff))
                 continue;
@@ -326,7 +326,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
 
     return false;
 }
-// Complete the known suffix at a packable driver within the connection's JUMP bounds.
+// Complete the suffix at a packable driver, reusing an incoming SRC's eligibility check when supplied.
 // Called by TraceRouteBackward::next().
 // Each occupied Takeoff needs a separate physical path and lease proof.
 
@@ -654,16 +654,23 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     continue;
             }
 
-            bool placement_allowed;
+            const bool direct = transit == CrossbarTransit::direct;
+            const bool src_busy = tile.cb.src_busy.nodes.testBit(source->src);
+            const bool marked = arrival_tile.cb.dst_deadend.nodes.testBit(arrival_dst);
+            if (!direct && (src_busy || (marked && !retained_anchors)))
+                continue;
+
+            bool placement_allowed = false;
+            if (direct && (!src_busy || docking->blocked_driver_probe || result.blocked_reverse_cut.empty()))
             {
                 const RouteSearchBudget::Pause pause{probe_parent_budget};
                 placement_allowed = (!placement_bounds || predecessor_placement.contains(tile.coord)) &&
                                     docking->canPlaceIn(tile);
             }
 
-            if (tile.cb.src_busy.nodes.testBit(source->src))
+            if (src_busy)
             {
-                if (placement_allowed && transit == CrossbarTransit::direct)
+                if (placement_allowed)
                 {
                     if (tryBlockedTakeoff(arrival_tile, arrival_dst, source_hint,
                                           index, result, ingress, probe_parent_budget, nullptr, source))
@@ -675,9 +682,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 continue;
             }
 
-            const bool marked =
-                arrival_tile.cb.dst_deadend.nodes.testBit(arrival_dst);
-            if (marked && !placement_allowed && !retained_anchors)
+            if (direct && marked && !placement_allowed && !retained_anchors)
             {
                 ++result.failure_cache_hits;
                 continue;
@@ -685,7 +690,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
             BackwardTakeoffChoice takeoff;
             bool accepted = false;
-            if (placement_allowed && transit == CrossbarTransit::direct)
+            if (placement_allowed)
             {
                 ++result.probe_calls;
                 {
@@ -720,7 +725,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 result.fragments.clear();
             }
 
-            if (placement_allowed && transit == CrossbarTransit::direct &&
+            if (placement_allowed &&
                 tryBlockedTakeoff(arrival_tile, arrival_dst, source_hint,
                                   index, result, ingress, probe_parent_budget, nullptr, source))
                 return true;
@@ -878,7 +883,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs to a driver or a retained DST and account for nested Moving placement probes separately.
+// Trace incoming JUMPs and check packing only where a predecessor can provide a Takeoff or a blockage report.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
