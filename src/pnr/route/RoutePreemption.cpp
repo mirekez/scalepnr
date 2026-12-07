@@ -22,6 +22,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -35,6 +36,15 @@
 #include <span>
 #include <sstream>
 #include <stdexcept>
+
+#if defined(__linux__) || defined(__APPLE__)
+#include <pthread.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -4259,6 +4269,32 @@ static Wire replacementEdge(ReplacementEndpoint from, ReplacementEndpoint to)
 // Represent the proved numeric arc in the ordinary route format.
 // Called by proveReplacementSuffix() for Crossbar arcs and resolved JUMPs.
 
+static std::uintptr_t replacementStackFloor()
+{
+#if defined(__linux__)
+    pthread_attr_t attributes;
+    if (pthread_getattr_np(pthread_self(), &attributes) == 0)
+    {
+        void *base = nullptr;
+        size_t size = 0;
+        const int status = pthread_attr_getstack(&attributes, &base, &size);
+        pthread_attr_destroy(&attributes);
+        if (status == 0 && base && size != 0)
+            return reinterpret_cast<std::uintptr_t>(base);
+    }
+#elif defined(__APPLE__)
+    const auto top = reinterpret_cast<std::uintptr_t>(pthread_get_stackaddr_np(pthread_self()));
+    return top - pthread_get_stacksize_np(pthread_self());
+#elif defined(_WIN32)
+    MEMORY_BASIC_INFORMATION region{};
+    if (VirtualQuery(&region, &region, sizeof(region)) != 0)
+        return reinterpret_cast<std::uintptr_t>(region.AllocationBase);
+#endif
+    return 0;
+}
+// Read the low address of the current thread's stack reservation.
+// Called by replacePreemptionVictims() before starting replacement searches.
+
 static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoint last,
     const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
     const RouteMasksByTile &reserved, std::vector<Wire> &path,
@@ -4299,7 +4335,8 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
     // Stop this candidate proof without failing the enclosing route search.
     // Called by the flight and Grounding recursion and by fastSearch().
 
-    const auto trace = [&](const auto &next, ReplacementEndpoint at, size_t depth) -> bool
+    const auto trace = [&](const auto &next, ReplacementEndpoint at, size_t depth,
+                           bool &cutoff) -> bool
     {
         if (stopped())
             return false;
@@ -4362,15 +4399,22 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
                 path.resize(size);
             }
         }
-        if (!depth || stopped())
+        if (stopped())
             return false;
+        if (!depth)
+        {
+            cutoff = true;
+            return false;
+        }
         auto sources = occupied(*tile, CB_NODE_SRC) | visit.nodes[CB_NODE_SRC];
         joints |= fpga::packedInputJointReservations(*tile);
         for (const auto &reservation : tile->input_local_reservations)
             locals.setBit(reservation.first);
+        bool visited_target = false;
         return pnr::fastSearch(*tile->cb_type, last.tile - at.tile, at.type, at.node,
             locals, joints, sources, [&](int src, const CrossbarPath *bridge)
             {
+                const size_t states_at_departure = states;
                 Device::JumpTargetCursor cursor;
                 TileJumpTarget target;
                 while (!stopped() && device.nextJumpTarget(*tile, src, cursor, target))
@@ -4403,22 +4447,24 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
                     path.push_back(std::move(jump));
                     for (size_t i = size; i + 1 < path.size(); ++i)
                         visit.nodes[path[i].to_node_type].setBit(path[i].to_node);
-                    const bool found = next(next, arrived, depth - 1);
+                    const bool found = next(next, arrived, depth - 1, cutoff);
                     if (found)
                         return true;
                     for (size_t i = size; i + 1 < path.size(); ++i)
                         visit.nodes[path[i].to_node_type].clearBit(path[i].to_node);
                     path.resize(size);
                 }
+                visited_target = states != states_at_departure;
                 return false;
-            }, stopped);
+            }, stopped, CrossbarTransit::all, [&] { return visited_target; });
     };
     // Trace eligible JUMPs under the predicted occupancy and record only the accepted suffix.
     // Called at the retained prefix and recursively for each resolved departure.
     const size_t depth = 10 * fastSearchStep(first.tile, last.tile);
-    return trace(trace, first, depth);
+    return iterativeFastSearch(first.tile, last.tile, depth,
+        [&](size_t limit, bool &cutoff) { return trace(trace, first, limit, cutoff); }, stopped);
 }
-// Prove a replacement suffix against the requested releases and already proved routes.
+// Prove a replacement suffix against the predicted occupancy, trying short paths before deepening.
 // Called by replacePreemptionVictims() for each displaced binding.
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,
@@ -4498,7 +4544,16 @@ static bool replacePreemptionVictims(
     std::span<const Wire> requester, absl::FunctionRef<bool()> cancelled)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-    const auto stopped = [&] { return cancelled() || std::chrono::steady_clock::now() >= deadline; };
+    constexpr std::uintptr_t stack_headroom = 64 * 1024;
+    const auto stack_floor = replacementStackFloor();
+    const auto stopped = [&]
+    {
+        const char frame = 0;
+        return (stack_floor && reinterpret_cast<std::uintptr_t>(&frame) < stack_floor + stack_headroom) ||
+               cancelled() || std::chrono::steady_clock::now() >= deadline;
+    };
+    // Leave room for the active typed hop and its lease cleanup before the stack guard.
+    // Called while proving replacement routes and before starting the next victim.
     const auto released_nodes = fpga::previewNetRouteCuts(victims, cuts, false);
     if (!std::ranges::all_of(cuts, [&](const auto &cut)
         {
