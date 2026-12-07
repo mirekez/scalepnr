@@ -659,8 +659,10 @@ starts.
 4. Select the placement attempt before routing its other inputs. Retire routes
    whose endpoints change: moving a physical driver invalidates its source
    trees; moving an input invalidates its private suffix, preserving shared
-   trunks and surviving branches. Move the cluster and commit the prepared
-   trunk in source-to-sink order. Queue former sinks of the same driver port
+   trunks and surviving branches. After moving the cluster, try short fixed
+   searches with the direction switch and the placement search's original
+   heading before a deeper scan. Both use the same Grounding allowance.
+   Install the proved trunk in source-to-sink order. Queue former sinks of the same driver port
    for Fanouts from the new trunk. Prove all displaced transit routes before the
    selected Takeoff or Grounding claims their resources.
 5. Reconstruct every live ordinary input, including inputs without a stored

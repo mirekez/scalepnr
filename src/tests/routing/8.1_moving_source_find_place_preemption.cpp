@@ -471,6 +471,54 @@ void checkPlacedDriverReroutesTrunk()
 // Keep the driver found by the placement search and rebuild the trunk within its fixed Takeoff radius.
 // Called by case81().
 
+void checkShallowFixedDriverHeadings()
+{
+    using namespace fpga;
+    constexpr Coord old{0, 8}, driver{8, 8}, sink{8, 0}, feed{3, 4};
+    constexpr std::array approaches{
+        Coord{3, 3}, Coord{4, 3}, Coord{5, 3}, Coord{6, 3}, Coord{7, 3}, Coord{9, 3},
+    };
+    constexpr std::array isolated_corridor{
+        Coord{7, 8}, Coord{7, 7}, Coord{7, 6}, Coord{7, 5}, Coord{7, 4},
+        Coord{6, 4}, Coord{6, 5}, Coord{6, 6}, Coord{5, 6}, Coord{5, 7},
+    };
+    Mesh mesh;
+    auto task = connection(mesh, old, sink);
+    mesh.packable(driver);
+    const auto expected = mesh.line({driver, {1, 8}, {5, 5}, {8, 3}, sink});
+    const int sink_dst = expected[expected.size() - 3].dst;
+    mesh.jump({2, 4}, feed, 181, 73, 10, true);
+    for (const Coord approach : approaches)
+    {
+        mesh.jump(feed, approach, 73, 74, 9);
+        mesh.jump(approach, sink, 74, sink_dst, 9);
+    }
+
+    constexpr int first_lane_dst = 80, lanes = 4;
+    mesh.jump(driver, isolated_corridor.front(), output_local, first_lane_dst, 4, true);
+    for (size_t i = 0; i < isolated_corridor.size(); ++i)
+        for (int entry = 0; entry < lanes; ++entry)
+            for (int exit = 0; exit < lanes; ++exit)
+                mesh.jump(isolated_corridor[i], isolated_corridor[(i + 1) % isolated_corridor.size()],
+                          first_lane_dst + entry, first_lane_dst + exit, exit);
+    mesh.finalize();
+
+    const auto before = work(Engine::forward_join);
+    std::string reason;
+    require(mesh.router.moveUnfinishedTrunk(task, nullptr, &reason), reason);
+    const size_t spent = work(Engine::forward_join) - before;
+    require(spent <= pnr::route_detail::full_search_states_per_hop + expected.size(),
+            "fixed Takeoff spent " + std::to_string(spent) +
+                " states before trying the placement search's heading");
+    require(task.from->coord == driver, "Moving used the wrong driver Tile");
+    expectPath(mesh.route(task), expected);
+    require(mesh.router.pending_route_todo.empty(), "Moving queued an unfinished trunk");
+    mesh.audit();
+}
+// Reach the placed driver with its original heading before exploring disconnected Takeoffs further.
+// Called by case81() after the control for shortening a placement detour.
+// Independent approach DSTs and four physical lanes create the earlier search work.
+
 void checkFixedDriverSearchRetriesOriginalHeading(bool occupied_grounding)
 {
     Mesh mesh;
@@ -522,6 +570,7 @@ void case81()
     checkDriverPlacement(false);
     checkDriverPlacement(true);
     checkPlacedDriverReroutesTrunk();
+    checkShallowFixedDriverHeadings();
     checkFixedDriverSearchRetriesOriginalHeading(false);
     checkFixedDriverSearchRetriesOriginalHeading(true);
     checkAlternateDriverLane();
