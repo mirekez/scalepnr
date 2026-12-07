@@ -4258,11 +4258,30 @@ struct ReplacementEndpoint
 struct ReplacementDistances
 {
     using Key = std::tuple<int, int, CBNodeNameType, int>;
+    Coord minimum_origin;
+    Coord maximum_origin;
     absl::flat_hash_map<Key, size_t> hops;
     size_t explored = 0;
     size_t complete_layers = 0;
     bool exhausted = false;
     bool measured = false;
+
+    explicit ReplacementDistances(Coord sink)
+        : minimum_origin(sink), maximum_origin(sink)
+    {
+    }
+    // Start the corridor at the Crossbar of the incumbent's input.
+    // Called by prove_pin() before adding possible retained starts.
+
+    void includeOrigin(Coord tile)
+    {
+        minimum_origin.x = std::min(minimum_origin.x, tile.x);
+        minimum_origin.y = std::min(minimum_origin.y, tile.y);
+        maximum_origin.x = std::max(maximum_origin.x, tile.x);
+        maximum_origin.y = std::max(maximum_origin.y, tile.y);
+    }
+    // Include a possible retained start in the shared replacement corridor.
+    // Called by prove_pin() before any continuation measures reverse distances.
 
     // Return an optimistic JUMP distance, including for nodes beyond the completed layers.
     // Called by proveReplacementSuffix() before tracing a candidate continuation.
@@ -4274,10 +4293,9 @@ struct ReplacementDistances
         return exhausted ? std::numeric_limits<size_t>::max() : complete_layers;
     }
 
-    // Measure the nearby reverse component under the leases left by the proposed replacement.
-    // Called by proveReplacementSuffix() when the shallow search needs to deepen.
     void measure(RouteDesign &router, ReplacementEndpoint finish, const RouteMasksByTile &released,
-                 const RouteMasksByTile &reserved, absl::FunctionRef<bool()> stopped)
+                 const RouteMasksByTile &reserved, const NodeMask &terminal_reservations,
+                 absl::FunctionRef<bool()> stopped)
     {
         measured = true;
         auto &device = Device::current();
@@ -4285,6 +4303,8 @@ struct ReplacementDistances
         std::vector<BackwardResolveKey> layer, next_layer;
         const auto available = [&](const Tile &tile, CBNodeNameType type, int node)
         {
+            if (type == CB_NODE_JOINT && tile.coord == finish.tile && terminal_reservations.testBit(node))
+                return false;
             if (const auto added = reserved.find(tile.coord);
                 added != reserved.end() && added->second[type].testBit(node))
                 return false;
@@ -4299,11 +4319,17 @@ struct ReplacementDistances
         constexpr size_t work_limit = route_detail::full_search_states_per_hop;
         const auto visit = [&](const auto &walk, Tile &tile, CBNodeNameType type, int node, size_t distance) -> bool
         {
+            if (tile.coord.x < minimum_origin.x - route_overshoot_tiles ||
+                tile.coord.x > maximum_origin.x + route_overshoot_tiles ||
+                tile.coord.y < minimum_origin.y - route_overshoot_tiles ||
+                tile.coord.y > maximum_origin.y + route_overshoot_tiles)
+                return false;
             if (explored == work_limit || stopped())
                 return true;
             if (!hops.emplace(Key{tile.coord.x, tile.coord.y, type, node}, distance).second)
                 return false;
             ++explored;
+            countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
             // A retained starting node can still supply the replacement while it is leased.
             if (ReplacementEndpoint{tile.coord, type, node} != finish && !available(tile, type, node))
                 return false;
@@ -4340,6 +4366,8 @@ struct ReplacementDistances
             }
         }
     }
+    // Measure the reverse component inside the corridor of all possible starts and the sink.
+    // Called by proveReplacementSuffix() before leaving a blocked local arrival or deepening a trace.
 };
 
 static Wire replacementEdge(ReplacementEndpoint from, ReplacementEndpoint to)
@@ -4436,6 +4464,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             return false;
         }
         ++states;
+        countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
         if (at == last)
             return combinatorialRouteVisitsValid(path);
         auto *tile = device.getTile(at.tile.x, at.tile.y);
@@ -4558,6 +4587,19 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     };
     // Trace eligible JUMPs under the predicted occupancy and record only the accepted suffix.
     // Called at the retained prefix and recursively for each resolved departure.
+    if (first.tile == last.tile)
+    {
+        bool cutoff = false;
+        if (trace(trace, first, 0, cutoff))
+            return true;
+        if (stopped())
+            return false;
+        if (!distances.measured)
+            distances.measure(router, last, released, reserved, terminal_reservations, stopped);
+        if (distances.minimum(first) == std::numeric_limits<size_t>::max())
+            return false;
+    }
+
     const size_t depth = 10 * fastSearchStep(first.tile, last.tile);
     bool first_pass = true;
     return iterativeFastSearch(first.tile, last.tile, depth, [&](size_t limit, bool &cutoff)
@@ -4567,7 +4609,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         for (size_t hops = first_limit; hops <= limit; ++hops)
         {
             if (hops > 2 && !distances.measured)
-                distances.measure(router, last, released, reserved, stopped);
+                distances.measure(router, last, released, reserved, terminal_reservations, stopped);
             cutoff = false;
             if (trace(trace, first, hops, cutoff))
                 return true;
@@ -4749,11 +4791,17 @@ static bool replacePreemptionVictims(RouteDesign &router,
         const auto prove_pin = [&](const Wire &pin) -> bool
         {
             const ReplacementEndpoint last{pin.from, CB_NODE_LOCAL, pin.local};
-            const auto matches = [&](const ProvedVictimRoute &proof)
+            const auto shares_root = [&](const ProvedVictimRoute &proof)
             {
                 const auto &other = proof.victim.net->routes[proof.victim.binding_index];
-                return first == proof.first && last == proof.last &&
+                return first == proof.first &&
                        rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port);
+            };
+            // Match the exact retained start and physical driver of a proved replacement.
+            // Called when reusing a suffix or considering one of its DSTs as a departure.
+            const auto matches = [&](const ProvedVictimRoute &proof)
+            {
+                return last == proof.last && shares_root(proof);
             };
             // Reuse a proved suffix when another binding needs the same physical connection.
             // Called by replacePreemptionVictims() before considering another search.
@@ -4769,12 +4817,17 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 const auto terminal = reserved.find(last.tile);
                 if (terminal != reserved.end() && terminal->second[last.type].testBit(last.node))
                     return false;
-                ReplacementDistances distances;
+                ReplacementDistances distances{last.tile};
+                for (const auto &fragment : std::span(original).first(keep))
+                    distances.includeOrigin(replacementStart(fragment).tile);
+                for (const auto &earlier : proved)
+                    if (shares_root(earlier))
+                        for (const auto &edge : std::span(earlier.route).subspan(earlier.replacement_start))
+                            if (edge.type == Wire::WIRE_ROUTE_EDGE && edge.to_node_type == CB_NODE_DST)
+                                distances.includeOrigin(edge.to);
                 const auto share = [&](const ProvedVictimRoute &earlier)
                 {
-                    const auto &other = earlier.victim.net->routes[earlier.victim.binding_index];
-                    if (earlier.first != first ||
-                        !rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port))
+                    if (!shares_root(earlier))
                         return false;
                     const auto suffix = std::span(earlier.route).subspan(earlier.replacement_start);
                     for (size_t i = suffix.size(); i > 0 && !stopped(); --i)

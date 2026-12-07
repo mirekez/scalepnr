@@ -83,6 +83,9 @@ already reached by the first direction.
   passes and preserves stack space for unwinding the active typed path.
   Alternate LOCAL or JOINT chains to the same SRC are needed only if a
   failed candidate returns to their Crossbar.
+  When a retained arrival cannot reach its input locally, bound reverse
+  reachability by all eligible retained starts and the input Crossbar.
+  Keep that input's packed JOINT reservations in the reverse proof.
 
 A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the
