@@ -3066,6 +3066,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         // Grounding approaches than the retained branches.
         if (task.fanout)
             docking_expansions = grounding_allowance;
+        const size_t occupied_takeoff_grounding = !immediate_source_only && !source_starts.empty() &&
+            router.route_preemption_enabled && router.canCutRoutes()
+            ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
+        docking_expansions -= occupied_takeoff_grounding;
+        grounding_budget_exhausted = false;
         // Bound depth first so one promising exit cannot bury a short detour.
         if (sink_held_by_parent)
             result = trace("source_short_detour", source_starts, source_prefixes,
@@ -3075,12 +3080,15 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            source_starts, source_prefixes, immediate_source_only);
         result_starts = &source_starts;
         result_prefixes = &source_prefixes;
-        if (!immediate_source_only)
+        const bool free_grounding_spent = !docking_expansions && grounding_budget_exhausted;
+        docking_expansions += occupied_takeoff_grounding;
+        if (!immediate_source_only && !result.success && !result.timed_out &&
+            (!result.cancelled || (free_grounding_spent && occupied_takeoff_grounding)) &&
+            !router.routeStageSearchCancelled() && !InputRepairBudget::stopped())
         {
             // A physical exit into the sink Crossbar can Ground without
             // spending the forward work needed for a remote suffix.
-            if (!result.success && !result.cancelled &&
-                !try_takeoff(source_starts, result, true))
+            if (!try_takeoff(source_starts, result, true))
                 try_takeoff(source_starts, result, false);
         }
     }

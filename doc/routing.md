@@ -168,7 +168,10 @@ It checks the Takeoff again at the fixed placement and tries the next candidate
 if the replacement cannot be made.
 A second Takeoff from the
 driver's existing output has its own Grounding allowance and can still
-complete the Fanout before Moving considers relocation. Each first landing
+complete the Fanout before Moving considers relocation. When a Takeoff cut is
+eligible, the placed-driver search reserves part of this allowance for the
+occupied exit. Exhausting the free share ends the free trace and allows that
+occupied Takeoff proof to run. Each first landing
 from the mapped driver has one hop's expansion allowance during Moving
 Trunks and for Moving Fanouts, including inside a parent move. The same
 allowance applies to each first JUMP from a retained branch during a bounded
