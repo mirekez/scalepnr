@@ -117,6 +117,7 @@ void case764();
 void case765();
 void case766();
 void case767();
+void case768();
 void case81();
 void case82();
 void case83();
@@ -286,6 +287,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.65_moving_bounds_late_remote_retained_branch", case765},
         Test{"7.66_moving_grounds_from_shared_arrival", case766},
         Test{"7.67_moving_bounds_grounding_before_remote_sink_move", case767},
+        Test{"7.68_moving_nested_trunk_uses_occupied_grounding", case768},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

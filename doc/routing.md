@@ -96,7 +96,8 @@ already reached by the first direction.
   For a distant sink, share a bounded placed probe across its first
   landings before trying endpoint relocation. Moving Trunks and nested Trunks
   in Moving destinations apply this allowance to both mapped driver LOCALs
-  and retained partial routes.
+  and retained partial routes. Keep part of the retained allowance for the
+  occupied Grounding proof in both Trunk contexts.
   After the immediate Grounding scan, give each start an initial allowance
   divided across its first landings before the full pass, both when selecting
   a sink placement and when retracing it.

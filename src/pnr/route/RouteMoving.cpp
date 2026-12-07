@@ -3053,8 +3053,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const RouteStartNodes *result_starts = &anchors;
     const auto *result_prefixes = &prefixes;
     const bool probe_nearby_source = task.fanout && has_relocation_fallback;
+    const bool routing_trunk = router.moving_trunks_stage ||
+        router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX;
     const bool resume_retained_prefix = !task.fanout && has_relocation_fallback &&
-        router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+        routing_trunk &&
         !anchors.empty() && task.net->findRouteBinding(task.from, task.to, task.from_port,
                                                        task.to_port, task.net_name).index < task.net->routes.size();
     const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix;
@@ -3103,7 +3105,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             }
             else if (!join_retained_grounding(result, resume_retained_prefix))
             {
-                const size_t cut_allowance = probe_nearby_source && !anchors.empty() &&
+                const size_t cut_allowance = !anchors.empty() &&
                     router.route_preemption_enabled && router.fanout_preemption_enabled && router.canCutRoutes()
                     ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
                 docking_expansions -= cut_allowance;
@@ -3214,6 +3216,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.51_moving_remote_fanout_leaves_work_for_relocation.cpp, 7.53_moving_checks_later_occupied_takeoff.cpp,
 // 7.61_moving_bounds_placed_retained_departures.cpp, 7.63_moving_rejects_foreign_prefix_arrival.cpp,
 // 7.64_moving_shares_grounding_between_branches.cpp, 7.67_moving_bounds_grounding_before_remote_sink_move.cpp,
+// 7.68_moving_nested_trunk_uses_occupied_grounding.cpp,
 // 8.14_moving_trunks_check_short_grounding_after_long_takeoff.cpp, 8.15_moving_trunks_check_typed_takeoff_return.cpp,
 // 8.16_moving_trunks_try_takeoff_after_expensive_landing.cpp, 8.24_moving_grounds_occupied_takeoff_before_typed_chains.cpp,
 // 8.32_moving_remote_trunk_leaves_work_for_driver_move.cpp and 9.1_const_preemption_replacement.cpp.

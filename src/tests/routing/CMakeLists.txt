@@ -111,6 +111,7 @@ set(routing_engine_cases
     7.65_moving_bounds_late_remote_retained_branch
     7.66_moving_grounds_from_shared_arrival
     7.67_moving_bounds_grounding_before_remote_sink_move
+    7.68_moving_nested_trunk_uses_occupied_grounding
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
