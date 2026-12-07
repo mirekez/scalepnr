@@ -1931,10 +1931,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const auto ground_from = [&](Tile &tile, int node, bool owned,
                                  bool driver_local, std::vector<Wire> &terminal,
                                  size_t *short_work = nullptr, bool compact_pass = false,
-                                 const Coord *forward_origin = nullptr)
+                                 const Coord *forward_origin = nullptr,
+                                 const Coord *held_driver = nullptr)
     {
         ++terminal_probes;
-        const int window = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE * (short_work ? 2 : 1);
+        const int window = held_driver ? route_overshoot_tiles + 1
+            : fpga::ROUTE_DIRECTION_SWITCH_DISTANCE * (short_work ? 2 : 1);
         // Each nearby Grounding probe spends the connection's remaining
         // allowance. Direct terminal checks still run after it is exhausted.
         for (Tile *target : targets)
@@ -1944,6 +1946,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (!target || !target->cb_type ||
                 !withinSearchWindow(tile.coord, target->coord, window) ||
                 router.routeStageSearchCancelled())
+                continue;
+            if (held_driver &&
+                (!withinSearchWindow(*held_driver, target->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
+                 !jumpOvershootsTarget(*held_driver, tile.coord, target->coord)))
                 continue;
             NodeMask pins;
             pins_for(*target).for_each_set_bit(
@@ -1962,9 +1968,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 ? std::min({docking_expansions, *short_work, fixed_trace_budget})
                 : std::min(docking_expansions, full_search_states_per_hop);
             size_t approach_remaining = approach_limit;
-            const int max_hops = short_work ? 2 : -1;
+            const int max_hops = held_driver ? 1 : short_work ? 2 : -1;
             auto docked = fastSearchToGroundingAnchor(tile, node, {}, *target, pins, max_hops, radius,
-                false, joints, &index, driver_local, false, &approach_remaining, compact_pass, forward_origin);
+                false, joints, &index, driver_local, false, &approach_remaining,
+                compact_pass || held_driver, forward_origin);
             const size_t used = approach_limit - approach_remaining;
             docking_expansions -= used;
             if (short_work)
@@ -1999,7 +2006,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
         return false;
     };
-    // Cap one Grounding probe within the shared allowance across branches and targets.
+    // Bound Grounding from a reached node, allowing only a direct return JUMP past a held driver's corridor.
     // Called by the nearby driver approach, the DST probe and the first Takeoff check in traceMovingConnection().
     // Each mapped target has its own physical input LOCALs and packed reservations.
 
@@ -2145,7 +2152,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const bool short_trunk_takeoff = placed_takeoff && top_level_trunk &&
             withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
                                fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
-        size_t short_work = short_trunk_takeoff ? full_search_states_per_hop : 0;
+        const Coord *held_driver = protected_endpoint && single_driver_takeoff &&
+            withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
+                               fpga::ROUTE_DIRECTION_SWITCH_DISTANCE)
+            ? &std::get<0>(starts.front())->coord : nullptr;
+        size_t short_work = short_trunk_takeoff || held_driver ? full_search_states_per_hop : 0;
         const auto trace_local_bridge = [&](Tile &tile, int dst, std::vector<Wire> &terminal)
         {
             const size_t limit = std::min({short_work, docking_expansions,
@@ -2202,18 +2213,23 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             ++terminal_probes;
             if (probe_terminal(tile, dst, owned, terminal))
                 return true;
+            if (!short_work)
+                return false;
+            if (held_driver)
+                return ground_from(tile, dst, owned, false, terminal, &short_work,
+                                   false, nullptr, held_driver);
             constexpr int window = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
-            return short_work && !withinSearchWindow(tile.coord, sink_aim, window) &&
+            return !withinSearchWindow(tile.coord, sink_aim, window) &&
                    withinSearchWindow(tile.coord, sink_aim, 2 * window) &&
                    (ground_from(tile, dst, owned, false, terminal, &short_work) ||
                     trace_local_bridge(tile, dst, terminal));
         }, local_probe};
-        // Check direct Grounding and short routes from long first JUMPs.
+        // Check direct Grounding and bounded returns from long first JUMPs.
         // Called by TraceRouteForward::next() during the immediate Takeoff scan.
         nearby.search_cancel = &stop_trace;
         nearby.terminal_tiles = targets;
         nearby.sink_probe_runs_nested_work = true;
-        nearby.allow_long_takeoff = short_trunk_takeoff;
+        nearby.allow_long_takeoff = short_trunk_takeoff || held_driver;
         // A retained landing may already have Grounding. Check all such
         // landings before any one of them starts consuming the search allowance.
         if (first_probe && (starts.size() > 1 || retained_landing_only))
@@ -9677,10 +9693,12 @@ bool RouteDesign::driverMoving(
 
             if (!lease_trunk())
             {
-                if (replacement_rejected && fixed_endpoints && !stop_backward())
+                // A held sink still leaves other endpoint paths to try.
+                if (replacement_rejected && (fixed_endpoints || !can_move_sink) && !stop_backward())
                 {
                     reject_current_route();
-                    --held_takeoff_work_left;
+                    if (fixed_endpoints)
+                        --held_takeoff_work_left;
                     continue;
                 }
                 // A rejected replacement leaves the Grounding owner in place.

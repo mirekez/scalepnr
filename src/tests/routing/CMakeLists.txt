@@ -98,6 +98,7 @@ set(routing_engine_cases
     7.59_moving_prunes_landings_outside_packing_extent
     7.60_moving_checks_short_placements_first
     7.61_moving_bounds_placed_retained_departures
+    7.62_moving_grounds_held_sink_after_long_jump
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -125,6 +126,7 @@ set(routing_engine_cases
     8.26_moving_keeps_backward_bounds_when_retrying_old_heading
     8.27_moving_rejects_out_of_bounds_driver_placement
     8.28_moving_relocated_driver_tries_other_grounding
+    8.29_moving_retries_held_input_after_refused_preemption
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
