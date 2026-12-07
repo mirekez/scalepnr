@@ -2440,52 +2440,28 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (!target || !target->cb_type || !docking_expansions || stop_trace())
                 continue;
             const auto reserved = fpga::packedInputJointReservations(*target, task.to, task.to_port);
-            const auto unavailable_joints = reserved | target->cb.joint_busy.nodes;
             const auto incoming_dsts = incomingDstMaskForRouteTile(*target);
             auto index = router.backwardResolveIndex(target->coord, fpga::ROUTE_DIAGNOSTIC_RADIUS);
             const bool joined = pins_for(*target).for_each_set_bit([&](int pin)
             {
                 if (!terminal_available(*target, pin))
                     return false;
-                for (const auto &entry : localSearchEntries(*target->cb_type, pin))
+                const auto try_entry = [&](const fpga::CBType::TerminalEntry &entry, bool trace_relays)
                 {
-                    if (!target->cb.dst_busy.nodes.testBit(entry.dst) ||
+                    const bool busy_joint = target->cb.joint_busy.nodes.testBit(entry.joint) ||
+                                            target->cb.joint_busy.nodes.testBit(entry.joint2);
+                    if ((!busy_joint && (trace_relays || !target->cb.dst_busy.nodes.testBit(entry.dst))) ||
                         !incoming_dsts.testBit(entry.dst) ||
-                        !terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2,
-                            unavailable_joints))
-                        continue;
+                        !terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2, reserved))
+                        return false;
 
-                    const auto try_anchor = [&](size_t anchor, const GroundingHop &path)
+                    const GroundingTerminalPath grounding{entry.dst, entry.joint, entry.joint2};
+                    const auto claim_grounding = [&](size_t anchor, std::vector<Wire> &&fragments,
+                                                     const fpga::RouteCutNode &incoming_cut,
+                                                     bool incoming_busy)
                     {
-                        const GroundingHop &last = path.next ? *path.next : path;
-                        if (jumpOvershootsTarget(last.landing.coord, last.from.coord, path.from.coord))
-                            return false;
                         const bool profile = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
                         const auto started = std::chrono::steady_clock::now();
-                        const fpga::RouteCutNode incoming_cut{
-                            last.from.coord, CB_NODE_SRC, last.src};
-                        const bool incoming_busy = last.from.cb.src_busy.nodes.testBit(last.src);
-                        const GroundingTerminalPath grounding{entry.dst, entry.joint, entry.joint2};
-                        std::vector<Wire> fragments;
-                        for (auto *hop = &path; hop; hop = hop->next)
-                        {
-                            add_edge(fragments, hop->from, CB_NODE_DST, hop->dst,
-                                     hop->from, CB_NODE_SRC, hop->src);
-                            add_edge(fragments, hop->from, CB_NODE_SRC, hop->src,
-                                     hop->landing, CB_NODE_DST, hop->arrival);
-                        }
-                        int node = entry.dst;
-                        CBNodeNameType kind = CB_NODE_DST;
-                        for (int joint : {entry.joint2, entry.joint})
-                            if (joint >= 0)
-                            {
-                                add_edge(fragments, *target, kind, node, *target, CB_NODE_JOINT, joint);
-                                node = joint;
-                                kind = CB_NODE_JOINT;
-                            }
-                        add_edge(fragments, *target, kind, node, *target, CB_NODE_LOCAL, pin);
-                        fragments.push_back(endpoint(*target, pin));
-
                         if (stop_trace() || RouteSearchBudget::expired(&budget))
                             return false;
                         const RouteSearchBudget::Pause pause{&budget};
@@ -2502,7 +2478,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         {
                             connection_event(std::format(
                                 "RETAINED_GROUNDING_REJECT net=\"{}\" anchor={} incoming=({},{})/{} occupied_src={} landing=({},{})/{}",
-                                task.net_name, anchor, last.from.coord.x, last.from.coord.y, last.src,
+                                task.net_name, anchor, incoming_cut.tile.x, incoming_cut.tile.y, incoming_cut.node,
                                 incoming_busy, target->coord.x, target->coord.y, entry.dst));
                             return false;
                         }
@@ -2510,8 +2486,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         if (profile)
                             std::cout << "PAIRED_GROUNDING_PROOF net=" << task.net_name
                                       << " anchor=" << anchor << " incoming=("
-                                      << last.from.coord.x << ',' << last.from.coord.y << ")/"
-                                      << last.src << " terminal=" << entry.dst
+                                      << incoming_cut.tile.x << ',' << incoming_cut.tile.y << ")/"
+                                      << incoming_cut.node << " terminal=" << entry.dst
                                       << " releases=" << releases.size() << " preview_ms="
                                       << std::chrono::duration_cast<std::chrono::milliseconds>(
                                              std::chrono::steady_clock::now() - started).count()
@@ -2535,7 +2511,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         suffix_leased = true;
                         connection_event(std::format(
                             "RETAINED_GROUNDING_JOIN net=\"{}\" anchor={} incoming=({},{})/{} occupied_src={} landing=({},{})/{}",
-                            task.net_name, anchor, last.from.coord.x, last.from.coord.y, last.src,
+                            task.net_name, anchor, incoming_cut.tile.x, incoming_cut.tile.y, incoming_cut.node,
                             incoming_busy, target->coord.x, target->coord.y, entry.dst));
                         PNR_LOG1("ROUT",
                             "Moving retained occupied Grounding: net='{}', fragments={}, dst=({},{})/{}",
@@ -2543,8 +2519,39 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                             target->coord.x, target->coord.y, entry.dst);
                         return true;
                     };
-                    // Publish only the proved suffix after validating its occupied Grounding.
-                    // Called by approach() when it reaches one of the retained anchors.
+                    // Validate the full requester and its victims before publishing the retained suffix.
+                    // Called by the short paired proof and the occupied JOINT trace.
+
+                    const auto try_anchor = [&](size_t anchor, const GroundingHop &path)
+                    {
+                        const GroundingHop &last = path.next ? *path.next : path;
+                        if (jumpOvershootsTarget(last.landing.coord, last.from.coord, path.from.coord))
+                            return false;
+                        std::vector<Wire> fragments;
+                        for (auto *hop = &path; hop; hop = hop->next)
+                        {
+                            add_edge(fragments, hop->from, CB_NODE_DST, hop->dst,
+                                     hop->from, CB_NODE_SRC, hop->src);
+                            add_edge(fragments, hop->from, CB_NODE_SRC, hop->src,
+                                     hop->landing, CB_NODE_DST, hop->arrival);
+                        }
+                        int node = entry.dst;
+                        CBNodeNameType kind = CB_NODE_DST;
+                        for (int joint : {entry.joint2, entry.joint})
+                            if (joint >= 0)
+                            {
+                                add_edge(fragments, *target, kind, node, *target, CB_NODE_JOINT, joint);
+                                node = joint;
+                                kind = CB_NODE_JOINT;
+                            }
+                        add_edge(fragments, *target, kind, node, *target, CB_NODE_LOCAL, pin);
+                        fragments.push_back(endpoint(*target, pin));
+                        return claim_grounding(anchor, std::move(fragments),
+                            {last.from.coord, CB_NODE_SRC, last.src}, last.from.cb.src_busy.nodes.testBit(last.src));
+                    };
+                    // Materialize the short proof including an optional occupied incoming SRC.
+                    // Called by approach() at a retained arrival.
+                    // Each hop contributes two directed graph edges to the ordered suffix.
 
                     const auto approach = [&](const auto &self, Tile &landing, int dst,
                                               const GroundingHop *toward_terminal) -> bool
@@ -2587,10 +2594,70 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     // Join the occupied terminal to a retained DST directly or through one free relay.
                     // Called by the compact terminal probe and recursively for the free predecessor jump.
                     // Each resolved SRC has its own predecessor DSTs and live leases.
-                    if (approach(approach, *target, entry.dst, nullptr))
-                        return true;
-                    if (!docking_expansions || stop_trace() || RouteSearchBudget::expired(&budget))
-                        return false;
+                    if (!trace_relays)
+                        return approach(approach, *target, entry.dst, nullptr);
+
+                    auto ingress = RouteEndpoints::compactIngress(*target, pin, entry);
+                    RouteEndpoints endpoints;
+                    endpoints.search_cancel = &stop_trace;
+                    endpoints.placement_allowed = [](Tile &) { return false; };
+                    TraceRouteBackward trace;
+                    trace.docking = &endpoints;
+                    trace.retained_anchors = &retained;
+                    trace.engine = RouteSearchEngine::backward_join;
+                    trace.moving_work_left = &docking_expansions;
+                    const auto nearest = std::ranges::min_element(retained, {}, [&](const auto &landing)
+                    { return routeDistance(landing.first.first->coord, target->coord); });
+                    std::vector<std::vector<Wire>> refused;
+                    const TakeoffPathAccept accept = [&](std::span<const Wire> path)
+                    {
+                        return std::ranges::none_of(refused, [&](const auto &old)
+                        {
+                            return std::ranges::equal(old, path, samePhysicalFragment);
+                        });
+                    };
+                    // Exclude the exact suffix whose owner could not be replaced.
+                    // Called by TraceRouteBackward::next() at an eligible retained DST.
+                    trace.accept_route = &accept;
+                    while (docking_expansions && !stop_trace())
+                    {
+                        trace.max_expansions = docking_expansions;
+                        BackwardTakeoffRoute suffix;
+                        {
+                            const RouteSearchBudget::Pause pause{&budget};
+                            auto *decisions = routeDebugMatches("SCALEPNR_DEBUG_ROUTE_NET", task.net_name)
+                                ? &std::cout : nullptr;
+                            suffix = trace.run(*target, {}, nearest->first.first->coord,
+                                index, decisions, &ingress, reserved, nullptr);
+                            if (decisions)
+                                *decisions << "RETAINED_GROUNDING_REVERSE dst=" << entry.dst
+                                           << " expanded=" << suffix.expanded
+                                           << " incoming=" << suffix.incoming_edges
+                                           << " joined=" << suffix.completed_from_anchor << '\n';
+                        }
+                        if (!suffix.success || !suffix.completed_from_anchor || suffix.fragments.empty())
+                            break;
+                        const auto original_pin = suffix.fragments.back();
+                        suffix.fragments.back() = endpoint(*target, pin);
+                        if (claim_grounding(suffix.anchor_id, std::move(suffix.fragments),
+                                            {target->coord, CB_NODE_SRC, -1}, false))
+                            return true;
+                        suffix.fragments.back() = original_pin;
+                        refused.push_back(std::move(suffix.fragments));
+                    }
+                    return false;
+                };
+                // Check one occupied compact entry with either a short proof or typed reverse transit.
+                // Called for each eligible entry in both Grounding passes.
+                for (bool trace_relays : {false, true})
+                {
+                    for (const auto &entry : localSearchEntries(*target->cb_type, pin))
+                    {
+                        if (!docking_expansions || stop_trace() || RouteSearchBudget::expired(&budget))
+                            return false;
+                        if (try_entry(entry, trace_relays))
+                            return true;
+                    }
                 }
                 return false;
             });

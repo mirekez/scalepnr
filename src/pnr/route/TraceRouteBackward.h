@@ -29,6 +29,7 @@ struct TraceRouteBackward
     static constexpr int ROUTE_POS_TRANSIT = 1;
     const RouteEndpoints *docking = nullptr;
     std::span<const FixedDriverTakeoff> fixed_driver_tiles;
+    const RouteLandingOffsets *retained_anchors = nullptr;
     const TakeoffPathAccept *accept_route = nullptr;
     size_t *moving_work_left = nullptr;
     RouteSearchEngine engine = RouteSearchEngine::trace_backward;

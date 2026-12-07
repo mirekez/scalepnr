@@ -466,6 +466,38 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     ++result.expanded;
     countRouteSearchExpansion(engine);
     debug_trace(decisions, arrival_tile, arrival_dst, source_hint);
+    if (retained_anchors)
+    {
+        const auto anchor = retained_anchors->find({&arrival_tile, arrival_dst});
+        if (anchor != retained_anchors->end())
+        {
+            const auto sink = ingress.tile->coord;
+            if (std::ranges::any_of(reverse_edges, [&](const fpga::Wire &edge)
+                {
+                    return jumpOvershootsTarget(arrival_tile.coord, edge.to, sink);
+                }))
+                return false;
+            writeSuffix(result.fragments, reverse_edges, ingress);
+            auto &first = result.fragments.front();
+            if (first.type == fpga::Wire::WIRE_CROSSBAR)
+            {
+                first.pos = route_detail::ROUTE_POS_FORK;
+                first.owns_dst = false;
+            }
+            else
+                first.owns_from = false;
+            markGraphArrivals(result.fragments);
+            if (accept_route && !(*accept_route)(result.fragments))
+            {
+                result.fragments.clear();
+                return false;
+            }
+            result.anchor_id = anchor->second;
+            result.source_tile = &arrival_tile;
+            result.completed_from_anchor = result.success = true;
+            return true;
+        }
+    }
     if (nearFixedDriver(arrival_tile))
     {
         const bool bridge_has_work = !bridge_work || bridge_work->free ||
@@ -519,9 +551,16 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             if (transit == CrossbarTransit::direct)
                 ++result.incoming_edges;
             auto &tile = *source->tile;
+            if (retained_anchors && decisions)
+                *decisions << "RETAINED_BACKWARD_SRC tile=(" << tile.coord.x << ',' << tile.coord.y
+                           << ") src=" << source->src << " transit=" << static_cast<int>(transit)
+                           << " busy=" << tile.cb.src_busy.nodes.testBit(source->src)
+                           << " tile_visits=" << static_cast<int>(RouteTileVisit::visits(tile)) << '\n';
             if (!fixed_driver_tiles.empty() &&
                 (jumpOvershootsTarget(ingress.tile->coord, tile.coord, source_hint) ||
                  jumpOvershootsTarget(arrival_tile.coord, tile.coord, source_hint)))
+                continue;
+            if (retained_anchors && jumpOvershootsTarget(tile.coord, arrival_tile.coord, ingress.tile->coord))
                 continue;
             if (&tile != &arrival_tile && !RouteTileVisit::available(&tile))
             {
@@ -551,7 +590,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
             const bool marked =
                 arrival_tile.cb.dst_deadend.nodes.testBit(arrival_dst);
-            if (marked && !placement_allowed)
+            if (marked && !placement_allowed && !retained_anchors)
             {
                 ++result.failure_cache_hits;
                 continue;
@@ -599,7 +638,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                                   index, result, ingress, probe_parent_budget, source))
                 return true;
 
-            if (marked)
+            if (marked && !retained_anchors)
                 continue;
 
             const auto *masks = reverseMasks(index, *tile.cb_type);
@@ -629,12 +668,16 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 }
 
                 const bool occupied_dst = tile.cb.dst_busy.nodes.testBit(dst);
-                if (occupied_dst && !docking->blocked_driver_probe)
+                const bool retained_dst = retained_anchors && retained_anchors->contains({&tile, dst});
+                if (retained_anchors && decisions)
+                    *decisions << "RETAINED_BACKWARD_PREDECESSOR dst=" << dst
+                               << " busy=" << occupied_dst << " retained=" << retained_dst << '\n';
+                if (occupied_dst && !retained_dst && !docking->blocked_driver_probe)
                 {
                     docking->recordBackwardDstBlock(result, tile, dst, index);
                     return false;
                 }
-                if (tile.cb.dst_deadend.nodes.testBit(dst) &&
+                if (!retained_anchors && tile.cb.dst_deadend.nodes.testBit(dst) &&
                     !docking->canPlaceAtReverseLanding(tile, dst, index) && !nearFixedDriver(tile))
                 {
                     ++result.failure_cache_hits;
@@ -679,7 +722,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
                 if (withTransitLeases(tile, path, [&]
                 {
-                    return occupied_dst
+                    return occupied_dst && !retained_dst
                         ? tryBlockedTakeoff(tile, dst, source_hint, index, result, ingress,
                                             probe_parent_budget)
                         : next(tile, dst, source_hint, index, decisions, result, stopped,
@@ -728,12 +771,12 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         }, search_stopped))
         return true;
 
-    if (!search_stopped() && markDeadend(arrival_tile, arrival_dst, index))
+    if (!retained_anchors && !search_stopped() && markDeadend(arrival_tile, arrival_dst, index))
         ++result.failed_states;
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs and account for nested Moving probes separately from traversal.
+// Trace incoming JUMPs to a driver or a retained DST and account for nested Moving probes separately.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
@@ -775,8 +818,8 @@ bool TraceRouteBackward::IngressVisitor::operator()(
 // Give each ingress a fresh root allowance and charge its work to the enclosing Moving scan.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
-// Establish one attempt context with the sink's packing reservations.
-// Called by traceBackwardToTakeoff().
+// Establish one driver or retained-branch trace with the sink's packing reservations.
+// Called by traceBackwardToTakeoff() and the occupied Grounding proof in traceMovingConnection().
 BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
                                              fpga::Coord source_hint,
                                              BackwardResolveIndex &index,
@@ -788,13 +831,21 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
     BackwardTakeoffRoute result;
     bool stopped = false;
     result.failure_tile = &target;
-    if (!target.cb_type || !docking ||
-        (!docking->hasDriver() && !docking->blocked_driver_probe && fixed_driver_tiles.empty()))
+    if (!target.cb_type || !docking || (!retained_anchors &&
+        !docking->hasDriver() && !docking->blocked_driver_probe && fixed_driver_tiles.empty()))
         return result;
     RouteEndpoints::prepareBackwardTrace(index);
     size_t grounding_expansions = max_expansions;
     const IngressVisitor visit{*this, source_hint, index, decisions, result, stopped, takeoff_work_left};
-    if (grounding)
+    if (grounding && retained_anchors)
+    {
+        // Keep incumbent leases in place and mark the rest of this compact ingress on the active path.
+        HopLeases leases;
+        for (const auto &node : grounding->nodes)
+            leases.lease(RouteEndpoints::terminalMask(*node.tile, node.type), node.node);
+        visit(*grounding);
+    }
+    else if (grounding)
         docking->visitLeasedIngress(*grounding, target, visit);
     else
         docking->visitBackwardTerminals(target, pins, source_hint, index, decisions,

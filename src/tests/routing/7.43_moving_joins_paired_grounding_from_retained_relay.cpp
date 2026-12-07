@@ -118,6 +118,61 @@ void checkReservedGroundingAfterFreeTrace()
 // Called by case743() with a held sink and a retained source tree.
 // The disconnected corridor needs distinct physical lanes across several Tiles.
 
+void checkRetainedGroundingWithOccupiedJoint()
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord source{1, 4}, branch_point{3, 4}, sibling_at{3, 3};
+    constexpr Coord first_relay{4, 5}, last_relay{6, 5}, sink{8, 4};
+    constexpr Coord victim_source{7, 6}, victim_sink{9, 5};
+    constexpr int first_local = 80, relay_local = 81, terminal = 41, occupied_joint = 63;
+    constexpr int victim_arrival = 92, victim_terminal = 93;
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &sibling = mesh.cell(sibling_at, "old_sink", {{"I0", false}});
+    auto &load = mesh.cell(sink, "new_sink", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", sibling, "I0", "request");
+    mesh.net(driver, "O", load, "I0", "request");
+    const auto seed = mesh.task(net, driver, sibling);
+    auto branch = mesh.task(net, driver, load);
+    branch.fanout = true;
+    const auto trunk = mesh.line({source, branch_point, sibling_at});
+
+    // Give the background sinks exact pin mappings so the relay LOCALs remain transit nodes.
+    mesh.tile(branch_point).tile_type->pin_map.nodes[{"LUT6", "I0", 7}].setBit(background_input);
+    mesh.tile(last_relay).tile_type->pin_map.nodes[{"LUT6", "I0", 7}].setBit(background_input);
+    mesh.arc(branch_point, CB_NODE_DST, landing_node, CB_NODE_LOCAL, first_local);
+    mesh.arc(last_relay, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay_local);
+    Route expected{trunk[0], trunk[1],
+        mesh.jump(branch_point, first_relay, first_local, landing_node, 0, true),
+        mesh.jump(first_relay, last_relay, landing_node),
+        mesh.jump(last_relay, sink, relay_local, terminal, 0, true)};
+    mesh.ground(expected, sink, terminal, input_local, occupied_joint);
+
+    const auto victim = connection(mesh, victim_source, victim_sink);
+    Route original{mesh.pin(victim_source, output_local, true),
+        mesh.jump(victim_source, sink, output_local, victim_arrival, 1, true),
+        mesh.jump(sink, victim_sink, victim_arrival, victim_terminal, 1, false, occupied_joint)};
+    mesh.ground(original, victim_sink, victim_terminal);
+    const auto replacement = mesh.line({victim_source, victim_sink}, output_local, input_local, 2);
+    mesh.finalize();
+    mesh.store(seed, trunk);
+    mesh.store(victim, original);
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_preemption_enabled = router.fanout_preemption_enabled = true;
+    pnr::RouteDesign::ActiveRouteRequest request(router, branch, true);
+    const bool completed = pnr::route_detail::traceMovingConnection(router, branch, true,
+        pnr::route_detail::MovingForwardProbe::protected_endpoint);
+    require(completed, "the retained route could not use the free arrival behind an occupied Grounding JOINT");
+    require(request.finish(completed), "the owner must keep a complete replacement route");
+    expectPath(mesh.route(branch), expected);
+    expectPath(mesh.route(seed), trunk);
+    expectPath(mesh.route(victim), replacement);
+    mesh.audit();
+}
+// Connect a retained branch through available typed arcs and an occupied Grounding JOINT.
+// Called by case743() with a free terminal DST and a replaceable transit owner.
+
 } // namespace
 
 void case743()
@@ -125,6 +180,7 @@ void case743()
     checkPairedGrounding(false);
     checkPairedGrounding(true);
     checkReservedGroundingAfterFreeTrace();
+    checkRetainedGroundingWithOccupiedJoint();
 }
 // Exercise both outcomes of the occupied retained Grounding proof.
 // Called by runRoutingEngineRegression() for 7.43_moving_joins_paired_grounding_from_retained_relay.

@@ -4790,7 +4790,8 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     if (cuts.empty())
         return true;
     const auto victims = fpga::findNetRouteCutVictims(cuts);
-    const bool diagnose = routeDebugMatches("SCALEPNR_DEBUG_ROUTE_NET", task.net_name);
+    const bool diagnose = watchdog_diagnostics.watchdog_detected ||
+                          routeDebugMatches("SCALEPNR_DEBUG_ROUTE_NET", task.net_name);
     if (diagnose)
     {
         std::string nodes;
@@ -4814,7 +4815,7 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     route_changed = true;
     return true;
 }
-// Prove and apply all victims of one request with both an occupied Takeoff and Grounding.
+// Prove and apply every replacement for the occupied endpoint resources and report refused proofs during a stall.
 // Called by driverMoving() after validating the complete requester.
 
 // Verify every directed Crossbar arc and the resolved physical jump of a compact Takeoff.
