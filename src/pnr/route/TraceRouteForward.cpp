@@ -264,7 +264,8 @@ struct TraceRouteForward::TakeoffDistances
 
 bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                             int node, fpga::Coord aim, size_t prefix_size,
-                            bool share_arrival_visit, size_t first_landing_work)
+                            bool share_arrival_visit, size_t first_landing_work,
+                            const fpga::Coord *forward_origin)
 {
     assert(docking);
     success = cancelled = budget_exhausted = timed_out = false;
@@ -308,7 +309,8 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     const TakeoffDistances *takeoff_distances = nullptr;
     const auto trace_root = [&](size_t depth_limit, bool &reached_limit)
     {
-        return next(tile->coord, aim, queued, reentries, *tile, node, type, -1, 1,
+        return next(forward_origin ? *forward_origin : tile->coord,
+                    aim, queued, reentries, *tile, node, type, -1, 1,
                     share_arrival_visit ? 2 : 1, &budget, depth_limit, max_expansions,
                     reached_limit, false, first_landing_work, placement_bounds, takeoff_distances);
     };
@@ -367,7 +369,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Start a forward root and use incoming JUMP distances to guide deeper exact Takeoff passes.
+// Start a forward root with its corridor origin and guide deeper exact Takeoff passes by incoming JUMP distance.
 // Called by fastSearchToTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 

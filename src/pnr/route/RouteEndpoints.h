@@ -739,7 +739,7 @@ constexpr int searchHopLimit(int radius)
 // calls in 3.1_start_grounding_within_five.cpp, 3.3_endpoint_preemption_proof.cpp and docking_test.cpp.
 //
 // An explicit Takeoff start may also report its occupied first hop. The compact pass restricts typed
-// Grounding to screened short arrivals. RouteEndpoints leaves ownership changes to its caller.
+// Grounding to screened short arrivals. A forward origin preserves its bounds through the direction switch.
 ReverseJoinResult fastSearchToGroundingAnchor(
     fpga::Tile &forward_tile, int forward_dst,
     const std::string &forward_dst_wire, fpga::Tile &target_tile,
@@ -748,7 +748,8 @@ ReverseJoinResult fastSearchToGroundingAnchor(
     NodeMask reserved_terminal_joints = {},
     BackwardResolveIndex *backward_index = nullptr, bool source_local = false,
     bool allow_takeoff_preemption = false,
-    size_t *expansions_left = nullptr, bool compact_pass = false);
+    size_t *expansions_left = nullptr, bool compact_pass = false,
+    const fpga::Coord *forward_origin = nullptr);
 
 // Search forward from a mapped driver LOCAL to the exact DST in a traced suffix.
 // Called by TraceRouteBackward::tryForwardJoin(), with calls in backwards_resolve.cpp.

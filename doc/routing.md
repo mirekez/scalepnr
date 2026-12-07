@@ -176,7 +176,9 @@ driver or retained branch point. Each path uses the same hop limit as
 fixed-endpoint Basic routing.
 The first occupied Takeoff pass checks compact reverse Grounding and typed
 entries from the screened short arrivals. The deeper pass also searches
-unrestricted LOCAL and JOINT terminal chains.
+longer LOCAL and JOINT terminal chains. For a placed Moving connection,
+both passes respect the forward corridor from the occupied Takeoff to the
+sink, including after the direction switch.
 
 Basic starts, retained continuations and Fanout branches enter the forward
 trace. Moving selects the direction that reaches the endpoint it can relocate.

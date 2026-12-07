@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-void case824()
+void checkOccupiedTakeoffGrounding(bool overshooting_shortcut)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -28,19 +28,30 @@ void case824()
                       mesh.jump(driver, owner_sink, owner_dst, load_dst, 8)};
     mesh.ground(replacement, owner_sink, load_dst);
 
-    constexpr int first_joint = 100, width = 4, levels = 7, decoy_dst = 73;
-    mesh.jump({2, 2}, sink, 74, decoy_dst, 4);
-    for (int lane = 0; lane < width; ++lane)
+    if (overshooting_shortcut)
     {
-        mesh.arc(sink, CB_NODE_JOINT, first_joint + lane, CB_NODE_LOCAL, input_local);
-        mesh.arc(sink, CB_NODE_DST, decoy_dst, CB_NODE_JOINT,
-                 first_joint + (levels - 1) * width + lane);
+        constexpr Coord outside{9, 4};
+        constexpr int shortcut_dst = 81;
+        mesh.jump(approach, outside, landing_node, shortcut_dst, 1);
+        mesh.jump(outside, sink, shortcut_dst, shortcut_dst, 1);
+        mesh.arc(sink, CB_NODE_DST, shortcut_dst, CB_NODE_LOCAL, input_local);
     }
-    for (int depth = 1; depth < levels; ++depth)
-        for (int from = 0; from < width; ++from)
-            for (int to = 0; to < width; ++to)
-                mesh.arc(sink, CB_NODE_JOINT, first_joint + depth * width + from,
-                         CB_NODE_JOINT, first_joint + (depth - 1) * width + to);
+    else
+    {
+        constexpr int first_joint = 100, width = 4, levels = 7, decoy_dst = 73;
+        mesh.jump({2, 2}, sink, 74, decoy_dst, 4);
+        for (int lane = 0; lane < width; ++lane)
+        {
+            mesh.arc(sink, CB_NODE_JOINT, first_joint + lane, CB_NODE_LOCAL, input_local);
+            mesh.arc(sink, CB_NODE_DST, decoy_dst, CB_NODE_JOINT,
+                     first_joint + (levels - 1) * width + lane);
+        }
+        for (int depth = 1; depth < levels; ++depth)
+            for (int from = 0; from < width; ++from)
+                for (int to = 0; to < width; ++to)
+                    mesh.arc(sink, CB_NODE_JOINT, first_joint + depth * width + from,
+                             CB_NODE_JOINT, first_joint + (depth - 1) * width + to);
+    }
     mesh.finalize();
     mesh.store(owner, original);
 
@@ -64,6 +75,13 @@ void case824()
     require(router.pending_route_todo.empty() && router.route_stats.preempt_success == 1,
             "the occupied Takeoff must replace its owner before returning");
     mesh.audit();
+}
+// Route an occupied Takeoff and its owner in the same call through the expected compact suffix.
+// Called by case824() and case825() with distinct competing Grounding paths.
+
+void case824()
+{
+    checkOccupiedTakeoffGrounding(false);
 }
 // Resolve an occupied Takeoff through compact Grounding before a sink's unrelated typed chains.
 // Called by runRoutingEngineRegression() for 8.24_moving_grounds_occupied_takeoff_before_typed_chains.

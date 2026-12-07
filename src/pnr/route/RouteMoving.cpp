@@ -1909,7 +1909,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     const auto ground_from = [&](Tile &tile, int node, bool owned,
                                  bool driver_local, std::vector<Wire> &terminal,
-                                 size_t *short_work = nullptr, bool compact_pass = false)
+                                 size_t *short_work = nullptr, bool compact_pass = false,
+                                 const Coord *forward_origin = nullptr)
     {
         ++terminal_probes;
         const int window = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE * (short_work ? 2 : 1);
@@ -1942,7 +1943,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             size_t approach_remaining = approach_limit;
             const int max_hops = short_work ? 2 : -1;
             auto docked = fastSearchToGroundingAnchor(tile, node, {}, *target, pins, max_hops, radius,
-                false, joints, &index, driver_local, false, &approach_remaining, compact_pass);
+                false, joints, &index, driver_local, false, &approach_remaining, compact_pass, forward_origin);
             const size_t used = approach_limit - approach_remaining;
             docking_expansions -= used;
             if (short_work)
@@ -1990,7 +1991,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Called by the forward trace and Takeoff checks in traceMovingConnection().
 
     const auto reverse_on_approach = [&](Tile &tile, fpga::CBNodeNameType type, int node,
-                                         std::vector<Wire> &path, bool compact_pass = false)
+                                         std::vector<Wire> &path, bool compact_pass = false,
+                                         const Coord *forward_origin = nullptr)
     {
         using Result = RouteEndpoints::ApproachResult;
         const bool driver_local = type == fpga::CB_NODE_LOCAL && path.empty();
@@ -2008,7 +2010,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const bool owns_arrival = !driver_local && tile.cb.dst_busy.nodes.testBit(node);
         if (driver_local && !docking_expansions)
             return Result::continue_trace;
-        if (!ground_from(tile, node, owns_arrival, driver_local, terminal, nullptr, compact_pass))
+        if (!ground_from(tile, node, owns_arrival, driver_local, terminal, nullptr, compact_pass, forward_origin))
         {
             if (!docking_expansions)
             {
@@ -2320,13 +2322,6 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         {
             if (short_probe && direct_grounding_only)
                 continue;
-            docking.approach = [&reverse_on_approach, short_probe](
-                Tile &tile, fpga::CBNodeNameType type, int node, std::vector<Wire> &path)
-            {
-                return reverse_on_approach(tile, type, node, path, short_probe);
-            };
-            // Check compact Grounding before searching unrestricted sink chains.
-            // Called by TraceRouteForward for the exact occupied Takeoff landing and its descendants.
             for (size_t anchor = 0; anchor < starts.size(); ++anchor)
             {
                 if (work_used >= work_limit ||
@@ -2335,6 +2330,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 const auto [tile, node, type] = starts[anchor];
                 if (type == fpga::CB_NODE_DST && !router.fanout_preemption_enabled)
                     continue;
+                docking.approach = [&reverse_on_approach, short_probe, origin = tile->coord](
+                    Tile &reached, fpga::CBNodeNameType kind, int entry, std::vector<Wire> &path)
+                {
+                    return reverse_on_approach(reached, kind, entry, path, short_probe, &origin);
+                };
+                // Keep the occupied Takeoff's original corridor in reverse Grounding.
+                // Called by TraceRouteForward as the proved suffix approaches the sink.
                 if (!RouteDesign::visitTakeoffJumps(router, *tile, node, type,
                         sink_aim, [&](const Wire &takeoff, Tile &landing)
                         {
@@ -2358,7 +2360,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                             const bool grounded = direct_grounding_only
                                 ? probe_terminal(landing, takeoff.dst,
                                     landing.cb.dst_busy.nodes.testBit(takeoff.dst), suffix.fragments)
-                                : suffix.run(&landing, fpga::CB_NODE_DST, takeoff.dst, sink_aim, 1);
+                                : suffix.run(&landing, fpga::CB_NODE_DST, takeoff.dst,
+                                             sink_aim, 1, false, 0, &takeoff.from);
                             if (!direct_grounding_only)
                                 work_used += suffix.expansions_used;
                             if (!grounded || suffix.fragments.empty())
@@ -2395,7 +2398,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             result.cancelled = true;
         return false;
     };
-    // Prove occupied Takeoffs with compact Grounding before deeper searches.
+    // Prove occupied Takeoffs with compact Grounding before deeper searches, inside the same forward bounds.
     // Called for retained branches and mapped driver outputs in traceMovingConnection().
 
     const auto try_retained_grounding_cut = [&](TraceRouteForward &result)
