@@ -111,6 +111,7 @@ void run(int mode) {
  auto&r=f.tech.route;r.moving_stage=r.complete_routes_only=r.preserve_routes=true;r.moving_trunks_stage=false;r.route_preemption_enabled=false;r.iteration_limit=r.route_suffix_depth_limit=r.route_recursion_budget=200;r.indexSourceRoute(wi,wide,"O");r.indexSourceRoute(ti,tight,"O");r.indexSourceRoute(tr,reg,"Q");
  pnr::RouteDesign::RouteTask task{reg,receiver,tr,"Q","I3",SourceInputFixture::port(*receiver,"I3").makeNetName()};task.fanout=task.endpoints_prepared=true;std::vector<pnr::RouteDesign::RouteTask>affected;std::string reason;
  bool done = false;
+ pnr::RouteDesign::MovingConnectionFailure parent_failure;
  if (mode == 7) {
     // Exercise the dense wider-input-first case at ordinary runtime cost.
     done = r.moveUnfinishedCell(task, &affected, &task, &reason);
@@ -119,7 +120,8 @@ void run(int mode) {
     {
         pnr::RouteCongestionTrace trace(task.net_name, "recursive_order",
                                        {wi, ti, tr, output_net}, &log);
-        done = r.moveUnfinishedCell(task, &affected, &task, &reason);
+        done = r.moveUnfinishedCell(task, &affected, &task, &reason,
+                                    false, nullptr, open ? nullptr : &parent_failure);
     }
     const auto trace = log.str();
     require(!trace.contains("SOURCE_REACHABILITY_POP ") && !trace.contains("INPUT_PROOF_END "),
@@ -129,6 +131,9 @@ void run(int mode) {
  if(!open) {
   require(!done && !r.route_stage_failed && reason.starts_with("recursive input "),
           "closed local input did not reject the current move: "+reason);
+  require(parent_failure.published_move && parent_failure.task && parent_failure.task->to == receiver &&
+              (parent_failure.task->net == wi || parent_failure.task->net == ti),
+          "enclosing move did not retain a failed receiver input");
   const auto inputs = r.movingInputTasks(*receiver);
   require(std::any_of(inputs.begin(), inputs.end(), [&](const auto &input)
                      { return input.net == ti && input.to_port == "I5" &&
@@ -164,7 +169,7 @@ void run(int mode) {
  }
  require(r.route_stats.preempt_success==0,"proof-order regression preempted another owner");
 }
-// Check incident routing across disconnected destination candidates and the legal placement.
-// Used by the destination input order, late rejection, and probe budget cases.
+// Check incident routing at the legal placement and report failed inputs to an enclosing move.
+// Called by destination_input_order_regression() for the input order, late rejection and probe budget cases.
 }
 void destination_input_order_regression(int mode) {run(mode);}

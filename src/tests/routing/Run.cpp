@@ -151,6 +151,7 @@ void case835();
 void case836();
 void case837();
 void case838();
+void case839();
 void case91();
 void case92();
 void case101();
@@ -316,6 +317,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.36_moving_trunks_reserve_grounding_for_later_takeoffs", case836},
         Test{"8.37_moving_trunks_check_short_reverse_placement", case837},
         Test{"8.38_moving_keeps_other_bit_tile_registrations", case838},
+        Test{"8.39_moving_held_route_retries_seven_tile_overshoot", case839},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

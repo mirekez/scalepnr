@@ -9475,17 +9475,25 @@ bool RouteDesign::driverMoving(
 
                 auto backward_index = backwardResolveIndex(
                     task.to->tile->coord, reverse_radius);
+                bool wider_landing_seen = false;
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *grounding = nullptr,
                                               bool original_heading = false,
                                               bool occupied_phase = false,
-                                              size_t expansion_limit = moving_trace_budget)
+                                              size_t expansion_limit = moving_trace_budget,
+                                              bool wider_held_route = false)
                 {
                     auto &scan_work = occupied_phase ? occupied_scan_work : free_scan_work;
                     const auto stop_scan = [&]
                     {
-                        return scan_work == 0 || stop_backward();
+                        return scan_work == 0 ||
+                            (wider_held_route ? routeStageSearchCancelled() : stop_backward());
                     };
+                    const RouteOvershoot overshoot{
+                        .tiles = wider_held_route ? held_route_overshoot_tiles : route_overshoot_tiles,
+                        .wider_landing_seen = fixed_endpoints && !wider_held_route
+                            ? &wider_landing_seen : nullptr,
+                        .held_sink = wider_held_route ? std::optional{target_tile->coord} : std::nullopt};
                     const auto takeoffs = original_heading
                         ? std::span<const FixedDriverTakeoff>{} : std::span<const FixedDriverTakeoff>{fixed_takeoffs};
                     std::optional<Coord> fixed_driver_position;
@@ -9512,9 +9520,9 @@ bool RouteDesign::driverMoving(
                         { return !candidate_positions(tile).empty(); },
                         RouteSearchEngine::moving_trunk, std::move(blocked), takeoffs,
                         std::move(fixed_preemption), grounding, reserved,
-                        fixed_endpoints ? &held_takeoff_work_left : nullptr,
+                        fixed_endpoints && !wider_held_route ? &held_takeoff_work_left : nullptr,
                         rejected_routes.empty() ? TakeoffPathAccept{} : accept_new_route,
-                        &scan_work, fixed_driver_position);
+                        &scan_work, fixed_driver_position, overshoot);
                     trunk_scan_limit_reached |= scan_work == 0;
                     reverse_expanded += route.expanded;
                     reverse_incoming_edges += route.incoming_edges;
@@ -9524,10 +9532,10 @@ bool RouteDesign::driverMoving(
                     if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
                         std::cout << std::format(
                             "MOVING_TRUNK_TRACE net=\"{}\" target=({},{}) fixed={} original_heading={}"
-                            " scan={} root_limit={} occupied_dst={} expanded={} states_used={}"
+                            " scan={} overshoot={} root_limit={} occupied_dst={} expanded={} states_used={}"
                             " scan_work_left={} probes={} limit={} success={}\n",
                             task.net_name, target_tile->coord.x, target_tile->coord.y, takeoffs.size(),
-                            original_heading, occupied_phase ? "occupied" : "free", expansion_limit,
+                            original_heading, occupied_phase ? "occupied" : "free", overshoot.tiles, expansion_limit,
                             grounding ? grounding->dst : -1, route.expanded,
                             route.expansions_used, scan_work, route.probe_calls, route.expansion_limit_reached,
                             route.success);
@@ -9539,8 +9547,8 @@ bool RouteDesign::driverMoving(
                                  route.expansion_limit_reached, route.success);
                     return route;
                 };
-                // Trace the current Grounding choices within one scan and keep the mapped driver's bounds on a heading retry.
-                // Called for the short pass, fixed Takeoff and occupied Grounding alternatives.
+                // Trace the current Grounding choices within one scan using the requested JUMP corridor.
+                // Called for short probes, held Takeoff retries and occupied Grounding alternatives.
 
                 const BackwardBlockedTakeoffProbe blocked_takeoff =
                     [&](Tile &tile, int src, Tile &landing, int dst, BackwardTakeoffChoice &choice)
@@ -9693,6 +9701,17 @@ bool RouteDesign::driverMoving(
                             search_grounding(true);
                     }
 
+                }
+
+                // An observed landing outside five Tiles can justify one wider free search.
+                if (fixed_endpoints && !fixed_placement && !backward_route.success &&
+                    wider_landing_seen && !fixed_takeoffs.empty() && free_scan_work &&
+                    !routeStageSearchCancelled())
+                {
+                    auto wider_route = run_backward({}, nullptr, false, false,
+                                                    moving_trace_budget, true);
+                    if (wider_route.success)
+                        backward_route = std::move(wider_route);
                 }
 
                 if (backward_route.success && backward_route.used_fixed_takeoff && !fixed_placement)

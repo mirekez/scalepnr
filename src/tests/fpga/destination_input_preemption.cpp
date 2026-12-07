@@ -183,10 +183,12 @@ void destination_input_preemption_regression(int mode) {
   task.fanout=task.endpoints_prepared=true;std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;
   std::ostringstream decisions;
   bool moved = false;
+  pnr::RouteDesign::MovingConnectionFailure parent_failure;
   {
     pnr::RouteCongestionTrace trace(task.net_name, "preemption_preview",
                                    {other, trigger, onward, victim}, &decisions);
-    moved = r.moveUnfinishedCell(task, &affected, &task, &reason);
+    moved = r.moveUnfinishedCell(task, &affected, &task, &reason,
+                                 false, nullptr, disconnected ? &parent_failure : nullptr);
   }
   size_t expanded=0;std::istringstream lines(decisions.str());
   for(std::string line;std::getline(lines,line);) {
@@ -203,6 +205,9 @@ void destination_input_preemption_regression(int mode) {
   if(disconnected) {
     require(!moved && !r.route_stage_failed && reason.starts_with("recursive input "),
             "disconnected recursive input did not reject the current move: "+reason);
+    require(parent_failure.published_move && parent_failure.task &&
+                parent_failure.task->net == other && parent_failure.task->to == sink,
+            "enclosing move did not retain the failed independent input");
     require(!complete(*other,sink),"disconnected input acquired a complete route");
     require(r.route_stats.preempt_success == 0 && complete(*victim,vs),
             "Takeoff cut the transit owner without a path from its landing to the input LOCAL");
@@ -237,5 +242,5 @@ void destination_input_preemption_regression(int mode) {
   require(sink->outline.fixed && !sink->pnr_completed && tight->outline.fixed && tight->pnr_completed,"Moving did not invalidate only the relocated cell completion");
   f.auditAll();
 }
-// Check a complete transit replacement and retry an independent input at the legal placement.
-// Used by the destination input preemption cases and their controls.
+// Check a complete transit replacement and report a disconnected input to an enclosing move.
+// Called by grounding_preemption's destination input preemption cases and their controls.

@@ -176,7 +176,7 @@ struct TraceRouteForward::TakeoffDistances
 
     void measure(BackwardResolveIndex &index, BackwardResolveKey anchor, fpga::Coord driver,
                  size_t hop_limit, size_t exam_limit, size_t &examined,
-                 absl::FunctionRef<bool()> stopped)
+                 const RouteOvershoot &overshoot, absl::FunctionRef<bool()> stopped)
     {
         using namespace fpga;
         const Coord finish{anchor.x, anchor.y};
@@ -199,8 +199,8 @@ struct TraceRouteForward::TakeoffDistances
                 for (const auto &source : *sources)
                 {
                     if (!source.tile || !source.tile->cb_type ||
-                        jumpOvershootsTarget(driver, source.tile->coord, finish) ||
-                        jumpOvershootsTarget(source.tile->coord, reached, finish))
+                        overshoot.rejects(driver, driver, source.tile->coord, finish) ||
+                        overshoot.rejects(driver, source.tile->coord, reached, finish))
                         continue;
                     auto &tile = *source.tile;
                     auto &seen_nodes = seen[&tile];
@@ -344,6 +344,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         // Leave part of the current state allowance for validating the path forward.
         distances.measure(*join_incoming, {join_tile->coord.x, join_tile->coord.y, join_dst},
                           tile->coord, limit, remaining - remaining / 8, examined,
+                          overshoot,
                           [&] { return RouteSearchBudget::expired(&budget); });
         expansions_used += examined;
         if (examined != 0)
@@ -566,8 +567,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             if (exact_join_only && (target.tile != join_tile || target.dst_node != join_dst))
                 continue;
             if ((terminal_only && target.tile != &tile) ||
-                (check_overshoot && (jumpOvershootsTarget(start, target.tile->coord, destination) ||
-                    jumpOvershootsTarget(tile.coord, target.tile->coord, destination))) ||
+                (check_overshoot && overshoot.rejects(start, tile.coord, target.tile->coord, destination)) ||
                 (marked && !canGroundMarkedLanding(*docking, *target.tile, aim)))
                 continue;
             if (takeoff_distances && takeoff_distances->minimum(
