@@ -2337,8 +2337,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             const bool bounded_driver_takeoff = starts_at_driver_outputs &&
                 (router.moving_trunks_stage || moving_fanout);
             const bool share_driver_grounding = bounded_driver_takeoff &&
-                has_relocation_fallback && !protected_endpoint;
-            if (remote_relocatable_start || share_driver_grounding)
+                (has_relocation_fallback || protected_endpoint);
+            if (remote_relocatable_start || (share_driver_grounding && !protected_endpoint))
                 remaining = std::min(remaining, initial_moving_placement_states);
             if (remaining == 0)
             {
@@ -2416,7 +2416,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                      traced.success, traced.cancelled);
         return traced;
     };
-    // Try immediate Grounding and bound both directions of remote placed traces before relocation.
+    // Try immediate Grounding and divide deeper Grounding work across the driver's first landings.
     // Called for the retained tree, the driver Takeoff and post-cut retries in traceMovingConnection().
 
     bool suffix_leased = false;
@@ -3197,7 +3197,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection and bound its search when endpoint relocation can follow.
+// Finish a placed Moving connection and leave Grounding work for alternate first landings.
 // Called by RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
 // and RouteDesign::routeTaskOrFail().
 // Also called by SourceInputFixture.h, destination_prefix_output.cpp, fanout_gap_replay.cpp,

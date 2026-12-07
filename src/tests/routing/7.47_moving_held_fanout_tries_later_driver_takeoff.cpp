@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-void case747()
+static void checkForwardWorkForLaterTakeoff()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -54,7 +54,67 @@ void case747()
     mesh.audit();
 }
 // Give the next driver Takeoff work when a held Fanout sink has a large dead first landing.
-// Called by runRoutingEngineRegression() for 7.47_moving_held_fanout_tries_later_driver_takeoff.
+// Called by case747() with a long direct corridor and a five-JUMP Takeoff.
 // Two physical lanes per Tile create different paths at the same angle.
+
+static void checkGroundingWorkForLaterTakeoff()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(22, 20);
+    constexpr Coord driver{12, 6}, sink{11, 14}, sibling{12, 1};
+    auto task = connection(mesh, driver, sink);
+    task.fanout = true;
+    task.from->outline.fixed = task.to->outline.fixed = true;
+    auto &other = mesh.cell(sibling, "sibling", {{"I0", false}});
+    mesh.net(*task.from, "O", other, "I0", "request");
+    const auto trunk_task = mesh.task(*task.net, *task.from, other);
+    const auto trunk = mesh.line({driver, sibling}, output_local, input_local, 8);
+    const auto detour = mesh.line({driver, {6, 2}, {6, 8}, {6, 14}, sink});
+
+    constexpr Coord false_landing{12, 11}, false_exit{12, 12}, unrelated{13, 13};
+    constexpr int decoy_dst = 80, false_dst = 97, unrelated_dst = 190;
+    for (int lane = 0; lane < 7; ++lane)
+    {
+        mesh.jump(driver, false_landing, output_local, decoy_dst + lane, lane, true);
+        mesh.jump(false_landing, false_exit, decoy_dst + lane, false_dst);
+    }
+    mesh.arc(false_exit, CB_NODE_DST, false_dst, CB_NODE_LOCAL, 187);
+    mesh.jump(unrelated, sink, output_local, unrelated_dst, 0, true);
+    mesh.arc(sink, CB_NODE_DST, unrelated_dst, CB_NODE_JOINT, 220);
+    mesh.arc(sink, CB_NODE_JOINT, 220, CB_NODE_JOINT, 230);
+    for (int joint = 240; joint < 1000; ++joint)
+    {
+        mesh.arc(sink, CB_NODE_JOINT, 230, CB_NODE_JOINT, joint);
+        mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
+    }
+    mesh.finalize();
+    mesh.store(trunk_task, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    const auto before = work(Engine::backward_join);
+    require(traceMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
+            "near driver landings spent all Grounding work before the free detour");
+    require(work(Engine::backward_join) - before <= 5 * full_search_states_per_hop,
+            "the later Takeoff exceeded the held Fanout's Grounding allowance");
+    expectPath(mesh.route(trunk_task), trunk);
+    expectPath(mesh.route(task), detour);
+    require(task.from->coord == driver && task.to->coord == sink,
+            "routing the held Fanout changed its placements");
+    mesh.audit();
+}
+// Give a later first landing enough Grounding work to complete a held Fanout.
+// Called by case747() with disconnected early landings and a free four-JUMP detour.
+// Each decoy lane and JOINT contributes different arcs that the search must inspect.
+
+void case747()
+{
+    checkForwardWorkForLaterTakeoff();
+    checkGroundingWorkForLaterTakeoff();
+}
+// Bound the Forward and Grounding work spent on early Takeoffs for a held Fanout.
+// Called by runRoutingEngineRegression() for 7.47_moving_held_fanout_tries_later_driver_takeoff.
 
 } // namespace routing_engines
