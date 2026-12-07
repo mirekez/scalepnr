@@ -6,6 +6,7 @@ set(routing_engine_cases
     1.2_trace_backward_root_timeout
     1.3_trace_backward_moving_source
     1.4_backward_joint_stack_limit
+    1.5_backward_trace_preserves_stack
     2.1_finish_to_local_also_preemption
     2.2_trace_forward
     2.2_trace_forward_tile_visits
@@ -123,6 +124,7 @@ set(routing_engine_cases
     8.25_moving_keeps_takeoff_bounds_through_grounding
     8.26_moving_keeps_backward_bounds_when_retrying_old_heading
     8.27_moving_rejects_out_of_bounds_driver_placement
+    8.28_moving_relocated_driver_tries_other_grounding
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
