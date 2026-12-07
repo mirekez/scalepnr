@@ -5,6 +5,7 @@ set(routing_engine_cases
     1.2_trace_backward_root_timeout
     1.3_trace_backward_moving_source
     1.4_backward_joint_stack_limit
+    1.5_backward_trace_preserves_stack
     2.1_finish_to_local_also_preemption
     2.2_trace_forward
     2.2_trace_forward_tile_visits
