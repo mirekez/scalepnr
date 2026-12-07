@@ -71,17 +71,14 @@ static void checkDriverTakeoffs(bool nested, bool multiple_outputs = false)
 // Require a later Takeoff to get search work in the selected Moving Trunks context.
 // Called by case816() for scheduled and nested trunks with one or more mapped output LOCALs.
 
-static void checkRetainedTakeoffs()
+static void checkRetainedTakeoffs(bool held_sink)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(30, 12);
     constexpr Coord driver{4, 1}, branch{4, 3}, sink{24, 9};
     auto task = connection(mesh, driver, sink);
-    task.fanout = true;
-    auto &sibling = mesh.cell(branch, "sibling", {{"I0", false}});
-    mesh.net(*task.from, "O", sibling, "I0", "request");
-    const auto trunk_task = mesh.task(*task.net, *task.from, sibling);
+    task.fanout = !held_sink;
     const auto trunk = mesh.line({driver, branch});
     Route expected{trunk[0], trunk[1], mesh.jump(branch, {4, 4}, landing_node),
         mesh.jump({4, 4}, {10, 5}, landing_node), mesh.jump({10, 5}, {16, 6}, landing_node),
@@ -89,23 +86,36 @@ static void checkRetainedTakeoffs()
     mesh.ground(expected, sink, landing_node);
     addExpensiveLanding(mesh, landing_node, false);
     mesh.finalize();
-    mesh.store(trunk_task, trunk);
+    std::optional<Task> sibling_task;
+    if (held_sink)
+    {
+        const auto binding = mesh.store(task, expected);
+        require(fpga::truncateNetRoute(*task.net, binding, 2), "the fixture needs a source-connected prefix");
+    }
+    else
+    {
+        auto &sibling = mesh.cell(branch, "sibling", {{"I0", false}});
+        mesh.net(*task.from, "O", sibling, "I0", "request");
+        sibling_task = mesh.task(*task.net, *task.from, sibling);
+        mesh.store(*sibling_task, trunk);
+    }
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;
-    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    router.route_progress_stage = held_sink ? MOVING_DESTINATIONS_STAGE_INDEX : MOVING_TRUNKS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
     const auto before = work(Engine::moving_destination);
     const bool complete = traceMovingConnection(router, task, true,
-        MovingForwardProbe::before_endpoint_relocation);
-    require(request.finish(complete), "the first retained landing hid a later free Fanout exit");
+        held_sink ? MovingForwardProbe::protected_endpoint : MovingForwardProbe::before_endpoint_relocation);
+    require(request.finish(complete), "the first retained landing hid a later free exit");
     require(work(Engine::moving_destination) - before <= full_search_states_per_hop + 30,
-            "a retained landing in Moving Trunks exceeded the Takeoff work limit");
-    expectPath(mesh.route(trunk_task), trunk);
+            "a retained landing during Moving exceeded the Takeoff work limit");
+    if (sibling_task)
+        expectPath(mesh.route(*sibling_task), trunk);
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Reconnect a displaced Fanout from its existing branch during Moving Trunks.
+// Finish a displaced Fanout or a held trunk from a retained arrival during Moving.
 // Called by case816() to verify that a later exit from the same retained DST gets work.
 
 void case816()
@@ -113,7 +123,8 @@ void case816()
     checkDriverTakeoffs(false);
     checkDriverTakeoffs(true);
     checkDriverTakeoffs(true, true);
-    checkRetainedTakeoffs();
+    checkRetainedTakeoffs(false);
+    checkRetainedTakeoffs(true);
 }
 // Exercise the same Takeoff limit on driver outputs and retained branches.
 // Called by runRoutingEngineRegression() for 8.16_moving_trunks_try_takeoff_after_expensive_landing.
