@@ -105,7 +105,8 @@ already reached by the first direction.
   requester's remaining candidates. Replacement search tries STEP depth
   passes and preserves stack space for unwinding the active typed path.
   Try up to eight JUMPs from each retained origin before deepening the
-  replacement search under the same deadline.
+  replacement search under the same deadline. Use the physical JUMP spans
+  to skip origins that cannot reach the sink within that depth.
   Try another LOCAL or JOINT chain to the same SRC only when the failed
   continuation entered that Crossbar again within its visit limit.
 
