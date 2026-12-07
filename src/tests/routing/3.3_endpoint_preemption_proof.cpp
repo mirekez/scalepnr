@@ -62,7 +62,7 @@ static void checkUnprovedVictimPreservesBothRoutes()
 // Reject a candidate before cutting when its requester is routable and the victim has no replacement.
 // Called by case33().
 
-static void checkShortReplacementBeforeDeepDetour()
+static void checkShortReplacementBeforeDeepDetour(bool extended_bypass)
 {
     using namespace fpga;
     Mesh mesh;
@@ -80,15 +80,28 @@ static void checkShortReplacementBeforeDeepDetour()
                    mesh.jump(source, landing, source_dst),
                    mesh.jump(landing, incumbent_sink, landing_node, incumbent_dst)};
     mesh.ground(original, incumbent_sink, incumbent_dst);
-    Route bypass{original[0], original[1], mesh.jump(source, bypass_tile, source_dst, 75),
-                 mesh.jump(bypass_tile, incumbent_sink, 75, incumbent_dst)};
+    Route bypass{original[0], original[1], mesh.jump(source, bypass_tile, source_dst, 75)};
+    Coord before_sink = bypass_tile;
+    if (extended_bypass)
+    {
+        constexpr std::array approach{
+            Coord{6, 0}, Coord{6, 1}, Coord{5, 1}, Coord{4, 1},
+            Coord{3, 1}, Coord{2, 1}, Coord{1, 1},
+        };
+        for (auto relay : approach)
+        {
+            bypass.push_back(mesh.jump(before_sink, relay, 75, 75, 6));
+            before_sink = relay;
+        }
+    }
+    bypass.push_back(mesh.jump(before_sink, incumbent_sink, 75, incumbent_dst));
     mesh.ground(bypass, incumbent_sink, incumbent_dst);
     constexpr std::array decoy{
         Coord{6, 3}, Coord{5, 3}, Coord{4, 3}, Coord{3, 3},
         Coord{2, 3}, Coord{1, 3}, Coord{1, 4}, Coord{2, 4},
         Coord{3, 4}, Coord{4, 4}, Coord{5, 4}, Coord{6, 4},
     };
-    constexpr int decoy_dst = 90, lanes = 4;
+    constexpr int decoy_dst = 90, lanes = 5;
     for (int lane = 0; lane < lanes; ++lane)
     {
         mesh.jump(source, decoy.front(), source_dst, decoy_dst + lane, lane);
@@ -223,7 +236,8 @@ void case33()
 {
     checkBoundedEndpointProof();
     checkUnprovedVictimPreservesBothRoutes();
-    checkShortReplacementBeforeDeepDetour();
+    checkShortReplacementBeforeDeepDetour(false);
+    checkShortReplacementBeforeDeepDetour(true);
     checkReplacementTriesShortRouteBeforeDeepening();
     checkReplacementWithBothSinksOnOneCrossbar(true);
     checkReplacementWithBothSinksOnOneCrossbar(false);

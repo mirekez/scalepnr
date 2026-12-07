@@ -285,6 +285,10 @@ replacement respects the previous proofs. Start with the longest usable
 prefix and try earlier source-connected arrivals if needed. The replacement
 trace increases its hop limit one JUMP at a time through the first STEP.
 Later passes increase by STEP. All passes spend one shared state allowance.
+After the one- and two-JUMP attempts, a bounded backward walk measures the
+minimum remaining JUMPs under the projected leases. The forward trace skips
+continuations that cannot fit its current depth. Earlier retained branch
+points use the same distance table while the projected leases stay the same.
 After every proof succeeds, publish complete replacements, transfer shared
 claims to surviving bindings and release claims with no owner.
 When a request has its own free arrival, it can use an occupied Grounding
