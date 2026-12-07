@@ -173,6 +173,8 @@ equal share of the work left for the untried branches. Hitting that share
 ends the forward trace from the current branch. Unused work carries
 forward to the remaining branches. An eligible occupied Grounding proof can
 use the states reserved for it after the free probes spend their share.
+A source-connected DST already on the sink Crossbar is checked first. It
+can keep its lease while Grounding requests the occupied JOINTs after it.
 A free DST followed by an occupied Grounding JOINT can also trace back through
 free JUMPs and typed Crossbar arcs to a retained branch. The branch and every
 displaced owner's complete route are proved before the JOINT is reassigned.

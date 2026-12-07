@@ -5729,6 +5729,20 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
     if (tile.isPinNodeLeased(local) || tile.cb.local_busy.nodes.testBit(local))
         return {};
 
+    const bool shared_arrival = !incoming_cut && !requester.empty() &&
+        requester.front().type == Wire::WIRE_CROSSBAR && requester.front().jump < 0 &&
+        requester.front().from == tile.coord && requester.front().to == tile.coord &&
+        requester.front().local == required_path.dst &&
+        requester.front().pos == ROUTE_POS_FORK && !requester.front().owns_dst &&
+        tile.cb.dst_busy.nodes.testBit(required_path.dst) &&
+        fpga::allNetOwnersMatch(tile, fpga::CB_NODE_DST, required_path.dst,
+            [&](const fpga::NetRouteRef &owner)
+            {
+                const auto &binding = owner.net->routes[owner.binding_index];
+                return rtl::sameRouteSource(task.from, task.from_port,
+                                            binding.from, binding.from_port);
+            });
+
     // The caller proved this approach. A different free DST may belong to a
     // disconnected corridor and must not suppress this terminal.
     NodeMask reached_dst;
@@ -5745,6 +5759,8 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             }
 
             auto cuts = groundingTerminalCuts(tile, path);
+            if (shared_arrival)
+                std::erase_if(cuts, [](const auto &cut) { return cut.type == fpga::CB_NODE_DST; });
             if (incoming_cut)
             {
                 const fpga::RouteCutNode landing{tile.coord, fpga::CB_NODE_DST, path.dst};
@@ -5772,9 +5788,9 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 preemptLocalConstBranch(tile, cuts, requester, preview_releases, planned_cuts))
                 return true;
 
-            // An available arrival can contend for internal JOINTs without taking the owner's arrival.
+            // A free or retained arrival can contend solely for internal JOINTs.
             const bool may_replace_grounding_here = allow_complete_victim &&
-                !tile.cb.dst_busy.nodes.testBit(path.dst);
+                (shared_arrival || !tile.cb.dst_busy.nodes.testBit(path.dst));
             std::vector<fpga::NetRouteRef> victims;
             bool replaces_grounding_here = false;
             for (const fpga::RouteCutNode &cut : cuts)

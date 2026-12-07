@@ -2504,6 +2504,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         if (retained.empty())
             return false;
 
+        enum class GroundingApproach { shared_arrival, short_jumps, reverse_transit };
         struct GroundingHop
         {
             Tile &from;
@@ -2542,11 +2543,17 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             {
                 if (!terminal_available(*target, pin))
                     return false;
-                const auto try_entry = [&](const fpga::CBType::TerminalEntry &entry, bool trace_relays)
+                const auto try_entry = [&](const fpga::CBType::TerminalEntry &entry,
+                                           GroundingApproach approach_kind)
                 {
+                    const auto shared_anchor = retained.find({target, entry.dst});
+                    if ((approach_kind == GroundingApproach::shared_arrival) !=
+                        (shared_anchor != retained.end()))
+                        return false;
                     const bool busy_joint = target->cb.joint_busy.nodes.testBit(entry.joint) ||
                                             target->cb.joint_busy.nodes.testBit(entry.joint2);
-                    if ((!busy_joint && (trace_relays || !target->cb.dst_busy.nodes.testBit(entry.dst))) ||
+                    const bool short_jumps = approach_kind == GroundingApproach::short_jumps;
+                    if ((!busy_joint && (!short_jumps || !target->cb.dst_busy.nodes.testBit(entry.dst))) ||
                         !incoming_dsts.testBit(entry.dst) ||
                         !terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2, reserved))
                         return false;
@@ -2568,7 +2575,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                 incoming_busy ? &incoming_cut : nullptr).dst >= 0;
                         };
                         // Validate the occupied Grounding and include its last SRC when occupied.
-                        // Called by try_anchor() before publishing the prepared suffix.
+                        // Called by claim_grounding() for its preview and verified replacement.
                         std::vector<fpga::RouteCutNode> releases;
                         if (!release_grounding(&releases))
                         {
@@ -2616,7 +2623,21 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         return true;
                     };
                     // Validate the full requester and its victims before publishing the retained suffix.
-                    // Called by the short paired proof and the occupied JOINT trace.
+                    // Called for a shared arrival, a short paired proof, or an occupied JOINT trace.
+
+                    if (approach_kind == GroundingApproach::shared_arrival)
+                    {
+                        if (!RouteSearchBudget::enterSearch(&budget))
+                            return false;
+                        --docking_expansions;
+                        countRouteSearchExpansion(RouteSearchEngine::backward_join);
+                        auto ingress = RouteEndpoints::compactIngress(*target, pin, entry);
+                        ingress.suffix.front().pos = ROUTE_POS_FORK;
+                        ingress.suffix.front().owns_dst = false;
+                        ingress.suffix.back() = endpoint(*target, pin);
+                        return claim_grounding(shared_anchor->second, std::move(ingress.suffix),
+                                               {target->coord, CB_NODE_SRC, -1}, false);
+                    }
 
                     const auto try_anchor = [&](size_t anchor, const GroundingHop &path)
                     {
@@ -2690,7 +2711,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     // Join the occupied terminal to a retained DST directly or through one free relay.
                     // Called by the compact terminal probe and recursively for the free predecessor jump.
                     // Each resolved SRC has its own predecessor DSTs and live leases.
-                    if (!trace_relays)
+                    if (short_jumps)
                         return approach(approach, *target, entry.dst, nullptr);
 
                     auto ingress = RouteEndpoints::compactIngress(*target, pin, entry);
@@ -2743,15 +2764,17 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     }
                     return false;
                 };
-                // Check one occupied compact entry with either a short proof or typed reverse transit.
-                // Called for each eligible entry in both Grounding passes.
-                for (bool trace_relays : {false, true})
+                // Prove one occupied terminal using the selected approach to its DST.
+                // Called for each eligible entry in the occupied Grounding passes.
+                for (const auto approach_kind : {GroundingApproach::shared_arrival,
+                                                GroundingApproach::short_jumps,
+                                                GroundingApproach::reverse_transit})
                 {
                     for (const auto &entry : localSearchEntries(*target->cb_type, pin))
                     {
                         if (!docking_expansions || stop_trace() || RouteSearchBudget::expired(&budget))
                             return false;
-                        if (try_entry(entry, trace_relays))
+                        if (try_entry(entry, approach_kind))
                             return true;
                     }
                 }
