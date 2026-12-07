@@ -1560,7 +1560,7 @@ bool RouteEndpoints::blocksReservedTransit(fpga::Tile &tile, int node, bool root
     return !root && inputLocalReserved(tile, node);
 }
 
-// Ground an eligible arrival using the caller's terminal probe.
+// Keep terminal enumeration and its result buffer inside RouteEndpoints.
 // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
 // The terminal wires must be appended individually in their existing order.
 //

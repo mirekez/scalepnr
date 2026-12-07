@@ -478,8 +478,8 @@ bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destinat
         return false;
     const auto goes_too_far = [&](int start, int end, int aim)
     {
-        return end < std::min(start, aim) - MAX_JUMP_OVERSHOOT ||
-               end > std::max(start, aim) + MAX_JUMP_OVERSHOOT;
+        return end < std::min(start, aim) - route_overshoot_tiles ||
+               end > std::max(start, aim) + route_overshoot_tiles;
     };
     return goes_too_far(from.x, to.x, destination.x) ||
            goes_too_far(from.y, to.y, destination.y);

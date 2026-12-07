@@ -16,7 +16,6 @@
 #include <cstdlib>
 #include <deque>
 #include <iterator>
-#include <limits>
 #include <ostream>
 #include <sstream>
 #include <string>
@@ -160,39 +159,31 @@ void TraceRouteForward::rememberExhaustion(fpga::Coord coord,
         exhausted_hop = {coord, type, node, depth};
 }
 
-struct TraceRouteForward::PlacementBounds
+bool TraceRouteForward::PlacementBounds::narrow(fpga::Coord start, fpga::Coord from,
+                                                fpga::Coord to)
 {
-    fpga::Coord minimum{std::numeric_limits<int>::min(), std::numeric_limits<int>::min()};
-    fpga::Coord maximum{std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
-
-    // Intersect the destinations allowed by the new JUMP and the existing path.
-    // Called by TraceRouteForward::next() before visiting a JUMP target during placement.
-    bool includeJump(fpga::Coord root, fpga::Coord from, fpga::Coord to)
+    const auto narrow_axis = [](int root, int departure, int landing,
+                                int &lower, int &upper)
     {
-        const auto narrow = [](int start, int departure, int arrival, int &low, int &high)
-        {
-            const int lower = arrival - MAX_JUMP_OVERSHOOT;
-            const int upper = arrival + MAX_JUMP_OVERSHOOT;
-            if (lower > std::min(start, departure))
-                low = std::max(low, lower);
-            if (upper < std::max(start, departure))
-                high = std::min(high, upper);
-            return low <= high;
-        };
-        // Check one axis against both the trace origin and the current departure.
-        // Called for each coordinate by includeJump().
-        return narrow(root.x, from.x, to.x, minimum.x, maximum.x) &&
-               narrow(root.y, from.y, to.y, minimum.y, maximum.y);
-    }
+        if (landing > std::min(root, departure) + route_overshoot_tiles)
+            lower = std::max(lower, landing - route_overshoot_tiles);
+        if (landing < std::max(root, departure) - route_overshoot_tiles)
+            upper = std::min(upper, landing + route_overshoot_tiles);
+        return lower <= upper;
+    };
+    return narrow_axis(start.x, from.x, to.x, minimum.x, maximum.x) &&
+           narrow_axis(start.y, from.y, to.y, minimum.y, maximum.y);
+}
+// Intersect the possible target coordinates with the bounds imposed by one JUMP.
+// Called by TraceRouteForward::next() for each landing in a placement scan.
 
-    // Check whether the already traced path can legally finish at this Tile.
-    // Called by TraceRouteForward::next() before probing a placement.
-    bool contains(fpga::Coord coord) const
-    {
-        return coord.x >= minimum.x && coord.x <= maximum.x &&
-               coord.y >= minimum.y && coord.y <= maximum.y;
-    }
-};
+bool TraceRouteForward::PlacementBounds::contains(fpga::Coord tile) const
+{
+    return minimum.x <= tile.x && tile.x <= maximum.x &&
+           minimum.y <= tile.y && tile.y <= maximum.y;
+}
+// Check whether this Tile can Ground the path the placement scan has traced.
+// Called by TraceRouteForward::next() before a terminal probe.
 
 bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                             int node, fpga::Coord aim, size_t prefix_size,
@@ -223,24 +214,24 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     ReentryCounts reentries;
     bool cutoff = false;
     fpga::Coord depth_target = aim;
+    const auto &device = fpga::Device::current();
+    const int last_x = device.size_width - 1;
+    const int last_y = device.size_height - 1;
     if (aim.x < 0 || aim.y < 0)
     {
-        const auto &device = fpga::Device::current();
-        const int last_x = device.size_width - 1;
-        const int last_y = device.size_height - 1;
         depth_target = {tile->coord.x <= last_x / 2 ? last_x : 0,
                         tile->coord.y <= last_y / 2 ? last_y : 0};
     }
+    const PlacementBounds all_placements{{0, 0}, {last_x, last_y}};
+    const auto *placement_bounds = docking->placement_allowed && docking->terminal_tiles.empty()
+        ? &all_placements : nullptr;
     const size_t limit = std::min(max_hops, 10 * fastSearchStep(tile->coord, depth_target));
     assert(!share_arrival_visit || RouteTileVisit::visits(*tile) != 0);
-    const PlacementBounds initial_bounds;
-    const auto *placement_bounds = docking->placement_allowed && docking->terminal_tiles.empty()
-        ? &initial_bounds : nullptr;
     const auto trace_root = [&](size_t depth_limit, bool &reached_limit)
     {
         return next(tile->coord, aim, queued, reentries, *tile, node, type, -1, 1,
                     share_arrival_visit ? 2 : 1, &budget, depth_limit, max_expansions,
-                    reached_limit, placement_bounds, false, first_landing_work);
+                    reached_limit, false, first_landing_work, placement_bounds);
     };
     // Start a forward pass with the same root budget and active arrival.
     // Called at each hop limit for a Takeoff join or a fixed target searched forward.
@@ -281,8 +272,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
                              fpga::CBNodeNameType type, long long parent,
                              size_t depth, size_t same_tile_depth,
                              RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
-                             bool &cutoff, const PlacementBounds *placement_bounds,
-                             bool terminal_only, size_t first_landing_work)
+                             bool &cutoff, bool terminal_only, size_t first_landing_work,
+                             const PlacementBounds *placement_bounds)
 {
     if (!RouteSearchBudget::enterSearch(net_budget))
     {
@@ -340,14 +331,15 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
     }
 
     // RouteEndpoints owns terminal enumeration; this call owns only one Tile hop.
-    if (diagnostic &&
+    const bool terminal_within_bounds = !placement_bounds || placement_bounds->contains(tile.coord);
+    if (diagnostic && terminal_within_bounds &&
         ((type == fpga::CB_NODE_DST && docking->canProbeSink(tile)) ||
          (type == fpga::CB_NODE_LOCAL && docking->hasLocalTerminal() &&
           !tile.cb.local_busy.nodes.testBit(arrival))))
         diagnostic->before_probe(type, docking->hasLocalTerminal());
-    if ((!placement_bounds || placement_bounds->contains(tile.coord)) &&
-        docking->appendTerminal(tile, type, arrival, fork, terminal_only, fragments, net_budget) &&
-        !RouteSearchBudget::expired(net_budget))
+    if (terminal_within_bounds && docking->appendTerminal(tile, type, arrival,
+                                fork, terminal_only,
+                                fragments, net_budget) && !RouteSearchBudget::expired(net_budget))
     {
         success = true;
         if (diagnostic)
@@ -416,7 +408,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
         return cancelled || (expansion_end < max_expansions && expansions_used >= expansion_end) ||
                RouteSearchBudget::expired(net_budget);
     };
-    const bool probe_local_terminal = docking->hasLocalTerminal() &&
+    const bool probe_local_terminal = terminal_within_bounds && docking->hasLocalTerminal() &&
         (docking->terminal_tiles.empty() ||
          std::ranges::find(docking->terminal_tiles, &tile) != docking->terminal_tiles.end());
     if (diagnostic)
@@ -458,12 +450,18 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
                 pass_cutoff = true;
                 continue;
             }
-            PlacementBounds next_bounds;
+            PlacementBounds landing_bounds;
             if (placement_bounds)
             {
-                next_bounds = *placement_bounds;
-                if (!next_bounds.includeJump(start, tile.coord, target.tile->coord))
+                landing_bounds = *placement_bounds;
+                if (!landing_bounds.narrow(start, tile.coord, target.tile->coord))
+                {
+                    if (diagnostic && diagnostic->decisions)
+                        *diagnostic->decisions << "FORWARD_PLACEMENT_BOUNDS_EMPTY state=" << cursor
+                            << " src=" << src << " landing=(" << target.tile->coord.x << ','
+                            << target.tile->coord.y << ")\n";
                     continue;
+                }
             }
             if (join_tile && RouteTileVisit::visits(*target.tile))
                 ++reentries[target.tile];
@@ -552,8 +550,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
                 return next(start, aim, queued, reentries, *target.tile, target.dst_node,
                             fpga::CB_NODE_DST, cursor, depth + 1,
                             target.tile == &tile ? same_tile_depth + 1 : 1,
-                            net_budget, limit, landing_end, pass_cutoff,
-                            placement_bounds ? &next_bounds : nullptr, terminal_only || marked);
+                            net_budget, limit, landing_end, pass_cutoff, terminal_only || marked,
+                            0, placement_bounds ? &landing_bounds : nullptr);
             }))
                 return true;
             if (first_landing_work && expansions_used == landing_end &&
@@ -643,7 +641,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Follow angle-ranked exits and reject placement paths whose JUMPs admit no destination.
+// Follow angle-ranked exits, skipping alternate bridges if the SRC reached no landing.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
