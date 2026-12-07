@@ -6,6 +6,7 @@
 #include "InputRepairBudget.h"
 #include "RoutePreemption.h"
 #include "RouteSearchBudget.h"
+#include "RouteSearchStack.h"
 #include "RouteTaskTiming.h"
 #include "RouteTileVisit.h"
 #include "TraceRouteCommon.h"
@@ -52,7 +53,7 @@ bool mayFeedTakeoffSource(const BackwardResolveSource &source, const fpga::Tile 
     std::array<NodeMask, CB_NODE_DST + 1> visited;
     const auto may_feed = [&](const auto &recurse, CBNodeNameType type, int node) -> bool
     {
-        if (RouteSearchBudget::expired(budget))
+        if (!routeSearchHasStackRoom() || RouteSearchBudget::expired(budget))
             return true;
         if (visited[type].testBit(node))
             return false;
@@ -498,6 +499,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               const RoutePlacementBounds *placement_bounds,
                               BridgeTakeoffWork *bridge_work)
 {
+    if (!routeSearchHasStackRoom())
+        return false;
     const RouteTileVisit visit{entering_tile ? &arrival_tile : nullptr};
     if (!visit.accepted)
     {

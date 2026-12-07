@@ -6,6 +6,7 @@
 #include "Device.h"
 #include "RouteEndpoints.h"
 #include "RouteSearchBudget.h"
+#include "RouteSearchStack.h"
 #include "RouteTaskTiming.h"
 #include "RouteTileVisit.h"
 #include "TraceRouteCommon.h"
@@ -368,6 +369,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                              const RoutePlacementBounds *placement_bounds,
                              const TakeoffDistances *takeoff_distances)
 {
+    if (!routeSearchHasStackRoom())
+        return false;
     if (!RouteSearchBudget::enterSearch(net_budget))
     {
         cancelled = true;

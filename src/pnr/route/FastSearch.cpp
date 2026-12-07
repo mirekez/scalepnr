@@ -2,6 +2,7 @@
 #include "JumpEncoding.h"
 #include "RouteEndpoints.h"
 #include "LocalSearch.h"
+#include "RouteSearchStack.h"
 
 #include <algorithm>
 #include <numeric>
@@ -316,6 +317,8 @@ bool tryJoint(const CBType &type, const ForwardSearchMasks &links,
               absl::FunctionRef<bool(const NodeMask &, const CrossbarPath *)> visit,
               absl::FunctionRef<bool()> stopped, int exact_exit)
 {
+    if (!routeSearchHasStackRoom())
+        return false;
     if (stopped())
         return true;
     const bool discover = exact_exit < 0;
@@ -538,6 +541,8 @@ NodeMask freeTransitSources(fpga::Tile &tile, int dst)
 bool withTransitLeases(fpga::Tile &tile, const CrossbarPath *path,
                        absl::FunctionRef<bool()> visit)
 {
+    if (!routeSearchHasStackRoom())
+        return false;
     if (!path)
         return visit();
     auto &occupied = path->bridge.type == fpga::CB_NODE_LOCAL
@@ -684,7 +689,7 @@ void markJointDstDeadend(Tile &tile, int joint, const BackwardResolveIndex *inde
                                    const TypedSearchNodes::Banks &banks) -> bool
     {
         // A landed DST can be the retained anchor or an endpoint eligible for a cut.
-        if (type == CB_NODE_DST || RouteSearchBudget::expired(budget))
+        if (type == CB_NODE_DST || !routeSearchHasStackRoom() || RouteSearchBudget::expired(budget))
             return true;
         const auto at = current.coord;
         const bool start_tile = &current == &tile;
@@ -729,7 +734,7 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                                     bool &reached_dst, TypedSearchNodes &active,
                                     const TypedSearchNodes::Banks &banks)
 {
-    if (RouteSearchBudget::expired(&budget))
+    if (!routeSearchHasStackRoom() || RouteSearchBudget::expired(&budget))
         return false;
     const auto &current = path.node;
     const RouteTileVisit entrance{
