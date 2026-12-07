@@ -65,7 +65,10 @@ already reached by the first direction.
   pass selects a placement and releases its trial path. A fresh search routes the selected
   fixed endpoint. The fixed sink trace uses at most the hop count already
   proved during placement. Reconnect other connections affected by the relocation
-  through recursive calls before returning. An input may use a completed
+  through recursive calls before returning. If a nested attempt leaves a cell
+  at a new placement, carry its unfinished inputs and outputs through the
+  enclosing move's retries. The enclosing move finishes those connections
+  before it can report success. An input may use a completed
   sibling's Grounding and lease a different LOCAL on the same Crossbar.
   Moving Trunks also checks driver placements on the sink Crossbar for
   a free path from the output LOCAL to the input LOCAL before preemption.
