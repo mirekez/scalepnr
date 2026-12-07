@@ -41,7 +41,9 @@ already reached by the first direction.
   A fixed I/O driver participates through the LOCAL mapped to its existing site.
   One forward Takeoff approach can use up to one hop's search allowance.
   When an enclosing move holds both endpoints, the forward Takeoff joins
-  also share one allowance across every Grounding attempt for that connection.
+  share an allowance across the connection's Grounding attempts. Keep the
+  ordinary allowance for the first free pass and reserve another when
+  occupied Takeoff is eligible.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. The first pass selects a
   placement and releases its trial path. A fresh search routes the selected

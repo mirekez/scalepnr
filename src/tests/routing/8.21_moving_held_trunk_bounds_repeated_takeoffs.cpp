@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-void case821()
+static void checkHeldTakeoffAllowance(bool has_later_takeoff)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -27,7 +27,7 @@ void case821()
         mesh.arc(lane_path.back(), CB_NODE_DST, 70 + lane, CB_NODE_LOCAL, 181 + lane);
 
     for (int row : {5, 6})
-        for (int lane = 0; lane < 12; ++lane)
+        for (int lane = 0; lane < (has_later_takeoff ? (row == 5 ? 10 : 0) : 12); ++lane)
         {
             const int anchor_dst = 100 + lane;
             const int terminal_dst = anchor_dst + (row - 5) * 12;
@@ -36,6 +36,16 @@ void case821()
             mesh.jump({14, row}, sink, anchor_dst, terminal_dst, lane);
             mesh.arc(sink, CB_NODE_DST, terminal_dst, CB_NODE_LOCAL, input_local);
         }
+    Route expected;
+    if (has_later_takeoff)
+    {
+        expected.push_back(mesh.pin(driver, output_local, true));
+        expected.push_back(mesh.jump(driver, {6, 6}, output_local, 180, 9, true));
+        expected.push_back(mesh.jump({6, 6}, {9, 7}, 180, 181, 9));
+        expected.push_back(mesh.jump({9, 7}, {14, 7}, 181, 182, 9));
+        expected.push_back(mesh.jump({14, 7}, sink, 182, 183, 9));
+        mesh.ground(expected, sink, 183);
+    }
     mesh.finalize();
 
     auto &router = mesh.router;
@@ -46,17 +56,35 @@ void case821()
     const bool complete = router.routeWithDriverMoving(
         task, nullptr, &reason, nullptr, nullptr, nullptr, nullptr, /*fixed_endpoints=*/true);
     const auto expanded = work(Engine::forward_join) - before;
-    require(!complete, "the held proof unexpectedly reached the sink");
-    require(expanded > full_search_states_per_hop && expanded <= 32768,
+    require(expanded > full_search_states_per_hop && expanded <= 2 * 32768,
             "the held trunk spent " + std::to_string(expanded) + " states on repeated Takeoff proofs");
-    require(reason.contains("exhausted its shared Takeoff allowance"),
-            "the held proof did not report its exhausted Takeoff allowance");
+    if (has_later_takeoff)
+    {
+        require(complete, "the free Takeoff phase stopped before a later usable branch");
+        require(expanded > 16384 && expanded <= 32768,
+                "the usable branch must need more than half the ordinary allowance");
+        expectPath(mesh.route(task), expected);
+    }
+    else
+    {
+        require(!complete, "the held proof unexpectedly reached the sink");
+        require(reason.contains("exhausted its shared Takeoff allowance"),
+                "the held proof did not report its exhausted Takeoff allowance");
+    }
     require(task.from->coord == driver && task.to->coord == sink && router.pending_route_todo.empty(),
             "the failed held proof changed endpoint placements or queued work");
     mesh.audit();
 }
-// Check the shared Takeoff allowance when multiple Grounding paths cannot reach a held driver.
-// Called by runRoutingEngineRegression() for 8.21_moving_held_trunk_bounds_repeated_takeoffs.
+// Check the work limit with disconnected Grounding and with a later free Takeoff.
+// Called by case821() for the two endpoint fixtures.
 // The loops add each lane's physical JUMPs and terminal arcs to separate Crossbars.
+
+void case821()
+{
+    checkHeldTakeoffAllowance(false);
+    checkHeldTakeoffAllowance(true);
+}
+// Run the bounded and reachable held-driver controls.
+// Called by runRoutingEngineRegression() for 8.21_moving_held_trunk_bounds_repeated_takeoffs.
 
 } // namespace routing_engines
