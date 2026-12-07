@@ -4787,8 +4787,6 @@ bool RouteDesign::sinkMoving(
         };
 
         RouteDiagnostic::DeadendReplay replay_deadends;
-        // Trace to a packable sink or to the exact placement selected by the first trace.
-        // Called by the two sinkMoving() passes and the failed-candidate replay.
         auto scan_move_candidate = [&](bool fixed_sink = false)
         {
             routing_placed_sink = fixed_sink;
@@ -5214,6 +5212,7 @@ bool RouteDesign::sinkMoving(
             auto trace_anchors = [&](const RouteStartNodes &starts,
                                      size_t first = 0)
             {
+                const size_t first_landing_work = fixed_sink ? 0 : full_search_states_per_hop;
                 const auto run = [&](size_t hops, Coord trace_aim)
                 {
                     return routeForwardToPlacement(
@@ -5223,8 +5222,10 @@ bool RouteDesign::sinkMoving(
                         {
                             return &starts == &source_starts
                                        ? 0 : branch_prefixes[first + index].size();
-                        }, RouteSearchEngine::moving_destination, hops);
+                        }, RouteSearchEngine::moving_destination, hops, false, first_landing_work);
                 };
+                // Trace with the requested hop limit and bound each first landing for open placement.
+                // Called by the immediate and deep scans in trace_anchors(), including fixed-sink retries.
 
                 TraceRouteForward nearby;
                 // A single LOCAL or retained DST can have several free exits.
@@ -5261,7 +5262,7 @@ bool RouteDesign::sinkMoving(
                 deeper.snapshot_lookup_checks += nearby.snapshot_lookup_checks;
                 return deeper;
             };
-            // Try immediate Grounding before a deeper trace from these starts.
+            // Try immediate Grounding, then give each open-placement exit a share of deeper search.
             // Used by the indexed, additional-branch and source-exit searches in scan_move_candidate.
             forward = trace_anchors(anchors.size() == indexed_anchor_count
                                         ? anchors
@@ -5442,6 +5443,8 @@ bool RouteDesign::sinkMoving(
                 forward.success);
             return forward.success;
         };
+        // Find candidate sink packing and Grounding from retained branch points or the driver Takeoff.
+        // Called by the open and fixed sinkMoving() passes and the failed-candidate replay.
 
         if (scan_move_candidate(false))
         {
@@ -6505,7 +6508,7 @@ bool RouteDesign::sinkMoving(
 
 }
 // Relocate a destination through proved Takeoff and Grounding, then collect its incident connections.
-// Called by RouteDesign::moveUnfinishedCell().
+// Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::routeMovingConnections(), with the regression callers listed at its definition.
 
 // Try a physical Takeoff from the input driver's placed output.
 // Used in moving_test.cpp, source_boundary_restarts.cpp and source_candidate_inputs.cpp.

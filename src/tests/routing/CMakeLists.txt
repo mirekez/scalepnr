@@ -76,6 +76,7 @@ set(routing_engine_cases
     7.47_moving_held_fanout_tries_later_driver_takeoff
     7.48_moving_rejects_overshooting_placement_path
     7.49_moving_prunes_paths_without_a_possible_sink
+    7.50_moving_placement_tries_later_takeoff
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
