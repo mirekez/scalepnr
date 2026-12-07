@@ -85,6 +85,7 @@ struct ReverseJoinOptions
     bool allow_takeoff_preemption = false;
     size_t *expansions_left = nullptr;
     RouteSearchBudget *net_budget = nullptr;
+    bool compact_pass = false;
 
     // Stop RouteEndpoints when a local, input Repair or net-attempt budget expires.
     // Called by ReverseJoinOptions::expand(), reverseFastSearchToAnchor() and visitTypedGroundingEntries().
@@ -885,6 +886,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     {
         if (!skip_compact)
             visit_compact_entries(false, arrivals);
+        if (options.compact_pass && !arrivals)
+            return;
         if (result.success || options.stopped() || !(can_depart_by_src || can_ground_through_locals))
             return;
         visitSearchNodes(*target_tile.cb_type, fpga::CB_NODE_LOCAL, pin_nodes, [&](int pin)
@@ -902,7 +905,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                 visit_ingress, target_visit.tile ? 1 : 0, arrivals);
         });
     };
-    // Search free sink entries, omitting compact entries already covered at this depth.
+    // Search free sink entries, leaving unrestricted typed chains to the deeper Takeoff pass.
     // Called by the short arrival checks and the iterative reverse join.
 
     constexpr int short_hop_limit = 2;
@@ -1001,7 +1004,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     if (!result.success && !options.stopped())
         iterativeFastSearch(target_tile.coord, anchor_tile.coord, options.max_depth,
                             search_depths, [&] { return options.stopped(); });
-    if (!result.success && !options.stopped())
+    if (!result.success && !options.stopped() && !options.compact_pass)
     {
         hop_limit = std::max(hop_limit, std::min<size_t>(options.max_depth,
                               fastSearchStep(target_tile.coord, anchor_tile.coord)));
@@ -1017,7 +1020,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
 
     return result;
 }
-// Prove Grounding to a forward anchor, ranking longer backward searches toward that anchor.
+// Prove Grounding to a forward anchor through compact entries and eligible typed entries.
 // Called by fastSearchToGroundingAnchor().
 
 // A single forward search joins one mapped driver Tile to an existing suffix.
@@ -2003,15 +2006,13 @@ resolveBackwardSources(BackwardResolveIndex &index,
     return sources == index.sources.end() ? nullptr : &sources->second;
 }
 
-// Ground a forward trace using one search from the sink back to its anchor.
-// Called by RouteDesign::routeDesign(), fastSearchToGroundingAnchor(), traceFixedConnection() and traceMovingConnection(), with
-// calls in 3.1_start_grounding_within_five.cpp, 3.3_endpoint_preemption_proof.cpp and docking_test.cpp.
 ReverseJoinResult fastSearchToGroundingAnchor(fpga::Tile &anchor_tile, int anchor_node,
                             const std::string &anchor_wire, fpga::Tile &target_tile,
                             NodeMask pin_nodes, int max_depth, int radius,
                             bool trace_backward_attempts, NodeMask reserved_terminal_joints,
                             BackwardResolveIndex *backward_index, bool source_local,
-                            bool allow_takeoff_preemption, size_t *expansions_left)
+                            bool allow_takeoff_preemption, size_t *expansions_left,
+                            bool compact_pass)
 {
     if (max_depth < 0)
         max_depth = 10 * fastSearchStep(anchor_tile.coord, target_tile.coord);
@@ -2032,7 +2033,7 @@ ReverseJoinResult fastSearchToGroundingAnchor(fpga::Tile &anchor_tile, int ancho
         anchor_tile, anchor_node, anchor_wire, target_tile, pin_nodes,
         ReverseJoinOptions{max_depth, radius, trace_backward_attempts,
                        reserved_terminal_joints, backward_index, source_local,
-                       allow_takeoff_preemption, expansions_left, &budget});
+                       allow_takeoff_preemption, expansions_left, &budget, compact_pass});
     if (RouteSearchBudget::expired(&budget))
     {
         result.success = false;
@@ -2043,6 +2044,8 @@ ReverseJoinResult fastSearchToGroundingAnchor(fpga::Tile &anchor_tile, int ancho
     }
     return result;
 }
+// Ground the reached forward node through a reverse search from the mapped input LOCAL.
+// Called by RouteDesign::routeDesign(), traceFixedConnection(), traceMovingConnection() and the Grounding regression fixtures.
 
 // Join a fixed output to the exact traced DST through free arcs or one eligible occupied Takeoff.
 // Called by TraceRouteBackward::tryForwardJoin(), backwards_resolve.cpp and checkDirectionPriority().

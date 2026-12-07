@@ -102,6 +102,7 @@ set(routing_engine_cases
     8.21_moving_held_trunk_bounds_repeated_takeoffs
     8.22_moving_tries_placed_source_with_completed_tree
     8.23_moving_scans_grounding_entries_before_deepening
+    8.24_moving_grounds_occupied_takeoff_before_typed_chains
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
