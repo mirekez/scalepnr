@@ -5539,7 +5539,11 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 preemptLocalConstBranch(tile, cuts, requester, preview_releases, planned_cuts))
                 return true;
 
+            // An available arrival can contend for internal JOINTs without taking the owner's arrival.
+            const bool may_replace_grounding_here = allow_complete_victim &&
+                !tile.cb.dst_busy.nodes.testBit(path.dst);
             std::vector<fpga::NetRouteRef> victims;
+            bool replaces_grounding_here = false;
             for (const fpga::RouteCutNode &cut : cuts)
             {
                 auto owners = fpga::findNetRouteCutVictims({cut});
@@ -5560,6 +5564,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                     auto &binding =
                         owner.net->routes[owner.binding_index];
                     const auto *route = fpga::routeBindingStorage(binding);
+                    const bool grounds_here = bindingGroundsInTile(binding, tile);
                     if ((!allow_complete_victim && route && routeIsComplete(*route)) ||
                         !binding.from || !binding.to ||
                         binding.route_name.empty() ||
@@ -5568,8 +5573,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                             sourceRouteKey(task.from, task.from_port),
                             sourceRouteKey(binding.from, binding.from_port)) ||
                         preemptionOwnerIsProtected(this, *owner.net, binding) ||
-                        bindingGroundsInTile(
-                            owner.net->routes[owner.binding_index], tile) ||
+                        (grounds_here && !may_replace_grounding_here) ||
                         !canPreemptDuringFocusedMove(
                             moving_stage, moving_focus_inst != nullptr,
                             moving_trunks_stage) ||
@@ -5585,6 +5589,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                         return false;
                     }
 
+                    replaces_grounding_here |= grounds_here;
                     if (std::none_of(victims.begin(), victims.end(),
                                      [&](const auto &old)
                                      {
@@ -5605,7 +5610,8 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 return false;
             }
 
-            const auto released = fpga::previewNetRouteCuts(victims, cuts, true);
+            // A cut in the owner's final Crossbar replaces its terminal suffix through the input pin.
+            const auto released = fpga::previewNetRouteCuts(victims, cuts, !replaces_grounding_here);
             if (!std::ranges::all_of(cuts, [&](const auto &cut)
                 {
                     return std::ranges::any_of(released, [&](const auto &node)
@@ -5698,7 +5704,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             return true;
         });
 }
-// Release a proved Grounding path and, when requested, the same transit owner's incoming SRC.
+// Prove replacement routes for occupied Grounding JOINTs or a transit owner's incoming JUMP.
 // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
 // traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and partial_preemption.cpp.
 
