@@ -236,11 +236,13 @@ struct TraceRouteForward
     // Trace one physical hop through an available LOCAL or JOINT chain.
     // Called by TraceRouteForward::next() and TraceRouteForward::run().
     using ReentryCounts = absl::flat_hash_map<const fpga::Tile *, size_t>;
+    struct PlacementBounds;
     bool next(fpga::Coord start, fpga::Coord aim, size_t &queued, ReentryCounts &reentries,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,
               RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
-              bool &cutoff, bool terminal_only = false, size_t first_landing_work = 0);
+              bool &cutoff, const PlacementBounds *placement_bounds,
+              bool terminal_only = false, size_t first_landing_work = 0);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.

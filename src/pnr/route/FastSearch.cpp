@@ -474,13 +474,12 @@ size_t fastSearchStep(fpga::Coord from, fpga::Coord destination)
 
 bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destination)
 {
-    constexpr int max_overshoot = 5;
     if (destination.x < 0 || destination.y < 0)
         return false;
     const auto goes_too_far = [&](int start, int end, int aim)
     {
-        return end < std::min(start, aim) - max_overshoot ||
-               end > std::max(start, aim) + max_overshoot;
+        return end < std::min(start, aim) - MAX_JUMP_OVERSHOOT ||
+               end > std::max(start, aim) + MAX_JUMP_OVERSHOOT;
     };
     return goes_too_far(from.x, to.x, destination.x) ||
            goes_too_far(from.y, to.y, destination.y);
