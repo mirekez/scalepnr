@@ -414,13 +414,30 @@ int selectGroundingJoint(const fpga::Tile &tile, fpga::CBNodeNameType type,
 }
 
 
+int findGroundingLocalRelay(const fpga::CBType &crossbar, int src, const NodeMask &available,
+                            absl::FunctionRef<bool(int)> already_used)
+{
+    if (available == NodeMask{})
+        return -1;
+    return firstSearchNode(crossbar, fpga::CB_NODE_LOCAL, available, 0, [&](int local)
+    {
+        return crossbar.local_src.get(local).nodes.testBit(src) && !already_used(local);
+    });
+}
+// Find one free LOCAL connecting this Grounding departure to the exact SRC.
+// Called by try_anchor(), mark_short_arrivals() and hasFreeDstDepartureSrc().
+
 bool hasFreeDstDepartureSrc(fpga::Tile &tile, int dst)
 {
     auto &crossbar = *tile.cb_type;
     const auto &busy_sources = tile.cb.src_busy.nodes;
     if ((crossbar.dst_src.get(dst).nodes & ~busy_sources) != NodeMask{})
         return true;
-    if ((crossbar.dst_joint.get(dst).nodes & ~tile.cb.joint_busy.nodes) == NodeMask{})
+    const auto links = forwardSearchMasks(crossbar, fpga::CB_NODE_DST, dst);
+    const bool has_joint = (links.joints & ~tile.cb.joint_busy.nodes) != NodeMask{};
+    const auto available_locals = links.locals == NodeMask{}
+        ? NodeMask{} : links.locals & ~blockedTransitLocals(tile);
+    if (!has_joint && available_locals == NodeMask{})
         return false;
     return std::ranges::any_of(crossbar.dst_by_src.values, [&](const auto &row)
     {
@@ -428,13 +445,14 @@ bool hasFreeDstDepartureSrc(fpga::Tile &tile, int dst)
         if (landings.empty() || busy_sources.testBit(src))
             return false;
         int first_joint = -1;
-        return selectGroundingJoint(tile, fpga::CB_NODE_DST, dst, src,
-                                    first_joint, false) != -2;
+        return (has_joint && selectGroundingJoint(tile, fpga::CB_NODE_DST, dst, src,
+                                                  first_joint, false) != -2) ||
+            findGroundingLocalRelay(crossbar, src, available_locals, [](int) { return false; }) >= 0;
     });
 }
-// Check whether an anchor DST can reach any free SRC through its live Crossbar.
+// Check whether a free direct, JOINT or LOCAL departure can reach a resolved SRC.
 // Called by reverseFastSearchToAnchor() before starting a reverse approach.
-// Each resolved SRC can accept a different bridge through the available JOINTs.
+// Each resolved SRC can accept different relays through live Crossbar nodes.
 
 // Collect the free physical landing DSTs of the exact anchor, grouped by Tile.
 // Called by reverseFastSearchToAnchor().
@@ -652,6 +670,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                                 bool only_free = false)
     {
         const bool may_preempt = !only_free && options.allow_takeoff_preemption && !blocked_terminal;
+        const auto &crossbar = *anchor_tile.cb_type;
+        const auto &connected_locals = crossbar.dst_local.get(anchor_node).nodes;
         return visitSearchRange(0, sources.size(), [&](size_t index)
         {
             const auto &source = sources[index];
@@ -669,10 +689,31 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             int joint2 = -1;
             const int joint = selectGroundingJoint(
                 anchor_tile, anchor_type, anchor_node, source.src, joint2, may_preempt);
-            if (joint == -2 ||
-                (!options.source_local &&
-                 active_path.contains(anchor_tile, fpga::CB_NODE_DST, anchor_node)))
+            if (!options.source_local &&
+                active_path.contains(anchor_tile, fpga::CB_NODE_DST, anchor_node))
                 return false;
+            if (joint == -2)
+            {
+                if (options.source_local || connected_locals == NodeMask{} || busy_landing ||
+                    anchor_tile.cb.src_busy.nodes.testBit(source.src))
+                    return false;
+                const int local = findGroundingLocalRelay(crossbar, source.src,
+                    connected_locals & ~blockedTransitLocals(anchor_tile),
+                    [&](int relay) { return active_path.contains(anchor_tile, fpga::CB_NODE_LOCAL, relay); });
+                if (local < 0)
+                    return false;
+                const BackwardTerminalNode relay{&anchor_tile, fpga::CB_NODE_LOCAL, local};
+                const BackwardTerminalNode departure{&anchor_tile, fpga::CB_NODE_SRC, source.src};
+                const std::array internal{
+                    typedEndpointEdge({&anchor_tile, anchor_type, anchor_node}, relay),
+                    typedEndpointEdge(relay, departure)};
+                auto jump = typedEndpointEdge(departure, {node.tile, fpga::CB_NODE_DST, node.dst});
+                jump.route_jump = source.route_jump;
+                jump.dst_wire_name = node.dst_wire;
+                const ReverseTraceHop start{&anchor_tile, anchor_node, anchor_wire,
+                    &node, jump, internal, node.depth + 1};
+                return finish(start, blocked_terminal);
+            }
             const int pos = options.source_local ? ROUTE_POS_SOURCE : ROUTE_POS_TRANSIT;
             const auto edge = reverseTraceEdge(source, node, anchor_node, joint, joint2,
                                           pos, anchor_wire);
@@ -929,8 +970,19 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                                          fpga::CBNodeNameType kind, int node,
                                          size_t remaining, NodeMask &arrivals) -> void
     {
+        if (hop_limit > short_hop_limit)
+        {
+            if (!options.expand())
+                return;
+            ++result.backward_pop_count;
+            countRouteSearchExpansion(RouteSearchEngine::backward_join);
+        }
+
         const auto links = forwardSearchMasks(*tile.cb_type, kind, node);
         const bool has_joint = (links.joints & ~tile.cb.joint_busy.nodes) != NodeMask{};
+        const bool anchored_dst = &tile == &anchor_tile && kind == fpga::CB_NODE_DST && node == anchor_node;
+        const auto available_locals = anchored_dst && links.locals != NodeMask{}
+            ? links.locals & ~blockedTransitLocals(tile) : NodeMask{};
         const auto owning_crossbar = [](const fpga::Tile &tile)
         {
             return tile.cb_coord.x >= 0 && tile.cb_coord.y >= 0 ? tile.cb_coord : tile.coord;
@@ -953,7 +1005,9 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                 continue;
             int joint2 = -1;
             if (!links.sources.testBit(src) &&
-                (!has_joint || selectGroundingJoint(tile, kind, node, src, joint2, false) == -2))
+                (!has_joint || selectGroundingJoint(tile, kind, node, src, joint2, false) == -2) &&
+                findGroundingLocalRelay(*tile.cb_type, src, available_locals,
+                                        [](int) { return false; }) < 0)
                 continue;
             fpga::Device::JumpTargetCursor cursor;
             fpga::TileJumpTarget landing;
@@ -973,7 +1027,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             }
         }
     };
-    // Screen sink DSTs by the compact physical JUMPs from the anchor and the exact final location.
+    // Screen sink DSTs by the resolved JUMPs from the anchor, including single LOCAL relays.
     // Called before broad reverse Grounding and recursively for the second JUMP.
     // A single SRC can resolve to several physical landings with distinct leases.
 
@@ -984,7 +1038,12 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         NodeMask short_arrivals;
         if (!options.source_local && &anchor_tile == &target_tile)
             short_arrivals.setBit(anchor_node);
-        const size_t short_limit = std::min<size_t>(short_hop_limit, options.max_depth);
+        size_t arrival_limit = short_hop_limit;
+        if (options.forward_origin && !options.compact_pass && !options.source_local &&
+            (anchor_tile.cb_type->dst_local.get(anchor_node).nodes &
+             ~blockedTransitLocals(anchor_tile)) != NodeMask{})
+            ++arrival_limit;
+        const size_t short_limit = std::min<size_t>(arrival_limit, options.max_depth);
         for (hop_limit = 0; hop_limit <= short_limit && !result.success && !options.stopped(); ++hop_limit)
         {
             if (hop_limit > 0)
