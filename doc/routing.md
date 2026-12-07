@@ -43,9 +43,13 @@ already reached by the first direction.
   leases and the same overshoot bounds in both directions. Skip an arrival when its
   remaining JUMPs exceed the current depth limit. Charge this work to the
   same Takeoff allowance and keep enough states for the forward search.
+  Occupied Takeoff keeps every reached Tile inside the same driver-to-anchor bounds.
   Grounding and Takeoff check packed input reservations and numeric leases.
   A fixed I/O driver participates through the LOCAL mapped to its existing site.
   One forward Takeoff approach can use up to one hop's search allowance.
+  With one mapped driver Crossbar, alternate LOCAL and JOINT chains from the
+  same outgoing SRC to the same DST share that allowance. Free and occupied
+  Takeoff retain separate work limits.
   When an enclosing move holds both endpoints, the forward Takeoff joins
   share an allowance across the connection's Grounding attempts. Keep the
   ordinary allowance for the first free pass and reserve another when

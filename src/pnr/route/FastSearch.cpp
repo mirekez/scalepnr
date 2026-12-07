@@ -438,12 +438,13 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
 }
 
 // Visit exact routes to reverse DSTs ordered by their incoming directions.
-// Called by TraceRouteBackward::next() and candidateDstsForSrc().
+// Called by TraceRouteBackward::next(), with coverage in angle_priority.cpp.
 bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks,
                           const DirectionMasks *directions, Coord angle, int src,
                           const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                           absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
-                          absl::FunctionRef<bool()> stopped, CrossbarTransit transit)
+                          absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
+                          absl::FunctionRef<bool()> retry_bridge)
 {
     std::array<BackwardDstCursor, 2> order;
     return visitTransitPaths(type,
@@ -460,7 +461,7 @@ bool visitBackwardTransit(const CBType &type, const BackwardCrossbarMasks &masks
         [&](const NodeMask &endpoints, bool bridged)
         {
             return fastSearch(type, directions, angle, order[bridged], endpoints);
-        }, visit, stopped, transit, [] { return true; });
+        }, visit, stopped, transit, retry_bridge);
 }
 
 // Estimate the hop increment from the current Tile to the target.

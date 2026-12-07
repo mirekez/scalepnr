@@ -23,7 +23,17 @@ void case12RootTimeout()
 
     bool delay_slow = true, cancel_on_slow = false, stage_cancelled = false;
     size_t slow_probes = 0, alternate_probes = 0;
-    const auto search = [&]
+    const auto wait_past_search_limit = []
+    {
+        const auto deadline = std::chrono::steady_clock::now() + 1100ms;
+        while (std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+    };
+    // Keep a probe active longer than one search timer.
+    // Called by the ordinary Takeoff and Moving placement cases.
+    // Check the steady clock after each yield so the delay is independent of wakeup time.
+    const auto search = [&](Engine engine = Engine::trace_backward,
+                            const pnr::RouteEndpoints::PlacementAllowed &placement = {})
     {
         auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
         return pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local, slow, index,
@@ -34,11 +44,7 @@ void case12RootTimeout()
                 {
                     ++slow_probes;
                     if (delay_slow)
-                    {
-                        const auto deadline = std::chrono::steady_clock::now() + 1100ms;
-                        while (std::chrono::steady_clock::now() < deadline)
-                            std::this_thread::yield();
-                    }
+                        wait_past_search_limit();
                     stage_cancelled = cancel_on_slow;
                     return delay_slow || cancel_on_slow;
                 }
@@ -47,10 +53,10 @@ void case12RootTimeout()
                 ++alternate_probes;
                 return true;
             },
-            [&] { return stage_cancelled; }, nullptr, nullptr, 1);
+            [&] { return stage_cancelled; }, nullptr, nullptr, 1, placement, engine);
     };
     // Trace two Grounding ingresses with separate timers and expansion allowances.
-    // Called by case12RootTimeout() for a root timeout and a stage cancellation.
+    // Called by case12RootTimeout() for ordinary and Moving traces.
 
     bool timed_out = false;
     try
@@ -78,13 +84,28 @@ void case12RootTimeout()
     const auto recovered = search();
     require(recovered.success && recovered.source_tile == &mesh.tile(alternate),
             "an independent search failed after the earlier exception");
+
+    delay_slow = true;
+    bool delayed_placement = false;
+    const auto moving = search(Engine::moving_trunk, [&](Tile &tile)
+    {
+        if (tile.coord == slow && !delayed_placement)
+        {
+            delayed_placement = true;
+            wait_past_search_limit();
+        }
+        return true;
+    });
+    require(delayed_placement && moving.success && moving.source_tile == &mesh.tile(slow),
+            "Moving did not finish the Takeoff after its nested placement probes");
+
     Route complete{expected.front()};
     complete.insert(complete.end(), recovered.fragments.begin(), recovered.fragments.end());
     mesh.store(task, std::move(complete));
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Verify that a reverse search timeout throws before trying another Grounding ingress.
+// Verify reverse root timeouts, cancellation and the independent Moving probes.
 // Called by runRoutingEngineRegression() for 1.2_trace_backward_root_timeout.
 
 } // namespace routing_engines

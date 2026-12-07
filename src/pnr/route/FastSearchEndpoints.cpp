@@ -1066,7 +1066,8 @@ struct ForwardJoinSearch
               const fpga::Tile &previous, int hops, const Path &path,
               bool occupied_takeoff_landing = false)
     {
-        if (hops > std::max(1, 15 * routeSquareDistance(driver.coord, anchor.coord)))
+        if (hops > std::max(1, 15 * routeSquareDistance(driver.coord, anchor.coord)) ||
+            jumpOvershootsTarget(driver.coord, tile.coord, anchor.coord))
             return false;
         const RouteTileVisit entrance{&tile == &previous ||
             (shared_anchor && isAnchor(tile, type, node)) ? nullptr : &tile};

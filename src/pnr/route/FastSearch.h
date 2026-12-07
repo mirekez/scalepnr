@@ -352,13 +352,14 @@ bool fastSearch(const fpga::CBType &type, fpga::Coord angle,
                 absl::FunctionRef<bool()> retry_bridge = [] { return true; });
 
 // Rank reverse predecessors by angle and walk their free LOCAL and JOINT chains.
-// Called by TraceRouteBackward::next() and candidateDstsForSrc().
+// Called by TraceRouteBackward::next(), with coverage in angle_priority.cpp.
 bool visitBackwardTransit(const fpga::CBType &type, const BackwardCrossbarMasks &masks,
                           const DirectionMasks *directions, fpga::Coord angle, int src,
                           const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                           absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
                           absl::FunctionRef<bool()> stopped,
-                          CrossbarTransit transit = CrossbarTransit::all);
+                          CrossbarTransit transit = CrossbarTransit::all,
+                          absl::FunctionRef<bool()> retry_bridge = [] { return true; });
 
 // Compute the hop increment at the current Tile.
 // Called by both traces, GAP search and iterativeFastSearch().

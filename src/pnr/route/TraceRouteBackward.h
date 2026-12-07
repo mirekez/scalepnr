@@ -192,12 +192,20 @@ struct TraceRouteBackward
     // Called by TraceRouteBackward::next().
     // A fixed resource can expose its output on more than one routing Tile.
     bool nearFixedDriver(const fpga::Tile &anchor) const;
-    // Complete a traced suffix from a fixed driver within this root's state allowance.
-    // Called by TraceRouteBackward::next().
+    // Keep separate free and occupied Takeoff work for the current DST.
+    struct BridgeTakeoffWork
+    {
+        size_t free;
+        size_t occupied;
+    };
+
+    // Charge a fixed Takeoff to both the connection and the current bridged approach.
+    // Called by TraceRouteBackward::next() at an exact direction switch.
     bool tryForwardJoin(fpga::Tile &anchor, int dst,
                         BackwardTakeoffRoute &result, const TerminalIngress &ingress,
                         size_t &remaining_expansions, size_t *takeoff_work_left,
-                        RouteSearchBudget *root_budget, BackwardResolveIndex &index);
+                        RouteSearchBudget *root_budget, BackwardResolveIndex &index,
+                        BridgeTakeoffWork *bridge_work);
 
     // Recurse for one physical reverse hop, using direct inverse masks.
     // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
@@ -206,7 +214,8 @@ struct TraceRouteBackward
               std::ostream *decisions, BackwardTakeoffRoute &result,
               bool &stopped, const TerminalIngress &ingress, size_t depth,
               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
-              size_t depth_limit, bool &cutoff, size_t *takeoff_work_left);
+              size_t depth_limit, bool &cutoff, size_t *takeoff_work_left,
+              BridgeTakeoffWork *bridge_work = nullptr);
 
     // Finish only at the driver on an occupied first jump.
     // Called by TraceRouteBackward::next().
@@ -215,6 +224,7 @@ struct TraceRouteBackward
                            fpga::Coord source_hint, BackwardResolveIndex &index,
                            BackwardTakeoffRoute &result,
                            const TerminalIngress &ingress,
+                           RouteSearchBudget *probe_parent_budget,
                            const BackwardResolveSource *known_source = nullptr);
 
     // Bind the attempt context once at RouteEndpoints's ingress boundary.

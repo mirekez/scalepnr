@@ -243,6 +243,57 @@ static void checkPredecessorOutsideTakeoffBounds()
 // Reject an anchor whose only physical predecessor lies beyond the forward search bounds.
 // Called by case46() before joining the adjacent anchor with a viable predecessor.
 
+static void checkBridgeTakeoffAllowance()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh;
+    constexpr Coord driver{1, 4}, anchor{6, 4}, relay{8, 4}, sink{9, 4};
+    constexpr int decoy_dst = 2, incoming = 88, first_joint = 60, last_joint = 66;
+    Route expected{mesh.jump(driver, anchor, output_local, landing_node, 0, true),
+        mesh.jump(anchor, relay, landing_node, landing_node, 0, false, last_joint),
+        mesh.jump(relay, sink, landing_node)};
+    mesh.ground(expected, sink, landing_node);
+
+    mesh.jump({5, 3}, {5, 4}, 180, incoming, 1, true);
+    mesh.jump({5, 4}, anchor, incoming, decoy_dst, 1);
+    for (int joint = first_joint; joint < last_joint; ++joint)
+    {
+        mesh.arc(anchor, CB_NODE_DST, decoy_dst, CB_NODE_JOINT, joint);
+        mesh.arc(anchor, CB_NODE_JOINT, joint, CB_NODE_SRC, expected[1].jump);
+    }
+
+    constexpr std::array corridor{Coord{2, 4}, Coord{3, 4}, Coord{4, 4}, Coord{4, 5},
+        Coord{5, 5}, Coord{6, 5}, Coord{6, 6}, Coord{5, 6}};
+    constexpr int first_lane_dst = 92, lanes = 4;
+    mesh.jump(driver, corridor.front(), output_local, first_lane_dst, 0, true);
+    for (size_t i = 1; i < corridor.size(); ++i)
+        for (int entry = 0; entry < lanes; ++entry)
+            for (int lane = 0; lane < lanes; ++lane)
+                mesh.jump(corridor[i - 1], corridor[i], first_lane_dst + entry,
+                    first_lane_dst + lane, lane);
+    mesh.finalize();
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
+    constexpr size_t allowance = full_search_states_per_hop + 50;
+    size_t work_left = allowance;
+    const auto result = pnr::traceBackwardToTakeoff(
+        mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
+        nullptr, nullptr, 2 * allowance, {}, Engine::trace_backward, {}, {&fixed, 1}, {},
+        nullptr, {}, &work_left);
+    require(result.success && result.used_fixed_takeoff,
+            "alternate JOINT chains spent all work on the same disconnected Takeoff DST; used " +
+                std::to_string(allowance - work_left) + " states");
+    require(allowance - work_left == full_search_states_per_hop + 2,
+            "one held Takeoff attempt and its two-state alternative should share the allowance");
+    expectPath(result.fragments, expected);
+    mesh.audit();
+}
+// Share one Takeoff allowance across multiple JOINT chains leading to the same exact DST.
+// Called by case46() before checking the existing exact-anchor controls.
+// Several disjoint typed paths and independent physical lanes must be wired to reproduce the repeated work.
+
 static void checkExactTakeoffPrunesUnreachableArrivals()
 {
     using namespace fpga;
@@ -278,6 +329,7 @@ static void checkExactTakeoffPrunesUnreachableArrivals()
 
 void case46()
 {
+    checkBridgeTakeoffAllowance();
     checkExactJumpBeforeShorterExits();
     checkPredecessorOutsideTakeoffBounds();
     checkTwoJumpsBeforeDeepDetour();
