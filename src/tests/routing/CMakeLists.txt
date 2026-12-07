@@ -43,6 +43,7 @@ set(routing_engine_cases
     4.7_backward_index_resolves_each_physical_source
     5.1_prove_preemption_replacements
     5.2_preemption_bounds_replacement_path_depth
+    5.3_preemption_preserves_typed_first_jump
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
