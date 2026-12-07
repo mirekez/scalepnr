@@ -100,6 +100,7 @@ set(routing_engine_cases
     7.61_moving_bounds_placed_retained_departures
     7.62_moving_grounds_held_sink_after_long_jump
     7.63_moving_rejects_foreign_prefix_arrival
+    7.64_moving_shares_grounding_between_branches
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

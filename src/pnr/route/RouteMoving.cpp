@@ -1934,7 +1934,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                  bool driver_local, std::vector<Wire> &terminal,
                                  size_t *short_work = nullptr, bool compact_pass = false,
                                  const Coord *forward_origin = nullptr,
-                                 const Coord *held_driver = nullptr)
+                                 const Coord *held_driver = nullptr,
+                                 size_t *branch_work = nullptr)
     {
         ++terminal_probes;
         const int window = held_driver ? route_overshoot_tiles + 1
@@ -1943,7 +1944,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         // allowance. Direct terminal checks still run after it is exhausted.
         for (Tile *target : targets)
         {
-            if (docking_expansions == 0 || (short_work && *short_work == 0))
+            if (docking_expansions == 0 || (short_work && *short_work == 0) ||
+                (branch_work && *branch_work == 0))
                 break;
             if (!target || !target->cb_type ||
                 !withinSearchWindow(tile.coord, target->coord, window) ||
@@ -1966,9 +1968,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             const auto joints = fpga::packedInputJointReservations(
                 *target, task.to, task.to_port);
             auto index = router.backwardResolveIndex(target->coord, radius);
-            const size_t approach_limit = short_work
+            size_t approach_limit = short_work
                 ? std::min({docking_expansions, *short_work, fixed_trace_budget})
                 : std::min(docking_expansions, full_search_states_per_hop);
+            if (branch_work)
+                approach_limit = std::min(approach_limit, *branch_work);
             size_t approach_remaining = approach_limit;
             const int max_hops = held_driver ? 1 : short_work ? 2 : -1;
             auto docked = fastSearchToGroundingAnchor(tile, node, {}, *target, pins, max_hops, radius,
@@ -1976,6 +1980,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 compact_pass || held_driver, forward_origin);
             const size_t used = approach_limit - approach_remaining;
             docking_expansions -= used;
+            if (branch_work)
+                *branch_work -= used;
             if (short_work)
             {
                 *short_work -= used;
@@ -2008,7 +2014,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
         return false;
     };
-    // Bound Grounding from a reached node, allowing only a direct return JUMP past a held driver's corridor.
+    // Bound Grounding by the remaining connection and branch work, allowing only a direct return past a held driver.
     // Called by the nearby driver approach, the DST probe and the first Takeoff check in traceMovingConnection().
     // Each mapped target has its own physical input LOCALs and packed reservations.
 
@@ -2022,7 +2028,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     const auto reverse_on_approach = [&](Tile &tile, fpga::CBNodeNameType type, int node,
                                          std::vector<Wire> &path, bool compact_pass = false,
-                                         const Coord *forward_origin = nullptr)
+                                         const Coord *forward_origin = nullptr,
+                                         size_t *branch_work = nullptr)
     {
         using Result = RouteEndpoints::ApproachResult;
         const bool driver_local = type == fpga::CB_NODE_LOCAL && path.empty();
@@ -2040,13 +2047,16 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const bool owns_arrival = !driver_local && tile.cb.dst_busy.nodes.testBit(node);
         if (driver_local && !docking_expansions)
             return Result::continue_trace;
-        if (!ground_from(tile, node, owns_arrival, driver_local, terminal, nullptr, compact_pass, forward_origin))
+        if (!ground_from(tile, node, owns_arrival, driver_local, terminal,
+                         nullptr, compact_pass, forward_origin, nullptr, branch_work))
         {
             if (!docking_expansions)
             {
                 grounding_budget_exhausted = true;
                 return Result::budget_exhausted;
             }
+            if (branch_work && !*branch_work)
+                return Result::anchor_budget_exhausted;
             return driver_local || !std::ranges::all_of(targets, within_approach)
                 ? Result::continue_trace : Result::failed;
         }
@@ -2054,8 +2064,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     std::make_move_iterator(terminal.end()));
         return Result::connected;
     };
-    // Check exact reverse Grounding within the shared allowance before continuing from the driver.
-    // Called by TraceRouteForward after reaching a mapped Moving sink's approach.
+    // Check exact reverse Grounding and stop the forward root when its branch allowance runs out.
+    // Called by the placed forward trace and the continuation after an occupied Takeoff.
 
     auto local_probe = [&](Tile &tile, int local, std::vector<Wire> &terminal)
     {
@@ -2127,7 +2137,6 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
         docking.sink_probe_runs_nested_work = true;
-        docking.approach = reverse_on_approach;
         size_t nearby_limit = traced.max_expansions;
         if (forward_expansion_limit)
         {
@@ -2142,6 +2151,22 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             (!router.active_route_request || !router.active_route_request->previous);
         const bool starts_at_driver_outputs = !starts.empty() && std::ranges::all_of(starts,
             [](const auto &start) { return std::get<2>(start) == fpga::CB_NODE_LOCAL; });
+        const bool share_branch_grounding = !starts_at_driver_outputs && starts.size() > 1;
+        size_t branch_grounding_work = docking_expansions;
+        const auto begin_anchor = [&](size_t index)
+        {
+            if (share_branch_grounding)
+                branch_grounding_work = docking_expansions / (starts.size() - index);
+        };
+        // Reserve an even share of remaining Grounding work for each untried retained branch.
+        // Called by routeForwardToPlacement() before starting each anchor.
+        docking.approach = [&](Tile &tile, CBNodeNameType type, int node, std::vector<Wire> &path)
+        {
+            return reverse_on_approach(tile, type, node, path, false, nullptr,
+                share_branch_grounding ? &branch_grounding_work : nullptr);
+        };
+        // Use the current branch's Grounding work for every direction switch from its forward path.
+        // Called by TraceRouteForward::finishApproach() during the deeper placed trace.
         const bool single_driver_takeoff = starts.size() == 1 && starts_at_driver_outputs;
         const bool remote_relocatable_start = relocating_fanout && !starts.empty() &&
             (single_driver_takeoff || !starts_at_driver_outputs) &&
@@ -2301,7 +2326,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         : nullptr,
                     nullptr, prefix_size,
                     RouteSearchEngine::moving_destination, hop_limit, forward_expansion_limit != 0,
-                    first_jump_work);
+                    first_jump_work, begin_anchor);
                 charge_forward_work(deeper.expansions_used);
                 deeper.expanded += traced.expanded;
                 deeper.edge_checks += traced.edge_checks;

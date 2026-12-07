@@ -468,11 +468,11 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
     const auto approach = finishApproach(tile, type, arrival, terminal_only, cursor, net_budget);
     if (approach == RouteEndpoints::ApproachResult::connected)
         return true;
-    if (approach == RouteEndpoints::ApproachResult::failed ||
-        approach == RouteEndpoints::ApproachResult::budget_exhausted)
+    if (approach != RouteEndpoints::ApproachResult::continue_trace)
     {
         rememberExhaustion(tile.coord, type, arrival, depth);
-        cancelled = approach == RouteEndpoints::ApproachResult::budget_exhausted;
+        budget_exhausted = approach == RouteEndpoints::ApproachResult::anchor_budget_exhausted;
+        cancelled = budget_exhausted || approach == RouteEndpoints::ApproachResult::budget_exhausted;
         return false;
     }
     if (cancelled)
@@ -873,7 +873,8 @@ routeForwardToPlacement(const RouteStartNodes &starts,
                         RouteDiagnostic::DeadendReplay *deadend_replay,
                         const std::function<size_t(size_t)> &prefix_size,
                         RouteSearchEngine engine, size_t max_hops,
-                        bool share_expansions, size_t first_jump_work)
+                        bool share_expansions, size_t first_jump_work,
+                        const std::function<void(size_t)> &begin_anchor)
 {
     TraceRouteForward trace;
     trace.docking = &docking;
@@ -905,6 +906,8 @@ routeForwardToPlacement(const RouteStartNodes &starts,
             trace.max_expansions = std::max<size_t>(1, remaining / (starts.size() - i));
         }
         diagnostic.attempt(i);
+        if (begin_anchor)
+            begin_anchor(i);
         const auto [tile, node, type] = starts[i];
         trace.run(tile, type, node, aim, prefix_size ? prefix_size(i) : 0, false,
                   first_jump_work);

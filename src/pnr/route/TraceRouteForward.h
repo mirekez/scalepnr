@@ -263,6 +263,7 @@ TraceRouteForward routeForwardToPlacement(
     const std::function<size_t(size_t)> &prefix_size = {},
     RouteSearchEngine engine = RouteSearchEngine::trace_forward,
     size_t max_hops = std::numeric_limits<size_t>::max(),
-    bool share_expansions = false, size_t first_jump_work = 0);
+    bool share_expansions = false, size_t first_jump_work = 0,
+    const std::function<void(size_t)> &begin_anchor = {});
 
 } // namespace pnr

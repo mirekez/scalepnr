@@ -149,9 +149,11 @@ points in a Fanout attempt. Each fixed-endpoint approach can spend up to one
 hop's expansion allowance. The scheduled Fanouts stage tries up to 64
 branch and target pairs per attempt before deferral to Moving destinations.
 A Moving connection with fixed endpoints shares the same allowance across its
-Grounding probes within its retained tree. Once an approach exhausts it, the
-forward search from those branch points ends. An eligible occupied Grounding
-proof can use the states reserved for it after the free probes spend their share.
+Grounding probes within its retained tree. Each forward start receives an
+equal share of the work left for the untried branches. Hitting that share
+ends the forward trace from the current branch. Unused work carries
+forward to the remaining branches. An eligible occupied Grounding proof can
+use the states reserved for it after the free probes spend their share.
 A free DST followed by an occupied Grounding JOINT can also trace back through
 free JUMPs and typed Crossbar arcs to a retained branch. The branch and every
 displaced owner's complete route are proved before the JOINT is reassigned.
