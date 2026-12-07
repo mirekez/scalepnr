@@ -77,8 +77,9 @@ already reached by the first direction.
   return JUMP reaches the sink Crossbar and Grounding completes there.
   When searching for a driver placement, give each Grounding entry an initial
   2,000-state search before retrying with the normal root allowance. The free
-  and occupied scans each stop opening new search roots after spending their
-  own placement scan allowance.
+  and occupied scans each have their own placement scan allowance. Typed
+  Grounding and physical JUMPs use the same remaining scan work, so the last
+  entry can spend only the work that remains after earlier entries.
   For a distant sink, share a bounded placed probe across its first
   landings before trying endpoint relocation. Moving Trunks and nested Trunks
   in Moving destinations apply this allowance to both mapped driver LOCALs

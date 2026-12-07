@@ -141,6 +141,7 @@ void case831();
 void case832();
 void case833();
 void case834();
+void case835();
 void case91();
 void case92();
 void case101();
@@ -296,6 +297,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.32_moving_remote_trunk_leaves_work_for_driver_move", case832},
         Test{"8.33_moving_finishes_nested_inputs_after_parent_retry", case833},
         Test{"8.34_moving_bounds_remote_nested_input_probe", case834},
+        Test{"8.35_moving_trunks_share_scan_work_with_grounding", case835},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

@@ -874,7 +874,9 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         return true;
     }
     trace.reverse_edges.clear();
-    size_t remaining_expansions = trace.max_expansions;
+    const size_t ingress_limit = moving_work
+        ? std::min(trace.max_expansions, *moving_work) : trace.max_expansions;
+    size_t remaining_expansions = ingress_limit;
     result.expansion_limit_reached = false;
     RouteSearchBudget budget{"fastSearchBackward"};
     bool cutoff = false;
@@ -901,10 +903,10 @@ bool TraceRouteBackward::IngressVisitor::operator()(
                                    remaining_expansions, depth_limit, cutoff, takeoff_work_left,
                                    trace.retained_anchors ? &retained_bounds : nullptr,
                                    scan_placements ? &all_placements : nullptr);
-    const size_t used = trace.max_expansions - remaining_expansions;
+    const size_t used = ingress_limit - remaining_expansions;
     result.expansions_used += used;
     if (moving_work)
-        *moving_work -= std::min(*moving_work, used);
+        *moving_work -= used;
     if (!RouteSearchBudget::expired(&budget) && !result.expansion_limit_reached)
         return joined;
     result.success = false;
@@ -915,10 +917,10 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     result.takeoff_needs_preemption = false;
     result.fragments.clear();
     result.expansion_limit_reached = remaining_expansions == 0;
-    stopped = trace.docking->searchStopped();
+    stopped = (moving_work && *moving_work == 0) || trace.docking->searchStopped();
     return stopped;
 }
-// Give each ingress its own allowance and initialize the set of legal Moving endpoints.
+// Give each ingress up to its own allowance from the remaining scan work and bound legal Moving endpoints.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one driver or retained-branch trace with the sink's packing reservations.
@@ -938,8 +940,30 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         !docking->hasDriver() && !docking->blocked_driver_probe && fixed_driver_tiles.empty()))
         return result;
     RouteEndpoints::prepareBackwardTrace(index);
-    size_t grounding_expansions = max_expansions;
-    const IngressVisitor visit{*this, source_hint, index, decisions, result, stopped, takeoff_work_left};
+    size_t grounding_expansions = moving_work_left
+        ? std::min(max_expansions, *moving_work_left) : max_expansions;
+    size_t grounding_limit = grounding_expansions;
+    const auto charge_grounding = [&]
+    {
+        const size_t used = grounding_limit - grounding_expansions;
+        result.expansions_used += used;
+        if (moving_work_left)
+            *moving_work_left -= used;
+    };
+    // Account for typed Grounding work within the same Moving scan as physical JUMPs.
+    // Called before entering a physical ingress and at the end of run().
+    const IngressVisitor visit_ingress{*this, source_hint, index, decisions, result, stopped, takeoff_work_left};
+    const auto visit = [&](const BackwardTerminalIngress &ingress)
+    {
+        charge_grounding();
+        const bool joined = visit_ingress(ingress);
+        if (moving_work_left)
+            grounding_expansions = std::min(grounding_expansions, *moving_work_left);
+        grounding_limit = grounding_expansions;
+        return joined;
+    };
+    // Share the remaining scan allowance when switching from Grounding to the reverse JUMPs.
+    // Called by run() and passed to visitLeasedIngress() and visitBackwardTerminals().
     if (grounding && retained_anchors)
     {
         // Keep incumbent leases in place and mark the rest of this compact ingress on the active path.
@@ -954,15 +978,13 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         docking->visitBackwardTerminals(target, pins, source_hint, index, decisions,
                                        result, stopped, grounding_expansions,
                                        reserved_terminal_joints, visit);
-    const size_t used = max_expansions - grounding_expansions;
-    result.expansions_used += used;
-    if (moving_work_left)
-        *moving_work_left -= std::min(*moving_work_left, used);
+    charge_grounding();
+    if (!result.success && moving_work_left && *moving_work_left == 0)
+        result.expansion_limit_reached = true;
     return result;
 }
-// Start a backward attempt while retaining any shared Takeoff allowance across Grounding entries.
+// Start a backward attempt with the shared Moving scan and Takeoff allowances.
 // Called by traceBackwardToTakeoff().
-// Each driver's mapped routing Tile has its own five-Tile lease and connectivity checks.
 
 // Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
 // Called by RouteDesign::driverMoving(), with calls in 1.1_start_from_local_also_preemption.cpp,

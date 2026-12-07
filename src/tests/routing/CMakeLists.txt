@@ -135,6 +135,7 @@ set(routing_engine_cases
     8.32_moving_remote_trunk_leaves_work_for_driver_move
     8.33_moving_finishes_nested_inputs_after_parent_retry
     8.34_moving_bounds_remote_nested_input_probe
+    8.35_moving_trunks_share_scan_work_with_grounding
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
