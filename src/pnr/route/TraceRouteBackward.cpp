@@ -274,7 +274,8 @@ void TraceRouteBackward::prependTakeoff(std::vector<fpga::Wire> &path, const Edg
 bool TraceRouteBackward::tryBlockedTakeoff(
     fpga::Tile &arrival_tile, int arrival_dst, fpga::Coord source_hint,
     BackwardResolveIndex &index, BackwardTakeoffRoute &result,
-    const TerminalIngress &ingress, const BackwardResolveSource *known_source)
+    const TerminalIngress &ingress, RouteSearchBudget *probe_parent_budget,
+    const BackwardResolveSource *known_source)
 {
     if (!docking->blocked_driver_probe)
         return false;
@@ -288,10 +289,14 @@ bool TraceRouteBackward::tryBlockedTakeoff(
         if (&tile != &arrival_tile && !RouteTileVisit::available(&tile))
             continue;
         BackwardTakeoffChoice takeoff;
-        if (!docking->canPlaceIn(tile) ||
-            !docking->blocked_driver_probe(tile, source->src, arrival_tile,
-                                          arrival_dst, takeoff))
-            continue;
+        {
+            const RouteSearchBudget::Pause pause{probe_parent_budget};
+            if (!docking->canPlaceIn(tile) ||
+                !docking->blocked_driver_probe(tile, source->src, arrival_tile,
+                                              arrival_dst, takeoff))
+                continue;
+        }
+
         writeSuffix(result.fragments, reverse_edges, ingress);
         prependTakeoff(result.fragments, {arrival_tile, arrival_dst, *source}, takeoff);
         if (accept_route && !(*accept_route)(result.fragments))
@@ -498,6 +503,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     {
         return stopped || RouteSearchBudget::expired(root_budget);
     };
+    RouteSearchBudget *probe_parent_budget =
+        engine == RouteSearchEngine::moving_trunk ? root_budget : nullptr;
     const auto follow = [&](CrossbarTransit transit, size_t limit, bool &pass_cutoff)
     {
         auto incoming = incomingCursor(
@@ -521,13 +528,18 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 continue;
             }
 
-            const bool placement_allowed = docking->canPlaceIn(tile);
+            bool placement_allowed;
+            {
+                const RouteSearchBudget::Pause pause{probe_parent_budget};
+                placement_allowed = docking->canPlaceIn(tile);
+            }
+
             if (tile.cb.src_busy.nodes.testBit(source->src))
             {
                 if (placement_allowed && transit == CrossbarTransit::direct)
                 {
                     if (tryBlockedTakeoff(arrival_tile, arrival_dst, source_hint,
-                                          index, result, ingress, source))
+                                          index, result, ingress, probe_parent_budget, source))
                         return true;
                     docking->recordBackwardSourceBlock(result, tile,
                                                        source->src);
@@ -549,7 +561,11 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             if (placement_allowed && transit == CrossbarTransit::direct)
             {
                 ++result.probe_calls;
-                accepted = docking->tryDriver(tile, source->src, takeoff);
+                {
+                    const RouteSearchBudget::Pause pause{probe_parent_budget};
+                    accepted = docking->tryDriver(tile, source->src, takeoff);
+                }
+
                 RouteSearchBudget::expired(root_budget);
                 if (docking->searchStopped())
                 {
@@ -579,7 +595,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
             if (placement_allowed && transit == CrossbarTransit::direct &&
                 tryBlockedTakeoff(arrival_tile, arrival_dst, source_hint,
-                                  index, result, ingress, source))
+                                  index, result, ingress, probe_parent_budget, source))
                 return true;
 
             if (marked)
@@ -663,7 +679,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 if (withTransitLeases(tile, path, [&]
                 {
                     return occupied_dst
-                        ? tryBlockedTakeoff(tile, dst, source_hint, index, result, ingress)
+                        ? tryBlockedTakeoff(tile, dst, source_hint, index, result, ingress,
+                                            probe_parent_budget)
                         : next(tile, dst, source_hint, index, decisions, result, stopped,
                                ingress, depth + 1, &tile != &arrival_tile, root_budget,
                                remaining_expansions, limit, pass_cutoff, takeoff_work_left,
@@ -715,7 +732,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs and share Takeoff work across the bridges to each exact DST.
+// Trace incoming JUMPs and account for nested Moving probes separately from traversal.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(

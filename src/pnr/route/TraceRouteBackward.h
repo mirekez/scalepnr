@@ -223,6 +223,7 @@ struct TraceRouteBackward
                            fpga::Coord source_hint, BackwardResolveIndex &index,
                            BackwardTakeoffRoute &result,
                            const TerminalIngress &ingress,
+                           RouteSearchBudget *probe_parent_budget,
                            const BackwardResolveSource *known_source = nullptr);
 
     // Bind the attempt context once at RouteEndpoints's ingress boundary.
