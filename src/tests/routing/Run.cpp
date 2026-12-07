@@ -10,6 +10,7 @@ void case12();
 void case12Detour();
 void case12RootTimeout();
 void case13();
+void case14();
 void case21();
 void case22();
 void case22TileVisits();
@@ -149,6 +150,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"1.2_trace_backward_detour", case12Detour},
         Test{"1.2_trace_backward_root_timeout", case12RootTimeout},
         Test{"1.3_trace_backward_moving_source", case13},
+        Test{"1.4_backward_joint_stack_limit", case14},
         Test{"2.1_finish_to_local_also_preemption", case21},
         Test{"2.2_trace_forward", case22},
         Test{"2.2_trace_forward_tile_visits", case22TileVisits},

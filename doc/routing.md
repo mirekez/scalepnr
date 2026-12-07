@@ -91,7 +91,9 @@ a Tile on one candidate path. The forward and reverse directions share the
 visit count at their join. Each root starts its own search timer. The caller
 suspends its timer while a nested search or placement probe is active.
 A search timeout raises a routing failure while its connection is on the
-call stack.
+call stack. A branch that runs low on stack space returns to its caller, which
+can then try shorter paths. A shortened deadend proof leaves the node eligible
+for future searches.
 
 ### Angle-guided tracing
 
