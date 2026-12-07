@@ -150,6 +150,8 @@ struct BackwardResolveCache
                        BackwardResolveKeyHash>
         incoming;
     std::unordered_set<fpga::Tile *> processed_tiles;
+    fpga::Coord maximum_jump_span{0, 0};
+    bool jumps_stay_on_indexed_tiles = true;
 };
 
 struct BackwardResolveIndex

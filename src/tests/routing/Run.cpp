@@ -37,6 +37,7 @@ void case315();
 void case316();
 void case317();
 void case318();
+void case319();
 void case41();
 void case42();
 void case43();
@@ -107,6 +108,9 @@ void case761();
 void case762();
 void case763();
 void case764();
+void case765();
+void case766();
+void case767();
 void case768();
 void case81();
 void case82();
@@ -137,6 +141,14 @@ void case827();
 void case828();
 void case829();
 void case830();
+void case831();
+void case832();
+void case833();
+void case834();
+void case835();
+void case836();
+void case837();
+void case838();
 void case91();
 void case92();
 void case101();
@@ -188,6 +200,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.16_replacement_skips_refused_tile_reentry", case316},
         Test{"3.17_replacement_uses_surviving_sibling", case317},
         Test{"3.18_replacement_checks_short_retained_origins", case318},
+        Test{"3.19_replacement_skips_geometrically_unreachable_origins", case319},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},
@@ -258,6 +271,9 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.62_moving_grounds_held_sink_after_long_jump", case762},
         Test{"7.63_moving_rejects_foreign_prefix_arrival", case763},
         Test{"7.64_moving_shares_grounding_between_branches", case764},
+        Test{"7.65_moving_bounds_late_remote_retained_branch", case765},
+        Test{"7.66_moving_grounds_from_shared_arrival", case766},
+        Test{"7.67_moving_bounds_grounding_before_remote_sink_move", case767},
         Test{"7.68_moving_keeps_occupied_takeoff_after_grounding_limit", case768},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
@@ -288,6 +304,14 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.28_moving_relocated_driver_tries_other_grounding", case828},
         Test{"8.29_moving_retries_held_input_after_refused_preemption", case829},
         Test{"8.30_moving_places_driver_on_sink_crossbar", case830},
+        Test{"8.31_moving_tries_next_driver_position_after_retrace_failure", case831},
+        Test{"8.32_moving_remote_trunk_leaves_work_for_driver_move", case832},
+        Test{"8.33_moving_finishes_nested_inputs_after_parent_retry", case833},
+        Test{"8.34_moving_bounds_remote_nested_input_probe", case834},
+        Test{"8.35_moving_trunks_share_scan_work_with_grounding", case835},
+        Test{"8.36_moving_trunks_reserve_grounding_for_later_takeoffs", case836},
+        Test{"8.37_moving_trunks_check_short_reverse_placement", case837},
+        Test{"8.38_moving_keeps_other_bit_tile_registrations", case838},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

@@ -1,5 +1,6 @@
 #include "Mesh.h"
 #include "FastSearch.h"
+#include "RouteDump.h"
 
 namespace routing_engines
 {
@@ -26,19 +27,35 @@ void checkGroundingDetour(int detour, bool expected)
     const NodeMask pins = NodeMask{0, 1} << input_local;
     const auto reservations = packedInputJointReservations(target, task.to, task.to_port);
     size_t allowance = 2000;
-    const auto proof = pnr::fastSearchToGroundingAnchor(
+    auto proof = pnr::fastSearchToGroundingAnchor(
         mesh.tile(anchor), landing_node, {}, target, pins, 2, ROUTE_DIAGNOSTIC_RADIUS,
         false, reservations, &index, false, false, &allowance);
     require(proof.success == expected, expected
         ? "reverse Grounding rejected a five-Tile detour"
         : "reverse Grounding joined through a six-Tile overshoot");
     if (expected)
-        require(!proof.fragments.empty() && proof.fragments.front().jump == departure.jump &&
+    {
+        require(proof.fragments.size() >= 4 && proof.fragments.front().jump == departure.jump &&
                     proof.fragments.front().to == turn,
                 "reverse Grounding did not join the exact anchor through the boundary Tile");
+        const auto &grounding = proof.fragments[proof.fragments.size() - 2];
+        auto &jump = proof.fragments[proof.fragments.size() - 3];
+        require(grounding.type == Wire::WIRE_CROSSBAR && grounding.jump < 0 &&
+                    jump.dst == grounding.local && !grounding.dst_wire_name.empty(),
+                "the proof did not end in a named compact Grounding");
+        jump.dst_wire_name = grounding.dst_wire_name;
+        const auto arrival = std::format("({},{})/{}", sink.x, sink.y,
+                                         grounding.dst_wire_name.str());
+        const auto nodes = pnr::routeTreeNodes(proof.fragments);
+        require(std::ranges::count(nodes, arrival) == 1 &&
+                    std::ranges::none_of(nodes, [](const std::string &node)
+                    { return node.ends_with("/S-1"); }),
+                "the route-tree audit reported a duplicate arrival or a fictitious departure");
+    }
+
     mesh.audit();
 }
-// Check the reachable detour at and just beyond the Grounding approach boundary.
+// Check the Grounding approach boundary and the audit of a named compact arrival.
 // Called by case38().
 
 void checkShortTypedSuffix()

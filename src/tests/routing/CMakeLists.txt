@@ -31,6 +31,7 @@ set(routing_engine_cases
     3.16_replacement_skips_refused_tile_reentry
     3.17_replacement_uses_surviving_sibling
     3.18_replacement_checks_short_retained_origins
+    3.19_replacement_skips_geometrically_unreachable_origins
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff
@@ -101,6 +102,9 @@ set(routing_engine_cases
     7.62_moving_grounds_held_sink_after_long_jump
     7.63_moving_rejects_foreign_prefix_arrival
     7.64_moving_shares_grounding_between_branches
+    7.65_moving_bounds_late_remote_retained_branch
+    7.66_moving_grounds_from_shared_arrival
+    7.67_moving_bounds_grounding_before_remote_sink_move
     7.68_moving_keeps_occupied_takeoff_after_grounding_limit
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
@@ -131,6 +135,14 @@ set(routing_engine_cases
     8.28_moving_relocated_driver_tries_other_grounding
     8.29_moving_retries_held_input_after_refused_preemption
     8.30_moving_places_driver_on_sink_crossbar
+    8.31_moving_tries_next_driver_position_after_retrace_failure
+    8.32_moving_remote_trunk_leaves_work_for_driver_move
+    8.33_moving_finishes_nested_inputs_after_parent_retry
+    8.34_moving_bounds_remote_nested_input_probe
+    8.35_moving_trunks_share_scan_work_with_grounding
+    8.36_moving_trunks_reserve_grounding_for_later_takeoffs
+    8.37_moving_trunks_check_short_reverse_placement
+    8.38_moving_keeps_other_bit_tile_registrations
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

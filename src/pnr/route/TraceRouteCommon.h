@@ -20,6 +20,8 @@ inline constexpr std::size_t fixed_trace_budget = 200;
 inline constexpr std::size_t full_search_states_per_hop = 10 * fixed_trace_budget;
 // Search states available before the full Moving placement pass.
 inline constexpr std::size_t initial_moving_placement_states = 2 * full_search_states_per_hop;
+// Physical JUMPs allowed in the first placement scan.
+inline constexpr std::size_t initial_moving_placement_hops = 8;
 }
 
 struct RoutePlacementBounds
