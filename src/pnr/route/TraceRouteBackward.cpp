@@ -695,6 +695,12 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 bool TraceRouteBackward::IngressVisitor::operator()(
     const BackwardTerminalIngress &ingress) const
 {
+    auto *moving_work = trace.moving_work_left;
+    if (moving_work && *moving_work == 0)
+    {
+        stopped = result.expansion_limit_reached = true;
+        return true;
+    }
     trace.reverse_edges.clear();
     size_t remaining_expansions = trace.max_expansions;
     result.expansion_limit_reached = false;
@@ -705,7 +711,10 @@ bool TraceRouteBackward::IngressVisitor::operator()(
                                    result, stopped, ingress, 0,
                                    RouteTileVisit::visits(*ingress.tile) == 0, &budget,
                                    remaining_expansions, depth_limit, cutoff, takeoff_work_left);
-    result.expansions_used += trace.max_expansions - remaining_expansions;
+    const size_t used = trace.max_expansions - remaining_expansions;
+    result.expansions_used += used;
+    if (moving_work)
+        *moving_work -= std::min(*moving_work, used);
     if (!RouteSearchBudget::expired(&budget) && !result.expansion_limit_reached)
         return joined;
     result.success = false;
@@ -719,7 +728,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     stopped = trace.docking->searchStopped();
     return stopped;
 }
-// Give one ingress a shared state allowance for reverse tracing and forward Takeoff.
+// Give each ingress a fresh root allowance and charge its work to the enclosing Moving scan.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one attempt context with the sink's packing reservations.
@@ -747,7 +756,10 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
         docking->visitBackwardTerminals(target, pins, source_hint, index, decisions,
                                        result, stopped, grounding_expansions,
                                        reserved_terminal_joints, visit);
-    result.expansions_used += max_expansions - grounding_expansions;
+    const size_t used = max_expansions - grounding_expansions;
+    result.expansions_used += used;
+    if (moving_work_left)
+        *moving_work_left -= std::min(*moving_work_left, used);
     return result;
 }
 // Start a backward attempt while retaining any shared Takeoff allowance across Grounding entries.
@@ -769,7 +781,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     FixedTakeoffPreemptionProbe fixed_takeoff_preemption,
     const BackwardTerminalIngress *grounding,
     const NodeMask &reserved_terminal_joints,
-    size_t *takeoff_work_left, const TakeoffPathAccept &accept_route)
+    size_t *takeoff_work_left, const TakeoffPathAccept &accept_route, size_t *moving_work_left)
 {
     RouteEndpoints docking;
     docking.placement_allowed = placement_allowed;
@@ -782,6 +794,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     trace.docking = &docking;
     trace.fixed_driver_tiles = fixed_driver_tiles;
     trace.accept_route = accept_route ? &accept_route : nullptr;
+    trace.moving_work_left = moving_work_left;
     trace.engine = engine;
     trace.max_expansions = max_expansions;
     return trace.run(target, pins, source_hint, index, decisions, grounding,

@@ -107,6 +107,7 @@ void case819();
 void case820();
 void case821();
 void case822();
+void case823();
 void case91();
 void case92();
 void case101();
@@ -228,6 +229,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.20_moving_trunks_try_new_grounding_after_rejected_driver_move", case820},
         Test{"8.21_moving_held_trunk_bounds_repeated_takeoffs", case821},
         Test{"8.22_moving_tries_placed_source_with_completed_tree", case822},
+        Test{"8.23_moving_scans_grounding_entries_before_deepening", case823},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

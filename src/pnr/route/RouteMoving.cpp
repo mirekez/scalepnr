@@ -51,6 +51,7 @@ namespace pnr::route_detail
 using rtl::routeSourceEndpoint;
 
 constexpr size_t moving_trace_budget = 32768;
+constexpr size_t moving_trunk_scan_budget = 16 * moving_trace_budget;
 
 static bool enclosingRepairUsesDriverFrom(const RouteDesign &router,
                                           const std::vector<rtl::Inst *> &cluster,
@@ -8497,6 +8498,7 @@ bool RouteDesign::driverMoving(
         size_t reverse_near_source_edges = 0;
         size_t reverse_probe_calls = 0;
         size_t reverse_tile_visit_rejects = 0;
+        bool trunk_scan_limit_reached = false;
         bool free_terminal_ingress = false;
         size_t candidate_tiles_probed = 0;
         size_t candidate_positions_found = 0;
@@ -8516,6 +8518,9 @@ bool RouteDesign::driverMoving(
         {
             backward_route = {};
             occupied_grounding.reset();
+            trunk_scan_limit_reached = false;
+            size_t free_scan_work = moving_trunk_scan_budget;
+            size_t occupied_scan_work = moving_trunk_scan_budget;
             Tile *driver_resource = fixed_placement ? selected_resource : old_tile;
             std::unordered_map<Tile *, std::vector<CandidatePosition>>
                 candidates_by_route_tile;
@@ -8988,11 +8993,17 @@ bool RouteDesign::driverMoving(
                     task.to->tile->coord, reverse_radius);
                 const NodeMask reserved = fpga::packedInputJointReservations(
                     *target_tile, task.to, task.to_port);
-                constexpr size_t expansion_limit = moving_trace_budget;
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *grounding = nullptr,
-                                              bool original_heading = false)
+                                              bool original_heading = false,
+                                              bool occupied_phase = false,
+                                              size_t expansion_limit = moving_trace_budget)
                 {
+                    auto &scan_work = occupied_phase ? occupied_scan_work : free_scan_work;
+                    const auto stop_scan = [&]
+                    {
+                        return scan_work == 0 || stop_backward();
+                    };
                     const auto takeoffs = original_heading
                         ? std::span<const FixedDriverTakeoff>{} : std::span<const FixedDriverTakeoff>{fixed_takeoffs};
                     FixedTakeoffPreemptionProbe fixed_preemption;
@@ -9010,14 +9021,16 @@ bool RouteDesign::driverMoving(
                             return current_placement_probe(tile, src, choice) ||
                                    placement_probe(tile, src, choice);
                         },
-                        stop_backward,
+                        stop_scan,
                         &route_first_states, debug_source() ? &std::cout : nullptr,
                         expansion_limit, [&](Tile &tile)
                         { return !candidate_positions(tile).empty(); },
                         RouteSearchEngine::moving_trunk, std::move(blocked), takeoffs,
                         std::move(fixed_preemption), grounding, reserved,
                         fixed_endpoints ? &held_takeoff_work_left : nullptr,
-                        rejected_held_routes.empty() ? TakeoffPathAccept{} : accept_new_held_route);
+                        rejected_held_routes.empty() ? TakeoffPathAccept{} : accept_new_held_route,
+                        &scan_work);
+                    trunk_scan_limit_reached |= scan_work == 0;
                     reverse_expanded += route.expanded;
                     reverse_incoming_edges += route.incoming_edges;
                     reverse_near_source_edges += route.source_neighborhood_edges;
@@ -9026,10 +9039,12 @@ bool RouteDesign::driverMoving(
                     if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
                         std::cout << std::format(
                             "MOVING_TRUNK_TRACE net=\"{}\" target=({},{}) fixed={} original_heading={}"
-                            " occupied_dst={} expanded={} states_used={} probes={} limit={} success={}\n",
+                            " scan={} root_limit={} occupied_dst={} expanded={} states_used={}"
+                            " scan_work_left={} probes={} limit={} success={}\n",
                             task.net_name, target_tile->coord.x, target_tile->coord.y, takeoffs.size(),
-                            original_heading, grounding ? grounding->dst : -1, route.expanded,
-                            route.expansions_used, route.probe_calls, route.expansion_limit_reached,
+                            original_heading, occupied_phase ? "occupied" : "free", expansion_limit,
+                            grounding ? grounding->dst : -1, route.expanded,
+                            route.expansions_used, scan_work, route.probe_calls, route.expansion_limit_reached,
                             route.success);
                     if (grounding && debug_source())
                         PNR_LOG1("ROUT", "occupied Grounding trace: tile=({},{}) dst={} "
@@ -9039,6 +9054,8 @@ bool RouteDesign::driverMoving(
                                  route.expansion_limit_reached, route.success);
                     return route;
                 };
+                // Trace the current Grounding choices within one free or occupied placement scan.
+                // Called for the short pass, fixed Takeoff and occupied Grounding alternatives.
 
                 const BackwardBlockedTakeoffProbe blocked_takeoff =
                     [&](Tile &tile, int src, Tile &landing, int dst, BackwardTakeoffChoice &choice)
@@ -9052,13 +9069,21 @@ bool RouteDesign::driverMoving(
                 const size_t occupied_takeoff_reserve = fixed_endpoints && route_preemption_enabled && !blocked_current
                     ? held_takeoff_work_left / 2 : 0;
                 held_takeoff_work_left -= occupied_takeoff_reserve;
-                backward_route = run_backward(blocked_current);
+                if (!fixed_driver && !fixed_placement)
+                    backward_route = run_backward(blocked_current, nullptr, false, false,
+                        full_search_states_per_hop);
+                if (!backward_route.success && free_scan_work && !stop_backward())
+                {
+                    const bool short_free_ingress = backward_route.free_terminal_ingress;
+                    backward_route = run_backward(blocked_current);
+                    backward_route.free_terminal_ingress |= short_free_ingress;
+                }
                 held_takeoff_work_left += occupied_takeoff_reserve;
                 // The fixed heading can send the trace through a longer corridor.
                 // Try the placement search's ordering with the same fixed endpoint.
                 if (fixed_placement &&
                     (!backward_route.success || backward_route.fragments.size() > placement_fragments) &&
-                    !stop_backward())
+                    free_scan_work && !stop_backward())
                 {
                     auto alternate = run_backward(std::move(blocked_current), nullptr, true);
                     if (alternate.success &&
@@ -9069,18 +9094,18 @@ bool RouteDesign::driverMoving(
                                  task.net_name);
                     }
                 }
-                if (!backward_route.success && route_preemption_enabled && !stop_backward())
+                if (!backward_route.success && route_preemption_enabled && occupied_scan_work && !stop_backward())
                 {
                     if (backward_route.free_terminal_ingress)
                     {
-                        auto endpoint = run_backward(blocked_takeoff);
+                        auto endpoint = run_backward(blocked_takeoff, nullptr, false, true);
                         if (endpoint.success)
                             backward_route = std::move(endpoint);
                     }
 
                     // A free ingress can end in an isolated corridor. Start a
                     // fresh trace for each proved occupied entry.
-                    if (!backward_route.success && !stop_backward())
+                    if (!backward_route.success && occupied_scan_work && !stop_backward())
                     {
                         const auto trace_occupied_grounding = [&](TrunkGrounding &grounding)
                         {
@@ -9116,10 +9141,10 @@ bool RouteDesign::driverMoving(
                                 release(fpga->getTile(cut.tile.x, cut.tile.y), cut.type, cut.node);
                             }
                             projected_grounding = &grounding.ingress;
-                            auto endpoint = run_backward(blocked_takeoff, projected_grounding);
-                            if (fixed_placement && !endpoint.success && !stop_backward())
+                            auto endpoint = run_backward(blocked_takeoff, projected_grounding, false, true);
+                            if (fixed_placement && !endpoint.success && occupied_scan_work && !stop_backward())
                             {
-                                endpoint = run_backward(blocked_takeoff, projected_grounding, true);
+                                endpoint = run_backward(blocked_takeoff, projected_grounding, true, true);
                                 if (endpoint.success)
                                     PNR_LOG1("ROUT", "Moving driver fixed route found with original search direction through occupied Grounding: net='{}'",
                                              task.net_name);
@@ -9135,7 +9160,7 @@ bool RouteDesign::driverMoving(
                                         .setBit(lease.node);
                             }
                             if (!endpoint.success)
-                                return stop_backward();
+                                return occupied_scan_work == 0 || stop_backward();
                             backward_route = std::move(endpoint);
                             occupied_grounding.emplace(std::move(grounding));
                             return true;
@@ -9144,7 +9169,7 @@ bool RouteDesign::driverMoving(
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
                         visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, trace_occupied_grounding);
-                        if (!backward_route.success && !stop_backward())
+                        if (!backward_route.success && occupied_scan_work && !stop_backward())
                             visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
                                 trace_occupied_grounding, &backward_index);
                     }
@@ -9191,7 +9216,8 @@ bool RouteDesign::driverMoving(
                 // all endpoint mappings.
                 free_terminal_ingress |=
                     backward_route.free_terminal_ingress;
-                if (backward_route.success || stop_backward())
+                if (backward_route.success || stop_backward() ||
+                    (!free_scan_work && (!route_preemption_enabled || !occupied_scan_work)))
                 {
                     break;
                 }
@@ -9225,6 +9251,8 @@ bool RouteDesign::driverMoving(
             }
             if (fixed_endpoints && held_takeoff_work_left == 0)
                 return fail("held trunk exhausted its shared Takeoff allowance");
+            if (trunk_scan_limit_reached)
+                return fail("backward trunk exhausted its placement scan allowance");
 
             return fail(
                 (recursive_input_failure.empty()

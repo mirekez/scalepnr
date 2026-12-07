@@ -53,6 +53,10 @@ already reached by the first direction.
   proved during placement. Reconnect other connections affected by the relocation
   through recursive calls before returning. An input may use a completed
   sibling's Grounding and lease a different LOCAL on the same Crossbar.
+  When searching for a driver placement, give each Grounding entry an initial
+  2,000-state search before retrying with the normal root allowance. The free
+  and occupied scans each stop opening new search roots after spending their
+  own placement scan allowance.
   An unbound Fanout already
   scheduled in Moving destinations follows that queue when only its
   driver moves. A failed ordinary connection
