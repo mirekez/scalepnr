@@ -993,12 +993,14 @@ static void backwardMidtraceLocalChain()
                 }),
             "backward fast trace lost the two-LOCAL transit chain");
     const pnr::FixedDriverTakeoff fixed{&source, bit(5)};
-    size_t outside_budget = 100;
-    std::vector<fpga::Wire> outside_prefix;
-    require(!pnr::fastSearchToTakeoffAnchor(source, fixed.output_locals, target, 23,
-                                       outside_prefix, outside_budget) &&
-                outside_budget == 100 && outside_prefix.empty(),
-            "Takeoff RouteEndpoints searched outside the driver's five-Tile radius");
+    size_t forward_budget = 100;
+    std::vector<fpga::Wire> forward_prefix;
+    require(pnr::fastSearchToTakeoffAnchor(source, fixed.output_locals, target, 23,
+                                        forward_prefix, forward_budget) &&
+                forward_budget < 100 && !forward_prefix.empty() &&
+                forward_prefix.front().from == source.coord &&
+                forward_prefix.back().to == target.coord,
+            "fixed Takeoff could not reach a resolved DST seven Tiles away");
     const auto trace_fixed = [&]
     {
         return pnr::traceBackwardToTakeoff(
@@ -1191,7 +1193,6 @@ static void backwardChildReturn()
 
         auto index = pnr::buildBackwardResolveIndex(device, target.coord, 4);
         std::vector<int> probed;
-        int polls = 0;
         const auto result = pnr::traceBackwardToTakeoff(target, bit(0),
             source.coord, index,
             [&](fpga::Tile& tile, int src, pnr::BackwardTakeoffChoice& choice) {
@@ -1199,9 +1200,9 @@ static void backwardChildReturn()
                 if (control == 2 || &tile != &source || src != source_src) return false;
                 choice.local = 5;
                 return true;
-            }, [&] { return cancel_after_first_child && ++polls >= 2; });
+            }, [&] { return cancel_after_first_child && dead.cb.dst_busy.nodes.testBit(dead_dst); });
         if (cancel_after_first_child) {
-            require(!result.success && polls >= 2 && result.probe_calls == 1 &&
+            require(!result.success && result.probe_calls == 1 &&
                         probed == std::vector<int>{dead_src},
                     "cancelled backward child trace visited another branch");
             require(result.failure_tile == &dead && result.failure_dst == dead_dst &&
@@ -1236,6 +1237,8 @@ static void backwardChildReturn()
         }
     }
 }
+// Check that a reverse child returns to its parent and cancellation retains the active suffix.
+// Called by main() for backward_child_return.
 
 static void backwardRejectedPlacementPreservesSource()
 {
