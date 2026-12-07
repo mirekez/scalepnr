@@ -20,6 +20,7 @@ set(routing_engine_cases
     3.9_forward_resumes_after_grounding_failure
     3.10_reverse_grounding_filters_short_arrivals
     3.11_grounding_preserves_later_approach
+    3.12_reverse_grounding_checks_both_short_windows
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff
@@ -70,6 +71,7 @@ set(routing_engine_cases
     7.43_moving_joins_paired_grounding_from_retained_relay
     7.44_moving_checks_placed_fanout_source
     7.45_moving_backtracks_from_failed_grounding
+    7.46_moving_tries_later_retained_takeoff
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -83,6 +85,8 @@ set(routing_engine_cases
     8.12_moving_cuts_transit_of_detached_input
     8.13_moving_uses_ingress_freed_by_grounding
     8.14_moving_trunks_check_short_grounding_after_long_takeoff
+    8.15_moving_trunks_check_typed_takeoff_return
+    8.16_moving_trunks_try_takeoff_after_expensive_landing
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

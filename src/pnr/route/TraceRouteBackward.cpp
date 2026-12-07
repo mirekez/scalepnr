@@ -270,15 +270,22 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             continue;
         const auto search_from_driver = [&](const FixedTakeoffPreemptionProbe &preempt)
         {
-            const size_t allowance =
-                route_detail::full_search_states_per_hop * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
-            size_t docking_left = allowance;
+            constexpr size_t allowance = route_detail::full_search_states_per_hop;
+            size_t remaining = allowance;
             const bool joined = fastSearchToTakeoffAnchor(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,
-                docking_left, docking->search_cancel, preempt);
-            result.expansions_used += allowance - docking_left;
+                remaining, docking->search_cancel, preempt);
+            const size_t used = allowance - remaining;
+            result.expansions_used += used;
+            if (auto *capture = RouteCongestionTrace::current)
+                capture->stream() << "FIXED_TAKEOFF_PROBE driver=(" << driver.tile->coord.x
+                    << ',' << driver.tile->coord.y << ") anchor=(" << anchor.coord.x << ','
+                    << anchor.coord.y << ") dst=" << dst << " expanded=" << used
+                    << " preemption=" << static_cast<bool>(preempt) << " connected=" << joined << '\n';
             return joined;
         };
+        // Cap one exact Takeoff proof so the backward trace can reach later DSTs.
+        // Called for the free and occupied approaches in tryForwardJoin().
         const bool free_takeoff = search_from_driver({});
         const auto &preempt = docking->fixed_takeoff_preemption;
         if (!free_takeoff && (!preempt || !search_from_driver(preempt)))

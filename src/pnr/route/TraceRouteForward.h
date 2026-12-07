@@ -136,7 +136,8 @@ struct TraceRouteForward
     // Run one angle-led trace from the start of a Tile/CB.
     // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
     bool run(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
-             fpga::Coord aim, size_t prefix_size = 0);
+             fpga::Coord aim, size_t prefix_size = 0, bool share_arrival_visit = false,
+             size_t first_landing_work = 0);
 
     // Record the deepest exhausted hop for failure reporting.
     // Called by TraceRouteForward::next().
@@ -234,8 +235,8 @@ struct TraceRouteForward
     bool next(fpga::Coord aim, size_t &queued,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,
-              RouteSearchBudget *net_budget, size_t depth_limit,
-              bool &cutoff, bool terminal_only = false);
+              RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
+              bool &cutoff, bool terminal_only = false, size_t first_landing_work = 0);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.
@@ -251,6 +252,6 @@ TraceRouteForward routeForwardToPlacement(
     const std::function<size_t(size_t)> &prefix_size = {},
     RouteSearchEngine engine = RouteSearchEngine::trace_forward,
     size_t max_hops = std::numeric_limits<size_t>::max(),
-    bool share_expansions = false);
+    bool share_expansions = false, size_t first_landing_work = 0);
 
 } // namespace pnr

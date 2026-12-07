@@ -36,6 +36,7 @@ already reached by the first direction.
   toward the driver. Within five Tiles of a mapped driver, search forward
   from its output LOCAL to the exact DST reached by the backward trace.
   Grounding and Takeoff check packed input reservations and numeric leases.
+  One forward Takeoff approach can use up to one hop's search allowance.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. The first pass selects a
   placement and releases its trial path. A fresh search routes the selected
@@ -106,7 +107,14 @@ mapped sink.
 For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
 two more physical JUMPs from a landing six to ten Tiles from the sink. These
 short Grounding checks use part of the shared allowance before deeper Forward
-tracing begins.
+tracing begins. If compact reverse Grounding fails at a long landing with an
+available LOCAL exit, the short probe can follow that typed exit Forward.
+It shares the active landing's Tile visit and uses the same two-JUMP limit.
+Its last JUMP must enter a mapped sink Crossbar. A two-JUMP reverse proof
+also screens relays within five Tiles of either endpoint. During the deeper
+placed Takeoff search, each first landing can spend up to one hop's work
+allowance before the trace returns to the driver or retained branch point
+and tries another exit.
 The angle-guided trace
 bounds each candidate path using the same hop limit as fixed-endpoint Basic
 routing.

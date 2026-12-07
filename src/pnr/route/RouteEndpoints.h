@@ -603,6 +603,8 @@ struct RouteEndpoints
     // Fixed-endpoint callers borrow their mapped sink Tiles during tracing.
     // An empty view leaves placement selection unrestricted.
     std::span<fpga::Tile *const> terminal_tiles;
+    // Direct Grounding at the hop limit requires a landing in terminal_tiles.
+    bool require_mapped_last_landing = false;
 
     // Moving supplies placement eligibility independently of route completion.
     using PlacementAllowed = std::function<bool(fpga::Tile &)>;
