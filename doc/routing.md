@@ -937,6 +937,8 @@ When Moving holds both endpoints, try Grounding through different occupied
 resources before searching another approach to a refused cut. This order also
 applies when the refused route needed a Takeoff cut. The caller can
 still retry that cut after exploring the other entries.
+If a nested Moving Trunks call holds the sink, continue the search at
+the existing driver within the remaining scan allowance after a refusal.
 
 ## Inter-Tile Physical Forks: Intentional Simplification
 

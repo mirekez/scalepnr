@@ -132,6 +132,7 @@ void case825();
 void case826();
 void case827();
 void case828();
+void case829();
 void case91();
 void case92();
 void case101();
@@ -278,6 +279,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.26_moving_keeps_backward_bounds_when_retrying_old_heading", case826},
         Test{"8.27_moving_rejects_out_of_bounds_driver_placement", case827},
         Test{"8.28_moving_relocated_driver_tries_other_grounding", case828},
+        Test{"8.29_moving_retries_held_input_after_refused_preemption", case829},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

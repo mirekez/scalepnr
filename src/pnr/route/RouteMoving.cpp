@@ -9689,10 +9689,12 @@ bool RouteDesign::driverMoving(
 
             if (!lease_trunk())
             {
-                if (replacement_rejected && fixed_endpoints && !stop_backward())
+                // A held sink still leaves other endpoint paths to try.
+                if (replacement_rejected && (fixed_endpoints || !can_move_sink) && !stop_backward())
                 {
                     reject_current_route();
-                    --held_takeoff_work_left;
+                    if (fixed_endpoints)
+                        --held_takeoff_work_left;
                     continue;
                 }
                 // A rejected replacement leaves the Grounding owner in place.
