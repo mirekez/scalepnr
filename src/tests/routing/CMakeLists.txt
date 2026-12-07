@@ -87,6 +87,7 @@ set(routing_engine_cases
     7.56_moving_keeps_bounds_after_occupied_takeoff
     7.57_moving_checks_later_retained_placement_branch
     7.58_moving_shares_work_during_fixed_sink_retrace
+    7.59_moving_prunes_landings_outside_packing_extent
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

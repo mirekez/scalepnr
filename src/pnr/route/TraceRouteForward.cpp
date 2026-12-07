@@ -303,6 +303,11 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                         tile->coord.y <= last_y / 2 ? last_y : 0};
     }
     PlacementBounds all_placements{{0, 0}, {last_x, last_y}};
+    if (docking->placement_extent)
+    {
+        const auto &extent = *docking->placement_extent;
+        all_placements = {{extent.x.a, extent.y.a}, {extent.x.b, extent.y.b}};
+    }
     const auto *placement_bounds = docking->placement_allowed && docking->terminal_tiles.empty()
         ? &all_placements : nullptr;
     // A suffix from an occupied Takeoff already crossed its first JUMP.

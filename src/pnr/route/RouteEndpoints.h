@@ -610,6 +610,8 @@ struct RouteEndpoints
     // Moving supplies placement eligibility independently of route completion.
     using PlacementAllowed = std::function<bool(fpga::Tile &)>;
     PlacementAllowed placement_allowed;
+    // Closed Crossbar coordinate ranges containing the usable packing resources.
+    std::optional<fpga::Rect> placement_extent;
     // The Moving reporter classifies every reached candidate and checks
     // placement eligibility before trying to pack it.
     bool inspect_ineligible_arrivals = false;
