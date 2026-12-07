@@ -2108,12 +2108,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const bool top_level_trunk = !task.fanout &&
             router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
             (!router.active_route_request || !router.active_route_request->previous);
-        const bool driver_takeoff =
-            starts.size() == 1 && std::get<2>(starts.front()) == fpga::CB_NODE_LOCAL;
-        const bool remote_relocatable_takeoff = relocating_fanout && driver_takeoff &&
+        const bool starts_at_driver_outputs = !starts.empty() && std::ranges::all_of(starts,
+            [](const auto &start) { return std::get<2>(start) == fpga::CB_NODE_LOCAL; });
+        const bool single_driver_takeoff = starts.size() == 1 && starts_at_driver_outputs;
+        const bool remote_relocatable_takeoff = relocating_fanout && single_driver_takeoff &&
             !withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
                                 2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
-        const bool placed_takeoff = has_relocation_fallback && !protected_endpoint && driver_takeoff;
+        const bool placed_takeoff = has_relocation_fallback && !protected_endpoint && single_driver_takeoff;
         const bool short_trunk_takeoff = placed_takeoff && top_level_trunk &&
             withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
                                fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
@@ -2230,7 +2231,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             }
             else
             {
-                const bool bounded_driver_takeoff = driver_takeoff &&
+                const bool bounded_driver_takeoff = starts_at_driver_outputs &&
                     (router.moving_trunks_stage || moving_fanout);
                 const bool bounded_trunk_branch = router.moving_trunks_stage && task.fanout &&
                     has_relocation_fallback && !protected_endpoint;
