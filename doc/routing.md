@@ -37,6 +37,8 @@ already reached by the first direction.
   Grounding stay within the connection's backward search radius. Follow resolved
   predecessors toward the driver. Within five Tiles of a mapped driver,
   search forward from its output LOCAL to the exact DST reached by the backward trace.
+  Check a resolved JUMP from the mapped driver's Crossbar directly when its
+  arrival DST lies beyond the direction-switch distance.
   Try direct and two-JUMP paths to that DST before deeper Takeoff paths.
   Free Takeoff skips anchors whose physical ingress lies outside its overshoot bounds.
   After the short search fails, use the complete incoming JUMP index to count
@@ -82,6 +84,8 @@ already reached by the first direction.
   2,000-state search before retrying with the normal root allowance. On a
   distant retry, start with up to eight JUMPs and 4,000 states so a short
   LOCAL relay can be checked before expanding a long direct corridor.
+  With a nearby driver hint, start with four JUMPs and spend at most half
+  the root allowance, up to 4,000 states, on that short placement scan.
   The short and deep passes share the same root timer and state allowance.
   The free and occupied scans each have their own placement scan allowance.
   Typed Grounding and physical JUMPs use the same remaining scan work, so
