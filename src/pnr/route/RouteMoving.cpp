@@ -5362,7 +5362,7 @@ bool RouteDesign::sinkMoving(
                         return nearby;
                 }
 
-                if (!fixed_sink && nearby.expansions_used > starts.size() + 1)
+                if (nearby.expansions_used > starts.size() + 1)
                 {
                     // Give the reachable first landings a turn before spending full work on any one start.
                     constexpr size_t initial_work = 2 * full_search_states_per_hop;
@@ -5387,7 +5387,7 @@ bool RouteDesign::sinkMoving(
                 count_work(deeper, nearby);
                 return deeper;
             };
-            // Check immediate and bounded Grounding before deep searches for a sink placement.
+            // Check immediate and bounded Grounding before selecting or retracing a sink placement.
             // Used by the indexed, additional-branch and source-exit searches in scan_move_candidate.
             forward = trace_anchors(anchors.size() == indexed_anchor_count
                                         ? anchors
