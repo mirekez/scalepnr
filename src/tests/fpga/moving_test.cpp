@@ -2543,8 +2543,8 @@ void moving_forward_paths_preserve_metadata()
     }
 }
 
-// Verify Destination Moving grounds the trigger and finishes or reports its inputs.
-// Used by the Forward Grounding, packing diagnostics, and replay regressions.
+// Verify Destination Moving grounds the trigger and reports a blocked Reset to an enclosing move.
+// Called by moving_test's forward Grounding, packing diagnostics and replay cases.
 void moving_destination_commits_forward_grounding(
     bool blocked, bool retained = false, bool at_root = false,
     bool packing_blocked = false, bool source_focus = false,
@@ -2826,8 +2826,14 @@ void moving_destination_commits_forward_grounding(
             before_replay_pins.push_back(mesh.tile(x).pin_state.leased_nodes);
         }
 
-    bool moved =
-        router.moveUnfinishedCell(move_task, &tasks, &task, &reason, replay);
+    pnr::RouteDesign::MovingConnectionFailure parent_failure;
+    bool moved = router.moveUnfinishedCell(move_task, &tasks, &task, &reason, replay,
+                                           nullptr, support_blocked ? &parent_failure : nullptr);
+    if (support_blocked)
+        require(!router.route_stage_failed && parent_failure.published_move && parent_failure.task &&
+                    parent_failure.task->net == &parent.nets[1] && parent_failure.task->to == &sink &&
+                    parent_failure.task->to_port == "R",
+                "enclosing move did not retain the failed Reset input");
     if (observer_expected >= 0)
     {
         require(router.route_stats.moving_observer_calls > 0,
