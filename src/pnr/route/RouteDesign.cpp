@@ -5932,7 +5932,15 @@ bool RouteDesign::routeStageSearchCancelled()
     if (route_stage_deadline_enabled && now >= route_stage_deadline)
     {
         if (!route_stage_deadline_expired)
+        {
+            const auto *scope = TaskCongestionDiagnostic::current;
+            if (scope && &scope->router == this)
+            {
+                deadline_route_task = scope->task;
+                rememberRouteTaskFailure(*deadline_route_task);
+            }
             TaskCongestionDiagnostic::reportActiveTasks("DEADLINE");
+        }
         route_stage_deadline_expired = true;
         return true;
     }
@@ -8716,6 +8724,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     clock_report.seconds = clock_stage_seconds;
     route_stage_deadline_enabled = false;
     route_stage_deadline_expired = false;
+    deadline_route_task.reset();
     bool heartbeat_enabled = routeHeartbeatEnabled();
     int heartbeat_seconds = routeHeartbeatSeconds();
     auto last_heartbeat_time = route_start_time;
@@ -8840,9 +8849,9 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         dumpTimeoutQueue(moving.source_retry_todo, "moving-source-retry",
                          routeStageName(stage_index), failure_kind, stage_pass);
         print_stage_report(failure_kind);
-        const RouteTask *first_task = firstUnfinishedTask(moving);
-        // Retained search paths may illustrate this live task, but must never
-        // replace its identity with an old failure that has since been routed.
+        const RouteTask *first_task = timed_out && deadline_route_task
+            ? &*deadline_route_task : firstUnfinishedTask(moving);
+        // The active task survives unwinding. A deadline between tasks uses the queue.
         const bool hard_failure = stage_index != BASIC_STAGE_INDEX &&
                                   stage_index != FANOUT_STAGE_INDEX;
         failRouting(
@@ -9141,6 +9150,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         size_t progress_remaining = stageRemainingTasks(moving, pass_stage_index);
         if (route_progress_stage != pass_stage_index)
         {
+            deadline_route_task.reset();
             resetRouteProgressWatchdog(
                 pass_stage_index, routeStageName(pass_stage_index),
                 progress_remaining, route_progress_window_seconds,

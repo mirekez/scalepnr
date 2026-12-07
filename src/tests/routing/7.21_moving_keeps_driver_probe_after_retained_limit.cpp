@@ -81,11 +81,60 @@ static void checkRetainedLimit(bool relocate, bool admitted = false)
 // Called by case721().
 // The corridor needs two wired departures per Tile to exceed the placed probe allowance.
 
+static void checkRetainedGroundingLimit()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{0, 4}, far_branch{4, 1}, stable_at{9, 3};
+    constexpr Coord sink{9, 4}, driver_relay{6, 4}, branch_relay{8, 4};
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &stable = mesh.cell(stable_at, "stable", {{"I0", false}});
+    auto &waiting = mesh.cell(sink, "waiting", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", stable, "I0", "input");
+    mesh.net(driver, "O", waiting, "I0", "input");
+    const auto seed = mesh.task(net, driver, stable);
+    auto branch = mesh.task(net, driver, waiting);
+    branch.fanout = true;
+    const auto trunk = mesh.line({source, far_branch, {5, 1}, {6, 1},
+                                 {7, 1}, {8, 1}, {9, 1}, {9, 2}, stable_at});
+    const auto takeoff = mesh.line({source, driver_relay, sink}, output_local, input_local, 1);
+    mesh.jump(far_branch, branch_relay, landing_node);
+    Route later_branch{mesh.jump(branch_relay, sink, landing_node, 35, 2)};
+    mesh.ground(later_branch, sink, 35);
+
+    constexpr int first_arrival = 100, lanes = 12, decoy_dst = 70;
+    mesh.jump({9, 5}, sink, first_arrival, decoy_dst, 3);
+    mesh.arc(sink, CB_NODE_DST, decoy_dst, CB_NODE_LOCAL, input_local);
+    for (int x = 3; x < 9; ++x)
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            const auto edge = mesh.jump({x, 5}, {x + 1, 5},
+                                        first_arrival + lane, first_arrival + lane, lane);
+            for (int entry = 0; entry < lanes; ++entry)
+                mesh.arc({x, 5}, CB_NODE_DST, first_arrival + entry, CB_NODE_SRC, edge.jump);
+        }
+    mesh.finalize();
+    mesh.store(seed, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    require(pnr::route_detail::traceMovingConnection(router, branch, true,
+                pnr::route_detail::MovingForwardProbe::before_endpoint_relocation),
+            "retained Grounding exhausted its allowance and skipped a free second Takeoff");
+    expectPath(mesh.route(seed), trunk);
+    expectPath(mesh.route(branch), takeoff);
+    mesh.audit();
+}
+// Verify that failed retained Grounding leaves an independent search from the placed driver.
+// Called by case721().
+// Every corridor lane provides physical predecessor choices for the next Tile.
+
 void case721()
 {
     checkRetainedLimit(false);
     checkRetainedLimit(true);
     checkRetainedLimit(true, true);
+    checkRetainedGroundingLimit();
 }
 // Check that a long placed probe leaves work for Takeoff and for reopening an admitted sink.
 // Called by runRoutingEngineRegression() for 7.21_moving_keeps_driver_probe_after_retained_limit.

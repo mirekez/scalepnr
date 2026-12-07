@@ -210,6 +210,9 @@ void checkDeadlineOnNestedOutput()
             "the parent move reported completion after its output expired: " + reason);
     require(reason.contains("recursive output") && reason.contains(output_task.net_name),
             "the cancelled placed probe did not return the actual output connection to the scheduler");
+    require(router.deadline_route_task && router.deadline_route_task->net_name == output_task.net_name &&
+                router.deadline_route_task->to == output_task.to,
+            "the deadline lost the active output when the recursive move returned");
     require(sink.coord == selected, "deadline discarded the published destination move");
     expectPath(mesh.route(trigger_task), grounded);
     require(!router.routeTaskIsComplete(output_task), "the expired output was marked complete");

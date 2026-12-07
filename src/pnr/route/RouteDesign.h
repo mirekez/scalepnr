@@ -497,6 +497,7 @@ struct RouteDesign
     PreemptionBlockers preempted_route_blockers;
     DebugRouteWatch debug_route_watch;
     RouteTask debug_active_route_task;
+    std::optional<RouteTask> deadline_route_task;
 
     struct FailureVisualizationPath
     {
@@ -1220,6 +1221,8 @@ class TaskCongestionDiagnostic
     ~TaskCongestionDiagnostic();
 
   private:
+    friend class pnr::RouteDesign;
+
     RouteDesign &router;
     const RouteDesign::RouteTask &task;
     const char *operation;
