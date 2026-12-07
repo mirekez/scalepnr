@@ -124,7 +124,9 @@ hop's expansion allowance. The scheduled Fanouts stage tries up to 64
 branch and target pairs per attempt before deferral to Moving destinations.
 A Moving connection with fixed endpoints shares the same allowance across its
 Grounding probes within its retained tree. Once an approach exhausts it, the
-forward search from those branch points ends. A second Takeoff from the
+forward search from those branch points ends. An eligible occupied Grounding
+proof can use the states reserved for it after the free probes spend their share.
+A second Takeoff from the
 driver's existing output has its own Grounding allowance and can still
 complete the Fanout before Moving considers relocation. Each first landing
 from the mapped driver has one hop's expansion allowance during Moving

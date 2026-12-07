@@ -2887,9 +2887,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
                 docking_expansions -= cut_allowance;
                 result = trace("retained_tree", anchors, prefixes, false, std::move(result));
+                // The free Grounding pass can exhaust its share while the occupied proof still has work.
+                const bool spent_free_grounding = !docking_expansions && grounding_budget_exhausted;
                 docking_expansions += cut_allowance;
                 if (!result.success && !result.timed_out && cut_allowance &&
-                    (!result.cancelled || result.budget_exhausted))
+                    (!result.cancelled || result.budget_exhausted ||
+                     (spent_free_grounding && !InputRepairBudget::stopped())))
                     try_retained_grounding_cut(result);
             }
         }
