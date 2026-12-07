@@ -901,12 +901,17 @@ protected routes, the requester's own tree, packed input reservations and
 each affected lease. Preserve surviving source-connected prefixes and
 any sibling route that needs them.
 
-After trying short replacements, count the minimum JUMPs backward from the
-owner's fixed input. Walk only the Tiles that could belong to a forward path
-from one of its retained origins within the existing overshoot limit. A
-leased predecessor records a distance for any retained origin on that node,
-and the reverse walk stops there. The forward proof still checks its exact
-origin, leases, and path before publishing a replacement.
+For a retained arrival in the owner's input Crossbar, try exact local
+Grounding first, then check reverse reachability if Grounding fails. For other
+arrivals, try short replacements before checking reverse reachability. Count
+the minimum JUMPs backward from the fixed input and respect its packed JOINT
+reservations. Walk only the Tiles that could belong to a forward path from one
+of the retained origins within the existing overshoot limit. A leased
+predecessor records a distance for a retained origin on that node and stops
+the reverse walk there. The forward proof still checks its exact origin,
+leases, and path before publishing a replacement.
+A proved replacement from an earlier retained prefix can feed both logical
+inputs when they share the same physical input, driver and preceding route.
 
 Publish all proved replacements in the requesting call, then release old
 nodes which no route uses. If a replacement search fails, reject that
