@@ -86,6 +86,17 @@ struct ReverseJoinOptions
     size_t *expansions_left = nullptr;
     RouteSearchBudget *net_budget = nullptr;
     bool compact_pass = false;
+    const fpga::Coord *forward_origin = nullptr;
+
+    bool respectsForwardBounds(fpga::Coord from, fpga::Coord to, fpga::Coord sink) const
+    {
+        return !forward_origin ||
+            (!jumpOvershootsTarget(*forward_origin, from, sink) &&
+             !jumpOvershootsTarget(*forward_origin, to, sink) &&
+             !jumpOvershootsTarget(from, to, sink));
+    }
+    // Apply the forward trace's original corridor and per-JUMP limit to a reverse proof.
+    // Called by visitTypedGroundingEntries(), admit_from() and mark_short_arrivals().
 
     // Stop RouteEndpoints when a local, input Repair or net-attempt budget expires.
     // Called by ReverseJoinOptions::expand(), reverseFastSearchToAnchor() and visitTypedGroundingEntries().
@@ -480,9 +491,11 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
 
         return SearchStep::expand;
     };
-    const auto available = [&](const TypedGroundingPath &, const BackwardTerminalNode &node)
+    const auto available = [&](const TypedGroundingPath &path, const BackwardTerminalNode &node)
     {
         auto &owner = *node.tile;
+        if (!options.respectsForwardBounds(owner.coord, path.node.tile->coord, tile.coord))
+            return false;
         if (node.type == CB_NODE_DST)
             return true;
         if (RouteEndpoints::terminalMask(owner, node.type).testBit(node.node))
@@ -610,6 +623,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                                 const BackwardSource &source)
     {
         if (!source.tile || !source.tile->cb_type)
+            return false;
+        if (!options.respectsForwardBounds(source.tile->coord, node.tile->coord, target_tile.coord))
             return false;
         const auto overshoots_axis = [](int from, int to, int anchor)
         {
@@ -944,7 +959,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             fpga::TileJumpTarget landing;
             while (fpga::Device::current().nextJumpTarget(tile, src, cursor, landing))
             {
-                if (landing.tile->cb.dst_busy.nodes.testBit(landing.dst_node))
+                if (!options.respectsForwardBounds(tile.coord, landing.tile->coord, target_tile.coord) ||
+                    landing.tile->cb.dst_busy.nodes.testBit(landing.dst_node))
                     continue;
                 if (landing.tile == &target_tile)
                     arrivals.setBit(landing.dst_node);
@@ -2012,7 +2028,7 @@ ReverseJoinResult fastSearchToGroundingAnchor(fpga::Tile &anchor_tile, int ancho
                             bool trace_backward_attempts, NodeMask reserved_terminal_joints,
                             BackwardResolveIndex *backward_index, bool source_local,
                             bool allow_takeoff_preemption, size_t *expansions_left,
-                            bool compact_pass)
+                            bool compact_pass, const fpga::Coord *forward_origin)
 {
     if (max_depth < 0)
         max_depth = 10 * fastSearchStep(anchor_tile.coord, target_tile.coord);
@@ -2033,7 +2049,7 @@ ReverseJoinResult fastSearchToGroundingAnchor(fpga::Tile &anchor_tile, int ancho
         anchor_tile, anchor_node, anchor_wire, target_tile, pin_nodes,
         ReverseJoinOptions{max_depth, radius, trace_backward_attempts,
                        reserved_terminal_joints, backward_index, source_local,
-                       allow_takeoff_preemption, expansions_left, &budget, compact_pass});
+                       allow_takeoff_preemption, expansions_left, &budget, compact_pass, forward_origin});
     if (RouteSearchBudget::expired(&budget))
     {
         result.success = false;

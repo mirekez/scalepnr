@@ -142,7 +142,7 @@ struct TraceRouteForward
     // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
     bool run(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
              fpga::Coord aim, size_t prefix_size = 0, bool share_arrival_visit = false,
-             size_t first_landing_work = 0);
+             size_t first_landing_work = 0, const fpga::Coord *forward_origin = nullptr);
 
     // Record the deepest exhausted hop for failure reporting.
     // Called by TraceRouteForward::next().
