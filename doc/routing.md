@@ -915,6 +915,9 @@ inputs when they share the same physical input, driver and preceding route.
 Publish all proved replacements in the requesting call, then release old
 nodes which no route uses. If a replacement search fails, reject that
 candidate and continue the requester search.
+When Moving holds both endpoints, try Grounding through different occupied
+resources before searching another approach to a refused cut. The caller can
+still retry that cut after exploring the other entries.
 
 ## Inter-Tile Physical Forks: Intentional Simplification
 
