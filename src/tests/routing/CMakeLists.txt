@@ -1,6 +1,7 @@
 set(routing_engine_cases
     1.1_start_from_local_also_preemption
     1.2_trace_backward
+    1.2_trace_backward_blocked_landing_work
     1.2_trace_backward_bridge_depth
     1.2_trace_backward_detour
     1.2_trace_backward_landing_placement_timer
