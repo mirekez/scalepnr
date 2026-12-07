@@ -2328,6 +2328,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 }
                 if (share_driver_grounding)
                 {
+                    // Bound both directions of a distant placed probe before endpoint relocation.
+                    if (remote_relocatable_start)
+                        docking_expansions = std::min(docking_expansions, initial_moving_placement_states);
                     // The shallow scan counts each start and each resolved first landing.
                     const size_t landings = traced.expanded > starts.size()
                         ? traced.expanded - starts.size() : 1;
@@ -2382,7 +2385,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                      traced.success, traced.cancelled);
         return traced;
     };
-    // Try immediate Grounding and bound remote placed traces from a driver or retained branch before relocation.
+    // Try immediate Grounding and bound both directions of remote placed traces before relocation.
     // Called for the retained tree, the driver Takeoff and post-cut retries in traceMovingConnection().
 
     bool suffix_leased = false;
@@ -3177,7 +3180,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.46_moving_tries_later_retained_takeoff.cpp, 7.47_moving_held_fanout_tries_later_driver_takeoff.cpp,
 // 7.51_moving_remote_fanout_leaves_work_for_relocation.cpp, 7.53_moving_checks_later_occupied_takeoff.cpp,
 // 7.61_moving_bounds_placed_retained_departures.cpp, 7.63_moving_rejects_foreign_prefix_arrival.cpp,
-// 7.64_moving_shares_grounding_between_branches.cpp,
+// 7.64_moving_shares_grounding_between_branches.cpp, 7.67_moving_bounds_grounding_before_remote_sink_move.cpp,
 // 8.14_moving_trunks_check_short_grounding_after_long_takeoff.cpp, 8.15_moving_trunks_check_typed_takeoff_return.cpp,
 // 8.16_moving_trunks_try_takeoff_after_expensive_landing.cpp, 8.24_moving_grounds_occupied_takeoff_before_typed_chains.cpp,
 // 8.32_moving_remote_trunk_leaves_work_for_driver_move.cpp and 9.1_const_preemption_replacement.cpp.
