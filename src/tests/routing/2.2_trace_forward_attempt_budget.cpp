@@ -13,6 +13,16 @@ void case22AttemptBudget()
 {
     using namespace fpga;
     using namespace std::chrono_literals;
+    const auto wait_past_search_limit = []
+    {
+        const auto deadline = std::chrono::steady_clock::now() + 1100ms;
+        while (std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+    };
+    // Keep the caller active beyond a one-second search allowance.
+    // Called by the root, nested, LOCAL and typed timeout probes in case22AttemptBudget().
+    // A steady-clock check after each yield avoids relying on a host sleep wakeup.
+
     Mesh mesh;
     const Coord source{1, 1}, relay{5, 3}, alternate{2, 8}, sink{9, 7};
     auto task = connection(mesh, source, sink);
@@ -40,7 +50,7 @@ void case22AttemptBudget()
         if (tile.coord == relay && delay_relay)
         {
             if (!cancel_on_relay)
-                std::this_thread::sleep_for(1100ms);
+                wait_past_search_limit();
             stage_cancelled = cancel_on_relay;
             return false;
         }
@@ -49,7 +59,7 @@ void case22AttemptBudget()
             return false;
         ++sink_probes;
         if (delay_grounding)
-            std::this_thread::sleep_for(1100ms);
+            wait_past_search_limit();
         input = terminal;
         return true;
     };
@@ -77,7 +87,7 @@ void case22AttemptBudget()
         pnr::RouteDesign::ActiveRouteRequest attempt(mesh.router, requester, true);
         pnr::route_detail::TaskCongestionDiagnostic enclosing(mesh.router, requester, "outer request");
         pnr::route_detail::TaskCongestionDiagnostic active(mesh.router, task, "active trace");
-        std::this_thread::sleep_for(1100ms);
+        wait_past_search_limit();
         require(!mesh.router.routeStageSearchCancelled(), "Moving inherited an elapsed-time budget");
         require(expect_timeout(run) && sink_probes == 0 && mesh.router.route_stage_failed,
                 "trace continued or returned an ordinary failure after its deadline");
@@ -136,9 +146,9 @@ void case22AttemptBudget()
             "Moving tried another anchor after stage cancellation");
 
     auto &crossbar = *mesh.tile(sink).cb_type;
-    const auto slow_local = [](pnr::LocalPath)
+    const auto slow_local = [&](pnr::LocalPath)
     {
-        std::this_thread::sleep_for(1100ms);
+        wait_past_search_limit();
         return true;
     };
     require(expect_timeout([&] { pnr::localSearch(crossbar, pnr::LocalSearchDirection::input,
@@ -154,7 +164,7 @@ void case22AttemptBudget()
         if (path.node.type != CB_NODE_DST)
             return pnr::SearchStep::expand;
         if (delay_typed)
-            std::this_thread::sleep_for(1100ms);
+            wait_past_search_limit();
         return pnr::SearchStep::done;
     };
     const pnr::TypedGroundingSearch endpoint{sink, 0, nullptr, visit_typed,
