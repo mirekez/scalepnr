@@ -140,6 +140,7 @@ set(routing_engine_cases
     8.35_moving_trunks_share_scan_work_with_grounding
     8.36_moving_trunks_reserve_grounding_for_later_takeoffs
     8.37_moving_trunks_check_short_reverse_placement
+    8.38_moving_keeps_other_bit_tile_registrations
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
