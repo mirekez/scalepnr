@@ -275,6 +275,9 @@ claims to surviving bindings and release claims with no owner.
 If an owner cannot be reconnected during a held trunk search, keep its route
 and continue searching from the same placements. Skip the complete rejected
 path and charge the new search to the remaining held Takeoff allowance.
+If a recursive input holds its sink in place, a newly packed driver also tries
+other paths from its selected placement before trying another placement. The
+retries use the remaining placement scan allowance.
 
 ### Work and failure
 

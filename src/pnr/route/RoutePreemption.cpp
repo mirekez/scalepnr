@@ -4555,7 +4555,8 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
 
 static bool replacePreemptionVictims(
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
-    std::span<const Wire> requester, absl::FunctionRef<bool()> cancelled)
+    std::span<const Wire> requester, absl::FunctionRef<bool()> cancelled,
+    bool diagnose = false)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     constexpr std::uintptr_t stack_headroom = 64 * 1024;
@@ -4695,6 +4696,7 @@ static bool replacePreemptionVictims(
                 {
                     auto previous_start = first;
                     bool found = false;
+                    size_t tried_prefixes = 1;
                     for (size_t earlier = keep; earlier > 1 && !stopped();)
                     {
                         --earlier;
@@ -4703,6 +4705,7 @@ static bool replacePreemptionVictims(
                             (start.type != CB_NODE_DST && start.type != CB_NODE_LOCAL))
                             continue;
                         previous_start = start;
+                        ++tried_prefixes;
                         proof.route.assign(original.begin(), original.begin() + earlier);
                         if (!proveReplacementSuffix(start, last, binding, released, reserved,
                                                     proof.route, stopped))
@@ -4713,7 +4716,15 @@ static bool replacePreemptionVictims(
                         break;
                     }
                     if (!found)
+                    {
+                        if (diagnose)
+                            PNR_LOG1("ROUT", "PREEMPTION_VICTIM_REJECT route='{}'"
+                                " from=({},{})/{}:{} to=({},{})/{}:{} prefixes={} deadline_expired={}",
+                                binding.route_name, first.tile.x, first.tile.y, static_cast<int>(first.type),
+                                first.node, last.tile.x, last.tile.y, static_cast<int>(last.type),
+                                last.node, tried_prefixes, std::chrono::steady_clock::now() >= deadline);
                         return false;
+                    }
                 }
             }
             if (proof.route.size() > proof.replacement_start)
@@ -4779,8 +4790,18 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     if (cuts.empty())
         return true;
     const auto victims = fpga::findNetRouteCutVictims(cuts);
+    const bool diagnose = routeDebugMatches("SCALEPNR_DEBUG_ROUTE_NET", task.net_name);
+    if (diagnose)
+    {
+        std::string nodes;
+        for (const auto &cut : cuts)
+            nodes += std::format(" ({},{})/{}:{}", cut.tile.x, cut.tile.y,
+                                 static_cast<int>(cut.type), cut.node);
+        PNR_LOG1("ROUT", "PREEMPTION_REPLACEMENT_BEGIN route='{}' victims={} cuts={}",
+                 task.net_name, victims.size(), nodes);
+    }
     if (victims.empty() || !replacePreemptionVictims(victims, cuts, requester,
-            [&] { return routeStageSearchCancelled(); }))
+            [&] { return routeStageSearchCancelled(); }, diagnose))
         return false;
     for (const auto &victim : victims)
     {
