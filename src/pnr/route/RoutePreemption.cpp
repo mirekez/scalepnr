@@ -4390,6 +4390,24 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     absl::FunctionRef<bool()> cancelled, size_t max_hops = std::numeric_limits<size_t>::max())
 {
     auto &device = fpga::Device::current();
+    const auto &index = router.docking_resolved_arcs;
+    if (max_hops != std::numeric_limits<size_t>::max() &&
+        router.docking_resolved_arcs_complete && index.jumps_stay_on_indexed_tiles &&
+        index.processed_tiles.contains(device.getTile(first.tile.x, first.tile.y)))
+    {
+        const auto within_hops = [max_hops](int delta, int span)
+        {
+            const size_t distance = std::abs(delta);
+            return distance == 0 || (span > 0 && (distance - 1) / size_t(span) < max_hops);
+        };
+        // Check that the required displacement fits within the maximum span of the allowed JUMPs.
+        // Called for both axes by a depth-limited replacement proof.
+        const Coord delta = last.tile - first.tile;
+        if (!within_hops(delta.x, index.maximum_jump_span.x) ||
+            !within_hops(delta.y, index.maximum_jump_span.y))
+            return false;
+    }
+
     const auto finish = device.getTile(last.tile.x, last.tile.y);
     if (!finish || !finish->cb_type)
         return false;
@@ -4593,7 +4611,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         return false;
     }, stopped);
 }
-// Prove a replacement suffix within the requested JUMP depth.
+// Prove a replacement suffix within the requested JUMP depth, skipping starts beyond physical reach.
 // Called by the short and normal retained-origin passes and by the shared-suffix search in replacePreemptionVictims().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,

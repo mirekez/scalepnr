@@ -2014,7 +2014,19 @@ BackwardResolveIndex buildBackwardResolveIndex(
                         { return source.tile == source_tile && source.src == src; }))
                         continue;
                     insertBackwardSource(sources, {source_tile, int(src), target.jump_node}, at);
-                    if (!shared_cache)
+                    if (shared_cache)
+                    {
+                        const Coord delta = at - source_coord;
+                        auto &span = shared_cache->maximum_jump_span;
+                        span.x = std::max(span.x, std::abs(delta.x));
+                        span.y = std::max(span.y, std::abs(delta.y));
+                        // A physical Crossbar at its own coordinate is the preferred routing Tile.
+                        if (shared_cache->jumps_stay_on_indexed_tiles &&
+                            at != target.tile->cb_coord && device.routeTile(*target.tile) != target.tile)
+                            shared_cache->jumps_stay_on_indexed_tiles = false;
+                    }
+
+                    else
                         ++result.mapping_reaches_count;
                 }
             }
@@ -2029,7 +2041,7 @@ BackwardResolveIndex buildBackwardResolveIndex(
         (shared_cache ? shared_cache->trace : result.trace).complete_local_topology = true;
     return result;
 }
-// Index numeric jumps from each physical source and resolved LOCAL links by destination node.
+// Index resolved JUMPs, their maximum geometric span and typed LOCAL links by destination node.
 // Called by RouteDesign::backwardResolveIndex(), fastSearchToGroundingAnchor() and routeBackwardToTakeoff(), with calls in
 // 1.1_start_from_local_also_preemption.cpp, 1.2_trace_backward.cpp, 4.1_fixed_driver_takeoff.cpp,
 // backwards_resolve.cpp, docking_test.cpp, fanout_gap_replay.cpp, source_candidate_inputs.cpp and

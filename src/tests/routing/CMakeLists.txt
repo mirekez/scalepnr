@@ -31,6 +31,7 @@ set(routing_engine_cases
     3.16_replacement_skips_refused_tile_reentry
     3.17_replacement_uses_surviving_sibling
     3.18_replacement_checks_short_retained_origins
+    3.19_replacement_skips_geometrically_unreachable_origins
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff
