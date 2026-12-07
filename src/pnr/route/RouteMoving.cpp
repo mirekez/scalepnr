@@ -9161,6 +9161,9 @@ bool RouteDesign::driverMoving(
                     };
                     const auto takeoffs = original_heading
                         ? std::span<const FixedDriverTakeoff>{} : std::span<const FixedDriverTakeoff>{fixed_takeoffs};
+                    std::optional<Coord> fixed_driver_position;
+                    if (fixed_takeoffs.size() == 1)
+                        fixed_driver_position = fixed_takeoffs.front().tile->coord;
                     FixedTakeoffPreemptionProbe fixed_preemption;
                     if (blocked && !takeoffs.empty())
                         fixed_preemption = [&](const Wire &first, bool traced_landing)
@@ -9184,7 +9187,7 @@ bool RouteDesign::driverMoving(
                         std::move(fixed_preemption), grounding, reserved,
                         fixed_endpoints ? &held_takeoff_work_left : nullptr,
                         rejected_routes.empty() ? TakeoffPathAccept{} : accept_new_route,
-                        &scan_work);
+                        &scan_work, fixed_driver_position);
                     trunk_scan_limit_reached |= scan_work == 0;
                     reverse_expanded += route.expanded;
                     reverse_incoming_edges += route.incoming_edges;
@@ -9209,7 +9212,7 @@ bool RouteDesign::driverMoving(
                                  route.expansion_limit_reached, route.success);
                     return route;
                 };
-                // Trace the current Grounding choices within one free or occupied placement scan.
+                // Trace the current Grounding choices within one scan and keep the mapped driver's bounds on a heading retry.
                 // Called for the short pass, fixed Takeoff and occupied Grounding alternatives.
 
                 const BackwardBlockedTakeoffProbe blocked_takeoff =

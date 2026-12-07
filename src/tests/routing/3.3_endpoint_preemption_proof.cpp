@@ -62,12 +62,15 @@ static void checkUnprovedVictimPreservesBothRoutes()
 // Reject a candidate before cutting when its requester is routable and the victim has no replacement.
 // Called by case33().
 
-static void checkShortReplacementBeforeDeepDetour(bool extended_bypass)
+static void checkShortReplacementBeforeDeepDetour(bool extended_bypass, bool remote_predecessors = false)
 {
     using namespace fpga;
     Mesh mesh;
-    constexpr Coord source{7, 4}, landing{8, 4}, sink{9, 4};
-    constexpr Coord incumbent_source{8, 8}, incumbent_sink{0, 0}, bypass_tile{7, 0};
+    const int row = remote_predecessors ? 1 : 4;
+    const Coord source{7, row}, landing{8, row}, sink{9, row};
+    const Coord incumbent_source{8, remote_predecessors ? 0 : 8};
+    const Coord incumbent_sink{0, remote_predecessors ? 1 : 0};
+    constexpr Coord bypass_tile{7, 0};
     constexpr int source_dst = 71, incumbent_dst = 73;
     auto task = connection(mesh, source, sink);
     const auto requester = mesh.line({source, landing, {8, 2}, sink});
@@ -111,6 +114,16 @@ static void checkShortReplacementBeforeDeepDetour(bool extended_bypass)
                           decoy_dst + lane, lane);
     }
 
+    if (remote_predecessors)
+        for (int x : {4, 5, 6})
+        {
+            const Coord remote{x, 7};
+            const auto jump = mesh.jump(remote, incumbent_sink, decoy_dst, decoy_dst + x);
+            mesh.arc(incumbent_sink, CB_NODE_DST, jump.dst, CB_NODE_LOCAL, input_local);
+            for (int joint = 100; joint < 850; ++joint)
+                mesh.arc(remote, CB_NODE_JOINT, joint, CB_NODE_SRC, jump.jump);
+        }
+
     mesh.store(victim, original);
     mesh.finalize();
     mesh.router.route_preemption_enabled = true;
@@ -121,7 +134,7 @@ static void checkShortReplacementBeforeDeepDetour(bool extended_bypass)
     mesh.audit();
 }
 // Prove the incumbent's short bypass before exploring the angle-ranked dead corridor.
-// Called by case33().
+// Called by case33() with a short bypass, a nine-JUMP bypass and distant sink predecessors.
 // Each lane must have an actual physical JUMP reachable from every previous lane.
 
 void checkReplacementTriesShortRouteBeforeDeepening()
@@ -238,6 +251,7 @@ void case33()
     checkUnprovedVictimPreservesBothRoutes();
     checkShortReplacementBeforeDeepDetour(false);
     checkShortReplacementBeforeDeepDetour(true);
+    checkShortReplacementBeforeDeepDetour(/*extended_bypass=*/true, /*remote_predecessors=*/true);
     checkReplacementTriesShortRouteBeforeDeepening();
     checkReplacementWithBothSinksOnOneCrossbar(true);
     checkReplacementWithBothSinksOnOneCrossbar(false);

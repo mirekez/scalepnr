@@ -235,16 +235,6 @@ struct TraceRouteForward
         fpga::Tile &tile, fpga::CBNodeNameType type, int node,
         bool terminal_only, size_t cursor, RouteSearchBudget *budget);
 
-    // Coordinates that can still be a sink under the JUMPs already taken.
-    struct PlacementBounds
-    {
-        fpga::Coord minimum;
-        fpga::Coord maximum;
-
-        bool narrow(fpga::Coord start, fpga::Coord from, fpga::Coord to);
-        bool contains(fpga::Coord tile) const;
-    };
-
     // Trace one physical hop through an available LOCAL or JOINT chain.
     // Called by TraceRouteForward::next() and TraceRouteForward::run().
     using ReentryCounts = absl::flat_hash_map<const fpga::Tile *, size_t>;
@@ -255,7 +245,7 @@ struct TraceRouteForward
               long long parent, size_t depth, size_t same_tile_depth,
               RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
               bool &cutoff, bool terminal_only = false, size_t first_landing_work = 0,
-              const PlacementBounds *placement_bounds = nullptr,
+              const RoutePlacementBounds *placement_bounds = nullptr,
               const TakeoffDistances *takeoff_distances = nullptr);
 };
 

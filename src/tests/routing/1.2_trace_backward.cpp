@@ -3,7 +3,59 @@
 namespace routing_engines
 {
 
-// Verify angle-ranked ingress and reverse transit through direct and single-bridge arcs.
+static void checkOccupiedReverseArrival()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{1, 4}, occupied_source{4, 4}, relay{6, 4}, sink{8, 4};
+    constexpr int occupied_dst = 70, free_dst = 71, first_joint = 72, last_joint = 80;
+    const auto task = connection(mesh, source, sink);
+    const auto owner = connection(mesh, occupied_source, relay);
+    Route owner_route{mesh.pin(occupied_source, output_local, true),
+                      mesh.jump(occupied_source, relay, output_local, occupied_dst, 0, true)};
+    mesh.ground(owner_route, relay, occupied_dst);
+
+    const auto onward = mesh.jump(relay, sink, occupied_dst, landing_node, 0, false, first_joint);
+    for (int joint = first_joint + 1; joint <= last_joint; ++joint)
+    {
+        mesh.arc(relay, CB_NODE_DST, joint == last_joint ? free_dst : occupied_dst, CB_NODE_JOINT, joint);
+        mesh.arc(relay, CB_NODE_JOINT, joint, CB_NODE_SRC, onward.jump);
+    }
+    Route expected{mesh.pin(source, output_local, true),
+                   mesh.jump(source, relay, output_local, free_dst, 0, true), onward};
+    expected.back().local = free_dst;
+    expected.back().joint = last_joint;
+    mesh.ground(expected, sink, landing_node);
+    mesh.finalize();
+    mesh.store(owner, owner_route);
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    size_t blocked_probes = 0;
+    auto traced = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+        source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+        {
+            choice.local = output_local;
+            return tile.coord == source && src == expected[1].jump;
+        }, {}, nullptr, nullptr, 32768, [&](Tile &tile)
+        {
+            if (tile.coord == occupied_source)
+                ++blocked_probes;
+            return true;
+        });
+    require(traced.success, "the leased reverse DST hid the available route");
+    require(blocked_probes == 1, "checked the same leased reverse arrival through " +
+            std::to_string(blocked_probes) + " JOINT chains");
+    traced.fragments.insert(traced.fragments.begin(), expected.front());
+    mesh.store(task, std::move(traced.fragments));
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(owner), owner_route);
+    mesh.audit();
+}
+// Pass a leased DST with several equivalent internal paths and route through a free arrival.
+// Called by case12() after checking the ordinary direct and typed reverse transit.
+// Each test JOINT requires a pair of directed arcs to the common departure SRC.
+
+// Verify angle-ranked ingress and bounded handling of busy reverse arrivals.
 // Used by 1.2_trace_backward.
 void case12()
 {
@@ -41,6 +93,7 @@ void case12()
                wire.to_node == 306;
     }), "backward trace lost the LOCAL relay");
     m.audit();
+    checkOccupiedReverseArrival();
 }
 
 } // namespace routing_engines

@@ -46,6 +46,8 @@ already reached by the first direction.
   same Takeoff allowance and keep enough states for the forward search.
   Occupied Takeoff keeps every reached Tile inside the same driver-to-anchor bounds.
   Grounding and Takeoff check packed input reservations and numeric leases.
+  Reverse transit checks a blocked DST once for a given SRC. Other JOINT
+  chains to that DST can matter once the search has tried continuing from it.
   A fixed I/O driver participates through the LOCAL mapped to its existing site.
   One forward Takeoff approach can use up to one hop's search allowance.
   With one mapped driver Crossbar, alternate LOCAL and JOINT chains from the
@@ -81,6 +83,8 @@ already reached by the first direction.
   candidate leaves routes and leases intact. Continue through the
   requester's remaining candidates. Replacement search tries STEP depth
   passes and preserves stack space for unwinding the active typed path.
+  Alternate LOCAL or JOINT chains to the same SRC are needed only if a
+  failed candidate returns to their Crossbar.
 
 A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the
@@ -414,6 +418,11 @@ Fixed-endpoint traces check each JUMP's resolved Tile coordinates.
 On either axis a JUMP can end up to five Tiles outside the range between
 its departure and the target, and up to five Tiles outside the full trace's
 start-to-target range. This also bounds a series of small retreats.
+When the backward trace retries the old heading after installing a driver
+with one mapped Crossbar, it still uses that Crossbar for the JUMP bounds
+and physical depth limit.
+Before selecting a driver placement, Moving Trunks checks that the candidate
+Crossbar admits every JUMP of the traced suffix under these same bounds.
 Placement searches use the old coordinates to rank JUMPs while the new
 endpoint is still unknown. Direction reversal uses the same ordered routing nodes and typed
 Crossbar arcs as the rest of the search. The five-Tile distance triggers
@@ -891,6 +900,13 @@ and replacements for every affected physical binding can coexist. Check
 protected routes, the requester's own tree, packed input reservations and
 each affected lease. Preserve surviving source-connected prefixes and
 any sibling route that needs them.
+
+After trying short replacements, count the minimum JUMPs backward from the
+owner's fixed input. Walk only the Tiles that could belong to a forward path
+from one of its retained origins within the existing overshoot limit. A
+leased predecessor records a distance for any retained origin on that node,
+and the reverse walk stops there. The forward proof still checks its exact
+origin, leases, and path before publishing a replacement.
 
 Publish all proved replacements in the requesting call, then release old
 nodes which no route uses. If a replacement search fails, reject that

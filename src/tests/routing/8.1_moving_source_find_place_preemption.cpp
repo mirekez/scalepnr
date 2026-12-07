@@ -485,7 +485,7 @@ void checkShallowFixedDriverHeadings()
     Mesh mesh;
     auto task = connection(mesh, old, sink);
     mesh.packable(driver);
-    const auto expected = mesh.line({driver, {1, 8}, {5, 5}, {8, 3}, sink});
+    const auto expected = mesh.line({driver, {3, 8}, {5, 5}, {8, 3}, sink});
     const int sink_dst = expected[expected.size() - 3].dst;
     mesh.jump({2, 4}, feed, 181, 73, 10, true);
     for (const Coord approach : approaches)
