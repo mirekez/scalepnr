@@ -729,10 +729,12 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 fixed_driver_tiles.size() == 1 && nearFixedDriver(tile);
             int bridge_dst = -1;
             BridgeTakeoffWork approach_work{0, 0};
+            bool tried_continuation = false;
             const bool joined = visitBackwardTransit(*tile.cb_type, *masks, backwardDirections(index, tile),
                 source_hint - tile.coord, source->src, blocked_locals, blocked_joints,
                 [&](int dst, const CrossbarPath *path)
             {
+                tried_continuation = false;
                 if (share_bridge_work && dst != bridge_dst)
                 {
                     bridge_dst = dst;
@@ -757,6 +759,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     return false;
                 }
 
+                tried_continuation = true;
                 const size_t path_size = reverse_edges.size();
                 HopLeases leases;
                 leases.lease(tile.cb.src_busy.nodes, source->src);
@@ -811,8 +814,9 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 return false;
             }, search_stopped, transit, [&]
             {
-                return !share_bridge_work || approach_work.free ||
-                    (docking->fixed_takeoff_preemption && approach_work.occupied);
+                // A different chain can change the suffix leases, but it cannot reopen an ineligible DST.
+                return tried_continuation && (!share_bridge_work || approach_work.free ||
+                    (docking->fixed_takeoff_preemption && approach_work.occupied));
             });
             if (joined)
                 return true;

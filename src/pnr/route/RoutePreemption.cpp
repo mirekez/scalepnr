@@ -4258,30 +4258,36 @@ struct ReplacementEndpoint
 struct ReplacementDistances
 {
     using Key = std::tuple<int, int, CBNodeNameType, int>;
-    Coord minimum_origin;
-    Coord maximum_origin;
+    Coord lowest, highest;
     absl::flat_hash_map<Key, size_t> hops;
     size_t explored = 0;
     size_t complete_layers = 0;
     bool exhausted = false;
     bool measured = false;
 
-    explicit ReplacementDistances(Coord sink)
-        : minimum_origin(sink), maximum_origin(sink)
+    explicit ReplacementDistances(Coord sink) : lowest(sink), highest(sink)
     {
     }
-    // Start the corridor at the Crossbar of the incumbent's input.
-    // Called by prove_pin() before adding possible retained starts.
+    // Start the envelope of eligible replacement routes at the sink.
+    // Called by replacePreemptionVictims() for each input pin.
 
     void includeOrigin(Coord tile)
     {
-        minimum_origin.x = std::min(minimum_origin.x, tile.x);
-        minimum_origin.y = std::min(minimum_origin.y, tile.y);
-        maximum_origin.x = std::max(maximum_origin.x, tile.x);
-        maximum_origin.y = std::max(maximum_origin.y, tile.y);
+        lowest.x = std::min(lowest.x, tile.x);
+        lowest.y = std::min(lowest.y, tile.y);
+        highest.x = std::max(highest.x, tile.x);
+        highest.y = std::max(highest.y, tile.y);
     }
-    // Include a possible retained start in the shared replacement corridor.
-    // Called by prove_pin() before any continuation measures reverse distances.
+    // Enclose every origin the fixed replacement search may use.
+    // Called by replacePreemptionVictims() for the retained and newly proved prefixes.
+
+    bool insideCorridor(Coord tile) const
+    {
+        return tile.x >= lowest.x - route_overshoot_tiles && tile.x <= highest.x + route_overshoot_tiles &&
+               tile.y >= lowest.y - route_overshoot_tiles && tile.y <= highest.y + route_overshoot_tiles;
+    }
+    // Check whether any forward proof can use this Tile under its existing overshoot limit.
+    // Called by measure() before walking the Crossbar at the predecessor of a JUMP.
 
     // Return an optimistic JUMP distance, including for nodes beyond the completed layers.
     // Called by proveReplacementSuffix() before tracing a candidate continuation.
@@ -4317,22 +4323,21 @@ struct ReplacementDistances
         // Read the projected lease for one numeric node without changing the live Crossbar.
         // Called once per newly reached node by the reverse walk.
         constexpr size_t work_limit = route_detail::full_search_states_per_hop;
+        // Bound the stored frontier separately because leased candidates do not expand the walk.
+        constexpr size_t discovery_limit = 8 * work_limit;
         const auto visit = [&](const auto &walk, Tile &tile, CBNodeNameType type, int node, size_t distance) -> bool
         {
-            if (tile.coord.x < minimum_origin.x - route_overshoot_tiles ||
-                tile.coord.x > maximum_origin.x + route_overshoot_tiles ||
-                tile.coord.y < minimum_origin.y - route_overshoot_tiles ||
-                tile.coord.y > maximum_origin.y + route_overshoot_tiles)
-                return false;
-            if (explored == work_limit || stopped())
+            if (hops.size() == discovery_limit || stopped())
                 return true;
             if (!hops.emplace(Key{tile.coord.x, tile.coord.y, type, node}, distance).second)
                 return false;
-            ++explored;
-            countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
-            // A retained starting node can still supply the replacement while it is leased.
+            // A leased retained origin may supply a route. Record its distance without walking through it.
             if (ReplacementEndpoint{tile.coord, type, node} != finish && !available(tile, type, node))
                 return false;
+            if (explored == work_limit)
+                return true;
+            ++explored;
+            countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
             if (type == CB_NODE_DST)
                 next_layer.push_back({tile.coord.x, tile.coord.y, node});
             return CrossbarTraversal::predecessors(*tile.cb_type, type, node,
@@ -4355,19 +4360,20 @@ struct ReplacementDistances
             }
             for (const auto &arrival : layer)
             {
-                if (explored == work_limit || stopped())
+                if (hops.size() == discovery_limit || stopped())
                     return;
                 if (const auto *sources = resolveBackwardSources(index, arrival, true))
                     for (const auto &source : *sources)
                         if (source.tile && source.tile->cb_type &&
+                            insideCorridor(source.tile->coord) &&
                             !jumpOvershootsTarget(source.tile->coord, {arrival.x, arrival.y}, finish.tile) &&
                             visit(visit, *source.tile, CB_NODE_SRC, source.src, complete_layers))
                             return;
             }
         }
     }
-    // Measure the reverse component inside the corridor of all possible starts and the sink.
-    // Called by proveReplacementSuffix() before leaving a blocked local arrival or deepening a trace.
+    // Measure reverse reachability under the projected leases within the retained corridor.
+    // Called by proveReplacementSuffix() after a failed local Grounding or a shallow trace.
 };
 
 static Wire replacementEdge(ReplacementEndpoint from, ReplacementEndpoint to)
@@ -4791,17 +4797,11 @@ static bool replacePreemptionVictims(RouteDesign &router,
         const auto prove_pin = [&](const Wire &pin) -> bool
         {
             const ReplacementEndpoint last{pin.from, CB_NODE_LOCAL, pin.local};
-            const auto shares_root = [&](const ProvedVictimRoute &proof)
-            {
-                const auto &other = proof.victim.net->routes[proof.victim.binding_index];
-                return first == proof.first &&
-                       rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port);
-            };
-            // Match the exact retained start and physical driver of a proved replacement.
-            // Called when reusing a suffix or considering one of its DSTs as a departure.
             const auto matches = [&](const ProvedVictimRoute &proof)
             {
-                return last == proof.last && shares_root(proof);
+                const auto &other = proof.victim.net->routes[proof.victim.binding_index];
+                return first == proof.first && last == proof.last &&
+                       rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port);
             };
             // Reuse a proved suffix when another binding needs the same physical connection.
             // Called by replacePreemptionVictims() before considering another search.
@@ -4817,17 +4817,26 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 const auto terminal = reserved.find(last.tile);
                 if (terminal != reserved.end() && terminal->second[last.type].testBit(last.node))
                     return false;
-                ReplacementDistances distances{last.tile};
-                for (const auto &fragment : std::span(original).first(keep))
-                    distances.includeOrigin(replacementStart(fragment).tile);
+                const auto shares_source = [&](const ProvedVictimRoute &earlier)
+                {
+                    const auto &other = earlier.victim.net->routes[earlier.victim.binding_index];
+                    return earlier.first == first &&
+                           rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port);
+                };
+                // Identify proved suffixes that can supply an additional retained origin.
+                // Called when deriving the search corridor and trying to attach to a proved route.
+                ReplacementDistances distances(last.tile);
+                for (const auto &edge : std::span(original).first(keep))
+                    distances.includeOrigin(replacementStart(edge).tile);
                 for (const auto &earlier : proved)
-                    if (shares_root(earlier))
+                    if (shares_source(earlier))
                         for (const auto &edge : std::span(earlier.route).subspan(earlier.replacement_start))
                             if (edge.type == Wire::WIRE_ROUTE_EDGE && edge.to_node_type == CB_NODE_DST)
                                 distances.includeOrigin(edge.to);
+
                 const auto share = [&](const ProvedVictimRoute &earlier)
                 {
-                    if (!shares_root(earlier))
+                    if (!shares_source(earlier))
                         return false;
                     const auto suffix = std::span(earlier.route).subspan(earlier.replacement_start);
                     for (size_t i = suffix.size(); i > 0 && !stopped(); --i)
@@ -4874,10 +4883,11 @@ static bool replacePreemptionVictims(RouteDesign &router,
                     {
                         if (diagnose)
                             PNR_LOG1("ROUT", "PREEMPTION_VICTIM_REJECT route='{}'"
-                                " from=({},{})/{}:{} to=({},{})/{}:{} prefixes={} reverse_nodes={} deadline_expired={}",
+                                " from=({},{})/{}:{} to=({},{})/{}:{} prefixes={} reverse_nodes={}"
+                                " reverse_candidates={} reverse_exhausted={} deadline_expired={}",
                                 binding.route_name, first.tile.x, first.tile.y, static_cast<int>(first.type),
                                 first.node, last.tile.x, last.tile.y, static_cast<int>(last.type),
-                                last.node, tried_prefixes, distances.explored,
+                                last.node, tried_prefixes, distances.explored, distances.hops.size(), distances.exhausted,
                                 std::chrono::steady_clock::now() >= deadline);
                         return false;
                     }

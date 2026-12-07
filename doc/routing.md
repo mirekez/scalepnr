@@ -46,6 +46,8 @@ already reached by the first direction.
   same Takeoff allowance and keep enough states for the forward search.
   Occupied Takeoff keeps every reached Tile inside the same driver-to-anchor bounds.
   Grounding and Takeoff check packed input reservations and numeric leases.
+  Reverse transit checks a blocked DST once for a given SRC. Other JOINT
+  chains to that DST can matter once the search has tried continuing from it.
   A fixed I/O driver participates through the LOCAL mapped to its existing site.
   One forward Takeoff approach can use up to one hop's search allowance.
   With one mapped driver Crossbar, alternate LOCAL and JOINT chains from the
@@ -83,9 +85,6 @@ already reached by the first direction.
   passes and preserves stack space for unwinding the active typed path.
   Alternate LOCAL or JOINT chains to the same SRC are needed only if a
   failed candidate returns to their Crossbar.
-  When a retained arrival cannot reach its input locally, bound reverse
-  reachability by all eligible retained starts and the input Crossbar.
-  Keep that input's packed JOINT reservations in the reverse proof.
 
 A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the
@@ -900,6 +899,16 @@ and replacements for every affected physical binding can coexist. Check
 protected routes, the requester's own tree, packed input reservations and
 each affected lease. Preserve surviving source-connected prefixes and
 any sibling route that needs them.
+
+For a retained arrival in the owner's input Crossbar, try exact local
+Grounding first, then check reverse reachability if Grounding fails. For other
+arrivals, try short replacements before checking reverse reachability. Count
+the minimum JUMPs backward from the fixed input and respect its packed JOINT
+reservations. Walk only the Tiles that could belong to a forward path from one
+of the retained origins within the existing overshoot limit. A leased
+predecessor records a distance for a retained origin on that node and stops
+the reverse walk there. The forward proof still checks its exact origin,
+leases, and path before publishing a replacement.
 
 Publish all proved replacements in the requesting call, then release old
 nodes which no route uses. If a replacement search fails, reject that
