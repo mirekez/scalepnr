@@ -1,5 +1,7 @@
 #include "Mesh.h"
 
+#include <array>
+
 namespace routing_engines
 {
 namespace
@@ -118,13 +120,13 @@ void checkReservedGroundingAfterFreeTrace()
 // Called by case743() with a held sink and a retained source tree.
 // The disconnected corridor needs distinct physical lanes across several Tiles.
 
-void checkRetainedGroundingWithOccupiedJoint()
+void checkRetainedGroundingWithOccupiedJoint(bool overshooting_corridor)
 {
     using namespace fpga;
     Mesh mesh(10, 10);
-    constexpr Coord source{1, 4}, branch_point{3, 4}, sibling_at{3, 3};
-    constexpr Coord first_relay{4, 5}, last_relay{6, 5}, sink{8, 4};
-    constexpr Coord victim_source{7, 6}, victim_sink{9, 5};
+    constexpr Coord source{1, 1}, branch_point{3, 1}, sibling_at{3, 0};
+    constexpr Coord first_relay{4, 2}, last_relay{6, 2}, sink{8, 1};
+    constexpr Coord victim_source{7, 3}, victim_sink{9, 2};
     constexpr int first_local = 80, relay_local = 81, terminal = 41, occupied_joint = 63;
     constexpr int victim_arrival = 92, victim_terminal = 93;
     auto &driver = mesh.cell(source, "driver", {{"O", true}});
@@ -147,6 +149,25 @@ void checkRetainedGroundingWithOccupiedJoint()
         mesh.jump(first_relay, last_relay, landing_node),
         mesh.jump(last_relay, sink, relay_local, terminal, 0, true)};
     mesh.ground(expected, sink, terminal, input_local, occupied_joint);
+    if (overshooting_corridor)
+    {
+        constexpr Coord decoy_entry{6, 1};
+        constexpr std::array corridor{
+            Coord{1, 9}, Coord{2, 9}, Coord{3, 9}, Coord{4, 9}, Coord{5, 9},
+            Coord{6, 9}, Coord{7, 9}, Coord{8, 9}, Coord{8, 8}, Coord{7, 7}, Coord{6, 7},
+        };
+        constexpr int decoy_dst = 100, lanes = 4;
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            mesh.jump(decoy_entry, sink, decoy_dst + lane, terminal);
+            for (int dst = decoy_dst; dst < decoy_dst + lanes; ++dst)
+            {
+                mesh.jump(corridor.back(), decoy_entry, dst, decoy_dst + lane, lane);
+                for (size_t hop = 1; hop < corridor.size(); ++hop)
+                    mesh.jump(corridor[hop - 1], corridor[hop], dst, decoy_dst + lane, lane);
+            }
+        }
+    }
 
     const auto victim = connection(mesh, victim_source, victim_sink);
     Route original{mesh.pin(victim_source, output_local, true),
@@ -161,9 +182,12 @@ void checkRetainedGroundingWithOccupiedJoint()
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_preemption_enabled = router.fanout_preemption_enabled = true;
     pnr::RouteDesign::ActiveRouteRequest request(router, branch, true);
+    const auto before = work(Engine::backward_join);
     const bool completed = pnr::route_detail::traceMovingConnection(router, branch, true,
         pnr::route_detail::MovingForwardProbe::protected_endpoint);
     require(completed, "the retained route could not use the free arrival behind an occupied Grounding JOINT");
+    require(!overshooting_corridor || work(Engine::backward_join) - before < 6000,
+            "the occupied Grounding spent its reverse allowance in the overshooting corridor");
     require(request.finish(completed), "the owner must keep a complete replacement route");
     expectPath(mesh.route(branch), expected);
     expectPath(mesh.route(seed), trunk);
@@ -171,7 +195,8 @@ void checkRetainedGroundingWithOccupiedJoint()
     mesh.audit();
 }
 // Connect a retained branch through available typed arcs and an occupied Grounding JOINT.
-// Called by case743() with a free terminal DST and a replaceable transit owner.
+// Called by case743() with a free terminal DST, with and without an overshooting approach.
+// Each lane in the disconnected corridor must resolve to a distinct JUMP at every Tile.
 
 } // namespace
 
@@ -180,7 +205,8 @@ void case743()
     checkPairedGrounding(false);
     checkPairedGrounding(true);
     checkReservedGroundingAfterFreeTrace();
-    checkRetainedGroundingWithOccupiedJoint();
+    checkRetainedGroundingWithOccupiedJoint(false);
+    checkRetainedGroundingWithOccupiedJoint(true);
 }
 // Exercise both outcomes of the occupied retained Grounding proof.
 // Called by runRoutingEngineRegression() for 7.43_moving_joins_paired_grounding_from_retained_relay.
