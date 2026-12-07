@@ -79,10 +79,13 @@ already reached by the first direction.
   a free first JUMP can land one Tile beyond the overshoot limit if one free
   return JUMP reaches the sink Crossbar and Grounding completes there.
   When searching for a driver placement, give each Grounding entry an initial
-  2,000-state search before retrying with the normal root allowance. The free
-  and occupied scans each have their own placement scan allowance. Typed
-  Grounding and physical JUMPs use the same remaining scan work, so the last
-  entry can spend only the work that remains after earlier entries.
+  2,000-state search before retrying with the normal root allowance. On a
+  distant retry, start with up to eight JUMPs and 4,000 states so a short
+  LOCAL relay can be checked before expanding a long direct corridor.
+  The short and deep passes share the same root timer and state allowance.
+  The free and occupied scans each have their own placement scan allowance.
+  Typed Grounding and physical JUMPs use the same remaining scan work, so
+  the last entry can spend only the work that remains after earlier entries.
   For a distant sink, share a bounded placed probe across its first
   landings before trying endpoint relocation. Moving Trunks and nested Trunks
   in Moving destinations apply this allowance to both mapped driver LOCALs

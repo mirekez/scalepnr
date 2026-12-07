@@ -325,7 +325,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         fastSearchStep(tile->coord, depth_target) > short_takeoff_hops;
     const bool short_placed_takeoff = takeoff_grounding && limit > short_takeoff_hops;
     const bool short_takeoff_pass = short_takeoff || short_placed_takeoff;
-    constexpr size_t short_placement_hops = 8;
+    constexpr size_t short_placement_hops = route_detail::initial_moving_placement_hops;
     const bool short_placement = placement_bounds &&
         engine == RouteSearchEngine::moving_destination &&
         max_expansions > route_detail::initial_moving_placement_states &&
