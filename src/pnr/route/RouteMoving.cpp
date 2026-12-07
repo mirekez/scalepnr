@@ -5421,6 +5421,8 @@ bool RouteDesign::sinkMoving(
                 }};
                 suffix_docking.search_cancel = &move_search_cancelled;
                 suffix_docking.placement_allowed = docking.placement_allowed;
+                suffix_docking.terminal_tiles = docking.terminal_tiles;
+                suffix_docking.fixed_sink_position = docking.fixed_sink_position;
                 suffix_docking.sink_probe_runs_nested_work = true;
                 TraceRouteForward suffix;
                 suffix.docking = &suffix_docking;
@@ -5430,13 +5432,13 @@ bool RouteDesign::sinkMoving(
                 suffix.max_hops = std::min<size_t>(suffix_limit,
                     2 * searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS));
                 const bool found = suffix.run(&landing, fpga::CB_NODE_DST, takeoff.jump.dst,
-                                              aim, 1);
+                                              aim, 1, false, 0, &takeoff.jump.from);
                 work_left -= suffix.expansions_used;
                 forward.expanded += suffix.expanded;
                 terminal = std::move(suffix.fragments);
                 return found;
             };
-            // Give an occupied Takeoff's exact landing one hop's work from the shared allowance.
+            // Give the occupied landing one hop's work within the original Takeoff's bounds.
             // Called by find_takeoff() after direct destination placement exhausts.
 
             auto find_takeoff = [&](const RouteStartNodes &starts, size_t *suffix_work_left = nullptr)

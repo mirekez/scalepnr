@@ -302,9 +302,14 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         depth_target = {tile->coord.x <= last_x / 2 ? last_x : 0,
                         tile->coord.y <= last_y / 2 ? last_y : 0};
     }
-    const PlacementBounds all_placements{{0, 0}, {last_x, last_y}};
+    PlacementBounds all_placements{{0, 0}, {last_x, last_y}};
     const auto *placement_bounds = docking->placement_allowed && docking->terminal_tiles.empty()
         ? &all_placements : nullptr;
+    // A suffix from an occupied Takeoff already crossed its first JUMP.
+    if (placement_bounds && forward_origin &&
+        !all_placements.narrow(*forward_origin, *forward_origin, tile->coord))
+        return false;
+
     const size_t limit = std::min(max_hops, 10 * fastSearchStep(tile->coord, depth_target));
     assert(!share_arrival_visit || RouteTileVisit::visits(*tile) != 0);
     TakeoffDistances distances;

@@ -27,7 +27,8 @@ already reached by the first direction.
   branch DST. Follow available exits toward the sink. The first physical
   exit of a driver or branch is its Takeoff. Within five Tiles of a mapped
   sink, reverse direction from its input LOCAL and join the exact forward
-  anchor through available typed arcs. A failed join returns to the parent
+  anchor through available typed arcs. The anchor can reach its departure SRC
+  through a free LOCAL relay. A failed join returns to the parent
   frame's next exit while Grounding states remain. A mapped driver within
   five Tiles can try its Takeoff exits after a failed reverse probe. Choose
   branch points by distance to the mapped sink before applying attempt limits.
@@ -158,8 +159,9 @@ the old placement. The fresh search uses the mapped Crossbar for the target
 when there is a single mapping. Retrying the old heading changes exit order
 within the fixed sink's hop and overshoot bounds. Each JUMP in the placement
 scan narrows the range of destinations allowed by the same five-Tile
-overshoot bounds. The scan abandons a branch as soon as its JUMPs exclude
-every destination.
+overshoot bounds. The first occupied Takeoff JUMP also narrows that range
+before its suffix is searched. The scan abandons a branch as soon as its
+JUMPs exclude every destination.
 During open placement and the fixed retrace, each first landing can spend
 one hop's search allowance before the trace tries another exit from the same
 branch point or driver. Increase the pass depth only when a landing reaches
@@ -179,7 +181,10 @@ driver or retained branch point. Each path uses the same hop limit as
 fixed-endpoint Basic routing.
 The first occupied Takeoff pass checks compact reverse Grounding and typed
 entries from the screened short arrivals. The deeper pass also searches
-longer LOCAL and JOINT terminal chains. For a placed Moving connection,
+longer LOCAL and JOINT terminal chains. When an occupied Takeoff lands at an
+anchor that can leave through a free LOCAL, the deeper pass screens up to
+three JUMPs to find an exact sink DST. This uses the same state allowance.
+For a placed Moving connection,
 both passes respect the forward corridor from the occupied Takeoff to the
 sink, including after the direction switch.
 

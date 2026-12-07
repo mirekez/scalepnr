@@ -22,6 +22,7 @@ set(routing_engine_cases
     3.10_reverse_grounding_filters_short_arrivals
     3.11_grounding_preserves_later_approach
     3.12_reverse_grounding_checks_both_short_windows
+    3.13_reverse_grounding_through_local_transit
     4.1_fixed_driver_takeoff
     4.2_driver_takeoff_preemption
     4.3_io_takeoff
@@ -82,6 +83,7 @@ set(routing_engine_cases
     7.53_moving_checks_later_occupied_takeoff
     7.54_moving_keeps_bounds_when_retrying_old_heading
     7.55_moving_leases_typed_driver_takeoff
+    7.56_moving_keeps_bounds_after_occupied_takeoff
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

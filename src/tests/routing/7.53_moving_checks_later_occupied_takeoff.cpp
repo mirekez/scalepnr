@@ -26,7 +26,7 @@ Transit occupyTakeoff(Mesh &mesh, const Wire &takeoff, Coord upstream, Coord loa
     return {std::move(task), std::move(original), std::move(bypass), binding};
 }
 // Install the occupied physical Takeoff and a replacement from its owner's retained DST.
-// Called by case753() for both competing first landings.
+// Called by case753(), checkPlacementAfterOccupiedTakeoff() and checkOccupiedPlacementBounds().
 
 void checkPlacementAfterOccupiedTakeoff()
 {
@@ -77,6 +77,45 @@ void checkPlacementAfterOccupiedTakeoff()
 // Six physical lanes per Tile create more suffix states than one landing can spend.
 
 } // namespace
+
+void checkOccupiedPlacementBounds()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{2, 4}, old_sink{9, 4}, far_landing{9, 3},
+                    overshot_sink{3, 3}, near_landing{2, 6}, selected{3, 7};
+    constexpr int far_dst = 90, near_dst = 55;
+    auto task = connection(mesh, source, old_sink);
+    task.from->outline.fixed = true;
+    mesh.packable(overshot_sink);
+    mesh.packable(selected);
+    const auto far = mesh.jump(source, far_landing, output_local, far_dst, 0, true);
+    const auto near = mesh.jump(source, near_landing, output_local, near_dst, 0, true);
+    const auto far_owner = occupyTakeoff(mesh, far, {3, 0}, {7, 0}, 70, "far_owner");
+    const auto near_owner = occupyTakeoff(mesh, near, {1, 1}, {1, 7}, 71, "near_owner");
+    Route decoy{far, mesh.jump(far_landing, overshot_sink, far_dst, far_dst)};
+    mesh.ground(decoy, overshot_sink, far_dst);
+    Route expected{mesh.pin(source, output_local, true), near,
+                   mesh.jump(near_landing, selected, near_dst, near_dst)};
+    mesh.ground(expected, selected, near_dst);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    std::string reason;
+    const bool moved = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    require(moved, reason);
+    require(task.to->coord == selected && router.routeTaskIsComplete(task),
+            "Moving accepted the out-of-bounds first landing");
+    require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
+            "Moving failed to reconnect the displaced transit in the same call");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(far_owner.task), far_owner.original);
+    expectPath(mesh.route(near_owner.task), near_owner.bypass);
+    mesh.audit();
+}
+// Choose a legal sink whose full route includes the occupied first JUMP.
+// Called by case756() for 7.56_moving_keeps_bounds_after_occupied_takeoff.
 
 void case753()
 {

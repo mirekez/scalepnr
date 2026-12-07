@@ -28,6 +28,7 @@ void case39();
 void case310();
 void case311();
 void case312();
+void case313();
 void case41();
 void case42();
 void case43();
@@ -88,6 +89,7 @@ void case752();
 void case753();
 void case754();
 void case755();
+void case756();
 void case81();
 void case82();
 void case83();
@@ -154,6 +156,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.10_reverse_grounding_filters_short_arrivals", case310},
         Test{"3.11_grounding_preserves_later_approach", case311},
         Test{"3.12_reverse_grounding_checks_both_short_windows", case312},
+        Test{"3.13_reverse_grounding_through_local_transit", case313},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},
@@ -214,6 +217,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.53_moving_checks_later_occupied_takeoff", case753},
         Test{"7.54_moving_keeps_bounds_when_retrying_old_heading", case754},
         Test{"7.55_moving_leases_typed_driver_takeoff", case755},
+        Test{"7.56_moving_keeps_bounds_after_occupied_takeoff", case756},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
