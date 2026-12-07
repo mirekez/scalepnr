@@ -6,7 +6,7 @@ namespace
 {
 
 Transit occupyTakeoff(Mesh &mesh, const Wire &takeoff, Coord upstream, Coord load,
-                      int owner_entry, std::string_view name)
+                      int owner_entry, std::string_view name, bool can_replace = true)
 {
     auto &driver = mesh.cell(upstream, std::string(name) + "_driver", {{"O", true}});
     auto &sink = mesh.cell(load, std::string(name) + "_sink", {{"I0", false}});
@@ -19,14 +19,18 @@ Transit occupyTakeoff(Mesh &mesh, const Wire &takeoff, Coord upstream, Coord loa
                              takeoff.jump & 15),
                    mesh.jump(takeoff.to, load, takeoff.dst, input_dst, 7)};
     mesh.ground(original, load, input_dst);
-    Route bypass{original[0], original[1],
-                 mesh.jump(takeoff.from, load, owner_entry, input_dst, 8)};
-    mesh.ground(bypass, load, input_dst);
+    Route bypass;
+    if (can_replace)
+    {
+        bypass = {original[0], original[1],
+                  mesh.jump(takeoff.from, load, owner_entry, input_dst, 8)};
+        mesh.ground(bypass, load, input_dst);
+    }
     const size_t binding = mesh.store(task, original);
     return {std::move(task), std::move(original), std::move(bypass), binding};
 }
-// Install the occupied physical Takeoff and a replacement from its owner's retained DST.
-// Called by case753(), checkPlacementAfterOccupiedTakeoff() and checkOccupiedPlacementBounds().
+// Install the occupied physical Takeoff and, when available, a bypass from its owner's retained DST.
+// Called by case753(), checkPlacementAfterOccupiedTakeoff(), checkOccupiedPlacementBounds() and checkUnreplaceableTakeoff().
 
 void checkPlacementAfterOccupiedTakeoff()
 {
@@ -76,6 +80,42 @@ void checkPlacementAfterOccupiedTakeoff()
 // Called by case753() before the fixed-endpoint proof.
 // Six physical lanes per Tile create more suffix states than one landing can spend.
 
+void checkUnreplaceableTakeoff()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{2, 4}, old_sink{8, 4}, first{4, 4}, later{6, 4};
+    auto task = connection(mesh, source, old_sink);
+    task.from->outline.fixed = true;
+    mesh.packable(first);
+    mesh.packable(later);
+    const auto refused = mesh.jump(source, first, output_local, 90, 0, true);
+    const auto usable = mesh.jump(source, later, output_local, 91, 0, true);
+    const auto fixed_owner = occupyTakeoff(mesh, refused, {2, 2}, {4, 2}, 70, "cannot_replace", false);
+    const auto movable_owner = occupyTakeoff(mesh, usable, {1, 6}, {6, 6}, 71, "can_replace");
+    Route first_route{refused};
+    mesh.ground(first_route, first, refused.dst);
+    Route expected{mesh.pin(source, output_local, true), usable};
+    mesh.ground(expected, later, usable.dst);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    std::string reason;
+    const bool moved = router.moveUnfinishedCell(task, nullptr, &task, &reason);
+    require(moved, reason);
+    require(task.to->coord == later && router.routeTaskIsComplete(task),
+            "Moving did not try the next packable destination after a refused Takeoff");
+    require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
+            "Moving did not complete the one eligible replacement in the same call");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(fixed_owner.task), fixed_owner.original);
+    expectPath(mesh.route(movable_owner.task), movable_owner.bypass);
+    mesh.audit();
+}
+// Try another sink placement when a complete transit owner cannot be replaced at the first Takeoff.
+// Called by case753() after checking the occupied Takeoff suffix search.
+
 } // namespace
 
 void checkOccupiedPlacementBounds()
@@ -120,6 +160,7 @@ void checkOccupiedPlacementBounds()
 void case753()
 {
     checkPlacementAfterOccupiedTakeoff();
+    checkUnreplaceableTakeoff();
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh;

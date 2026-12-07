@@ -4655,7 +4655,7 @@ bool RouteDesign::sinkMoving(
         size_t move_scan_placed_candidates = 0;
         TraceRouteForward forward;
         bool routing_placed_sink = false;
-        std::vector<fpga::RouteCutNode> selected_takeoff_releases;
+        bool forward_leased = false;
         Tile *reached_tile = nullptr;
         int reached_dst = -1;
         bool reached_owned = false;
@@ -5584,7 +5584,40 @@ bool RouteDesign::sinkMoving(
                             forward.fragments.insert(forward.fragments.end(),
                                                      terminal.begin(), terminal.end());
                             markGraphArrivals(forward.fragments);
-                            selected_takeoff_releases = std::move(released);
+                            const auto accept_takeoff = [&]
+                            {
+                                if (fixed_sink)
+                                    return commitPreparedRouteWithPreemption(forward.fragments, released,
+                                        [&] { return preemptTakeoff(this, takeoff, route_task, true,
+                                            nullptr, false, false, forward.fragments); });
+
+                                std::vector<fpga::RouteCutNode> cuts;
+                                return preemptTakeoff(this, takeoff, route_task, true, &released,
+                                           false, false, forward.fragments, {}, &cuts) &&
+                                       commitPreparedRouteWithPreemption(forward.fragments, released) &&
+                                       provePreemptionReplacements(*this, cuts, forward.fragments, decisions != nullptr);
+                            };
+                            // Prove both routes during placement and publish them only during the fixed retrace.
+                            // Called for each grounded, occupied Takeoff in find_takeoff().
+                            if (!accept_takeoff())
+                            {
+                                rememberFailureDecision(std::format(
+                                    "TAKEOFF_CANDIDATE_REJECT net=\"{}\" fixed={} from=({},{})/SRC_{} "
+                                    "to=({},{})/DST_{} sink=({},{})/{}",
+                                    route_task.net_name, fixed_sink, takeoff.from.x, takeoff.from.y,
+                                    takeoff.jump, takeoff.to.x, takeoff.to.y, takeoff.dst,
+                                    new_tile->coord.x, new_tile->coord.y, new_pos));
+                                forward.fragments.clear();
+                                if (!fixed_sink)
+                                {
+                                    unplace_detached_passthroughs("takeoff-replacement-refused");
+                                    unplace_move_cluster("takeoff-replacement-refused");
+                                    new_tile = nullptr;
+                                    new_pos = -1;
+                                }
+                                return false;
+                            }
+                            forward_leased = fixed_sink;
                             return true;
                         }))
                         continue;
@@ -5596,7 +5629,7 @@ bool RouteDesign::sinkMoving(
                 }
 
             };
-            // Prove and pack the destination on an eligible occupied Takeoff's route.
+            // Prove and pack the destination only after proving the occupied Takeoff's replacements.
             // Called for retained and driver starts, first at the landing and then on free suffixes.
 
             find_takeoff(anchors);
@@ -5685,7 +5718,6 @@ bool RouteDesign::sinkMoving(
                 forward = {};
                 selected_terminal.clear();
                 selected_borrowed_terminal.clear();
-                selected_takeoff_releases.clear();
                 if (!scan_move_candidate(true, placement_hops))
                 {
                     restore_move_cluster();
@@ -6143,25 +6175,10 @@ bool RouteDesign::sinkMoving(
         }
 
         size_t rejected_fragment = forward.fragments.size();
-        std::string_view failed_check = "route lease";
-        const bool leased = [&]
-        {
-            if (selected_takeoff_releases.empty())
-                return commitPreparedRoute(forward.fragments, &rejected_fragment);
-
-            const Wire takeoff = forward.fragments.front();
-            return commitPreparedRouteWithPreemption(forward.fragments, selected_takeoff_releases,
-                [&]
-                {
-                    failed_check = "Takeoff cut";
-                    rejected_fragment = forward.fragments.size();
-                    return preemptTakeoff(this, takeoff, route_task, true,
-                                         nullptr, false, false, forward.fragments);
-                }, &rejected_fragment);
-        }();
+        const bool leased = forward_leased || commitPreparedRoute(forward.fragments, &rejected_fragment);
         if (!leased)
         {
-            std::string reason = std::format("forward grounding rejected during {}", failed_check);
+            std::string reason = "forward grounding rejected during route lease";
             if (rejected_fragment < forward.fragments.size())
             {
                 const Wire &wire = forward.fragments[rejected_fragment];
