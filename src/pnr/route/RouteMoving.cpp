@@ -8269,7 +8269,9 @@ bool RouteDesign::driverMoving(
     const bool retrying_parent_placement = !recursive_input_failure.empty();
     const bool can_move_sink = allow_sink_move && !active_driver && !retrying_parent_placement;
     bool rejected_grounding_scan_exhausted = false;
-    size_t held_takeoff_work_left = moving_trace_budget;
+    const size_t occupied_takeoff_allowance = fixed_endpoints && route_preemption_enabled
+        ? moving_trace_budget : 0;
+    size_t held_takeoff_work_left = moving_trace_budget + occupied_takeoff_allowance;
     const auto stop_backward = [&]
     {
         return routeStageSearchCancelled() || (fixed_endpoints && held_takeoff_work_left == 0);
