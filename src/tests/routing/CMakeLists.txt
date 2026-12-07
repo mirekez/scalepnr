@@ -96,6 +96,7 @@ set(routing_engine_cases
     7.58_moving_shares_work_during_fixed_sink_retrace
     7.59_moving_prunes_landings_outside_packing_extent
     7.60_moving_checks_short_placements_first
+    7.61_moving_grounds_held_sink_after_long_jump
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
