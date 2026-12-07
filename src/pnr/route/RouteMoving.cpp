@@ -9077,9 +9077,25 @@ bool RouteDesign::driverMoving(
                 const size_t occupied_takeoff_reserve = fixed_endpoints && route_preemption_enabled && !blocked_current
                     ? held_takeoff_work_left / 2 : 0;
                 held_takeoff_work_left -= occupied_takeoff_reserve;
-                if (!fixed_driver && !fixed_placement)
+                if (!fixed_driver || fixed_placement)
                     backward_route = run_backward(blocked_current, nullptr, false, false,
                         full_search_states_per_hop);
+                // Let the original heading reach this same driver before the deeper
+                // direction-switch scan can spend the free Grounding allowance.
+                if (fixed_placement && !backward_route.success && free_scan_work && !stop_backward())
+                {
+                    auto alternate = run_backward({}, nullptr, true, false,
+                        full_search_states_per_hop);
+                    if (alternate.success && alternate.fragments.size() <= placement_fragments)
+                    {
+                        backward_route = std::move(alternate);
+                        PNR_LOG1("ROUT", "Moving driver fixed route found with original search direction: net='{}'",
+                                 task.net_name);
+                    }
+                    else
+                        backward_route.free_terminal_ingress |= alternate.free_terminal_ingress;
+                }
+
                 if (!backward_route.success && free_scan_work && !stop_backward())
                 {
                     const bool short_free_ingress = backward_route.free_terminal_ingress;
