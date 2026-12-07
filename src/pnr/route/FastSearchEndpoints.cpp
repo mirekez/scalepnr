@@ -1576,12 +1576,15 @@ void RouteEndpoints::recordBackwardSourceBlock(BackwardTakeoffRoute &result,
     retainBackwardBlocked(result, {{tile.coord, fpga::CB_NODE_SRC, src}});
 }
 
-// A blocked reverse DST matters only if its next Tile can host the driver.
+// Report the first blocked reverse DST with an upstream Tile that can host the driver.
 // Called by TraceRouteBackward::next().
+// Each incoming SRC can lead to a distinct candidate placement Tile.
 void RouteEndpoints::recordBackwardDstBlock(BackwardTakeoffRoute &result,
                                      fpga::Tile &tile, int dst,
                                      BackwardResolveIndex &index) const
 {
+    if (!result.blocked_reverse_cut.empty())
+        return;
     const auto incoming = indexedReverseLandings(index, tile.coord, dst);
     const auto source = std::ranges::find_if(incoming, [&](const auto &candidate)
     {
