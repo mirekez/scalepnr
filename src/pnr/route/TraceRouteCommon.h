@@ -18,6 +18,8 @@ namespace route_detail
 inline constexpr std::size_t fixed_trace_budget = 200;
 // States per hop in a bounded full Grounding or Takeoff search.
 inline constexpr std::size_t full_search_states_per_hop = 10 * fixed_trace_budget;
+// Search states available before the full Moving placement pass.
+inline constexpr std::size_t initial_moving_placement_states = 2 * full_search_states_per_hop;
 }
 
 struct RoutePlacementBounds

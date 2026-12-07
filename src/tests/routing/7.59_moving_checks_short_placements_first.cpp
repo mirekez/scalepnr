@@ -48,5 +48,6 @@ void case759()
 }
 // Check the short placement paths before the old heading can exhaust a landing's allowance.
 // Called by runRoutingEngineRegression() for 7.59_moving_checks_short_placements_first.
+// Each lane needs its own physical JUMP and arrival in the decoy corridor.
 
 } // namespace routing_engines

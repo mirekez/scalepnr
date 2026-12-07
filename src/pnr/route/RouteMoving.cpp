@@ -5365,7 +5365,7 @@ bool RouteDesign::sinkMoving(
                 if (nearby.expansions_used > starts.size() + 1)
                 {
                     // Give the reachable first landings a turn before spending full work on any one start.
-                    constexpr size_t initial_work = 2 * full_search_states_per_hop;
+                    constexpr size_t initial_work = initial_moving_placement_states;
                     const size_t average_states = nearby.expansions_used / starts.size();
                     const size_t landing_work = std::clamp(initial_work / average_states,
                         size_t{1}, full_search_states_per_hop);

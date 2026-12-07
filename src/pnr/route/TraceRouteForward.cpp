@@ -303,6 +303,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     constexpr size_t short_placement_hops = 8;
     const bool short_placement = placement_bounds &&
         engine == RouteSearchEngine::moving_destination &&
+        max_expansions > route_detail::initial_moving_placement_states &&
         std::min(limit, fastSearchStep(tile->coord, depth_target)) > short_placement_hops;
     if (short_takeoff)
         trace_root(short_takeoff_hops, cutoff);
