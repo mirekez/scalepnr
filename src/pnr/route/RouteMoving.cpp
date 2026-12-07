@@ -2134,9 +2134,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const bool starts_at_driver_outputs = !starts.empty() && std::ranges::all_of(starts,
             [](const auto &start) { return std::get<2>(start) == fpga::CB_NODE_LOCAL; });
         const bool single_driver_takeoff = starts.size() == 1 && starts_at_driver_outputs;
-        const bool remote_relocatable_takeoff = relocating_fanout && single_driver_takeoff &&
-            !withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
-                                2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+        const bool remote_relocatable_start = relocating_fanout && !starts.empty() &&
+            (single_driver_takeoff || !starts_at_driver_outputs) &&
+            std::ranges::none_of(starts, [&](const auto &start)
+            {
+                return withinSearchWindow(std::get<0>(start)->coord, sink_aim,
+                                          2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+            });
         const bool placed_takeoff = has_relocation_fallback && !protected_endpoint && single_driver_takeoff;
         const bool short_trunk_takeoff = placed_takeoff && top_level_trunk &&
             withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
@@ -2246,8 +2250,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         {
             size_t remaining = forward_expansion_limit
                 ? forward_expansions_left : traced.max_expansions;
-            if (remote_relocatable_takeoff)
-                remaining = std::min(remaining, 2 * full_search_states_per_hop);
+            if (remote_relocatable_start)
+                remaining = std::min(remaining, initial_moving_placement_states);
             if (remaining == 0)
             {
                 traced.cancelled = traced.budget_exhausted = true;
@@ -2257,13 +2261,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 const bool bounded_driver_takeoff = starts_at_driver_outputs &&
                     (router.moving_trunks_stage || moving_fanout);
                 const bool bounded_retained_branch = !starts_at_driver_outputs;
-                size_t first_landing_work = bounded_driver_takeoff || bounded_retained_branch || relocating_fanout
+                size_t first_jump_work = bounded_driver_takeoff || bounded_retained_branch || relocating_fanout
                     ? full_search_states_per_hop : 0;
-                if (remote_relocatable_takeoff)
+                if (remote_relocatable_start)
                 {
-                    // The shallow scan counted the driver and every reachable first landing.
+                    // Use the shallow scan's starts and arrivals to divide work before relocating.
                     // Divide the placed proof's work so early exits leave room for the others.
-                    first_landing_work = std::clamp(
+                    first_jump_work = std::clamp(
                         remaining / std::max<size_t>(1, traced.expansions_used),
                         size_t{1}, full_search_states_per_hop);
                 }
@@ -2279,7 +2283,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         : nullptr,
                     nullptr, prefix_size,
                     RouteSearchEngine::moving_destination, hop_limit, forward_expansion_limit != 0,
-                    first_landing_work);
+                    first_jump_work);
                 charge_forward_work(deeper.expansions_used);
                 deeper.expanded += traced.expanded;
                 deeper.edge_checks += traced.edge_checks;

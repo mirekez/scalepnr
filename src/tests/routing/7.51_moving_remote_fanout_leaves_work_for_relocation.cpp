@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-void case751()
+static void checkRemotePlacedProbe(bool from_retained)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -24,22 +24,34 @@ void case751()
     mesh.jump({24, 4}, old_sink, output_local, landing_node, 5, true);
     mesh.arc(old_sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
 
-    constexpr Coord entrance{5, 4}, corridor_end{18, 4};
+    const Coord start = from_retained ? sibling : source;
+    const int start_node = from_retained ? landing_node : output_local;
+    const Coord entrance{5, start.y}, corridor_end{18, start.y};
     for (int lane = 0; lane < 9; ++lane)
     {
         const int arrival = first_lane + lane;
-        mesh.jump(source, entrance, output_local, arrival, lane, true);
-        mesh.jump(entrance, {6, 4}, arrival, track_a);
-        mesh.jump(entrance, {6, 4}, arrival, track_b, 1);
+        mesh.jump(start, entrance, start_node, arrival, lane, !from_retained);
+        mesh.jump(entrance, {6, start.y}, arrival, track_a);
+        mesh.jump(entrance, {6, start.y}, arrival, track_b, 1);
     }
     for (int x = 6; x < corridor_end.x; ++x)
         for (int arrival : {track_a, track_b})
         {
-            mesh.jump({x, 4}, {x + 1, 4}, arrival, track_a);
-            mesh.jump({x, 4}, {x + 1, 4}, arrival, track_b, 1);
+            mesh.jump({x, start.y}, {x + 1, start.y}, arrival, track_a);
+            mesh.jump({x, start.y}, {x + 1, start.y}, arrival, track_b, 1);
         }
     mesh.arc(corridor_end, CB_NODE_DST, track_a, CB_NODE_LOCAL, 181);
     mesh.arc(corridor_end, CB_NODE_DST, track_b, CB_NODE_LOCAL, 182);
+    if (from_retained)
+        for (int relay = 0; relay < 4; ++relay)
+        {
+            // Keep the backward connectivity check inconclusive within its state allowance.
+            const Coord remote{24 + relay % 2, 6 + relay / 2};
+            const auto incoming = mesh.jump(remote, old_sink, 187, 94 + relay, 6, true);
+            mesh.arc(old_sink, CB_NODE_DST, incoming.dst, CB_NODE_LOCAL, input_local);
+            for (int joint = 240; joint < 800; ++joint)
+                mesh.arc(remote, CB_NODE_JOINT, joint, CB_NODE_SRC, incoming.jump);
+        }
     mesh.finalize();
     mesh.store(trunk_task, trunk);
 
@@ -51,14 +63,15 @@ void case751()
     const auto before = work(Engine::moving_destination);
     require(!traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the placed Fanout unexpectedly reached the isolated sink");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &decision)
+    const auto phase = from_retained ? "CONNECTION_END phase=retained_tree" : "CONNECTION_END phase=source_exit";
+    require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
     {
-        return decision.contains("CONNECTION_END phase=source_exit");
-    }), "the placed probe skipped the driver's Takeoff");
-    // Confirm that the placed probe reaches its deep Takeoff phase before checking its work.
+        return decision.contains(phase);
+    }), "the placed probe skipped the expected forward phase");
+    // Confirm that the placed probe reaches the expected deeper phase before checking its work.
     // Called by any_of() for each recorded routing decision.
-    require(work(Engine::moving_destination) - before <= 2 * full_search_states_per_hop + 40,
-            "the remote placed Takeoff consumed the work needed to try relocation");
+    require(work(Engine::moving_destination) - before <= initial_moving_placement_states + 40,
+            "the remote placed probe consumed the work needed to try relocation");
 
     std::string reason;
     require(active.finish(router.routeWithSinkMoving(request, nullptr, &reason, false)), reason);
@@ -68,8 +81,15 @@ void case751()
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Bound the remote placed Fanout Takeoff and complete the request through sink relocation.
+// Bound a remote driver or retained probe and complete the Fanout through sink relocation.
+// Called by case751() for the two placed probe phases.
+
+void case751()
+{
+    checkRemotePlacedProbe(false);
+    checkRemotePlacedProbe(true);
+}
+// Verify that both kinds of remote placed probe leave work for relocation.
 // Called by runRoutingEngineRegression() for 7.51_moving_remote_fanout_leaves_work_for_relocation.
-// Each iteration adds physical JUMPs to a lane or Tile, which a connectivity mask alone cannot create.
 
 } // namespace routing_engines

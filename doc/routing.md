@@ -76,6 +76,10 @@ already reached by the first direction.
   a sink placement and when retracing it.
   Apply the per-departure allowance to retained branches in ordinary placed
   Moving traces as well, so a first JUMP leaves work for the other departures.
+  JOINT alternatives and depth passes to the same first JUMP share its
+  allowance for that search root. When every retained start is remote and
+  the Fanout can relocate, use the initial placement allowance for the
+  placed trace before proceeding to relocation.
   After the initial open placement scan fails, a full placement root tries
   up to eight JUMPs before its deeper pass, using the same state and time
   allowance for both depths.
