@@ -72,6 +72,8 @@ already reached by the first direction.
   After the immediate Grounding scan, give each start an initial allowance
   divided across its first landings before the full pass, both when selecting
   a sink placement and when retracing it.
+  An open sink-placement root whose first depth pass exceeds eight JUMPs
+  tries that shorter depth first under its existing state and time allowance.
   An unbound Fanout already
   scheduled in Moving destinations follows that queue when only its
   driver moves. A failed ordinary connection

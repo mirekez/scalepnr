@@ -300,8 +300,14 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     constexpr size_t short_takeoff_hops = 2;
     const bool short_takeoff = join_tile && limit > short_takeoff_hops &&
         fastSearchStep(tile->coord, depth_target) > short_takeoff_hops;
+    constexpr size_t short_placement_hops = 8;
+    const bool short_placement = placement_bounds &&
+        engine == RouteSearchEngine::moving_destination &&
+        std::min(limit, fastSearchStep(tile->coord, depth_target)) > short_placement_hops;
     if (short_takeoff)
         trace_root(short_takeoff_hops, cutoff);
+    else if (short_placement)
+        trace_root(short_placement_hops, cutoff);
     if (short_takeoff && !success && cutoff && !cancelled && join_incoming &&
         (join_incoming->shared_cache ? join_incoming->shared_cache->trace : join_incoming->trace)
             .complete_local_topology)
@@ -319,7 +325,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
             *diagnostic->decisions << "TAKEOFF_DISTANCES examined=" << examined
                                    << " complete_hops=" << distances.covered << '\n';
     }
-    if (!short_takeoff || (!success && cutoff))
+    if (!success && !cancelled && (!short_takeoff || cutoff))
     {
         if (join_tile || placement_bounds || (!docking->terminal_tiles.empty() && !docking->approach))
             iterativeFastSearch(tile->coord, depth_target, limit, trace_root,
@@ -350,7 +356,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Start a forward root with its corridor origin and guide deeper exact Takeoff passes by incoming JUMP distance.
+// Start a forward root, try short placement paths, and guide deeper exact Takeoff passes by incoming JUMP distance.
 // Called by fastSearchToTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 
