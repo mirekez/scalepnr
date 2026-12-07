@@ -53,6 +53,27 @@ using rtl::routeSourceEndpoint;
 constexpr size_t moving_trace_budget = 32768;
 constexpr size_t moving_trunk_scan_budget = 16 * moving_trace_budget;
 
+static fpga::Rect packingCrossbarExtent(fpga::Device &device)
+{
+    fpga::Rect extent{{device.size_width, -1}, {device.size_height, -1}};
+    for (const fpga::Tile &resource : device.tile_grid)
+    {
+        if (!resource.tile_type || resource.tile_type->elements.empty())
+            continue;
+        const auto *crossbar = device.routeTile(resource);
+        if (!crossbar)
+            continue;
+        extent.x.a = std::min(extent.x.a, crossbar->coord.x);
+        extent.x.b = std::max(extent.x.b, crossbar->coord.x);
+        extent.y.a = std::min(extent.y.a, crossbar->coord.y);
+        extent.y.b = std::max(extent.y.b, crossbar->coord.y);
+    }
+    return extent;
+}
+// Bound the physical Crossbars that can Ground a sink in a packing resource.
+// Called by the open placement scan in RouteDesign::sinkMoving().
+// Each resource can attach to a different Crossbar, so a node mask alone cannot supply its coordinates.
+
 static bool enclosingRepairUsesDriverFrom(const RouteDesign &router,
                                           const std::vector<rtl::Inst *> &cluster,
                                           bool include_active_repair = false)
@@ -3700,6 +3721,7 @@ bool RouteDesign::sinkMoving(
         unmarkMovingClusterFinished(move_finished_insts, inst);
     }
 
+    std::optional<fpga::Rect> packing_extent;
     // A required connection can fail at a published position. Keep nested
     // successful moves and advance the existing tried-position sequence.
     for (;;)
@@ -5362,6 +5384,13 @@ bool RouteDesign::sinkMoving(
                         return nearby;
                 }
 
+                if (!fixed_sink && !docking.placement_extent && !starts.empty())
+                {
+                    if (!packing_extent)
+                        packing_extent = packingCrossbarExtent(*fpga);
+                    docking.placement_extent = packing_extent;
+                }
+
                 if (nearby.expansions_used > starts.size() + 1)
                 {
                     // Give the reachable first landings a turn before spending full work on any one start.
@@ -5439,6 +5468,7 @@ bool RouteDesign::sinkMoving(
                 suffix_docking.placement_allowed = docking.placement_allowed;
                 suffix_docking.terminal_tiles = docking.terminal_tiles;
                 suffix_docking.fixed_sink_position = docking.fixed_sink_position;
+                suffix_docking.placement_extent = docking.placement_extent;
                 suffix_docking.sink_probe_runs_nested_work = true;
                 TraceRouteForward suffix;
                 suffix.docking = &suffix_docking;

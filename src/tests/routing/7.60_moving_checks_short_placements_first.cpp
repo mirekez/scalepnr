@@ -4,7 +4,7 @@
 namespace routing_engines
 {
 
-void case759()
+void case760()
 {
     using namespace fpga;
     Mesh mesh;
@@ -47,7 +47,7 @@ void case759()
     mesh.audit();
 }
 // Check the short placement paths before the old heading can exhaust a landing's allowance.
-// Called by runRoutingEngineRegression() for 7.59_moving_checks_short_placements_first.
+// Called by runRoutingEngineRegression() for 7.60_moving_checks_short_placements_first.
 // Each lane needs its own physical JUMP and arrival in the decoy corridor.
 
 } // namespace routing_engines
