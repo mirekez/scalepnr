@@ -124,10 +124,9 @@ The Moving destination placement scan and the fresh forward search to a
 packed destination bound JUMPs by STEP and increase the depth only after
 checking the exits at that limit. The placement scan computes STEP from
 the old placement. The fresh search uses the mapped Crossbar for the target
-when there is a single mapping. Each JUMP in either direction's placement
-scan narrows the range of endpoint coordinates allowed by the five-Tile
-overshoot bounds. The scan abandons a branch as soon as its JUMPs exclude
-every endpoint coordinate.
+when there is a single mapping. Each JUMP in the placement scan narrows the
+range of destinations allowed by the same five-Tile overshoot bounds. The
+scan abandons a branch as soon as its JUMPs exclude every destination.
 Each first JUMP target in the open placement scan can spend one hop's search
 allowance before the trace returns to the branch point or driver Takeoff.
 For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to

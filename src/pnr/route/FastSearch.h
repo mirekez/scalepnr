@@ -366,16 +366,6 @@ size_t fastSearchStep(fpga::Coord from, fpga::Coord destination);
 
 inline constexpr int route_overshoot_tiles = 5;
 
-// Endpoint coordinates still allowed by the JUMPs on an open placement path.
-struct JumpPlacementBounds
-{
-    fpga::Coord minimum;
-    fpga::Coord maximum;
-
-    bool narrow(fpga::Coord start, fpga::Coord from, fpga::Coord to);
-    bool contains(fpga::Coord tile) const;
-};
-
 // Check a resolved JUMP against the five-tile overshoot allowance on each axis.
 // Called by both fast traces and GAP Repair when following a JUMP in search order.
 bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destination);

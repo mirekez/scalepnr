@@ -472,31 +472,6 @@ size_t fastSearchStep(fpga::Coord from, fpga::Coord destination)
     return std::max<size_t>(1, distance + (distance + 1) / 2);
 }
 
-bool JumpPlacementBounds::narrow(fpga::Coord start, fpga::Coord from, fpga::Coord to)
-{
-    const auto narrow_axis = [](int root, int departure, int destination,
-                                int &lower, int &upper)
-    {
-        if (destination > std::min(root, departure) + route_overshoot_tiles)
-            lower = std::max(lower, destination - route_overshoot_tiles);
-        if (destination < std::max(root, departure) - route_overshoot_tiles)
-            upper = std::min(upper, destination + route_overshoot_tiles);
-        return lower <= upper;
-    };
-    return narrow_axis(start.x, from.x, to.x, minimum.x, maximum.x) &&
-           narrow_axis(start.y, from.y, to.y, minimum.y, maximum.y);
-}
-// Intersect the possible endpoint coordinates with the bounds imposed by a JUMP.
-// Called by the two route traces and the backward occupied Takeoff probe.
-
-bool JumpPlacementBounds::contains(fpga::Coord tile) const
-{
-    return minimum.x <= tile.x && tile.x <= maximum.x &&
-           minimum.y <= tile.y && tile.y <= maximum.y;
-}
-// Check whether a Tile can finish the path already traced during placement.
-// Called by the two route traces and the backward occupied Takeoff probe.
-
 bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destination)
 {
     if (destination.x < 0 || destination.y < 0)
