@@ -1657,6 +1657,37 @@ static int movingBranchLandingDst(const Wire &wire)
     return fpga::routeLandingDst(wire);
 }
 
+static bool shortTakeoffCanReachGrounding(const RouteDesign &router,
+                                         const RouteStartNodes &starts,
+                                         std::span<Tile *const> targets, int hops)
+{
+    const auto &index = router.docking_resolved_arcs;
+    if (!router.docking_resolved_arcs_complete || !index.jumps_stay_on_indexed_tiles || targets.empty())
+        return true;
+
+    const auto axis_reachable = [hops](int delta, int span)
+    {
+        return std::abs(delta) <= static_cast<int64_t>(span) * hops + fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
+    };
+    // Bound the displacement to the edge of the Grounding approach.
+    // Called for both axes of each mapped Crossbar pair.
+    return std::ranges::any_of(starts, [&](const auto &start)
+    {
+        auto *tile = std::get<0>(start);
+        if (!index.processed_tiles.contains(tile))
+            return true;
+        return std::ranges::any_of(targets, [&](const Tile *target)
+        {
+            const Coord delta = target->coord - tile->coord;
+            return axis_reachable(delta.x, index.maximum_jump_span.x) &&
+                   axis_reachable(delta.y, index.maximum_jump_span.y);
+        });
+    });
+}
+// Check whether any placed Takeoff can reach a Grounding approach within the short JUMP limit.
+// Called by traceMovingConnection() before the held-sink detour pass.
+// Each driver and sink Crossbar pair has its own coordinate difference.
+
 // Finish a placed Moving connection from a retained branch or the mapped driver LOCAL.
 // Called by RouteDesign::routeNetTaskImpl(), RouteDesign::routeFanoutConnection() and sinkMoving().
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
@@ -3112,10 +3143,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         // Grounding approaches than the retained branches.
         if (task.fanout)
             docking_expansions = grounding_allowance;
-        // Bound depth first so one promising exit cannot bury a short detour.
-        if (sink_held_by_parent)
+        // Check short detours only when the sink's Grounding range is within reach.
+        const int short_takeoff_hops = movingSourceSearchDepth();
+        if (sink_held_by_parent &&
+            shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops))
             result = trace("source_short_detour", source_starts, source_prefixes,
-                           false, {}, movingSourceSearchDepth());
+                           false, {}, short_takeoff_hops);
         if (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled()))
             result = trace(immediate_source_only ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_only);
