@@ -139,6 +139,7 @@ void case829();
 void case830();
 void case831();
 void case832();
+void case833();
 void case91();
 void case92();
 void case101();
@@ -292,6 +293,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.30_moving_places_driver_on_sink_crossbar", case830},
         Test{"8.31_moving_tries_next_driver_position_after_retrace_failure", case831},
         Test{"8.32_moving_remote_trunk_leaves_work_for_driver_move", case832},
+        Test{"8.33_moving_held_route_retries_seven_tile_overshoot", case833},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

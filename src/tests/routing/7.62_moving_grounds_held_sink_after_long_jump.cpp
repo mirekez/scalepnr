@@ -5,7 +5,7 @@ namespace routing_engines
 namespace
 {
 
-void checkHeldShortReturn(int detour_column, bool direct_return, bool should_route)
+void checkHeldReturn(int detour_column, bool direct_return, bool should_route)
 {
     using namespace fpga;
     Mesh mesh;
@@ -34,8 +34,9 @@ void checkHeldShortReturn(int detour_column, bool direct_return, bool should_rou
         expected.push_back(mesh.jump(detour_tile, sink_tile, approach_dst, return_dst, 0, false, relay));
     else
     {
-        mesh.jump(detour_tile, additional_tile, approach_dst, approach_dst, 0, false, relay);
-        mesh.jump(additional_tile, sink_tile, approach_dst, return_dst);
+        expected.push_back(mesh.jump(
+            detour_tile, additional_tile, approach_dst, approach_dst, 0, false, relay));
+        expected.push_back(mesh.jump(additional_tile, sink_tile, approach_dst, return_dst));
     }
 
     mesh.ground(expected, sink_tile, return_dst, input_local, terminal);
@@ -61,16 +62,17 @@ void checkHeldShortReturn(int detour_column, bool direct_return, bool should_rou
     expectPath(mesh.route(request), request_path);
     mesh.audit();
 }
-// Check an exact two-JUMP route for a held sink and reject returns beyond either bound.
-// Called by case762() for the accepted path and both rejection controls.
+// Check the exact return route, fixed sites and existing owners for a held output.
+// Called by case762() for direct and longer returns inside and outside the retry corridor.
 
 } // namespace
 
 void case762()
 {
-    checkHeldShortReturn(2, true, true);
-    checkHeldShortReturn(2, false, false);
-    checkHeldShortReturn(1, true, false);
+    checkHeldReturn(2, true, true);
+    checkHeldReturn(2, false, true);
+    checkHeldReturn(1, true, true);
+    checkHeldReturn(0, false, false);
 }
 // Check the held sink return through the production Moving output reconnection.
 // Called by runRoutingEngineRegression() for 7.62_moving_grounds_held_sink_after_long_jump.

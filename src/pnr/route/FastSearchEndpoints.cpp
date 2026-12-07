@@ -2142,7 +2142,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            const BackwardTakeoffCancel *cancel,
                            const FixedTakeoffPreemptionProbe &occupied_takeoff,
                            const TakeoffPathAccept &accept_prefix,
-                           BackwardResolveIndex *incoming)
+                           BackwardResolveIndex *incoming, RouteOvershoot overshoot)
 {
     if (!driver_tile.cb_type || !anchor_tile.cb_type ||
         anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
@@ -2159,6 +2159,7 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
         trace.join_tile = &anchor_tile;
         trace.join_dst = anchor_dst;
         trace.join_incoming = incoming;
+        trace.overshoot = overshoot;
         trace.accept_join = accept_prefix ? &accept_prefix : nullptr;
         trace.engine = RouteSearchEngine::forward_join;
         trace.max_hops = 10 * fastSearchStep(driver_tile.coord, anchor_tile.coord);
@@ -2209,6 +2210,8 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
     }
     return joined;
 }
+// Search free or occupied Takeoff from a mapped output LOCAL to the exact backward DST.
+// Called by TraceRouteBackward::tryForwardJoin(), with calls in backwards_resolve.cpp and angle_priority.cpp.
 
 // Validate an input against its existing driver/tree until success or cancellation.
 // Used in docking_test.cpp, moving_test.cpp and source_candidate_inputs.cpp.
