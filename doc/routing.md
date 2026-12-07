@@ -888,6 +888,13 @@ protected routes, the requester's own tree, packed input reservations and
 each affected lease. Preserve surviving source-connected prefixes and
 any sibling route that needs them.
 
+After trying short replacements, count the minimum JUMPs backward from the
+owner's fixed input. Walk only the Tiles that could belong to a forward path
+from one of its retained origins within the existing overshoot limit. A
+leased predecessor records a distance for any retained origin on that node,
+and the reverse walk stops there. The forward proof still checks its exact
+origin, leases, and path before publishing a replacement.
+
 Publish all proved replacements in the requesting call, then release old
 nodes which no route uses. If a replacement search fails, reject that
 candidate and continue the requester search.
