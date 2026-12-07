@@ -249,7 +249,8 @@ struct TraceRouteForward
     // Called by TraceRouteForward::next() and TraceRouteForward::run().
     using ReentryCounts = absl::flat_hash_map<const fpga::Tile *, size_t>;
     struct TakeoffDistances;
-    bool next(fpga::Coord start, fpga::Coord aim, size_t &queued, ReentryCounts &reentries,
+    bool next(fpga::Coord start, fpga::Coord aim, fpga::Coord destination,
+              size_t &queued, ReentryCounts &reentries,
               fpga::Tile &tile, int node, fpga::CBNodeNameType type,
               long long parent, size_t depth, size_t same_tile_depth,
               RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,

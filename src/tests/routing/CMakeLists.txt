@@ -80,6 +80,8 @@ set(routing_engine_cases
     7.51_moving_remote_fanout_leaves_work_for_relocation
     7.52_moving_reuses_sibling_grounding
     7.53_moving_checks_later_occupied_takeoff
+    7.54_moving_keeps_bounds_when_retrying_old_heading
+    7.55_moving_leases_typed_driver_takeoff
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

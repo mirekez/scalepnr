@@ -291,11 +291,13 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         engine == RouteSearchEngine::moving_destination ? "fastSearchMovingDestination" : "fastSearchForward"};
     ReentryCounts reentries;
     bool cutoff = false;
-    fpga::Coord depth_target = aim;
+    const fpga::Coord destination = docking->fixed_sink_position.value_or(
+        docking->terminal_tiles.size() == 1 ? docking->terminal_tiles.front()->coord : aim);
+    fpga::Coord depth_target = destination;
     const auto &device = fpga::Device::current();
     const int last_x = device.size_width - 1;
     const int last_y = device.size_height - 1;
-    if (aim.x < 0 || aim.y < 0)
+    if (depth_target.x < 0 || depth_target.y < 0)
     {
         depth_target = {tile->coord.x <= last_x / 2 ? last_x : 0,
                         tile->coord.y <= last_y / 2 ? last_y : 0};
@@ -310,7 +312,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     const auto trace_root = [&](size_t depth_limit, bool &reached_limit)
     {
         return next(forward_origin ? *forward_origin : tile->coord,
-                    aim, queued, reentries, *tile, node, type, -1, 1,
+                    aim, destination, queued, reentries, *tile, node, type, -1, 1,
                     share_arrival_visit ? 2 : 1, &budget, depth_limit, max_expansions,
                     reached_limit, false, first_landing_work, placement_bounds, takeoff_distances);
     };
@@ -373,7 +375,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
 // Called by fastSearchToTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 
-bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
+bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord destination,
                              size_t &queued, ReentryCounts &reentries, fpga::Tile &tile, int arrival,
                              fpga::CBNodeNameType type, long long parent,
                              size_t depth, size_t same_tile_depth,
@@ -488,8 +490,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
         if (partial_prefix && type == fpga::CB_NODE_DST &&
             !fragments.empty() && fragments.back().from != tile.coord)
         {
-            const size_t distance = std::max(std::abs(aim.x - tile.coord.x),
-                                             std::abs(aim.y - tile.coord.y));
+            const size_t distance = std::max(std::abs(destination.x - tile.coord.x),
+                                             std::abs(destination.y - tile.coord.y));
             if (distance < partial_distance)
             {
                 *partial_prefix = fragments;
@@ -550,8 +552,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
             if (exact_join_only && (target.tile != join_tile || target.dst_node != join_dst))
                 continue;
             if ((terminal_only && target.tile != &tile) ||
-                (check_overshoot && (jumpOvershootsTarget(start, target.tile->coord, aim) ||
-                    jumpOvershootsTarget(tile.coord, target.tile->coord, aim))) ||
+                (check_overshoot && (jumpOvershootsTarget(start, target.tile->coord, destination) ||
+                    jumpOvershootsTarget(tile.coord, target.tile->coord, destination))) ||
                 (marked && !canGroundMarkedLanding(*docking, *target.tile, aim)))
                 continue;
             if (takeoff_distances && takeoff_distances->minimum(
@@ -664,7 +666,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
             bool landing_cutoff = false;
             if (withTransitLeases(tile, path, [&]
             {
-                return next(start, aim, queued, reentries, *target.tile, target.dst_node,
+                return next(start, aim, destination, queued, reentries, *target.tile, target.dst_node,
                             fpga::CB_NODE_DST, cursor, depth + 1,
                             target.tile == &tile ? same_tile_depth + 1 : 1,
                             net_budget, limit, landing_end, landing_cutoff, terminal_only || marked,
@@ -753,7 +755,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
     {
         const size_t used_hops = depth - 1;
         const size_t remaining_hops = depth_limit - used_hops;
-        iterativeFastSearch(tile.coord, aim, remaining_hops, [&](size_t limit, bool &pass_cutoff)
+        iterativeFastSearch(tile.coord, destination, remaining_hops, [&](size_t limit, bool &pass_cutoff)
         {
             const bool joined = follow_bridged(used_hops + limit, pass_cutoff);
             cutoff |= pass_cutoff && limit == remaining_hops;

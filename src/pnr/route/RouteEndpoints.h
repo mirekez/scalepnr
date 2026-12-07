@@ -615,6 +615,8 @@ struct RouteEndpoints
     bool inspect_ineligible_arrivals = false;
     bool sink_probe_runs_nested_work = false;
     bool allow_long_takeoff = false;
+    // The placed sink position when several Crossbars can reach its LOCALs.
+    std::optional<fpga::Coord> fixed_sink_position;
 
     // Moving may cross an ineligible Tile without attempting cell placement.
     // Called by RouteEndpoints::canPlaceAtReverseLanding(), RouteEndpoints::canProbeSink(),
