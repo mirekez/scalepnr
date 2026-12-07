@@ -134,8 +134,9 @@ driver's existing output has its own Grounding allowance and can still
 complete the Fanout before Moving considers relocation. Each first landing
 from the mapped driver has one hop's expansion allowance during Moving
 Trunks and for Moving Fanouts, including inside a parent move. The same
-allowance applies to retained exits of a Fanout reconnected before sink
-relocation during Moving Trunks. Direct terminal connections are checked
+allowance applies to each first JUMP from a retained branch during a bounded
+Moving probe, including inputs whose sink is held by an enclosing move.
+Direct terminal connections are checked
 before a reverse probe. For a Fanout whose driver is
 more than ten Tiles from the mapped sink, the placed probe shares two hops'
 search allowance across the driver's first landings when relocation is available.
@@ -287,6 +288,10 @@ replacement respects the previous proofs. Start with the longest usable
 prefix and try earlier source-connected arrivals if needed. The replacement
 trace increases its hop limit one JUMP at a time through the first STEP.
 Later passes increase by STEP. All passes spend one shared state allowance.
+After the one- and two-JUMP attempts, a bounded backward walk measures the
+minimum remaining JUMPs under the projected leases. The forward trace skips
+continuations that cannot fit its current depth. Earlier retained branch
+points use the same distance table while the projected leases stay the same.
 After every proof succeeds, publish complete replacements, transfer shared
 claims to surviving bindings and release claims with no owner.
 When a request has its own free arrival, it can use an occupied Grounding

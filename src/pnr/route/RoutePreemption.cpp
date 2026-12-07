@@ -29,6 +29,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <ostream>
@@ -4254,6 +4255,93 @@ struct ReplacementEndpoint
     bool operator==(const ReplacementEndpoint &) const = default;
 };
 
+struct ReplacementDistances
+{
+    using Key = std::tuple<int, int, CBNodeNameType, int>;
+    absl::flat_hash_map<Key, size_t> hops;
+    size_t explored = 0;
+    size_t complete_layers = 0;
+    bool exhausted = false;
+    bool measured = false;
+
+    // Return an optimistic JUMP distance, including for nodes beyond the completed layers.
+    // Called by proveReplacementSuffix() before tracing a candidate continuation.
+    size_t minimum(ReplacementEndpoint node) const
+    {
+        const auto found = hops.find({node.tile.x, node.tile.y, node.type, node.node});
+        if (found != hops.end())
+            return found->second;
+        return exhausted ? std::numeric_limits<size_t>::max() : complete_layers;
+    }
+
+    // Measure the nearby reverse component under the leases left by the proposed replacement.
+    // Called by proveReplacementSuffix() when the shallow search needs to deepen.
+    void measure(RouteDesign &router, ReplacementEndpoint finish, const RouteMasksByTile &released,
+                 const RouteMasksByTile &reserved, absl::FunctionRef<bool()> stopped)
+    {
+        measured = true;
+        auto &device = Device::current();
+        auto index = router.backwardResolveIndex(finish.tile, std::max(device.size_width, device.size_height));
+        std::vector<BackwardResolveKey> layer, next_layer;
+        const auto available = [&](const Tile &tile, CBNodeNameType type, int node)
+        {
+            if (const auto added = reserved.find(tile.coord);
+                added != reserved.end() && added->second[type].testBit(node))
+                return false;
+            if (const auto removed = released.find(tile.coord);
+                removed != released.end() && removed->second[type].testBit(node))
+                return true;
+            return !congestionNodeMask(tile.cb, type).testBit(node) &&
+                   (type != CB_NODE_LOCAL || !tile.isPinNodeLeased(node));
+        };
+        // Read the projected lease for one numeric node without changing the live Crossbar.
+        // Called once per newly reached node by the reverse walk.
+        constexpr size_t work_limit = route_detail::full_search_states_per_hop;
+        const auto visit = [&](const auto &walk, Tile &tile, CBNodeNameType type, int node, size_t distance) -> bool
+        {
+            if (explored == work_limit || stopped())
+                return true;
+            if (!hops.emplace(Key{tile.coord.x, tile.coord.y, type, node}, distance).second)
+                return false;
+            ++explored;
+            // A retained starting node can still supply the replacement while it is leased.
+            if (ReplacementEndpoint{tile.coord, type, node} != finish && !available(tile, type, node))
+                return false;
+            if (type == CB_NODE_DST)
+                next_layer.push_back({tile.coord.x, tile.coord.y, node});
+            return CrossbarTraversal::predecessors(*tile.cb_type, type, node,
+                [&](CBNodeNameType previous, int number) { return walk(walk, tile, previous, number, distance); });
+        };
+        // Follow typed predecessors in one Crossbar and collect physical arrivals for the next layer.
+        // Called at the input pin, each resolved SRC and recursively for local arcs.
+        auto *tile = device.getTile(finish.tile.x, finish.tile.y);
+        if (!tile || !tile->cb_type || visit(visit, *tile, finish.type, finish.node, 0))
+            return;
+        for (;;)
+        {
+            ++complete_layers;
+            layer.swap(next_layer);
+            next_layer.clear();
+            if (layer.empty())
+            {
+                exhausted = true;
+                return;
+            }
+            for (const auto &arrival : layer)
+            {
+                if (explored == work_limit || stopped())
+                    return;
+                if (const auto *sources = resolveBackwardSources(index, arrival, true))
+                    for (const auto &source : *sources)
+                        if (source.tile && source.tile->cb_type &&
+                            !jumpOvershootsTarget(source.tile->coord, {arrival.x, arrival.y}, finish.tile) &&
+                            visit(visit, *source.tile, CB_NODE_SRC, source.src, complete_layers))
+                            return;
+            }
+        }
+    }
+};
+
 static Wire replacementEdge(ReplacementEndpoint from, ReplacementEndpoint to)
 {
     Wire edge;
@@ -4295,9 +4383,9 @@ static std::uintptr_t replacementStackFloor()
 // Read the low address of the current thread's stack reservation.
 // Called by replacePreemptionVictims() before starting replacement searches.
 
-static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoint last,
+static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint first, ReplacementEndpoint last,
     const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
-    const RouteMasksByTile &reserved, std::vector<Wire> &path,
+    const RouteMasksByTile &reserved, ReplacementDistances &distances, std::vector<Wire> &path,
     absl::FunctionRef<bool()> cancelled)
 {
     auto &device = fpga::Device::current();
@@ -4340,6 +4428,12 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
     {
         if (stopped())
             return false;
+        const size_t remaining_jumps = distances.minimum(at);
+        if (remaining_jumps > depth)
+        {
+            cutoff |= remaining_jumps != std::numeric_limits<size_t>::max();
+            return false;
+        }
         ++states;
         if (at == last)
             return combinatorialRouteVisitsValid(path);
@@ -4468,6 +4562,8 @@ static bool proveReplacementSuffix(ReplacementEndpoint first, ReplacementEndpoin
         first_pass = false;
         for (size_t hops = first_limit; hops <= limit; ++hops)
         {
+            if (hops > 2 && !distances.measured)
+                distances.measure(router, last, released, reserved, stopped);
             cutoff = false;
             if (trace(trace, first, hops, cutoff))
                 return true;
@@ -4553,7 +4649,7 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
 // Install complete replacement routes, then release only the old resources without surviving owners.
 // Called by replacePreemptionVictims() after every route has been proved.
 
-static bool replacePreemptionVictims(
+static bool replacePreemptionVictims(RouteDesign &router,
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
     std::span<const Wire> requester, absl::FunctionRef<bool()> cancelled,
     bool diagnose = false)
@@ -4669,6 +4765,7 @@ static bool replacePreemptionVictims(
                 const auto terminal = reserved.find(last.tile);
                 if (terminal != reserved.end() && terminal->second[last.type].testBit(last.node))
                     return false;
+                ReplacementDistances distances;
                 const auto share = [&](const ProvedVictimRoute &earlier)
                 {
                     const auto &other = earlier.victim.net->routes[earlier.victim.binding_index];
@@ -4682,8 +4779,8 @@ static bool replacePreemptionVictims(
                         if (edge.type != Wire::WIRE_ROUTE_EDGE || edge.to_node_type != CB_NODE_DST)
                             continue;
                         proof.route.insert(proof.route.end(), suffix.begin(), suffix.begin() + i);
-                        if (proveReplacementSuffix(replacementStart(edge), last, binding,
-                                                   released, reserved, proof.route, stopped))
+                        if (proveReplacementSuffix(router, replacementStart(edge), last, binding,
+                                                   released, reserved, distances, proof.route, stopped))
                             return true;
                         proof.route.resize(keep);
                     }
@@ -4692,7 +4789,8 @@ static bool replacePreemptionVictims(
                 // Try departures from a previously proved route driven by the same output.
                 // Called while proving another victim after a shared transit cut.
                 if (!std::ranges::any_of(proved, share) &&
-                    !proveReplacementSuffix(first, last, binding, released, reserved, proof.route, stopped))
+                    !proveReplacementSuffix(router, first, last, binding, released, reserved, distances,
+                                            proof.route, stopped))
                 {
                     auto previous_start = first;
                     bool found = false;
@@ -4707,8 +4805,8 @@ static bool replacePreemptionVictims(
                         previous_start = start;
                         ++tried_prefixes;
                         proof.route.assign(original.begin(), original.begin() + earlier);
-                        if (!proveReplacementSuffix(start, last, binding, released, reserved,
-                                                    proof.route, stopped))
+                        if (!proveReplacementSuffix(router, start, last, binding, released, reserved,
+                                                    distances, proof.route, stopped))
                             continue;
                         proof.first = start;
                         proof.replacement_start = earlier;
@@ -4719,10 +4817,11 @@ static bool replacePreemptionVictims(
                     {
                         if (diagnose)
                             PNR_LOG1("ROUT", "PREEMPTION_VICTIM_REJECT route='{}'"
-                                " from=({},{})/{}:{} to=({},{})/{}:{} prefixes={} deadline_expired={}",
+                                " from=({},{})/{}:{} to=({},{})/{}:{} prefixes={} reverse_nodes={} deadline_expired={}",
                                 binding.route_name, first.tile.x, first.tile.y, static_cast<int>(first.type),
                                 first.node, last.tile.x, last.tile.y, static_cast<int>(last.type),
-                                last.node, tried_prefixes, std::chrono::steady_clock::now() >= deadline);
+                                last.node, tried_prefixes, distances.explored,
+                                std::chrono::steady_clock::now() >= deadline);
                         return false;
                     }
                 }
@@ -4801,7 +4900,7 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
         PNR_LOG1("ROUT", "PREEMPTION_REPLACEMENT_BEGIN route='{}' victims={} cuts={}",
                  task.net_name, victims.size(), nodes);
     }
-    if (victims.empty() || !replacePreemptionVictims(victims, cuts, requester,
+    if (victims.empty() || !replacePreemptionVictims(*this, victims, cuts, requester,
             [&] { return routeStageSearchCancelled(); }, diagnose))
         return false;
     for (const auto &victim : victims)
@@ -5197,7 +5296,7 @@ bool RouteDesign::preemptTakeoff(
     }
 
     const auto requester_route = requester.empty() ? std::span<const Wire>{&takeoff, 1} : requester;
-    if (!replacePreemptionVictims(victims, cuts, requester_route,
+    if (!replacePreemptionVictims(*router, victims, cuts, requester_route,
             [&] { return router->routeStageSearchCancelled(); }))
         return reject_takeoff("replacement_route_unproved");
     router->fanout_branch_indexes.clear();
@@ -5647,7 +5746,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             endpoint.local = local;
             const std::array terminal{grounding, endpoint};
             const auto requester_route = requester.empty() ? std::span<const Wire>{terminal} : requester;
-            if (!replacePreemptionVictims(victims, cuts, requester_route,
+            if (!replacePreemptionVictims(*this, victims, cuts, requester_route,
                     [&] { return routeStageSearchCancelled(); }))
                 return false;
             fanout_branch_indexes.clear();
