@@ -1560,7 +1560,7 @@ bool RouteEndpoints::blocksReservedTransit(fpga::Tile &tile, int node, bool root
     return !root && inputLocalReserved(tile, node);
 }
 
-// Ground an arrival whose traced path fits the fixed-route bounds of its placement.
+// Keep terminal enumeration and its result buffer inside RouteEndpoints.
 // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
 // The terminal wires must be appended individually in their existing order.
 //
@@ -1576,18 +1576,6 @@ bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
     {
         if (!canProbeSink(tile))
             return false;
-        if (placement_allowed && terminal_tiles.empty() && !path.empty())
-        {
-            // The fresh search for a selected placement checks both overshoot bounds.
-            // Ground this arrival only if the same path is eligible in that search.
-            const Coord start = path.front().from;
-            if (std::ranges::any_of(path, [&](const Wire &wire)
-                {
-                    return jumpOvershootsTarget(start, wire.to, tile.coord) ||
-                           jumpOvershootsTarget(wire.from, wire.to, tile.coord);
-                }))
-                return false;
-        }
         const RouteSearchBudget::Pause pause{sink_probe_runs_nested_work ? parent_budget : nullptr};
         if (!sink(tile, node, root_dst, terminal))
             return false;

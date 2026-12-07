@@ -114,7 +114,9 @@ When a Moving destination is already packed and the search stays forward,
 the root bounds JUMPs by STEP and increases the depth only after checking
 the exits at that limit. Use the mapped Crossbar for the target when there
 is a single mapping. The placement scan checks each candidate's path against
-the same five-Tile overshoot bounds before trying its Grounding.
+the same five-Tile overshoot bounds before trying its Grounding. Each JUMP
+restricts the coordinates at which the path can end. Stop descending once
+those restrictions leave no possible destination.
 For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
 two more physical JUMPs from an arrival six to ten Tiles from the sink.
 The first JUMP can exceed the usual five-Tile margin for this short proof.
