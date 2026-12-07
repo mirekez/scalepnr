@@ -115,8 +115,10 @@ forward search from those branch points ends. A second Takeoff from the
 driver's existing output has its own Grounding allowance and can still
 complete the Fanout before Moving considers relocation. Each first landing
 from the mapped driver has one hop's expansion allowance during Moving
-Trunks and for Moving Fanouts, including inside a parent move. Direct terminal
-connections are checked before a reverse probe. For a Fanout whose driver is
+Trunks and for Moving Fanouts, including inside a parent move. The same
+allowance applies to retained exits of a Fanout reconnected before sink
+relocation during Moving Trunks. Direct terminal connections are checked
+before a reverse probe. For a Fanout whose driver is
 more than ten Tiles from the mapped sink, the placed probe shares two hops'
 search allowance across the driver's first landings when relocation is available.
 A recursive input with a protected driver and a displaced output with a

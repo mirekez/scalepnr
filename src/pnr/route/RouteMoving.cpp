@@ -2231,7 +2231,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             {
                 const bool bounded_driver_takeoff = driver_takeoff &&
                     (router.moving_trunks_stage || moving_fanout);
-                size_t first_landing_work = bounded_driver_takeoff || relocating_fanout
+                const bool bounded_trunk_branch = router.moving_trunks_stage && task.fanout &&
+                    has_relocation_fallback && !protected_endpoint;
+                size_t first_landing_work = bounded_driver_takeoff || bounded_trunk_branch || relocating_fanout
                     ? full_search_states_per_hop : 0;
                 if (remote_relocatable_takeoff)
                 {
@@ -2289,7 +2291,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                      traced.success, traced.cancelled);
         return traced;
     };
-    // Try immediate Grounding, then trace within the hop and applicable Takeoff work limits.
+    // Try immediate Grounding, then give each eligible driver or retained departure its own work limit.
     // Called for the retained tree, the driver Takeoff and post-cut retries in traceMovingConnection().
 
     bool suffix_leased = false;

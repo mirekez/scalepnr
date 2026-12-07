@@ -6,22 +6,18 @@
 namespace routing_engines
 {
 
-static void checkDriverTakeoffs(bool nested)
+static void addExpensiveLanding(Mesh &mesh, int from, bool from_local)
 {
     using namespace fpga;
-    Mesh mesh(30, 12);
-    constexpr Coord source{4, 3}, sink{24, 9};
+    constexpr Coord departure{4, 3};
     constexpr int decoy_a = 90, decoy_b = 91;
-    auto task = connection(mesh, source, sink);
-    const Route expected = mesh.line({source, {4, 4}, {10, 5}, {16, 6}, {22, 7}, sink});
-
     constexpr std::array corridor{
         Coord{5, 3}, Coord{6, 3}, Coord{7, 3}, Coord{8, 3}, Coord{9, 3},
         Coord{10, 3}, Coord{11, 3}, Coord{12, 3}, Coord{13, 3}, Coord{14, 3},
         Coord{15, 3}, Coord{16, 3}, Coord{17, 3}, Coord{18, 3}, Coord{19, 3},
         Coord{20, 3}, Coord{21, 3}, Coord{22, 3}, Coord{23, 3}, Coord{24, 3},
     };
-    mesh.jump(source, corridor.front(), output_local, decoy_a, 0, true);
+    mesh.jump(departure, corridor.front(), from, decoy_a, 0, from_local);
     for (size_t i = 1; i < corridor.size(); ++i)
         for (int entry : {decoy_a, decoy_b})
         {
@@ -30,6 +26,19 @@ static void checkDriverTakeoffs(bool nested)
         }
     mesh.arc(corridor.back(), CB_NODE_DST, decoy_a, CB_NODE_LOCAL, 181);
     mesh.arc(corridor.back(), CB_NODE_DST, decoy_b, CB_NODE_LOCAL, 182);
+}
+// Build a dead first landing with two continuations in each Crossbar.
+// Called by checkDriverTakeoffs() and checkRetainedTakeoffs().
+// Each lane needs its own resolved JUMP and landing DST in the fixture.
+
+static void checkDriverTakeoffs(bool nested)
+{
+    using namespace fpga;
+    Mesh mesh(30, 12);
+    constexpr Coord source{4, 3}, sink{24, 9};
+    auto task = connection(mesh, source, sink);
+    const Route expected = mesh.line({source, {4, 4}, {10, 5}, {16, 6}, {22, 7}, sink});
+    addExpensiveLanding(mesh, output_local, true);
     mesh.finalize();
 
     auto &router = mesh.router;
@@ -53,14 +62,51 @@ static void checkDriverTakeoffs(bool nested)
 }
 // Require a later Takeoff to get search work in the selected Moving Trunks context.
 // Called by case816() for the scheduled trunk and for its recursively routed counterpart.
-// Two physical lanes at each corridor hop make distinct paths at the same angles.
+
+static void checkRetainedTakeoffs()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(30, 12);
+    constexpr Coord driver{4, 1}, branch{4, 3}, sink{24, 9};
+    auto task = connection(mesh, driver, sink);
+    task.fanout = true;
+    auto &sibling = mesh.cell(branch, "sibling", {{"I0", false}});
+    mesh.net(*task.from, "O", sibling, "I0", "request");
+    const auto trunk_task = mesh.task(*task.net, *task.from, sibling);
+    const auto trunk = mesh.line({driver, branch});
+    Route expected{trunk[0], trunk[1], mesh.jump(branch, {4, 4}, landing_node),
+        mesh.jump({4, 4}, {10, 5}, landing_node), mesh.jump({10, 5}, {16, 6}, landing_node),
+        mesh.jump({16, 6}, {22, 7}, landing_node), mesh.jump({22, 7}, sink, landing_node)};
+    mesh.ground(expected, sink, landing_node);
+    addExpensiveLanding(mesh, landing_node, false);
+    mesh.finalize();
+    mesh.store(trunk_task, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
+    const auto before = work(Engine::moving_destination);
+    const bool complete = traceMovingConnection(router, task, true,
+        MovingForwardProbe::before_endpoint_relocation);
+    require(request.finish(complete), "the first retained landing hid a later free Fanout exit");
+    require(work(Engine::moving_destination) - before <= full_search_states_per_hop + 30,
+            "a retained landing in Moving Trunks exceeded the Takeoff work limit");
+    expectPath(mesh.route(trunk_task), trunk);
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Reconnect a displaced Fanout from its existing branch during Moving Trunks.
+// Called by case816() to verify that a later exit from the same retained DST gets work.
 
 void case816()
 {
     checkDriverTakeoffs(false);
     checkDriverTakeoffs(true);
+    checkRetainedTakeoffs();
 }
-// Exercise the same Takeoff limit with and without an enclosing move.
+// Exercise the same Takeoff limit on driver outputs and retained branches.
 // Called by runRoutingEngineRegression() for 8.16_moving_trunks_try_takeoff_after_expensive_landing.
 
 } // namespace routing_engines
