@@ -215,8 +215,8 @@ more than ten Tiles from the mapped sink, the placed probe shares two hops'
 search allowance across the driver's first landings when relocation is available.
 A recursive input with a protected driver and a displaced output with a
 protected sink use the bounded
-placed forward allowance so the parent can try another placement. A protected
-Fanout reserves part of that allowance for the driver Takeoff. Moving can
+placed forward allowance so the parent can try another placement. A bounded
+Fanout reserves Forward work for the driver Takeoff before trying the retained tree. Moving can
 skip deeper retained branch searches
 after exhausting the sink's reverse component with no path to a branch.
 The component includes eligible occupied compact Grounding entries.

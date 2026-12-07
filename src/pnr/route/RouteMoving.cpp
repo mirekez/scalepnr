@@ -2361,7 +2361,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         connection_event(std::format(
             "CONNECTION_END phase={} net=\"{}\" elapsed_ms={} anchors={} "
-            "expanded={} edge_checks={} "
+            "expanded={} edge_checks={} forward_work_used={} forward_work_left={} "
             "terminal_probes={} docking_calls={} forward_join={} "
             "backward_join={} typed_grounding={} docking_left={} fragments={} "
             "failed_states={} failure_cache_hits={} success={} cancelled={} budget_exhausted={} "
@@ -2370,7 +2370,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - started)
                 .count(),
-            starts.size(), traced.expanded, traced.edge_checks,
+            starts.size(), traced.expanded, traced.edge_checks, traced.expansions_used,
+            forward_expansions_left,
             terminal_probes, docking_calls, forward_join, backward_join, typed_grounding,
             docking_expansions,
             traced.fragments.size(), traced.failed_states,
@@ -3029,10 +3030,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix;
     const auto retained_phase = retained_landing_only ? "retained_landing" :
         probe_nearby_retained ? "retained_nearby" : "retained_tree";
-    // A protected Fanout needs work for the driver Takeoff even when the
-    // retained tree exhausts the share available to its branches.
-    const size_t driver_takeoff_allowance = protected_endpoint && task.fanout && !anchors.empty()
-        ? forward_expansion_limit / 2 : 0;
+    // Leave enough work to trace the driver Takeoff after the retained scan.
+    const size_t takeoff_limit = protected_endpoint ? forward_expansion_limit : initial_moving_placement_states;
+    const size_t driver_takeoff_allowance = task.fanout && !retained_landing_only && !anchors.empty()
+        ? std::min(forward_expansion_limit / 2, takeoff_limit) : 0;
     forward_expansions_left -= driver_takeoff_allowance;
     auto result = trace(retained_phase, anchors, prefixes,
                         probe_nearby_retained || retained_landing_only);
@@ -3097,9 +3098,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const bool sink_held_by_parent = task.fanout && !result.success &&
         !has_relocation_fallback && router.active_route_request && enclosingRepairUsesDriverFrom(
             router, destinationMoveCluster(*task.to), true);
-    // A relocation probe keeps its immediate Takeoff after the retained limit.
-    const bool immediate_source_only =
-        retained_limit_reached && !sink_held_by_parent && !protected_endpoint;
+    // A bounded placed probe can trace past the first JUMP using its reserved work.
+    const bool immediate_source_only = retained_limit_reached && !driver_takeoff_allowance &&
+                                       !sink_held_by_parent && !protected_endpoint;
     if (!result.success && placed_grounding != PlacedGrounding::disconnected &&
         (!result.cancelled || retained_limit_reached || retained_grounding_exhausted) &&
         !result.timed_out &&
