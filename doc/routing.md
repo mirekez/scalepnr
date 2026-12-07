@@ -29,10 +29,12 @@ already reached by the first direction.
   sink, reverse direction from its input LOCAL and join the exact forward
   anchor through available typed arcs. The anchor can reach its departure SRC
   through a free LOCAL relay. Grounding can turn inside the sink's five-Tile
-  window after the reversal. A failed join returns to the parent
-  frame's next exit while Grounding states remain. A mapped driver within
-  five Tiles can try its Takeoff exits after a failed reverse probe. Choose
-  branch points by distance to the mapped sink before applying attempt limits.
+  window after the reversal. A placed Moving trace can still try a direct JUMP
+  from the reached DST into the mapped sink after a failed reverse probe.
+  The search then returns to the parent frame's next exit if it has work left.
+  A mapped driver within five Tiles can try its Takeoff exits after a failed
+  reverse probe. Choose branch points by distance to the mapped sink before
+  applying attempt limits.
 - **Backward**. Start at the mapped sink LOCAL. Ground through available
   JOINTs and LOCALs to its incoming DSTs. Resolved LOCAL links used for this
   Grounding stay within the connection's backward search radius. Follow resolved
@@ -94,7 +96,8 @@ already reached by the first direction.
   For a distant sink, share a bounded placed probe across its first
   landings before trying endpoint relocation. Moving Trunks and nested Trunks
   in Moving destinations apply this allowance to both mapped driver LOCALs
-  and retained partial routes.
+  and retained partial routes. Keep part of the retained allowance for the
+  occupied Grounding proof in both Trunk contexts.
   After the immediate Grounding scan, give each start an initial allowance
   divided across its first landings before the full pass, both when selecting
   a sink placement and when retracing it.
@@ -113,6 +116,9 @@ already reached by the first direction.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
   Grounding approach through a LOCAL relay before trying longer detours.
+  For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
+  spans cannot reach Grounding range from any mapped driver output. Continue
+  with the ordinary Forward pass.
   After the initial open placement scan fails, a full Forward placement root
   tries up to three JUMPs, then up to eight, then its deeper pass. The passes
   keep the same angle order and share the root's state and time allowance

@@ -4,7 +4,7 @@
 namespace routing_engines
 {
 
-void case768()
+void case770()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -58,6 +58,6 @@ void case768()
     mesh.audit();
 }
 // Preserve a usable occupied driver exit after the free Grounding probes spend their allowance.
-// Called by runRoutingEngineRegression() for 7.68_moving_keeps_occupied_takeoff_after_grounding_limit.
+// Called by runRoutingEngineRegression() for 7.70_moving_keeps_occupied_takeoff_after_grounding_limit.
 
 } // namespace routing_engines

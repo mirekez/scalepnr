@@ -41,6 +41,7 @@ void case317();
 void case318();
 void case319();
 void case320();
+void case321();
 void case41();
 void case42();
 void case43();
@@ -118,6 +119,7 @@ void case766();
 void case767();
 void case768();
 void case769();
+void case770();
 void case81();
 void case82();
 void case83();
@@ -211,6 +213,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.18_replacement_checks_short_retained_origins", case318},
         Test{"3.19_replacement_skips_geometrically_unreachable_origins", case319},
         Test{"3.20_reverse_grounding_keeps_sink_window", case320},
+        Test{"3.21_forward_checks_direct_grounding_after_reverse_probe", case321},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},
@@ -286,8 +289,9 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.65_moving_bounds_late_remote_retained_branch", case765},
         Test{"7.66_moving_grounds_from_shared_arrival", case766},
         Test{"7.67_moving_bounds_grounding_before_remote_sink_move", case767},
-        Test{"7.68_moving_keeps_occupied_takeoff_after_grounding_limit", case768},
+        Test{"7.68_moving_nested_trunk_uses_occupied_grounding", case768},
         Test{"7.69_moving_preserves_forward_work_for_driver_takeoff", case769},
+        Test{"7.70_moving_keeps_occupied_takeoff_after_grounding_limit", case770},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
