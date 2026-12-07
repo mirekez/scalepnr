@@ -5,16 +5,16 @@ namespace routing_engines
 namespace
 {
 
-size_t traceDriverPlacement(Mesh &mesh, const Task &task, const Route &expected)
+size_t traceDriverPlacement(Mesh &mesh, const Task &task, const Route &expected,
+                            fpga::Coord source_hint, size_t allowance = 32768)
 {
     using namespace fpga;
     const Coord driver = expected.front().from;
     const Coord sink = expected.back().to;
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 16);
-    constexpr size_t allowance = 32768;
     size_t work_left = allowance;
     auto routed = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
-        driver, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+        source_hint, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
         {
             choice.local = output_local;
             return tile.coord == driver && src == expected[1].jump;
@@ -29,10 +29,10 @@ size_t traceDriverPlacement(Mesh &mesh, const Task &task, const Route &expected)
     mesh.audit();
     return routed.expanded;
 }
-// Trace from the held sink into the one legal driver position and audit the committed route.
+// Trace from the held sink with the supplied driver hint and audit the route at the only legal placement.
 // Called by the short relay and deep placement checks in case837().
 
-void checkShortRelayBeforeDeepCorridor()
+void checkShortRelayBeforeDeepCorridor(bool rejected_placement_near_sink)
 {
     using namespace fpga;
     Mesh mesh(18, 10);
@@ -58,10 +58,13 @@ void checkShortRelayBeforeDeepCorridor()
                 mesh.arc({x, 4}, CB_NODE_DST, corridor_dst + predecessor, CB_NODE_SRC, edge.jump);
         }
     mesh.finalize();
-    require(traceDriverPlacement(mesh, task, expected) < 32,
+    const Coord source_hint = rejected_placement_near_sink ? fork : source;
+    const size_t allowance = rejected_placement_near_sink ? pnr::route_detail::initial_moving_placement_states
+                                                         : 32768;
+    require(traceDriverPlacement(mesh, task, expected, source_hint, allowance) < 32,
             "the short reverse scan spent its work in a corridor without a legal Takeoff");
 }
-// Find a three-JUMP route with a LOCAL relay before deepening a disconnected direct corridor.
+// Find the three-JUMP LOCAL relay from both a distant hint and a previously rejected nearby position.
 // Called by case837() to exercise the placed sink and movable driver.
 // Each corridor layer needs its own physical JUMPs and the DST that feeds each outgoing lane.
 
@@ -73,7 +76,7 @@ void checkDeepPlacementRemainsAvailable()
     const auto expected = mesh.line({source, {2, 3}, {3, 3}, {4, 3}, {5, 3}, {6, 3},
                                     {7, 3}, {8, 3}, {9, 3}, {10, 3}, {11, 3}, {12, 3}, sink});
     mesh.finalize();
-    require(traceDriverPlacement(mesh, task, expected) > 12,
+    require(traceDriverPlacement(mesh, task, expected, source) > 12,
             "the scan did not deepen after reaching the initial hop limit");
 }
 // Route a legal placement that needs more JUMPs than the first pass permits.
@@ -83,7 +86,8 @@ void checkDeepPlacementRemainsAvailable()
 
 void case837()
 {
-    checkShortRelayBeforeDeepCorridor();
+    checkShortRelayBeforeDeepCorridor(false);
+    checkShortRelayBeforeDeepCorridor(true);
     checkDeepPlacementRemainsAvailable();
 }
 // Verify both the short reverse placement scan and its deeper fallback.
