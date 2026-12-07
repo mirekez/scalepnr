@@ -67,6 +67,8 @@ already reached by the first direction.
   If a held connection fails within five Tiles of overshoot and the trace
   encountered a JUMP that fits within seven, try one free search with
   seven Tiles of overshoot before trying occupied Takeoff or Grounding.
+  Before a deep driver relocation scan, give the current mapped driver a
+  bounded free search if it has a direct Takeoff that fits seven Tiles.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. A driver with a completed
   tree first tries the new connection from its current placement. The relocation
