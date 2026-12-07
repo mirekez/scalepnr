@@ -272,6 +272,19 @@ static void checkBridgeTakeoffAllowance()
             for (int lane = 0; lane < lanes; ++lane)
                 mesh.jump(corridor[i - 1], corridor[i], first_lane_dst + entry,
                     first_lane_dst + lane, lane);
+    // The corridor reaches the decoy only after four distinct visits to one Tile.
+    constexpr Coord repeated{6, 7};
+    constexpr std::array turns{Coord{7, 7}, Coord{6, 8}, Coord{5, 7}};
+    constexpr int first_visit = 110;
+    for (int lane = 0; lane < lanes; ++lane)
+        mesh.jump(corridor.back(), repeated, first_lane_dst + lane, first_visit);
+    for (size_t visit = 0; visit < turns.size(); ++visit)
+    {
+        const int arrival = first_visit + static_cast<int>(2 * visit);
+        mesh.jump(repeated, turns[visit], arrival, arrival + 1);
+        mesh.jump(turns[visit], repeated, arrival + 1, arrival + 2);
+    }
+    mesh.jump(repeated, anchor, first_visit + static_cast<int>(2 * turns.size()), decoy_dst, 1);
     mesh.finalize();
 
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
