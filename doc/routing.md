@@ -83,8 +83,8 @@ already reached by the first direction.
   candidate leaves routes and leases intact. Continue through the
   requester's remaining candidates. Replacement search tries STEP depth
   passes and preserves stack space for unwinding the active typed path.
-  Alternate LOCAL or JOINT chains to the same SRC are needed only if a
-  failed candidate returns to their Crossbar.
+  Try another LOCAL or JOINT chain to the same SRC only when the failed
+  continuation entered that Crossbar again within its visit limit.
 
 A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the
