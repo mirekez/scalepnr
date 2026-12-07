@@ -85,7 +85,8 @@ void run(int mode) {
  // A wide free component of the earlier I0 driver is unchanged for every
  // rejected candidate. The local I5 driver can reject those candidates cheaply.
  std::vector<C> layers;
- for(int y=4;y<8;++y)for(int x=wide_success?12:8;x<(wide_success?24:20);++x){layers.push_back({x,y});init(f,{x,y});}
+ // Keep the saturated case's row transitions within five Tiles of the target column.
+ for(int y=4;y<8;++y)for(int x=wide_success?21:8;x<(wide_success?33:20);++x){layers.push_back({x,y});init(f,{x,y});}
  const int lanes=bounded?256:32;
  for(int lane=0;lane<lanes;++lane)f.edge(wide_at,layers.front(),152,2048+lane,2048+lane,true);
  for(size_t k=0;k+1<layers.size();++k)for(int lane=0;lane<lanes;++lane)f.edge(layers[k],layers[k+1],2048+lane,2048+lane,2048+lane);
