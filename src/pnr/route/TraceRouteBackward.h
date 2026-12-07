@@ -228,6 +228,7 @@ struct TraceRouteBackward
               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
               size_t depth_limit, bool &cutoff, size_t *takeoff_work_left,
               const RetainedBounds *retained_bounds,
+              const RoutePlacementBounds *placement_bounds,
               BridgeTakeoffWork *bridge_work = nullptr);
 
     // Finish only at the driver on an occupied first jump.
@@ -238,6 +239,7 @@ struct TraceRouteBackward
                            BackwardTakeoffRoute &result,
                            const TerminalIngress &ingress,
                            RouteSearchBudget *probe_parent_budget,
+                           const RoutePlacementBounds *placement_bounds,
                            const BackwardResolveSource *known_source = nullptr);
 
     // Bind the attempt context once at RouteEndpoints's ingress boundary.

@@ -20,6 +20,39 @@ inline constexpr std::size_t fixed_trace_budget = 200;
 inline constexpr std::size_t full_search_states_per_hop = 10 * fixed_trace_budget;
 }
 
+struct RoutePlacementBounds
+{
+    fpga::Coord minimum;
+    fpga::Coord maximum;
+
+    bool narrow(fpga::Coord start, fpga::Coord from, fpga::Coord to)
+    {
+        const auto narrow_axis = [](int root, int departure, int landing,
+                                    int &lower, int &upper)
+        {
+            if (landing > std::min(root, departure) + route_overshoot_tiles)
+                lower = std::max(lower, landing - route_overshoot_tiles);
+            if (landing < std::max(root, departure) - route_overshoot_tiles)
+                upper = std::min(upper, landing + route_overshoot_tiles);
+            return lower <= upper;
+        };
+        return narrow_axis(start.x, from.x, to.x, minimum.x, maximum.x) &&
+               narrow_axis(start.y, from.y, to.y, minimum.y, maximum.y);
+    }
+    // Restrict endpoint placement coordinates to those within the traced JUMP's bounds.
+    // Called by TraceRouteForward::run(), TraceRouteForward::next(), TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
+
+    bool contains(fpga::Coord tile) const
+    {
+        return minimum.x <= tile.x && tile.x <= maximum.x &&
+               minimum.y <= tile.y && tile.y <= maximum.y;
+    }
+    // Check whether this endpoint Tile is compatible with the traced path.
+    // Called by forward Grounding and backward Takeoff probes.
+};
+// Carry the possible endpoint coordinates down a recursive placement search.
+// Used by TraceRouteForward and TraceRouteBackward during Moving.
+
 // Placement invalidates both reservation maps; a remote LOCAL arrival may reach a tile before any DST placement probe has initialized those maps.
 // Called by RouteEndpoints::TerminalSearch::consider(), RouteEndpoints::blocksReservedTransit(),
 // RouteEndpoints::canEnterReservedLocal(), RouteEndpoints::visitLeasedIngress(), ForwardJoinSearch::next(),

@@ -417,6 +417,8 @@ start-to-target range. This also bounds a series of small retreats.
 When the backward trace retries the old heading after installing a driver
 with one mapped Crossbar, it still uses that Crossbar for the JUMP bounds
 and physical depth limit.
+Before selecting a driver placement, Moving Trunks checks that the candidate
+Crossbar admits every JUMP of the traced suffix under these same bounds.
 Placement searches use the old coordinates to rank JUMPs while the new
 endpoint is still unknown. Direction reversal uses the same ordered routing nodes and typed
 Crossbar arcs as the rest of the search. The five-Tile distance triggers

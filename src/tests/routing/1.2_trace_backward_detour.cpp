@@ -426,7 +426,7 @@ void case12Detour()
 
     auto index = pnr::buildBackwardResolveIndex(device, sink.tile, device.size_height);
     auto &destination = *device.getTile(sink.tile.x, sink.tile.y);
-    const auto trace = [&]
+    const auto trace = [&](Engine engine)
     {
         return pnr::traceBackwardToTakeoff(destination, NodeMask{0, 1} << sink.id,
             capture.aim, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
@@ -438,9 +438,9 @@ void case12Detour()
                 return true;
             }, {}, nullptr, nullptr, 32768,
             [&](Tile &tile) { return tile.coord == driver.tile; },
-            Engine::moving_trunk, {}, {}, {}, nullptr, capture.reserved);
+            engine, {}, {}, {}, nullptr, capture.reserved);
     };
-    const auto result = trace();
+    const auto result = trace(Engine::trace_backward);
     require(result.success && !result.takeoff_needs_preemption,
             "backward trace did not finish through the captured free resources");
     require(pnr::combinatorialRouteVisitsValid(result.fragments),
@@ -453,12 +453,17 @@ void case12Detour()
             "captured lanes must both be free before the forced-choice control");
     split.cb.dst_busy.nodes.setBit(3842);
     checkFreePath(device, capture);
-    const auto alternate = trace();
+    const auto alternate = trace(Engine::trace_backward);
     require(alternate.success && pnr::combinatorialRouteVisitsValid(alternate.fragments),
             "blocking a long-route lane prevented the free short path");
     expectPath(alternate.fragments, short_path);
+
+    loadStates(device, capture);
+    const auto moving = trace(Engine::moving_trunk);
+    require(!moving.success, "Moving accepted a driver outside the captured path's placement bounds");
+    require(!moving.expansion_limit_reached, "Moving exhausted its allowance before rejecting the captured placement");
 }
-// Check the exact short route with and without an occupied lane on a detour.
+// Check exact angle-directed routing and reject the raw path as an open Moving placement.
 // Called by runRoutingEngineRegression() for 1.2_trace_backward_detour.
 
 } // namespace routing_engines

@@ -9132,7 +9132,7 @@ bool RouteDesign::driverMoving(
                     const auto takeoffs = original_heading
                         ? std::span<const FixedDriverTakeoff>{} : std::span<const FixedDriverTakeoff>{fixed_takeoffs};
                     std::optional<Coord> fixed_driver_position;
-                    if (original_heading && fixed_takeoffs.size() == 1)
+                    if (fixed_takeoffs.size() == 1)
                         fixed_driver_position = fixed_takeoffs.front().tile->coord;
                     FixedTakeoffPreemptionProbe fixed_preemption;
                     if (blocked && !takeoffs.empty())
