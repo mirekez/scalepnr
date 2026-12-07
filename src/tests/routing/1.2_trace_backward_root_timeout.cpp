@@ -34,7 +34,11 @@ void case12RootTimeout()
                 {
                     ++slow_probes;
                     if (delay_slow)
-                        std::this_thread::sleep_for(1100ms);
+                    {
+                        const auto deadline = std::chrono::steady_clock::now() + 1100ms;
+                        while (std::chrono::steady_clock::now() < deadline)
+                            std::this_thread::yield();
+                    }
                     stage_cancelled = cancel_on_slow;
                     return delay_slow || cancel_on_slow;
                 }
