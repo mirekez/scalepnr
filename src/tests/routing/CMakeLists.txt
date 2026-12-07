@@ -127,6 +127,7 @@ set(routing_engine_cases
     8.27_moving_rejects_out_of_bounds_driver_placement
     8.28_moving_relocated_driver_tries_other_grounding
     8.29_moving_retries_held_input_after_refused_preemption
+    8.32_moving_remote_trunk_leaves_work_for_driver_move
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

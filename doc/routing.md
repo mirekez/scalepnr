@@ -74,6 +74,8 @@ already reached by the first direction.
   2,000-state search before retrying with the normal root allowance. The free
   and occupied scans each stop opening new search roots after spending their
   own placement scan allowance.
+  For a distant sink, share a bounded placed driver probe across its first
+  landings before trying driver relocation in Moving Trunks.
   After the immediate Grounding scan, give each start an initial allowance
   divided across its first landings before the full pass, both when selecting
   a sink placement and when retracing it.

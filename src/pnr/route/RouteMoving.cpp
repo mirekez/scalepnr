@@ -2141,10 +2141,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const bool starts_at_driver_outputs = !starts.empty() && std::ranges::all_of(starts,
             [](const auto &start) { return std::get<2>(start) == fpga::CB_NODE_LOCAL; });
         const bool single_driver_takeoff = starts.size() == 1 && starts_at_driver_outputs;
-        const bool remote_relocatable_takeoff = relocating_fanout && single_driver_takeoff &&
+        const bool placed_takeoff = has_relocation_fallback && !protected_endpoint && single_driver_takeoff;
+        const bool remote_relocatable_takeoff = placed_takeoff && (relocating_fanout || top_level_trunk) &&
             !withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
                                 2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
-        const bool placed_takeoff = has_relocation_fallback && !protected_endpoint && single_driver_takeoff;
         const bool short_trunk_takeoff = placed_takeoff && top_level_trunk &&
             withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
                                fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
@@ -2331,7 +2331,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                      traced.success, traced.cancelled);
         return traced;
     };
-    // Try immediate Grounding, then give each eligible driver or retained departure its own work limit.
+    // Try immediate Grounding and limit each departure, including remote driver probes before relocation.
     // Called for the retained tree, the driver Takeoff and post-cut retries in traceMovingConnection().
 
     bool suffix_leased = false;
