@@ -4673,7 +4673,7 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
 static bool replacePreemptionVictims(RouteDesign &router,
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
     std::span<const Wire> requester, absl::FunctionRef<bool()> cancelled,
-    bool diagnose = false)
+    bool diagnose = false, bool publish_replacements = true)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     const auto stopped = [&]
@@ -4979,13 +4979,25 @@ static bool replacePreemptionVictims(RouteDesign &router,
     }
     if (stopped())
         return false;
-    publishVictimRoutes(proved);
+    if (publish_replacements)
+        publishVictimRoutes(proved);
     return true;
 }
-// Prove every victim's complete route under the same prospective leases and publish only on success.
-// Called by Takeoff and Grounding preemption before granting the requested endpoint resources.
+// Prove every victim's complete route under the same prospective leases and publish on request.
+// Called by endpoint preemption, replacePreemptedRoutes() and provePreemptionReplacements().
 
 } // namespace
+
+bool provePreemptionReplacements(RouteDesign &router,
+    const std::vector<fpga::RouteCutNode> &cuts, std::span<const Wire> requester,
+    bool diagnose)
+{
+    const auto victims = fpga::findNetRouteCutVictims(cuts);
+    return !victims.empty() && replacePreemptionVictims(router, victims, cuts, requester,
+        [&] { return router.routeStageSearchCancelled(); }, diagnose, false);
+}
+// Check the existing replacement search without changing the owners or route leases.
+// Called by RouteDesign::sinkMoving() before selecting a placement with an occupied Takeoff.
 
 bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     const std::vector<fpga::RouteCutNode> &cuts, std::span<const Wire> requester)

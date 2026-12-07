@@ -162,6 +162,10 @@ displaced owner's complete route are proved before the JOINT is reassigned.
 Each reverse JUMP narrows the retained origins that can reach the sink within
 the forward overshoot limit. Stop following a JUMP when those bounds exclude
 every retained origin.
+When a sink placement requires an occupied Takeoff, Moving proves the complete
+request and every affected owner's replacement before selecting that placement.
+It checks the Takeoff again at the fixed placement and tries the next candidate
+if the replacement cannot be made.
 A second Takeoff from the
 driver's existing output has its own Grounding allowance and can still
 complete the Fanout before Moving considers relocation. Each first landing
