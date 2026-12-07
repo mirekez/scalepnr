@@ -40,17 +40,17 @@ void checkHeldRouteOvershoot(int detour, bool expected)
     mesh.audit();
 }
 // Check the fixed placements, exact JUMPs and ownership for one lateral detour.
-// Called by case833() at the ordinary limit, the retry limit and beyond it.
+// Called by case837() at the ordinary limit, the retry limit and beyond it.
 
 } // namespace
 
-void case833()
+void case837()
 {
     checkHeldRouteOvershoot(5, true);
     checkHeldRouteOvershoot(7, true);
     checkHeldRouteOvershoot(8, false);
 }
 // Exercise the seven-Tile fixed-endpoint retry after the ordinary corridor fails.
-// Called by runRoutingEngineRegression() for 8.33_moving_held_route_retries_seven_tile_overshoot.
+// Called by runRoutingEngineRegression() for 8.37_moving_held_route_retries_seven_tile_overshoot.
 
 } // namespace routing_engines

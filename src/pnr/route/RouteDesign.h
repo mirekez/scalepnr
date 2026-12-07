@@ -318,6 +318,8 @@ struct RouteDesign
         std::optional<RouteTask> task;
         std::string reason;
         bool published_move = false;
+        std::vector<RouteTask> unfinished_inputs;
+        std::vector<RouteTask> unfinished_outputs;
     };
 
     // A requesting connection owns its cuts until it has published its route.

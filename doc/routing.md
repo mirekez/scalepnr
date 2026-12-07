@@ -68,7 +68,10 @@ already reached by the first direction.
   pass selects a placement and releases its trial path. A fresh search routes the selected
   fixed endpoint. The fixed sink trace uses at most the hop count already
   proved during placement. Reconnect other connections affected by the relocation
-  through recursive calls before returning. An input may use a completed
+  through recursive calls before returning. If a nested attempt leaves a cell
+  at a new placement, carry its unfinished inputs and outputs through the
+  enclosing move's retries. The enclosing move finishes those connections
+  before it can report success. An input may use a completed
   sibling's Grounding and lease a different LOCAL on the same Crossbar.
   Moving Trunks also checks driver placements on the sink Crossbar for
   a free path from the output LOCAL to the input LOCAL before preemption.
@@ -77,11 +80,13 @@ already reached by the first direction.
   return JUMP reaches the sink Crossbar and Grounding completes there.
   When searching for a driver placement, give each Grounding entry an initial
   2,000-state search before retrying with the normal root allowance. The free
-  and occupied scans each stop opening new search roots after spending their
-  own placement scan allowance.
-  For a distant sink, share a bounded placed driver probe across its first
-  landings before trying driver relocation. Use this bound for Moving Trunks
-  and for nested Trunks reconnecting a moved endpoint in Moving destinations.
+  and occupied scans each have their own placement scan allowance. Typed
+  Grounding and physical JUMPs use the same remaining scan work, so the last
+  entry can spend only the work that remains after earlier entries.
+  For a distant sink, share a bounded placed probe across its first
+  landings before trying endpoint relocation. Moving Trunks and nested Trunks
+  in Moving destinations apply this allowance to both mapped driver LOCALs
+  and retained partial routes.
   After the immediate Grounding scan, give each start an initial allowance
   divided across its first landings before the full pass, both when selecting
   a sink placement and when retracing it.
@@ -91,6 +96,14 @@ already reached by the first direction.
   allowance for that search root. When every retained start is remote and
   the Fanout can relocate, use the initial placement allowance for the
   placed trace before proceeding to relocation.
+  In a mixed set of retained starts, each remote branch still has this
+  initial limit. A nearby branch's unused work cannot grow that limit.
+  At a placed driver, divide the Grounding allowance using the first
+  arrivals found by the shallow scan. Alternate JOINT paths to the same
+  first landing use its one share of Grounding work.
+  Before relocating the driver, keep the deeper placed probe within the
+  initial placement allowance. Its two-JUMP Forward pass can reach a
+  Grounding approach through a LOCAL relay before trying longer detours.
   After the initial open placement scan fails, a full placement root tries
   up to eight JUMPs before its deeper pass, using the same state and time
   allowance for both depths.
@@ -163,6 +176,8 @@ equal share of the work left for the untried branches. Hitting that share
 ends the forward trace from the current branch. Unused work carries
 forward to the remaining branches. An eligible occupied Grounding proof can
 use the states reserved for it after the free probes spend their share.
+A source-connected DST already on the sink Crossbar is checked first. It
+can keep its lease while Grounding requests the occupied JOINTs after it.
 A free DST followed by an occupied Grounding JOINT can also trace back through
 free JUMPs and typed Crossbar arcs to a retained branch. The branch and every
 displaced owner's complete route are proved before the JOINT is reassigned.

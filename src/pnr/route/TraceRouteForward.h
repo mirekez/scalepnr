@@ -18,6 +18,13 @@ namespace pnr
 
 struct RouteSearchBudget;
 
+// Keep Grounding work with the active first physical landing.
+struct TakeoffGroundingBudget
+{
+    size_t per_landing = 0;
+    size_t *remaining = nullptr;
+};
+
 using RouteStartNodes =
     std::vector<std::tuple<fpga::Tile *, int, fpga::CBNodeNameType>>;
 
@@ -143,7 +150,8 @@ struct TraceRouteForward
     // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
     bool run(fpga::Tile *tile, fpga::CBNodeNameType type, int node,
              fpga::Coord aim, size_t prefix_size = 0, bool share_arrival_visit = false,
-             size_t first_jump_work = 0, const fpga::Coord *forward_origin = nullptr);
+             size_t first_jump_work = 0, const fpga::Coord *forward_origin = nullptr,
+             TakeoffGroundingBudget *takeoff_grounding = nullptr);
 
     // Record the deepest exhausted hop for failure reporting.
     // Called by TraceRouteForward::next().
@@ -265,6 +273,7 @@ TraceRouteForward routeForwardToPlacement(
     RouteSearchEngine engine = RouteSearchEngine::trace_forward,
     size_t max_hops = std::numeric_limits<size_t>::max(),
     bool share_expansions = false, size_t first_jump_work = 0,
-    const std::function<void(size_t)> &begin_anchor = {});
+    const std::function<size_t(size_t, size_t)> &prepare_anchor = {},
+    TakeoffGroundingBudget *takeoff_grounding = nullptr);
 
 } // namespace pnr
