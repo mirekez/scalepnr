@@ -104,8 +104,42 @@ static void checkEquivalentBridges()
     mesh.audit();
 }
 
+static void checkExactJumpBeforeShorterExits()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{6, 6}, anchor{2, 2};
+    constexpr int decoy_dst = 90;
+    constexpr size_t state_limit = 8;
+    constexpr Coord detour[]{{5, 5}, {4, 5}, {4, 4}, {3, 4}, {3, 3}, {2, 3}};
+    mesh.jump(driver, detour[0], output_local, decoy_dst, 0, true);
+    for (size_t i = 1; i < std::size(detour); ++i)
+        for (int arrival : {decoy_dst, decoy_dst + 1})
+        {
+            mesh.jump(detour[i - 1], detour[i], arrival, decoy_dst);
+            mesh.jump(detour[i - 1], detour[i], arrival, decoy_dst + 1, 1);
+        }
+    Route expected{mesh.jump(driver, anchor, output_local, landing_node, 0, true)};
+    mesh.ground(expected, anchor, landing_node);
+    mesh.finalize();
+
+    Route prefix;
+    size_t remaining = state_limit;
+    require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
+                mesh.tile(anchor), landing_node, prefix, remaining),
+            "a shorter JUMP in the same direction exhausted the proof before the exact JUMP");
+    require(state_limit - remaining == 2, "the exact Takeoff visited an unrelated Tile");
+    prefix.insert(prefix.end(), std::next(expected.begin()), expected.end());
+    expectPath(prefix, expected);
+    mesh.audit();
+}
+// Prefer the JUMP that reaches the exact anchor over shorter JUMPs in the same direction.
+// Called by case46() for a fixed Takeoff with branching detours.
+// Each decoy lane is a distinct physical departure with its own arrival.
+
 void case46()
 {
+    checkExactJumpBeforeShorterExits();
     using namespace fpga;
     Mesh mesh;
     const Coord source{2, 4}, relay{5, 4}, sink{8, 4};
