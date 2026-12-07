@@ -2272,7 +2272,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             {
                 const bool bounded_driver_takeoff = starts_at_driver_outputs &&
                     (router.moving_trunks_stage || moving_fanout);
-                const bool bounded_retained_branch = !starts_at_driver_outputs && forward_expansion_limit;
+                const bool bounded_retained_branch = !starts_at_driver_outputs;
                 size_t first_landing_work = bounded_driver_takeoff || bounded_retained_branch || relocating_fanout
                     ? full_search_states_per_hop : 0;
                 if (remote_relocatable_takeoff)
@@ -9578,7 +9578,7 @@ bool RouteDesign::driverMoving(
         bool replacement_rejected = false;
         const auto reject_current_route = [&]
         {
-            if (fixed_endpoints && occupied_grounding)
+            if (occupied_grounding)
             {
                 auto cuts = trunkGroundingCuts(*occupied_grounding);
                 if (!grounding_cut_was_rejected(cuts))
@@ -9589,7 +9589,7 @@ bool RouteDesign::driverMoving(
                 rejected.erase(rejected.begin());
             rejected_routes.push_back(std::move(rejected));
         };
-        // Prefer a different Grounding after any refused replacement, including a combined Takeoff cut.
+        // Prefer a different Grounding when retrying a refused replacement at the same physical endpoints.
         // Called by the in-place and relocated-driver retries after replacement proof fails.
         // Lease the selected backward trunk, after proving any required endpoint cuts.
         // Called by the fixed-placement and relocated-driver branches of driverMoving().

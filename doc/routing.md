@@ -77,6 +77,8 @@ already reached by the first direction.
   After the immediate Grounding scan, give each start an initial allowance
   divided across its first landings before the full pass, both when selecting
   a sink placement and when retracing it.
+  Apply the per-departure allowance to retained branches in ordinary placed
+  Moving traces as well, so a first JUMP leaves work for the other departures.
   After the initial open placement scan fails, a full placement root tries
   up to eight JUMPs before its deeper pass, using the same state and time
   allowance for both depths.

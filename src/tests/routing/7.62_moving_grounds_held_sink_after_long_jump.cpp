@@ -62,17 +62,17 @@ void checkHeldShortReturn(int detour_column, bool direct_return, bool should_rou
     mesh.audit();
 }
 // Check an exact two-JUMP route for a held sink and reject returns beyond either bound.
-// Called by case761() for the accepted path and both rejection controls.
+// Called by case762() for the accepted path and both rejection controls.
 
 } // namespace
 
-void case761()
+void case762()
 {
     checkHeldShortReturn(2, true, true);
     checkHeldShortReturn(2, false, false);
     checkHeldShortReturn(1, true, false);
 }
 // Check the held sink return through the production Moving output reconnection.
-// Called by runRoutingEngineRegression() for 7.61_moving_grounds_held_sink_after_long_jump.
+// Called by runRoutingEngineRegression() for 7.62_moving_grounds_held_sink_after_long_jump.
 
 } // namespace routing_engines
