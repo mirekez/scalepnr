@@ -7,6 +7,7 @@
 #include "TraceRouteCommon.h"
 
 #include <array>
+#include <optional>
 #include <ostream>
 #include <span>
 #include <vector>
@@ -29,6 +30,7 @@ struct TraceRouteBackward
     static constexpr int ROUTE_POS_TRANSIT = 1;
     const RouteEndpoints *docking = nullptr;
     std::span<const FixedDriverTakeoff> fixed_driver_tiles;
+    std::optional<fpga::Coord> fixed_driver_position;
     const RouteLandingOffsets *retained_anchors = nullptr;
     const TakeoffPathAccept *accept_route = nullptr;
     size_t *moving_work_left = nullptr;
@@ -284,6 +286,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     const BackwardTerminalIngress *grounding = nullptr,
     const NodeMask &reserved_terminal_joints = {},
     size_t *takeoff_work_left = nullptr,
-    const TakeoffPathAccept &accept_route = {}, size_t *moving_work_left = nullptr);
+    const TakeoffPathAccept &accept_route = {}, size_t *moving_work_left = nullptr,
+    std::optional<fpga::Coord> fixed_driver_position = std::nullopt);
 
 } // namespace pnr

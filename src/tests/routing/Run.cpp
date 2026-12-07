@@ -29,6 +29,7 @@ void case310();
 void case311();
 void case312();
 void case313();
+void case314();
 void case41();
 void case42();
 void case43();
@@ -115,6 +116,7 @@ void case822();
 void case823();
 void case824();
 void case825();
+void case826();
 void case91();
 void case92();
 void case101();
@@ -158,6 +160,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.11_grounding_preserves_later_approach", case311},
         Test{"3.12_reverse_grounding_checks_both_short_windows", case312},
         Test{"3.13_reverse_grounding_through_local_transit", case313},
+        Test{"3.14_replacement_skips_equivalent_joint_chains", case314},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},
@@ -244,6 +247,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.23_moving_scans_grounding_entries_before_deepening", case823},
         Test{"8.24_moving_grounds_occupied_takeoff_before_typed_chains", case824},
         Test{"8.25_moving_keeps_takeoff_bounds_through_grounding", case825},
+        Test{"8.26_moving_keeps_backward_bounds_when_retrying_old_heading", case826},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
