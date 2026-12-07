@@ -196,7 +196,9 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                         tile->coord.y <= last_y / 2 ? last_y : 0};
     }
     const size_t limit = std::min(max_hops, 10 * fastSearchStep(tile->coord, depth_target));
-    if (join_tile)
+    // A fixed target without a backward approach needs to consider the other
+    // exits before it can spend the root's time on a long detour.
+    if (join_tile || (!docking->terminal_tiles.empty() && !docking->approach))
         iterativeFastSearch(tile->coord, depth_target, limit,
             [&](size_t depth_limit, bool &reached_limit)
             {
@@ -228,7 +230,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Start one forward trace and use the device span for its depth bound when no aim is supplied.
+// Start a forward trace and increase the hop bound in stages for fixed targets searched entirely forward.
 // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 

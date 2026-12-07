@@ -106,6 +106,10 @@ With preemption disabled, a completed component that reaches neither a
 branch nor the mapped driver lets Moving proceed directly to sink relocation.
 During Moving, the placed trace returns to its parent frame when Grounding
 fails within five Tiles of every mapped sink.
+When a Moving destination is already packed and the search stays forward,
+the root bounds JUMPs by STEP and increases the depth only after checking
+the exits at that limit. Use the mapped Crossbar for the target when there
+is a single mapping.
 For nearby endpoints in Moving Trunks, the first Takeoff scan can check up to
 two more physical JUMPs from an arrival six to ten Tiles from the sink.
 The first JUMP can exceed the usual five-Tile margin for this short proof.

@@ -4726,10 +4726,11 @@ bool RouteDesign::sinkMoving(
         auto scan_move_candidate = [&](bool fixed_sink = false)
         {
             routing_placed_sink = fixed_sink;
-            const Coord aim = fixed_sink ? inst->tile->coord : old_coord;
             const auto fixed_targets = fixed_sink
                 ? routeTileCandidates(*inst, route_task.to_port, false)
                 : std::vector<Tile *>{};
+            const Coord aim = fixed_targets.size() == 1 ? fixed_targets.front()->coord
+                : fixed_sink ? inst->tile->coord : old_coord;
             if (!replaying)
                 replay_deadends.learned.clear();
             replay_deadends.replaying = replaying;
