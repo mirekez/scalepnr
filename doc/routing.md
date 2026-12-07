@@ -36,6 +36,7 @@ already reached by the first direction.
   toward the driver. Within five Tiles of a mapped driver, search forward
   from its output LOCAL to the exact DST reached by the backward trace.
   Grounding and Takeoff check packed input reservations and numeric leases.
+  A fixed I/O driver participates through the LOCAL mapped to its existing site.
   One forward Takeoff approach can use up to one hop's search allowance.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. The first pass selects a

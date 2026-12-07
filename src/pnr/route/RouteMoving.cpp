@@ -8200,8 +8200,7 @@ bool RouteDesign::driverMoving(
     };
 
     if (!source || !task.from || !source->tile.peer || !task.from->tile.peer ||
-        !task.to || !task.to->tile.peer || !task.net ||
-            isIoBuffer(*source, Tech::current().buffers_ports))
+        !task.to || !task.to->tile.peer || !task.net)
     {
         return fail("source is not eligible for route-first relocation");
     }
@@ -8209,7 +8208,8 @@ bool RouteDesign::driverMoving(
     // A feedback connection can still route to an active driver. Its parent
     // owns that placement and will finish the driver's inputs.
     const bool active_driver = !moving_input_cells.insert(source).second;
-    const bool reconnect_driver_inputs = !active_driver && !fixed_endpoints;
+    const bool fixed_io_driver = isIoBuffer(*source, Tech::current().buffers_ports);
+    const bool reconnect_driver_inputs = !active_driver && !fixed_endpoints && !fixed_io_driver;
 
     struct ActiveInputCell
     {
@@ -8236,7 +8236,8 @@ bool RouteDesign::driverMoving(
         // A nested input can legalize this output through a passthrough.
         // Pack and route the live driver cluster on the next attempt.
         canonicalizeRouteTaskSource(task);
-        auto cluster = strictMoveCluster(source);
+        // The I/O buffer contributes a mapped Takeoff, but has no movable packing cluster.
+        auto cluster = fixed_io_driver ? std::vector<rtl::Inst *>{source} : strictMoveCluster(source);
         if (cluster.empty())
             cluster.push_back(source);
         if (std::ranges::find(cluster, task.from) == cluster.end())
@@ -8247,7 +8248,7 @@ bool RouteDesign::driverMoving(
         for (auto *member : cluster)
         {
             if (!member || !member->tile.peer ||
-                isIoBuffer(*member, Tech::current().buffers_ports))
+                (member != source && isIoBuffer(*member, Tech::current().buffers_ports)))
                 return fail("source cluster contains a non-movable member");
             if (reconnect_driver_inputs)
             {
@@ -9218,6 +9219,7 @@ bool RouteDesign::driverMoving(
             return false;
         };
 
+        bool replacement_rejected = false;
         // Lease the selected backward trunk, after proving any required endpoint cuts.
         // Called by the fixed-placement and relocated-driver branches of driverMoving().
         const auto lease_trunk = [&](std::span<rtl::Inst *const> detached_source_cluster = {})
@@ -9285,7 +9287,8 @@ bool RouteDesign::driverMoving(
             {
                 failed_fragment = backward_route.fragments.size();
                 phase = "replacement_proof";
-                return replacePreemptedRoutes(task, planned_cuts, backward_route.fragments);
+                replacement_rejected = !replacePreemptedRoutes(task, planned_cuts, backward_route.fragments);
+                return !replacement_rejected;
             }, &failed_fragment) || log_trunk_lease_rejection(phase, failed_fragment);
         };
 
@@ -9895,6 +9898,9 @@ bool RouteDesign::driverMoving(
         {
             if (!route_stage_failed)
                 rollback_route_first_move();
+            // A failed proof publishes no cuts. The placement is already on the tried list.
+            if (replacement_rejected && !route_stage_failed && !routeStageSearchCancelled())
+                continue;
             return fail(
                 "proven backward trunk could not be committed after move");
         }
@@ -9941,7 +9947,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward through Grounding to the existing Takeoff or an allowed driver placement.
+// Trace backward through Grounding to a placed Takeoff or an allowed new driver placement.
 // Called by RouteDesign::routeWithDriverMoving().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

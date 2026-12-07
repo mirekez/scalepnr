@@ -93,6 +93,8 @@ void case813();
 void case814();
 void case815();
 void case816();
+void case817();
+void case818();
 void case91();
 void case92();
 void case101();
@@ -200,6 +202,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.14_moving_trunks_check_short_grounding_after_long_takeoff", case814},
         Test{"8.15_moving_trunks_check_typed_takeoff_return", case815},
         Test{"8.16_moving_trunks_try_takeoff_after_expensive_landing", case816},
+        Test{"8.17_moving_trunks_prove_fixed_input_takeoff", case817},
+        Test{"8.18_moving_trunks_retry_rejected_preemption", case818},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
