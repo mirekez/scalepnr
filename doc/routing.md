@@ -575,8 +575,9 @@ starts.
 
 1. Select one unfinished physical source-port-to-sink connection. If its live
    binding is already complete, skip it without changing placement or leases.
-   After moving a driver or its cluster, route its other outputs within that
-   move, including connections that have no binding yet.
+   After moving a driver or its cluster, restore its affected routes and
+   finish other outputs already scheduled in Moving Trunks, including
+   trunks without a binding. Untouched Fanout outputs start in Fanouts.
 2. Check Grounding at the old sink position. If there is no legal reverse
    ingress there, check nearby sink positions in square spiral order. Move to
    the first position with a legal packing and Grounding entry.

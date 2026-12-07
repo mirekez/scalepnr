@@ -9,9 +9,12 @@ static void checkUnboundOutputAfterMove()
     Mesh mesh;
     constexpr int secondary_output = 11;
     const Coord old{2, 5}, selected{3, 5}, first_sink{8, 5}, second_sink{8, 6};
+    const Coord routed_sink{7, 7}, waiting_sink{8, 7};
     auto &driver = mesh.cell(old, "driver", {{"O", true}, {"O5", true}}, true);
     auto &load = mesh.cell(first_sink, "first_sink", {{"I0", false}});
     auto &other = mesh.cell(second_sink, "second_sink", {{"I0", false}});
+    auto &routed = mesh.cell(routed_sink, "routed_sink", {{"I0", false}});
+    auto &waiting = mesh.cell(waiting_sink, "waiting_sink", {{"I0", false}});
     load.outline.fixed = true;
     other.outline.fixed = true;
     mesh.packable(selected);
@@ -20,16 +23,27 @@ static void checkUnboundOutputAfterMove()
     tile.cb_type->local_output_nodes.setBit(secondary_output);
     auto &first = mesh.net(driver, "O", load, "I0", "first");
     auto &second = mesh.net(driver, "O5", other, "I0", "second");
+    mesh.net(driver, "O", routed, "I0", "first");
+    mesh.net(driver, "O", waiting, "I0", "first");
     const auto first_task = mesh.task(first, driver, load);
     const auto second_task = mesh.task(second, driver, other, "I0", "O5");
+    auto routed_fanout = mesh.task(first, driver, routed);
+    auto waiting_fanout = mesh.task(first, driver, waiting);
+    routed_fanout.fanout = waiting_fanout.fanout = true;
     const auto first_path = mesh.line({selected, {6, 5}, first_sink});
     const auto second_path = mesh.line({selected, {6, 6}, second_sink},
                                       secondary_output, input_local, 1);
+    const auto former_fanout = mesh.line({old, {5, 7}, routed_sink});
+    const auto restored_fanout = mesh.line({selected, {6, 5}, routed_sink});
+    const auto future_fanout = mesh.line({selected, {6, 5}, waiting_sink});
     mesh.finalize();
+    mesh.store(routed_fanout, former_fanout);
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
     router.route_todo = {first_task, second_task};
+    router.fanout_route_todo = {routed_fanout, waiting_fanout};
     pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
     router.routeMovingConnections(moving, reports);
@@ -42,10 +56,23 @@ static void checkUnboundOutputAfterMove()
             "routing the second output shifted a placed endpoint");
     expectPath(mesh.route(first_task), first_path);
     expectPath(mesh.route(second_task), second_path);
+    require(router.routeTaskIsComplete(routed_fanout), "moving the driver lost its routed Fanout");
+    expectPath(mesh.route(routed_fanout), restored_fanout);
+    require(!router.routeTaskIsComplete(waiting_fanout) &&
+                std::ranges::any_of(router.fanout_route_todo, [&](const auto &queued)
+                { return queued.to == &waiting; }),
+            "Moving Trunks started an untouched output already scheduled for Fanouts");
+
+    router.moving_stage = router.moving_trunks_stage = false;
+    router.fanout_stage = true;
+    router.route_progress_stage = pnr::route_detail::FANOUT_STAGE_INDEX;
+    router.route_recursion_budget = 80;
+    require(router.routeNetTask(waiting_fanout, 0), "Fanouts could not route from the moved driver");
+    expectPath(mesh.route(waiting_fanout), future_fanout);
     mesh.audit();
 }
 
-// Preserve an unbound sibling trunk while the first output relocates their driver.
+// Finish affected routes and active trunks while retaining the original stage of untouched Fanouts.
 // Called by case84() before the fixed I/O control.
 
 static void checkFixedInputTrunk()

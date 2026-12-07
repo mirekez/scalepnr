@@ -7633,25 +7633,33 @@ void RouteDesign::collectMovedConnections(std::span<rtl::Inst *const> cluster,
     };
     for (const auto *tasks : {&route_todo, &fanout_route_todo, &moving_destination_todo,
                              &moving_deferred_todo, &pending_route_todo})
+    {
+        // Bound routes displaced by the move were collected when their
+        // bindings were removed. Future Fanouts still have their own stage.
+        const bool later_fanouts = route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+            tasks == &fanout_route_todo;
         for (const auto &queued : *tasks)
         {
-            if (!moved(queued.from) && !moved(queued.to) &&
-                !moved(movingSourcePlacementOwner(queued.from)) &&
-                !moved(movingPlacementTarget(queued.to)))
+            const bool moved_sink = moved(queued.to) || moved(movingPlacementTarget(queued.to));
+            if (!moved_sink && (later_fanouts ||
+                (!moved(queued.from) && !moved(movingSourcePlacementOwner(queued.from)))))
                 continue;
             RouteTask task = queued;
             canonicalizeRouteTaskSource(task);
             if (sameRouteTask(task, trigger) || routeTaskIsComplete(task) ||
                 routeWasCut(task))
                 continue;
-            auto &incident = moved(task.from) || moved(movingSourcePlacementOwner(task.from))
-                ? connections.outputs : connections.inputs;
+            const bool moved_source = moved(task.from) || moved(movingSourcePlacementOwner(task.from));
+            if (later_fanouts && moved_source)
+                continue;
+            auto &incident = moved_source ? connections.outputs : connections.inputs;
             appendUniqueRouteTask(incident, task);
         }
+    }
 }
-// Include connections without a binding in the move's recursive incident work.
+// Include incident inputs and active-stage outputs in the move's recursive work.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and RouteDesign::routeWithDriverMoving().
-// Each scheduler entry has independent endpoints and live completion state.
+// Each scheduler entry has independent endpoints, a routing stage and live completion state.
 
 // Route backward from Grounding and finish the connections affected by any relocation.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), routeWithSinkMoving(),
