@@ -485,7 +485,10 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
     const auto approach = finishApproach(tile, type, arrival, terminal_only, cursor, net_budget);
     if (approach == RouteEndpoints::ApproachResult::connected)
         return true;
-    if (approach != RouteEndpoints::ApproachResult::continue_trace)
+    const bool only_mapped_landing = approach == RouteEndpoints::ApproachResult::failed &&
+        engine == RouteSearchEngine::moving_destination && type == fpga::CB_NODE_DST &&
+        !docking->terminal_tiles.empty();
+    if (approach != RouteEndpoints::ApproachResult::continue_trace && !only_mapped_landing)
     {
         rememberExhaustion(tile.coord, type, arrival, depth);
         budget_exhausted = approach == RouteEndpoints::ApproachResult::anchor_budget_exhausted;
@@ -566,7 +569,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
 
         fpga::Device::JumpTargetCursor landings;
         fpga::TileJumpTarget target;
-        const bool needs_mapped_landing = docking->require_mapped_last_landing && depth == limit;
+        const bool needs_mapped_landing =
+            only_mapped_landing || (docking->require_mapped_last_landing && depth == limit);
         while (!stopped() && fpga::Device::current().nextJumpTarget(tile, src, landings, target))
         {
             if (exact_join_only && (target.tile != join_tile || target.dst_node != join_dst))
@@ -584,7 +588,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             if (needs_mapped_landing && std::ranges::find(docking->terminal_tiles, target.tile) ==
                 docking->terminal_tiles.end())
             {
-                pass_cutoff = true;
+                pass_cutoff |= !only_mapped_landing;
                 continue;
             }
             RoutePlacementBounds landing_bounds;
@@ -701,7 +705,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                 return next(start, aim, destination, queued, reentries, *target.tile, target.dst_node,
                             fpga::CB_NODE_DST, cursor, depth + 1,
                             target.tile == &tile ? same_tile_depth + 1 : 1,
-                            net_budget, limit, jump_end, jump_cutoff, terminal_only || marked,
+                            net_budget, limit, jump_end, jump_cutoff,
+                            terminal_only || marked || only_mapped_landing,
                             nullptr, placement_bounds ? &landing_bounds : nullptr, takeoff_distances);
             });
             if (grounding)
@@ -750,6 +755,11 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             if (!exact_join_only)
                 break;
         }
+    }
+    if (only_mapped_landing)
+    {
+        rememberExhaustion(tile.coord, type, arrival, depth);
+        return false;
     }
     if (probe_local_terminal &&
         forEachSearchNode(*tile.cb_type, fpga::CB_NODE_LOCAL,
@@ -805,7 +815,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Try an exact direct Takeoff before tracing angle-ranked exits and their internal paths.
+// Trace angle-ranked exits and keep a direct JUMP into a mapped sink after failed reverse Grounding.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.

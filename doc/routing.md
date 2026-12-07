@@ -29,10 +29,12 @@ already reached by the first direction.
   sink, reverse direction from its input LOCAL and join the exact forward
   anchor through available typed arcs. The anchor can reach its departure SRC
   through a free LOCAL relay. Grounding can turn inside the sink's five-Tile
-  window after the reversal. A failed join returns to the parent
-  frame's next exit while Grounding states remain. A mapped driver within
-  five Tiles can try its Takeoff exits after a failed reverse probe. Choose
-  branch points by distance to the mapped sink before applying attempt limits.
+  window after the reversal. A placed Moving trace can still try a direct JUMP
+  from the reached DST into the mapped sink after a failed reverse probe.
+  The search then returns to the parent frame's next exit if it has work left.
+  A mapped driver within five Tiles can try its Takeoff exits after a failed
+  reverse probe. Choose branch points by distance to the mapped sink before
+  applying attempt limits.
 - **Backward**. Start at the mapped sink LOCAL. Ground through available
   JOINTs and LOCALs to its incoming DSTs. Resolved LOCAL links used for this
   Grounding stay within the connection's backward search radius. Follow resolved

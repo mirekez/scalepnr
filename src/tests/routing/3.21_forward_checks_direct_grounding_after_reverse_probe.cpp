@@ -1,0 +1,63 @@
+#include "Mesh.h"
+#include "TraceRouteForward.h"
+
+#include <algorithm>
+#include <array>
+
+namespace routing_engines
+{
+
+void case321()
+{
+    using namespace fpga;
+    using pnr::RouteEndpoints;
+    Mesh mesh(18, 12);
+    constexpr Coord driver{3, 3}, first{6, 3}, decoy{8, 3}, relay{7, 4}, sink{12, 3};
+    const auto task = connection(mesh, driver, sink);
+    const auto expected = mesh.line({driver, first, relay, sink});
+    constexpr int decoy_arrival = 76, unrelated_arrival = 77, bad_terminal = 78;
+    mesh.jump(first, decoy, landing_node, decoy_arrival, 1);
+    mesh.jump(decoy, {11, 2}, decoy_arrival, unrelated_arrival);
+    Route longer{mesh.jump({11, 2}, sink, unrelated_arrival, bad_terminal)};
+    mesh.ground(longer, sink, bad_terminal);
+    mesh.finalize();
+
+    auto &target = mesh.tile(sink);
+    const std::array targets{&target};
+    RouteEndpoints endpoints{[&](Tile &tile, int dst, bool, std::vector<Wire> &terminal)
+    {
+        if (&tile != &target)
+            return false;
+        const auto &entries = pnr::localSearchEntries(*tile.cb_type, input_local);
+        const auto entry = std::ranges::find(entries, dst, &CBType::TerminalEntry::dst);
+        if (entry == entries.end())
+            return false;
+        terminal = RouteEndpoints::compactIngress(tile, input_local, *entry).suffix;
+        return true;
+    }};
+    // Apply compact Grounding only to a physical arrival on the mapped sink.
+    // Called by TraceRouteForward for candidate terminal DSTs in case321().
+    endpoints.terminal_tiles = targets;
+    endpoints.approach = [&](Tile &tile, CBNodeNameType, int, std::vector<Wire> &)
+    {
+        return pnr::withinSearchWindow(tile.coord, sink, ROUTE_DIRECTION_SWITCH_DISTANCE)
+            ? RouteEndpoints::ApproachResult::failed : RouteEndpoints::ApproachResult::continue_trace;
+    };
+    // Exhaust the reverse Grounding probe at both candidate DSTs near the sink.
+    // Called by TraceRouteForward when the Forward path reaches the switch window.
+
+    pnr::TraceRouteForward trace;
+    trace.docking = &endpoints;
+    trace.engine = Engine::moving_destination;
+    trace.max_hops = 4;
+    require(trace.run(&mesh.tile(driver), CB_NODE_LOCAL, output_local, sink),
+            "Moving discarded the last direct JUMP after the reverse Grounding probe failed");
+    trace.fragments.insert(trace.fragments.begin(), expected.front());
+    expectPath(trace.fragments, expected);
+    mesh.store(task, std::move(trace.fragments));
+    mesh.audit();
+}
+// Allow the exact last direct JUMP and skip longer continuations after a failed reverse probe.
+// Called by runRoutingEngineRegression() for 3.21_forward_checks_direct_grounding_after_reverse_probe.
+
+} // namespace routing_engines
