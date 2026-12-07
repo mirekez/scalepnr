@@ -926,10 +926,14 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     };
     // Start a bounded pass from the same Grounding ingress with the same root timer.
     // Called by IngressVisitor::operator() for short and full placement traces.
-    constexpr size_t short_hops = route_detail::initial_moving_placement_hops;
-    constexpr size_t short_states = route_detail::initial_moving_placement_states;
-    const bool check_short_placement = scan_placements && step > short_hops &&
-                                      ingress_limit > short_states;
+    constexpr size_t near_placement_hops = 4;
+    const bool nearby_driver = step <= route_detail::initial_moving_placement_hops;
+    const size_t short_hops = nearby_driver ? near_placement_hops
+                                            : route_detail::initial_moving_placement_hops;
+    const size_t short_states = nearby_driver
+        ? std::min(route_detail::initial_moving_placement_states, ingress_limit / 2)
+        : route_detail::initial_moving_placement_states;
+    const bool check_short_placement = scan_placements && short_states && ingress_limit > short_states;
     bool joined = false;
     if (check_short_placement)
     {
@@ -963,7 +967,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     stopped = (moving_work && *moving_work == 0) || trace.docking->searchStopped();
     return stopped;
 }
-// Share each ingress's allowance and timer across short and full scans for a legal driver placement.
+// Find a legal driver placement with short and full scans sharing the ingress's allowance and timer.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one driver or retained-branch trace with the sink's packing reservations.
