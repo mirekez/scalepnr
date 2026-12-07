@@ -461,6 +461,18 @@ bool TraceRouteBackward::RetainedBounds::contains(fpga::Coord anchor) const
 // Check whether the exact retained origin can supply the complete suffix within the allowed corridor.
 // Called by TraceRouteBackward::next() before accepting the retained route.
 
+static bool crossesFixedSinkTooFar(fpga::Coord from, fpga::Coord to, fpga::Coord sink)
+{
+    const auto crosses = [](int start, int end, int target)
+    {
+        return (start < target && end > target + route_overshoot_tiles) ||
+               (start > target && end < target - route_overshoot_tiles);
+    };
+    return crosses(from.x, to.x, sink.x) || crosses(from.y, to.y, sink.y);
+}
+// Recognize a forward JUMP that crosses the fixed input and goes too far on the other side.
+// Called by TraceRouteBackward::next() during Moving Trunks, including the unplaced driver search.
+
 bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               fpga::Coord source_hint,
                               BackwardResolveIndex &index,
@@ -582,6 +594,9 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             if (!fixed_driver_tiles.empty() &&
                 (jumpOvershootsTarget(ingress.tile->coord, tile.coord, source_hint) ||
                  jumpOvershootsTarget(arrival_tile.coord, tile.coord, source_hint)))
+                continue;
+            if (engine == RouteSearchEngine::moving_trunk &&
+                crossesFixedSinkTooFar(tile.coord, arrival_tile.coord, ingress.tile->coord))
                 continue;
             RetainedBounds predecessor_bounds{};
             if (retained_bounds)
