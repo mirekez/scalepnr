@@ -73,6 +73,7 @@ set(routing_engine_cases
     7.44_moving_checks_placed_fanout_source
     7.45_moving_backtracks_from_failed_grounding
     7.46_moving_tries_later_retained_takeoff
+    7.47_moving_held_fanout_tries_later_driver_takeoff
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
