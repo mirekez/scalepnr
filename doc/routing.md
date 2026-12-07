@@ -28,7 +28,8 @@ already reached by the first direction.
   exit of a driver or branch is its Takeoff. Within five Tiles of a mapped
   sink, reverse direction from its input LOCAL and join the exact forward
   anchor through available typed arcs. The anchor can reach its departure SRC
-  through a free LOCAL relay. A failed join returns to the parent
+  through a free LOCAL relay. Grounding can turn inside the sink's five-Tile
+  window after the reversal. A failed join returns to the parent
   frame's next exit while Grounding states remain. A mapped driver within
   five Tiles can try its Takeoff exits after a failed reverse probe. Choose
   branch points by distance to the mapped sink before applying attempt limits.
@@ -168,10 +169,11 @@ On the first broader pass, check each hop depth through STEP before deepening.
 Each depth tries compact entries, then typed entries with available LOCALs
 and JOINTs. Inside the direction switch window, the short screen already
 covers compact paths through two JUMPs. At the final hop, test the exact
-anchor without expanding unrelated predecessors. Reverse Grounding allows
-a JUMP to cross or move away from the anchor by up to five Tiles on each
-axis. A path outside the allowance can move closer or keep that coordinate
-while using the other axis.
+anchor without expanding unrelated predecessors. When the anchor is inside
+the sink window, Grounding can follow a JUMP between two Tiles in that window.
+Elsewhere, a JUMP can cross or move away from the anchor by up to five Tiles
+on each axis. A path outside that allowance can move closer or keep that
+coordinate while using the other axis.
 
 Fixed-endpoint Fanout branches reverse search within five Tiles of the mapped sink.
 Grounding probes share one expansion allowance across the candidate branch

@@ -562,6 +562,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     ActiveReversePath active_path;
     auto &index = *options.prebuilt_backward_index;
     const auto anchor_type = options.source_local ? fpga::CB_NODE_LOCAL : fpga::CB_NODE_DST;
+    constexpr int switch_distance = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
+    const bool anchor_in_sink_window = withinSearchWindow(anchor_tile.coord, target_tile.coord, switch_distance);
     const auto sources_for = [&](const fpga::Tile &tile, int dst)
     {
         const auto *sources = resolveBackwardSources(
@@ -658,10 +660,13 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         const auto from = node.tile->coord;
         const auto to = source.tile->coord;
         const auto anchor = anchor_tile.coord;
-        return !overshoots_axis(from.x, to.x, anchor.x) &&
-               !overshoots_axis(from.y, to.y, anchor.y);
+        if (!overshoots_axis(from.x, to.x, anchor.x) && !overshoots_axis(from.y, to.y, anchor.y))
+            return true;
+        return anchor_in_sink_window &&
+               withinSearchWindow(from, target_tile.coord, switch_distance) &&
+               withinSearchWindow(to, target_tile.coord, switch_distance);
     };
-    // Keep reverse Grounding JUMPs within the anchor's five-Tile overshoot allowance.
+    // Keep reverse Grounding JUMPs inside the sink window or within the anchor's overshoot allowance.
     // Called by try_anchor() and the recursive Grounding walk.
 
     const auto try_anchor = [&](const ReverseTraceHop &node,
@@ -1031,9 +1036,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
     // Called before broad reverse Grounding and recursively for the second JUMP.
     // A single SRC can resolve to several physical landings with distinct leases.
 
-    const bool short_compact_covered = withinSearchWindow(anchor_tile.coord, target_tile.coord,
-        fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
-    if (bounded_short_proof || short_compact_covered)
+    if (bounded_short_proof || anchor_in_sink_window)
     {
         NodeMask short_arrivals;
         if (!options.source_local && &anchor_tile == &target_tile)
@@ -1063,7 +1066,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             hop_limit = depth;
             // Inside the window, the short screen covers every compact path at these depths.
             // A compact path can still exist at the next depth, and typed entries have their own scan.
-            const bool skip_compact = short_compact_covered && depth <= short_hop_limit;
+            const bool skip_compact = anchor_in_sink_window && depth <= short_hop_limit;
             depth_cutoff = skip_compact;
             visit_free_entries(nullptr, skip_compact);
             cutoff = depth_cutoff;

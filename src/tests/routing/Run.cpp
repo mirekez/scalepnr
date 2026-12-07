@@ -40,6 +40,7 @@ void case316();
 void case317();
 void case318();
 void case319();
+void case320();
 void case41();
 void case42();
 void case43();
@@ -207,6 +208,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"3.17_replacement_uses_surviving_sibling", case317},
         Test{"3.18_replacement_checks_short_retained_origins", case318},
         Test{"3.19_replacement_skips_geometrically_unreachable_origins", case319},
+        Test{"3.20_reverse_grounding_keeps_sink_window", case320},
         Test{"4.1_fixed_driver_takeoff", case41},
         Test{"4.2_driver_takeoff_preemption", case42},
         Test{"4.3_io_takeoff", case43},
