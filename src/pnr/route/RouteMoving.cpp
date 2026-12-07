@@ -10418,7 +10418,6 @@ bool RouteDesign::driverMoving(
         const size_t fanout_queue_size = fanout_route_todo.size();
         auto rollback_route_first_move = [&]()
         {
-            std::unordered_set<Tile *> touched_tiles;
             for (rtl::Net *net : affected_nets)
             {
                 if (!net)
@@ -10434,26 +10433,7 @@ bool RouteDesign::driverMoving(
                         continue;
                     }
 
-                    if (std::vector<Wire> *route = fpga::routeBindingStorage(binding))
-                    {
-                        for (const Wire &fragment : *route)
-                        {
-                            if (Tile *tile = fpga->getTile(fragment.from.x,
-                                                           fragment.from.y))
-                            {
-                                touched_tiles.insert(tile);
-                            }
-
-                            if (Tile *tile =
-                                    fpga->getTile(fragment.to.x, fragment.to.y))
-                            {
-                                touched_tiles.insert(tile);
-                            }
-
-                        }
-
-                    }
-
+                    // Removing this binding refreshes its Tile entries for all surviving routes.
                     fpga::unrouteNetRoute(*net, index);
                 }
 
@@ -10493,16 +10473,6 @@ bool RouteDesign::driverMoving(
             {
                 snapshot.tile->cb.restoreLeases(snapshot.cb);
                 snapshot.tile->pin_state = snapshot.pins;
-                touched_tiles.insert(snapshot.tile);
-            }
-
-            for (Tile *tile : touched_tiles)
-            {
-                for (rtl::Net *net : affected_nets)
-                {
-                    tile->removeRoutedBindings(net);
-                }
-
             }
 
             for (const BindingSnapshot &snapshot : binding_snapshots)
@@ -10534,6 +10504,8 @@ bool RouteDesign::driverMoving(
                 });
             fanout_route_todo.resize(fanout_queue_size);
         };
+        // Restore the rejected placement and republish the saved bindings.
+        // Called after a packing, fixed retrace or replacement proof failure.
 
         std::vector<RouteTask> displaced_outputs;
         for (auto &[net, endpoint] : source_ports)
