@@ -4780,15 +4780,29 @@ static bool replacePreemptionVictims(RouteDesign &router,
             const auto matches = [&](const ProvedVictimRoute &proof)
             {
                 const auto &other = proof.victim.net->routes[proof.victim.binding_index];
-                return first == proof.first && last == proof.last &&
-                       rtl::sameRouteSource(other.from, other.from_port, binding.from, binding.from_port);
+                if (last != proof.last || !rtl::sameRouteSource(other.from, other.from_port,
+                                                                binding.from, binding.from_port))
+                    return false;
+                if (first == proof.first)
+                    return true;
+                const size_t shared_prefix = proof.replacement_start;
+                return shared_prefix > 0 && shared_prefix <= keep &&
+                       std::ranges::equal(std::span(original).first(shared_prefix),
+                                          std::span(proof.route).first(shared_prefix),
+                                          pnr::samePhysicalFragment);
             };
-            // Reuse a proved suffix when another binding needs the same physical connection.
+            // Reuse a proved route to the shared input, including when it starts from an earlier common prefix.
             // Called by replacePreemptionVictims() before considering another search.
             const auto reusable = std::ranges::find_if(proved, matches);
             ProvedVictimRoute proof{victim, first, last, keep, {original.begin(), original.begin() + keep}};
             if (reusable != proved.end())
             {
+                if (first != reusable->first)
+                {
+                    proof.first = reusable->first;
+                    proof.replacement_start = reusable->replacement_start;
+                    proof.route.resize(proof.replacement_start);
+                }
                 proof.route.insert(proof.route.end(), reusable->route.begin() + reusable->replacement_start,
                                    std::prev(reusable->route.end()));
             }
