@@ -330,11 +330,16 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         engine == RouteSearchEngine::moving_destination &&
         max_expansions > route_detail::initial_moving_placement_states &&
         std::min(limit, fastSearchStep(tile->coord, depth_target)) > short_placement_hops;
-    // Check a short LOCAL or JOINT return before a direct departure can spend its whole share.
+    // Find a close placement before a detour can consume the first landing's allowance.
     if (short_takeoff_pass)
         trace_root(short_takeoff_hops, cutoff);
     else if (short_placement)
-        trace_root(short_placement_hops, cutoff);
+    {
+        constexpr size_t nearby_placement_hops = 3;
+        trace_root(nearby_placement_hops, cutoff);
+        if (!success && cutoff && !cancelled)
+            trace_root(short_placement_hops, cutoff);
+    }
     if (short_takeoff && !success && cutoff && !cancelled && join_incoming &&
         (join_incoming->shared_cache ? join_incoming->shared_cache->trace : join_incoming->trace)
             .complete_local_topology)
@@ -384,7 +389,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Start a forward root, try short placement paths, and guide deeper exact Takeoff passes by incoming JUMP distance.
+// Start a forward root, share its allowance across short and deep placement passes, and guide exact Takeoff by incoming JUMP distance.
 // Called by fastSearchToTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 

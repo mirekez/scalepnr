@@ -107,9 +107,10 @@ already reached by the first direction.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
   Grounding approach through a LOCAL relay before trying longer detours.
-  After the initial open placement scan fails, a full placement root tries
-  up to eight JUMPs before its deeper pass, using the same state and time
-  allowance for both depths.
+  After the initial open placement scan fails, a full Forward placement root
+  tries up to three JUMPs, then up to eight, then its deeper pass. The passes
+  keep the same angle order and share the root's state and time allowance
+  and each first landing's state allowance.
   An unbound Fanout already
   scheduled in Moving destinations follows that queue when only its
   driver moves. A failed ordinary connection
