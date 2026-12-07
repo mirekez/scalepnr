@@ -8405,8 +8405,23 @@ bool RouteDesign::driverMoving(
     };
     // Stop an exhausted held proof so the caller can try a different enclosing placement.
     // Called by search_trunk() before retrying and by its recursive routing searches.
+    struct TrunkScanWork
+    {
+        size_t free = moving_trunk_scan_budget;
+        size_t occupied = moving_trunk_scan_budget;
+    };
+    TrunkScanWork placement_scan, fixed_scan;
+    auto sink_placement = std::pair{task.to->tile.peer, task.to->pos};
     for (;;)
     {
+        const auto current_sink = std::pair{task.to->tile.peer, task.to->pos};
+        if (current_sink != sink_placement)
+        {
+            // A newly placed sink has new pins and Grounding approaches.
+            sink_placement = current_sink;
+            placement_scan = {};
+            fixed_scan = {};
+        }
         // A nested input can legalize this output through a passthrough.
         // Pack and route the live driver cluster on the next attempt.
         canonicalizeRouteTaskSource(task);
@@ -8581,8 +8596,6 @@ bool RouteDesign::driverMoving(
         size_t reverse_probe_calls = 0;
         size_t reverse_tile_visit_rejects = 0;
         bool trunk_scan_limit_reached = false;
-        size_t free_scan_work = moving_trunk_scan_budget;
-        size_t occupied_scan_work = moving_trunk_scan_budget;
         bool free_terminal_ingress = false;
         size_t candidate_tiles_probed = 0;
         size_t candidate_positions_found = 0;
@@ -8598,17 +8611,14 @@ bool RouteDesign::driverMoving(
         // Search for a driver placement or route from the exact placement already installed.
         // Called by driverMoving() before relocation and again before leasing the fixed trunk.
         const auto search_trunk = [&](bool fixed_placement,
-                                      std::span<rtl::Inst *const> detached_cluster = {},
-                                      bool continue_scan = false)
+                                      std::span<rtl::Inst *const> detached_cluster = {})
         {
             backward_route = {};
             occupied_grounding.reset();
-            if (!continue_scan)
-            {
-                trunk_scan_limit_reached = false;
-                free_scan_work = moving_trunk_scan_budget;
-                occupied_scan_work = moving_trunk_scan_budget;
-            }
+            auto &scan = fixed_placement ? fixed_scan : placement_scan;
+            auto &[free_scan_work, occupied_scan_work] = scan;
+            trunk_scan_limit_reached = free_scan_work == 0 ||
+                                      (route_preemption_enabled && occupied_scan_work == 0);
             Tile *driver_resource = fixed_placement ? selected_resource : old_tile;
             std::unordered_map<Tile *, std::vector<CandidatePosition>>
                 candidates_by_route_tile;
@@ -10148,7 +10158,7 @@ bool RouteDesign::driverMoving(
             if (leased || !replacement_rejected || can_move_sink || stop_backward())
                 break;
             reject_current_route();
-        } while (search_trunk(true, cluster, true));
+        } while (search_trunk(true, cluster));
 
         if (!leased)
         {

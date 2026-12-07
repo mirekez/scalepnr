@@ -292,7 +292,9 @@ and continue searching from the same placements. Skip the complete rejected
 path and charge the new search to the remaining held Takeoff allowance.
 If a recursive input holds its sink in place, a newly packed driver also tries
 other paths from its selected placement before trying another placement. The
-retries use the remaining placement scan allowance.
+placement scan and fixed retrace each keep their own free and occupied
+search allowances across driver placements for the same sink. A new sink
+placement starts new allowances because it exposes different Grounding.
 
 ### Work and failure
 
