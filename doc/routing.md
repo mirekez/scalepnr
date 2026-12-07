@@ -178,6 +178,9 @@ after exhausting the sink's reverse component with no path to a branch.
 The component includes eligible occupied compact Grounding entries.
 With preemption disabled, a completed component that reaches neither a
 branch nor the mapped driver lets Moving proceed directly to sink relocation.
+An incomplete prefix may end at a free arrival. If the arrival is occupied,
+Moving keeps it only when its registered owners share the prefix's physical
+driver. Otherwise Moving considers the earlier source-connected branches.
 During Moving, the placed trace returns to its parent frame when Grounding
 fails within five Tiles of every mapped sink.
 The Moving destination placement scan and the fresh forward search to a

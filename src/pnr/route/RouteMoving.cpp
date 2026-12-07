@@ -1462,8 +1462,8 @@ static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
     if (!route || !binding.from || !binding.from->tile.peer)
         return 0;
     auto &device = fpga::Device::current();
-    auto owned = [&](Tile &tile, fpga::CBNodeNameType type, int node,
-                     bool source_reference = false)
+    const auto usable_node = [&](Tile &tile, fpga::CBNodeNameType type, int node,
+                                 bool source_reference = false, bool free_boundary = false)
     {
         if (node < 0 || node >= CB_MAX_NODES)
             return false;
@@ -1472,12 +1472,16 @@ static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
                                : type == fpga::CB_NODE_JOINT
                                    ? tile.cb.joint_busy.nodes
                                    : tile.cb.local_busy.nodes;
-        // A typed driver output is a source reference, not an exclusive route
-        // lease. Its registered owners must still all be this physical source.
-        // Every SRC, DST and JOINT in the borrowed fabric must remain leased.
-        if (!mask.testBit(node) &&
-            !(source_reference && type == fpga::CB_NODE_LOCAL))
-            return false;
+        // The mapped output can be a free source reference. The open end of
+        // an incomplete prefix can also be free. An occupied node in either
+        // position still requires proof that its owners share this source.
+        if (!mask.testBit(node))
+        {
+            if (free_boundary)
+                return true;
+            if (!(source_reference && type == fpga::CB_NODE_LOCAL))
+                return false;
+        }
         const auto match = [&](const fpga::NetRouteRef &owner)
         {
             const auto &other = owner.net->routes[owner.binding_index];
@@ -1494,7 +1498,7 @@ static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
             entry->second = owner_proofs->registered_owners.allMatch(tile, type, node, match);
         return entry->second;
     };
-    // Check a typed live lease and prove that its registered owners share this source.
+    // Check a live lease's physical source and allow a free node only at an open boundary or mapped output.
     // Called for the departure, arrival and optional JOINTs by movingConnectedPrefixSize().
 
     size_t keep = 0;
@@ -1535,12 +1539,10 @@ static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
                     break;
             }
 
-            if (!owned(*from,
-                       static_cast<fpga::CBNodeNameType>(wire.from_node_type),
-                       wire.from_node, !previous) ||
-                (!(ends_at_boundary && !wire.owns_dst) &&
-                 !owned(*to, static_cast<fpga::CBNodeNameType>(wire.to_node_type),
-                        wire.to_node)))
+            if (!usable_node(*from, static_cast<fpga::CBNodeNameType>(wire.from_node_type),
+                             wire.from_node, !previous) ||
+                !usable_node(*to, static_cast<fpga::CBNodeNameType>(wire.to_node_type),
+                             wire.to_node, false, ends_at_boundary && !wire.owns_dst))
                 break;
             previous = &wire;
             keep = i + 1;
@@ -1574,15 +1576,15 @@ static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
             break;
         }
 
-        if (!owned(*from, previous ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL,
-                   wire.local, !previous) ||
-            !owned(*from, fpga::CB_NODE_SRC, wire.jump) ||
-            (!(ends_at_boundary && !wire.owns_landing) &&
-             !owned(*to, fpga::CB_NODE_DST, wire.dst)) ||
+        if (!usable_node(*from, previous ? fpga::CB_NODE_DST : fpga::CB_NODE_LOCAL,
+                         wire.local, !previous) ||
+            !usable_node(*from, fpga::CB_NODE_SRC, wire.jump) ||
+            !usable_node(*to, fpga::CB_NODE_DST, wire.dst,
+                         false, ends_at_boundary && !wire.owns_landing) ||
             (wire.joint >= 0 &&
-             !owned(*from, fpga::CB_NODE_JOINT, wire.joint)) ||
+             !usable_node(*from, fpga::CB_NODE_JOINT, wire.joint)) ||
             (wire.joint2 >= 0 &&
-             !owned(*from, fpga::CB_NODE_JOINT, wire.joint2)))
+             !usable_node(*from, fpga::CB_NODE_JOINT, wire.joint2)))
             break;
         const auto targets = device.resolveJumpTargets(*from, wire.jump);
         if (std::none_of(
