@@ -1830,7 +1830,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
            backward_join = 0, typed_grounding = 0;
     const auto &fabric = fpga::Device::current();
     const int radius = std::max(fabric.size_width, fabric.size_height);
-    size_t docking_expansions = full_search_states_per_hop * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
+    constexpr size_t grounding_allowance = full_search_states_per_hop *
+        fpga::ROUTE_DIRECTION_SWITCH_DISTANCE;
+    size_t docking_expansions = grounding_allowance;
+    bool grounding_budget_exhausted = false;
     auto probe_terminal =
         [&](Tile &tile, int dst, bool owned, std::vector<Wire> &terminal)
     {
@@ -2007,7 +2010,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         if (!ground_from(tile, node, owns_arrival, driver_local, terminal))
         {
             if (!docking_expansions)
+            {
+                grounding_budget_exhausted = true;
                 return Result::budget_exhausted;
+            }
             return driver_local || !std::ranges::all_of(targets, within_approach)
                 ? Result::continue_trace : Result::failed;
         }
@@ -2803,6 +2809,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     forward_expansions_left += driver_takeoff_allowance;
     const bool retained_limit_reached = task.fanout && result.budget_exhausted;
+    const bool retained_grounding_exhausted = task.fanout && grounding_budget_exhausted;
     const bool sink_held_by_parent = task.fanout && !result.success &&
         !has_relocation_fallback && router.active_route_request && enclosingRepairUsesDriverFrom(
             router, destinationMoveCluster(*task.to), true);
@@ -2810,12 +2817,17 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const bool immediate_source_only =
         retained_limit_reached && !sink_held_by_parent && !protected_endpoint;
     if (!result.success && placed_grounding != PlacedGrounding::disconnected &&
-        (!result.cancelled || retained_limit_reached) &&
+        (!result.cancelled || retained_limit_reached || retained_grounding_exhausted) &&
+        !result.timed_out &&
         !router.routeStageSearchCancelled() &&
         (!immediate_source_only || !source_nearby_tried))
     {
         if (!source_gathered)
             gather_source_starts();
+        // A second Takeoff starts at the output LOCAL and reaches different
+        // Grounding approaches than the retained branches.
+        if (task.fanout)
+            docking_expansions = grounding_allowance;
         // Bound depth first so one promising exit cannot bury a short detour.
         if (sink_held_by_parent)
             result = trace("source_short_detour", source_starts, source_prefixes,
@@ -8854,6 +8866,14 @@ bool RouteDesign::driverMoving(
                     reverse_near_source_edges += route.source_neighborhood_edges;
                     reverse_probe_calls += route.probe_calls;
                     reverse_tile_visit_rejects += route.tile_visit_reject_count;
+                    if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+                        std::cout << std::format(
+                            "MOVING_TRUNK_TRACE net=\"{}\" target=({},{}) fixed={} original_heading={}"
+                            " occupied_dst={} expanded={} states_used={} probes={} limit={} success={}\n",
+                            task.net_name, target_tile->coord.x, target_tile->coord.y, takeoffs.size(),
+                            original_heading, grounding ? grounding->dst : -1, route.expanded,
+                            route.expansions_used, route.probe_calls, route.expansion_limit_reached,
+                            route.success);
                     if (grounding && debug_source())
                         PNR_LOG1("ROUT", "occupied Grounding trace: tile=({},{}) dst={} "
                                  "expanded={} incoming={} probes={} limit={} success={}",

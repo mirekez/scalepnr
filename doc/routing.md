@@ -91,8 +91,10 @@ points in a Fanout attempt. Each fixed-endpoint approach can spend up to one
 hop's expansion allowance. The scheduled Fanouts stage tries up to 64
 branch and target pairs per attempt before deferral to Moving destinations.
 A Moving connection with fixed endpoints shares the same allowance across its
-Grounding probes. Once an approach exhausts it, the forward search ends and
-the caller can consider its next routing or placement option. Direct terminal
+Grounding probes within its retained tree. Once an approach exhausts it, the
+forward search from those branch points ends. A second Takeoff from the
+driver's existing output has its own Grounding allowance and can still
+complete the Fanout before Moving considers relocation. Direct terminal
 connections are checked before a reverse probe. A recursive input with a
 protected driver and a displaced output with a protected sink use the bounded
 placed forward allowance so the parent can try another placement. A protected
