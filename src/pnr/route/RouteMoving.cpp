@@ -9562,7 +9562,7 @@ bool RouteDesign::driverMoving(
         bool replacement_rejected = false;
         const auto reject_current_route = [&]
         {
-            if (fixed_endpoints && occupied_grounding && !backward_route.takeoff_needs_preemption)
+            if (fixed_endpoints && occupied_grounding)
             {
                 auto cuts = trunkGroundingCuts(*occupied_grounding);
                 if (!grounding_cut_was_rejected(cuts))
@@ -9573,7 +9573,7 @@ bool RouteDesign::driverMoving(
                 rejected.erase(rejected.begin());
             rejected_routes.push_back(std::move(rejected));
         };
-        // Remember an exact refused path and prefer a different occupied Grounding on the next pass.
+        // Prefer a different Grounding after any refused replacement, including a combined Takeoff cut.
         // Called by the in-place and relocated-driver retries after replacement proof fails.
         // Lease the selected backward trunk, after proving any required endpoint cuts.
         // Called by the fixed-placement and relocated-driver branches of driverMoving().

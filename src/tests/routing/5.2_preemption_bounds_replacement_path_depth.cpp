@@ -6,12 +6,12 @@ namespace routing_engines
 void case52()
 {
     using namespace fpga;
-    Mesh mesh(344, 8);
-    constexpr Coord driver{2, 4}, branch{4, 4}, cut_landing{5, 4};
-    constexpr Coord corridor{6, 4}, alternate{6, 3}, receiver{337, 4};
+    Mesh mesh(344, 2);
+    constexpr Coord driver{2, 1}, branch{4, 1}, cut_landing{5, 1};
+    constexpr Coord corridor{6, 1}, alternate{6, 0}, receiver{337, 1};
     constexpr int corridor_dst = 94, disconnected_dst = 177;
     constexpr int first_joint = 181, last_joint = 190;
-    auto requester = connection(mesh, branch, {10, 4});
+    auto requester = connection(mesh, branch, {10, 1});
     auto victim = connection(mesh, driver, receiver);
     const auto original = mesh.line({driver, branch, cut_landing, receiver});
     const auto proposed = mesh.line({branch, cut_landing, requester.to->coord});
