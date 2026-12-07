@@ -77,7 +77,7 @@ bool mayFeedTakeoffSource(const BackwardResolveSource &source, const fpga::Tile 
 
 bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, int dst,
                           BackwardResolveIndex &index, RouteSearchBudget *budget,
-                          bool free_only)
+                          bool free_only, const RouteOvershoot &overshoot)
 {
     const auto &trace = index.shared_cache ? index.shared_cache->trace : index.trace;
     if (!trace.complete_local_topology || &driver == &anchor)
@@ -92,7 +92,8 @@ bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, in
     return sources && std::ranges::any_of(*sources, [&](const auto &source)
     {
         return source.tile &&
-               (!free_only || !jumpOvershootsTarget(driver.coord, source.tile->coord, anchor.coord)) &&
+               (!free_only || !overshoot.rejects(driver.coord, driver.coord,
+                                                  source.tile->coord, anchor.coord)) &&
                mayFeedTakeoffSource(source, driver, index, budget);
     });
 }
@@ -286,8 +287,8 @@ bool TraceRouteBackward::tryBlockedTakeoff(
     {
         auto &tile = *source->tile;
         if (fixed_driver_position &&
-            (jumpOvershootsTarget(ingress.tile->coord, tile.coord, *fixed_driver_position) ||
-             jumpOvershootsTarget(arrival_tile.coord, tile.coord, *fixed_driver_position)))
+            overshoot.rejects(ingress.tile->coord, arrival_tile.coord, tile.coord,
+                              *fixed_driver_position))
             continue;
         if (placement_bounds)
         {
@@ -381,7 +382,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             const RouteSearchBudget::Pause pause{root_budget};
             const bool joined = fastSearchToTakeoffAnchor(
                 *driver.tile, driver.output_locals, anchor, dst, result.fragments,
-                remaining, docking->search_cancel, preempt, accept_prefix, &index);
+                remaining, docking->search_cancel, preempt, accept_prefix, &index, overshoot);
             const size_t used = allowance - remaining;
             *approach_work -= used;
             remaining_expansions -= used;
@@ -475,14 +476,21 @@ bool TraceRouteBackward::RetainedBounds::contains(fpga::Coord anchor) const
 // Check whether the exact retained origin can supply the complete suffix within the allowed corridor.
 // Called by TraceRouteBackward::next() before accepting the retained route.
 
-static bool crossesFixedSinkTooFar(fpga::Coord from, fpga::Coord to, fpga::Coord sink)
+static bool crossesFixedSinkTooFar(fpga::Coord from, fpga::Coord to, fpga::Coord sink,
+                                  const RouteOvershoot &overshoot)
 {
-    const auto crosses = [](int start, int end, int target)
+    const auto crosses = [](int start, int end, int target, int allowance)
     {
-        return (start < target && end > target + route_overshoot_tiles) ||
-               (start > target && end < target - route_overshoot_tiles);
+        return (start < target && end > target + allowance) ||
+               (start > target && end < target - allowance);
     };
-    return crosses(from.x, to.x, sink.x) || crosses(from.y, to.y, sink.y);
+    const bool rejected = crosses(from.x, to.x, sink.x, overshoot.tiles) ||
+                          crosses(from.y, to.y, sink.y, overshoot.tiles);
+    if (rejected && overshoot.wider_landing_seen && !*overshoot.wider_landing_seen &&
+        !crosses(from.x, to.x, sink.x, held_route_overshoot_tiles) &&
+        !crosses(from.y, to.y, sink.y, held_route_overshoot_tiles))
+        *overshoot.wider_landing_seen = true;
+    return rejected;
 }
 // Recognize a forward JUMP that crosses the fixed input and goes too far on the other side.
 // Called by TraceRouteBackward::next() during Moving Trunks, including the unplaced driver search.
@@ -560,7 +568,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             return driver.tile && withinSearchWindow(arrival_tile.coord, driver.tile->coord,
                          fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) &&
                    mayFeedTakeoffAnchor(*driver.tile, arrival_tile, arrival_dst, index,
-                                        root_budget, !docking->fixed_takeoff_preemption);
+                                        root_budget, !docking->fixed_takeoff_preemption, overshoot);
         });
         if (can_join && !RouteSearchBudget::expired(root_budget) &&
             tryForwardJoin(arrival_tile, arrival_dst, result, ingress, remaining_expansions,
@@ -589,6 +597,10 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         return stopped || RouteSearchBudget::expired(root_budget);
     };
     const fpga::Coord destination = fixed_driver_position.value_or(source_hint);
+    // A typed Grounding ingress can start away from the held sink Crossbar.
+    const fpga::Coord route_origin = overshoot.held_sink.value_or(ingress.tile->coord);
+    RouteOvershoot transit_overshoot = overshoot;
+    transit_overshoot.held_sink.reset();
     RouteSearchBudget *probe_parent_budget =
         engine == RouteSearchEngine::moving_trunk ? root_budget : nullptr;
     const auto follow = [&](CrossbarTransit transit, size_t limit, bool &pass_cutoff)
@@ -610,11 +622,10 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                            << " busy=" << tile.cb.src_busy.nodes.testBit(source->src)
                            << " tile_visits=" << static_cast<int>(RouteTileVisit::visits(tile)) << '\n';
             if ((!fixed_driver_tiles.empty() || fixed_driver_position) &&
-                (jumpOvershootsTarget(ingress.tile->coord, tile.coord, destination) ||
-                 jumpOvershootsTarget(arrival_tile.coord, tile.coord, destination)))
+                transit_overshoot.rejects(route_origin, arrival_tile.coord, tile.coord, destination))
                 continue;
             if (engine == RouteSearchEngine::moving_trunk &&
-                crossesFixedSinkTooFar(tile.coord, arrival_tile.coord, ingress.tile->coord))
+                crossesFixedSinkTooFar(tile.coord, arrival_tile.coord, route_origin, transit_overshoot))
                 continue;
             RetainedBounds predecessor_bounds{};
             if (retained_bounds)
@@ -1038,7 +1049,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     const BackwardTerminalIngress *grounding,
     const NodeMask &reserved_terminal_joints,
     size_t *takeoff_work_left, const TakeoffPathAccept &accept_route, size_t *moving_work_left,
-    std::optional<fpga::Coord> fixed_driver_position)
+    std::optional<fpga::Coord> fixed_driver_position, RouteOvershoot overshoot)
 {
     RouteEndpoints docking;
     docking.placement_allowed = placement_allowed;
@@ -1051,6 +1062,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     trace.docking = &docking;
     trace.fixed_driver_tiles = fixed_driver_tiles;
     trace.fixed_driver_position = fixed_driver_position;
+    trace.overshoot = overshoot;
     trace.accept_route = accept_route ? &accept_route : nullptr;
     trace.moving_work_left = moving_work_left;
     trace.engine = engine;

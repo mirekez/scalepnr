@@ -772,7 +772,8 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            const BackwardTakeoffCancel *cancel = nullptr,
                            const FixedTakeoffPreemptionProbe &occupied_takeoff = {},
                            const TakeoffPathAccept &accept_prefix = {},
-                           BackwardResolveIndex *incoming = nullptr);
+                           BackwardResolveIndex *incoming = nullptr,
+                           RouteOvershoot overshoot = {});
 
 // Exact physical predecessors for the numeric reverse trace.
 // Called by RouteEndpoints::TerminalSearch::enter() and RouteDesign::repairTaskGapsImpl(), with calls in

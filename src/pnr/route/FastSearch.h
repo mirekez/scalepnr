@@ -366,10 +366,23 @@ bool visitBackwardTransit(const fpga::CBType &type, const BackwardCrossbarMasks 
 size_t fastSearchStep(fpga::Coord from, fpga::Coord destination);
 
 inline constexpr int route_overshoot_tiles = 5;
+inline constexpr int held_route_overshoot_tiles = 7;
 
-// Check a resolved JUMP against the five-tile overshoot allowance on each axis.
+// Check a resolved JUMP against an overshoot allowance on each axis.
 // Called by both fast traces and GAP Repair when following a JUMP in search order.
-bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destination);
+bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destination,
+                         int overshoot_tiles = route_overshoot_tiles);
+
+// Carry held-route bounds and report when the wider corridor can admit a rejected JUMP.
+// Used by TraceRouteBackward and its forward Takeoff join.
+struct RouteOvershoot
+{
+    int tiles = route_overshoot_tiles;
+    bool *wider_landing_seen = nullptr;
+    std::optional<fpga::Coord> held_sink;
+
+    bool rejects(fpga::Coord root, fpga::Coord from, fpga::Coord to, fpga::Coord target) const;
+};
 
 // Read the free SRCs reachable from a connected DST for Fanout branch selection.
 // Called by RouteFanouts.cpp.

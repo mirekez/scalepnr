@@ -23,8 +23,8 @@ Checks
 - Preserve the completed sibling branch.
 - Check that ordinary routing does not preempt a foreign owner.
 - Keep the stationary drivers and load fixed in the open control.
-- Use the corresponding closed or open case to distinguish feasibility.
+- Return a failed receiver input to the enclosing move in the closed control.
 
 History
 
-- Changed completion checks to follow blocking incident routing.
+- Verify blocking incident routing and report closed probes to their enclosing move.

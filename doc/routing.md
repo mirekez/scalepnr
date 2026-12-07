@@ -59,6 +59,9 @@ already reached by the first direction.
   share an allowance across the connection's Grounding attempts. Keep the
   ordinary allowance for the first free pass and reserve another when
   occupied Takeoff is eligible.
+  If a held connection fails within five Tiles of overshoot and the trace
+  encountered a JUMP that fits within seven, try one free search with
+  seven Tiles of overshoot before rejecting the held connection.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. A driver with a completed
   tree first tries the new connection from its current placement. The relocation

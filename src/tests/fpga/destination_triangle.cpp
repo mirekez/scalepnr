@@ -231,6 +231,7 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;
   std::ostringstream trace;
   bool done=false,moved=false,failed_after_cut=false;
+  pnr::RouteDesign::MovingConnectionFailure parent_failure;
   {
     std::vector<rtl::Net*> nets;for(auto& net:f.parent->nets)nets.push_back(&net);
     pnr::RouteCongestionTrace capture(task.net_name,source_moving?"source_triangle":"destination_triangle",nets,&trace);
@@ -238,7 +239,8 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
     {
         done = source_moving
             ? router.moveUnfinishedTrunk(task, &affected, &reason, nullptr, &moved)
-            : router.moveUnfinishedCell(task, &affected, &task, &reason);
+            : router.moveUnfinishedCell(task, &affected, &task, &reason,
+                                        false, nullptr, open ? nullptr : &parent_failure);
     }
 
     catch (const std::runtime_error &error)
@@ -259,7 +261,9 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
       require(failed_after_cut && router.route_stage_failed,
               "closed source triangle did not end Moving Trunks");
     else
-      require(!router.route_stage_failed && reason.starts_with("recursive input "),
+      require(!router.route_stage_failed && reason.starts_with("recursive input ") &&
+                  parent_failure.published_move && parent_failure.task &&
+                  parent_failure.task->net == other && parent_failure.task->to == receiver,
               "closed destination triangle did not reject the current move: "+reason);
   }
   if(source_moving)require(moved,"source triangle did not attempt the reachable candidate");
@@ -305,8 +309,8 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   // input-proof search while selecting placement candidates.
   require(work==0,"Moving performed a removed input-reachability proof");
 }
-// Verify incident connections after moving a source or a destination in a three-cell route.
-// Used by the source and destination triangle family regressions.
+// Check incident connections after a move and report a disconnected input to its caller.
+// Called by the source and destination triangle family regressions in grounding_preemption.
 
 void destination_triangle_family_regression(int family,bool open) {run_moving_triangle(family,open,false);}
 void destination_triangle_regression(bool open) {destination_triangle_family_regression(0,open);}

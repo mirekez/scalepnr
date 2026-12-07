@@ -476,20 +476,41 @@ size_t fastSearchStep(fpga::Coord from, fpga::Coord destination)
     return std::max<size_t>(1, distance + (distance + 1) / 2);
 }
 
-bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destination)
+bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destination,
+                         int overshoot_tiles)
 {
     if (destination.x < 0 || destination.y < 0)
         return false;
     const auto goes_too_far = [&](int start, int end, int aim)
     {
-        return end < std::min(start, aim) - route_overshoot_tiles ||
-               end > std::max(start, aim) + route_overshoot_tiles;
+        return end < std::min(start, aim) - overshoot_tiles ||
+               end > std::max(start, aim) + overshoot_tiles;
     };
     return goes_too_far(from.x, to.x, destination.x) ||
            goes_too_far(from.y, to.y, destination.y);
 }
-// Reject a JUMP more than five Tiles past the start or target on either axis.
+// Reject a JUMP past the configured allowance from the start or target on either axis.
 // Called by forward and backward traces, endpoint joins and preemption replacement search.
+
+bool RouteOvershoot::rejects(fpga::Coord root, fpga::Coord from, fpga::Coord to,
+                             fpga::Coord target) const
+{
+    const auto outside = [&](int limit)
+    {
+        return jumpOvershootsTarget(root, to, target, limit) ||
+               jumpOvershootsTarget(from, to, target, limit) ||
+               (held_sink && jumpOvershootsTarget(root, to, *held_sink, limit));
+    };
+    // Apply the same bounds when deciding whether a wider retry can help.
+    // Called for the active allowance and the optional wider retry.
+    if (!outside(tiles))
+        return false;
+    if (wider_landing_seen && !*wider_landing_seen && !outside(held_route_overshoot_tiles))
+        *wider_landing_seen = true;
+    return true;
+}
+// Keep resolved JUMPs within the root and hop bounds, plus the held endpoints when joining.
+// Called by TraceRouteForward::next(), TraceRouteBackward::next() and mayFeedTakeoffAnchor().
 
 // Reopen a bounded root at increasing depths while sharing its remaining states and time.
 // Called by TraceRouteForward::run(), TraceRouteBackward::IngressVisitor and GAP fastSearch().

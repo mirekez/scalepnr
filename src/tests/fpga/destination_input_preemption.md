@@ -18,7 +18,7 @@ Checks
 - Require the exact bypass to be installed when Moving returns.
 - Verify the preserved transit Takeoff and Grounding alongside the requester.
 - Audit the relocated and stationary endpoints against their live routes.
-- Use the topology control to distinguish an available path from a cut.
+- Return the disconnected independent input to the enclosing move without cutting its owner.
 - Exercise the ordinary completed transit eligibility checks.
 - Preserve stationary endpoint placements in the open control.
 - Check the route and lease registries for orphan or conflicting owners.
@@ -27,4 +27,4 @@ Checks
 
 History
 
-- Match the exact physical JUMP in either wire representation.
+- Keep the closed probe nested and match the bypass JUMP in either wire representation.

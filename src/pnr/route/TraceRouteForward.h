@@ -110,6 +110,7 @@ struct TraceRouteForward
     RouteDiagnostic *diagnostic = nullptr;
     size_t max_expansions = 1000000;
     size_t max_hops = std::numeric_limits<size_t>::max();
+    RouteOvershoot overshoot;
     const fpga::Tile *join_tile = nullptr;
     int join_dst = -1;
     BackwardResolveIndex *join_incoming = nullptr;
