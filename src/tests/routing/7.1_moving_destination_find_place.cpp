@@ -148,6 +148,44 @@ static void checkPlacedSinkTriesOtherExitsBeforeDeepening()
 // Called by case71().
 // Each Tile in the detour has distinct physical lanes that cause repeated downstream work.
 
+static void checkPlacementTriesOtherExitsBeforeDeepening()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{1, 4}, old{4, 4}, selected{3, 6};
+    auto task = connection(mesh, source, old);
+    task.from->outline.fixed = true;
+    mesh.packable(selected);
+    const auto expected = mesh.line({source, {1, 5}, selected});
+
+    constexpr int alternate = 40;
+    constexpr Coord detour[]{{2, 4}, {2, 3}, {3, 3}, {4, 3}, {5, 3}, {6, 3},
+                             {6, 4}, {6, 5}, {5, 5}, {4, 5}, {4, 6}, {5, 6}};
+    mesh.jump(source, detour[0], output_local, alternate, 0, true);
+    for (size_t i = 1; i < std::size(detour); ++i)
+        for (int arrival : {alternate, alternate + 1})
+        {
+            mesh.jump(detour[i - 1], detour[i], arrival, alternate);
+            mesh.jump(detour[i - 1], detour[i], arrival, alternate + 1, 1);
+        }
+    for (int arrival : {alternate, alternate + 1})
+        mesh.arc(detour[std::size(detour) - 1], CB_NODE_DST, arrival, CB_NODE_LOCAL, 180);
+    mesh.finalize();
+
+    mesh.router.moving_stage = true;
+    const auto before = work(Engine::moving_destination);
+    std::string reason;
+    require(mesh.router.moveUnfinishedCell(task, nullptr, &task, &reason), reason);
+    require(task.to->coord == selected, "Moving skipped the placeable sink on the later exit");
+    require(work(Engine::moving_destination) - before <= 128,
+            "the placement search exhausted the first exit before trying the short alternative");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Find a short route to a packable sink before following the first exit's deep detours.
+// Called by case71().
+// Each detour Tile needs separate physical lanes to reproduce the depth-first work.
+
 // Reach the only routable sink position, which is on the original resource Tile.
 // Called by case71() to check a forward move between two physical input mappings.
 static void checkMovingTriesAnotherPositionOnOriginalTile()
@@ -184,6 +222,7 @@ void case71()
     checkGroundingThroughReconvergingCrossbar();
     checkPlacedSinkReroutesTrigger();
     checkPlacedSinkTriesOtherExitsBeforeDeepening();
+    checkPlacementTriesOtherExitsBeforeDeepening();
     checkMovingTriesAnotherPositionOnOriginalTile();
     Mesh m;
     const Coord source{0, 3}, branch{2, 3}, trunk_sink{2, 6};

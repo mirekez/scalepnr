@@ -234,8 +234,8 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
                     reached_limit, false, first_landing_work, placement_bounds);
     };
     // Start a forward pass with the same root budget and active arrival.
-    // Called at each hop limit for a Takeoff join or a fixed target searched forward.
-    if (join_tile || (!docking->terminal_tiles.empty() && !docking->approach))
+    // Called at each hop limit for a Takeoff join, placement scan or fixed target searched forward.
+    if (join_tile || placement_bounds || (!docking->terminal_tiles.empty() && !docking->approach))
         iterativeFastSearch(tile->coord, depth_target, limit, trace_root,
             [&] { return cancelled || RouteSearchBudget::expired(&budget); });
     else
@@ -263,7 +263,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Start a forward trace with one root budget and staged hop limits for fixed targets searched entirely forward.
+// Start a forward trace with one root budget and staged hop limits for placement or an exact target.
 // Called by routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 
