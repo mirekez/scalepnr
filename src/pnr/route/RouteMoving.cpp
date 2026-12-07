@@ -2169,8 +2169,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         // Called by TraceRouteForward::finishApproach() during the deeper placed trace.
         const bool single_driver_takeoff = starts.size() == 1 && starts_at_driver_outputs;
         const bool placed_takeoff = has_relocation_fallback && !protected_endpoint && single_driver_takeoff;
+        const bool nested_trunk_before_relocation = !task.fanout &&
+            router.route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX &&
+            router.active_route_request && router.active_route_request->previous &&
+            (forward_probe == MovingForwardProbe::before_endpoint_relocation ||
+             forward_probe == MovingForwardProbe::after_placed_driver_probe);
         const bool remote_relocatable_start = !starts.empty() &&
-            (relocating_fanout || (top_level_trunk && placed_takeoff)) &&
+            (relocating_fanout ||
+             (placed_takeoff && (top_level_trunk || nested_trunk_before_relocation))) &&
             (single_driver_takeoff || !starts_at_driver_outputs) &&
             std::ranges::none_of(starts, [&](const auto &start)
             {
@@ -2363,7 +2369,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                      traced.success, traced.cancelled);
         return traced;
     };
-    // Try immediate Grounding and limit each departure, including remote driver probes before relocation.
+    // Try immediate Grounding and bound remote placed probes before driver relocation, including nested Trunks.
     // Called for the retained tree, the driver Takeoff and post-cut retries in traceMovingConnection().
 
     bool suffix_leased = false;
