@@ -140,6 +140,55 @@ void checkReplacementTriesShortRouteBeforeDeepening()
 // Called by case33() to exercise the replacement proof's first depth pass.
 // The long path needs a separate physical JUMP for every Tile it visits.
 
+void checkReplacementWithBothSinksOnOneCrossbar(bool has_bypass)
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord requester_at{1, 4}, sink{8, 4};
+    constexpr Coord owner_at{4, 7}, prefix{5, 6}, bypass_at{7, 6};
+    constexpr int request_dst = 41, owner_dst = 42, bypass_dst = 43, joint = 63;
+    auto request = connection(mesh, requester_at, sink);
+    Route requested{mesh.pin(requester_at, output_local, true),
+                    mesh.jump(requester_at, sink, output_local, request_dst, 0, true)};
+    mesh.ground(requested, sink, request_dst, input_local, joint);
+
+    auto &owner = mesh.cell(owner_at, "other_driver", {{"O", true}});
+    auto &load = mesh.cell(sink, "other_input", {{"I1", false}});
+    auto &net = mesh.net(owner, "O", load, "I1", "other_connection");
+    const auto victim = mesh.task(net, owner, load, "I1");
+    Route original{mesh.pin(owner_at, output_local, true),
+                   mesh.jump(owner_at, prefix, output_local, landing_node, 0, true),
+                   mesh.jump(prefix, sink, landing_node, owner_dst)};
+    mesh.ground(original, sink, owner_dst, secondary_local, joint);
+
+    Route replacement;
+    if (has_bypass)
+    {
+        replacement = {original[0], original[1],
+                       mesh.jump(prefix, bypass_at, landing_node),
+                       mesh.jump(bypass_at, sink, landing_node, bypass_dst)};
+        mesh.ground(replacement, sink, bypass_dst, secondary_local);
+    }
+    mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I0", 7}].setBit(background_input);
+    mesh.finalize();
+    mesh.store(victim, original);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_preemption_enabled = true;
+    std::string reason;
+    const bool complete = router.routeWithDriverMoving(request, nullptr, &reason,
+        nullptr, nullptr, nullptr, nullptr, /*fixed_endpoints=*/true);
+    require(complete == has_bypass, "unexpected same-Crossbar Grounding proof result: " + reason);
+    if (complete)
+        expectPath(mesh.route(request), requested);
+    expectPath(mesh.route(victim), has_bypass ? replacement : original);
+    require(router.pending_route_todo.empty(), "the other input was queued for routing");
+    mesh.audit();
+}
+// Share a Crossbar between unrelated input pins only after proving the owner's alternate Grounding.
+// Called by case33() with and without a path to the owner's existing pin.
+
 // Check that an occupied Takeoff outside Grounding range ends the fast trace at that start.
 // Used by case33() for the out-of-range route.
 void checkExhaustionOutsideGroundingWindow()
@@ -176,6 +225,8 @@ void case33()
     checkUnprovedVictimPreservesBothRoutes();
     checkShortReplacementBeforeDeepDetour();
     checkReplacementTriesShortRouteBeforeDeepening();
+    checkReplacementWithBothSinksOnOneCrossbar(true);
+    checkReplacementWithBothSinksOnOneCrossbar(false);
     checkExhaustionOutsideGroundingWindow();
 }
 
