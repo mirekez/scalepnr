@@ -75,7 +75,8 @@ bool mayFeedTakeoffSource(const BackwardResolveSource &source, const fpga::Tile 
 // Called by mayFeedTakeoffAnchor() for each immediate predecessor SRC.
 
 bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, int dst,
-                          BackwardResolveIndex &index, RouteSearchBudget *budget)
+                          BackwardResolveIndex &index, RouteSearchBudget *budget,
+                          bool free_only)
 {
     const auto &trace = index.shared_cache ? index.shared_cache->trace : index.trace;
     if (!trace.complete_local_topology || &driver == &anchor)
@@ -89,10 +90,12 @@ bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, in
     const auto *sources = resolveBackwardSources(index, {at.x, at.y, dst}, true);
     return sources && std::ranges::any_of(*sources, [&](const auto &source)
     {
-        return mayFeedTakeoffSource(source, driver, index, budget);
+        return source.tile &&
+               (!free_only || !jumpOvershootsTarget(driver.coord, source.tile->coord, anchor.coord)) &&
+               mayFeedTakeoffSource(source, driver, index, budget);
     });
 }
-// Reject an exact DST anchor only when every possible physical ingress is disconnected.
+// Check whether an exact DST has an ingress inside the applicable Takeoff bounds.
 // Called by TraceRouteBackward::next() at the direction switch.
 
 } // namespace
@@ -441,7 +444,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         {
             return driver.tile && withinSearchWindow(arrival_tile.coord, driver.tile->coord,
                          fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) &&
-                   mayFeedTakeoffAnchor(*driver.tile, arrival_tile, arrival_dst, index, root_budget);
+                   mayFeedTakeoffAnchor(*driver.tile, arrival_tile, arrival_dst, index,
+                                        root_budget, !docking->fixed_takeoff_preemption);
         });
         if (can_join && !RouteSearchBudget::expired(root_budget) &&
             tryForwardJoin(arrival_tile, arrival_dst, result, ingress, remaining_expansions,

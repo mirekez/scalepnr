@@ -182,9 +182,72 @@ static void checkDisconnectedIngressSources()
 // Called by case46() for a held driver reached through LOCAL transit.
 // Each decoy uses a distinct physical lane and arrives at a different DST.
 
+static void checkTwoJumpsBeforeDeepDetour()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{6, 6}, relay{3, 3}, anchor{2, 2};
+    constexpr int decoy_dst = 90;
+    constexpr size_t state_limit = 8;
+    constexpr std::array detour{Coord{5, 5}, Coord{4, 5}, Coord{4, 4},
+        Coord{3, 4}, Coord{3, 3}, Coord{2, 3}};
+    mesh.jump(driver, detour.front(), output_local, decoy_dst, 0, true);
+    for (size_t i = 1; i < detour.size(); ++i)
+        for (int arrival : {decoy_dst, decoy_dst + 1})
+        {
+            mesh.jump(detour[i - 1], detour[i], arrival, decoy_dst);
+            mesh.jump(detour[i - 1], detour[i], arrival, decoy_dst + 1, 1);
+        }
+    Route expected = mesh.line({driver, relay, anchor});
+    mesh.finalize();
+
+    Route prefix;
+    size_t remaining = state_limit;
+    const bool joined = pnr::fastSearchToTakeoffAnchor(mesh.tile(driver),
+        NodeMask{0, 1} << output_local, mesh.tile(anchor), landing_node, prefix, remaining);
+    require(joined, "a deeper same-angle detour exhausted the exact two-JUMP Takeoff");
+    prefix.push_back(expected.back());
+    expectPath(prefix, expected);
+    mesh.audit();
+}
+// Find an exact two-JUMP Takeoff before following a shorter initial departure into a deep detour.
+// Called by case46() with a state allowance shared across both choices.
+// Each decoy JUMP has two physical lanes with distinct landing nodes.
+
+static void checkPredecessorOutsideTakeoffBounds()
+{
+    using namespace fpga;
+    Mesh mesh(16, 10);
+    constexpr Coord driver{7, 4}, predecessor{1, 4}, anchor{8, 4}, sink{13, 4};
+    constexpr int decoy_dst = 2, predecessor_dst = 34, unmapped_local = 180;
+    mesh.jump({0, 4}, predecessor, unmapped_local, predecessor_dst, 1, true);
+    mesh.jump(predecessor, anchor, predecessor_dst, decoy_dst, 1);
+    mesh.jump(anchor, sink, decoy_dst, decoy_dst, 1);
+    mesh.arc(sink, CB_NODE_DST, decoy_dst, CB_NODE_LOCAL, input_local);
+    const auto expected = mesh.line({driver, anchor, sink});
+    mesh.finalize();
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 16);
+    const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
+    const auto before = work(Engine::forward_join);
+    const auto result = pnr::traceBackwardToTakeoff(
+        mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
+        nullptr, nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1});
+    const auto expansions = work(Engine::forward_join) - before;
+    require(result.success && result.used_fixed_takeoff, "the in-bounds Takeoff did not reach the sink");
+    require(expansions == 2, "Takeoff expanded the out-of-bounds predecessor: " +
+        std::to_string(expansions) + " forward states");
+    expectPath(result.fragments, expected);
+    mesh.audit();
+}
+// Reject an anchor whose only physical predecessor lies beyond the forward search bounds.
+// Called by case46() before joining the adjacent anchor with a viable predecessor.
+
 void case46()
 {
     checkExactJumpBeforeShorterExits();
+    checkPredecessorOutsideTakeoffBounds();
+    checkTwoJumpsBeforeDeepDetour();
     using namespace fpga;
     Mesh mesh;
     const Coord source{2, 4}, relay{5, 4}, sink{8, 4};
