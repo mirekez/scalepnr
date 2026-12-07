@@ -1,6 +1,11 @@
 #include "Mesh.h"
+#include "on_return.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <iostream>
+#include <optional>
+#include <sstream>
 
 namespace routing_engines
 {
@@ -53,14 +58,48 @@ static void checkRejectedReplacement(bool same_placement)
     router.route_preemption_enabled = true;
     std::string reason;
     pnr::RouteDesign::MovingConnectionFailure parent;
-    const bool complete = same_placement
-        ? router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr, &parent)
-        : router.moveUnfinishedTrunk(task, nullptr, &reason);
+    std::ostringstream profile;
+    bool complete;
+    if (same_placement)
+        complete = router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr, &parent);
+    else
+    {
+        const char *previous = std::getenv("SCALEPNR_PROFILE_TASK_NET");
+        const auto previous_filter = previous ? std::optional<std::string>{previous} : std::nullopt;
+        auto *previous_stream = std::cout.rdbuf(profile.rdbuf());
+        const on_return restore{[&]
+        {
+            std::cout.rdbuf(previous_stream);
+            if (previous_filter)
+                setenv("SCALEPNR_PROFILE_TASK_NET", previous_filter->c_str(), 1);
+            else
+                unsetenv("SCALEPNR_PROFILE_TASK_NET");
+        }};
+        setenv("SCALEPNR_PROFILE_TASK_NET", task.net_name.c_str(), 1);
+        complete = router.moveUnfinishedTrunk(task, nullptr, &reason);
+    }
     require(complete, reason);
     require(driver.coord == second && load.coord == sink && router.routeTaskIsComplete(task),
             "Moving Trunks did not continue to the available driver placement");
     if (same_placement)
         require(driver.pos == 3, "a replacement refusal displaced a driver that had another path in the same slot");
+    else
+    {
+        constexpr std::string_view count = "scan_work_left=";
+        std::vector<size_t> remaining;
+        std::istringstream lines(profile.str());
+        for (std::string line; std::getline(lines, line);)
+        {
+            if (!line.starts_with("MOVING_TRUNK_TRACE ") ||
+                !line.contains(" fixed=1 original_heading=false scan=free "))
+                continue;
+            const auto field = line.find(count);
+            require(field != std::string::npos, "fixed Takeoff did not report its work allowance");
+            remaining.push_back(std::stoull(line.substr(field + count.size())));
+        }
+        require(remaining.size() >= 2 && remaining.back() < remaining.front(),
+                "the next driver placement renewed the fixed route search allowance");
+    }
     require(std::ranges::any_of(router.failure_decisions, [](const std::string &decision)
             { return decision.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
                      decision.contains("resource=(3,4)/3"); }),
@@ -73,6 +112,7 @@ static void checkRejectedReplacement(bool same_placement)
 }
 // Continue Moving Trunks past a rejected victim replacement and verify every resulting lease.
 // Called by case818() with the next Takeoff available at the same or a different placement.
+// Each fixed-placement trace reports its share of the remaining search allowance.
 
 void case818()
 {

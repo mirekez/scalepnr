@@ -126,6 +126,9 @@ A Moving connection with fixed endpoints shares the same allowance across its
 Grounding probes within its retained tree. Once an approach exhausts it, the
 forward search from those branch points ends. An eligible occupied Grounding
 proof can use the states reserved for it after the free probes spend their share.
+A free DST followed by an occupied Grounding JOINT can also trace back through
+free JUMPs and typed Crossbar arcs to a retained branch. The branch and every
+displaced owner's complete route are proved before the JOINT is reassigned.
 A second Takeoff from the
 driver's existing output has its own Grounding allowance and can still
 complete the Fanout before Moving considers relocation. Each first landing
@@ -291,7 +294,9 @@ and continue searching from the same placements. Skip the complete rejected
 path and charge the new search to the remaining held Takeoff allowance.
 If a recursive input holds its sink in place, a newly packed driver also tries
 other paths from its selected placement before trying another placement. The
-retries use the remaining placement scan allowance.
+placement scan and fixed retrace each keep their own free and occupied
+search allowances across driver placements for the same sink. A new sink
+placement starts new allowances because it exposes different Grounding.
 
 ### Work and failure
 

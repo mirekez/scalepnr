@@ -31,13 +31,21 @@ static void addExpensiveLanding(Mesh &mesh, int from, bool from_local)
 // Called by checkDriverTakeoffs() and checkRetainedTakeoffs().
 // Each lane needs its own resolved JUMP and landing DST in the fixture.
 
-static void checkDriverTakeoffs(bool nested)
+static void checkDriverTakeoffs(bool nested, bool multiple_outputs = false)
 {
     using namespace fpga;
     Mesh mesh(30, 12);
     constexpr Coord source{4, 3}, sink{24, 9};
+    constexpr int second_output = 18;
     auto task = connection(mesh, source, sink);
-    const Route expected = mesh.line({source, {4, 4}, {10, 5}, {16, 6}, {22, 7}, sink});
+    if (multiple_outputs)
+    {
+        auto &tile = mesh.tile(source);
+        auto &pins = const_cast<TileType &>(*tile.tile_type).pin_map;
+        pins.output_nodes[tile.getNodeNum("LUT6", "O", task.from->pos)].setBit(second_output);
+    }
+    const Route expected = mesh.line({source, {4, 4}, {10, 5}, {16, 6}, {22, 7}, sink},
+                                    multiple_outputs ? second_output : output_local);
     addExpensiveLanding(mesh, output_local, true);
     mesh.finalize();
 
@@ -61,7 +69,7 @@ static void checkDriverTakeoffs(bool nested)
     mesh.audit();
 }
 // Require a later Takeoff to get search work in the selected Moving Trunks context.
-// Called by case816() for the scheduled trunk and for its recursively routed counterpart.
+// Called by case816() for scheduled and nested trunks with one or more mapped output LOCALs.
 
 static void checkRetainedTakeoffs()
 {
@@ -104,6 +112,7 @@ void case816()
 {
     checkDriverTakeoffs(false);
     checkDriverTakeoffs(true);
+    checkDriverTakeoffs(true, true);
     checkRetainedTakeoffs();
 }
 // Exercise the same Takeoff limit on driver outputs and retained branches.
