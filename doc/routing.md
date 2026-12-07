@@ -67,6 +67,8 @@ already reached by the first direction.
   2,000-state search before retrying with the normal root allowance. The free
   and occupied scans each stop opening new search roots after spending their
   own placement scan allowance.
+  When an unfixed sink needs more than one JUMP, give each start an initial
+  search allowance divided across its first landings before the full pass.
   An unbound Fanout already
   scheduled in Moving destinations follows that queue when only its
   driver moves. A failed ordinary connection

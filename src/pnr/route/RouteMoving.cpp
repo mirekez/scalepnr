@@ -5322,19 +5322,33 @@ bool RouteDesign::sinkMoving(
             auto trace_anchors = [&](const RouteStartNodes &starts,
                                      size_t first = 0)
             {
-                const auto run = [&](size_t hops, Coord trace_aim)
+                const auto run = [&](size_t hops, Coord trace_aim, size_t expansion_limit = 0,
+                                     size_t first_landing_work = full_search_states_per_hop)
                 {
                     return routeForwardToPlacement(
-                        starts, docking, 0, decisions, observe, trace_aim,
+                        starts, docking, expansion_limit, decisions, observe, trace_aim,
                         nullptr, replay_failed_candidates ? &replay_deadends : nullptr,
                         [&](size_t index)
                         {
                             return &starts == &source_starts
                                        ? 0 : branch_prefixes[first + index].size();
-                        }, RouteSearchEngine::moving_destination, hops, false, full_search_states_per_hop);
+                        }, RouteSearchEngine::moving_destination, hops, false, first_landing_work);
                 };
-                // Give each angle-ranked first landing one hop's allowance before trying the next.
-                // Called by the immediate and deep scans in trace_anchors().
+                // Trace all starts with independent root and first-landing allowances.
+                // Called by the immediate, bounded, and full scans in trace_anchors().
+
+                const auto count_work = [](TraceRouteForward &trace, const TraceRouteForward &previous)
+                {
+                    trace.expansions_used += previous.expansions_used;
+                    trace.expanded += previous.expanded;
+                    trace.edge_checks += previous.edge_checks;
+                    trace.tile_visit_rejects += previous.tile_visit_rejects;
+                    trace.failed_states += previous.failed_states;
+                    trace.failure_cache_hits += previous.failure_cache_hits;
+                    trace.snapshot_lookup_checks += previous.snapshot_lookup_checks;
+                };
+                // Record completed work across passes while keeping the selected route's result.
+                // Called by the bounded, full, and alternate-heading passes in trace_anchors().
 
                 TraceRouteForward nearby;
                 // A single LOCAL or retained DST can have several free exits.
@@ -5348,30 +5362,32 @@ bool RouteDesign::sinkMoving(
                         return nearby;
                 }
 
+                if (!fixed_sink && nearby.expansions_used > starts.size() + 1)
+                {
+                    // Give the reachable first landings a turn before spending full work on any one start.
+                    constexpr size_t initial_work = 2 * full_search_states_per_hop;
+                    const size_t average_states = nearby.expansions_used / starts.size();
+                    const size_t landing_work = std::clamp(initial_work / average_states,
+                        size_t{1}, full_search_states_per_hop);
+                    auto bounded = run(hop_limit, aim, initial_work, landing_work);
+                    count_work(bounded, nearby);
+                    if (bounded.success || bounded.cancelled)
+                        return bounded;
+                    nearby = std::move(bounded);
+                }
+
                 auto deeper = run(hop_limit, aim);
                 // The original heading can reorder exits within the placed sink's bounds.
                 if (fixed_sink && !deeper.success && !deeper.cancelled && old_coord != aim)
                 {
                     auto alternate = run(hop_limit, old_coord);
-                    alternate.expansions_used += deeper.expansions_used;
-                    alternate.expanded += deeper.expanded;
-                    alternate.edge_checks += deeper.edge_checks;
-                    alternate.tile_visit_rejects += deeper.tile_visit_rejects;
-                    alternate.failed_states += deeper.failed_states;
-                    alternate.failure_cache_hits += deeper.failure_cache_hits;
-                    alternate.snapshot_lookup_checks += deeper.snapshot_lookup_checks;
+                    count_work(alternate, deeper);
                     deeper = std::move(alternate);
                 }
-                deeper.expansions_used += nearby.expansions_used;
-                deeper.expanded += nearby.expanded;
-                deeper.edge_checks += nearby.edge_checks;
-                deeper.tile_visit_rejects += nearby.tile_visit_rejects;
-                deeper.failed_states += nearby.failed_states;
-                deeper.failure_cache_hits += nearby.failure_cache_hits;
-                deeper.snapshot_lookup_checks += nearby.snapshot_lookup_checks;
+                count_work(deeper, nearby);
                 return deeper;
             };
-            // Try immediate Grounding before deeper passes through the first landings.
+            // Check immediate and bounded Grounding before deep searches for a sink placement.
             // Used by the indexed, additional-branch and source-exit searches in scan_move_candidate.
             forward = trace_anchors(anchors.size() == indexed_anchor_count
                                         ? anchors

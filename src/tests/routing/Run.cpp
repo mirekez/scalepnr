@@ -91,6 +91,7 @@ void case753();
 void case754();
 void case755();
 void case756();
+void case757();
 void case81();
 void case82();
 void case83();
@@ -220,6 +221,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.54_moving_keeps_bounds_when_retrying_old_heading", case754},
         Test{"7.55_moving_leases_typed_driver_takeoff", case755},
         Test{"7.56_moving_keeps_bounds_after_occupied_takeoff", case756},
+        Test{"7.57_moving_checks_later_retained_placement_branch", case757},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
