@@ -4477,10 +4477,10 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         if (!tile || !tile->cb_type || at.node < 0)
             return false;
         auto &visit = active[tile];
-        if (visit.visits != 0)
-            ++visit.reentries;
         if (visit.visits == RouteTileVisit::limit || visit.nodes[at.type].testBit(at.node))
             return false;
+        if (visit.visits != 0)
+            ++visit.reentries;
         ++visit.visits;
         visit.nodes[at.type].setBit(at.node);
         const auto release_visit = on_return([&]
@@ -4586,12 +4586,12 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                         visit.nodes[path[i].to_node_type].clearBit(path[i].to_node);
                     path.resize(size);
                 }
-                // Another chain to this SRC can affect a suffix only if it uses this Crossbar again.
+                // Another chain to this SRC can affect a suffix only after a legal return to this Crossbar.
                 retry_bridge = visit.reentries != reentries_at_departure;
                 return false;
             }, stopped, CrossbarTransit::all, [&] { return retry_bridge; });
     };
-    // Trace eligible JUMPs under the predicted occupancy and record only the accepted suffix.
+    // Trace eligible JUMPs under the predicted occupancy and count only accepted Tile reentries for bridge retries.
     // Called at the retained prefix and recursively for each resolved departure.
     if (first.tile == last.tile)
     {
