@@ -139,6 +139,49 @@ static void checkExactJumpBeforeShorterExits()
 // Called by case46() for a fixed Takeoff with branching detours.
 // Each decoy lane is a distinct physical departure with its own arrival.
 
+static void checkDisconnectedIngressSources()
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{1, 4}, first{2, 3}, anchor{4, 3}, relay{7, 4}, sink{8, 4};
+    constexpr Coord disconnected{4, 2};
+    constexpr int first_local = 24, anchor_local = 25, disconnected_local = 26;
+    constexpr int first_decoy_dst = 50, decoy_count = 4;
+
+    Route expected{mesh.jump(driver, first, output_local, landing_node, 0, true)};
+    mesh.arc(first, CB_NODE_DST, landing_node, CB_NODE_LOCAL, first_local);
+    expected.push_back(mesh.jump(first, anchor, first_local, landing_node, 0, true));
+    mesh.arc(anchor, CB_NODE_DST, landing_node, CB_NODE_LOCAL, anchor_local);
+    expected.push_back(mesh.jump(anchor, relay, anchor_local, landing_node, 0, true));
+    expected.push_back(mesh.jump(relay, sink, landing_node));
+    mesh.ground(expected, sink, landing_node);
+
+    for (int lane = 0; lane < decoy_count; ++lane)
+    {
+        const int dst = first_decoy_dst + lane;
+        mesh.jump(disconnected, anchor, disconnected_local, dst, lane, true);
+        mesh.arc(anchor, CB_NODE_DST, dst, CB_NODE_SRC, expected[2].jump);
+    }
+
+    mesh.finalize();
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), NodeMask{0, 1} << output_local};
+    const auto before = work(Engine::forward_join);
+    const auto result = pnr::traceBackwardToTakeoff(
+        mesh.tile(sink), NodeMask{0, 1} << input_local, driver, index, {}, {},
+        nullptr, nullptr, 12, {}, Engine::trace_backward, {}, {&fixed, 1});
+    require(result.success && result.used_fixed_takeoff,
+            "a resolved JUMP from an isolated SRC consumed the held driver's Takeoff allowance");
+    const auto expansions = work(Engine::forward_join) - before;
+    require(expansions > 0 && expansions <= 3,
+            "isolated SRCs caused unnecessary Takeoff searches: " + std::to_string(expansions) + " states");
+    expectPath(result.fragments, expected);
+    mesh.audit();
+}
+// Check the entirely free route after four resolved arrivals with isolated departures.
+// Called by case46() for a held driver reached through LOCAL transit.
+// Each decoy uses a distinct physical lane and arrives at a different DST.
+
 void case46()
 {
     checkExactJumpBeforeShorterExits();
@@ -180,6 +223,7 @@ void case46()
     checkDeepReachability();
     checkDirectionPriority();
     checkEquivalentBridges();
+    checkDisconnectedIngressSources();
 }
 // Verify that disconnected reverse anchors leave enough work to reach the real Takeoff.
 // Called by runRoutingEngineRegression() for 4.6_fixed_takeoff_skips_disconnected_anchors.
