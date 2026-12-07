@@ -1,0 +1,51 @@
+#include "Mesh.h"
+#include "TraceRouteForward.h"
+
+namespace routing_engines
+{
+
+void case24()
+{
+    using namespace fpga;
+    Mesh mesh(14, 10);
+    const Coord source{4, 4}, sink{5, 4}, relay{4, 5}, beyond{11, 4};
+    const auto task = connection(mesh, source, sink);
+    constexpr int first_joint = 40, joint_count = 8, detour_joint = 70;
+    const auto overshoot = mesh.jump(source, beyond, output_local, landing_node, 1, true, first_joint);
+    for (int joint = first_joint + 1; joint < first_joint + joint_count; ++joint)
+    {
+        mesh.arc(source, CB_NODE_LOCAL, output_local, CB_NODE_JOINT, joint);
+        mesh.arc(source, CB_NODE_JOINT, joint, CB_NODE_SRC, overshoot.jump);
+    }
+    Route expected{mesh.pin(source, output_local, true),
+                   mesh.jump(source, relay, output_local, landing_node, 2, true, detour_joint),
+                   mesh.jump(relay, sink, landing_node, landing_node, 2)};
+    mesh.ground(expected, sink, landing_node);
+    mesh.finalize();
+
+    pnr::RouteEndpoints endpoint{[&](Tile &tile, int dst, bool, Route &terminal)
+    {
+        if (tile.coord != sink || dst != landing_node)
+            return false;
+        terminal.assign(expected.end() - 2, expected.end());
+        return true;
+    }};
+    Tile *mapped[] = {&mesh.tile(sink)};
+    endpoint.terminal_tiles = mapped;
+    pnr::TraceRouteForward trace;
+    trace.docking = &endpoint;
+    trace.engine = Engine::moving_destination;
+    require(trace.run(&mesh.tile(source), CB_NODE_LOCAL, output_local, sink),
+            "the overshooting SRC hid the next Takeoff");
+    require(trace.edge_checks == 3,
+            "the trace repeated JOINT chains for a SRC whose JUMP could not land");
+    expectPath(trace.fragments, expected);
+    trace.fragments.insert(trace.fragments.begin(), expected.front());
+    mesh.store(task, std::move(trace.fragments));
+    mesh.audit();
+}
+// Check that alternate JOINT chains cannot keep an overshooting SRC ahead of a usable Takeoff.
+// Called by runRoutingEngineRegression() for 2.4_forward_skips_bridges_to_overshooting_landing.
+// Each fixture JOINT requires its own directed pair of arcs to the same physical SRC.
+
+} // namespace routing_engines

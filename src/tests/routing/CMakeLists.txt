@@ -10,6 +10,7 @@ set(routing_engine_cases
     2.2_trace_forward_attempt_budget
     2.2_trace_forward_depth
     2.3_trace_forward_moving_destination
+    2.4_forward_skips_bridges_to_overshooting_landing
     3.2_grounding_via_local_relay
     3.3_endpoint_preemption_proof
     3.4_io_grounding

@@ -565,10 +565,13 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
             tile.cb.src_busy.nodes | (root ? root_exclusions : empty_mask),
             [&](int src, const CrossbarPath *path)
             {
-                const size_t before = join_tile ? reentries_here() : 0;
+                const size_t states_before_jump = queued;
+                const size_t reentries_before_jump = join_tile ? reentries_here() : 0;
                 const bool finished = follow_jump(src, path, limit, pass_cutoff);
-                // Another chain to the same SRC only changes leases in this Crossbar.
-                retry_bridge = !join_tile || reentries_here() != before;
+                // The JOINT chain cannot change which physical landings a SRC reaches.
+                // A different chain only helps once a landing enters the search.
+                retry_bridge = queued != states_before_jump &&
+                    (!join_tile || reentries_here() != reentries_before_jump);
                 return finished;
             }, stopped, CrossbarTransit::bridged, [&] { return retry_bridge; });
     };
@@ -593,7 +596,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim,
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Follow angle-ranked exits and return to the parent when this landing's work is spent.
+// Follow angle-ranked exits, skipping alternate bridges if the SRC reached no landing.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.

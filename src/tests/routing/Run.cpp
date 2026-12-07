@@ -16,6 +16,7 @@ void case22TileVisits();
 void case22AttemptBudget();
 void case22Depth();
 void case23();
+void case24();
 void case32();
 void case33();
 void case34();
@@ -125,6 +126,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"2.2_trace_forward_attempt_budget", case22AttemptBudget},
         Test{"2.2_trace_forward_depth", case22Depth},
         Test{"2.3_trace_forward_moving_destination", case23},
+        Test{"2.4_forward_skips_bridges_to_overshooting_landing", case24},
         Test{"3.2_grounding_via_local_relay", case32},
         Test{"3.3_endpoint_preemption_proof", case33},
         Test{"3.4_io_grounding", case34},
