@@ -6,7 +6,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <thread>
 
 #if (defined(__i386__) || defined(__x86_64__)) && (defined(__GNUC__) || defined(__clang__))
 #include <cpuid.h>
@@ -147,7 +146,7 @@ private:
             SteadyClock::now().time_since_epoch()).count();
     }
 
-    // Convert one second to invariant TSC ticks, with a steady-clock fallback.
+    // Use the invariant TSC when the CPU reports its frequency, otherwise use the steady clock.
     // Called the first time enterSearch() starts a search.
     static const Clock &clock()
     {
@@ -159,15 +158,6 @@ private:
             {
                 if (__get_cpuid(0x15, &eax, &ebx, &ecx, &edx) && eax && ebx && ecx)
                     return Clock{static_cast<uint64_t>(ecx) * ebx / eax, true};
-
-                constexpr Clock tsc{0, true};
-                const auto start = SteadyClock::now();
-                const auto first = ticks(tsc);
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                const auto last = ticks(tsc);
-                const auto elapsed = std::chrono::duration<double>(SteadyClock::now() - start).count();
-                if (last > first && elapsed > 0)
-                    return Clock{static_cast<uint64_t>((last - first) / elapsed), true};
             }
 #endif
             return Clock{1'000'000'000, false};
