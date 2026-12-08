@@ -151,6 +151,64 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
 // Check disconnected Grounding with or without remote LOCAL or JUMP approaches, and a reachable occupied entry.
 // Called by case741() for typed and compact disconnections and a Grounding preemption.
 
+void checkPackedGroundingReservation(bool reserve_joint)
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{0, 4}, branch{2, 4}, sibling{2, 2}, sink{9, 4};
+    constexpr Coord approach{6, 4}, other_driver{9, 5};
+    constexpr int arrival = 55, other_arrival = 56;
+    constexpr int reserved_joint = 23, middle_joint = 9, input_joint = 63;
+    auto &source = mesh.cell(driver, "reservation_driver", {{"O", true}});
+    auto &stable = mesh.cell(sibling, "reservation_sibling", {{"I0", false}});
+    auto &target = mesh.cell(sink, "reservation_sink", {{"I0", false}, {"I1", false}}, true);
+    auto &neighbor = mesh.cell(other_driver, "other_driver", {{"O", true}});
+    source.outline.fixed = target.outline.fixed = true;
+    auto &net = mesh.net(source, "O", stable, "I0", "request");
+    mesh.net(source, "O", target, "I0", "request");
+    if (reserve_joint)
+        mesh.net(neighbor, "O", target, "I1", "other_input");
+    const auto trunk_task = mesh.task(net, source, stable);
+    auto request = mesh.task(net, source, target);
+    request.fanout = true;
+    const auto trunk = mesh.line({driver, branch, sibling});
+    const auto branch_exit = mesh.jump(branch, approach, landing_node);
+    const auto sink_arrival = mesh.jump(approach, sink, landing_node, arrival);
+    mesh.jump(other_driver, sink, output_local, other_arrival, 0, true);
+    mesh.arc(sink, CB_NODE_DST, other_arrival, CB_NODE_JOINT, reserved_joint);
+    mesh.arc(sink, CB_NODE_DST, arrival, CB_NODE_JOINT, reserved_joint);
+    mesh.arc(sink, CB_NODE_JOINT, reserved_joint, CB_NODE_LOCAL, secondary_local);
+    mesh.arc(sink, CB_NODE_JOINT, reserved_joint, CB_NODE_JOINT, middle_joint);
+    mesh.arc(sink, CB_NODE_JOINT, middle_joint, CB_NODE_JOINT, input_joint);
+    mesh.arc(sink, CB_NODE_JOINT, input_joint, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+    mesh.store(trunk_task, trunk);
+
+    auto &tile = mesh.tile(sink);
+    require(packedInputJointReservations(tile, &target, "I0").testBit(reserved_joint) == reserve_joint &&
+                !tile.cb.joint_busy.nodes.testBit(reserved_joint),
+            "the foreign Grounding JOINT must be reserved without being leased");
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
+    const bool routed = active.finish(pnr::route_detail::traceMovingConnection(router, request, true,
+        pnr::route_detail::MovingForwardProbe::before_endpoint_relocation));
+    const bool skipped = std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding");
+    });
+    require(routed == !reserve_joint, "the retained route must respect the foreign reservation");
+    require(skipped == reserve_joint, "the Grounding component followed another input's reserved JOINT");
+    if (routed)
+        expectPath(mesh.route(request), {trunk[0], trunk[1], branch_exit, sink_arrival,
+                                         mesh.pin(sink, input_local, false)});
+    expectPath(mesh.route(trunk_task), trunk);
+    mesh.audit();
+}
+// Compare a free typed Grounding to the same path with a packed reservation on its first JOINT.
+// Called by case741() for both reservation states.
+
 void checkSeparateDriverGrounding()
 {
     Mesh mesh(10, 10);
@@ -255,6 +313,8 @@ void case741()
     checkRetainedGrounding(false, false, RemoteApproach::local);
     checkRetainedGrounding(false, false, RemoteApproach::local_with_jump);
     checkRetainedGrounding(true);
+    checkPackedGroundingReservation(true);
+    checkPackedGroundingReservation(false);
     checkSeparateDriverGrounding();
     checkRetainedGroundingJumpBounds(9, false);
     checkRetainedGroundingJumpBounds(6, true);

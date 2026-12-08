@@ -3067,7 +3067,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Identify the numeric node that made the component scan stop.
         // Called by the component walk on a reachable start or a search limit.
         const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type,
-                              int node, GroundingLinks links, Tile &input_tile) -> bool
+                              int node, GroundingLinks links, Tile &input_tile,
+                              const NodeMask &reserved_joints) -> bool
         {
             if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
                 return false;
@@ -3084,6 +3085,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             }
             const auto visit = std::tuple{&tile, type, node, links, &input_tile};
             if (congestionNodeMask(tile.cb, type).testBit(node) ||
+                (&tile == &input_tile && type == CB_NODE_JOINT && reserved_joints.testBit(node)) ||
                 (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(visit))
                 return false;
             if (visited.size() >= limit || !routeSearchHasStackRoom() || stop_trace() ||
@@ -3093,7 +3095,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             countRouteSearchExpansion(RouteSearchEngine::backward_join);
             if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
                     [&](CBNodeNameType previous, int from)
-                    { return self(self, tile, previous, from, links, input_tile); }))
+                    { return self(self, tile, previous, from, links, input_tile, reserved_joints); }))
                 return true;
             bool reachable = false;
             visitBackwardPhysicalSources(index, tile.coord, type, node,
@@ -3126,19 +3128,23 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     else if (links == GroundingLinks::jumps)
                         previous_links = GroundingLinks::dedicated_local;
                     if (auto *source = device.getTile(at.x, at.y))
-                        reachable = self(self, *source, previous, from, previous_links, input_tile);
+                        reachable = self(self, *source, previous, from, previous_links, input_tile,
+                                         reserved_joints);
                 });
             return reachable;
         };
-        // Record reachable driver LOCALs and stop at a retained DST or an incomplete proof.
+        // Check free predecessors around the sink's packed JOINT reservations and stop at a start or a limit.
         // Called recursively and for each input LOCAL below.
 
         const bool reachable_or_incomplete = std::ranges::any_of(targets, [&](Tile *tile)
         {
-            return tile && tile->cb_type && pins_for(*tile).for_each_set_bit([&](int pin)
+            if (!tile || !tile->cb_type)
+                return false;
+            const auto reserved_joints = fpga::packedInputJointReservations(*tile, task.to, task.to_port);
+            return pins_for(*tile).for_each_set_bit([&](int pin)
             {
                 return terminal_available(*tile, pin) &&
-                       walk(walk, *tile, CB_NODE_LOCAL, pin, GroundingLinks::jumps, *tile);
+                       walk(walk, *tile, CB_NODE_LOCAL, pin, GroundingLinks::jumps, *tile, reserved_joints);
             });
         });
         docking_expansions -= visited.size();
