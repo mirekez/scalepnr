@@ -1189,8 +1189,13 @@ bool samePhysicalFragment(const Wire &left, const Wire &right)
         !sameCoord(left.to, right.to))
         return false;
 
-    // Typed edges identify the LOCAL through their directed endpoint fields.
-    if (left.type != Wire::WIRE_ROUTE_EDGE && left.local != right.local)
+    // A typed edge records its physical endpoints separately from compact routing metadata.
+    if (left.type == Wire::WIRE_ROUTE_EDGE)
+        return left.from_node_type == right.from_node_type && left.from_node == right.from_node &&
+               left.to_node_type == right.to_node_type && left.to_node == right.to_node &&
+               left.route_jump == right.route_jump;
+
+    if (left.local != right.local)
         return false;
 
     // Two packed input slots can share the same physical Crossbar LOCAL.
