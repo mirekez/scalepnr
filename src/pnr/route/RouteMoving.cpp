@@ -10826,7 +10826,7 @@ bool RouteDesign::driverMoving(
             route_changed = route_progress = true;
             const auto has_unstarted_fanout = [&](const RouteTask &input)
             {
-                if (!fanout_stage || !sink_move.members.empty() || routeTaskIsComplete(input))
+                if (!inFanoutRoutingStage() || !sink_move.members.empty() || routeTaskIsComplete(input))
                     return false;
                 return std::ranges::any_of(route_todo, [&](const RouteTask &scheduled)
                 {

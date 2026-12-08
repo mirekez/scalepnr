@@ -73,7 +73,8 @@ static void checkUnchangedDriverKeepsScheduledInput()
     const auto expected = mesh.line({source, {5, 4}, new_sink}, output_local, input_local, 8);
     mesh.finalize();
     auto &router = mesh.router;
-    router.moving_stage = router.moving_trunks_stage = router.fanout_stage = true;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
     router.route_todo.push_back(pending);
     require(router.movingInputTasks(driver).size() == 1,
             "the separately scheduled input is missing from the driver's live inputs");
