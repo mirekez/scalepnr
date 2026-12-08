@@ -3166,6 +3166,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     bool source_gathered = false;
     bool source_nearby_tried = false;
+    size_t remote_grounding_work = 0;
     auto placed_grounding = PlacedGrounding::may_reach_start;
     if (probe_nearby_retained && !result.success && !result.cancelled)
     {
@@ -3200,24 +3201,37 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             else
             {
                 const bool nearby_first = probe_nearby_source && has_near_and_remote_anchors();
+                const bool single_remote_branch = probe_nearby_source && !source_starts.empty() &&
+                    anchors.size() == 1 && std::get<2>(anchors.front()) == CB_NODE_DST &&
+                    std::ranges::none_of(targets, [&](const Tile *tile)
+                    {
+                        return tile && withinSearchWindow(std::get<0>(anchors.front())->coord,
+                                                         tile->coord, retained_grounding_radius);
+                    });
                 // Keep work for the Forward suffix when the initial reverse probes run first.
                 const size_t forward_grounding = std::min(docking_expansions, full_search_states_per_hop);
                 docking_expansions -= forward_grounding;
                 const bool joined = join_retained_grounding(result, resume_retained_prefix
                     ? RetainedGroundingProbe::partial_trunk : RetainedGroundingProbe::typed) ||
-                    (!nearby_first && join_retained_grounding(result, RetainedGroundingProbe::remote));
+                    (!nearby_first && !single_remote_branch &&
+                     join_retained_grounding(result, RetainedGroundingProbe::remote));
                 docking_expansions += forward_grounding;
                 if (!joined)
                 {
                     const size_t cut_allowance = !anchors.empty() &&
                         router.route_preemption_enabled && router.fanout_preemption_enabled && router.canCutRoutes()
                         ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
-                    const size_t remote_allowance = nearby_first
-                        ? std::min(docking_expansions - cut_allowance, full_search_states_per_hop) : 0;
+                    const size_t free_allowance = docking_expansions - cut_allowance;
+                    const size_t remote_allowance = single_remote_branch
+                        ? free_allowance - std::min(free_allowance, forward_grounding)
+                        : nearby_first ? std::min(free_allowance, full_search_states_per_hop) : 0;
                     docking_expansions -= cut_allowance + remote_allowance;
                     result = trace("retained_tree", anchors, prefixes, false, std::move(result));
                     const bool spent_free_grounding = !docking_expansions && grounding_budget_exhausted;
-                    docking_expansions += remote_allowance;
+                    if (single_remote_branch)
+                        remote_grounding_work = remote_allowance + std::exchange(docking_expansions, 0);
+                    else
+                        docking_expansions += remote_allowance;
                     if (nearby_first && !result.success && !result.timed_out)
                         join_retained_grounding(result, RetainedGroundingProbe::remote);
                     docking_expansions += cut_allowance;
@@ -3388,6 +3402,18 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
     }
 
+    // When only one distant branch survives, try the free driver Takeoff before
+    // looking for a long Grounding route back to that particular DST.
+    if (!result.success && remote_grounding_work && !result.timed_out && !stop_trace())
+    {
+        docking_expansions = remote_grounding_work;
+        if (join_retained_grounding(result, RetainedGroundingProbe::remote))
+        {
+            result_starts = &anchors;
+            result_prefixes = &prefixes;
+        }
+    }
+
     if (!result.success || result.fragments.empty())
         return false;
     if (!suffix_leased)
@@ -3439,7 +3465,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.61_moving_bounds_placed_retained_departures.cpp, 7.63_moving_rejects_foreign_prefix_arrival.cpp,
 // 7.64_moving_shares_grounding_between_branches.cpp, 7.67_moving_bounds_grounding_before_remote_sink_move.cpp,
 // 7.68_moving_nested_trunk_uses_occupied_grounding.cpp, 7.69_moving_preserves_forward_work_for_driver_takeoff.cpp,
-// 7.70_moving_keeps_occupied_takeoff_after_grounding_limit.cpp,
+// 7.70_moving_keeps_occupied_takeoff_after_grounding_limit.cpp, 7.73_moving_tries_driver_before_single_remote_reverse.cpp,
 // 8.14_moving_trunks_check_short_grounding_after_long_takeoff.cpp, 8.15_moving_trunks_check_typed_takeoff_return.cpp,
 // 8.16_moving_trunks_try_takeoff_after_expensive_landing.cpp, 8.24_moving_grounds_occupied_takeoff_before_typed_chains.cpp,
 // 8.32_moving_remote_trunk_leaves_work_for_driver_move.cpp and 9.1_const_preemption_replacement.cpp.
