@@ -162,6 +162,7 @@ set(routing_engine_cases
     8.42_moving_grounds_from_placed_driver_without_jump
     8.43_moving_shares_wide_work_across_grounding_entries
     8.44_moving_limits_nearby_takeoff_attempts
+    8.45_moving_grounds_in_another_sink_lane
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

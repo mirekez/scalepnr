@@ -168,6 +168,7 @@ void case841();
 void case842();
 void case843();
 void case844();
+void case845();
 void case91();
 void case92();
 void case101();
@@ -350,6 +351,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.42_moving_grounds_from_placed_driver_without_jump", case842},
         Test{"8.43_moving_shares_wide_work_across_grounding_entries", case843},
         Test{"8.44_moving_limits_nearby_takeoff_attempts", case844},
+        Test{"8.45_moving_grounds_in_another_sink_lane", case845},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
