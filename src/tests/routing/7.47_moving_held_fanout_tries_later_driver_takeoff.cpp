@@ -45,15 +45,17 @@ static void checkForwardWorkForLaterTakeoff()
     const auto before = work(Engine::moving_destination);
     require(traceMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
             "the first driver landing exhausted the placed search for a held Fanout sink");
-    require(work(Engine::moving_destination) - before <= full_search_states_per_hop + 40,
-            "Moving destinations spent more than one landing's allowance before the usable Takeoff");
+    const auto expanded = work(Engine::moving_destination) - before;
+    require(expanded <= fixed_trace_budget + 60,
+            "the shallow driver route waited for a deep search of the dead first landing: " +
+                std::to_string(expanded) + " states");
     require(task.from->coord == source && task.to->coord == sink,
             "the wire search changed a fixed placement");
     expectPath(mesh.route(trunk_task), trunk);
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Give the next driver Takeoff work when a held Fanout sink has a large dead first landing.
+// Finish a shallow driver route before a deep search of the dead first landing.
 // Called by case747() with a long direct corridor and a five-JUMP Takeoff.
 // Two physical lanes per Tile create different paths at the same angle.
 

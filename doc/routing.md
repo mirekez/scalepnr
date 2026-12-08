@@ -217,6 +217,8 @@ from the mapped driver has one hop's expansion allowance during Moving
 Trunks and for Moving Fanouts, including inside a parent move. The same
 allowance applies to each first JUMP from a retained branch during a bounded
 Moving probe, including inputs whose sink is held by an enclosing move.
+For a placed Takeoff, a short Forward pass spends only part of each landing's
+allowance before the deeper trace. Both passes use the same root timer.
 Direct terminal connections are checked
 before a reverse probe. For a Fanout whose driver is
 more than ten Tiles from the mapped sink, the placed probe shares two hops'

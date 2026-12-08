@@ -340,6 +340,16 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         if (!success && cutoff && !cancelled)
             trace_root(short_placement_hops, cutoff);
     }
+    if (short_placed_takeoff && cutoff && !success && !cancelled && first_jumps.limit != 0)
+    {
+        // Check short routes from every driver landing before a deep pass on the first one.
+        // Expansions spent in this pass still count against that landing's full allowance.
+        const size_t full_landing_work = first_jumps.limit;
+        first_jumps.limit = std::min(full_landing_work, route_detail::fixed_trace_budget);
+        bool placed_probe_cutoff = false;
+        trace_root(std::min(limit, short_placement_hops), placed_probe_cutoff);
+        first_jumps.limit = full_landing_work;
+    }
     if (short_takeoff && !success && cutoff && !cancelled && join_incoming &&
         (join_incoming->shared_cache ? join_incoming->shared_cache->trace : join_incoming->trace)
             .complete_local_topology)
@@ -389,7 +399,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Start a forward root, share its allowance across short and deep placement passes, and guide exact Takeoff by incoming JUMP distance.
+// Start a forward root and share its allowance across short routes, deep traces and exact Takeoff joins.
 // Called by fastSearchToTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 
