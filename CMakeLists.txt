@@ -630,6 +630,7 @@ target_include_directories(passthrough_test
 
 add_test(NAME fpga.passthrough COMMAND passthrough_test)
 add_test(NAME fpga.passthrough_global_control COMMAND passthrough_test global_control)
+add_test(NAME fpga.passthrough_grounded_predecessor COMMAND passthrough_test grounded_predecessor)
 add_test(NAME fpga.passthrough_rehome_unused_mux_lane COMMAND passthrough_test rehome_unused_mux_lane)
 set_tests_properties(fpga.passthrough_global_control PROPERTIES TIMEOUT 30)
 

@@ -873,10 +873,81 @@ void distributed_passthrough_preserves_global_control(bool one, bool blocked)
         "committed packing ignored the preserved global constant input");
 }
 
+void groundedMuxPredecessorPacking()
+{
+    auto type = makePassthroughTileType();
+    type.pin_map.rememberResourcePinName(fpga::TILE_PIN_INPUT, 255, "B1");
+    type.pin_map.input_nodes[255].setBit(121);
+    type.pin_map.rememberEndpointRouteRef(fpga::TILE_PIN_INPUT, 255, 121, "predecessor_matrix");
+    resetOneTileDevice(type);
+    auto &device = fpga::Device::current();
+    device.grid_spec.size = {1, 1};
+    auto &tile = device.tile_grid.front();
+    tile.cb_coord = tile.coord;
+    auto cb = std::make_unique<fpga::CBType>("predecessor_matrix");
+    cb->constant_zero_nodes.setBit(79);
+    cb->local_local[79].nodes.setBit(77);
+    cb->local_local[77].nodes.setBit(121);
+    cb->rememberNodeName(fpga::CB_NODE_LOCAL, 79, "root79");
+    cb->rememberNodeName(fpga::CB_NODE_LOCAL, 77, "relay77");
+    cb->rememberNodeName(fpga::CB_NODE_LOCAL, 121, "input121");
+    cb->rebuildOutgoingSrcs();
+    tile.cb_type = tile.cb.type = cb.get();
+
+    Fixture fixture;
+    fixture.parent_module.nets.reserve(8);
+    Referable<rtl::Port> supply_port;
+    supply_port.name = "zero";
+    supply_port.type = rtl::Port::PORT_OUT;
+    supply_port.is_global = true;
+    supply_port.designator = -1;
+    Referable<rtl::Conn> supply;
+    supply.port_ref.set(&supply_port);
+    supply.inst_ref.set(&fixture.top);
+    auto *mux = fixture.makeInst("tied_mux", "MUXF7",
+        {{"I0", rtl::Port::PORT_IN}, {"I1", rtl::Port::PORT_IN}, {"O", rtl::Port::PORT_OUT}});
+    auto *data = fixture.makeInst("paired_data", "LUT6", portsFor(fpga::ELEMENT_LUT5));
+    fixture.connect(data, "O", mux, "I1");
+    fixture.conn(mux, "I0")->port_ref->designator = -1;
+    fixture.conn(mux, "I0")->set(&supply);
+    data->pos = 3;
+    data->coord = tile.coord;
+    tile.assign(data);
+    tile.cb.local_busy.nodes.setBit(77);
+    require(tile.getPinNodes("LUT5", "I0", 7).testBit(121),
+        "test LUT predecessor has no mapped input");
+    require(tile.getPinNodesForRouteType("MUXF7", "I0", 1, fpga::TILE_PIN_INPUT,
+                                        cb->name) == NodeMask{},
+        "dedicated MUX input unexpectedly has a fabric LOCAL");
+    require(tile.tryAddAt(mux, 1, false) < 0,
+        "packing accepted a free mux slot whose required Const predecessor has no available path");
+    tile.cb.local_busy.nodes.clearBit(77);
+    require(tile.tryAddAt(mux, 1, false) == 1,
+        "packing rejected the same mux slot after its Const predecessor path opened");
+
+    rtl::Inst* source = fixture.makeInst("physical_zero", "SOURCE", {{"O", rtl::Port::PORT_OUT}});
+    rtl::Inst* sink = mux;
+    std::string from_port = "O", to_port = "I0";
+    rtl::Net* net = &fixture.parent_module.nets.emplace_back();
+    net->distributed_source = net->route_protected = true;
+    net->designators.push_back(fixture.next_designator++);
+    require(fpga::preparePassthroughRouteEndpoints(source, from_port, sink, to_port, net, false),
+        "open Const path did not prepare its physical predecessor");
+    require(sink != mux && sink->tile.peer == &tile && sink->pos == 7,
+        "endpoint preparation did not use the checked predecessor slot");
+}
+// Check the required LUT predecessor before packing a tied dedicated mux input.
+// Called by the grounded_predecessor test mode to replay a live-lease packing conflict.
+
 }
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string(argv[1]) == "grounded_predecessor")
+    {
+        groundedMuxPredecessorPacking();
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "rehome_unused_mux_lane") {
         source_passthrough_rehomes_beside_unused_mux_input();
         return 0;

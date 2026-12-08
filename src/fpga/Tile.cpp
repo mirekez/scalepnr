@@ -2043,21 +2043,37 @@ NodeMask inputNodesForInst(Tile& tile, rtl::Inst& inst, bool external_only)
 }
 
 NodeMask inputNodesForRouteTileAt(Tile& resource_tile, const Tile& route_tile,
-                                  rtl::Inst& inst, rtl::Conn& conn, int pos)
+                                 const std::string& cell_type, const std::string& port, int pos)
 {
-    // Match placement legality to routing's exact resource-to-crossbar endpoint selection.
-    if (!inst.cell_ref.peer || !conn.port_ref.peer || !route_tile.cb_type) {
+    if (!route_tile.cb_type) {
         return {};
     }
+
     Coord route_delta = route_tile.coord - resource_tile.coord;
-    NodeMask nodes = resource_tile.getPinNodesForRouteType(inst.cell_ref->type,
-        conn.port_ref->makeName(), pos, TILE_PIN_INPUT, route_tile.cb_type->name, route_delta);
+    NodeMask nodes = resource_tile.getPinNodesForRouteType(cell_type, port, pos,
+        TILE_PIN_INPUT, route_tile.cb_type->name, route_delta);
     if (nodes == NodeMask{} && resource_tile.tile_type
         && resource_tile.tile_type->pin_map.endpoint_route_refs.empty()) {
-        nodes = resource_tile.getPinNodes(inst.cell_ref->type, conn.port_ref->makeName(), pos);
+        nodes = resource_tile.getPinNodes(cell_type, port, pos);
     }
+
     return nodes;
 }
+// Resolve the physical LOCALs for a cell port and a candidate resource position.
+// Called by the RTL input lookup and constant mux predecessor packing check.
+
+NodeMask inputNodesForRouteTileAt(Tile& resource_tile, const Tile& route_tile,
+                                 rtl::Inst& inst, rtl::Conn& conn, int pos)
+{
+    if (!inst.cell_ref.peer || !conn.port_ref.peer) {
+        return {};
+    }
+
+    return inputNodesForRouteTileAt(resource_tile, route_tile, inst.cell_ref->type,
+                                    conn.port_ref->makeName(), pos);
+}
+// Match a placed RTL input to the LOCALs used by routing on its Crossbar.
+// Called by ensureInputJointReservations(), inputEndpointCompatible(), inputJointCompatible() and constantInputsAvailableForPlacement().
 
 NodeMask inputNodesForElement(Tile& tile, ElementType type, int bit, rtl::Inst* inst)
 {
@@ -2417,7 +2433,10 @@ bool constantInputPathAvailable(Tile& tile, NodeMask targets, rtl::Conn& driver,
     return false;
 }
 // Check whether the placed Const input can be reached through the live local leases.
-// Called by inputEndpointCompatible() and constantInputsAvailableForPlacement().
+// Called by constantPackingInputAvailable() and constantInputsAvailableForPlacement().
+
+bool constantPackingInputAvailable(Tile& tile, Tile& route_tile, const Element* element,
+                                   const rtl::Port& port, const NodeMask& locals, rtl::Conn& driver);
 
 bool inputEndpointCompatible(Tile& tile, rtl::Inst& inst, int pos, const Element* element)
 {
@@ -2502,7 +2521,8 @@ bool inputEndpointCompatible(Tile& tile, rtl::Inst& inst, int pos, const Element
             && candidate_driver->port_ref->is_global
             && (candidate_driver->port_ref->designator == -1
                 || candidate_driver->port_ref->designator == -2))
-            return constantInputPathAvailable(*route_tile, candidate_locals, *candidate_driver);
+            return constantPackingInputAvailable(tile, *route_tile, element, *conn.port_ref,
+                                                 candidate_locals, *candidate_driver);
         // This is physical endpoint availability, not optional congestion
         // scoring. Enforce it for relaxed packing and previews as well.
         return !candidate_driver || !candidate_driver->port_ref.peer
@@ -2521,6 +2541,8 @@ bool inputEndpointCompatible(Tile& tile, rtl::Inst& inst, int pos, const Element
     }
     return true;
 }
+// Check mapped input ownership and live routing resources for a placement candidate.
+// Called by inputLocalCompatible() with or without routing-capacity checks.
 
 bool inputJointCompatible(Tile& tile, rtl::Inst& inst, int pos)
 {
@@ -3049,6 +3071,32 @@ bool hasNeighbor(Tile& tile, ElementType type, int bit, bool right_side)
     }
     return false;
 }
+
+bool constantPackingInputAvailable(Tile& tile, Tile& route_tile, const Element* element,
+                                   const rtl::Port& port, const NodeMask& locals, rtl::Conn& driver)
+{
+    const auto& cb = *route_tile.cb_type;
+    if (locals != NodeMask{} || !element ||
+        (cb.constant_one_nodes == NodeMask{} && cb.constant_zero_nodes == NodeMask{}) ||
+        !(strictLocalChainInput(ELEMENT_LUT5, element->type, &port) ||
+          strictLocalChainInput(ELEMENT_MUXF7, element->type, &port)) ||
+        !hasNeighbor(tile, element->type, element->bitmap_pos, false)) {
+        return constantInputPathAvailable(route_tile, locals, driver);
+    }
+
+    const auto predecessor = firstFreeNeighbor(tile, element->type, element->bitmap_pos,
+                                                false, port.name);
+    if (!predecessor) {
+        return false;
+    }
+
+    const int position = placedPosFromElementBit(predecessor->type, predecessor->bit);
+    const auto predecessor_locals = inputNodesForRouteTileAt(tile, route_tile,
+        passthroughCellType(predecessor->type), passthroughPorts(predecessor->type).first, position);
+    return constantInputPathAvailable(route_tile, predecessor_locals, driver);
+}
+// Check a dedicated mux input through the same predecessor selected by endpoint preparation.
+// Called by inputEndpointCompatible() before packing a cell driven by a constant.
 
 void invalidateInputJointReservations(rtl::Conn& input)
 {
