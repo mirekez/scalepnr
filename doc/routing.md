@@ -203,6 +203,9 @@ try other branches or call Moving destinations for the active connection.
   Crossbar. Both overshoot limits share up to 2,000 Grounding states.
   An input Fanout held by an enclosing move can use a three-JUMP return
   through a LOCAL relay within the same Grounding allowance.
+  Its nearby reverse probe gives each ingress a small initial share before
+  using the remaining allowance for deeper checks. An expensive first
+  entry leaves work for later Grounding arrivals.
   A held input Trunk with a retained prefix can also use three JUMPs when
   its two-JUMP pass identifies an eligible seven-Tile retry.
   For a moved input with a nearby placed driver, check immediate retained
@@ -350,6 +353,9 @@ depth supplied by the caller. All passes share the root timer and state
 allowance. A backward root also charges each forward Takeoff join against
 that allowance. The Takeoff can use only the JUMPs left after counting the
 backward suffix. Endpoint checks and the active Tile visit limit also apply.
+When an exact Takeoff returns to its driver's Crossbar, check short returns
+first. If they fail, the reverse distance guide can rule out arrivals that
+cannot reach the exact DST within the remaining JUMPs.
 
 `localSearch()` supplies compact endpoint connections. Reverse Grounding
 checks the short sink arrivals that the anchor can reach in at most two physical
