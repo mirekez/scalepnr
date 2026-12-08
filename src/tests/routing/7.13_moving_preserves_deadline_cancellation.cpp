@@ -19,11 +19,11 @@ namespace
 
 // Expire the routing stage on a selected Moving trace event.
 // Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput(),
-// checkDeadlineOnPlacementAnchor() and checkDeadlineBetweenQueuedTasks().
+// checkDeadlineOnPlacementAnchor().
 class ExpireOnMovingTrace : public std::streambuf
 {
 public:
-    enum class Trigger { nested_task, fanout_end, placement_anchor };
+    enum class Trigger { nested_task, placement_anchor };
 
 private:
     pnr::RouteDesign &router;
@@ -38,7 +38,7 @@ public:
 
     // Observe the existing trace stream while the regression runs.
     // Called by checkDeadlineAfterPublishedMove(), checkDeadlineOnNestedOutput(),
-    // checkDeadlineOnPlacementAnchor() and checkDeadlineBetweenQueuedTasks().
+    // checkDeadlineOnPlacementAnchor().
     explicit ExpireOnMovingTrace(pnr::RouteDesign &route,
                                  std::string_view connection_name,
                                  Trigger trigger)
@@ -58,9 +58,6 @@ private:
         const bool expire =
             (trigger == Trigger::nested_task && line.starts_with("TASK_TIME_BEGIN ") &&
                 line.contains("phase=\"routeNetTask\"") && line.contains(connection_name)) ||
-            (trigger == Trigger::fanout_end && line.starts_with("CONNECTION_END ") &&
-                line.contains(connection_name) && line.contains("success=true") &&
-                router.moving_stage && !router.moving_trunks_stage) ||
             (trigger == Trigger::placement_anchor && line.starts_with("FORWARD_ANCHOR "));
         if (expire)
         {
@@ -313,10 +310,8 @@ void checkDeadlineBeforePlacement()
     mesh.audit();
 }
 
-// Report a stage timeout when the heartbeat reaches another pending Fanout.
-// Called by case713() after the individual relocation cases.
-// Register each admitted sink and keep the scheduler's environment local to this fixture.
-void checkDeadlineBetweenQueuedTasks()
+// Admit two Fanouts with a deadline that expires before either can start.
+void checkFanoutDeadlineBeforeDispatch()
 {
     Mesh mesh;
     const Coord source{1, 4}, fork{4, 4}, existing{6, 4}, left{5, 5}, right{5, 3};
@@ -376,7 +371,6 @@ void checkDeadlineBetweenQueuedTasks()
 
     auto &router = mesh.router;
     router.preserve_routes = true;
-    ExpireOnMovingTrace expire(router, "deadline_fanout", ExpireOnMovingTrace::Trigger::fanout_end);
     std::string failure;
     try
     {
@@ -386,16 +380,19 @@ void checkDeadlineBetweenQueuedTasks()
     {
         failure = error.what();
     }
-    require(router.route_stage_deadline_expired && failure.contains("Moving destinations timeout"),
-            "the heartbeat did not report the stage deadline: " + failure);
+    require(router.route_stage_deadline_expired && router.route_stage_failed &&
+                failure.contains("Fanouts routing timeout"),
+            "dispatch did not report the expired Fanout deadline: " + failure);
     require(router.docking_resolved_arcs.trace.prepared,
-            "Moving left static backward connectivity for the first timed connection to prepare");
-    require(router.routeTaskIsComplete(left_task) != router.routeTaskIsComplete(right_task),
-            "exactly one Fanout must complete before the deadline");
+            "static backward connectivity was not prepared before timed dispatch");
+    require(!router.routeTaskIsComplete(left_task) && !router.routeTaskIsComplete(right_task) &&
+                router.moving_destination_todo.empty() && router.moving_deferred_todo.empty() &&
+                router.pending_route_todo.empty(),
+            "the expired Fanout stage dispatched or parked a connection");
     expectPath(mesh.route(retained), trunk);
     mesh.audit();
 }
-// Check stage entry, static backward trace preparation and cancellation between queued loads.
+// Check terminal Fanout cancellation before dispatch, with the retained trunk intact.
 // Called by case713().
 
 void checkConnectionDeadlineInNestedSearch()
@@ -453,7 +450,7 @@ void case713()
     checkDeadlineBeforePlacement();
     checkDeadlineOnNestedOutput();
     checkDeadlineOnPlacementAnchor();
-    checkDeadlineBetweenQueuedTasks();
+    checkFanoutDeadlineBeforeDispatch();
     checkConnectionDeadlineInNestedSearch();
 }
 // Check cancellation at both the stage deadline and the enclosing connection deadline.

@@ -170,6 +170,7 @@ set(routing_engine_cases
     8.44_moving_limits_nearby_takeoff_attempts
     8.45_moving_grounds_in_another_sink_lane
     8.46_moving_checks_short_wide_takeoff_first
+    8.47_moving_reuses_narrow_work_for_wider_takeoff
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

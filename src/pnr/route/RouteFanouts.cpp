@@ -456,41 +456,6 @@ void RouteDesign::scheduleOneSeedPerSource(
         { appendUniqueRouteTask(queue, task); });
 }
 
-// Prepare one Fanout task for the batch or hand a missing-trunk connection to Moving destinations.
-// Called by RouteDesign::routeTaskBatch().
-bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &result)
-{
-    if (task.fanout)
-    {
-        if (prepareRouteTaskEndpoints(task, false))
-            logRouteTaskDecision("batch.fanout.passthrough", task, "prepared the placed Fanout endpoints");
-        task.endpoints_prepared = true;
-        const bool has_complete_seed = sourceTreeHasCompleteExit(*task.from, task.from_port);
-        const auto *route = findBoundRoute(task.net, task.from, task.to, task.from_port,
-                                           task.to_port, task.net_name);
-        if (!pnr::fanoutWaitsForGenericSeed(true, task.fanout,
-                                           route && routeIsComplete(*route), has_complete_seed))
-            return true;
-
-        if (hasCutRoutes())
-        {
-            // Rebuild the source here so every displaced branch can finish in this call.
-            task.fanout = false;
-            return true;
-        }
-    }
-
-    logRouteTaskDecision("batch.fanout.handoff_missing_seed", task,
-                         "connection needs a routed source exit; hand off to Moving destinations");
-    moving_destination_todo.push_back(std::move(task));
-    task.remove_after_pass = true;
-    noteRouteTaskRetired();
-    ++result.deferred_fanout;
-    return false;
-}
-// Prepare or hand off a Fanout stage connection while resolving any displaced routes in the active call.
-// Called by RouteDesign::routeTaskBatch().
-
 // Route one Fanout and complete repairs for any displaced bindings.
 // Called by RouteDesign::routeNetTaskImpl(), with calls in 2.2_trace_forward.cpp, 6.1_close_nearby_gap.cpp,
 // 7.0_moving_destination_find_branch.cpp, 8.2_moving_source_fix_inputs.cpp, arena_test.cpp,
@@ -1119,7 +1084,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
     }
 
     constexpr size_t max_fanout_branch_attempts_per_task = 64;
-    // Normal Fanouts defers an exhausted connection to Moving destinations.
+    // Normal Fanouts bounds its placed search before the Moving fallback.
     // Synchronous reconnection can still exhaust the complete branch tree.
     const bool limited_branch_attempt = !complete_routes_only ||
         (route_progress_stage == FANOUT_STAGE_INDEX && fanout_stage && !moving_stage);
@@ -1898,7 +1863,7 @@ void RouteDesign::indexSourceRoute(rtl::Net *net, rtl::Inst *from,
 // RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // RouteDesign::movingInputTasks(),
 // RouteDesign::normalizeMovingQueue(), RouteDesign::performMovingRelocation(),
-// RouteDesign::prepareFanoutBatchTask(), RouteDesign::repairCutRoute(), RouteDesign::routeDesign() and
+// RouteDesign::repairCutRoute(), RouteDesign::routeDesign() and
 // RouteDesign::routeTaskBatch(), with calls in fanout_numeric_seed.cpp, fanout_shared_input_repair.cpp,
 // fanout_trunk_handoff.cpp, moving_test.cpp and source_candidate_inputs.cpp.
 // Each indexed net has distinct bindings and physical source exits to inspect.

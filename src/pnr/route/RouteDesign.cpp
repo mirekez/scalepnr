@@ -8,6 +8,7 @@
 #include "LocalSearch.h"
 #include "RouteDiagnostic.h"
 #include "FastSearch.h"
+#include "FanoutReplacementBudget.h"
 #include "InputRepairBudget.h"
 #include "PinLookupCache.h"
 #include "RouteClocks.h"
@@ -22,6 +23,7 @@
 #include "TraceRouteForward.h"
 #include "Visualizer.h"
 #include "Wire.h"
+#include "on_return.h"
 
 #include <absl/container/flat_hash_set.h>
 
@@ -312,6 +314,8 @@ class RouteSearchStageReport
     }
 
     inline static thread_local RouteSearchStageReport *current = nullptr;
+    std::span<RouteStageReport> stage_reports;
+    std::span<const double> stage_timeout_seconds;
 
   private:
     using Clock = std::chrono::steady_clock;
@@ -4559,7 +4563,7 @@ bool RouteDesign::canonicalizeRouteTaskSource(RouteTask &task)
 }
 
 // Resolve the task's physical endpoints and prepare any required passthrough.
-// Called by RouteDesign::prepareFanoutBatchTask() and RouteDesign::routeNetTaskImpl().
+// Called by RouteDesign::routeTaskOrFail() and RouteDesign::routeNetTaskImpl().
 bool RouteDesign::prepareRouteTaskEndpoints(RouteTask &task,
                                             bool allow_new_source_passthrough,
                                             std::vector<RouteTask> *displaced)
@@ -6281,7 +6285,7 @@ bool RouteDesign::routeTaskDebugMatches(const RouteTask &task) const
 // Log the routing decision together with the task's seed and binding state.
 // Called by RouteDesign::collectRouteTasks(), RouteDesign::moveInputSources(),
 // RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::prepareFanoutBatchTask(), RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl() and
+// RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl() and
 // RouteDesign::routeTaskBatch().
 void RouteDesign::logRouteTaskDecision(const char *phase, const RouteTask &task,
                                        const std::string &detail) const
@@ -6443,7 +6447,7 @@ void RouteDesign::collectRouteTasks(rtl::Inst &inst, RegBunch *bunch)
 
 bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                                   int attempt_budget, bool hard_failure,
-                                  bool allow_source_move, bool defer_soft_failure)
+                                  bool allow_source_move, bool allow_moving_fallback)
 {
     if (route_stage_failed)
         return false;
@@ -6455,7 +6459,19 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         return true;
     }
 
-    ActiveRouteRequest repair(*this, task, hard_failure);
+    ActiveRouteRequest repair(*this, task, hard_failure || allow_moving_fallback);
+    const bool ordinary_fanout = allow_moving_fallback &&
+        (fanout_stage || route_progress_stage == FANOUT_STAGE_INDEX || task.fanout);
+    const FanoutReplacementBudget replacement_budget(
+        ordinary_fanout ? 2 * full_search_states_per_hop : 0);
+    if (ordinary_fanout && task.fanout && !task.endpoints_prepared)
+    {
+        if (prepareRouteTaskEndpoints(task, false))
+            logRouteTaskDecision("task.fanout.passthrough", task, "prepared the placed Fanout endpoints");
+        task.endpoints_prepared = true;
+    }
+    const bool missing_fanout_trunk = ordinary_fanout &&
+        (!task.fanout || (task.from && !sourceTreeHasCompleteExit(*task.from, task.from_port)));
 
     if (moving_stage && task.fanout && task.from &&
         !sourceTreeHasCompleteExit(*task.from, task.from_port))
@@ -6501,17 +6517,18 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     route_progress = false;
     if (routeStageSearchCancelled())
     {
-        // The enclosing source move owns this bounded input work and will
-        // unroute and queue it. Do not throw before its deferral path can run.
+        // Return the bounded input proof to its enclosing placement attempt.
+        // The caller still owns all connections affected by that attempt.
         if (InputRepairBudget::stopped())
             return false;
         failRouting(&task,
                     std::string(stage) + ": cancelled before task completion",
-                    fpga::CB_NODE_LOCAL, -1, hard_failure);
+                    fpga::CB_NODE_LOCAL, -1, hard_failure || allow_moving_fallback);
         return false;
     }
 
     bool task_complete = false;
+    if (!missing_fanout_trunk)
     {
         FlagScope free_scope{route_preemption_enabled,
                              route_preemption_enabled};
@@ -6695,6 +6712,66 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 
     }
 
+    if (!task_complete && allow_moving_fallback && !routeStageSearchCancelled())
+    {
+        const bool saved_moving = moving_stage;
+        const bool saved_trunks = moving_trunks_stage;
+        const bool saved_fanout = fanout_stage;
+        const size_t saved_stage = route_progress_stage;
+        auto saved_name = route_progress_stage_name;
+        const auto saved_deadline = route_stage_deadline;
+        const bool saved_deadline_diagnostics = route_deadline_diagnostics;
+        const auto moving_index = ordinary_fanout ? MOVING_DESTINATIONS_STAGE_INDEX : MOVING_TRUNKS_STAGE_INDEX;
+        const auto started = std::chrono::steady_clock::now();
+        auto *reporter = RouteSearchStageReport::current;
+        auto *report = reporter && !reporter->stage_reports.empty()
+            ? &reporter->stage_reports[moving_index] : nullptr;
+        if (report)
+        {
+            report->started = true;
+            ++report->start_tasks;
+            ++report->remaining_tasks;
+            ++report->attempted;
+            if (route_stage_deadline_enabled)
+            {
+                const auto available = std::chrono::duration<double>(
+                    reporter->stage_timeout_seconds[moving_index] - report->seconds);
+                route_stage_deadline = std::min(saved_deadline, started +
+                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(available));
+            }
+        }
+        const on_return restore([&]
+        {
+            if (report)
+            {
+                report->seconds += elapsedSeconds(started, std::chrono::steady_clock::now());
+                report->completed += task_complete;
+                report->remaining_tasks -= task_complete;
+                report->timed_out |= route_stage_deadline_expired;
+                report->watchdog_expired |= route_stage_watchdog_expired;
+            }
+            moving_stage = saved_moving;
+            moving_trunks_stage = saved_trunks;
+            fanout_stage = saved_fanout;
+            route_progress_stage = saved_stage;
+            route_progress_stage_name = std::move(saved_name);
+            route_stage_deadline = saved_deadline;
+            route_deadline_diagnostics = saved_deadline_diagnostics;
+        });
+        moving_stage = true;
+        moving_trunks_stage = !ordinary_fanout;
+        fanout_stage = false;
+        route_progress_stage = moving_index;
+        route_progress_stage_name = routeStageName(moving_index);
+
+        // Keep the request, deadline and retained branch active while trying Moving.
+        logRouteTaskDecision("task.moving_fallback", task,
+            missing_fanout_trunk ? "source has no completed trunk" : "placed search exhausted");
+        task_complete = repair.finish(routeTaskOrFail(
+            task, route_progress_stage_name, route_suffix_depth_limit, true, true));
+        return task_complete;
+    }
+
     task_complete = repair.finish(task_complete);
     if (route_stage_failed)
         return false;
@@ -6750,9 +6827,6 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         }
 
         const bool has_displaced_routes = hasCutRoutes();
-        const bool continuing_stage = defer_soft_failure && !hard_failure &&
-            !has_displaced_routes && !routeStageSearchCancelled();
-        const bool during_fanouts = fanout_stage || route_progress_stage == FANOUT_STAGE_INDEX;
         const char *detail =
             route_stage_deadline_expired
                 ? ": stage deadline expired during task"
@@ -6760,28 +6834,15 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
                 ? ": progress watchdog cancelled task"
             : has_displaced_routes
                 ? ": current connection failed with displaced bindings in its call"
-            : hard_failure
-                ? ": current connection did not finish; no task/stage handoff"
-            : continuing_stage && during_fanouts
-                ? ": current connection did not finish; queued for Moving destinations"
-            : continuing_stage
-                ? ": current connection did not finish; queued for Moving Trunks"
-                : ": current connection did not finish; stage handoff";
+                : ": current connection did not finish";
         failRouting(&task, std::string(stage) + detail, fpga::CB_NODE_LOCAL, -1,
-                    hard_failure || has_displaced_routes, continuing_stage);
-        if (continuing_stage)
-        {
-            auto &next_stage = during_fanouts ? moving_destination_todo : moving_deferred_todo;
-            next_stage.push_back(task);
-            task.remove_after_pass = true;
-            noteRouteTaskRetired();
-        }
+                    hard_failure || allow_moving_fallback || has_displaced_routes);
         return false;
     }
 
     return true;
 }
-// Complete a task through placed routing or endpoint moves admitted by the current focus.
+// Complete a connection and use Moving within its active request when placed routing exhausts.
 // Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(), with
 // calls in 7.21_moving_keeps_driver_probe_after_retained_limit.cpp, 7.26_moving_recovers_placed_fanout.cpp,
 // 7.29_moving_recovers_placed_generic.cpp, 7.35_moving_rechecks_occupied_endpoints_backward.cpp,
@@ -6791,7 +6852,7 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 // moving_incident_retry.cpp, moving_test.cpp, source_boundary_restarts.cpp, source_candidate_inputs.cpp,
 // source_input_branch_preemption.cpp and source_input_preemption.cpp.
 
-// Dispatch a batch of connections and keep routing after deferring an ordinary soft failure.
+// Dispatch a batch, completing each connection and its Moving fallback before the next.
 // Used by routeDesign(), Moving, and routing regression tests.
 RouteDesign::RouteBatchResult
 RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
@@ -6870,7 +6931,8 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
     const bool hard_failure = mode == RouteTaskMode::Moving ||
                               mode == RouteTaskMode::Constant || moving_stage ||
                               moving_trunks_stage || moving_focus_inst;
-    const bool defer_soft_failure = mode == RouteTaskMode::Fanout || mode == RouteTaskMode::Generic;
+    const bool allow_moving_fallback = !hard_failure &&
+        (mode == RouteTaskMode::Fanout || mode == RouteTaskMode::Generic);
     for (auto it = tasks.begin(); it != tasks.end();)
     {
         canonicalizeRouteTaskSource(*it);
@@ -6898,7 +6960,7 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
             }
 
             failRouting(&*it, std::string(mode_name()) + ": task cancelled",
-                        fpga::CB_NODE_LOCAL, -1, hard_failure);
+                        fpga::CB_NODE_LOCAL, -1, hard_failure || allow_moving_fallback);
             result.failed = true;
             break;
         }
@@ -6909,7 +6971,7 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
             break;
         }
 
-        ActiveRouteRequest repair(*this, *it, hard_failure);
+        ActiveRouteRequest repair(*this, *it, hard_failure || allow_moving_fallback);
         if (it->net && it->net->distributed_source)
         {
             PNR_ASSERT(pnr::constantTaskModeIsValid(
@@ -6936,13 +6998,6 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
         {
             failRouting(&*it,
                         std::string(mode_name()) + ": missing task endpoint");
-        }
-
-        if (mode == RouteTaskMode::Fanout &&
-            !prepareFanoutBatchTask(*it, result))
-        {
-            ++it;
-            continue;
         }
 
         ++attempted_this_batch;
@@ -7042,7 +7097,7 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
         debug_active_route_task_valid = true;
         task_complete = repair.finish(routeTaskOrFail(
             *it, mode_name(), task_attempt_budget, hard_failure, allow_source_move,
-            defer_soft_failure));
+            allow_moving_fallback));
         if (!task_complete)
         {
             debug_active_route_task_valid = false;
@@ -8665,6 +8720,8 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     }
 
     std::array<RouteStageReport, ROUTE_STAGE_COUNT> stage_reports{};
+    search_report.stage_reports = stage_reports;
+    search_report.stage_timeout_seconds = route_stage_timeout_seconds;
     std::array<std::chrono::steady_clock::time_point, ROUTE_STAGE_COUNT>
         stage_wall_starts{};
     RouteStageReport &clock_report = stage_reports[CLOCK_STAGE_INDEX];
@@ -8683,16 +8740,9 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     bool heartbeat_enabled = routeHeartbeatEnabled();
     int heartbeat_seconds = routeHeartbeatSeconds();
     auto last_heartbeat_time = route_start_time;
-    int low_progress_passes = 0;
     MovingStageState<RouteTask> moving;
     int stage_pass = 0;
-    size_t fanout_low_progress_attempts = 0;
-    int basic_no_net_progress_passes = 0;
-    size_t basic_best_remaining = route_todo.size();
-    size_t basic_growth_passes = 0;
-    int fanout_no_completion_passes = 0;
 
-    bool moving_trunks_completed = false;
     bool basic_rest_diagnostics_dumped = false;
 
     const std::function<void(const char *)> print_stage_report =
@@ -8786,11 +8836,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                                  tech ? &tech->design : nullptr);
         }
 
-        else
-        {
-            timeout_dump = "disabled unless SCALEPNR_WRITE_TIMEOUT_DUMP=1";
-        }
-
         dumpTimeoutQueue(route_todo, "active",
                          routeStageName(stage_index), failure_kind, stage_pass);
         dumpTimeoutQueue(pending_route_todo, "pending",
@@ -8805,24 +8850,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         const RouteTask *first_task = timed_out && deadline_route_task
             ? &*deadline_route_task : firstUnfinishedTask();
         // The active task survives unwinding. A deadline between tasks uses the queue.
-        const bool hard_failure = stage_index != BASIC_STAGE_INDEX &&
-                                  stage_index != FANOUT_STAGE_INDEX;
-        failRouting(
-            first_task,
-            std::format("{} {}", routeStageName(stage_index), failure_kind),
-            fpga::CB_NODE_LOCAL, -1, hard_failure);
-        PNR_ASSERT(!hard_failure,
-                   "routeDesign {} {} after {:.1f}s with {} unfinished route "
-                   "tasks; state dumped to '{}'; first unfinished net='{}' "
-                   "from='{}'/'{}' to='{}'/'{}'",
-                   routeStageName(stage_index), failure_kind, report.seconds,
-                   report.remaining_tasks, timeout_dump,
-                   first_task ? first_task->net_name : std::string{},
-                   first_task ? instNameForDump(first_task->from)
-                              : std::string{},
-                   first_task ? first_task->from_port : std::string{},
-                   first_task ? instNameForDump(first_task->to) : std::string{},
-                   first_task ? first_task->to_port : std::string{});
+        failRouting(first_task, std::format("{} {}", routeStageName(stage_index), failure_kind));
     };
 
     auto fail_stage_timeout = [&](size_t stage_index)
@@ -9032,8 +9060,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
     search_report.enter({});
 
-    // An incremental admission may need only branches of already-routed
-    // trunks. Run the ordinary stage handoff even with an empty Basic queue.
+    // An incremental admission may contain only unattempted Fanouts of routed trunks.
     auto scheduler_has_work = [&]
     {
         return pnr::routeSchedulerHasWork(
@@ -9050,9 +9077,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
     for (int pass = 0; pass < max_route_passes && scheduler_has_work(); ++pass)
     {
         ++stage_pass;
-        route_suffix_depth_limit = pnr::routeSuffixDepthForPass(
-            !fanout_stage && !moving_stage,
-            stage_pass, 5);
         auto epoch_start_time = std::chrono::steady_clock::now();
         size_t pass_stage_index =
             moving_trunks_stage
@@ -9084,8 +9108,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         bool pass_entry_timeout = pnr::routeStageTimeoutIsFatal(
             stage_wall_seconds, pass_stage_timeout_seconds,
             !route_todo.empty() || !moving_deferred_todo.empty());
-        if (pnr::routeStageEntryTimeoutRequiresFailure(pass_entry_timeout,
-                                                       moving_stage))
+        if (pass_entry_timeout)
         {
             fail_stage_timeout(pass_stage_index);
         }
@@ -9114,8 +9137,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             updateRouteProgressRemaining(progress_remaining);
         }
 
-        if (pnr::routeStageWatchdogRequiresFailure(route_stage_watchdog_expired,
-                                                   moving_stage))
+        if (route_stage_watchdog_expired)
         {
             stage_time_charge.finish();
             fail_stage_watchdog(pass_stage_index);
@@ -9197,7 +9219,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         {
             moving.relocate_next = false;
             const bool moving_complete = routeMovingConnections(stage_reports);
-            low_progress_passes = 0;
             if (!moving_complete)
             {
                 stage_time_charge.finish();
@@ -9320,25 +9341,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 if (!it->from || !it->to)
                 {
                     failRouting(&*it, "missing routing task endpoint");
-                }
-
-                const std::vector<Wire> *queued_route =
-                    findBoundRoute(it->net, it->from, it->to, it->from_port,
-                                   it->to_port, it->net_name);
-                bool queued_route_complete =
-                    queued_route && routeIsComplete(*queued_route);
-                if (fanout_stage && (!it->fanout ||
-                    pnr::fanoutWaitsForGenericSeed(
-                        true, it->fanout, queued_route_complete,
-                        sourceTreeHasCompleteExit(*it->from, it->from_port))))
-                {
-                    logRouteTaskDecision("loop.fanout.handoff_missing_seed", *it,
-                                         "connection needs a routed source exit; hand off to Moving destinations");
-                    moving_destination_todo.push_back(*it);
-                    it->remove_after_pass = true;
-                    noteRouteTaskRetired();
-                    ++it;
-                    continue;
                 }
 
                 ++attempted_this_pass;
@@ -9698,8 +9700,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         std::erase_if(route_todo, [](const RouteTask &task)
                       { return task.remove_after_pass; });
         updateRouteProgressRemaining(stageRemainingTasks(pass_stage_index));
-        if (pnr::routeStageWatchdogRequiresFailure(route_stage_watchdog_expired,
-                                                   moving_stage))
+        if (route_stage_watchdog_expired)
         {
             stage_time_charge.finish();
             fail_stage_watchdog(pass_stage_index);
@@ -9708,161 +9709,9 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         if (!pending_route_todo.empty())
             failRouting(&pending_route_todo.front(), "a connection escaped its routing call");
 
-        bool basic_mode = !fanout_stage &&
-                          !moving_stage && !moving_focus_inst;
-        basic_growth_passes = pnr::updateBasicGrowthPasses(
-            basic_mode, before, route_todo.size(), basic_growth_passes);
-        bool basic_congestion_handoff = pnr::basicGrowthRequiresHandoff(
-            basic_mode, before, route_todo.size(), completed_this_pass,
-            advanced_this_pass, basic_growth_passes);
-        bool route_low_progress_this_pass =
-            completed_this_pass == 0 && advanced_this_pass == 0 &&
-            changed_this_pass == 0 && route_todo.size() >= before;
-        if ((fanout_stage || moving_stage || moving_focus_inst) &&
-            changed_this_pass > 0)
-        {
-            route_low_progress_this_pass = false;
-        }
-
-        if (basic_mode && completed_this_pass == 0 && advanced_this_pass == 0 &&
-            changed_this_pass == 0 && route_todo.size() >= before &&
-            attempted_this_pass >= task_limit_this_pass)
-        {
-            route_low_progress_this_pass = true;
-        }
-
-        if (fanout_stage)
-        {
-            if (completed_this_pass == 0 && advanced_this_pass == 0 &&
-                changed_this_pass == 0)
-            {
-                fanout_low_progress_attempts += attempted_this_pass;
-            }
-
-            else
-            {
-                fanout_low_progress_attempts = 0;
-            }
-
-            if (!route_todo.empty() &&
-                !pnr::fanoutPassMadeProgress(completed_this_pass,
-                                             advanced_this_pass,
-                                             changed_this_pass) &&
-                route_todo.size() >= before)
-            {
-                ++fanout_no_completion_passes;
-            }
-
-            else
-            {
-                fanout_no_completion_passes = 0;
-            }
-
-        }
-
-        else
-        {
-            fanout_low_progress_attempts = 0;
-            fanout_no_completion_passes = 0;
-        }
-
-        basic_no_net_progress_passes = pnr::updateBasicNoNetProgressPasses(
-            basic_mode, route_todo.size(), basic_best_remaining,
-            basic_no_net_progress_passes);
-        const bool basic_net_progress_handoff =
-            pnr::basicNetProgressRequiresHandoff(basic_mode, route_todo.size(),
-                                                 basic_no_net_progress_passes,
-                                                 route_recursion_limit);
-        if (route_low_progress_this_pass)
-        {
-            ++low_progress_passes;
-        }
-
-        else
-        {
-            low_progress_passes = 0;
-        }
-
-        bool route_blocked_this_pass = active_this_pass == 0;
-        bool start_fanout_after_pass = false;
-        bool start_moving_trunks_after_pass = false;
-        bool start_moving_after_pass = false;
-        bool fanout_full_low_progress_cycle =
-            fanout_stage && !route_todo.empty() &&
-            fanout_low_progress_attempts >= route_todo.size() * 16;
-        bool fanout_no_completion_exhausted =
-            fanout_stage && !route_todo.empty() &&
-            fanout_no_completion_passes >=
-                std::max(20, route_recursion_limit * 4);
-        bool fanout_low_progress_exhausted =
-            fanout_stage && !route_todo.empty() &&
-            pnr::fanoutShouldHandOff(stage_pass, completed_this_pass,
-                                     route_recursion_limit);
-        bool fanout_blocked_with_unfinished =
-            fanout_full_low_progress_cycle &&
-            (route_blocked_this_pass || low_progress_passes >= 3);
-        fanout_blocked_with_unfinished =
-            fanout_blocked_with_unfinished || fanout_no_completion_exhausted;
-        fanout_blocked_with_unfinished =
-            fanout_blocked_with_unfinished || fanout_low_progress_exhausted;
-        bool basic_blocked_with_unfinished =
-            !fanout_stage && !moving_stage &&
-            !moving_focus_inst && !route_todo.empty() &&
-            (route_blocked_this_pass || low_progress_passes >= 3 ||
-             basic_net_progress_handoff || route_stage_watchdog_expired);
-        if (!fanout_stage && !moving_stage &&
-            !moving_focus_inst &&
-            (route_blocked_this_pass || low_progress_passes >= 3))
-        {
-            if (route_todo.empty() && !fanout_route_todo.empty())
-            {
-                start_fanout_after_pass = true;
-            }
-
-        }
-
-        if (route_todo.empty() && fanout_stage && !moving_stage &&
-            !fanout_route_todo.empty())
-        {
-            fanout_stage = false;
-            start_fanout_after_pass = true;
-        }
-
-        if (moving_trunks_stage &&
-            pnr::movingSourcesReachedZero(route_todo.size(),
-                                          moving_deferred_todo.size(),
-                                          moving_focus_inst != nullptr))
-        {
-            moving_trunks_completed = true;
-            moving_trunks_stage = false;
-            moving_stage = false;
-            start_fanout_after_pass = !fanout_route_todo.empty();
-            start_moving_after_pass =
-                fanout_route_todo.empty() && !moving_destination_todo.empty();
-            PNR_LOG1("ROUT",
-                     "routeDesign Moving Trunks completed with zero trunks; "
-                     "releasing {} suffixes to Fanouts",
-                     fanout_route_todo.size());
-        }
-
-        if (route_todo.empty() && !fanout_stage && !moving_stage &&
-            !moving_trunks_completed)
-        {
-            start_moving_trunks_after_pass = true;
-        }
-
-        else if (route_todo.empty() && !fanout_stage && !moving_stage &&
-                 !fanout_route_todo.empty())
-        {
-            start_fanout_after_pass = true;
-        }
-
-        if (moving_trunks_completed && route_todo.empty() &&
-            fanout_route_todo.empty() && !moving_stage &&
-            (!moving_destination_todo.empty() || !moving_deferred_todo.empty()))
-        {
-            start_moving_after_pass = true;
-        }
+        const bool basic_mode = !fanout_stage && !moving_stage;
+        const bool start_fanout_after_pass = basic_mode && route_todo.empty() &&
+                                             !fanout_route_todo.empty();
 
         auto route_end_time = std::chrono::steady_clock::now();
         double route_seconds = elapsedSeconds(epoch_start_time, route_end_time);
@@ -10038,21 +9887,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 route_stats.preempt_grounding_complete_victims,
                 route_stats.preempt_grounding_partial_victims,
                 countDeadendBits());
-            PNR_LOG1(
-                "ROUT",
-                "routeDesign scheduler: pass={}, stage_pass={}, stage={}, "
-                "low_progress={}, low_progress_now={}, blocked={}, "
-                "basic_no_net_progress={}, "
-                "fanout_no_completion={}, fanout_no_completion_exhausted={}, "
-                "pending={}, fanout_deferred={}, "
-                "moving_deferred={}, fanout_stage={}, moving_stage={}, "
-                "next_fanout={}, next_moving={}",
-                pass + 1, stage_pass, stage_name, low_progress_passes,
-                route_low_progress_this_pass, route_blocked_this_pass,
-                basic_no_net_progress_passes, fanout_no_completion_passes,
-                fanout_no_completion_exhausted, pending_route_todo.size(), fanout_route_todo.size(),
-                moving_deferred_todo.size(), fanout_stage, moving_stage,
-                start_fanout_after_pass, start_moving_after_pass);
             PNR_LOG1(
                 "ROUT",
                 "routeDesign time: pass={}, epoch={:.3f}s, route={:.3f}s, "
@@ -10319,55 +10153,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
         }
 
-        if (basic_blocked_with_unfinished)
-        {
-            for (const RouteTask &task : route_todo)
-            {
-                PNR_ASSERT(!task.net || !task.net->distributed_source,
-                           "constant route '{}' escaped into Basic routing",
-                           task.net_name);
-            }
-
-        }
-
-        if (basic_blocked_with_unfinished)
-        {
-            std::string debug_dump = "/tmp/scalepnr_basic_blocked_state.txt";
-            if (pnr::routeHandoffStateDumpEnabled(
-                    envFlagEnabled("SCALEPNR_ROUTE_HANDOFF_DUMP"),
-                    envFlagEnabled("SCALEPNR_SKIP_TIMEOUT_DUMP"),
-                    envFlagEnabled("SCALEPNR_SKIP_STATE_DUMP")))
-            {
-                dumpFullRoutingState(debug_dump, route_todo, fanout_route_todo,
-                                     pending_route_todo, moving_deferred_todo,
-                                     tech ? &tech->design : nullptr);
-            }
-
-            else
-            {
-                debug_dump = "disabled by routing state-dump policy";
-            }
-
-            dumpBasicUnfinishedDiagnosticsLog(route_todo, stage_pass,
-                                              "basic blocked");
-            const RouteTask &first_task = route_todo.front();
-            PNR_LOG1("ROUT",
-                     "routeDesign Basic routing blocked with {} unfinished "
-                     "trunk tasks; "
-                     "state dump='{}'; conserving work for later stages; first "
-                     "net='{}' "
-                     "from='{}'/'{}' to='{}'/'{}'",
-                     route_todo.size(), debug_dump, first_task.net_name,
-                     first_task.from
-                         ? first_task.from->makeName(FULL_NAME_LIMIT)
-                         : std::string{},
-                     first_task.from_port,
-                     first_task.to ? first_task.to->makeName(FULL_NAME_LIMIT)
-                                   : std::string{},
-                     first_task.to_port);
-        }
-
-
         bool stage_timeout_reached =
             route_stage_deadline_expired ||
             pnr::routeStageTimeoutIsFatal(
@@ -10381,382 +10166,18 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
             fail_stage_timeout(pass_stage_index);
         else if (route_stage_watchdog_expired)
             fail_stage_watchdog(pass_stage_index);
-        bool basic_timeout_handoff = stage_timeout_reached &&
-                                     pass_stage_index == BASIC_STAGE_INDEX &&
-                                     !route_todo.empty();
-        bool basic_stage_handoff =
-            pnr::basicStageRequiresHandoff(basic_timeout_handoff,
-                                           basic_congestion_handoff,
-                                           basic_blocked_with_unfinished) ||
-            (task_failed_this_pass && pass_stage_index == BASIC_STAGE_INDEX);
-        bool fanout_timeout_handoff = stage_timeout_reached &&
-                                      pass_stage_index == FANOUT_STAGE_INDEX &&
-                                      !route_todo.empty();
-        const bool fanout_budget_handoff =
-            pnr::fanoutStageBudgetRequiresHandoff(
-                pass_stage_index == FANOUT_STAGE_INDEX, fanout_timeout_handoff,
-                route_stage_watchdog_expired) ||
-            (task_failed_this_pass && pass_stage_index == FANOUT_STAGE_INDEX) ||
-            fanout_blocked_with_unfinished;
-        if (basic_stage_handoff)
-        {
-            const size_t unfinished_basic = route_todo.size();
-            if (basic_congestion_handoff)
-            {
-                dumpBasicUnfinishedDiagnosticsLog(
-                    route_todo, stage_pass, "Basic congestion-growth handoff",
-                    false);
-            }
-
-            // Deferred siblings may still name the logical source that existed
-            // before a Generic seed inserted its physical passthrough endpoint.
-            for (RouteTask &fanout_task : fanout_route_todo)
-            {
-                canonicalizeRouteTaskSource(fanout_task);
-            }
-
-            pass_stage_report.timed_out = basic_timeout_handoff;
-            pass_stage_report.watchdog_expired = route_stage_watchdog_expired;
-            pass_stage_report.remaining_tasks = unfinished_basic;
-            route_stage_deadline_expired = false;
-            start_moving_trunks_after_pass = true;
-            PNR_LOG1("ROUT",
-                     "routeDesign Basic routing {} with {} trunks; "
-                     "{} suffixes for the Fanouts stage",
-                     basic_timeout_handoff
-                         ? "budget exhausted"
-                         : (task_failed_this_pass
-                                ? "connection failed; immediate routing"
-                            : route_stage_watchdog_expired
-                                ? "progress watchdog expired"
-                            : basic_net_progress_handoff ? "no net progress"
-                            : basic_congestion_handoff
-                                ? "congestion growth detected"
-                                : "blocked"),
-                     unfinished_basic, fanout_route_todo.size());
-        }
-
-        else if (fanout_budget_handoff)
-        {
-            const size_t deferred_fanout_tasks = pnr::deferFanoutTimeoutTasks(
-                fanout_route_todo, moving_destination_todo,
-                [](std::vector<RouteTask> &tasks, const RouteTask &task)
-                { appendUniqueRouteTask(tasks, task); });
-            start_moving_after_pass = true;
-            pass_stage_report.timed_out = fanout_timeout_handoff;
-            pass_stage_report.watchdog_expired = route_stage_watchdog_expired;
-            pass_stage_report.remaining_tasks = route_todo.size();
-            route_stage_deadline_expired = false;
-            PNR_LOG1(
-                "ROUT",
-                "routeDesign Fanouts routing {} with {} active "
-                "and {} deferred tasks; handing all work to Moving "
-                "destinations",
-                task_failed_this_pass ? "connection failed; immediate routing"
-                : route_stage_watchdog_expired ? "progress watchdog expired"
-                                               : "budget exhausted",
-                route_todo.size(), deferred_fanout_tasks);
-        }
-
-        else if (pnr::routeStageTimeoutRequiresFailure(
-                     stage_timeout_reached,
-                     basic_stage_handoff || fanout_timeout_handoff))
-        {
-            fail_stage_timeout(pass_stage_index);
-        }
-
-        if (start_moving_trunks_after_pass)
-        {
-            PNR_ASSERT(!moving_trunks_completed,
-                       "Moving Trunks restarted after reaching zero trunks");
-            const size_t failed_basic_trunks = moving_deferred_todo.size();
-            if (failed_basic_trunks != 0)
-            {
-                moving_deferred_todo.insert(moving_deferred_todo.end(),
-                    std::make_move_iterator(route_todo.begin()),
-                    std::make_move_iterator(route_todo.end()));
-                route_todo.swap(moving_deferred_todo);
-                moving_deferred_todo.clear();
-            }
-            pnr::prepareMovingSourceTasks(route_todo);
-            deduplicateRouteTasks(route_todo);
-            deduplicateRouteTasks(fanout_route_todo);
-            start_fanout_after_pass = false;
-            moving_trunks_stage = true;
-            moving_stage = true;
-            fanout_stage = false;
-            fanout_preemption_enabled = true;
-            moving.source_prefix_releases_since_generic = 0;
-            moving.source_moves_since_generic = 0;
-            moving.source_changed_routes_since_generic = 0;
-            moving.source_generic_routing_pending = false;
-            // Source routing starts with destination-to-source route probing. A
-            // generic retry is useful only after a relocation frees new
-            // capacity.
-            moving.relocate_next =
-                pnr::movingStageStartsWithRelocation(true, !route_todo.empty());
-            low_progress_passes = 0;
-            moving.no_completion_passes = 0;
-            stage_pass = 0;
-            RouteStageReport &source_report =
-                stage_reports[MOVING_TRUNKS_STAGE_INDEX];
-            if (!source_report.started)
-            {
-                source_report.started = true;
-                source_report.start_tasks = route_todo.size();
-            }
-
-            PNR_LOG1("ROUT",
-                     "routeDesign stage: Moving Trunks, trunks={}, "
-                     "deferred_from_basic={}, fanout_stage_tasks={}",
-                     route_todo.size(), failed_basic_trunks, fanout_route_todo.size());
-            if (route_todo.empty())
-            {
-                source_report.remaining_tasks = 0;
-                moving_trunks_completed = true;
-                moving_trunks_stage = false;
-                moving_stage = false;
-                start_fanout_after_pass = !fanout_route_todo.empty();
-                start_moving_after_pass = fanout_route_todo.empty() &&
-                                          !moving_destination_todo.empty();
-                PNR_LOG1(
-                    "ROUT",
-                    "routeDesign Moving Trunks completed with zero trunks; "
-                    "releasing {} suffixes to Fanouts",
-                    fanout_route_todo.size());
-            }
-
-        }
+        if (task_failed_this_pass)
+            failRouting(firstUnfinishedTask(), "routing left an active connection unfinished");
 
         if (start_fanout_after_pass)
         {
-            std::vector<RouteTask> ready_fanouts;
-            std::vector<RouteTask> missing_seed_fanouts;
-            const auto deferred_seed_sources =
-                collectMovingSeedSources(moving_deferred_todo, moving_trunks_completed);
-
-
-            std::vector<RouteTask> deferred_fanouts =
-                std::move(fanout_route_todo);
-            fanout_route_todo.clear();
-            for (RouteTask &task : deferred_fanouts)
-            {
-                canonicalizeRouteTaskSource(task);
-                bool has_seed = task.from && sourceTreeHasCompleteExit(
-                                                 *task.from, task.from_port);
-                const std::vector<Wire> *queued_route =
-                    findBoundRoute(task.net, task.from, task.to, task.from_port,
-                                   task.to_port, task.net_name);
-                bool queued_route_complete =
-                    queued_route && routeIsComplete(*queued_route);
-                if (!pnr::fanoutWaitsForGenericSeed(
-                        true, task.fanout, queued_route_complete, has_seed))
-                {
-                    ready_fanouts.push_back(std::move(task));
-                    continue;
-                }
-
-                // Exhausted Repair can release the seed during Fanouts and
-                // queue its replacement for Moving. Park only its dependent
-                // suffixes so other sources can continue through Fanouts.
-                if (movingSourceSeedPending(deferred_seed_sources, task))
-                {
-                    logRouteTaskDecision("stage.fanout.defer_to_moving_seed", task,
-                                         "replacement trunk is queued for Moving");
-                    moving_destination_todo.push_back(std::move(task));
-                    continue;
-                }
-
-                missing_seed_fanouts.push_back(std::move(task));
-            }
-
-
-            for (RouteTask &task : missing_seed_fanouts)
-                moving_destination_todo.push_back(std::move(task));
-
-            if (pnr::fanoutStageCanStart(ready_fanouts.size(), 0))
-            {
-                route_todo.insert(
-                    route_todo.end(),
-                    std::make_move_iterator(ready_fanouts.begin()),
-                    std::make_move_iterator(ready_fanouts.end()));
-                fanout_stage = true;
-                fanout_preemption_enabled = true;
-                moving_trunks_stage = false;
-                moving_stage = false;
-
-                moving_focus_inst = nullptr;
-                resetPassPreemptionState();
-                low_progress_passes = 0;
-                basic_no_net_progress_passes = 0;
-                fanout_no_completion_passes = 0;
-                moving.no_completion_passes = 0;
-                stage_pass = 0;
-                PNR_LOG1("ROUT",
-                         "routeDesign stage: Fanouts routing, tasks={}, "
-                         "deferred_missing_seed={}",
-                         route_todo.size(), fanout_route_todo.size());
-            }
-
-            else if (route_todo.empty() && !moving_destination_todo.empty())
-            {
-                start_moving_after_pass = true;
-            }
-        }
-
-        if (start_moving_after_pass)
-        {
-            bool entering_moving_stage = !moving_stage || moving_trunks_stage;
-            if (!moving_trunks_stage && !moving_destination_todo.empty())
-            {
-                route_todo.insert(route_todo.end(),
-                    std::make_move_iterator(moving_destination_todo.begin()),
-                    std::make_move_iterator(moving_destination_todo.end()));
-                moving_destination_todo.clear();
-                deduplicateRouteTasks(route_todo);
-            }
-
-            if (!moving_stage)
-            {
-                // Large designs can hand tens of thousands of tasks to Moving.
-                // Keep stdout bounded while retaining a deterministic
-                // diagnostic sample.
-                dumpBasicUnfinishedDiagnosticsLog(
-                    route_todo, stage_pass, "Fanout handoff to Moving", false);
-                const char *probe_text =
-                    std::getenv("SCALEPNR_DEBUG_DOCK_PROBE");
-                int probe_x = -1;
-                int probe_y = -1;
-                int probe_pin = -1;
-                if (probe_text && std::sscanf(probe_text, "%d,%d,%d", &probe_x,
-                                              &probe_y, &probe_pin) == 3)
-                {
-                    for (const RouteTask &task : route_todo)
-                    {
-                        if (!routeTaskDebugMatches(task))
-                        {
-                            continue;
-                        }
-
-                        const std::vector<Wire> *route = findBoundRoute(
-                            task.net, task.from, task.to, task.from_port,
-                            task.to_port, task.net_name);
-                        if (!route)
-                        {
-                            continue;
-                        }
-
-                        std::vector<Wire> retained_prefix;
-                        for (const Wire &fragment : *route)
-                        {
-                            if (!fragment.shared)
-                            {
-                                break;
-                            }
-
-                            retained_prefix.push_back(fragment);
-                        }
-
-                        const std::vector<Wire> &probe_route =
-                            retained_prefix.empty() ? *route : retained_prefix;
-                        Tile *anchor = nullptr;
-                        int anchor_dst = -1;
-                        std::string anchor_wire;
-                        Tile *target =
-                            fpga::Device::current().getTile(probe_x, probe_y);
-                        if (!target ||
-                            !partialRouteEndpoint(probe_route, anchor,
-                                                  anchor_dst, anchor_wire) ||
-                            !anchor || probe_pin < 0 ||
-                            probe_pin >= CB_MAX_NODES)
-                        {
-                            continue;
-                        }
-
-                        ReverseJoinResult probe =
-                            fastSearchToGroundingAnchor(*anchor, anchor_dst, anchor_wire,
-                                          *target, NodeMask{0, 1} << probe_pin,
-                                          -1, fpga::ROUTE_DIAGNOSTIC_RADIUS, true);
-                        PNR_LOG1(
-                            "ROUT",
-                            "routeDesign focused docking probe: net='{}', "
-                            "retained={}, "
-                            "anchor=({},{})/{} '{}', target=({},{})/local={}, "
-                            "success={}, "
-                            "seeds={}, entries={}, busy={}, fpush={}, bpush={}",
-                            task.net_name, probe_route.size(), anchor->coord.x,
-                            anchor->coord.y, anchor_dst, anchor_wire,
-                            target->coord.x, target->coord.y, probe_pin,
-                            probe.success, probe.target_seed_count,
-                            probe.target_entry_count, probe.target_busy_count,
-                            probe.forward_push_count,
-                            probe.backward_push_count);
-                        logBackwardJoinAttempts(task.net_name, *target, probe,
-                                               "focused docking probe");
-                        break;
-                    }
-
-                }
-
-                // Earlier-stage preemption leaves stale completed and duplicate
-                // work in both handoff queues. Compact it once before focused
-                // relocation.
-                for (RouteTask &task : route_todo)
-                {
-                    canonicalizeRouteTaskSource(task);
-                }
-
-                for (RouteTask &task : moving_deferred_todo)
-                {
-                    canonicalizeRouteTaskSource(task);
-                }
-
-                // Process replacement trunks before the suffixes that
-                // depend on them, including the first relocation attempt.
-                route_todo.swap(moving_deferred_todo);
-                pnr::MovingStageQueueCompaction compacted =
-                    pnr::compactMovingStageQueues(
-                        route_todo, moving_deferred_todo,
-                        [&](const RouteTask &task)
-                        { return routeTaskIsComplete(task); },
-                        [](const RouteTask &task)
-                        { return routeTaskHash(task); },
-                        [](const RouteTask &left, const RouteTask &right)
-                        { return sameRouteTask(left, right); },
-                        [](RouteTask &existing, const RouteTask &duplicate)
-                        { mergeRouteTaskState(existing, duplicate); });
-                PNR_LOG1("ROUT",
-                         "routeDesign Moving handoff compacted completed={}, "
-                         "duplicates={}, remaining={}",
-                         compacted.completed, compacted.duplicates,
-                         route_todo.size());
-            }
-
-            moving_trunks_stage = false;
-            moving_stage = true;
-            fanout_stage = false;
+            PNR_ASSERT(route_todo.empty(), "Fanouts started before earlier work finished");
+            route_todo.swap(fanout_route_todo);
+            fanout_stage = true;
             fanout_preemption_enabled = true;
-            moving.relocate_next = true;
-            low_progress_passes = 0;
-            fanout_no_completion_passes = 0;
-            moving.no_completion_passes = 0;
+            resetPassPreemptionState();
             stage_pass = 0;
-            if (entering_moving_stage)
-            {
-                PNR_LOG1("ROUT",
-                         "routeDesign stage: Moving destinations, tasks={}, "
-                         "incomplete_bindings={}",
-                         route_todo.size(),
-                         tech ? countIncompleteRouteBindings(tech->design) : 0);
-            }
-
-            else
-            {
-                PNR_LOG3("ROUT",
-                         "routeDesign moving relocation cycle: tasks={}",
-                         route_todo.size());
-            }
-
+            PNR_LOG1("ROUT", "routeDesign stage: Fanouts routing, tasks={}", route_todo.size());
         }
 
         if (route_todo.empty() && tech)
@@ -10775,9 +10196,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         bool scheduler_can_continue =
             route_todo.empty() || active_this_pass > 0 ||
             route_todo.size() < before || changed_this_pass > 0 ||
-            (fanout_stage &&
-             fanout_low_progress_attempts < route_todo.size() * 16) || start_moving_trunks_after_pass ||
-            start_fanout_after_pass || start_moving_after_pass;
+            start_fanout_after_pass;
         if (!scheduler_can_continue)
         {
             failRouting(firstUnfinishedTask(), "scheduler made no progress");
@@ -10889,7 +10308,7 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
     image.write(std::string("route_output.png"));
 }
-// Dispatch each routing stage to completion, allowing direct handoffs from Basic and Fanouts.
+// Dispatch trunks before Fanouts and keep Moving work within the active connection.
 // Called by Tech::routeDesign(), with calls in fanout_numeric_seed.cpp, fanout_search_budget.cpp,
 // fanout_shared_input_repair.cpp, fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp,
 // fixed_endpoint_routing.cpp, 7.13_moving_preserves_deadline_cancellation.cpp and
