@@ -1058,8 +1058,11 @@ Forward suffix before the deep backward search for remote arrivals. Keep
 part of the existing Grounding allowance for that remote search if the
 Forward attempt fails.
 The placed Grounding precheck follows JUMPs inside the bounds of the
-available endpoints. A JUMP behind a dedicated LOCAL outside those bounds
-can leave the combined search inconclusive. After a retained branch fails,
+available endpoints. A path made of JUMPs must also fit the widest allowed
+overshoot on each JUMP toward its mapped sink. A dedicated LOCAL can move
+the Crossbar where the reverse JUMP search starts. A JUMP behind a dedicated
+LOCAL outside the combined bounds can leave the precheck inconclusive.
+After a retained branch fails,
 check a separate free Forward Takeoff within the mapped driver's corridor.
 Its search must reach the output LOCAL through free resources. Reaching a
 leased retained DST only establishes a possible branch from that DST.

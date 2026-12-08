@@ -207,6 +207,44 @@ void checkSeparateDriverGrounding()
 // Called by case741() after its disconnected and occupied approaches.
 // The loops form distinct physical visits and multi-lane detours through Tiles.
 
+void checkRetainedGroundingJumpBounds(int turn_x, bool expect_connection)
+{
+    Mesh mesh(10, 10);
+    constexpr Coord driver{4, 2}, branch{8, 2}, sibling{8, 1}, relay{1, 5}, sink{1, 6};
+    const Coord turn{turn_x, 6};
+    auto request = connection(mesh, driver, sink);
+    request.fanout = true;
+    auto &other = mesh.cell(sibling, "turn_sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", other, "I0", "request");
+    const auto trunk_task = mesh.task(*request.net, *request.from, other);
+    const auto trunk = mesh.line({driver, branch, sibling});
+    Route expected{trunk[0], trunk[1], mesh.jump(branch, relay, landing_node, 70),
+                   mesh.jump(relay, turn, 70, 71), mesh.jump(turn, sink, 71, 72)};
+    mesh.ground(expected, sink, 72);
+    mesh.finalize();
+    mesh.store(trunk_task, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
+    using pnr::route_detail::MovingForwardProbe;
+    const bool connected = active.finish(pnr::route_detail::traceMovingConnection(router, request, true,
+                                           MovingForwardProbe::before_endpoint_relocation));
+    require(connected == expect_connection, "the placed route used an incompatible JUMP overshoot");
+    const bool skipped_retained = std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding");
+    });
+    require(skipped_retained == !expect_connection,
+            "the retained Grounding proof ignored the JUMP's own overshoot");
+    if (connected)
+        expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(trunk_task), trunk);
+    mesh.audit();
+}
+// Check a JUMP away from the sink while it stays inside the overall branch rectangle.
+// Called by case741() with both an excessive and a permitted turn.
+
 } // namespace
 
 void case741()
@@ -218,6 +256,8 @@ void case741()
     checkRetainedGrounding(false, false, RemoteApproach::local_with_jump);
     checkRetainedGrounding(true);
     checkSeparateDriverGrounding();
+    checkRetainedGroundingJumpBounds(9, false);
+    checkRetainedGroundingJumpBounds(6, true);
 }
 // Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.
 // Called by runRoutingEngineRegression() for 7.41_moving_skips_disconnected_retained_grounding.
