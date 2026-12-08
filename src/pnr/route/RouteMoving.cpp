@@ -9651,7 +9651,7 @@ bool RouteDesign::driverMoving(
 
                 const NodeMask reserved = fpga::packedInputJointReservations(
                     *target_tile, task.to, task.to_port);
-                const auto try_local_driver = [&]
+                const auto try_local_driver = [&](bool placed_only)
                 {
                     if (!target_tile->cb_type || pin_nodes == NodeMask{} || stop_backward())
                         return false;
@@ -9680,6 +9680,18 @@ bool RouteDesign::driverMoving(
                     // Called for a selected placement or each candidate in try_local_driver().
                     if (fixed_placement)
                         return connect(selected_resource, selected_pos, task.from->pos, selected_placements);
+                    if (placed_only)
+                    {
+                        if (fpga->routeTile(*old_tile) != target_tile ||
+                            std::ranges::none_of(placed_takeoffs, [&](const FixedDriverTakeoff &takeoff)
+                            { return takeoff.tile == target_tile; }))
+                            return false;
+                        std::vector<fpga::ElementPackingChoice> placements;
+                        placements.reserve(packing_order.size());
+                        for (auto *member : packing_order)
+                            placements.push_back({member, member->pos});
+                        return connect(old_tile, old_pos, task.from->pos, placements);
+                    }
                     return std::ranges::any_of(candidate_positions(*target_tile), [&](const CandidatePosition &candidate)
                     {
                         return connect(candidate.tile, candidate.source_pos, candidate.endpoint_pos,
@@ -9689,9 +9701,14 @@ bool RouteDesign::driverMoving(
                     // Called by try_local_driver() during the placement scan.
                 };
                 // Check a zero-JUMP route through the mapped outputs of packable driver positions.
-                // Called after the free trace fails and when retracing a selected local placement.
-                if (fixed_placement && selected_local_path && try_local_driver())
+                // Called for the current placement, after the free trace, and when retracing a selected local placement.
+                if ((!fixed_placement || selected_local_path) && try_local_driver(true))
+                {
+                    if (debug_source() || routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+                        PNR_LOG1("ROUT", "Moving Trunks grounded without a JUMP: net='{}' Crossbar=({},{})",
+                                 task.net_name, target_tile->coord.x, target_tile->coord.y);
                     return true;
+                }
 
                 auto backward_index = backwardResolveIndex(
                     task.to->tile->coord, reverse_radius);
@@ -9855,7 +9872,7 @@ bool RouteDesign::driverMoving(
                                  task.net_name);
                     }
                 }
-                if (!fixed_placement && !backward_route.success && try_local_driver())
+                if (!fixed_placement && !backward_route.success && try_local_driver(false))
                     return true;
 
                 // Try a free wider corridor before proving replacements for occupied resources.
@@ -10923,7 +10940,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward to a driver Takeoff using the available free or occupied Grounding work.
+// Connect the placed driver locally or trace backward to a Takeoff using free or occupied Grounding.
 // Called by RouteDesign::routeWithDriverMoving() and probeHeldTrunkGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
