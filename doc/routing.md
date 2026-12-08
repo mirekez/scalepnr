@@ -1018,6 +1018,9 @@ reuse earlier Tiles when necessary, rather than clustering suffixes in one CB.
 Fork usage is recovered from completed routes when the branch index is rebuilt.
 First try a source-connected arrival on the sink Crossbar when local search
 can Ground to the mapped input using free resources.
+Two inputs driven by the same physical source can share a compact Grounding
+DST and its first JOINT. Each branch retains ownership of those nodes when
+its terminal path differs. Its input LOCAL and any new JOINT must be free.
 If the input maps to one Crossbar and all usable Grounding entries are
 occupied, check whether a saturated retained branch can make one eligible
 Takeoff cut and land directly at a compact entry. Check typed ingress
