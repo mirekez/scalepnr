@@ -3342,7 +3342,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only, allow_nearby, wider_after_limit };
     bool wider_takeoff_untried = false;
     const auto try_mapped_takeoff = [&](size_t &search_work,
-                                       MappedTakeoffProbe probe = MappedTakeoffProbe::ordinary)
+                                       MappedTakeoffProbe probe = MappedTakeoffProbe::ordinary,
+                                       size_t hop_limit = std::numeric_limits<size_t>::max())
     {
         auto *source = mapped_driver_crossbar();
         if (!source || targets.size() != 1 || !search_work ||
@@ -3379,15 +3380,20 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         backward.fixed_driver_tiles = takeoffs;
         backward.fixed_driver_position = source->coord;
         backward.engine = RouteSearchEngine::backward_join;
+        const bool short_trunk_probe = hop_limit != std::numeric_limits<size_t>::max();
+        if (short_trunk_probe)
+            search_work = std::min(search_work, initial_moving_placement_states);
         const size_t allowance = std::min(search_work, full_search_states_per_hop);
         size_t remaining = allowance;
         bool wider_landing_seen = false;
         backward.overshoot = wide_takeoff
             ? RouteOvershoot{.tiles = held_route_overshoot_tiles}
-            : RouteOvershoot{.wider_landing_seen = &wider_landing_seen};
-        backward.max_expansions = allowance;
+            : RouteOvershoot{.wider_landing_seen = short_trunk_probe ? nullptr : &wider_landing_seen};
+        const size_t ingress_limit = short_trunk_probe ? full_search_states_per_hop / 8 : allowance;
+        backward.max_expansions = std::min(allowance, ingress_limit);
         backward.moving_work_left = &remaining;
-        auto route = backward.run(target, available_pins, source->coord, index, nullptr, nullptr, reserved, nullptr);
+        auto route = backward.run(target, available_pins, source->coord, index, nullptr, nullptr,
+                                  reserved, nullptr, hop_limit, ingress_limit);
         const bool retry_with_overshoot = !route.success && wider_landing_seen && remaining && !stop_trace();
         if (retry_with_overshoot)
         {
@@ -3410,7 +3416,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         return true;
     };
     // Prove a free connection to the mapped driver and report a wider JUMP left untried at the limit.
-    // Called for held sinks, moved inputs and before an occupied Takeoff in traceMovingConnection().
+    // Called for held sinks, moved inputs, distant placed Trunks and before occupied Takeoff in traceMovingConnection().
     // Each mapped input LOCAL must be checked against its driver-specific packing reservation.
 
     bool source_nearby_tried = false;
@@ -3571,8 +3577,18 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (free_source_disconnected)
             result = {};
         // Check short detours only when the sink's Grounding range is within reach.
+        constexpr int short_trunk_hops = 4;
+        const bool distant_placed_trunk = routing_trunk && !task.fanout && anchors.empty() &&
+            has_relocation_fallback && !protected_endpoint && single_remote_connection &&
+            (!router.active_route_request || !router.active_route_request->previous) &&
+            !withinSearchWindow(source_crossbar->coord, targets.front()->coord,
+                                2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
+        if (distant_placed_trunk && !free_source_disconnected && !stop_trace() &&
+            shortTakeoffCanReachGrounding(router, source_starts, targets, short_trunk_hops))
+            try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::ordinary, short_trunk_hops);
+
         const int short_takeoff_hops = movingSourceSearchDepth();
-        if ((nearby_held_takeoff || sink_held_by_parent || check_fanout_takeoff) &&
+        if (!result.success && (nearby_held_takeoff || sink_held_by_parent || check_fanout_takeoff) &&
             !free_source_disconnected && (nearby_held_takeoff ||
              shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops)))
         {

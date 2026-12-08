@@ -260,6 +260,9 @@ for the active connection.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
   Grounding approach through a LOCAL relay before trying longer detours.
+  For a distant placed Trunk with no retained branch, check a free backward
+  route of at most four JUMPs before the long Forward pass. Limit the work on
+  each ingress and charge it to the shared Grounding allowance.
   With a remote sink held by an enclosing move, a single mapped driver
   LOCAL and one sink Crossbar, try a Backward Takeoff before the long Forward
   detour. Charge the proof to the placed connection's Grounding allowance.

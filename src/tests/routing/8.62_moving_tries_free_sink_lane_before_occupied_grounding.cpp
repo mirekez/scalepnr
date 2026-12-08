@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-void case860()
+void case862()
 {
     using namespace fpga;
     Mesh mesh;
@@ -49,13 +49,13 @@ void case860()
         return decision.contains("TRUNK_LEASE_REJECT phase=replacement_proof");
     }), "Moving tried to replace an owner before checking the free sink lane");
     // Detect a replacement proof at the original occupied Grounding.
-    // Called for each recorded Moving decision in case860().
+    // Called for each recorded Moving decision in case862().
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(transit), owned);
     require(router.route_stats.preempt_success == 0, "Moving displaced the original transit");
     mesh.audit();
 }
 // Prefer another free sink lane on the same Tile before proving occupied Grounding.
-// Called by runRoutingEngineRegression() for 8.60_moving_tries_free_sink_lane_before_occupied_grounding.
+// Called by runRoutingEngineRegression() for 8.62_moving_tries_free_sink_lane_before_occupied_grounding.
 
 } // namespace routing_engines
