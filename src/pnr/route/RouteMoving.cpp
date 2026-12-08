@@ -3135,7 +3135,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         connection_event(std::format(
             "CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding net=\"{}\" anchors={} expanded={}",
             task.net_name, anchors.size(), visited.size()));
-        if (source_reachable || (!forward_only && router.route_preemption_enabled))
+        if (source_reachable)
             return PlacedGrounding::retained_disconnected;
         connection_event(std::format(
             "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding net=\"{}\"",
@@ -3441,7 +3441,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // A bounded placed probe can trace past the first JUMP using its reserved work.
     const bool immediate_source_only = retained_limit_reached && !driver_takeoff_allowance &&
                                        !sink_held_by_parent && !protected_endpoint;
-    if (!result.success && (placed_grounding != PlacedGrounding::disconnected || reconnecting_moved_input) &&
+    if (!result.success &&
+        (placed_grounding != PlacedGrounding::disconnected || reconnecting_moved_input ||
+         (router.route_preemption_enabled && router.canCutRoutes())) &&
         (!result.cancelled || retained_limit_reached || retained_grounding_exhausted) &&
         !result.timed_out &&
         !router.routeStageSearchCancelled() &&
