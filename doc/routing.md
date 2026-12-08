@@ -135,6 +135,9 @@ try other branches or call Moving destinations for the active connection.
   When a fixed driver shares a resource Tile with a movable sink, check
   for local Grounding at the current sink position and at other legal
   positions on that Tile before walking incoming JUMPs.
+  When free Grounding exhausts without an ingress at a movable sink's
+  only mapped Crossbar, check another legal position on the same resource
+  Tile for free Grounding before starting occupied endpoint proofs.
   With a nearby driver hint, start with four JUMPs and spend at most half
   the root allowance, up to 4,000 states, on that short placement scan.
   The short and deep passes share the same root timer and state allowance.

@@ -8367,10 +8367,13 @@ static std::vector<Wire> groundLocalTrunk(Tile &crossbar, Tile &resource,
     const RouteDesign::RouteTask &task, int driver_pos, const NodeMask &pins,
     const NodeMask &reserved_joints, std::span<const fpga::ElementPackingChoice> placements);
 
+enum class TrunkSinkSearch { nearby, driver_crossbar, free_current_tile };
+
 // Place a sink with usable Grounding and retain its displaced outputs for the accepted placement.
 // Called by RouteDesign::routeWithDriverMoving() and RouteDesign::driverMoving().
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
-                         RouteDesign::TrunkSinkMove &sink_move, bool same_tile_grounding_only = false);
+                         RouteDesign::TrunkSinkMove &sink_move,
+                         TrunkSinkSearch search = TrunkSinkSearch::nearby);
 
 // Route an unfinished trunk with Moving enabled and finish its displaced routes.
 // Called by RouteDesign::moveUnfinishedDestinationImpl(),
@@ -8739,7 +8742,7 @@ static bool visitTrunkSinkTiles(
 }
 
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
-                         RouteDesign::TrunkSinkMove &sink_move, bool same_tile_grounding_only)
+                         RouteDesign::TrunkSinkMove &sink_move, TrunkSinkSearch search)
 {
     auto *old = task.to->tile.peer;
     auto cluster = strictMoveCluster(task.to);
@@ -8756,8 +8759,9 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
         return false;
 
     auto &device = router.fpga ? *router.fpga : fpga::Device::current();
-    Tile *driver_crossbar = same_tile_grounding_only ? device.routeTile(*task.from->tile) : nullptr;
-    if (same_tile_grounding_only && !driver_crossbar)
+    const bool local_grounding_only = search == TrunkSinkSearch::driver_crossbar;
+    Tile *driver_crossbar = local_grounding_only ? device.routeTile(*task.from->tile) : nullptr;
+    if (local_grounding_only && !driver_crossbar)
         return false;
 
     const int old_pos = task.to->pos;
@@ -8786,17 +8790,17 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
         {
             if (placementWasTried(sink_move.tried, candidate.coord, task.to->pos))
                 return false;
-            if (same_tile_grounding_only)
+            if (local_grounding_only)
                 for (auto *member : cluster)
                     placements.push_back({member, member->pos});
 
             for (Tile *target : routeTileCandidates(*task.to, task.to_port, false))
             {
-                if (!target || !target->cb_type || (same_tile_grounding_only && target != driver_crossbar))
+                if (!target || !target->cb_type || (local_grounding_only && target != driver_crossbar))
                     continue;
                 const NodeMask pins = routeTileInputNodes(*target, *task.to, task.to_port);
                 bool has_grounding = false;
-                if (same_tile_grounding_only)
+                if (local_grounding_only)
                 {
                     const auto reserved = fpga::packedInputJointReservations(*target, task.to, task.to_port);
                     has_grounding = !groundLocalTrunk(*target, *task.from->tile, task, task.from->pos,
@@ -8821,7 +8825,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                         });
                 }
 
-                if (!same_tile_grounding_only && !has_grounding)
+                if (search == TrunkSinkSearch::nearby && !has_grounding)
                     visitTrunkGrounding(router, task, *target, pins, true, [&](TrunkGrounding &)
                     {
                         has_grounding = true;
@@ -8831,7 +8835,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                 if (!has_grounding)
                     continue;
                 selected = &candidate;
-                if (!same_tile_grounding_only)
+                if (!local_grounding_only)
                     for (auto *member : cluster)
                         placements.push_back({member, member->pos});
                 return true;
@@ -8843,10 +8847,10 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
     };
     // Preview legal sink positions and require local or inter-Tile Grounding according to the pass.
     // Called by moveTrunkSink() for the current resource Tile or by visitTrunkSinkTiles().
-    if (same_tile_grounding_only)
-        probe_sink_tile(*old);
-    else
+    if (search == TrunkSinkSearch::nearby)
         visitTrunkSinkTiles(device, sink_move.origin, probe_sink_tile);
+    else
+        probe_sink_tile(*old);
     for (const auto &placement : original)
     {
         placement.inst->tile.set(old);
@@ -9386,6 +9390,8 @@ bool RouteDesign::driverMoving(
         size_t reverse_tile_visit_rejects = 0;
         bool trunk_scan_limit_reached = false;
         bool free_terminal_ingress = false;
+        const bool check_free_sink_lane = can_move_sink && sink_move.members.empty();
+        bool skipped_occupied_grounding = false;
         size_t candidate_tiles_probed = 0;
         size_t candidate_positions_found = 0;
 
@@ -9457,8 +9463,8 @@ bool RouteDesign::driverMoving(
             // Probe each reached reverse layer before expanding another one.
             // Candidates within that layer prefer the old source, without excluding
             // distant tiles.
-            for (Tile *target_tile : routeTileCandidates(
-                     *task.to, task.to_port, false, &source_hint))
+            const auto targets = routeTileCandidates(*task.to, task.to_port, false, &source_hint);
+            for (Tile *target_tile : targets)
             {
                 if (!target_tile)
                 {
@@ -10151,6 +10157,13 @@ bool RouteDesign::driverMoving(
 
                 if (!backward_route.success && route_preemption_enabled && occupied_scan_work && !stop_backward())
                 {
+                    if (check_free_sink_lane && !skipped_occupied_grounding && targets.size() == 1 &&
+                        !fixed_placement && free_scan_work &&
+                        !backward_route.free_terminal_ingress && !backward_route.expansion_limit_reached)
+                    {
+                        skipped_occupied_grounding = true;
+                        continue;
+                    }
                     if (backward_route.free_terminal_ingress)
                     {
                         auto endpoint = run_backward(blocked_takeoff, nullptr, false, true);
@@ -10349,15 +10362,21 @@ bool RouteDesign::driverMoving(
 
             return backward_route.success;
         };
-        // Find and recheck an exact trunk, trying a free held detour before occupied endpoint paths.
+        // Find and recheck an exact trunk, leaving occupied Grounding until after a possible free sink lane.
         // Called by driverMoving() before installing a candidate and again at its fixed position.
         const bool probe_same_tile_sink = fixed_cluster_member && can_move_sink &&
                                           old_tile == task.to->tile.peer;
         if (probe_same_tile_sink && !search_trunk(false, {}, true) &&
-            moveTrunkSink(*this, task, sink_move, true))
+            moveTrunkSink(*this, task, sink_move, TrunkSinkSearch::driver_crossbar))
             continue;
         if (!backward_route.success)
             search_trunk(false);
+        if (!backward_route.success && skipped_occupied_grounding && !routeStageSearchCancelled())
+        {
+            if (moveTrunkSink(*this, task, sink_move, TrunkSinkSearch::free_current_tile))
+                continue;
+            search_trunk(false);
+        }
         placement_fragments = backward_route.fragments.size();
         if (can_move_sink && !backward_route.success &&
             !routeStageSearchCancelled() &&
