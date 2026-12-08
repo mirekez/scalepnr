@@ -952,6 +952,11 @@ hand off to Moving destinations.
 Moving Trunks used above.** It operates on unfinished suffixes and uses the
 same persistent SRC deadend mask as other forward searches.
 
+When a placed Fanout has nearby and remote retained arrivals, try the
+Forward suffix before the deep backward search for remote arrivals. Keep
+part of the existing Grounding allowance for that remote search if the
+Forward attempt fails.
+
 ## Constant Routing
 
 Logical constant inputs remain attached to the design's global constant

@@ -2745,10 +2745,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Prove a short retained suffix before releasing only its occupied Grounding resources.
     // Called by traceMovingConnection() after the retained component check or the deep trace fails.
 
+    constexpr int retained_grounding_radius = 12;
     enum class RetainedGroundingProbe { typed, partial_trunk, same_crossbar, nearby_detour, remote };
     const auto join_retained_grounding = [&](TraceRouteForward &result, RetainedGroundingProbe probe)
     {
-        constexpr int retained_radius = 12;
         const bool same_crossbar = probe == RetainedGroundingProbe::same_crossbar;
         const bool nearby_detour = probe == RetainedGroundingProbe::nearby_detour;
         const bool remote = probe == RetainedGroundingProbe::remote;
@@ -2766,7 +2766,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     return anchor == tile;
                 if (nearby_detour && anchor == tile)
                     return false;
-                const bool nearby = withinSearchWindow(anchor->coord, tile->coord, retained_radius);
+                const bool nearby = withinSearchWindow(anchor->coord, tile->coord, retained_grounding_radius);
                 return remote ? !nearby : nearby;
             };
             // Check that each retained DST is still leased and within the selected part of the grid.
@@ -2796,7 +2796,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
             RouteLandingOffsets retained;
             fpga::Coord source_hint = tile->coord;
-            int closest = std::numeric_limits<int>::max(), radius = retained_radius;
+            int closest = std::numeric_limits<int>::max(), radius = retained_grounding_radius;
             for (size_t index = 0; index < anchors.size(); ++index)
             {
                 if (!eligible(anchors[index]))
@@ -2806,7 +2806,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 if (!nearby_detour && !remote)
                     continue;
                 const int distance = routeDistance(anchor->coord, tile->coord);
-                radius = std::max(radius, distance + retained_radius);
+                radius = std::max(radius, distance + retained_grounding_radius);
                 if (distance < closest)
                 {
                     closest = distance;
@@ -2854,7 +2854,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             else
             {
                 suffix = routeBackwardToAnchors(*tile, pins, retained, movingSourceSearchDepth(),
-                    retained_radius, &index, stop_trace, docking_expansions, reserved);
+                    retained_grounding_radius, &index, stop_trace, docking_expansions, reserved);
                 docking_expansions -= std::min(docking_expansions, suffix.expanded);
             }
             if (!suffix.success || !suffix.completed_from_anchor || suffix.fragments.empty() ||
@@ -2865,6 +2865,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 continue;
             suffix_leased = true;
             result.success = true;
+            result.cancelled = result.budget_exhausted = false;
             result.anchor = suffix.anchor_id;
             result.fragments = std::move(suffix.fragments);
             PNR_LOG1("ROUT", "Moving retained Grounding: net='{}', anchors={}, expanded={}, fragments={}",
@@ -2874,7 +2875,32 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         return false;
     };
     // Rejoin a retained DST through free Grounding with bounded return and approach searches.
-    // Called after immediate branch and driver checks in traceMovingConnection().
+    // Called after immediate branch and driver checks and after a nearby Forward attempt.
+
+    const auto has_near_and_remote_anchors = [&]
+    {
+        return std::ranges::any_of(targets, [&](const Tile *target)
+        {
+            if (!target || !target->cb_type)
+                return false;
+            bool near = false, remote = false;
+            for (const auto &[anchor, dst, type] : anchors)
+            {
+                if (type != CB_NODE_DST || !anchor->cb.dst_busy.nodes.testBit(dst))
+                    continue;
+                if (withinSearchWindow(anchor->coord, target->coord, retained_grounding_radius))
+                    near = true;
+                else
+                    remote = true;
+                if (near && remote)
+                    return true;
+            }
+            return false;
+        });
+    };
+    // Identify a mapped sink that has both nearby and remote retained arrivals.
+    // Called when selecting the search order for a placed Fanout in traceMovingConnection().
+    // Each mapped sink has its own distances to the leased arrivals.
 
     RouteStartNodes source_starts;
     decltype(prefixes) source_prefixes;
@@ -3120,21 +3146,28 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 try_retained_grounding_cut(result);
             }
             else if (!join_retained_grounding(result, resume_retained_prefix
-                        ? RetainedGroundingProbe::partial_trunk : RetainedGroundingProbe::typed) &&
-                     !join_retained_grounding(result, RetainedGroundingProbe::remote))
+                        ? RetainedGroundingProbe::partial_trunk : RetainedGroundingProbe::typed))
             {
-                const size_t cut_allowance = !anchors.empty() &&
-                    router.route_preemption_enabled && router.fanout_preemption_enabled && router.canCutRoutes()
-                    ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
-                docking_expansions -= cut_allowance;
-                result = trace("retained_tree", anchors, prefixes, false, std::move(result));
-                // The free Grounding pass can exhaust its share while the occupied proof still has work.
-                const bool spent_free_grounding = !docking_expansions && grounding_budget_exhausted;
-                docking_expansions += cut_allowance;
-                if (!result.success && !result.timed_out && cut_allowance &&
-                    (!result.cancelled || result.budget_exhausted ||
-                     (spent_free_grounding && !InputRepairBudget::stopped())))
-                    try_retained_grounding_cut(result);
+                const bool nearby_first = probe_nearby_source && has_near_and_remote_anchors();
+                if (nearby_first || !join_retained_grounding(result, RetainedGroundingProbe::remote))
+                {
+                    const size_t cut_allowance = !anchors.empty() &&
+                        router.route_preemption_enabled && router.fanout_preemption_enabled && router.canCutRoutes()
+                        ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
+                    const size_t remote_allowance = nearby_first
+                        ? std::min(docking_expansions - cut_allowance, full_search_states_per_hop) : 0;
+                    docking_expansions -= cut_allowance + remote_allowance;
+                    result = trace("retained_tree", anchors, prefixes, false, std::move(result));
+                    const bool spent_free_grounding = !docking_expansions && grounding_budget_exhausted;
+                    docking_expansions += remote_allowance;
+                    if (nearby_first && !result.success && !result.timed_out)
+                        join_retained_grounding(result, RetainedGroundingProbe::remote);
+                    docking_expansions += cut_allowance;
+                    if (!result.success && !result.timed_out && cut_allowance &&
+                        (!result.cancelled || result.budget_exhausted ||
+                         (spent_free_grounding && !InputRepairBudget::stopped())))
+                        try_retained_grounding_cut(result);
+                }
             }
         }
     }
