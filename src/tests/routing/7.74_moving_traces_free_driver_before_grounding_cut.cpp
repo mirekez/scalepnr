@@ -6,7 +6,7 @@ namespace routing_engines
 namespace
 {
 
-void checkFreeDriverBeforeGrounding(bool free_route)
+void checkFreeDriverBeforeGrounding(bool free_route, bool nested_trunk = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -46,7 +46,10 @@ void checkFreeDriverBeforeGrounding(bool free_route)
 
     auto &router = mesh.router;
     router.moving_stage = true;
-    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    router.moving_trunks_stage = nested_trunk;
+    router.route_progress_stage = nested_trunk ? MOVING_TRUNKS_STAGE_INDEX : MOVING_DESTINATIONS_STAGE_INDEX;
+    if (nested_trunk)
+        router.moving_input_cells.insert(request.to);
     router.route_preemption_enabled = router.fanout_preemption_enabled = true;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     require(active.finish(traceMovingConnection(router, request, true,
@@ -60,7 +63,7 @@ void checkFreeDriverBeforeGrounding(bool free_route)
     mesh.audit();
 }
 // Compare a free driver path with an occupied retained Grounding and its provable replacement.
-// Called by case774() with the free Takeoff present and absent.
+// Called by case774() in Moving Fanouts and nested Moving Trunks, with and without a free Takeoff.
 
 } // namespace
 
@@ -68,6 +71,8 @@ void case774()
 {
     checkFreeDriverBeforeGrounding(true);
     checkFreeDriverBeforeGrounding(false);
+    checkFreeDriverBeforeGrounding(true, true);
+    checkFreeDriverBeforeGrounding(false, true);
 }
 // Prefer a free driver path and preserve preemption when that path is absent.
 // Called by runRoutingEngineRegression() for 7.74_moving_traces_free_driver_before_grounding_cut.

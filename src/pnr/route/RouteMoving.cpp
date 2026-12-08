@@ -3231,9 +3231,19 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     size_t remote_grounding_work = 0;
     auto placed_grounding = PlacedGrounding::may_reach_start;
     size_t retained_cut_work = 0;
+    const auto held_moved_input = [&]
+    {
+        return forward_probe == MovingForwardProbe::before_endpoint_relocation &&
+               (router.moving_input_cells.contains(movingPlacementTarget(task.to)) ||
+                (router.active_route_request && router.active_route_request->previous &&
+                 enclosingMoveUsesPlacementFrom(router, destinationMoveCluster(*task.to))));
+    };
+    // Check whether the enclosing move holds the candidate sink or its packing cluster.
+    // Called before occupied Grounding and before a wider free Takeoff.
     const auto try_occupied_retained_grounding = [&](TraceRouteForward &trace_result)
     {
-        if (moving_fanout && !source_starts.empty() && placed_grounding != PlacedGrounding::disconnected)
+        if (!source_starts.empty() && placed_grounding != PlacedGrounding::disconnected &&
+            (moving_fanout || (router.moving_trunks_stage && held_moved_input())))
             retained_cut_work = docking_expansions;
         else
             try_retained_grounding_cut(trace_result, docking_expansions);
@@ -3472,12 +3482,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled())))
             result = trace(immediate_source_only ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_only);
-        // A held cluster can receive inputs at members other than its move trigger.
-        if (!result.success && !result.timed_out && !stop_trace() && moving_fanout &&
-            forward_probe == MovingForwardProbe::before_endpoint_relocation &&
-            (router.moving_input_cells.contains(movingPlacementTarget(task.to)) ||
-             (router.active_route_request && router.active_route_request->previous &&
-              enclosingMoveUsesPlacementFrom(router, destinationMoveCluster(*task.to)))))
+        if (!result.success && !result.timed_out && !stop_trace() && moving_fanout && held_moved_input())
             try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
         result_starts = &source_starts;
         result_prefixes = &source_prefixes;
