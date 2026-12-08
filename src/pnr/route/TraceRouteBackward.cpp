@@ -798,6 +798,10 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             int bridge_dst = -1;
             BridgeTakeoffWork approach_work{0, 0};
             bool tried_continuation = false;
+            const bool remote_retained = direct && retained_anchors &&
+                !withinSearchWindow(ingress.tile->coord, source_hint, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+            auto untried_direct_arrivals = remote_retained
+                ? masks->source_dsts.get(source->src).nodes & ~tile.cb.dst_busy.nodes : NodeMask{};
             const bool joined = visitBackwardTransit(*tile.cb_type, *masks, backwardDirections(index, tile),
                 source_hint - tile.coord, source->src, blocked_locals, blocked_joints,
                 [&](int dst, const CrossbarPath *path)
@@ -872,20 +876,40 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                         path->bridge.type, path->bridge.node);
                 }
 
-                if (withTransitLeases(tile, path, [&]
+                untried_direct_arrivals.clearBit(dst);
+                const size_t hops_left = limit - depth;
+                const bool share_retained_work = remote_retained && !retained_dst && hops_left > 1 &&
+                    untried_direct_arrivals != NodeMask{} && remaining_expansions > hops_left;
+                const size_t branch_allowance = share_retained_work
+                    ? std::max(hops_left, remaining_expansions / 2) : 0;
+                size_t branch_work = branch_allowance;
+                bool branch_stopped = false;
+                const bool joined_branch = withTransitLeases(tile, path, [&]
                 {
                     return occupied_dst && !retained_dst
                         ? tryBlockedTakeoff(tile, dst, source_hint, index, result, ingress,
                                             probe_parent_budget,
                                             placement_bounds ? &predecessor_placement : nullptr)
-                        : next(tile, dst, source_hint, index, decisions, result, stopped,
+                        : next(tile, dst, source_hint, index, decisions, result,
+                               share_retained_work ? branch_stopped : stopped,
                                ingress, depth + 1, &tile != &arrival_tile, root_budget,
-                               remaining_expansions, limit, root_hop_limit, pass_cutoff, takeoff_work_left,
+                               share_retained_work ? branch_work : remaining_expansions,
+                               limit, root_hop_limit, pass_cutoff, takeoff_work_left,
                                retained_bounds ? &predecessor_bounds : nullptr,
                                placement_bounds ? &predecessor_placement : nullptr,
                                nearby_takeoff_limit,
                                share_bridge_work ? &approach_work : nullptr);
-                }))
+                });
+                bool exhausted_share = false;
+                if (share_retained_work)
+                {
+                    remaining_expansions -= branch_allowance - branch_work;
+                    exhausted_share = branch_stopped && branch_work == 0 && !docking->searchStopped();
+                    stopped = branch_stopped && !exhausted_share;
+                    if (exhausted_share)
+                        result.expansion_limit_reached = false;
+                }
+                if (joined_branch && !exhausted_share)
                     return true;
                 reverse_edges.resize(path_size);
                 return false;
@@ -933,7 +957,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs and carry the root's remaining hops into a forward Takeoff.
+// Trace incoming JUMPs and share the root's work across eligible approaches to a retained branch.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
