@@ -1,7 +1,7 @@
 #include "RouteDump.h"
 #include "RoutePreemption.h"
 #include "FastSearch.h"
-#include "FanoutReplacementBudget.h"
+#include "RouteReplacementBudget.h"
 #include "RouteHelpers.h"
 #include "Device.h"
 #include "RouteEndpoints.h"
@@ -4865,8 +4865,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
         router.fanout_stage && !router.moving_stage && !router.moving_trunks_stage;
     size_t candidate_work = ordinary_fanouts ? 2 * route_detail::full_search_states_per_hop
                                              : std::numeric_limits<size_t>::max();
-    size_t &work_left = ordinary_fanouts
-        ? route_detail::FanoutReplacementBudget::workLeft(candidate_work) : candidate_work;
+    size_t &work_left = route_detail::RouteReplacementBudget::workLeft(candidate_work);
     if (work_left == 0)
         return false;
     const auto interrupted = [&]
@@ -4876,7 +4875,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
     // Leave room for the active typed hop and its lease cleanup before the stack guard.
     // Called by the replacement work guard and before publishing completed replacements.
     const auto stopped = [&] { return work_left == 0 || interrupted(); };
-    // Share the ordinary Fanout allowance across the reverse measurements and every victim prefix.
+    // Charge reverse measurements and every victim prefix to the same replacement allowance.
     // Called while proving replacement routes and before starting the next victim.
     const auto released_nodes = fpga::previewNetRouteCuts(victims, cuts, false);
     if (!std::ranges::all_of(cuts, [&](const auto &cut)

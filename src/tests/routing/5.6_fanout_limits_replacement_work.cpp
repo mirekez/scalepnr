@@ -1,10 +1,10 @@
 #include "Mesh.h"
-#include "FanoutReplacementBudget.h"
+#include "RouteReplacementBudget.h"
 
 namespace routing_engines
 {
 
-void case56()
+void checkPlacedReplacementBudget(bool moving_trunk)
 {
     using namespace fpga;
     Mesh mesh(16, 10);
@@ -42,11 +42,14 @@ void case56()
     mesh.store(owner, original);
 
     auto &router = mesh.router;
-    router.fanout_stage = router.route_preemption_enabled = true;
-    router.route_progress_stage = pnr::route_detail::FANOUT_STAGE_INDEX;
+    router.route_preemption_enabled = true;
+    router.moving_stage = router.moving_trunks_stage = moving_trunk;
+    router.fanout_stage = !moving_trunk;
+    router.route_progress_stage = moving_trunk ? pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX
+                                               : pnr::route_detail::FANOUT_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest scope(router, requester, false);
     constexpr size_t allowance = 2 * pnr::route_detail::full_search_states_per_hop;
-    const pnr::route_detail::FanoutReplacementBudget budget(allowance);
+    const pnr::route_detail::RouteReplacementBudget budget(allowance);
     const auto refuse = [&]
     {
         require(!pnr::RouteDesign::preemptTakeoff(&router, requested[1], requester, true,
@@ -57,18 +60,25 @@ void case56()
     refuse();
     const auto expanded = work(Engine::preemption_replacement) - before;
     require(expanded == allowance,
-            "the refused Fanout replacement used " + std::to_string(expanded) + " states");
+            "the refused occupied replacement used " + std::to_string(expanded) + " states");
     refuse();
     require(work(Engine::preemption_replacement) - before == allowance,
-            "a second proof started after the active Fanout spent its work allowance");
+            "a second proof started after the placed search spent its work allowance");
     require(!scope.finish(false), "the refused Takeoff reported a completed connection");
     require(!router.route_stage_failed && router.route_stats.preempt_success == 0 &&
             router.pending_route_todo.empty(), "the exhausted cut changed the stage or published work");
     expectPath(mesh.route(owner), original);
     mesh.audit();
 }
-// Share a single replacement allowance across the active Fanout proof attempts.
-// Called by runRoutingEngineRegression() for 5.6_fanout_limits_replacement_work.
+// Check that both placed routing modes share one allowance across replacement attempts.
+// Called by case56() and case848().
 // Each lane needs its own resolved SRC and DST at each Crossbar.
+
+void case56()
+{
+    checkPlacedReplacementBudget(false);
+}
+// Check the replacement cutoff in ordinary Fanouts.
+// Called by runRoutingEngineRegression() for 5.6_fanout_limits_replacement_work.
 
 } // namespace routing_engines

@@ -177,6 +177,7 @@ void case844();
 void case845();
 void case846();
 void case847();
+void case848();
 void case91();
 void case92();
 void case101();
@@ -368,6 +369,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.45_moving_grounds_in_another_sink_lane", case845},
         Test{"8.46_moving_checks_short_wide_takeoff_first", case846},
         Test{"8.47_moving_reuses_narrow_work_for_wider_takeoff", case847},
+        Test{"8.48_moving_trunks_limit_placed_replacement_work", case848},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
