@@ -31,9 +31,10 @@ static void addExpensiveLanding(Mesh &mesh, int from, bool from_local)
 // Called by checkDriverTakeoffs() and checkRetainedTakeoffs().
 // Each lane needs its own resolved JUMP and landing DST in the fixture.
 
-static void checkDriverTakeoffs(bool nested, bool multiple_outputs = false)
+static void checkDriverTakeoffs(bool nested, bool multiple_outputs = false, bool held_sink = false)
 {
     using namespace fpga;
+    using namespace pnr::route_detail;
     Mesh mesh(30, 12);
     constexpr Coord source{4, 3}, sink{24, 9};
     constexpr int second_output = 18;
@@ -50,8 +51,9 @@ static void checkDriverTakeoffs(bool nested, bool multiple_outputs = false)
     mesh.finalize();
 
     auto &router = mesh.router;
-    router.moving_stage = router.moving_trunks_stage = true;
-    router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+    router.moving_stage = true;
+    router.moving_trunks_stage = !held_sink;
+    router.route_progress_stage = held_sink ? MOVING_DESTINATIONS_STAGE_INDEX : MOVING_TRUNKS_STAGE_INDEX;
     Task enclosing_task = task;
     enclosing_task.net_name = "enclosing_move";
     std::optional<pnr::RouteDesign::ActiveRouteRequest> enclosing_move;
@@ -59,11 +61,12 @@ static void checkDriverTakeoffs(bool nested, bool multiple_outputs = false)
         enclosing_move.emplace(router, enclosing_task, true);
     pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
     const auto before = work(Engine::moving_destination);
-    const bool complete = pnr::route_detail::traceMovingConnection(router, task);
+    const auto probe = held_sink ? MovingForwardProbe::protected_endpoint : MovingForwardProbe::normal;
+    const bool complete = traceMovingConnection(router, task, true, probe);
     require(request.finish(complete),
             "one first landing consumed the entire placed Takeoff allowance");
     require(work(Engine::moving_destination) - before <=
-                pnr::route_detail::full_search_states_per_hop + 30,
+                full_search_states_per_hop + 30,
             "Moving Trunks spent more than one landing's allowance before the usable Takeoff");
     expectPath(mesh.route(task), expected);
     mesh.audit();
@@ -123,6 +126,7 @@ void case816()
     checkDriverTakeoffs(false);
     checkDriverTakeoffs(true);
     checkDriverTakeoffs(true, true);
+    checkDriverTakeoffs(true, false, true);
     checkRetainedTakeoffs(false);
     checkRetainedTakeoffs(true);
 }

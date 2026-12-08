@@ -2334,10 +2334,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         {
             size_t remaining = forward_expansion_limit
                 ? forward_expansions_left : traced.max_expansions;
-            const bool bounded_driver_takeoff = starts_at_driver_outputs &&
-                (router.moving_trunks_stage || moving_fanout);
-            const bool share_driver_grounding = bounded_driver_takeoff &&
+            const bool share_driver_grounding = starts_at_driver_outputs &&
                 (has_relocation_fallback || protected_endpoint);
+            const bool bounded_driver_takeoff = share_driver_grounding ||
+                (starts_at_driver_outputs && (router.moving_trunks_stage || moving_fanout));
             if (remote_relocatable_start || (share_driver_grounding && !protected_endpoint))
                 remaining = std::min(remaining, initial_moving_placement_states);
             if (remaining == 0)
