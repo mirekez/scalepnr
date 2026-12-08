@@ -127,7 +127,8 @@ static void skipsUnreachableShortDetour()
 // Called by case734().
 // Each unit JUMP in the corridor has a different physical departure Tile.
 
-static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs_wider_overshoot = false)
+static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs_wider_overshoot = false,
+                                           bool retain_trunk = true)
 {
     Mesh mesh(32, 18);
     constexpr Coord source{4, 4}, landing{11, 4}, sibling_tile{4, 3};
@@ -159,7 +160,8 @@ static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs
     mesh.arc({22, 4}, fpga::CB_NODE_DST, lane_a, fpga::CB_NODE_LOCAL, 181);
     mesh.arc({22, 4}, fpga::CB_NODE_DST, lane_b, fpga::CB_NODE_LOCAL, 182);
     mesh.finalize();
-    mesh.store(seed, seed_path);
+    if (retain_trunk)
+        mesh.store(seed, seed_path);
     mesh.store(request, request_path);
 
     auto &router = mesh.router;
@@ -172,7 +174,8 @@ static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs
     std::string reason;
     const auto before = work(Engine::moving_destination);
     const auto reverse_before = work(Engine::backward_join);
-    require(router.rerouteMovedOutputs(outputs, &reason, failure), reason);
+    const bool complete = router.rerouteMovedOutputs(outputs, &reason, failure);
+    require(complete, "the protected connection did not finish: " + reason);
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= pnr::route_detail::fixed_trace_budget,
             "the held branch spent " + std::to_string(expanded) + " Forward states before its Backward Takeoff");
@@ -181,13 +184,14 @@ static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs
             "the Backward Takeoff exceeded its shared allowance");
     require(enclosing_move.finish(true) && driver.coord == source && held.coord == sink,
             "the Backward Takeoff changed a held placement");
-    expectPath(mesh.route(seed), seed_path);
+    if (retain_trunk)
+        expectPath(mesh.route(seed), seed_path);
     expectPath(mesh.route(request), request_path);
     expectPath(mesh.route(branch), expected);
     mesh.audit();
 }
 // Find a held Fanout from its Grounding before a disconnected corridor consumes Forward work.
-// Called by case734() in Moving destinations and its nested Moving Trunks mode.
+// Called by case734() in Moving destinations and nested Moving Trunks, including after losing the first branch.
 // Each Crossbar needs separate arcs for the two numeric decoy lanes.
 
 void case734()
@@ -197,6 +201,7 @@ void case734()
     checksBackwardTakeoffAtHeldSink(false);
     checksBackwardTakeoffAtHeldSink(true);
     checksBackwardTakeoffAtHeldSink(true, true);
+    checksBackwardTakeoffAtHeldSink(true, true, false);
 }
 // Test the short held-sink probe, remote bypass, and Backward Takeoff in both Moving modes.
 // Called by runRoutingEngineRegression() for 7.34_moving_checks_short_held_sink_detours.
