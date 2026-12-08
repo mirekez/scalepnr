@@ -12,7 +12,7 @@ void checkLocalGroundingOvershoot(int detour, int allowance, bool expected)
 {
     using namespace fpga;
     Mesh mesh;
-    constexpr Coord driver{8, 2}, entry{8, 4}, sink{8, 8};
+    constexpr Coord driver{8, 2}, source_hint{7, 2}, entry{8, 4}, sink{8, 8};
     constexpr int relay = 150;
     connection(mesh, driver, sink);
     const auto takeoff = mesh.jump(driver, entry, output_local, landing_node, 0, true);
@@ -51,7 +51,7 @@ void checkLocalGroundingOvershoot(int detour, int allowance, bool expected)
     // Passed to traceBackwardToTakeoff() in checkLocalGroundingOvershoot().
     bool wider_landing_seen = false;
     const auto result = pnr::traceBackwardToTakeoff(
-        mesh.tile(sink), inputs, driver, index, probe, {}, nullptr, nullptr, 2000, {},
+        mesh.tile(sink), inputs, source_hint, index, probe, {}, nullptr, nullptr, 2000, {},
         Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, nullptr, driver,
         {.tiles = allowance, .wider_landing_seen = &wider_landing_seen});
     require(result.success == expected,

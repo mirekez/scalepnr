@@ -3155,7 +3155,7 @@ SearchStep RouteEndpoints::TerminalSearch::enter(
 // Called by RouteEndpoints::visitBackwardTerminals().
 bool RouteEndpoints::TerminalSearch::run(
     fpga::Tile &target, BackwardResolveIndex &index, std::ostream *decisions,
-    BackwardTakeoffRoute &result, bool &stopped, int pin, fpga::Coord source_hint,
+    BackwardTakeoffRoute &result, bool &stopped, int pin, fpga::Coord corridor_target,
     const RouteOvershoot *overshoot) const
 {
     if (target.isPinNodeLeased(pin))
@@ -3183,7 +3183,7 @@ bool RouteEndpoints::TerminalSearch::run(
             return false;
         if (available(node, target, pin))
             return !overshoot || node.tile == path.node.tile ||
-                !overshoot->rejects(target.coord, path.node.tile->coord, node.tile->coord, source_hint);
+                !overshoot->rejects(target.coord, path.node.tile->coord, node.tile->coord, corridor_target);
         retainTypedDiagnostic(path, &node, target, pin, result);
         return false;
     };
@@ -3401,7 +3401,8 @@ void RouteEndpoints::visitBackwardTerminals(
     BackwardTakeoffRoute &result, bool &stopped, size_t &remaining_expansions,
     const NodeMask &reserved_terminal_joints,
     const std::function<bool(const BackwardTerminalIngress &)> &visitor,
-    const RouteOvershoot *overshoot) const
+    const RouteOvershoot *overshoot,
+    std::optional<fpga::Coord> fixed_driver_position) const
 {
     const auto &trace = index.shared_cache ? index.shared_cache->trace : index.trace;
     const auto directions = trace.dst_directions.find(&target);
@@ -3457,9 +3458,10 @@ void RouteEndpoints::visitBackwardTerminals(
 
     const auto reachable = terminalNodesReachableFromIngress(target, pins, index);
     TerminalSearch typed_walk{this, visitor, remaining_expansions, reserved_terminal_joints, reachable};
+    const fpga::Coord corridor_target = fixed_driver_position.value_or(source_hint);
     visitSearchNodes(*target.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
     {
-        return typed_walk.run(target, index, decisions, result, stopped, pin, source_hint, overshoot);
+        return typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target, overshoot);
     });
 }
 // Try live compact entries and typed ingress paths within the supplied trace corridor and packed reservations.

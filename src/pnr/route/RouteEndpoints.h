@@ -459,7 +459,7 @@ struct RouteEndpoints
         // Called by RouteEndpoints::visitBackwardTerminals().
         bool run(fpga::Tile &target, BackwardResolveIndex &index,
                  std::ostream *decisions, BackwardTakeoffRoute &result,
-                 bool &stopped, int pin, fpga::Coord source_hint,
+                 bool &stopped, int pin, fpga::Coord corridor_target,
                  const RouteOvershoot *overshoot) const;
         // Log the Tile and typed node at a backward ingress.
         // Called by RouteEndpoints::TerminalSearch::enter().
@@ -488,7 +488,8 @@ struct RouteEndpoints
         BackwardTakeoffRoute &result, bool &stopped,
         size_t &remaining_expansions, const NodeMask &reserved_terminal_joints,
         const std::function<bool(const BackwardTerminalIngress &)> &visitor,
-        const RouteOvershoot *overshoot = nullptr)
+        const RouteOvershoot *overshoot = nullptr,
+        std::optional<fpga::Coord> fixed_driver_position = std::nullopt)
         const;
 
     // Describe one compact DST-to-LOCAL connection and the nodes it must lease.
