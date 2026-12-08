@@ -293,6 +293,8 @@ struct BackwardTakeoffRoute
     bool free_terminal_ingress = false;
     // A caller released an exact transit boundary; restart with fresh leases.
     bool completed_from_anchor = false;
+    // The mapped sink has no free ingress under this occupancy and index radius.
+    bool free_terminal_ingress_disconnected = false;
     size_t anchor_id = 0;
     fpga::Tile *source_tile = nullptr;
     int source_src = -1;

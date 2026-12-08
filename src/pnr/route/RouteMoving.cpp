@@ -9851,6 +9851,13 @@ bool RouteDesign::driverMoving(
                 auto backward_index = backwardResolveIndex(
                     task.to->tile->coord, reverse_radius);
                 bool wider_landing_seen = false;
+                bool free_ingress_disconnected = false;
+                const auto can_trace_free = [&]
+                {
+                    return !free_ingress_disconnected && free_scan_work && !stop_backward();
+                };
+                // Keep a disconnected sink out of further free traces with the same leases.
+                // Called before placed, wider and alternate-heading free passes.
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *grounding = nullptr,
                                               bool original_heading = false,
@@ -9910,6 +9917,7 @@ bool RouteDesign::driverMoving(
                         held_placement && !wider_held_route ? &held_takeoff_work_left : nullptr,
                         rejected_routes.empty() ? TakeoffPathAccept{} : accept_new_route,
                         &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit, hop_limit);
+                    free_ingress_disconnected |= !occupied_phase && route.free_terminal_ingress_disconnected;
                     scan_work -= work_limit - work_left;
                     trunk_scan_limit_reached |= scan_work == 0;
                     reverse_expanded += route.expanded;
@@ -9952,7 +9960,7 @@ bool RouteDesign::driverMoving(
                     ? held_takeoff_work_left / 2 : 0;
                 held_takeoff_work_left -= occupied_takeoff_reserve;
                 const bool can_probe_mapped_driver = !fixed_placement &&
-                    !placed_takeoffs.empty() && free_scan_work && !stop_backward();
+                    !placed_takeoffs.empty() && can_trace_free();
                 const bool direct_wider_takeoff = can_probe_mapped_driver &&
                     std::ranges::any_of(placed_takeoffs, [&](const FixedDriverTakeoff &driver)
                     { return placedTakeoffHasSevenTileExit(driver, target_tile->coord); });
@@ -9963,7 +9971,7 @@ bool RouteDesign::driverMoving(
                     backward_route = run_backward({}, nullptr, false, false,
                                                   narrow_limit, false, narrow_limit);
                     if (!backward_route.success && (wider_landing_seen || direct_wider_takeoff) &&
-                        free_scan_work && !stop_backward())
+                        can_trace_free())
                     {
                         const size_t unused_narrow_work = wider_landing_seen &&
                             !backward_route.expansion_limit_reached
@@ -9981,7 +9989,7 @@ bool RouteDesign::driverMoving(
                                                           true, narrow_limit / 2, true, short_reverse_hops);
                             wider_work_left -= backward_route.expansions_used;
                         }
-                        if (!backward_route.success && free_scan_work && !stop_backward())
+                        if (!backward_route.success && can_trace_free())
                         {
                             const bool free_ingress = backward_route.free_terminal_ingress;
                             backward_route = run_backward({}, nullptr, false, false,
@@ -9991,13 +9999,13 @@ bool RouteDesign::driverMoving(
                     }
                     proved_placed_takeoff = backward_route.success;
                 }
-                if (!backward_route.success && free_scan_work && !stop_backward() &&
+                if (!backward_route.success && can_trace_free() &&
                     (!fixed_driver || fixed_placement))
                     backward_route = run_backward(blocked_current, nullptr, false, false,
                         full_search_states_per_hop);
                 // Let the original heading reach this same driver before the deeper
                 // direction-switch scan can spend the free Grounding allowance.
-                if (fixed_placement && !backward_route.success && free_scan_work && !stop_backward())
+                if (fixed_placement && !backward_route.success && can_trace_free())
                 {
                     auto alternate = run_backward({}, nullptr, true, false,
                         full_search_states_per_hop);
@@ -10011,7 +10019,7 @@ bool RouteDesign::driverMoving(
                         backward_route.free_terminal_ingress |= alternate.free_terminal_ingress;
                 }
 
-                if (!backward_route.success && free_scan_work && !stop_backward())
+                if (!backward_route.success && can_trace_free())
                 {
                     const bool short_free_ingress = backward_route.free_terminal_ingress;
                     backward_route = run_backward(blocked_current);
@@ -10022,7 +10030,7 @@ bool RouteDesign::driverMoving(
                 // Try the placement search's ordering with the same fixed endpoint.
                 if (fixed_placement &&
                     (!backward_route.success || backward_route.fragments.size() > placement_fragments) &&
-                    free_scan_work && !stop_backward())
+                    can_trace_free())
                 {
                     auto alternate = run_backward(std::move(blocked_current), nullptr, true);
                     if (alternate.success &&
@@ -10038,7 +10046,7 @@ bool RouteDesign::driverMoving(
 
                 // Try a free wider corridor before proving replacements for occupied resources.
                 if (held_placement && !fixed_placement && !backward_route.success &&
-                    wider_landing_seen && !fixed_takeoffs.empty() && free_scan_work &&
+                    wider_landing_seen && !fixed_takeoffs.empty() && !free_ingress_disconnected && free_scan_work &&
                     !routeStageSearchCancelled())
                 {
                     auto wider_route = run_backward({}, nullptr, false, false,

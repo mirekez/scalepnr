@@ -516,6 +516,9 @@ placement search work available to the same Moving call. The
 placement scan and fixed retrace each keep their own free and occupied
 search allowances across driver placements for the same sink. A new sink
 placement starts new allowances because it exposes different Grounding.
+When the free Grounding check has ruled out every physical ingress, other
+free traces with the same sink and leases can skip that check. An incomplete
+check leaves those traces eligible. Occupied Grounding uses its own proof.
 
 ### Work and failure
 
@@ -524,6 +527,11 @@ and returns with that connection complete or failed. Recursive work can
 complete connections before their first dispatch, so dispatch checks live
 completion. A rejected placement leaves the active request available to try
 another candidate.
+
+The outer ordinary connection has one second of wall time. Its placed search,
+Moving fallback, nested routing, and replacement proofs all use that same
+deadline. On expiration, routing reports both the outer connection and the
+connection active at the cutoff, then terminates the request.
 
 A terminal failure in any stage stops dispatch. A cancellation returns to the
 active connection's enclosing call for its deadline or watchdog report. Failure

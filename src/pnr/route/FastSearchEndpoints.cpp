@@ -3479,6 +3479,14 @@ void RouteEndpoints::visitBackwardTerminals(
     const auto directions = trace.dst_directions.find(&target);
     const auto *direction_masks = directions == trace.dst_directions.end()
         ? nullptr : &directions->second;
+    bool may_have_ingress = false;
+    const auto visit_compact = [&](const BackwardTerminalIngress &ingress)
+    {
+        may_have_ingress = true;
+        return visitor(ingress);
+    };
+    // Remember that a compact ingress reached the physical trace.
+    // Passed to visitLeasedIngress() for each usable compact entry.
     visitSearchNodes(*target.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
     {
         if (target.isPinNodeLeased(pin))
@@ -3515,7 +3523,7 @@ void RouteEndpoints::visitBackwardTerminals(
                                                        reserved_terminal_joints))
                     continue;
                 auto ingress = compactIngress(target, pin, *entry);
-                if (visitLeasedIngress(ingress, target, visitor))
+                if (visitLeasedIngress(ingress, target, visit_compact))
                     return true;
             }
 
@@ -3534,13 +3542,17 @@ void RouteEndpoints::visitBackwardTerminals(
     const fpga::Coord corridor_target = fixed_driver_position.value_or(source_hint);
     visitSearchNodes(*target.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
     {
-        return reachable[fpga::CB_NODE_LOCAL].testBit(pin) &&
-            (physical_pins.testBit(pin) || localIngressMayReachJump(typed_walk, target, pin, index,
-                                                                   corridor_target, overshoot)) &&
-            typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target, overshoot);
+        if (!reachable[fpga::CB_NODE_LOCAL].testBit(pin) ||
+            (!physical_pins.testBit(pin) &&
+             !localIngressMayReachJump(typed_walk, target, pin, index, corridor_target, overshoot)))
+            return false;
+        may_have_ingress = true;
+        return typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target, overshoot);
     });
+    result.free_terminal_ingress_disconnected =
+        !overshoot && !may_have_ingress && !searchStopped();
 }
-// Try live compact entries and typed ingress paths within the supplied trace corridor and packed reservations.
+// Try live compact entries and typed ingress paths, and report a proven disconnection without a LOCAL corridor.
 // Called by TraceRouteBackward::run(), moveTrunkSink() and RouteDesign::routeFanoutConnection().
 
 // Visit the exact incoming physical arcs used by reverse tracing.
