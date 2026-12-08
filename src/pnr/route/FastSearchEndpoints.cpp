@@ -971,12 +971,82 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
 
     constexpr int short_hop_limit = 2;
     const bool bounded_short_proof = options.max_depth <= short_hop_limit;
+    const auto *complete_index = index.shared_cache && index.shared_cache->trace.complete_local_topology &&
+        index.shared_cache->jumps_stay_on_indexed_tiles ? index.shared_cache : nullptr;
+    constexpr int screen_diameter = 2 * switch_distance + 1;
+    NodeMask last_departure_tiles;
+    std::array<std::optional<NodeMask1024>, screen_diameter * screen_diameter> checked_arrivals;
+    const auto departure_bit = [&](const fpga::Tile &tile)
+    {
+        const auto at = tile.coord - anchor_tile.coord;
+        return (at.x + switch_distance) * screen_diameter + at.y + switch_distance;
+    };
+    // Locate a Tile inside the third-JUMP screen's bounded window.
+    // Called by mark_last_departures() and mark_short_arrivals().
+
+    const auto mark_last_departures = [&]
+    {
+        if (!complete_index)
+            return;
+        const auto target = complete_index->trace.dst_directions.find(&target_tile);
+        if (target == complete_index->trace.dst_directions.end())
+            return;
+        NodeMask sink_arrivals;
+        for (const auto &[direction, dsts] : target->second.values)
+            sink_arrivals |= dsts.nodes;
+        sink_arrivals &= ~target_tile.cb.dst_busy.nodes;
+        sink_arrivals.for_each_set_bit([&](int dst)
+        {
+            const auto incoming = complete_index->incoming.find({target_tile.coord.x, target_tile.coord.y, dst});
+            if (incoming != complete_index->incoming.end())
+                for (const auto &source : incoming->second)
+                    if (source.tile && withinSearchWindow(source.tile->coord, anchor_tile.coord, switch_distance) &&
+                        !source.tile->cb.src_busy.nodes.testBit(source.src) &&
+                        options.respectsForwardBounds(source.tile->coord, target_tile.coord, target_tile.coord))
+                        last_departure_tiles.setBit(departure_bit(*source.tile));
+            return false;
+        });
+    };
+    // Find Crossbars with a free, resolved final JUMP to the sink.
+    // Called before the three-JUMP screen when the incoming index is complete.
+    // Each mapped SRC can resolve to several independently leased sink DSTs.
+
+    const auto can_cover_distance = [&](fpga::Coord from, size_t jumps)
+    {
+        if (!complete_index)
+            return true;
+        const auto delta = target_tile.coord - from;
+        const auto span = complete_index->maximum_jump_span;
+        return std::abs(delta.x) <= int(jumps) * span.x &&
+               std::abs(delta.y) <= int(jumps) * span.y;
+    };
+    // Apply physical displacement limits only when all JUMPs are indexed.
+    // Called by mark_short_arrivals() before descending to an intermediate Tile.
+
     const auto mark_short_arrivals = [&](const auto &self, fpga::Tile &tile,
                                          fpga::CBNodeNameType kind, int node,
                                          size_t remaining, NodeMask &arrivals) -> void
     {
         if (hop_limit > short_hop_limit)
         {
+            if (remaining == 1)
+            {
+                const int position = departure_bit(tile);
+                if (complete_index && !last_departure_tiles.testBit(position))
+                    return;
+                // A final departure uses the same live arcs regardless of the preceding JUMPs.
+                tile.cb_type->ensureDerivedMasks();
+                const int bit = tile.cb_type->bankNodeNumber(kind, node);
+                if (bit >= 0)
+                {
+                    auto &checked = checked_arrivals[position];
+                    if (!checked)
+                        checked.emplace();
+                    if (checked->testBit(bit))
+                        return;
+                    checked->setBit(bit);
+                }
+            }
             if (!options.expand())
                 return;
             ++result.backward_pop_count;
@@ -1023,7 +1093,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
                     continue;
                 if (landing.tile == &target_tile)
                     arrivals.setBit(landing.dst_node);
-                else if (remaining > 1 && (withinSearchWindow(landing.tile->coord,
+                else if (remaining > 1 && can_cover_distance(landing.tile->coord, remaining - 1) &&
+                         (withinSearchWindow(landing.tile->coord,
                              anchor_tile.coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) ||
                          (bounded_short_proof && withinSearchWindow(landing.tile->coord,
                              target_tile.coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))))
@@ -1033,7 +1104,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         }
     };
     // Screen sink DSTs by the resolved JUMPs from the anchor, including single LOCAL relays.
-    // Called before broad reverse Grounding and recursively for the second JUMP.
+    // Called before broad reverse Grounding and recursively for short continuations.
     // A single SRC can resolve to several physical landings with distinct leases.
 
     if (bounded_short_proof || anchor_in_sink_window)
@@ -1049,6 +1120,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         const size_t short_limit = std::min<size_t>(arrival_limit, options.max_depth);
         for (hop_limit = 0; hop_limit <= short_limit && !result.success && !options.stopped(); ++hop_limit)
         {
+            if (hop_limit > short_hop_limit)
+                mark_last_departures();
             if (hop_limit > 0)
                 mark_short_arrivals(mark_short_arrivals, anchor_tile, anchor_type,
                                     anchor_node, hop_limit, short_arrivals);

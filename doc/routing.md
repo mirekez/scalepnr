@@ -40,7 +40,10 @@ try other branches or hand the connection to Moving destinations.
   sink, reverse direction from its input LOCAL and join the exact forward
   anchor through available typed arcs. The anchor can reach its departure SRC
   through a free LOCAL relay. Grounding can turn inside the sink's five-Tile
-  window after the reversal. A placed Moving trace can still try a direct JUMP
+  window after the reversal. The three-JUMP Grounding screen checks each
+  final-departure DST once. A complete physical JUMP index screens departures
+  that cannot reach the sink. Validate the collected sink entries in their
+  existing order. A placed Moving trace can still try a direct JUMP
   from the reached DST into the mapped sink after a failed reverse probe.
   The search then returns to the parent frame's next exit if it has work left.
   A mapped driver within five Tiles can try its Takeoff exits after a failed
