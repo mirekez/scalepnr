@@ -1057,8 +1057,8 @@ foreach(mode moving control far blocked work private_conflict repeater cut_repla
     set_tests_properties(fpga.source_input_branch_preemption_${mode} PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/source_input_branch_preemption_${mode}")
 endforeach()
-add_test(NAME fpga.routing_soft_failure_handoff COMMAND arena_test soft_failure_handoff)
-set_tests_properties(fpga.routing_soft_failure_handoff PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
+add_test(NAME fpga.routing_active_failure COMMAND arena_test active_failure)
+set_tests_properties(fpga.routing_active_failure PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME fpga.target_deadend_commit COMMAND arena_test target_deadend)
 add_test(NAME fpga.immediate_docking COMMAND arena_test immediate_docking)
 add_test(NAME fpga.fanout_source COMMAND arena_test fanout_source)

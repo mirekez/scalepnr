@@ -1432,9 +1432,9 @@ void docking_preserves_occupied_transit()
 
 } // namespace
 
-// Check Basic and Fanouts deferral and terminal failure in Moving and Const.
-// Used by the arena_test fail-fast and soft_failure_handoff selectors.
-void routing_tasks_fail_fast(bool soft_only = false)
+// Exhaust a blocked connection and verify that the dispatcher stops immediately.
+// Used by the arena_test fail-fast and active_failure selectors.
+void routing_tasks_fail_fast(bool ordinary_only = false)
 {
     using Router = pnr::RouteDesign;
     std::string directory = (std::filesystem::temp_directory_path() /
@@ -1442,13 +1442,14 @@ void routing_tasks_fail_fast(bool soft_only = false)
     require(mkdtemp(directory.data()) != nullptr, "cannot create diagnostic directory");
     setenv("SCALEPNR_FAILURE_ARTIFACT_DIR", directory.c_str(), 1);
     for (int stage = 0; stage != 7; ++stage) {
-        if (soft_only && stage != 0 && stage != 2) continue;
+        if (ordinary_only && stage != 0 && stage != 2) continue;
         constexpr int width = 24, height = 9;
         auto tiles = resetArenaGrid(width, height);
         auto& device = fpga::Device::current();
         ArenaDesign design;
         auto* source = design.makeInst("source", *device.getTile(2, 4));
         auto* sink = design.makeInst("blocked", *device.getTile(20, 4));
+        source->outline.fixed = sink->outline.fixed = true;
         auto* next_source = design.makeInst("next_source", *device.getTile(2, 6));
         auto* next_sink = design.makeInst("next_sink", *device.getTile(6, 6));
         auto* failed_net = design.makeNet("first_must_fail");
@@ -1494,60 +1495,35 @@ void routing_tasks_fail_fast(bool soft_only = false)
             {next_source, next_sink, next_net, "O", "I0", next_net->name}
         };
         tasks.front().fanout = tasks.back().fanout = stage == 2 || stage == 6;
-        const bool basic = stage == 0;
-        const bool hard_failure = !basic && stage != 2;
-        auto failed_task = [&]() -> Router::RouteTask& {
-            return *std::find_if(tasks.begin(), tasks.end(),
-                [&](const auto& task) { return task.net == failed_net; });
-        };
-        const size_t edges_before_failure = router.route_stats.edge_accepted;
         bool failed = false;
         try {
-            const auto result = router.routeTaskBatch(mode, tasks, tasks.size(), 1);
-            require(!hard_failure && !result.failed && result.completed == 1 &&
-                        result.attempted == 2 && !router.route_stage_failed,
-                    "soft failure prevented the independent connection from finishing");
-            const auto &deferred = basic ? router.moving_deferred_todo : router.moving_destination_todo;
-            const auto &other_queue = basic ? router.moving_destination_todo : router.moving_deferred_todo;
-            require(deferred.size() == 1 && deferred.front().net == failed_net &&
-                        deferred.front().to == sink && deferred.front().fanout == !basic &&
-                        !deferred.front().remove_after_pass && other_queue.empty() &&
-                        router.pending_route_todo.empty(),
-                    "soft failure did not place the failed connection in its Moving queue exactly once");
+            router.routeTaskBatch(mode, tasks, tasks.size(), 1);
         } catch (const std::runtime_error& error) {
             failed = std::string(error.what()).find("current connection did not finish") != std::string::npos;
-            if (!failed) throw; // Do not swallow an assertion from the soft-return checks.
+            if (!failed) throw;
         }
-        require(failed == hard_failure, "stage used the wrong soft/hard failure policy");
-        require(failed_task().remove_after_pass == !hard_failure,
-                "failed task has the wrong Basic or Moving queue ownership");
-        require(sink->wires.empty(), "failed task committed an incomplete suffix");
-        require(!router.complete_routes_only, "task scope leaked after failure");
-        if (!hard_failure) {
-            require(router.routeTaskIsComplete(tasks.back()) && tasks.back().remove_after_pass,
-                    "the stage did not finish the second connection");
-            require(sink->tile->isPinNodeLeased(17) &&
-                        sink->tile->cb.local_busy.nodes.testBit(17),
-                    "deferral released the occupied sink pin");
-        } else {
-            require(router.route_stats.edge_accepted == edges_before_failure &&
-                        next_sink->wires.empty() && next_net->routes.empty(),
-                    "stage attempted later work after its terminal failure");
-            for (size_t i = 0; i < tiles.size(); ++i) {
-                require(tiles[i]->cb.src_busy.nodes == before[i].src_busy.nodes &&
+        require(failed && router.route_stage_failed, "an exhausted connection did not stop dispatch");
+        require(!tasks.front().remove_after_pass && router.pending_route_todo.empty() &&
+                    router.moving_deferred_todo.empty() && router.moving_destination_todo.empty(),
+                "the failed connection escaped its active request");
+        require(sink->wires.empty() && !router.complete_routes_only,
+                "the failed connection left a partial route or routing scope");
+        require(next_sink->wires.empty() && next_net->routes.empty(),
+                "the dispatcher started a later connection after terminal failure");
+        for (size_t i = 0; i < tiles.size(); ++i) {
+            require(tiles[i]->cb.src_busy.nodes == before[i].src_busy.nodes &&
                         tiles[i]->cb.dst_busy.nodes == before[i].dst_busy.nodes &&
                         tiles[i]->cb.joint_busy.nodes == before[i].joint_busy.nodes &&
                         tiles[i]->cb.local_busy.nodes == before[i].local_busy.nodes,
-                        "unsuccessful task left speculative CB leases");
-            }
+                    "unsuccessful task left speculative CB leases");
         }
         std::ifstream report(std::filesystem::path(directory) / "routing_failure.txt");
         std::string text((std::istreambuf_iterator<char>(report)), {});
         require(text.find("net=first_must_fail") != std::string::npos,
                 "failure report does not identify the first task");
-        // Both hard and soft failures render the placed endpoints and the failure location.
+        // Render the placed endpoints and the failure location.
         const auto artifact_dir = std::filesystem::path(directory);
-        require(text.find(hard_failure ? "failure_mode=hard" : "failure_mode=soft") != std::string::npos &&
+        require(text.find("failure_mode=hard") != std::string::npos &&
                     text.find("driver_resource=2,4/0 type=") != std::string::npos &&
                     text.find("sink_resource=20,4/0 type=") != std::string::npos &&
                     text.find("driver_crossbar=2,4 locals=[16]\n") != std::string::npos &&
@@ -1583,8 +1559,6 @@ void routing_tasks_fail_fast(bool soft_only = false)
         require(retained == Router::failure_decision_limit &&
                     final_event.find("FAILED stage=") != std::string::npos,
                 "failure decisions were not capped or did not end with the failed task");
-        if (!hard_failure)
-            continue;
         auto expect_failed_stage = [&](std::vector<Router::RouteTask>& queued,
                                        std::string_view queue_name) {
             const auto stats = router.route_stats;
@@ -1653,8 +1627,8 @@ void routing_tasks_fail_fast(bool soft_only = false)
     unsetenv("SCALEPNR_FAILURE_ARTIFACT_DIR");
     std::printf("fail-fast diagnostic artifacts: %s\n", directory.c_str());
 }
-// Verify stage failure behavior and the three view artifacts for a placed connection.
-// Called by the arena_test fail_fast and soft_failure_handoff selectors.
+// Verify terminal failure, unchanged leases, and three diagnostic views of the failed connection.
+// Called by the arena_test fail_fast and active_failure selectors.
 
 
 // Check GAP boundary ownership, its centered failure image and the unchanged live route.
@@ -1686,8 +1660,8 @@ int main(int argc, char** argv)
             return EXIT_SUCCESS;
         }
         if (argc == 2 && (std::string(argv[1]) == "fail_fast" ||
-                          std::string(argv[1]) == "soft_failure_handoff")) {
-            routing_tasks_fail_fast(std::string(argv[1]) == "soft_failure_handoff");
+                          std::string(argv[1]) == "active_failure")) {
+            routing_tasks_fail_fast(std::string(argv[1]) == "active_failure");
             return EXIT_SUCCESS;
         }
 

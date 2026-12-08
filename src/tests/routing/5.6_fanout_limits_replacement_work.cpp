@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include "FanoutReplacementBudget.h"
 
 namespace routing_engines
 {
@@ -44,20 +45,29 @@ void case56()
     router.fanout_stage = router.route_preemption_enabled = true;
     router.route_progress_stage = pnr::route_detail::FANOUT_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest scope(router, requester, false);
+    constexpr size_t allowance = 2 * pnr::route_detail::full_search_states_per_hop;
+    const pnr::route_detail::FanoutReplacementBudget budget(allowance);
+    const auto refuse = [&]
+    {
+        require(!pnr::RouteDesign::preemptTakeoff(&router, requested[1], requester, true,
+                                                  nullptr, false, false, requested),
+                "the cut was accepted without a free replacement for its owner");
+    };
     const auto before = work(Engine::preemption_replacement);
-    require(!pnr::RouteDesign::preemptTakeoff(&router, requested[1], requester, true,
-                                              nullptr, false, false, requested),
-            "the cut was accepted without a free replacement for its owner");
+    refuse();
     const auto expanded = work(Engine::preemption_replacement) - before;
-    require(expanded == 2 * pnr::route_detail::full_search_states_per_hop,
+    require(expanded == allowance,
             "the refused Fanout replacement used " + std::to_string(expanded) + " states");
+    refuse();
+    require(work(Engine::preemption_replacement) - before == allowance,
+            "a second proof started after the active Fanout spent its work allowance");
     require(!scope.finish(false), "the refused Takeoff reported a completed connection");
     require(!router.route_stage_failed && router.route_stats.preempt_success == 0 &&
             router.pending_route_todo.empty(), "the exhausted cut changed the stage or published work");
     expectPath(mesh.route(owner), original);
     mesh.audit();
 }
-// Limit one Fanout Takeoff proof when its displaced branch has no usable replacement.
+// Share a single replacement allowance across the active Fanout proof attempts.
 // Called by runRoutingEngineRegression() for 5.6_fanout_limits_replacement_work.
 // Each lane needs its own resolved SRC and DST at each Crossbar.
 
