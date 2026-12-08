@@ -4316,7 +4316,7 @@ struct ReplacementDistances
 
     void measure(RouteDesign &router, ReplacementEndpoint finish, const RouteMasksByTile &released,
                  const RouteMasksByTile &reserved, const NodeMask &terminal_reservations,
-                 absl::FunctionRef<bool()> stopped)
+                 size_t &work_left, absl::FunctionRef<bool()> stopped)
     {
         measured = true;
         auto &device = Device::current();
@@ -4371,6 +4371,7 @@ struct ReplacementDistances
             if (explored == work_limit)
                 return true;
             ++explored;
+            --work_left;
             countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
             if (type == CB_NODE_DST)
                 next_layer.push_back({tile.coord.x, tile.coord.y, node});
@@ -4419,7 +4420,7 @@ struct ReplacementDistances
             }
         }
     }
-    // Measure reverse reachability under the projected leases within the retained corridor.
+    // Measure reverse reachability in the retained corridor and charge the replacement allowance.
     // Called by proveReplacementSuffix() after a failed local Grounding or a shallow trace.
 };
 
@@ -4447,7 +4448,8 @@ struct ReplacementDepth
 static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint first, ReplacementEndpoint last,
     const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
     const RouteMasksByTile &reserved, ReplacementDistances &distances, std::vector<Wire> &path,
-    absl::FunctionRef<bool()> cancelled, size_t max_hops = std::numeric_limits<size_t>::max(),
+    size_t &work_left, absl::FunctionRef<bool()> cancelled,
+    size_t max_hops = std::numeric_limits<size_t>::max(),
     ReplacementDepth *retained_depth = nullptr)
 {
     ReplacementDepth initial_depth;
@@ -4547,6 +4549,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             return false;
         }
         ++states;
+        --work_left;
         countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
         if (at == last)
             return combinatorialRouteVisitsValid(path);
@@ -4681,7 +4684,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             return false;
         depth_progress.next_hops = 1;
         if (!distances.measured)
-            distances.measure(router, last, released, reserved, terminal_reservations, stopped);
+            distances.measure(router, last, released, reserved, terminal_reservations, work_left, stopped);
         if (distances.minimum(first) == std::numeric_limits<size_t>::max())
         {
             depth_progress.exhausted = true;
@@ -4703,7 +4706,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         for (size_t hops = first_limit; hops <= limit; ++hops)
         {
             if ((wider || hops > 2) && !distances.measured)
-                distances.measure(router, last, released, reserved, terminal_reservations, stopped);
+                distances.measure(router, last, released, reserved, terminal_reservations, work_left, stopped);
             cutoff = false;
             if (trace(trace, first, hops, cutoff))
                 return true;
@@ -4803,11 +4806,18 @@ static bool replacePreemptionVictims(RouteDesign &router,
     bool diagnose = false, bool publish_replacements = true)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-    const auto stopped = [&]
+    const bool ordinary_fanouts = router.route_progress_stage == route_detail::FANOUT_STAGE_INDEX &&
+        router.fanout_stage && !router.moving_stage && !router.moving_trunks_stage;
+    size_t work_left = ordinary_fanouts ? 2 * route_detail::full_search_states_per_hop
+                                        : std::numeric_limits<size_t>::max();
+    const auto interrupted = [&]
     {
         return !routeSearchHasStackRoom() || cancelled() || std::chrono::steady_clock::now() >= deadline;
     };
     // Leave room for the active typed hop and its lease cleanup before the stack guard.
+    // Called by the replacement work guard and before publishing completed replacements.
+    const auto stopped = [&] { return work_left == 0 || interrupted(); };
+    // Share the ordinary Fanout allowance across the reverse measurements and every victim prefix.
     // Called while proving replacement routes and before starting the next victim.
     const auto released_nodes = fpga::previewNetRouteCuts(victims, cuts, false);
     if (!std::ranges::all_of(cuts, [&](const auto &cut)
@@ -4970,7 +4980,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             continue;
                         proof.route.insert(proof.route.end(), suffix.begin(), suffix.begin() + i);
                         if (proveReplacementSuffix(router, replacementStart(edge), last, binding,
-                                                   released, reserved, distances, proof.route, stopped))
+                                                   released, reserved, distances, proof.route, work_left, stopped))
                             return true;
                         proof.route.resize(keep);
                     }
@@ -5008,7 +5018,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                         constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
                         const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
                         const bool found = proveReplacementSuffix(router, start, last, binding, released, reserved,
-                                                                  distances, proof.route, stopped, max_hops, depth_progress);
+                                                                  distances, proof.route, work_left, stopped, max_hops, depth_progress);
                         if (diagnose)
                             PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_END prefix={} success={} states={} "
                                      "guide_states={} guide_depth={} guide_exhausted={} elapsed_us={}",
@@ -5070,7 +5080,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                          sibling.route_name, size, start.tile.x, start.tile.y,
                                          start.node, max_hops, overshoot_tiles);
                             const bool found = proveReplacementSuffix(router, start, last, binding, released, reserved,
-                                                                       sibling_distances, proof.route, stopped, max_hops);
+                                                                       sibling_distances, proof.route, work_left, stopped, max_hops);
                             if (diagnose)
                                 PNR_LOG1("ROUT", "PREEMPTION_SIBLING_END prefix={} success={} states={} "
                                          "guide_states={} guide_depth={} guide_exhausted={} elapsed_us={}",
@@ -5122,10 +5132,10 @@ static bool replacePreemptionVictims(RouteDesign &router,
                     if (diagnose)
                         PNR_LOG1("ROUT", "PREEMPTION_VICTIM_REJECT route='{}'"
                             " from=({},{})/{}:{} to=({},{})/{}:{} prefixes={} reverse_nodes={}"
-                            " reverse_candidates={} reverse_exhausted={} deadline_expired={}",
+                            " reverse_candidates={} reverse_exhausted={} work_left={} deadline_expired={}",
                             binding.route_name, first.tile.x, first.tile.y, static_cast<int>(first.type),
                             first.node, last.tile.x, last.tile.y, static_cast<int>(last.type),
-                            last.node, tried_prefixes, distances.explored, distances.hops.size(), distances.exhausted,
+                            last.node, tried_prefixes, distances.explored, distances.hops.size(), distances.exhausted, work_left,
                             std::chrono::steady_clock::now() >= deadline);
                     return false;
                 }
@@ -5174,16 +5184,16 @@ static bool replacePreemptionVictims(RouteDesign &router,
             if (connected)
                 break;
         }
-        if (!connected || stopped())
+        if (!connected || interrupted())
             return false;
     }
-    if (stopped())
+    if (interrupted())
         return false;
     if (publish_replacements)
         publishVictimRoutes(proved);
     return true;
 }
-// Prove every victim's complete route under the same prospective leases and publish on request.
+// Prove every victim's complete route under the same leases and share the ordinary Fanout allowance.
 // Called by endpoint preemption, replacePreemptedRoutes() and provePreemptionReplacements().
 
 } // namespace
