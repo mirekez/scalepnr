@@ -298,6 +298,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     const TakeoffPathAccept &accept_route = {}, size_t *moving_work_left = nullptr,
     std::optional<fpga::Coord> fixed_driver_position = std::nullopt,
     RouteOvershoot overshoot = {},
-    size_t nearby_takeoff_limit = route_detail::full_search_states_per_hop);
+    size_t nearby_takeoff_limit = route_detail::full_search_states_per_hop,
+    size_t hop_limit = std::numeric_limits<size_t>::max());
 
 } // namespace pnr
