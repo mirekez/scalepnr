@@ -1186,7 +1186,11 @@ bool routeHasFabricFragments(const std::vector<Wire> *route)
 bool samePhysicalFragment(const Wire &left, const Wire &right)
 {
     if (left.type != right.type || !sameCoord(left.from, right.from) ||
-        !sameCoord(left.to, right.to) || left.local != right.local)
+        !sameCoord(left.to, right.to))
+        return false;
+
+    // Typed edges identify the LOCAL through their directed endpoint fields.
+    if (left.type != Wire::WIRE_ROUTE_EDGE && left.local != right.local)
         return false;
 
     // Two packed input slots can share the same physical Crossbar LOCAL.
@@ -1206,8 +1210,8 @@ bool samePhysicalFragment(const Wire &left, const Wire &right)
            left.to_node_type == right.to_node_type &&
            left.to_node == right.to_node;
 }
-// Compare routed resource identity, allowing packed input slots to share their LOCAL.
-// Called by attachNetRoute(), liveSharedPrefixLength() and preserveSurvivingSourcePrefix().
+// Compare physical step identity across route construction, storage and retry.
+// Called by route ownership and shared-prefix helpers, Moving retries and preemption replacement.
 
 // Query surviving geometry once per Tile, preserving shared and landing leases.
 // Called by afterTileVisit() and firstTileFragment().

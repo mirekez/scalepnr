@@ -212,6 +212,7 @@ void case862();
 void case863();
 void case864();
 void case865();
+void case866();
 void case91();
 void case92();
 void case101();
@@ -438,6 +439,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.63_moving_input_checks_free_takeoff_after_forward_failure", case863},
         Test{"8.64_moving_tries_free_sink_lane_before_occupied_grounding", case864},
         Test{"8.65_moving_trunks_reconnects_held_input_in_wider_corridor", case865},
+        Test{"8.66_moving_recognizes_rejected_typed_takeoff", case866},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

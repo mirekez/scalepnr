@@ -622,7 +622,9 @@ JOINT after proving a replacement to the owner's existing input LOCAL on
 the same Crossbar. The owner's mandatory pin reservations still apply.
 If an owner cannot be reconnected during a held trunk search, keep its route
 and continue searching from the same placements. Skip the complete rejected
-path and charge the new search to the remaining held Takeoff allowance.
+path and charge the new search to the remaining held Takeoff allowance. Typed
+arcs use their directed nodes for this comparison even when the stored Takeoff
+also records the mapped LOCAL in its compact fragment field.
 If an in-place candidate fails its replacement proof and the sink cannot
 repack, keep the sink and search the remaining Takeoffs. The same active
 request can still reach that sink from an alternate driver site.
