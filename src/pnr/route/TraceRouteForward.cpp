@@ -346,10 +346,19 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         // Check short routes from every driver landing before a deep pass on the first one.
         // Expansions spent in this pass still count against that landing's full allowance.
         const size_t full_landing_work = first_jumps.limit;
-        first_jumps.limit = std::min(full_landing_work, route_detail::fixed_trace_budget);
+        const size_t short_landing_work = std::min(full_landing_work, route_detail::fixed_trace_budget);
+        constexpr size_t first_placed_hops = 4;
+        const size_t short_depth = std::min(limit, short_placement_hops);
+        first_jumps.limit = short_depth > first_placed_hops
+            ? std::max<size_t>(1, short_landing_work / 2) : short_landing_work;
         first_jumps.share_arrival_work = true;
         bool placed_probe_cutoff = false;
-        trace_root(std::min(limit, short_placement_hops), placed_probe_cutoff);
+        trace_root(std::min(short_depth, first_placed_hops), placed_probe_cutoff);
+        if (!success && !cancelled && short_depth > first_placed_hops)
+        {
+            first_jumps.limit = short_landing_work;
+            trace_root(short_depth, placed_probe_cutoff);
+        }
         first_jumps.share_arrival_work = false;
         first_jumps.limit = full_landing_work;
     }

@@ -76,6 +76,44 @@ void checkFreeDetourBeforeOccupiedTakeoff()
 // Finish a held connection through the free seven-Tile detour before disturbing an incumbent.
 // Called by case839() with a replaceable owner on the ordinary Takeoff.
 
+void checkHeldTakeoffBeforeDeepGrounding()
+{
+    Mesh mesh(24, 19);
+    constexpr Coord driver{16, 2}, sink{16, 12};
+    constexpr int decoy_base = 100, lanes = 8;
+    auto task = connection(mesh, driver, sink);
+    task.from->outline.fixed = task.to->outline.fixed = true;
+    const auto detour = mesh.line({driver, {9, 5}, {9, 8}, sink});
+
+    for (int lane = 0; lane < lanes; ++lane)
+        mesh.jump({16, 13}, sink, decoy_base + lane, landing_node, lane);
+    for (int y = 14; y <= 17; ++y)
+        for (int from = 0; from < lanes; ++from)
+            for (int to = 0; to < lanes; ++to)
+                mesh.jump({16, y}, {16, y - 1}, decoy_base + from, decoy_base + to, to);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    router.route_preemption_enabled = true;
+    const auto backward_before = work(Engine::moving_trunk);
+    std::string reason;
+    const bool complete = router.routeWithDriverMoving(task, nullptr, &reason,
+        nullptr, nullptr, nullptr, nullptr, /*fixed_endpoints=*/true);
+    const auto expanded = work(Engine::moving_trunk) - backward_before;
+    require(complete, std::format("held Takeoff failed after {} backward states: {}", expanded, reason));
+    require(expanded <= pnr::route_detail::full_search_states_per_hop + 20,
+            std::format("held Takeoff waited for {} backward states in disconnected Grounding", expanded));
+    expectPath(mesh.route(task), detour);
+    require(task.from->coord == driver && task.to->coord == sink && router.pending_route_todo.empty(),
+            "the held Takeoff moved an endpoint or deferred the connection");
+    mesh.audit();
+}
+// Give a seven-Tile Takeoff a turn before disconnected Grounding spends the scan allowance.
+// Called by case839() with one free route and unrelated numeric JUMPs into the sink DST.
+// Each unrelated lane creates a separate backward continuation inside the ordinary bounds.
+
 } // namespace
 
 void case839()
@@ -84,6 +122,7 @@ void case839()
     checkRouteOvershoot(7, true);
     checkRouteOvershoot(8, false);
     checkFreeDetourBeforeOccupiedTakeoff();
+    checkHeldTakeoffBeforeDeepGrounding();
     checkRouteOvershoot(5, true, false);
     checkRouteOvershoot(7, true, false);
     checkRouteOvershoot(7, true, true, true);

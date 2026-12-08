@@ -127,10 +127,67 @@ static void skipsUnreachableShortDetour()
 // Called by case734().
 // Each unit JUMP in the corridor has a different physical departure Tile.
 
+static void checksBackwardTakeoffAtHeldSink()
+{
+    Mesh mesh(32, 18);
+    constexpr Coord source{4, 4}, landing{11, 4}, sibling_tile{4, 3};
+    constexpr Coord sink{25, 10}, downstream{25, 11};
+    auto &driver = mesh.cell(source, "moved_driver", {{"O", true}});
+    auto &sibling = mesh.cell(sibling_tile, "sibling_sink", {{"I0", false}});
+    auto &held = mesh.cell(sink, "held_sink", {{"I0", false}, {"O", true}});
+    auto &consumer = mesh.cell(downstream, "request_sink", {{"I0", false}});
+    auto &signal = mesh.net(driver, "O", sibling, "I0", "held_backward_takeoff");
+    mesh.net(driver, "O", held, "I0", "held_backward_takeoff");
+    auto &request_signal = mesh.net(held, "O", consumer, "I0", "enclosing_request");
+    const auto seed = mesh.task(signal, driver, sibling);
+    const auto request = mesh.task(request_signal, held, consumer);
+    auto branch = mesh.task(signal, driver, held);
+    branch.fanout = true;
+    const auto seed_path = mesh.line({source, sibling_tile});
+    const auto request_path = mesh.line({sink, downstream});
+    const auto expected = mesh.line({source, landing, {11, 8}, {15, 9}, {17, 10}, {20, 10}, {23, 10}, sink});
+    constexpr int lane_a = 90, lane_b = 91;
+    mesh.jump(landing, {12, 4}, landing_node, lane_a);
+    mesh.jump(landing, {12, 4}, landing_node, lane_b, 1);
+    for (int x = 12; x < 22; ++x)
+        for (int dst : {lane_a, lane_b})
+        {
+            mesh.jump({x, 4}, {x + 1, 4}, dst, lane_a);
+            mesh.jump({x, 4}, {x + 1, 4}, dst, lane_b, 1);
+        }
+    mesh.arc({22, 4}, fpga::CB_NODE_DST, lane_a, fpga::CB_NODE_LOCAL, 181);
+    mesh.arc({22, 4}, fpga::CB_NODE_DST, lane_b, fpga::CB_NODE_LOCAL, 182);
+    mesh.finalize();
+    mesh.store(seed, seed_path);
+    mesh.store(request, request_path);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, request, true);
+    std::vector outputs{branch};
+    pnr::RouteDesign::MovingConnectionFailure failure;
+    std::string reason;
+    const auto before = work(Engine::moving_destination);
+    require(router.rerouteMovedOutputs(outputs, &reason, failure), reason);
+    const auto expanded = work(Engine::moving_destination) - before;
+    require(expanded <= pnr::route_detail::fixed_trace_budget,
+            "the held branch spent " + std::to_string(expanded) + " Forward states before its Backward Takeoff");
+    require(enclosing_move.finish(true) && driver.coord == source && held.coord == sink,
+            "the Backward Takeoff changed a held placement");
+    expectPath(mesh.route(seed), seed_path);
+    expectPath(mesh.route(request), request_path);
+    expectPath(mesh.route(branch), expected);
+    mesh.audit();
+}
+// Find a held Fanout from its Grounding before a disconnected corridor consumes Forward work.
+// Called by case734() with one mapped Takeoff shared by the expected path and the decoy.
+// Each Crossbar needs separate arcs for the two numeric decoy lanes.
+
 void case734()
 {
     checksReachableShortDetour();
     skipsUnreachableShortDetour();
+    checksBackwardTakeoffAtHeldSink();
 }
 // Test both the short held-sink probe and the remote route that must bypass it.
 // Called by runRoutingEngineRegression() for 7.34_moving_checks_short_held_sink_detours.

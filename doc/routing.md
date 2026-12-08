@@ -69,8 +69,10 @@ already reached by the first direction.
   seven Tiles of overshoot before trying occupied Takeoff or Grounding.
   Apply the same held Takeoff allowance when the driver is fixed and the
   enclosing move holds the sink in place.
-  Before a deep driver relocation scan, give the current mapped driver a
-  bounded free search if it has a direct Takeoff that fits seven Tiles.
+  Before a deep Grounding scan, give the current mapped driver a bounded
+  free search if it has a direct Takeoff that fits seven Tiles. Check five
+  Tiles first. When an enclosing move holds the placements, allow up to
+  8,000 states for the seven-Tile pass within the original scan allowance.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. A driver with a completed
   tree first tries the new connection from its current placement. The relocation
@@ -120,9 +122,14 @@ already reached by the first direction.
   arrivals found by the shallow scan, including when Moving holds the sink.
   Alternate JOINT paths to the same first landing use its one share of
   Grounding work.
+  Check placed Takeoffs through four JUMPs before the eight-JUMP pass.
+  Both passes share the first landing's allowance.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
   Grounding approach through a LOCAL relay before trying longer detours.
+  With a remote sink held by an enclosing move, a single mapped driver
+  LOCAL and one sink Crossbar, try a Backward Takeoff before the long Forward
+  detour. Charge the proof to the placed connection's Grounding allowance.
   For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
   spans cannot reach Grounding range from any mapped driver output. Continue
   with the ordinary Forward pass.
