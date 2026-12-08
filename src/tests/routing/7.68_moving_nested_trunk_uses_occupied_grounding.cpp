@@ -1,6 +1,8 @@
 #include "Mesh.h"
 #include "RouteMoving.h"
 
+#include <array>
+
 namespace routing_engines
 {
 
@@ -10,7 +12,7 @@ static void checkRetainedGrounding(bool seven_tiles)
     using namespace pnr::route_detail;
     Mesh mesh(24, 12);
     constexpr Coord driver{3, 6}, anchor{7, 7}, sink{14, 8};
-    constexpr Coord first_relay{10, 7}, last_relay{11, 8};
+    constexpr Coord first_relay{10, 7}, last_relay{12, 9};
     constexpr Coord owner_source{10, 5}, owner_anchor{11, 5}, bypass{13, 6};
     constexpr int terminal = 70, owner_first = 75, owner_terminal = 76, replacement_terminal = 77;
     constexpr int first_joint = 60, last_joint = 61;
@@ -65,6 +67,18 @@ static void checkRetainedGrounding(bool seven_tiles)
         expected.push_back(mesh.jump(anchor, first_relay, landing_node));
         expected.push_back(mesh.jump(first_relay, last_relay, landing_node));
         expected.push_back(mesh.jump(last_relay, sink, landing_node, terminal));
+
+        // The first angle-ranked arrival can reach the same retained DST by a long detour.
+        constexpr std::array<Coord, 18> detour{{
+            {7, 6}, {8, 6}, {9, 6}, {10, 6}, {11, 6}, {12, 6}, {13, 6},
+            {14, 6}, {14, 5}, {15, 5}, {16, 5}, {16, 6}, {16, 7}, {15, 7},
+            {14, 7}, {13, 7}, {13, 8}, sink}};
+        auto departure = anchor;
+        for (const auto landing : detour)
+        {
+            mesh.jump(departure, landing, landing_node, landing == sink ? terminal : landing_node);
+            departure = landing;
+        }
     }
     ground_through_pair(expected, terminal, input_local);
 
@@ -103,7 +117,7 @@ static void checkRetainedGrounding(bool seven_tiles)
             "the occupied Grounding must replace its owner in the requesting call");
     mesh.audit();
 }
-// Finish a nested Moving Trunk through its retained arrival and replace one occupied Grounding.
+// Find the short retained suffix through occupied Grounding and replace its owner.
 // Called by case768() with the three-JUMP suffix and the seven-Tile detour.
 
 void case768()

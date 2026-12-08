@@ -960,17 +960,17 @@ bool TraceRouteBackward::IngressVisitor::operator()(
             retained_bounds.highest.x = std::max(retained_bounds.highest.x, origin.x);
             retained_bounds.highest.y = std::max(retained_bounds.highest.y, origin.y);
         }
-    const auto trace_ingress = [&](size_t hops, size_t &work_remaining)
+    const auto trace_ingress = [&](size_t hops, size_t &work_remaining, bool &pass_cutoff)
     {
         return trace.next(*ingress.tile, ingress.dst, source_hint, index, decisions,
                           result, stopped, ingress, 0,
                           RouteTileVisit::visits(*ingress.tile) == 0, &budget,
-                          work_remaining, hops, cutoff, takeoff_work_left,
+                          work_remaining, hops, pass_cutoff, takeoff_work_left,
                           trace.retained_anchors ? &retained_bounds : nullptr,
                           scan_placements ? &all_placements : nullptr);
     };
     // Start a bounded pass from the same Grounding ingress with the same root timer.
-    // Called by IngressVisitor::operator() for short and full placement traces.
+    // Called by IngressVisitor::operator() for retained and placement depth passes.
     constexpr size_t near_placement_hops = 4;
     const bool nearby_driver = step <= route_detail::initial_moving_placement_hops;
     const size_t short_hops = nearby_driver ? near_placement_hops
@@ -980,21 +980,42 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         : route_detail::initial_moving_placement_states;
     const bool check_short_placement = scan_placements && short_states && ingress_limit > short_states;
     bool joined = false;
-    if (check_short_placement)
+    if (trace.retained_anchors)
     {
-        size_t short_work_left = short_states;
-        joined = trace_ingress(short_hops, short_work_left);
-        remaining_expansions -= short_states - short_work_left;
-        if (result.expansion_limit_reached && !trace.docking->searchStopped())
+        // Try other arrivals at the current depth before following a long detour.
+        const auto try_depth = [&](size_t hops, bool &pass_cutoff)
         {
-            result.expansion_limit_reached = false;
-            stopped = false;
-            joined = false;
-            cutoff = true;
-        }
+            return trace_ingress(hops, remaining_expansions, pass_cutoff);
+        };
+        // Search one retained-suffix depth with the root timer and remaining states.
+        // Called by iterativeFastSearch() for each reached depth boundary.
+        const auto stop_depths = [&]
+        {
+            return stopped || RouteSearchBudget::expired(&budget);
+        };
+        // Stop reopening the retained ingress after the root allowance expires.
+        // Called by iterativeFastSearch() between retained-suffix passes.
+        joined = iterativeFastSearch(ingress.tile->coord, source_hint, depth_limit,
+                                     try_depth, stop_depths);
     }
-    if (!joined && (!check_short_placement || cutoff))
-        joined = trace_ingress(depth_limit, remaining_expansions);
+    else
+    {
+        if (check_short_placement)
+        {
+            size_t short_work_left = short_states;
+            joined = trace_ingress(short_hops, short_work_left, cutoff);
+            remaining_expansions -= short_states - short_work_left;
+            if (result.expansion_limit_reached && !trace.docking->searchStopped())
+            {
+                result.expansion_limit_reached = false;
+                stopped = false;
+                joined = false;
+                cutoff = true;
+            }
+        }
+        if (!joined && (!check_short_placement || cutoff))
+            joined = trace_ingress(depth_limit, remaining_expansions, cutoff);
+    }
     const size_t used = ingress_limit - remaining_expansions;
     result.expansions_used += used;
     if (moving_work)
@@ -1012,7 +1033,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     stopped = (moving_work && *moving_work == 0) || trace.docking->searchStopped();
     return stopped;
 }
-// Find a legal driver placement with short and full scans sharing the ingress's allowance and timer.
+// Find a legal Takeoff or retained branch with depth passes sharing the ingress's allowance and timer.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one driver or retained-branch trace with the sink's packing reservations.

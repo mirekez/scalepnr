@@ -244,7 +244,9 @@ use the states reserved for it after the free probes spend their share.
 A source-connected DST already on the sink Crossbar is checked first. It
 can keep its lease while Grounding requests the occupied JOINTs after it.
 A free DST followed by an occupied Grounding JOINT can also trace back through
-free JUMPs and typed Crossbar arcs to a retained branch. The branch and every
+free JUMPs and typed Crossbar arcs to a retained branch. Try the angle-ranked
+arrivals at the current depth before deepening the trace. All depth passes share
+the states and timer for that ingress. The branch and every
 displaced owner's complete route are proved before the JOINT is reassigned.
 Each reverse JUMP narrows the retained origins that can reach the sink within
 the forward overshoot limit. Stop following a JUMP when those bounds exclude
