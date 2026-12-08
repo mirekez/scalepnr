@@ -1115,6 +1115,7 @@ struct ForwardJoinSearch
     const TakeoffPathAccept &accept_prefix;
     bool shared_anchor;
     RouteSearchBudget *net_budget;
+    size_t max_hops;
 
     // Check the time and state allowances shared with the backward trace.
     // Called by ForwardJoinSearch::blockedStart(), ForwardJoinSearch::next(),
@@ -1142,13 +1143,11 @@ struct ForwardJoinSearch
     // Keep a completed Takeoff prefix only when its caller accepts the route.
     // Called by next() and visitBlockedJumps() when they reach the exact DST.
 
-    // Descend across one resolved physical edge inside the driver's square.
-    // Called by ForwardJoinSearch::next(), ForwardJoinSearch::visitBlockedJumps() and ForwardJoinSearch::visitJumps().
     bool land(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
-              const fpga::Tile &previous, int hops, const Path &path,
+              const fpga::Tile &previous, size_t hops, const Path &path,
               bool occupied_takeoff_landing = false)
     {
-        if (hops > std::max(1, 15 * routeSquareDistance(driver.coord, anchor.coord)) ||
+        if (hops > max_hops ||
             jumpOvershootsTarget(driver.coord, tile.coord, anchor.coord))
             return false;
         const RouteTileVisit entrance{&tile == &previous ||
@@ -1157,15 +1156,14 @@ struct ForwardJoinSearch
             return false;
         return next(tile, type, node, hops, &path, occupied_takeoff_landing);
     }
+    // Apply the remaining hop allowance when entering another Crossbar.
+    // Called by ForwardJoinSearch::next(), visitBlockedJumps() and visitJumps().
 
-    // Try each physical landing of this SRC, retaining its cursor on the stack.
-    // Called by ForwardJoinSearch::next() and ForwardJoinSearch::visitJumps().
-    // Rejecting one landing advances the cursor to another physical connection of the same SRC.
-    bool visitJumps(const BackwardTerminalNode &source, int hops, const Path *path, bool marked,
+    bool visitJumps(const BackwardTerminalNode &source, size_t hops, const Path *path, bool marked,
                     fpga::Device::JumpTargetCursor cursor = {})
     {
         fpga::TileJumpTarget landing;
-        if (stopped() || !fpga::Device::current().nextJumpTarget(
+        if (hops >= max_hops || stopped() || !fpga::Device::current().nextJumpTarget(
                              *source.tile, source.node, cursor, landing))
             return false;
         if (landing.tile && landing.dst_node >= 0 &&
@@ -1182,13 +1180,11 @@ struct ForwardJoinSearch
 
         return visitJumps(source, hops, path, marked, cursor);
     }
-    // Follow resolved JUMPs that stay within the overshoot allowance relative to the anchor.
-    // Called by ForwardJoinSearch::next() and recursively for each candidate landing.
+    // Try each resolved JUMP within the overshoot and hop allowances.
+    // Called by ForwardJoinSearch::next() and recursively for the next landing.
 
-    // Follow angle-ranked SRCs and typed arcs to the anchor, accepting occupancy only at the approved entry.
-    // Called by ForwardJoinSearch::land(), ForwardJoinSearch::next() and fastSearchToTakeoffAnchor().
     bool next(fpga::Tile &tile, fpga::CBNodeNameType type, int node,
-              int hops, const Path *path,
+              size_t hops, const Path *path,
               bool occupied_takeoff_landing = false)
     {
         if (!RouteSearchBudget::enterSearch(net_budget) || stopped() || !tile.cb_type || node < 0 || node >= CB_MAX_NODES)
@@ -1279,6 +1275,8 @@ struct ForwardJoinSearch
                                hops + (target.tile != &tile), edge);
                });
     }
+    // Follow typed arcs and physical JUMPs to the exact anchor after the occupied entry.
+    // Called by ForwardJoinSearch::land() and recursively along typed Crossbar arcs.
 
     // Prove the path from one occupied Takeoff through its exact physical landing to the anchor.
     // Called by ForwardJoinSearch::blockedStart() and ForwardJoinSearch::visitBlockedJumps().
@@ -2207,12 +2205,15 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            const BackwardTakeoffCancel *cancel,
                            const FixedTakeoffPreemptionProbe &occupied_takeoff,
                            const TakeoffPathAccept &accept_prefix,
-                           BackwardResolveIndex *incoming, RouteOvershoot overshoot)
+                           BackwardResolveIndex *incoming, RouteOvershoot overshoot,
+                           size_t max_hops)
 {
+    if (max_hops == 0)
+        return false;
     if (!occupied_takeoff)
         return searchFreeTakeoffAnchor(driver_tile, output_locals, anchor_tile, anchor_dst, prefix,
             expansions_left, cancel, accept_prefix, incoming, overshoot,
-            10 * fastSearchStep(driver_tile.coord, anchor_tile.coord));
+            std::min(max_hops, 10 * fastSearchStep(driver_tile.coord, anchor_tile.coord)));
 
     if (!driver_tile.cb_type || !anchor_tile.cb_type ||
         anchor_dst < 0 || anchor_dst >= CB_MAX_NODES)
@@ -2225,8 +2226,11 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
         return false;
     RouteSearchBudget budget{"fastSearchOccupiedTakeoff"};
     RouteSearchBudget::enterSearch(&budget);
+    const size_t occupied_hop_limit = std::min(max_hops,
+        static_cast<size_t>(std::max(1, 15 * routeSquareDistance(driver_tile.coord, anchor_tile.coord))));
     ForwardJoinSearch search{driver_tile, anchor_tile, anchor_dst,
-                               expansions_left, cancel, prefix, accept_prefix, shared_anchor, &budget};
+                             expansions_left, cancel, prefix, accept_prefix, shared_anchor, &budget,
+                             occupied_hop_limit};
     bool joined = false;
     const size_t original_prefix_size = prefix.size();
     visitSearchNodes(*driver_tile.cb_type, fpga::CB_NODE_LOCAL, output_locals, [&](int local)
@@ -2243,8 +2247,9 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
     }
     return joined;
 }
-// Search free or occupied Takeoff from a mapped output LOCAL to the exact backward DST.
+// Join the mapped driver to the exact backward DST within the remaining hop allowance.
 // Called by TraceRouteBackward::tryForwardJoin(), with calls in backwards_resolve.cpp and angle_priority.cpp.
+// Each mapped output has distinct physical exits that need independent lease checks.
 
 // Validate an input against its existing driver/tree until success or cancellation.
 // Used in docking_test.cpp, moving_test.cpp and source_candidate_inputs.cpp.

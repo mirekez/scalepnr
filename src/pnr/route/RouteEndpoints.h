@@ -14,6 +14,7 @@
 #include "Wire.h"
 
 #include <functional>
+#include <limits>
 #include <map>
 #include <iosfwd>
 #include <optional>
@@ -778,7 +779,8 @@ bool fastSearchToTakeoffAnchor(fpga::Tile &driver_tile, const NodeMask &output_l
                            const FixedTakeoffPreemptionProbe &occupied_takeoff = {},
                            const TakeoffPathAccept &accept_prefix = {},
                            BackwardResolveIndex *incoming = nullptr,
-                           RouteOvershoot overshoot = {});
+                           RouteOvershoot overshoot = {},
+                           size_t max_hops = std::numeric_limits<size_t>::max());
 
 // Prove a single free JUMP to an exact reverse DST on a distant Crossbar.
 // Called by TraceRouteBackward::tryForwardJoin() when an incoming SRC is on the mapped driver's Tile.
