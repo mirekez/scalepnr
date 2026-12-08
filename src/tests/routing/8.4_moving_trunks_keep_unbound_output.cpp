@@ -56,9 +56,8 @@ static void checkUnboundOutputAfterMove(bool during_moving_destinations)
     }
     else
     {
-        pnr::MovingStageState<Task> moving;
         std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-        router.routeMovingConnections(moving, reports);
+        router.routeMovingConnections(reports);
         require(router.route_todo.empty() &&
                     reports[pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX].attempted == 1,
                 "the source move left its second output for a separate scheduler attempt");
@@ -108,9 +107,8 @@ static void checkFixedInputTrunk()
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;
     router.route_todo.push_back(task);
-    pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    router.routeMovingConnections(moving, reports);
+    router.routeMovingConnections(reports);
     require(router.routeTaskIsComplete(task) && router.route_todo.empty(),
             "Moving Trunks did not finish the fixed I/O connection");
     require(input.coord == source && load.coord == sink, "the wire search moved an endpoint");

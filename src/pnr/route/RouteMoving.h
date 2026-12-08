@@ -49,7 +49,6 @@ struct MovingStageState
     bool placement_has_completion = false;
     int relocation_epoch = 0;
     std::unordered_map<uintptr_t, int> blocked_until_epoch;
-    std::vector<Task> source_retry_todo;
     bool relocate_next = false;
     bool force_incident_relocation = false;
     size_t incident_retries = 0;
@@ -146,7 +145,7 @@ inline bool immediateMovingInputMayPreempt(bool preemption_enabled,
 }
 
 // Moving computes its complete endpoint closure once per focus.
-// Called by allIncidentRoutesComplete() and collectIncompleteIncidentRouteTasks(), with calls in moving_test.cpp.
+// Called by allIncidentRoutesComplete() and with calls in moving_test.cpp.
 //
 // Binding audits then use only constant-time membership checks over that closure.
 template <typename Binding, typename Contains>
@@ -1073,29 +1072,12 @@ inline bool movingDeferredWorkNeedsRelocation(bool moving_stage, bool has_focus,
     return moving_stage && !has_focus && !active_work && deferred_moving_work;
 }
 
-// Newly requeued incident routes run once at the current placement.
-// Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign(), with calls in routing_test.cpp.
-//
-// If the same incomplete bindings return, Moving must try the next placement.
-inline bool relocateAfterIncidentRequeue(size_t requeued, size_t prior_retries)
-{
-    return requeued == 0 || prior_retries != 0;
-}
-
 // Candidate validation and commit must refer to the same still-placed resource position; repacking can silently select an unvalidated position.
 // Called by RouteDesign::sinkMoving(), with calls in routing_test.cpp.
 inline bool acceptMovingPlacedCandidate(bool candidate_remains_placed,
                                         bool final_placement_was_tried)
 {
     return candidate_remains_placed && !final_placement_was_tried;
-}
-
-// Tile-local void connections are complete without an inter-tile Wire route.
-// Called by collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks(), with calls in routing_test.cpp.
-inline bool incidentBindingNeedsRouting(bool void_net, bool has_route,
-                                        bool route_complete)
-{
-    return !void_net && (!has_route || !route_complete);
 }
 
 // Generic trunk routing and an active destination focus may preempt transit routes.
@@ -1258,7 +1240,7 @@ struct MovingSeedNormalization
 };
 
 // Keep exactly one Generic task for every source without a completed seed.
-// Called by RouteDesign::collectMovingSourceTasks(), RouteDesign::normalizeMovingQueue() and
+// Called by RouteDesign::normalizeMovingQueue() and
 // RouteDesign::performMovingRelocation(), with calls in routing_test.cpp and source_candidate_inputs.cpp.
 //
 // Sources that already own a completed seed contain Fanout tasks only.
@@ -1640,15 +1622,14 @@ void unmarkMovingClusterFinished(std::unordered_set<uintptr_t> &finished,
 int movePathDebugLineLimit();
 // Build the complete tile-local endpoint ownership set once when Moving selects a focus; large deferred queues can then test membership directly.
 // Called by RouteDesign::driverMoving(), RouteDesign::movingFocusContainsEndpoint(),
-// RouteDesign::movingSourceTrunksComplete(), allIncidentRoutesComplete() and
-// collectIncompleteIncidentRouteTasks().
+// and allIncidentRoutesComplete().
 std::unordered_set<rtl::Inst *> movingFocusEndpointClosure(rtl::Inst *focus);
 // Collect generated passthroughs attached to the moving endpoint.
 // Called by RouteDesign::sinkMoving() and RouteDesign::performMovingRelocation().
 // Each input or output reaches a different set of neighboring passthrough instances.
 std::vector<rtl::Inst *> generatedPassthroughNeighbors(rtl::Inst &inst);
 // Check completion of all route bindings incident on the instance and its endpoint chain.
-// Called by RouteDesign::sinkMoving() and RouteDesign::movingFocusIsComplete().
+// Called by RouteDesign::sinkMoving().
 bool allIncidentRoutesComplete(rtl::Inst &inst);
 // Return only the contiguous, live fabric starting at the stationary driver's actual output.
 // Called by RouteDesign::sinkMoving(), RouteDesign::routeNetTaskImpl() and traceMovingConnection().

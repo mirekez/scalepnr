@@ -366,29 +366,6 @@ inline bool movedSourceRouteBecomesFanout(bool same_source_port,
     return same_source_port || source_has_complete_exit;
 }
 
-// Moving delays a fanout only while the Generic seed for that same physical source pin is pending; an unrelated seed cannot block the fanout queue.
-// Called by RouteDesign::routeDesign() and RouteDesign::routeTaskBatch(), with calls in moving_test.cpp.
-inline bool movingFanoutWaitsForSourceSeed(bool moving_mode,
-                                           bool task_is_fanout,
-                                           bool same_source_seed_pending)
-{
-    return moving_mode && task_is_fanout && same_source_seed_pending;
-}
-
-// Requeued incident work branches from an existing physical source tree.
-// Called by collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks(), with calls in routing_test.cpp.
-inline bool incidentBindingIsFanout(bool has_other_complete_source_binding)
-{
-    return has_other_complete_source_binding;
-}
-
-// Once Fanout owns the active queue, a demoted Generic victim belongs to Moving routing; it must not re-enter Basic and interrupt every branch.
-// Called by RouteDesign::routeDesign(), with calls in routing_test.cpp.
-inline bool deferDisplacedTrunkToMoving(bool fanout_stage, bool task_is_fanout)
-{
-    return fanout_stage && !task_is_fanout;
-}
-
 // A fanout fork reuses a destination leased by its existing trunk.
 // Called by countAvailableForkExits() and leaseExistingDestinationFork(), with calls in routing_test.cpp.
 //
@@ -438,7 +415,6 @@ struct SourceRouteBinding
 
 // Check whether a sibling binding can supply a complete Fanout seed.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks().
 // A seed is usable only after comparing its binding identity with the excluded route.
 bool hasOtherCompleteSourceBinding(rtl::Inst &inst, const std::string &port,
                                    const rtl::NetRouteBinding *current);

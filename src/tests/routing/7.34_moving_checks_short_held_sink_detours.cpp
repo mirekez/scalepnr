@@ -194,12 +194,12 @@ static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs
 // Called by case734() in Moving destinations and nested Moving Trunks, including after losing the first branch.
 // Each Crossbar needs separate arcs for the two numeric decoy lanes.
 
-static void skipsDisconnectedProtectedTrunk()
+static void skipsDisconnectedProtectedConnection(bool retain_trunk)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(36, 12);
-    constexpr Coord source{3, 4}, sink{24, 5};
+    constexpr Coord source{3, 4}, sink{24, 5}, sibling_tile{3, 3};
     constexpr int lane_a = 90, lane_b = 91;
     auto task = connection(mesh, source, sink);
     mesh.jump(source, {4, 4}, output_local, lane_a, 0, true);
@@ -214,20 +214,36 @@ static void skipsDisconnectedProtectedTrunk()
     mesh.jump({24, 6}, sink, lane_a);
     Route ingress;
     mesh.ground(ingress, sink, landing_node);
+    Task seed;
+    Route seed_path;
+    if (retain_trunk)
+    {
+        auto &sibling = mesh.cell(sibling_tile, "sibling_sink", {{"I0", false}});
+        auto &signal = mesh.net(*task.from, "O", sibling, "I0", "signal");
+        seed = mesh.task(signal, *task.from, sibling);
+        seed_path = mesh.line({source, sibling_tile});
+        task.fanout = true;
+    }
     mesh.finalize();
+    if (retain_trunk)
+        mesh.store(seed, seed_path);
 
     auto &router = mesh.router;
     router.moving_stage = true;
+    router.moving_trunks_stage = retain_trunk;
+    router.route_preemption_enabled = retain_trunk;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     const auto before = work(Engine::moving_destination);
     require(!traceMovingConnection(router, task, false, MovingForwardProbe::protected_endpoint),
-            "the protected trunk crossed disconnected components");
+            "the protected connection crossed disconnected components");
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= fixed_trace_budget,
-            "the disconnected protected trunk used " + std::to_string(expanded) + " Forward states");
+            "the disconnected protected connection used " + std::to_string(expanded) + " Forward states");
+    if (retain_trunk)
+        expectPath(mesh.route(seed), seed_path);
     mesh.audit();
 }
-// Reject a protected trunk whose free Grounding cannot reach its driver.
+// Reject a protected connection whose free Grounding cannot reach its driver or sibling trunk.
 // Called by case734() with a large driver component and a small separate sink component.
 // Each Tile in the driver corridor needs separate physical arcs for both numeric lanes.
 
@@ -239,7 +255,8 @@ void case734()
     checksBackwardTakeoffAtHeldSink(true);
     checksBackwardTakeoffAtHeldSink(true, true);
     checksBackwardTakeoffAtHeldSink(true, true, false);
-    skipsDisconnectedProtectedTrunk();
+    skipsDisconnectedProtectedConnection(false);
+    skipsDisconnectedProtectedConnection(true);
 }
 // Test the short held-sink probe, remote bypass, and Backward Takeoff in both Moving modes.
 // Called by runRoutingEngineRegression() for 7.34_moving_checks_short_held_sink_detours.

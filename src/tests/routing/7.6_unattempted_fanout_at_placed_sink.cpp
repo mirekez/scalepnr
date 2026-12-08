@@ -28,9 +28,8 @@ static void routeQueuedFanout()
     auto &router = mesh.router;
     router.moving_stage = true;
     router.route_todo.push_back(task);
-    pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    router.routeMovingConnections(moving, reports);
+    router.routeMovingConnections(reports);
     require(router.route_todo.empty() && router.pending_route_todo.empty(),
             "Moving parked an unattempted Fanout before its placed search");
     require(load.coord == placed && router.routeTaskIsComplete(task),

@@ -299,9 +299,8 @@ void checkDeadlineBeforePlacement()
     router.route_todo.push_back(task);
     router.route_stage_deadline_enabled = true;
     router.route_stage_deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
-    pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    const bool complete = router.routeMovingConnections(moving, reports);
+    const bool complete = router.routeMovingConnections(reports);
 
     require(!complete && router.route_stage_deadline_expired && !router.route_stage_failed,
             "Moving did not hand its expired search back for the stage timeout report");
