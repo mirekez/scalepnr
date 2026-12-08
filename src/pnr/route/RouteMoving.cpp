@@ -2787,6 +2787,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     constexpr int retained_grounding_radius = 12;
     enum class RetainedGroundingProbe { typed, partial_trunk, same_crossbar, nearby_detour, remote };
+    bool nearby_grounding_retried_wider = false;
     const auto join_retained_grounding = [&](TraceRouteForward &result, RetainedGroundingProbe probe)
     {
         const bool same_crossbar = probe == RetainedGroundingProbe::same_crossbar;
@@ -2881,6 +2882,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 const size_t hop_limit = nearby_detour ? nearby_return_hops : std::numeric_limits<size_t>::max();
                 suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr, reserved, nullptr, hop_limit);
                 const bool retry_with_overshoot = !suffix.success && wider_landing_seen && remaining && !stop_trace();
+                if (nearby_detour && retry_with_overshoot)
+                    nearby_grounding_retried_wider = true;
                 if (retry_with_overshoot)
                 {
                     backward.overshoot = {.tiles = held_route_overshoot_tiles};
@@ -3381,7 +3384,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             }
             else
             {
-                const bool nearby_first = probe_nearby_source && has_near_and_remote_anchors();
+                // A wider Grounding approach can reach a remote retained DST
+                // while the ordinary Forward trace cannot reach that ingress.
+                const bool wider_placed_fanout = relocating_fanout && nearby_grounding_retried_wider &&
+                    !router.route_preemption_enabled && router.active_route_request &&
+                    !router.active_route_request->previous;
+                const bool nearby_first = probe_nearby_source && !wider_placed_fanout &&
+                    has_near_and_remote_anchors();
                 const bool single_remote_branch = probe_nearby_source && !source_starts.empty() &&
                     anchors.size() == 1 && std::get<2>(anchors.front()) == CB_NODE_DST &&
                     std::ranges::none_of(targets, [&](const Tile *tile)

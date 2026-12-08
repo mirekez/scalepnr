@@ -178,6 +178,9 @@ try other branches or call Moving destinations for the active connection.
   When a retained DST is on the sink Crossbar, Moving Fanouts can use
   the remaining nearby allowance for a four-JUMP return from another
   retained Crossbar before starting the longer same-Crossbar search.
+  When the free placed Fanout probe has tried a wider nearby return,
+  check Grounding from remote retained DSTs before the deeper retained
+  Forward search. Share the existing Grounding allowance.
   In Moving Fanouts, if the narrow probe found an eligible wider JUMP
   and the two-JUMP retry fails, trace forward from retained DSTs within
   five Tiles of the sink. Use at most six JUMPs and the remaining work
