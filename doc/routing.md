@@ -114,6 +114,9 @@ try other branches or call Moving destinations for the active connection.
   2,000-state search before retrying with the normal root allowance. On a
   distant retry, start with up to eight JUMPs and 4,000 states so a short
   LOCAL relay can be checked before expanding a long direct corridor.
+  For occupied Grounding with a movable driver, try up to two JUMPs and
+  32 states at each eligible entry before the ordinary per-entry search.
+  Both passes use the same occupied placement allowance.
   When a movable driver retries its current placement within seven Tiles
   of overshoot, give each Grounding entry up to 500 of the 2,000 states
   available for that pass before trying relocation.
