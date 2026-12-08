@@ -197,9 +197,10 @@ try other branches or call Moving destinations for the active connection.
   When a retained DST is on the sink Crossbar, Moving Fanouts can use
   the remaining nearby allowance for a four-JUMP return from another
   retained Crossbar before starting the longer same-Crossbar search.
-  When the free placed Fanout probe has tried a wider nearby return,
-  check Grounding from remote retained DSTs before the deeper retained
-  Forward search. Share the existing Grounding allowance.
+  When the free placed Fanout probe has tried a wider nearby return or
+  spent its nearby return allowance, check Grounding from remote retained
+  DSTs before the deeper retained Forward search. Share the existing
+  Grounding allowance.
   In Moving Fanouts, if the narrow probe found an eligible wider JUMP
   and the two-JUMP retry fails, trace forward from retained DSTs within
   five Tiles of the sink. Use at most six JUMPs and the remaining work
@@ -1062,9 +1063,10 @@ Moving Trunks used above.** It operates on unfinished suffixes and uses the
 same persistent SRC deadend mask as other forward searches.
 
 When a placed Fanout has nearby and remote retained arrivals, try the
-Forward suffix before the deep backward search for remote arrivals. Keep
-part of the existing Grounding allowance for that remote search if the
-Forward attempt fails.
+Forward suffix before the deep backward search for remote arrivals if the
+nearby return finished within its ordinary allowance. Keep part of the
+existing Grounding allowance for that remote search if the Forward attempt
+fails.
 The placed Grounding precheck follows JUMPs inside the bounds of the
 available endpoints. A path made of JUMPs must also fit the widest allowed
 overshoot on each JUMP toward its mapped sink. A dedicated LOCAL can move

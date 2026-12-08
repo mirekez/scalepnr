@@ -5,8 +5,9 @@
 namespace routing_engines
 {
 
-void case780()
+static void checkRemoteRetainedGrounding(bool wide)
 {
+    using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(10, 16);
     constexpr Coord driver{9, 15}, remote_branch{8, 14}, sink{7, 0}, sibling{9, 1};
@@ -16,7 +17,20 @@ void case780()
     mesh.net(*request.from, "O", other, "I0", "request");
     const auto retained = mesh.task(*request.net, *request.from, other);
     const auto trunk = mesh.line({driver, remote_branch, {9, 8}, {9, 4}, sibling});
-    const auto expected = mesh.line({driver, remote_branch, {1, 14}, {0, 8}, {0, 2}, sink});
+    const auto expected = wide ? mesh.line({driver, remote_branch, {1, 14}, {0, 8}, {0, 2}, sink})
+                               : mesh.line({driver, remote_branch, {4, 14}, {4, 8}, {4, 2}, sink});
+    if (!wide)
+    {
+        constexpr int unreachable_dst = 90, entry_joint = 220, relay_joint = 230;
+        mesh.jump({7, 1}, sink, 190, unreachable_dst, 6, true);
+        mesh.arc(sink, CB_NODE_DST, unreachable_dst, CB_NODE_JOINT, entry_joint);
+        mesh.arc(sink, CB_NODE_JOINT, entry_joint, CB_NODE_JOINT, relay_joint);
+        for (int joint = 240; joint < 1000; ++joint)
+        {
+            mesh.arc(sink, CB_NODE_JOINT, relay_joint, CB_NODE_JOINT, joint);
+            mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
+        }
+    }
     mesh.finalize();
     mesh.store(retained, trunk);
 
@@ -26,28 +40,44 @@ void case780()
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     const bool complete = traceMovingConnection(router, request, true,
                                                 MovingForwardProbe::before_endpoint_relocation);
-    require(active.finish(complete), "the placed Fanout missed its free wider Grounding");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    require(active.finish(complete), "the placed Fanout missed its free remote Grounding");
+    const auto retry = wide ? "wider_retry=true " : "wider_retry=false ";
+    const std::string spent = "states_used=" + std::to_string(full_search_states_per_hop) + ' ';
+    require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
     {
         return event.contains("phase=nearby_retained_grounding ") &&
-               event.contains("wider_retry=true ") && event.contains("success=false");
-    }), "the nearby retained search did not encounter the wider approach");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+               event.contains(retry) && event.contains("success=false") && (wide || event.contains(spent));
+    }), "the nearby retained search did not finish with the expected bounds and work");
+    // Check the nearby probe reached the wider corridor or spent its work inside the ordinary bounds.
+    // Called by any_of() for the recorded Grounding decisions.
+    require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
     {
         return event.contains("phase=remote_retained_grounding ") &&
-               event.contains("wider_retry=true ") && event.contains("success=true");
-    }), "the placed probe missed the free wider route from the remote retained branch");
+               event.contains(retry) && event.contains("success=true");
+    }), "the placed probe missed the free route from the remote retained branch");
+    // Check that the remote search used the required corridor and reached the retained DST.
+    // Called by any_of() for the recorded Grounding decisions.
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("CONNECTION_BEGIN phase=retained_tree ");
-    }), "the placed probe traced the retained tree before trying wider remote Grounding");
+    }), "the placed probe traced the retained tree before trying remote Grounding");
+    // Detect a deep Forward trace entered before the short reverse proof.
+    // Called by none_of() for the recorded Moving decisions.
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(retained), trunk);
     require(request.from->coord == driver && request.to->coord == sink,
             "the placed probe changed a Fanout endpoint");
     mesh.audit();
 }
-// Prioritize the wider Grounding approach to a remote retained DST in a placed Fanout.
+// Check the free Grounding path to the remote retained DST after the nearby probe fails.
+// Called by case780() with both ordinary and wider bounds.
+
+void case780()
+{
+    checkRemoteRetainedGrounding(true);
+    checkRemoteRetainedGrounding(false);
+}
+// Exercise early remote Grounding after a wider retry and after nearby state exhaustion.
 // Called by runRoutingEngineRegression() for 7.80_moving_checks_wider_remote_retained_grounding.
 
 } // namespace routing_engines
