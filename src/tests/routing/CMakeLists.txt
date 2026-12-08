@@ -49,6 +49,8 @@ set(routing_engine_cases
     5.2_preemption_bounds_replacement_path_depth
     5.3_preemption_preserves_typed_first_jump
     5.4_preemption_retries_wider_retained_suffix
+    5.5_fanout_checks_free_return_before_grounding_cut
+    5.6_fanout_limits_replacement_work
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
