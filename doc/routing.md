@@ -464,6 +464,9 @@ predecessors unclassified, so the search does not write a mark. The mask
 persists through lease restoration and Moving. An interrupted search leaves
 the JOINT unmarked. An exact compact Grounding entry proves its own path
 from the physical DST with the live leases checked at the current attempt.
+Backward typed Grounding can also follow a marked JOINT in the sink
+Crossbar when it is reachable from a free physical DST through available
+nodes. The trace preserves the mark and checks the exact incoming JUMP.
 
 Crossbar connectivity, occupancy and deadend masks use one `CBNodeState`
 type. The owning table or Tile field identifies the node role.

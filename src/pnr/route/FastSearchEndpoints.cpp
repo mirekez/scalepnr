@@ -3225,12 +3225,12 @@ SearchStep RouteEndpoints::TerminalSearch::enter(
                ? SearchStep::stop : SearchStep::expand;
 }
 
-// Hand the mapped input to bounded combinational Grounding search.
+// Search typed Grounding with live reservations and the free physical entry mask.
 // Called by RouteEndpoints::visitBackwardTerminals().
 bool RouteEndpoints::TerminalSearch::run(
     fpga::Tile &target, BackwardResolveIndex &index, std::ostream *decisions,
     BackwardTakeoffRoute &result, bool &stopped, int pin, fpga::Coord corridor_target,
-    const RouteOvershoot *overshoot) const
+    const RouteOvershoot *overshoot, const NodeMask &physical_joints) const
 {
     if (target.isPinNodeLeased(pin))
         return false;
@@ -3282,6 +3282,7 @@ bool RouteEndpoints::TerminalSearch::run(
         .stopped = stop_learning,
         .root_reserved_joints = &reserved_terminal_joints,
         .dst_callback_runs_nested_search = true,
+        .physical_target_joints = physical_joints != NodeMask{} ? &physical_joints : nullptr,
     };
     const bool joined = fastSearch(search, {{&target, fpga::CB_NODE_LOCAL, pin}, nullptr});
     if (!joined && result.success)
@@ -3404,6 +3405,7 @@ static std::array<NodeMask, fpga::CB_NODE_DST + 1>
 terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
                                   BackwardResolveIndex &index, const RouteEndpoints &endpoints,
                                   const NodeMask &reserved_terminal_joints, NodeMask &physical_pins,
+                                  NodeMask &physical_joints,
                                   std::array<NodeMask, fpga::CB_NODE_DST + 1> &physical_blockers)
 {
     using namespace fpga;
@@ -3454,6 +3456,7 @@ terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
         return false;
     });
     physical_pins = pins & reachable[CB_NODE_LOCAL];
+    physical_joints = reachable[CB_NODE_JOINT];
     scanning_physical_entries = false;
     const auto &incoming = index.shared_cache ? index.shared_cache->local_incoming
                                               : index.local_incoming;
@@ -3495,7 +3498,7 @@ terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
     }
     return reachable;
 }
-// Mark free target Crossbar nodes and the first blockers reached from free physical DSTs.
+// Find free typed nodes and blockers, retaining the pin and JOINT masks from physical DSTs.
 // Called by RouteEndpoints::visitBackwardTerminals() for noncompact ingress.
 
 static void retainBlockedPhysicalIngress(
@@ -3681,10 +3684,10 @@ void RouteEndpoints::visitBackwardTerminals(
     if (result.success || stopped)
         return;
 
-    NodeMask physical_pins;
+    NodeMask physical_pins, physical_joints;
     std::array<NodeMask, fpga::CB_NODE_DST + 1> physical_blockers;
     const auto reachable = terminalNodesReachableFromIngress(target, pins, index, *this,
-        reserved_terminal_joints, physical_pins, physical_blockers);
+        reserved_terminal_joints, physical_pins, physical_joints, physical_blockers);
     TerminalSearch typed_walk{this, visitor, remaining_expansions, reserved_terminal_joints, reachable};
     const fpga::Coord corridor_target = fixed_driver_position.value_or(source_hint);
     visitSearchNodes(*target.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
@@ -3694,7 +3697,8 @@ void RouteEndpoints::visitBackwardTerminals(
              !localIngressMayReachJump(typed_walk, target, pin, index, corridor_target, overshoot)))
             return false;
         may_have_ingress = true;
-        return typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target, overshoot);
+        return typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target,
+                              overshoot, physical_joints);
     });
     result.free_terminal_ingress_disconnected =
         !overshoot && !may_have_ingress && !searchStopped();

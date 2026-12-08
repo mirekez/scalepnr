@@ -35,6 +35,14 @@ void case36()
     };
     // Check full Grounding from the physical anchor using the same one-hop allowance.
     // Called for the live lease, packed reservation and released predecessor.
+    const pnr::FixedDriverTakeoff fixed{&mesh.tile(source), NodeMask{0, 1} << output_local};
+    const auto trace = [&](const NodeMask &reserved)
+    {
+        return pnr::traceBackwardToTakeoff(target, pins, source, index, {}, {},
+            nullptr, nullptr, 256, {}, Engine::trace_backward, {}, {&fixed, 1}, {}, nullptr, reserved);
+    };
+    // Start Backward at the same sink LOCAL and prove the mapped driver Takeoff.
+    // Called before and after the predecessor lease is released, and with a packed reservation.
 
     const auto before = target.cb;
     target.cb.joint_busy.nodes.setBit(first_joint);
@@ -42,11 +50,13 @@ void case36()
     require(target.cb.joint_dst_deadend.nodes.testBit(marked_joint),
             "the leased predecessor did not mark the reverse JOINT");
     require(!ground(reservations).success, "Grounding used a leased JOINT");
+    require(!trace(reservations).success, "Backward Grounding used a leased JOINT");
     target.cb.restoreLeases(before);
 
     NodeMask reserved = reservations;
     reserved.setBit(marked_joint);
     require(!ground(reserved).success, "Grounding used a JOINT reserved for another input");
+    require(!trace(reserved).success, "Backward Grounding used a reserved JOINT");
     const auto proof = ground(reservations);
     require(proof.success && !proof.fragments.empty(),
             "the learned JOINT hid a live path from the exact physical arrival");
@@ -58,11 +68,19 @@ void case36()
             return wire.from_node_type == CB_NODE_JOINT && wire.from_node == marked_joint &&
                    wire.to_node_type == CB_NODE_JOINT && wire.to_node == final_joint;
         }), "the selected proof did not cross the marked JOINT");
+    const auto backward = trace(reservations);
+    require(backward.success, "the marked JOINT hid a free physical ingress from Backward");
+    require(std::ranges::any_of(backward.fragments, [&](const Wire &wire)
+        {
+            return wire.to == sink && wire.dst == sink_dst;
+        }), "Backward did not use the exact physical arrival");
+    // Verify the free physical arrival was used in the restored Backward route.
+    // Called by any_of() to check each fragment.
     require(target.cb.joint_dst_deadend.nodes.testBit(marked_joint),
             "the exact proof removed the learned JOINT mark");
     mesh.audit();
 }
-// Recover a longer JOINT path from an exact physical Grounding arrival.
+// Recover a longer JOINT path from a physical Grounding arrival in both direction-switch cases.
 // Called by runRoutingEngineRegression() for 3.6_grounding_rechecks_exact_arrival.
 
 } // namespace routing_engines

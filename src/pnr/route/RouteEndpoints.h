@@ -462,7 +462,7 @@ struct RouteEndpoints
         bool run(fpga::Tile &target, BackwardResolveIndex &index,
                  std::ostream *decisions, BackwardTakeoffRoute &result,
                  bool &stopped, int pin, fpga::Coord corridor_target,
-                 const RouteOvershoot *overshoot) const;
+                 const RouteOvershoot *overshoot, const NodeMask &physical_joints) const;
         // Log the Tile and typed node at a backward ingress.
         // Called by RouteEndpoints::TerminalSearch::enter().
         static void debug_ingress(std::ostream *out, fpga::Tile &tile,

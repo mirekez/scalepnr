@@ -808,16 +808,24 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                                            found_dst, active, next_banks);
         });
     };
-    const auto visit = [&](CBNodeNameType kind, int id)
-    {
-        return follow({current.tile, kind, id});
-    };
     const auto &crossbar = *current.tile->cb_type;
     static const NodeMask no_deadends;
     const auto &joint_deadends = search.check_joint_deadends
         ? current.tile->cb.joint_dst_deadend.nodes : no_deadends;
+    const auto *physical_joints = current.tile->coord == search.target
+        ? search.physical_target_joints : nullptr;
+    const auto visit = [&](CBNodeNameType kind, int id)
+    {
+        if (physical_joints && kind == CB_NODE_JOINT && joint_deadends.testBit(id) &&
+            !physical_joints->testBit(id))
+            return false;
+        return follow({current.tile, kind, id});
+    };
+    // Check live Grounding for a marked JOINT when a free physical DST reaches it.
+    // Called for each typed predecessor of the current node.
+    const auto &pruned_deadends = physical_joints ? no_deadends : joint_deadends;
     if (search.forward ? CrossbarTraversal::visitSuccessors(crossbar, current.type, current.node, visit)
-                       : CrossbarTraversal::predecessors(crossbar, current.type, current.node, visit, joint_deadends))
+                       : CrossbarTraversal::predecessors(crossbar, current.type, current.node, visit, pruned_deadends))
         return true;
 
     if (search.incoming)
@@ -837,6 +845,7 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
 
     reached_dst |= found_dst;
     if (!search.forward && search.check_joint_deadends && search.incoming && current.type == CB_NODE_JOINT &&
+        (!physical_joints || !physical_joints->testBit(current.node)) &&
         !found_dst && !search.stopped())
     {
         // This typed walk tracks its own Tile entrances without leasing them.
