@@ -4543,6 +4543,7 @@ bool RouteDesign::sinkMoving(
             std::vector<fpga::RouteCutNode> &released;
         };
 
+        const auto placement_orders = clusterPlacementOrders(move_cluster);
         std::function<bool(const LandingTakeoff *)> accept_move_placement;
         auto place_move_cluster = [&](Tile &tile,
                                       std::vector<rtl::Inst *> *placed,
@@ -4554,8 +4555,6 @@ bool RouteDesign::sinkMoving(
                 placed->clear();
             }
 
-            std::vector<std::vector<rtl::Inst *>> orders =
-                clusterPlacementOrders(move_cluster);
             auto clear_placed = [&]()
             {
                 if (!placed)
@@ -4746,7 +4745,7 @@ bool RouteDesign::sinkMoving(
                 return ok;
             };
 
-            for (const std::vector<rtl::Inst *> &order : orders)
+            for (const auto &order : placement_orders)
             {
                 if (try_order(order))
                 {
@@ -5265,22 +5264,29 @@ bool RouteDesign::sinkMoving(
         // Called by place_move_cluster on each packed leaf.
 
         auto move_progress_time = std::chrono::steady_clock::now();
-        auto can_pack_at_resource = [&](Tile &resource)
-        {
-            for (const auto &order : clusterPlacementOrders(move_cluster))
-            {
-                fpga::ElementPackingPreview preview(resource);
-                if (movingPackingFits(resource, preview, order, 0))
-                    return true;
-            }
-
-            return false;
-        };
-
+        size_t packing_previews = 0;
         RouteDiagnostic::DeadendReplay replay_deadends;
         auto scan_move_candidate = [&](bool fixed_sink = false,
                                        size_t hop_limit = std::numeric_limits<size_t>::max())
         {
+            std::unordered_map<const Tile *, bool> resource_fits;
+            const auto can_pack_at_resource = [&](Tile &resource)
+            {
+                const auto [fit, first_probe] = resource_fits.try_emplace(&resource, false);
+                if (first_probe)
+                {
+                    ++packing_previews;
+                    fit->second = std::ranges::any_of(placement_orders, [&](const auto &order)
+                    {
+                        fpga::ElementPackingPreview preview(resource);
+                        return movingPackingFits(resource, preview, order, 0);
+                    });
+                }
+                return fit->second;
+            };
+            // Reuse the pure packing check for all arrivals on the same resource within this scan.
+            // Called by the placement filter and the candidate probe in scan_move_candidate().
+
             routing_placed_sink = fixed_sink;
             const auto fixed_targets = fixed_sink
                 ? routeTileCandidates(*inst, route_task.to_port, false)
@@ -5665,12 +5671,14 @@ bool RouteDesign::sinkMoving(
                 rememberFailureDecision(std::format(
                     "SCAN phase={} net=\"{}\" expanded_total={} probes={} "
                     "success={} cancelled={} "
-                    "reject_packing={} reject_no_tile={} "
+                    "reject_packing={} reject_no_tile={} packing_previews={} "
                     "recursive_connection_failure=\"{}\"",
                     phase, route_task.net_name, forward.expanded,
                     move_candidates, forward.success, forward.cancelled,
-                    move_reject_place, move_reject_no_tile, recursive_connection_failure));
+                    move_reject_place, move_reject_no_tile, packing_previews, recursive_connection_failure));
             };
+            // Record the search and packing work for each completed placement phase.
+            // Called after the retained, source, and alternate traces in scan_move_candidate().
 
             RouteEndpoints docking{probe};
             docking.search_cancel = &move_search_cancelled;
