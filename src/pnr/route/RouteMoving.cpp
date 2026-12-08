@@ -10894,7 +10894,7 @@ bool RouteDesign::driverMoving(
                     });
                 });
             });
-        const auto binding_is_affected = [&](const rtl::Net &net, rtl::NetRouteBinding &binding)
+        const auto should_snapshot_binding = [&](const rtl::Net &net, rtl::NetRouteBinding &binding)
         {
             if (endpoints.contains(binding.from) || endpoints.contains(binding.to))
                 return true;
@@ -10909,7 +10909,7 @@ bool RouteDesign::driverMoving(
                    affected_source_keys.contains(sourceRouteKey(binding.from, binding.from_port));
         };
         // Select moved bindings and sources, including Const peers on the affected Crossbars.
-        // Called when retaining and restoring the affected bindings in moveUnfinishedTrunkImpl().
+        // Called by driverMoving() when saving the bindings the placement attempt can shorten.
 
         struct BindingSnapshot
         {
@@ -10929,8 +10929,6 @@ bool RouteDesign::driverMoving(
 
         std::vector<BindingSnapshot> binding_snapshots;
         std::vector<TileRouteSnapshot> tile_route_snapshots;
-        std::unordered_map<rtl::Net *, size_t> net_route_counts;
-        std::unordered_set<rtl::Net *> affected_nets;
         auto snapshot_route_tile = [&](Tile *tile)
         {
             if (!tile || std::any_of(tile_route_snapshots.begin(),
@@ -10964,13 +10962,11 @@ bool RouteDesign::driverMoving(
                 for (size_t index = 0; index < net.routes.size(); ++index)
                 {
                     rtl::NetRouteBinding &binding = net.routes[index];
-                    if (!binding_is_affected(net, binding))
+                    if (!should_snapshot_binding(net, binding))
                     {
                         continue;
                     }
 
-                    affected_nets.insert(&net);
-                    net_route_counts.try_emplace(&net, net.routes.size());
                     BindingSnapshot snapshot{&net, index, binding, false, {}};
                     if (std::vector<Wire> *route = fpga::routeBindingStorage(binding))
                     {
@@ -10986,67 +10982,15 @@ bool RouteDesign::driverMoving(
 
         }
 
-        for (const RouteTask &input : input_tasks)
-        {
-            if (input.net)
-            {
-                affected_nets.insert(input.net);
-                net_route_counts.try_emplace(input.net,
-                                             input.net->routes.size());
-            }
-
-        }
-
-        for (const auto &[net, endpoint] : source_ports)
-        {
-            (void)endpoint;
-            if (net)
-            {
-                affected_nets.insert(net);
-                net_route_counts.try_emplace(net, net->routes.size());
-            }
-
-        }
-
-        affected_nets.insert(task.net);
-        net_route_counts.try_emplace(task.net, task.net->routes.size());
         if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
             std::cout << std::format("SOURCE_MOVE_SNAPSHOT net=\"{}\" bindings={} tiles={}\n",
                 task.net_name, binding_snapshots.size(), tile_route_snapshots.size());
         const size_t fanout_queue_size = fanout_route_todo.size();
-        auto rollback_route_first_move = [&]()
+        const auto restore_rejected_driver_placement = [&]
         {
-            for (rtl::Net *net : affected_nets)
-            {
-                if (!net)
-                {
-                    continue;
-                }
-
-                for (size_t index = 0; index < net->routes.size(); ++index)
-                {
-                    rtl::NetRouteBinding &binding = net->routes[index];
-                    if (!binding_is_affected(*net, binding))
-                    {
-                        continue;
-                    }
-
-                    // Removing this binding refreshes its Tile entries for all surviving routes.
-                    fpga::unrouteNetRoute(*net, index);
-                }
-
-            }
-
+            // Before the lease commits, the attempt can only shorten existing routes.
+            // Restore the full paths on their original binding IDs and restore their lease masks.
             restore_source_cluster();
-            for (const auto &[net, old_count] : net_route_counts)
-            {
-                while (net && net->routes.size() > old_count)
-                {
-                    net->eraseRouteBinding(net->routes.size() - 1);
-                }
-
-            }
-
             for (const BindingSnapshot &snapshot : binding_snapshots)
             {
                 if (!snapshot.net ||
@@ -11085,8 +11029,8 @@ bool RouteDesign::driverMoving(
 
             fanout_route_todo.resize(fanout_queue_size);
         };
-        // Restore the rejected placement and republish the saved bindings.
-        // Called after a packing, fixed retrace or replacement proof failure.
+        // Restore the driver placement and its original bindings, lease masks and Tile registrations.
+        // Called by driverMoving() after a packing, fixed retrace or replacement proof fails before publishing a new route.
 
         std::vector<RouteTask> displaced_outputs;
         for (auto &[net, endpoint] : source_ports)
@@ -11106,7 +11050,7 @@ bool RouteDesign::driverMoving(
             if (!choice.inst || choice.pos < 0 ||
                 selected_resource->tryAddAt(choice.inst, choice.pos, false) < 0)
             {
-                rollback_route_first_move();
+                restore_rejected_driver_placement();
                 return fail("selected route-guided cluster placement became "
                             "unavailable");
             }
@@ -11160,7 +11104,7 @@ bool RouteDesign::driverMoving(
         if (!leased && !search_trunk(true, cluster))
         {
             if (!route_stage_failed)
-                rollback_route_first_move();
+                restore_rejected_driver_placement();
             if (stop_backward())
                 return fail("fixed driver routing failed after selecting placement");
             // The rejected position is already recorded. Try the remaining
@@ -11191,7 +11135,7 @@ bool RouteDesign::driverMoving(
         if (!leased)
         {
             if (!route_stage_failed)
-                rollback_route_first_move();
+                restore_rejected_driver_placement();
             rejected_routes.clear();
             rejected_grounding_cuts.clear();
             // A failed proof publishes no cuts. The placement is already on the tried list.
