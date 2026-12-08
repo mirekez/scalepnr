@@ -378,7 +378,7 @@ size_t countDeadendBits();
 size_t countDeadendTiles();
 
 
-/ Resource endpoints occupy both their resource tile and attached route tile.
+// Resource endpoints occupy both their resource tile and attached route tile.
 // Called by bindingFromTile() and bindingToTile(), with calls in routing_test.cpp.
 inline bool endpointRouteTileMatches(const Coord &resource,
                                      const Coord &attached, const Coord &query)

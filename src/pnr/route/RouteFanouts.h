@@ -366,7 +366,7 @@ inline bool movedSourceRouteBecomesFanout(bool same_source_port,
     return same_source_port || source_has_complete_exit;
 }
 
-/ A fanout fork reuses a destination leased by its existing trunk.
+// A fanout fork reuses a destination leased by its existing trunk.
 // Called by countAvailableForkExits() and leaseExistingDestinationFork(), with calls in routing_test.cpp.
 //
 // It may lease a new source or joints, but it must never create an unowned dst lease.

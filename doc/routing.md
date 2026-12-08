@@ -162,6 +162,9 @@ already reached by the first direction.
   hands off to its next routing stage. An unresolved Moving connection
   terminates routing.
   Endpoint retargeting reconnects affected bindings in the requesting call.
+  A moved endpoint's inputs and affected outputs finish in that same call.
+  If an affected connection fails after the placement is published, report
+  that connection as the routing failure before another placement is tried.
   At stage completion, an unfinished physical binding is a hard failure
   reported directly from the binding.
 - **Preemption**. Prove the requester's entire connection and every affected

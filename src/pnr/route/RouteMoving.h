@@ -1072,7 +1072,7 @@ inline bool movingDeferredWorkNeedsRelocation(bool moving_stage, bool has_focus,
     return moving_stage && !has_focus && !active_work && deferred_moving_work;
 }
 
-/ Candidate validation and commit must refer to the same still-placed resource position; repacking can silently select an unvalidated position.
+// Candidate validation and commit must refer to the same still-placed resource position; repacking can silently select an unvalidated position.
 // Called by RouteDesign::sinkMoving(), with calls in routing_test.cpp.
 inline bool acceptMovingPlacedCandidate(bool candidate_remains_placed,
                                         bool final_placement_was_tried)
@@ -1080,7 +1080,7 @@ inline bool acceptMovingPlacedCandidate(bool candidate_remains_placed,
     return candidate_remains_placed && !final_placement_was_tried;
 }
 
-/ Generic trunk routing and an active destination focus may preempt transit routes.
+// Generic trunk routing and an active destination focus may preempt transit routes.
 // Called by RouteDesign::preemptGroundingTerminal() and RouteDesign::preemptTakeoff(), with calls in routing_test.cpp.
 //
 // Only unfocused destination repair must preserve unrelated trees.
