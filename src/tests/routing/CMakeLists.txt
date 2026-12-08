@@ -187,6 +187,7 @@ set(routing_engine_cases
     8.57_moving_retries_takeoff_after_sink_repack_fails
     8.58_moving_checks_three_jump_return_for_held_trunk
     8.59_held_fanout_checks_later_grounding_ingress
+    8.60_moving_trunks_checks_short_backward_takeoff
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
