@@ -913,6 +913,9 @@ logical loads, creates stable logical source/net identities, and prepares any
 required tile-local passthrough endpoints. It does not search paths or lease
 nodes.
 
+A generated target that drives one mux input over its loaded dedicated lane
+leaves the mapped fabric output LOCAL available for ordinary outputs.
+
 Moving must collect the physical distributed-constant binding as an incident
 route, not reconstruct a generic task from a literal alias. The logical global
 source belongs to the unplaced top instance; it is not a movable driver.
