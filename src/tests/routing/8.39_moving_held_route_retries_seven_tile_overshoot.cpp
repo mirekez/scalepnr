@@ -114,6 +114,76 @@ void checkHeldTakeoffBeforeDeepGrounding()
 // Called by case839() with one free route and unrelated numeric JUMPs into the sink DST.
 // Each unrelated lane creates a separate backward continuation inside the ordinary bounds.
 
+void checkOccupiedGroundingDetour()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{8, 1}, sink{8, 8}, outer_start{1, 3}, outer_end{1, 8};
+    constexpr Coord owner_driver{8, 5}, owner_load{9, 9};
+    constexpr int terminal = 71, owner_arrival = 72, owner_input = 73, joint = 60;
+    auto task = connection(mesh, driver, sink);
+    task.from->outline.fixed = task.to->outline.fixed = true;
+    Route expected{mesh.pin(driver, output_local, true),
+                   mesh.jump(driver, outer_start, output_local, terminal, 0, true),
+                   mesh.jump(outer_start, outer_end, terminal, terminal),
+                   mesh.jump(outer_end, sink, terminal, terminal)};
+    mesh.ground(expected, sink, terminal, input_local, joint);
+
+    auto &owner = mesh.cell(owner_driver, "owner", {{"O", true}});
+    auto &load = mesh.cell(owner_load, "owner_load", {{"I0", false}});
+    auto incumbent = mesh.task(mesh.net(owner, "O", load, "I0", "occupied_grounding"), owner, load);
+    Route existing{mesh.pin(owner_driver, output_local, true),
+                   mesh.jump(owner_driver, sink, output_local, owner_arrival, 7, true),
+                   mesh.jump(sink, owner_load, owner_arrival, owner_input, 7, false, joint)};
+    mesh.ground(existing, owner_load, owner_input);
+    Route bypass{existing[0], existing[1],
+                 mesh.jump(sink, owner_load, owner_arrival, owner_input, 8)};
+    mesh.ground(bypass, owner_load, owner_input);
+    mesh.finalize();
+    mesh.store(incumbent, existing);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    std::string reason;
+    const bool connected = router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr,
+                                                         nullptr, nullptr, /*fixed_endpoints=*/true);
+    require(connected, "occupied Grounding missed the fixed seven-Tile detour: " + reason);
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(incumbent), bypass);
+    require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
+            "the occupied Grounding did not keep the incumbent's Takeoff and complete its bypass");
+    mesh.audit();
+}
+// Reach occupied Grounding through a seven-Tile detour and prove its owner's bypass.
+// Called by case839() after the corresponding free detour checks.
+
+void checkOccupiedGroundingJumpDetour()
+{
+    Mesh mesh;
+    constexpr Coord driver{8, 1}, sink{8, 8};
+    auto task = connection(mesh, driver, sink);
+    task.from->outline.fixed = task.to->outline.fixed = true;
+    const auto expected = mesh.line({driver, {1, 3}, {1, 8}, sink});
+    const auto incumbent = occupyJump(mesh, expected[3]);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    std::string reason;
+    const bool connected = router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr,
+                                                         nullptr, /*fixed_endpoints=*/true);
+    require(connected, "occupied Grounding missed the paired SRC and DST at seven Tiles: " + reason);
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(incumbent.task), incumbent.bypass);
+    require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
+            "taking the transit JUMP left its incumbent unfinished");
+    mesh.audit();
+}
+// Claim both ends of a transit JUMP on a seven-Tile Grounding and reconnect its owner.
+// Called by case839() after the occupied JOINT fixture.
+
 } // namespace
 
 void case839()
@@ -123,6 +193,8 @@ void case839()
     checkRouteOvershoot(8, false);
     checkFreeDetourBeforeOccupiedTakeoff();
     checkHeldTakeoffBeforeDeepGrounding();
+    checkOccupiedGroundingDetour();
+    checkOccupiedGroundingJumpDetour();
     checkRouteOvershoot(5, true, false);
     checkRouteOvershoot(7, true, false);
     checkRouteOvershoot(7, true, true, true);
