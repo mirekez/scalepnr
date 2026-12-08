@@ -203,8 +203,12 @@ void fixed_endpoint_routing_regression(int mode) {
           "preemption damaged the independent stable branch");
   if (blocked) {
     const auto &router=f.tech.route;
+    const bool failed_in_moving=std::ranges::any_of(router.failure_decisions, [](const auto &event) {
+      return event.contains("FAILED stage=\"Moving Trunks\" net=\"request_sink_") &&
+             event.contains("hard=true");
+    });
     require(failure.starts_with("routing failed: Moving Trunks:") &&
-            router.route_stage_failed && router.moving_trunks_stage &&
+            router.route_stage_failed && failed_in_moving &&
             !f.complete(*f.request,*f.request_sink) && f.complete(*f.signal,*f.owner),
             "Moving did not reject the request while preserving the unreplaceable owner");
     require(f.device.getTile(0,1)->cb.src_busy.nodes.testBit(100) &&

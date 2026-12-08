@@ -17,7 +17,7 @@ The competing driver owns a real protected Takeoff on a separate net.
 - Reject the requester when it cannot take the contested Grounding.
 - Keep the original trunk complete with its Takeoff, transit and Grounding.
 - Verify the original sibling stays complete.
-- Require an explicit Moving Trunks failure for the unroutable requester.
+- Check the recorded hard Moving Trunks failure after dispatch restores stage flags.
 - Keep the originally placed endpoints at their coordinates.
 - Ensure Moving does not retain a placement focus.
 - Keep the protected foreign route complete and its route history identical.

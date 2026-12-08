@@ -18,7 +18,7 @@ Check that a fixed incumbent keeps its route when it has no free replacement.
 - Preserve the stable sibling and all resources it already holds.
 - Keep the incumbent’s Takeoff, transit and Grounding leases.
 - Keep the requester incomplete because the occupied route cannot be taken.
-- Check the hard failure in Moving Trunks.
+- Check the recorded hard Moving Trunks failure after dispatch restores stage flags.
 - Keep all original cell coordinates.
 - Keep both requester endpoints at their fixed placements.
 - Verify pin and CB leases agree with the live routes.

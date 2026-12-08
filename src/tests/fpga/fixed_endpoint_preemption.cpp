@@ -290,8 +290,12 @@ void fixed_endpoint_preemption_regression(bool movable_owner) {
   require(f.complete(*f.foreign,*f.foreign_sink),"protected foreign route lost its completion");
   const auto *owner=f.route(*f.signal,*f.owner);
   const auto *sibling=f.route(*f.signal,*f.stable);
+  const bool failed_in_moving=std::ranges::any_of(f.tech.route.failure_decisions, [](const auto &event) {
+    return event.contains("FAILED stage=\"Moving Trunks\" net=\"request_sink_") &&
+           event.contains("hard=true");
+  });
   require(failure.starts_with("routing failed: Moving Trunks:") &&
-          f.tech.route.route_stage_failed && f.tech.route.moving_trunks_stage,
+          f.tech.route.route_stage_failed && failed_in_moving,
           "the rejected request did not reach a terminal Moving failure: "+failure);
   require(owner && fpga::isRouteComplete(*owner) &&
           f.device.getTile(0,0)->cb.src_busy.nodes.testBit(17) &&
