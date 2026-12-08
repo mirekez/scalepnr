@@ -69,8 +69,10 @@ already reached by the first direction.
   seven Tiles of overshoot before trying occupied Takeoff or Grounding.
   Apply the same held Takeoff allowance when the driver is fixed and the
   enclosing move holds the sink in place.
-  Before a deep driver relocation scan, give the current mapped driver a
-  bounded free search if it has a direct Takeoff that fits seven Tiles.
+  Before a deep Grounding scan, give the current mapped driver a bounded
+  free search if it has a direct Takeoff that fits seven Tiles. Check five
+  Tiles first. When an enclosing move holds the placements, allow up to
+  8,000 states for the seven-Tile pass within the original scan allowance.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. A driver with a completed
   tree first tries the new connection from its current placement. The relocation

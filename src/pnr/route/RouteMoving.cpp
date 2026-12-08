@@ -8617,7 +8617,7 @@ static bool placedTakeoffHasSevenTileExit(const FixedDriverTakeoff &driver, Coor
     });
 }
 // Find a free direct Takeoff that fits the seven-Tile corridor but exceeds the ordinary bounds.
-// Called by RouteDesign::driverMoving() before deep relocation searches.
+// Called by RouteDesign::driverMoving() before the deep Backward scan.
 // The mapped LOCALs and SRCs can lead to different Tile coordinates and independently leased DSTs.
 
 bool RouteDesign::driverMoving(
@@ -9649,8 +9649,9 @@ bool RouteDesign::driverMoving(
                 const size_t occupied_takeoff_reserve = held_placement && route_preemption_enabled && !blocked_current
                     ? held_takeoff_work_left / 2 : 0;
                 held_takeoff_work_left -= occupied_takeoff_reserve;
-                // Test both free corridors at the mapped driver before exploring relocations.
-                if (!fixed_driver && !fixed_placement && free_scan_work && !stop_backward() &&
+                // Test both free corridors at the mapped driver before the deep scan.
+                if (!fixed_placement && (!fixed_driver || held_placement) &&
+                    free_scan_work && !stop_backward() &&
                     std::ranges::any_of(placed_takeoffs, [&](const FixedDriverTakeoff &driver)
                     { return placedTakeoffHasSevenTileExit(driver, target_tile->coord); }))
                 {
@@ -9658,8 +9659,12 @@ bool RouteDesign::driverMoving(
                     backward_route = run_backward({}, nullptr, false, false,
                                                   narrow_limit, false, narrow_limit);
                     if (!backward_route.success && free_scan_work && !stop_backward())
+                    {
+                        const size_t wider_limit = held_placement
+                            ? 2 * initial_moving_placement_states : narrow_limit;
                         backward_route = run_backward({}, nullptr, false, false,
-                                                      narrow_limit, true, narrow_limit);
+                                                      wider_limit, true, wider_limit);
+                    }
                     proved_placed_takeoff = backward_route.success;
                 }
                 if (!backward_route.success && free_scan_work && !stop_backward() &&
