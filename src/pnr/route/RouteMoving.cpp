@@ -2736,20 +2736,26 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Prove a short retained suffix before releasing only its occupied Grounding resources.
     // Called by traceMovingConnection() after the retained component check or the deep trace fails.
 
-    const auto join_retained_grounding = [&](TraceRouteForward &result, bool include_compact)
+    enum class RetainedGroundingProbe { typed, partial_trunk, same_crossbar };
+    const auto join_retained_grounding = [&](TraceRouteForward &result, RetainedGroundingProbe probe)
     {
         constexpr int retained_radius = 12;
+        const bool same_crossbar = probe == RetainedGroundingProbe::same_crossbar;
         for (Tile *tile : targets)
         {
             if (!tile || !tile->cb_type || docking_expansions == 0 || stop_trace())
                 continue;
+            if (same_crossbar && std::ranges::none_of(anchors, [&](const auto &anchor)
+                { return std::get<0>(anchor) == tile; }))
+                continue;
+
             const auto reserved = fpga::packedInputJointReservations(*tile, task.to, task.to_port);
             NodeMask pins;
             pins_for(*tile).for_each_set_bit([&](int pin)
             {
                 if (!terminal_available(*tile, pin))
                     return false;
-                const bool free_compact = !include_compact &&
+                const bool free_compact = probe == RetainedGroundingProbe::typed &&
                     std::ranges::any_of(localSearchEntries(*tile->cb_type, pin), [&](const auto &entry)
                     {
                         return !reserved.testBit(entry.joint) && !reserved.testBit(entry.joint2) &&
@@ -2767,7 +2773,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             for (size_t index = 0; index < anchors.size(); ++index)
             {
                 const auto [anchor, dst, type] = anchors[index];
-                if (type == fpga::CB_NODE_DST && withinSearchWindow(anchor->coord, tile->coord, retained_radius) &&
+                if (type == fpga::CB_NODE_DST && (same_crossbar ? anchor == tile :
+                    withinSearchWindow(anchor->coord, tile->coord, retained_radius)) &&
                     anchor->cb.dst_busy.nodes.testBit(dst))
                     retained.emplace(std::pair{anchor, dst}, index);
             }
@@ -2775,9 +2782,40 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 continue;
 
             auto index = router.backwardResolveIndex(tile->coord, retained_radius);
-            auto suffix = routeBackwardToAnchors(*tile, pins, retained, movingSourceSearchDepth(),
-                retained_radius, &index, stop_trace, docking_expansions, reserved);
-            docking_expansions -= std::min(docking_expansions, suffix.expanded);
+            BackwardTakeoffRoute suffix;
+            if (same_crossbar)
+            {
+                RouteEndpoints endpoints;
+                endpoints.search_cancel = &stop_trace;
+                TraceRouteBackward backward;
+                backward.docking = &endpoints;
+                backward.retained_anchors = &retained;
+                backward.engine = RouteSearchEngine::backward_join;
+                const size_t allowance = std::min(docking_expansions, 2 * initial_moving_placement_states);
+                size_t remaining = allowance;
+                backward.moving_work_left = &remaining;
+                backward.max_expansions = std::min(remaining, full_search_states_per_hop);
+                bool wider_landing_seen = false;
+                backward.overshoot.wider_landing_seen = &wider_landing_seen;
+                suffix = backward.run(*tile, pins, tile->coord, index, nullptr, nullptr, reserved, nullptr);
+                const bool retry_with_overshoot = !suffix.success && wider_landing_seen && remaining && !stop_trace();
+                if (retry_with_overshoot)
+                {
+                    backward.overshoot = {.tiles = held_route_overshoot_tiles};
+                    backward.max_expansions = remaining;
+                    suffix = backward.run(*tile, pins, tile->coord, index, nullptr, nullptr, reserved, nullptr);
+                }
+                docking_expansions -= allowance - remaining;
+                connection_event(std::format(
+                    "CONNECTION_END phase=retained_crossbar_grounding net=\"{}\" states_used={} wider_retry={} success={}",
+                    task.net_name, allowance - remaining, retry_with_overshoot, suffix.success));
+            }
+            else
+            {
+                suffix = routeBackwardToAnchors(*tile, pins, retained, movingSourceSearchDepth(),
+                    retained_radius, &index, stop_trace, docking_expansions, reserved);
+                docking_expansions -= std::min(docking_expansions, suffix.expanded);
+            }
             if (!suffix.success || !suffix.completed_from_anchor || suffix.fragments.empty() ||
                 suffix.fragments.back().type != Wire::WIRE_TILE_PIN || stop_trace())
                 continue;
@@ -2794,7 +2832,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         return false;
     };
-    // Rejoin a retained numeric DST through typed Grounding or a Generic trunk's compact Grounding.
+    // Rejoin a retained DST through free Grounding, allowing a local return to a retained Crossbar.
     // Called after immediate branch and driver checks in traceMovingConnection().
 
     RouteStartNodes source_starts;
@@ -3030,7 +3068,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 }
             }
         }
-        if (!result.success && !result.cancelled)
+        if (!result.success && !result.cancelled &&
+            !join_retained_grounding(result, RetainedGroundingProbe::same_crossbar))
         {
             if (probe_nearby_source && !anchors.empty() && docking_expansions)
                 placed_grounding = check_placed_grounding();
@@ -3038,7 +3077,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             {
                 try_retained_grounding_cut(result);
             }
-            else if (!join_retained_grounding(result, resume_retained_prefix))
+            else if (!join_retained_grounding(result, resume_retained_prefix
+                        ? RetainedGroundingProbe::partial_trunk : RetainedGroundingProbe::typed))
             {
                 const size_t cut_allowance = !anchors.empty() &&
                     router.route_preemption_enabled && router.fanout_preemption_enabled && router.canCutRoutes()
