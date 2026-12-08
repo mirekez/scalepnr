@@ -3328,16 +3328,26 @@ BackwardTerminalIngress RouteEndpoints::compactIngress(
 
 static std::array<NodeMask, fpga::CB_NODE_DST + 1>
 terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
-                                  const BackwardResolveIndex &index)
+                                  BackwardResolveIndex &index, const RouteEndpoints &endpoints,
+                                  const NodeMask &reserved_terminal_joints)
 {
     using namespace fpga;
     auto &crossbar = *target.cb_type;
     crossbar.ensureDerivedMasks();
+    const auto &state = endpoints.driverState(target);
+    std::array<NodeMask, CB_NODE_DST + 1> blocked;
+    blocked[CB_NODE_LOCAL] = state.local_busy.nodes | target.pin_state.leased_nodes;
+    for (const auto &reservation : target.input_local_reservations)
+        if (!pins.testBit(reservation.first))
+            blocked[CB_NODE_LOCAL].setBit(reservation.first);
+    blocked[CB_NODE_JOINT] = state.joint_busy.nodes | reserved_terminal_joints;
+    blocked[CB_NODE_SRC] = state.src_busy.nodes;
+    blocked[CB_NODE_DST] = state.dst_busy.nodes;
     std::array<NodeMask, CB_NODE_DST + 1> reachable;
     const auto mark = [&](auto &visit, CBNodeNameType type, int node) -> void
     {
         auto &nodes = reachable[type];
-        if (nodes.testBit(node))
+        if (nodes.testBit(node) || blocked[type].testBit(node))
             return;
         nodes.setBit(node);
         CrossbarTraversal::visitSuccessors(crossbar, type, node,
@@ -3347,9 +3357,18 @@ terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
                 return false;
             });
     };
-    crossbar.valid_dst_nodes.for_each_set_bit([&](int dst)
+    auto free_dsts = crossbar.valid_dst_nodes & ~blocked[CB_NODE_DST];
+    const bool has_incoming_mask = target.incoming_dst_nodes != NodeMask{};
+    if (has_incoming_mask)
+        free_dsts &= target.incoming_dst_nodes;
+    free_dsts.for_each_set_bit([&](int dst)
     {
-        mark(mark, CB_NODE_DST, dst);
+        if (has_incoming_mask)
+            mark(mark, CB_NODE_DST, dst);
+        else if (const auto *sources = resolveBackwardSources(index,
+                     {target.coord.x, target.coord.y, dst}, true);
+                 sources && !sources->empty())
+            mark(mark, CB_NODE_DST, dst);
         return false;
     });
     const auto &incoming = index.shared_cache ? index.shared_cache->local_incoming
@@ -3392,7 +3411,7 @@ terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
     }
     return reachable;
 }
-// Mark the target Crossbar nodes reachable from DSTs and resolved LOCAL ingress.
+// Mark free target Crossbar nodes reachable from physical DSTs and resolved LOCAL ingress.
 // Called by RouteEndpoints::visitBackwardTerminals() for noncompact ingress.
 
 void RouteEndpoints::visitBackwardTerminals(
@@ -3456,12 +3475,13 @@ void RouteEndpoints::visitBackwardTerminals(
     if (result.success || stopped)
         return;
 
-    const auto reachable = terminalNodesReachableFromIngress(target, pins, index);
+    const auto reachable = terminalNodesReachableFromIngress(target, pins, index, *this, reserved_terminal_joints);
     TerminalSearch typed_walk{this, visitor, remaining_expansions, reserved_terminal_joints, reachable};
     const fpga::Coord corridor_target = fixed_driver_position.value_or(source_hint);
     visitSearchNodes(*target.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
     {
-        return typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target, overshoot);
+        return reachable[fpga::CB_NODE_LOCAL].testBit(pin) &&
+            typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target, overshoot);
     });
 }
 // Try live compact entries and typed ingress paths within the supplied trace corridor and packed reservations.

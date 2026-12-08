@@ -3,6 +3,7 @@ set(routing_engine_cases
     1.2_trace_backward
     1.2_trace_backward_blocked_landing_work
     1.2_trace_backward_bridge_depth
+    1.2_trace_backward_skips_unusable_ingress
     1.2_trace_backward_detour
     1.2_trace_backward_landing_placement_timer
     1.2_trace_backward_root_timeout
@@ -53,6 +54,7 @@ set(routing_engine_cases
     5.6_fanout_limits_replacement_work
     5.7_fanout_returns_without_direct_grounding
     5.8_fanout_bounds_replacement_guide_by_origin
+    5.9_replacement_skips_blocked_bridged_exit
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place

@@ -351,6 +351,14 @@ bool fastSearch(const fpga::CBType &type, fpga::Coord angle,
                 CrossbarTransit transit = CrossbarTransit::all,
                 absl::FunctionRef<bool()> retry_bridge = [] { return true; });
 
+// Check physical continuations before constructing a bridged exit's internal path.
+// Called by proveReplacementSuffix().
+bool fastSearch(const fpga::CBType &type, fpga::Coord angle, fpga::CBNodeNameType arrival_type, int arrival,
+                const NodeMask &blocked_locals, const NodeMask &blocked_joints, const NodeMask &blocked_sources,
+                absl::FunctionRef<bool(int, const CrossbarPath *)> visit, absl::FunctionRef<bool()> stopped,
+                CrossbarTransit transit, absl::FunctionRef<bool()> retry_bridge,
+                std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit);
+
 // Rank reverse predecessors by angle and walk their free LOCAL and JOINT chains.
 // Called by TraceRouteBackward::next(), with coverage in angle_priority.cpp.
 bool visitBackwardTransit(const fpga::CBType &type, const BackwardCrossbarMasks &masks,
