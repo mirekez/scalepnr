@@ -194,6 +194,43 @@ static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs
 // Called by case734() in Moving destinations and nested Moving Trunks, including after losing the first branch.
 // Each Crossbar needs separate arcs for the two numeric decoy lanes.
 
+static void skipsDisconnectedProtectedTrunk()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(36, 12);
+    constexpr Coord source{3, 4}, sink{24, 5};
+    constexpr int lane_a = 90, lane_b = 91;
+    auto task = connection(mesh, source, sink);
+    mesh.jump(source, {4, 4}, output_local, lane_a, 0, true);
+    for (int x = 4; x < 23; ++x)
+        for (int dst : {lane_a, lane_b})
+        {
+            mesh.jump({x, 4}, {x + 1, 4}, dst, lane_a);
+            mesh.jump({x, 4}, {x + 1, 4}, dst, lane_b, 1);
+        }
+    mesh.arc({23, 4}, CB_NODE_DST, lane_a, CB_NODE_LOCAL, 181);
+    mesh.arc({23, 4}, CB_NODE_DST, lane_b, CB_NODE_LOCAL, 182);
+    mesh.jump({24, 6}, sink, lane_a);
+    Route ingress;
+    mesh.ground(ingress, sink, landing_node);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    const auto before = work(Engine::moving_destination);
+    require(!traceMovingConnection(router, task, false, MovingForwardProbe::protected_endpoint),
+            "the protected trunk crossed disconnected components");
+    const auto expanded = work(Engine::moving_destination) - before;
+    require(expanded <= fixed_trace_budget,
+            "the disconnected protected trunk used " + std::to_string(expanded) + " Forward states");
+    mesh.audit();
+}
+// Reject a protected trunk whose free Grounding cannot reach its driver.
+// Called by case734() with a large driver component and a small separate sink component.
+// Each Tile in the driver corridor needs separate physical arcs for both numeric lanes.
+
 void case734()
 {
     checksReachableShortDetour();
@@ -202,6 +239,7 @@ void case734()
     checksBackwardTakeoffAtHeldSink(true);
     checksBackwardTakeoffAtHeldSink(true, true);
     checksBackwardTakeoffAtHeldSink(true, true, false);
+    skipsDisconnectedProtectedTrunk();
 }
 // Test the short held-sink probe, remote bypass, and Backward Takeoff in both Moving modes.
 // Called by runRoutingEngineRegression() for 7.34_moving_checks_short_held_sink_detours.
