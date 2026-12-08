@@ -1046,16 +1046,18 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
     // Called before entering a physical ingress and at the end of run().
     const IngressVisitor visit_ingress{*this, source_hint, index, decisions, result, stopped,
                                        takeoff_work_left, hop_limit};
+    bool ingress_limit_reached = false;
     const auto visit = [&](const BackwardTerminalIngress &ingress)
     {
         charge_grounding();
         const bool joined = visit_ingress(ingress);
+        ingress_limit_reached |= result.expansion_limit_reached;
         if (moving_work_left)
             grounding_expansions = std::min(grounding_expansions, *moving_work_left);
         grounding_limit = grounding_expansions;
         return joined;
     };
-    // Share the remaining scan allowance when switching from Grounding to the reverse JUMPs.
+    // Charge each ingress and remember whether any reverse JUMP search had unfinished work.
     // Called by run() and passed to visitLeasedIngress() and visitBackwardTerminals().
     if (grounding && retained_anchors)
     {
@@ -1078,11 +1080,12 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
                                        fixed_driver_position);
     }
     charge_grounding();
-    if (!result.success && moving_work_left && *moving_work_left == 0)
-        result.expansion_limit_reached = true;
+    if (!result.success)
+        result.expansion_limit_reached |= ingress_limit_reached ||
+            (moving_work_left && *moving_work_left == 0);
     return result;
 }
-// Start a backward attempt with the shared Moving scan and Takeoff allowances.
+// Trace from the sink and report unfinished work across all of its Grounding ingresses.
 // Called by traceBackwardToTakeoff() and the placed Grounding and Takeoff proofs in traceMovingConnection().
 
 // Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
