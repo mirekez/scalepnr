@@ -5785,7 +5785,21 @@ size_t RouteDesign::movingFanoutWatchdogRemainingTasks() const
 // Called by RouteDesign::routeStageSearchCancelled() when the watchdog samples progress.
 // Each queued binding needs a live route-completion check and a lookup of its identity.
 
-// Check the routing deadline and report the active work in stalled Moving windows.
+void RouteDesign::ActiveRouteRequest::failConnectionTimeout(void *request)
+{
+    auto &outer = *static_cast<ActiveRouteRequest *>(request);
+    auto *active = TaskCongestionDiagnostic::current;
+    TaskCongestionDiagnostic::reportActiveTasks("ROUTE_CONNECTION_TIMEOUT");
+    RouteTask failed = active && &active->router == &outer.router ? active->task : outer.request;
+    outer.router.rememberRouteTaskFailure(failed);
+    outer.router.failRouting(&failed,
+        std::format("connection timeout after 1 second (outer connection '{}')", outer.request.net_name),
+        fpga::CB_NODE_LOCAL, -1, true, false, true);
+}
+// Record the net using the CPU and the outer connection before aborting routing.
+// Called when RouteSearchBudget::Connection expires.
+
+// Check connection and stage deadlines and report the active work in stalled Moving windows.
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving(),
 // RouteDesign::moveUnfinishedDestinationImpl(), RouteDesign::moveUnfinishedTrunk(),
 // RouteDesign::driverMoving(), RouteDesign::noteRouteTaskRetired(),
@@ -5801,6 +5815,7 @@ bool RouteDesign::routeStageSearchCancelled()
 {
     if (route_stage_failed)
         return true;
+    RouteSearchBudget::expired(nullptr);
     // A scoped input budget interrupts only the nested proof, not this stage.
     if (InputRepairBudget::stopped())
         return true;
@@ -6393,6 +6408,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
         return true;
     }
 
+    ActiveRouteRequest repair(*this, task, hard_failure);
+
     if (moving_stage && task.fanout && task.from &&
         !sourceTreeHasCompleteExit(*task.from, task.from_port))
     {
@@ -6410,14 +6427,13 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
             if (!routeTaskOrFail(*seed, stage, attempt_budget, hard_failure, allow_source_move))
                 return false;
             if (routeTaskIsComplete(task))
-                return true;
+                return repair.finish(true);
         }
         task.fanout = sourceTreeHasCompleteExit(*task.from, task.from_port);
     }
 
     bool released_trunk = allow_source_move && hard_failure && moving_stage &&
                           !moving_trunks_stage && movingTrunkWasReleased(task);
-    ActiveRouteRequest repair(*this, task, hard_failure);
     struct FlagScope
     {
         bool &value;
@@ -7233,6 +7249,9 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                               int failure_node, bool hard_failure, bool continuing_stage,
                               bool search_timeout)
 {
+    if (!route_stage_failed && !search_timeout)
+        RouteSearchBudget::expired(nullptr);
+    RouteSearchBudget::Connection::stop();
     if (!continuing_stage || hard_failure)
         route_stage_failed = true;
     if (hard_failure && RouteSearchStageReport::current)

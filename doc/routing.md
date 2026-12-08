@@ -200,8 +200,12 @@ a Tile on one candidate path. The forward and reverse directions share the
 visit count at their join. Each root starts its own search timer. The caller
 suspends its timer while a nested search or placement probe is active.
 This includes the packing eligibility check at a reached or marked landing.
-A search timeout raises a routing failure while its connection is on the
-call stack. A branch that runs low on stack space returns to its caller, which
+The outer routing request also has one second of elapsed time for the entire
+connection. Nested searches, placement attempts, and routing displaced
+connections all consume that time. Expiration immediately raises a hard
+routing failure and records the active net and its enclosing request.
+Failure reporting and rendering run after the connection timer stops.
+A branch that runs low on stack space returns to its caller, which
 can then try shorter paths. A shortened deadend proof leaves the node eligible
 for future searches.
 

@@ -4021,6 +4021,7 @@ namespace pnr
 RouteDesign::ActiveRouteRequest::ActiveRouteRequest(
     RouteDesign &router, const RouteTask &request, bool hard_failure)
     : router(router), request(request), previous(router.active_route_request),
+      connection_deadline(failConnectionTimeout, this),
       route_visit_attempt(request.net),
       hard_failure(hard_failure)
 {
@@ -4034,6 +4035,8 @@ RouteDesign::ActiveRouteRequest::ActiveRouteRequest(
 
     router.active_route_request = this;
 }
+// Track cuts and the connection deadline for the active routing request.
+// Called by the connection dispatch, relocation and preemption entry points.
 
 // Close the watchdog attempt after the requester and its cut repairs have finished.
 // Called on scope exit in RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
@@ -4130,6 +4133,8 @@ void RouteDesign::rememberCutRoute(rtl::Net &net, size_t index)
 
 bool RouteDesign::ActiveRouteRequest::finish(bool completed)
 {
+    if (!router.route_stage_failed)
+        RouteSearchBudget::expired(nullptr);
     if (cuts.empty())
         return completed && !router.route_stage_failed;
 
@@ -4166,6 +4171,8 @@ bool RouteDesign::ActiveRouteRequest::finish(bool completed)
         }
     }
     cuts.clear();
+    if (!router.route_stage_failed)
+        RouteSearchBudget::expired(nullptr);
     return request_routed && rebuilt_displaced_routes && !router.route_stage_failed &&
            !router.route_stage_deadline_expired && !router.route_stage_watchdog_expired &&
            router.routeTaskIsComplete(request);
