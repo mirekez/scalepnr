@@ -207,7 +207,7 @@ bool compatiblePort(const std::string &logical, const std::string &physical)
 // Net, binding and instance lookups.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // RouteDesign::movingSourceNeedsRelocation(), allIncidentRoutesComplete(),
-// collectIncompleteIncidentRouteTasks(), completeFanoutSeedBindings(), completeSourceBindings(),
+// completeFanoutSeedBindings(), completeSourceBindings(),
 // hasCompleteSourceExitBinding() and incompleteMovingSourceBindings().
 rtl::Module *parentModule(rtl::Inst &inst)
 {
@@ -561,8 +561,8 @@ bool netEndpointIsVoid(const rtl::Net &net, rtl::Inst *endpoint,
 }
 
 // Check whether the binding's sink belongs to a void connection.
-// Called by RouteDesign::requeueNet(), allIncidentRoutesComplete(), collectIncompleteIncidentRouteTasks(),
-// collectIncompleteRouteTasks() and countIncompleteRouteBindings().
+// Called by RouteDesign::requeueNet(), allIncidentRoutesComplete(),
+// countIncompleteRouteBindings().
 bool netBindingIsVoid(const rtl::Net &net, const rtl::NetRouteBinding &binding)
 {
     return netEndpointIsVoid(net, binding.to, binding.to_port);
@@ -1130,7 +1130,7 @@ bool numericRouteEdgeExists(const Wire &wire)
 // RouteDesign::routeTaskIsComplete(), RouteDesign::routeTaskOrFail(),
 // RouteDesign::tryCompleteMovingSourcePrefix(), TaskCongestionDiagnostic::reportActiveTasks(),
 // TaskCongestionDiagnostic::state(), allIncidentRoutesComplete(), bindingGroundsInTile(),
-// bindingHasRoutedSourceExit(), collectIncompleteIncidentRouteTasks(), collectIncompleteRouteTasks(),
+// bindingHasRoutedSourceExit(),
 // countIncompleteRouteBindings(), dumpBasicUnfinishedDiagnosticsLog(), dumpFullRoutingState(), dumpRouteTask(),
 // findBoundRoute(), incompleteMovingSourceBindings(), logMalformedRouteTrees(), netHasCompleteRouteExcept(),
 // proveConstCanUseOtherWay() and reuseCompletedMovedInput().

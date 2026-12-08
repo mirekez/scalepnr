@@ -1159,15 +1159,6 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
             && moving_tasks == std::vector<int>({2, 4, 7, 9}),
         "Moving changed the task order for an unknown trigger");
 
-    // Check: recovering an incomplete incident route gets one retry at the current placement.
-    require(!pnr::relocateAfterIncidentRequeue(1, 0),
-        "Moving relocated before trying its requeued incident route");
-    // Check: rediscovering the same incomplete route advances the deterministic placement cycle.
-    require(pnr::relocateAfterIncidentRequeue(1, 1),
-        "Moving requeued the same incomplete incident route indefinitely");
-    require(pnr::relocateAfterIncidentRequeue(0, 0),
-        "Moving suppressed relocation when no incident route was requeued");
-
     // Check: Moving commits only the still-placed candidate position that was
     // connectivity- and route-checked during the deterministic scan.
     require(pnr::acceptMovingPlacedCandidate(true, false),
@@ -1175,25 +1166,6 @@ void preemption_candidate_iteration_includes_busy_transit_exits()
     require(!pnr::acceptMovingPlacedCandidate(false, false)
             && !pnr::acceptMovingPlacedCandidate(true, true),
         "Moving accepted a repacked or already-tried candidate position");
-
-    // Check: a tile-local void binding is complete even though it owns no Wire route.
-    require(!pnr::incidentBindingNeedsRouting(true, false, false),
-        "Moving requeued a tile-local void connection");
-    require(pnr::incidentBindingNeedsRouting(false, false, false),
-        "Moving accepted a physical binding without a route");
-    require(!pnr::incidentBindingNeedsRouting(false, true, true),
-        "Moving requeued a complete physical route");
-    require(pnr::discardOwnerlessDuplicateBinding(false, true),
-        "Moving retained an ownerless duplicate of a complete physical binding");
-    require(!pnr::discardOwnerlessDuplicateBinding(false, false)
-            && !pnr::discardOwnerlessDuplicateBinding(true, true),
-        "Moving discarded a unique or physically owned route binding");
-
-    // Check: requeued work keeps the source tree role established by its siblings.
-    require(pnr::incidentBindingIsFanout(true),
-        "Moving restarted a source whose physical tree was already routed");
-    require(!pnr::incidentBindingIsFanout(false),
-        "Moving made a Fanout task without an existing physical source tree");
 
     // Check: an endpoint attached to a neighboring route tile is not transit there.
     require(pnr::endpointRouteTileMatches(Coord{10, 11}, Coord{9, 11}, Coord{9, 11}),
@@ -1627,10 +1599,6 @@ void preempted_fanout_siblings_remain_deferred_during_basic_routing()
         "Moving routing deferred an incident fanout task");
     // Check: Fanout never re-enters Basic for a demoted transit victim; the
     // Generic repair waits in Moving while currently seeded branches continue.
-    require(pnr::deferDisplacedTrunkToMoving(true, false)
-            && !pnr::deferDisplacedTrunkToMoving(true, true)
-            && !pnr::deferDisplacedTrunkToMoving(false, false),
-        "Fanout demoted repair did not preserve stage ordering");
 
     // Check: a Generic repair cannot remain mislabeled inside the deferred Fanout queue.
     require(pnr::promoteGenericOutOfFanoutQueue(false, true),

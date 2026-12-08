@@ -5477,7 +5477,7 @@ void indexed_source_tree_invalidation_is_endpoint_scoped()
 
     std::vector<pnr::RouteDesign::RouteTask> tasks;
     require(router.unrouteSourceTree(first, &shared_driver, "random_output",
-                &tasks, false, false) == 2,
+        tasks, false, false) == 2,
         "source endpoint invalidation did not requeue its complete tree");
 
     // Check: both logical net objects driven by the selected endpoint are

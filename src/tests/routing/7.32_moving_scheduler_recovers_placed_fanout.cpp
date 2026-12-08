@@ -23,9 +23,8 @@ void case732()
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
     router.route_todo.push_back(task);
-    pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    router.routeMovingConnections(moving, reports);
+    router.routeMovingConnections(reports);
 
     require(router.routeTaskIsComplete(task) && router.route_todo.empty(),
             "Moving scheduler failed before its placed Fanout recovery");

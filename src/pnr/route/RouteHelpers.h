@@ -66,7 +66,7 @@ size_t firstRouteMatch(size_t first, size_t end, const Match &match)
 // Net, binding and instance lookups.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
 // RouteDesign::movingSourceNeedsRelocation(), allIncidentRoutesComplete(),
-// collectIncompleteIncidentRouteTasks(), completeFanoutSeedBindings(), completeSourceBindings(),
+// completeFanoutSeedBindings(), completeSourceBindings(),
 // hasCompleteSourceExitBinding() and incompleteMovingSourceBindings().
 rtl::Module *parentModule(rtl::Inst &inst);
 // Resolve the module referenced by the top instance's cell.
@@ -152,8 +152,8 @@ size_t findRouteIndex(const rtl::Inst &inst, const std::vector<fpga::Wire> *rout
 bool netEndpointIsVoid(const rtl::Net &net, rtl::Inst *endpoint,
                        const std::string &port);
 // Check whether the binding's sink belongs to a void connection.
-// Called by RouteDesign::requeueNet(), allIncidentRoutesComplete(), collectIncompleteIncidentRouteTasks(),
-// collectIncompleteRouteTasks() and countIncompleteRouteBindings().
+// Called by RouteDesign::requeueNet(), allIncidentRoutesComplete(),
+// countIncompleteRouteBindings().
 bool netBindingIsVoid(const rtl::Net &net, const rtl::NetRouteBinding &binding);
 // Compare canonical physical driver pins rather than logical net aliases.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
@@ -286,7 +286,7 @@ bool numericRouteEdgeExists(const fpga::Wire &wire);
 // RouteDesign::routeTaskIsComplete(), RouteDesign::routeTaskOrFail(),
 // RouteDesign::tryCompleteMovingSourcePrefix(), TaskCongestionDiagnostic::reportActiveTasks(),
 // TaskCongestionDiagnostic::state(), allIncidentRoutesComplete(), bindingGroundsInTile(),
-// bindingHasRoutedSourceExit(), collectIncompleteIncidentRouteTasks(), collectIncompleteRouteTasks(),
+// bindingHasRoutedSourceExit(),
 // countIncompleteRouteBindings(), dumpBasicUnfinishedDiagnosticsLog(), dumpFullRoutingState(), dumpRouteTask(),
 // findBoundRoute(), incompleteMovingSourceBindings(), logMalformedRouteTrees(), netHasCompleteRouteExcept(),
 // proveConstCanUseOtherWay() and reuseCompletedMovedInput().
@@ -378,15 +378,7 @@ size_t countDeadendBits();
 size_t countDeadendTiles();
 
 
-// An ownerless duplicate is stale only when an identical complete physical binding exists.
-// Called by collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks(), with calls in routing_test.cpp.
-inline bool discardOwnerlessDuplicateBinding(bool has_route,
-                                             bool has_complete_twin)
-{
-    return !has_route && has_complete_twin;
-}
-
-// Resource endpoints occupy both their resource tile and attached route tile.
+/ Resource endpoints occupy both their resource tile and attached route tile.
 // Called by bindingFromTile() and bindingToTile(), with calls in routing_test.cpp.
 inline bool endpointRouteTileMatches(const Coord &resource,
                                      const Coord &attached, const Coord &query)
@@ -637,7 +629,7 @@ void prependSourceEndpoint(std::vector<fpga::Wire> &route, rtl::Inst &from,
                            const std::string &from_port);
 // Collect the physical nets incident on an instance, including distributed constant routes.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::movingInputTasks(), allIncidentRoutesComplete(), collectIncompleteIncidentRouteTasks() and
+// RouteDesign::movingInputTasks(), allIncidentRoutesComplete(), and
 // moveTrunkSink().
 std::vector<rtl::Net *>
 incidentRouteNets(const std::unordered_set<rtl::Inst *> &endpoints,

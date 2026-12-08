@@ -559,8 +559,7 @@ class RouteCongestionTrace : public fpga::RouteSearchTrace
 
     // Call after mutations even if a released lease is immediately reused.
     // Called by RouteCongestionTrace::blocked(), RouteDesign::enqueueRouteTask(),
-    // collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks(), with calls in
-    // repair_trace_placement.cpp.
+    // with calls in repair_trace_placement.cpp.
     void changed()
     {
         snapshots.clear();

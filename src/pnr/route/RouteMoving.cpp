@@ -1073,8 +1073,7 @@ static void reopenMovedPlacement(const RouteDesign &router, rtl::Inst &inst)
 
 // Build the complete tile-local endpoint ownership set once when Moving selects a focus; large deferred queues can then test membership directly.
 // Called by RouteDesign::driverMoving(), RouteDesign::movingFocusContainsEndpoint(),
-// RouteDesign::movingSourceTrunksComplete(), allIncidentRoutesComplete() and
-// collectIncompleteIncidentRouteTasks().
+// and allIncidentRoutesComplete().
 std::unordered_set<rtl::Inst *> movingFocusEndpointClosure(rtl::Inst *focus)
 {
     std::unordered_set<rtl::Inst *> closure;
@@ -1221,7 +1220,7 @@ std::vector<rtl::Inst *> generatedPassthroughNeighbors(rtl::Inst &inst)
 }
 
 // Check completion of all route bindings incident on the instance and its endpoint chain.
-// Called by RouteDesign::sinkMoving() and RouteDesign::movingFocusIsComplete().
+// Called by RouteDesign::sinkMoving().
 bool allIncidentRoutesComplete(rtl::Inst &inst)
 {
     if (!parentModule(inst))
@@ -1271,136 +1270,6 @@ bool allIncidentRoutesComplete(rtl::Inst &inst)
     }
 
     return true;
-}
-
-// Collect unfinished route tasks incident on the instance and its endpoint chain.
-// Called by RouteDesign::collectMovingFocusTasks(), RouteDesign::collectMovingSourceTasks() and RouteDesign::movingSourceTrunksComplete().
-size_t
-collectIncompleteIncidentRouteTasks(rtl::Inst &inst,
-                                    std::vector<RouteDesign::RouteTask> &tasks)
-{
-    if (!parentModule(inst))
-    {
-        return 0;
-    }
-
-    size_t added = 0;
-    // Reuse one complete endpoint closure while collecting all incident work;
-    // no binding may trigger another module-wide passthrough lookup.
-    std::unordered_set<rtl::Inst *> focus_endpoints =
-        movingFocusEndpointClosure(&inst);
-    for (rtl::Net *net_ptr : incidentRouteNets(focus_endpoints))
-    {
-        if (!net_ptr)
-        {
-            continue;
-        }
-
-        rtl::Net &net = *net_ptr;
-        if (net.void_net || net.distributed_source ||
-            !net.routeCanBePreempted())
-        {
-            continue;
-        }
-
-        for (size_t binding_index = 0; binding_index < net.routes.size();)
-        {
-            const rtl::NetRouteBinding &binding = net.routes[binding_index];
-            if (netBindingIsVoid(net, binding))
-            {
-                ++binding_index;
-                continue;
-            }
-
-            if (!pnr::routeBindingTouchesKnownEndpoint(
-                    binding, [&](rtl::Inst *endpoint)
-                    { return focus_endpoints.contains(endpoint); }))
-            {
-                ++binding_index;
-                continue;
-            }
-
-            bool has_route = binding.owner &&
-                             binding.route_index < binding.owner->wires.size();
-            bool complete =
-                has_route &&
-                routeIsComplete(binding.owner->wires[binding.route_index]);
-            bool has_complete_twin = false;
-            if (!has_route)
-            {
-                for (size_t twin_index = 0; twin_index < net.routes.size();
-                     ++twin_index)
-                {
-                    if (twin_index == binding_index)
-                    {
-                        continue;
-                    }
-
-                    const rtl::NetRouteBinding &twin = net.routes[twin_index];
-                    if (twin.route_name != binding.route_name ||
-                        twin.from != binding.from || twin.to != binding.to ||
-                        twin.from_port != binding.from_port ||
-                        twin.to_port != binding.to_port || !twin.owner ||
-                        twin.route_index >= twin.owner->wires.size() ||
-                        !routeIsComplete(twin.owner->wires[twin.route_index]))
-                    {
-                        continue;
-                    }
-
-                    has_complete_twin = true;
-                    break;
-                }
-
-            }
-
-            if (pnr::discardOwnerlessDuplicateBinding(has_route,
-                                                      has_complete_twin))
-            {
-                PNR_LOG1(
-                    "ROUT",
-                    "routeDesign moving: discarded ownerless duplicate binding "
-                    "net='{}' route='{}' from='{}'/'{}' to='{}'/'{}'",
-                    net.makeName(FULL_NAME_LIMIT), binding.route_name,
-                    binding.from ? binding.from->makeName(FULL_NAME_LIMIT)
-                                 : std::string{},
-                    binding.from_port,
-                    binding.to ? binding.to->makeName(FULL_NAME_LIMIT)
-                               : std::string{},
-                    binding.to_port);
-                net.eraseRouteBinding(binding_index);
-                if (RouteCongestionTrace::current)
-                    RouteCongestionTrace::current->changed();
-                continue;
-            }
-
-            if (!pnr::incidentBindingNeedsRouting(false, has_route, complete))
-            {
-                ++binding_index;
-                continue;
-            }
-
-            bool fanout =
-                !net.distributed_source && binding.from &&
-                pnr::incidentBindingIsFanout(hasOtherCompleteSourceBinding(
-                    *binding.from, binding.from_port, &binding));
-            RouteDesign::RouteTask task{.from = binding.from,
-                                        .to = binding.to,
-                                        .net = &net,
-                                        .from_port = binding.from_port,
-                                        .to_port = binding.to_port,
-                                        .net_name = binding.route_name,
-                                        .fanout = fanout};
-            if (appendUniqueRouteTask(tasks, task))
-            {
-                ++added;
-            }
-
-            ++binding_index;
-        }
-
-    }
-
-    return added;
 }
 
 // Moving can grow from a committed prefix even when preemption removed its sibling's terminal.
@@ -6734,7 +6603,7 @@ bool RouteDesign::sinkMoving(
 
                         std::vector<RouteTask> changed_source;
                         unrouted += unrouteSourceTree(net, binding.from,
-                            binding.from_port, &changed_source, false, true, true);
+                            binding.from_port, changed_source, false, true, true);
                         for (const auto &changed : changed_source)
                         {
                             if (routeWasCut(changed))
@@ -8619,7 +8488,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
     }
 
     for (const auto &[net, source, port] : outputs)
-        router.unrouteSourceTree(*net, source, port, &sink_move.displaced_outputs,
+        router.unrouteSourceTree(*net, source, port, sink_move.displaced_outputs,
                                  false, false, false);
 
     fpga::invalidateMovedSinkRoutes(inputs);
@@ -10790,7 +10659,7 @@ bool RouteDesign::driverMoving(
         for (auto &[net, endpoint] : source_ports)
         {
             unrouteSourceTree(*net, endpoint.first, endpoint.second,
-                              &displaced_outputs, false, true, false);
+                              displaced_outputs, false, true, false);
         }
 
         fpga::invalidateMovedSinkRoutes(input_routes);
@@ -10976,81 +10845,6 @@ bool RouteDesign::moveUnfinishedDestinationImpl(RouteTask &task,
 // Dispatch sink relocation and propagate unresolved nested outputs to its caller.
 // Called by RouteDesign::routeWithSinkMoving().
 
-// Moving Trunks is complete when every source touched by the moved cluster owns one completed trunk; secondary bindings remain deferred fanouts.
-// Called by RouteDesign::movingFocusIsComplete().
-// Each unfinished task can belong to a different trunk or branch.
-bool RouteDesign::movingSourceTrunksComplete(rtl::Inst &inst)
-{
-    std::vector<RouteTask> incomplete;
-    collectIncompleteIncidentRouteTasks(inst, incomplete);
-    std::unordered_set<rtl::Inst *> focus_endpoints =
-        movingFocusEndpointClosure(&inst);
-    for (RouteTask &task : incomplete)
-    {
-        canonicalizeRouteTaskSource(task);
-        if (!task.from || !focus_endpoints.contains(task.from))
-        {
-            continue;
-        }
-
-        if (!task.net || task.net->distributed_source ||
-            !sourceTreeHasCompleteExit(*task.from, task.from_port))
-        {
-            return false;
-        }
-
-    }
-
-    return true;
-}
-
-// Rebuild one Generic trunk task per missing physical source and park every already-seeded secondary binding for the later Fanouts stage.
-// Called by RouteDesign::collectMovingFocusTasks().
-// Tasks must be classified individually by source role before queuing them.
-size_t
-RouteDesign::collectMovingSourceTasks(rtl::Inst &inst,
-                                      std::vector<RouteTask> &trunk_tasks,
-                                      std::vector<RouteTask> &fanout_tasks)
-{
-    std::vector<RouteTask> incomplete;
-    collectIncompleteIncidentRouteTasks(inst, incomplete);
-    for (RouteTask &task : incomplete)
-    {
-        canonicalizeRouteTaskSource(task);
-    }
-
-    pnr::normalizeMovingSourceRoles(
-        incomplete,
-        [&](const RouteTask &task)
-        {
-            return task.from ? sourceRouteKey(task.from, task.from_port)
-                             : std::string{};
-        },
-        [&](const RouteTask &task)
-        {
-            return task.from &&
-                   sourceTreeHasCompleteExit(*task.from, task.from_port);
-        },
-        [](const RouteTask &task)
-        { return task.net && task.net->distributed_source; });
-    size_t trunks = 0;
-    for (RouteTask &task : incomplete)
-    {
-        if (task.fanout)
-        {
-            appendUniqueRouteTask(fanout_tasks, task);
-        }
-
-        else if (appendUniqueRouteTask(trunk_tasks, task))
-        {
-            ++trunks;
-        }
-
-    }
-
-    return trunks;
-}
-
 // Find the movable placement represented by a logical routing endpoint.
 // Called by RouteDesign::failRouting(), RouteDesign::moveUnfinishedDestinationImpl(),
 // RouteDesign::routeMovingConnections(), RouteDesign::repairTaskGapsImpl(), RouteDesign::routeNetTaskImpl(),
@@ -11186,7 +10980,6 @@ size_t RouteDesign::dropCompletedMovingTasks(std::vector<RouteTask> &tasks, cons
 
 
 bool RouteDesign::routeMovingConnections(
-    const MovingStageState<RouteTask> &moving,
     std::span<route_detail::RouteStageReport> stage_reports)
 {
     const auto stage = moving_trunks_stage ? MOVING_TRUNKS_STAGE_INDEX
@@ -11207,7 +11000,7 @@ bool RouteDesign::routeMovingConnections(
             noteRouteTaskRetired();
     }
     std::erase_if(route_todo, [](const RouteTask &task) { return task.remove_after_pass; });
-    report.remaining_tasks = stageRemainingTasks(moving, stage);
+    report.remaining_tasks = stageRemainingTasks(stage);
     updateRouteProgressRemaining(report.remaining_tasks);
     return route_todo.empty() && !routeStageSearchCancelled();
 }

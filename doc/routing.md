@@ -14,10 +14,10 @@ already reached by the first direction.
 
 1. **Clock:** connect clock sinks through dedicated resources; protect the completed clock trees.
 2. **Const:** connect each constant load from its local constant root; do not treat constants as ordinary trunks or fanouts.
-3. **Basic (Generic):** route one trunk per ordinary physical driver; send failed trunks to Moving Trunks and leave additional sink branches for Fanouts.
+3. **Basic (Trunks):** route one trunk per ordinary physical driver; send failed trunks to Moving Trunks and leave additional sink branches for Fanouts.
 4. **Moving Trunks:** establish Grounding at the current or a nearby sink placement, then trace backward toward the old driver to find a legal Takeoff. Finish the moved endpoints' inputs in the requesting call. Finish all trunks before Fanouts.
 5. **Fanouts:** connect the remaining sinks by branching from source-connected trunks or completed sibling branches; send failed branches to Moving destinations.
-6. **Moving destinations (Fanouts moving):** trace forward from an existing branch point, find a legal new sink placement, and recursively route its inputs through Moving Trunks.
+6. **Moving Fanouts:** trace forward from an existing branch point, find a legal new sink placement, and recursively route its inputs through Moving Trunks.
 
 `RouteFanouts.cpp` owns Fanout seed tracking, branch selection, branch retries, and reuse of completed sink inputs. `RouteDesign.cpp` dispatches the routing stages.
 
@@ -161,6 +161,9 @@ already reached by the first direction.
   driver moves. A failed ordinary connection
   hands off to its next routing stage. An unresolved Moving connection
   terminates routing.
+  Endpoint retargeting reconnects affected bindings in the requesting call.
+  At stage completion, an unfinished physical binding is a hard failure
+  reported directly from the binding.
 - **Preemption**. Prove the requester's entire connection and every affected
   owner's replacement before changing any existing route. A requester may
   claim an occupied endpoint only after those proofs succeed. A rejected

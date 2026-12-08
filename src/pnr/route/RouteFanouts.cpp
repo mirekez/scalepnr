@@ -167,7 +167,6 @@ completeFanoutSeedBindings(rtl::Inst &inst, const std::string &port,
 
 // Check whether a sibling binding can supply a complete Fanout seed.
 // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// collectIncompleteIncidentRouteTasks() and collectIncompleteRouteTasks().
 // A seed is usable only after comparing its binding identity with the excluded route.
 bool hasOtherCompleteSourceBinding(rtl::Inst &inst, const std::string &port,
                                    const rtl::NetRouteBinding *current)
@@ -1908,9 +1907,9 @@ void RouteDesign::indexSourceRoute(rtl::Net *net, rtl::Inst *from,
 }
 
 // Check the indexed source tree for a completed exit on the requested port.
-// Called by RouteDesign::collectMovingSourceTasks(), RouteDesign::moveInputSources(),
+// Called by RouteDesign::moveInputSources(),
 // RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-// RouteDesign::movingInputTasks(), RouteDesign::movingSourceTrunksComplete(),
+// RouteDesign::movingInputTasks(),
 // RouteDesign::normalizeMovingQueue(), RouteDesign::performMovingRelocation(),
 // RouteDesign::prepareFanoutBatchTask(), RouteDesign::repairCutRoute(), RouteDesign::routeDesign() and
 // RouteDesign::routeTaskBatch(), with calls in fanout_numeric_seed.cpp, fanout_shared_input_repair.cpp,

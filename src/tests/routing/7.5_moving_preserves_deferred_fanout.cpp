@@ -26,10 +26,9 @@ void case75()
     router.moving_stage = true;
     router.route_todo.push_back(trigger);
     router.route_todo.push_back(branch);
-    pnr::MovingStageState<Task> moving;
     std::array<pnr::route_detail::RouteStageReport, 6> reports{};
     require(branch_net.routes.empty(), "deferred branch already has a physical binding");
-    router.routeMovingConnections(moving, reports);
+    router.routeMovingConnections(reports);
     require(focus.coord == selected, "the trigger did not relocate the deferred branch's driver");
     expectPath(mesh.route(trigger), input_path);
     require(router.routeTaskIsComplete(branch) &&
