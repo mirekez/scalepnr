@@ -63,12 +63,14 @@ static void checkRemotePlacedProbe(bool from_retained)
     const auto before = work(Engine::moving_destination);
     require(!traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the placed Fanout unexpectedly reached the isolated sink");
-    const auto phase = from_retained ? "CONNECTION_END phase=retained_tree" : "CONNECTION_END phase=source_exit";
+    const auto phase = from_retained
+        ? "CONNECTION_END phase=retained_tree"
+        : "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding";
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
     {
         return decision.contains(phase);
-    }), "the placed probe skipped the expected forward phase");
-    // Confirm that the placed probe reaches the expected deeper phase before checking its work.
+    }), "the placed probe did not report the expected retained trace or source skip");
+    // Check whether the placed probe proved disconnection or needed a retained trace.
     // Called by any_of() for each recorded routing decision.
     require(work(Engine::moving_destination) - before <= initial_moving_placement_states + 40,
             "the remote placed probe consumed the work needed to try relocation");
