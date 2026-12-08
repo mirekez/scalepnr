@@ -944,7 +944,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     bool cutoff = false;
     const size_t step = fastSearchStep(ingress.tile->coord,
         trace.fixed_driver_position.value_or(source_hint));
-    const size_t depth_limit = 10 * step;
+    const size_t depth_limit = std::min(10 * step, hop_limit);
     const auto &device = fpga::Device::current();
     const RoutePlacementBounds all_placements{{0, 0}, {device.size_width - 1, device.size_height - 1}};
     const bool scan_placements = trace.engine == RouteSearchEngine::moving_trunk &&
@@ -973,8 +973,8 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     // Called by IngressVisitor::operator() for short and full placement traces.
     constexpr size_t near_placement_hops = 4;
     const bool nearby_driver = step <= route_detail::initial_moving_placement_hops;
-    const size_t short_hops = nearby_driver ? near_placement_hops
-                                            : route_detail::initial_moving_placement_hops;
+    const size_t short_hops = std::min(depth_limit, nearby_driver ? near_placement_hops
+                                            : route_detail::initial_moving_placement_hops);
     const size_t short_states = nearby_driver
         ? std::min(route_detail::initial_moving_placement_states, ingress_limit / 2)
         : route_detail::initial_moving_placement_states;
@@ -1012,18 +1012,18 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     stopped = (moving_work && *moving_work == 0) || trace.docking->searchStopped();
     return stopped;
 }
-// Find a legal driver placement with short and full scans sharing the ingress's allowance and timer.
+// Trace an ingress within its hop limit, allowance and timer.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one driver or retained-branch trace with the sink's packing reservations.
-// Called by traceBackwardToTakeoff() and the occupied Grounding proof in traceMovingConnection().
+// Called by traceBackwardToTakeoff() and the placed Grounding and Takeoff proofs in traceMovingConnection().
 BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
                                              fpga::Coord source_hint,
                                              BackwardResolveIndex &index,
                                              std::ostream *decisions,
                                              const BackwardTerminalIngress *grounding,
                                              const NodeMask &reserved_terminal_joints,
-                                             size_t *takeoff_work_left)
+                                             size_t *takeoff_work_left, size_t hop_limit)
 {
     BackwardTakeoffRoute result;
     bool stopped = false;
@@ -1044,7 +1044,8 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
     };
     // Account for typed Grounding work within the same Moving scan as physical JUMPs.
     // Called before entering a physical ingress and at the end of run().
-    const IngressVisitor visit_ingress{*this, source_hint, index, decisions, result, stopped, takeoff_work_left};
+    const IngressVisitor visit_ingress{*this, source_hint, index, decisions, result, stopped,
+                                       takeoff_work_left, hop_limit};
     const auto visit = [&](const BackwardTerminalIngress &ingress)
     {
         charge_grounding();
@@ -1082,7 +1083,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
     return result;
 }
 // Start a backward attempt with the shared Moving scan and Takeoff allowances.
-// Called by traceBackwardToTakeoff().
+// Called by traceBackwardToTakeoff() and the placed Grounding and Takeoff proofs in traceMovingConnection().
 
 // Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
 // Called by RouteDesign::driverMoving(), with calls in 1.1_start_from_local_also_preemption.cpp,

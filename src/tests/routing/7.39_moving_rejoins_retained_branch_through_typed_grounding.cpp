@@ -53,6 +53,56 @@ static void checkRetainedDetour(bool remote)
 // Called by case739() for the return and the remote approach after the typed Grounding fixture.
 // Each JUMP connects a specific pair of numeric nodes, and the final arrival uses a distinct DST.
 
+static void checkNearbyRetainedReturn(bool other_landing_on_sink)
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(20, 20);
+    constexpr Coord driver{12, 16}, anchor{12, 10}, sibling{12, 9}, turn{6, 10}, sink{13, 10};
+    constexpr int grounding_dst = 76, sibling_dst = 77;
+    auto request = connection(mesh, driver, sink);
+    request.fanout = true;
+    request.from->outline.fixed = request.to->outline.fixed = true;
+    auto &other = mesh.cell(sibling, "completed_sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", other, "I0", "request");
+    const auto trunk_task = mesh.task(*request.net, *request.from, other);
+    Route trunk;
+    if (other_landing_on_sink)
+    {
+        trunk = {mesh.pin(driver, output_local, true),
+                 mesh.jump(driver, anchor, output_local, landing_node, 0, true),
+                 mesh.jump(anchor, sink, landing_node, sibling_dst),
+                 mesh.jump(sink, sibling, sibling_dst)};
+        mesh.ground(trunk, sibling, landing_node);
+        constexpr Coord first{14, 5}, second{19, 8}, third{19, 12};
+        mesh.jump(sink, first, sibling_dst);
+        mesh.jump(first, second, landing_node);
+        mesh.jump(second, third, landing_node);
+        mesh.jump(third, sink, landing_node, grounding_dst);
+    }
+    else
+        trunk = mesh.line({driver, anchor, sibling});
+    Route expected{trunk[0], trunk[1], mesh.jump(anchor, turn, landing_node),
+                   mesh.jump(turn, sink, landing_node, grounding_dst)};
+    mesh.ground(expected, sink, grounding_dst);
+    mesh.finalize();
+    mesh.store(trunk_task, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    const auto before = work(Engine::backward_join);
+    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+            "the Fanout missed the seven-Tile return from its neighboring retained DST");
+    require(work(Engine::backward_join) - before <= full_search_states_per_hop,
+            "the neighboring return exceeded the shared Grounding allowance");
+    require(router.route_stats.preempt_success == 0, "the free return cut an existing branch");
+    expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(trunk_task), trunk);
+    mesh.audit();
+}
+// Take the two-JUMP return even when a longer suffix can rejoin the sink Crossbar's DST.
+// Called by case739() with and without a retained landing on the sink Crossbar.
+
 void case739()
 {
     using namespace fpga;
@@ -112,6 +162,8 @@ void case739()
     mesh.audit();
     checkRetainedDetour(false);
     checkRetainedDetour(true);
+    checkNearbyRetainedReturn(false);
+    checkNearbyRetainedReturn(true);
 }
 // Rejoin a retained Fanout through typed Grounding or a seven-Tile detour.
 // Called by runRoutingEngineRegression() for 7.39_moving_rejoins_retained_branch_through_typed_grounding.

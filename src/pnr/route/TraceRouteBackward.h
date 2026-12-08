@@ -7,6 +7,7 @@
 #include "TraceRouteCommon.h"
 
 #include <array>
+#include <limits>
 #include <optional>
 #include <ostream>
 #include <span>
@@ -253,6 +254,7 @@ struct TraceRouteBackward
         BackwardTakeoffRoute &result;
         bool &stopped;
         size_t *takeoff_work_left;
+        size_t hop_limit;
         // RouteEndpoints leases terminal ingress; each visitor starts one Tile-hop trace.
         // Passed by TraceRouteBackward::run() to RouteEndpoints::visitBackwardTerminals().
         bool operator()(const BackwardTerminalIngress &ingress) const;
@@ -266,7 +268,8 @@ struct TraceRouteBackward
                              std::ostream *decisions,
                              const BackwardTerminalIngress *grounding,
                              const NodeMask &reserved_terminal_joints,
-                             size_t *takeoff_work_left);
+                             size_t *takeoff_work_left,
+                             size_t hop_limit = std::numeric_limits<size_t>::max());
 };
 
 // Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
