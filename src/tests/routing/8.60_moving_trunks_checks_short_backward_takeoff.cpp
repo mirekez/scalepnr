@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 
 namespace routing_engines
 {
@@ -78,7 +79,7 @@ void checkShortBackwardTakeoff()
 // Route a distant four-JUMP Trunk before the Forward trace enters disconnected exits.
 // Called by case860() with a route inside the ordinary corridor.
 
-void checkWiderBackwardTakeoff()
+void checkWiderBackwardTakeoff(bool occupied_grounding_probe)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -111,12 +112,36 @@ void checkWiderBackwardTakeoff()
 
     }
 
+    std::optional<Task> owner;
+    Route incumbent;
+    if (occupied_grounding_probe)
+    {
+        constexpr Coord owner_driver{20, 12}, owner_approach{20, 8}, after_cut{22, 2}, owner_sink{24, 1};
+        constexpr int owner_arrival = 91, owner_departure = 92, occupied_joint = 65;
+        constexpr int occupied_approach = 93;
+        owner = connection(mesh, owner_driver, owner_sink);
+        incumbent = {mesh.pin(owner_driver, output_local, true),
+                     mesh.jump(owner_driver, owner_approach, output_local, landing_node, 0, true),
+                     mesh.jump(owner_approach, sink, landing_node, owner_arrival),
+                     mesh.jump(sink, after_cut, owner_arrival, owner_departure, 0, false, occupied_joint),
+                     mesh.jump(after_cut, owner_sink, owner_departure)};
+        mesh.ground(incumbent, owner_sink, landing_node);
+        constexpr Coord decoy{20, 5};
+        const auto exit = mesh.jump(decoy, sink, lane_base, occupied_approach, 2);
+        for (int lane = 1; lane < lanes; ++lane)
+            mesh.arc(decoy, CB_NODE_DST, lane_base + lane, CB_NODE_SRC, exit.jump);
+        Route blocked{exit};
+        mesh.ground(blocked, sink, occupied_approach, input_local, occupied_joint);
+    }
+
     mesh.finalize();
+    if (owner)
+        mesh.store(*owner, incumbent);
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest active(router, task, false);
-    require(active.finish(traceMovingConnection(router, task, false)),
+    require(active.finish(traceMovingConnection(router, task, occupied_grounding_probe)),
             "the placed Trunk missed the wider Grounding identified by the short probe");
     require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
     {
@@ -127,19 +152,31 @@ void checkWiderBackwardTakeoff()
         return event.contains("phase=source_backward") && event.contains("wide_takeoff=true") &&
                event.contains("success=true");
     }), "the full placed proof did not use the wider corridor");
+    if (owner)
+    {
+        const std::string spent = "states_used=" + std::to_string(full_search_states_per_hop / 4);
+        require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
+        {
+            return event.contains("phase=source_occupied_grounding") && event.contains(spent) &&
+                   event.contains("success=false");
+        }), "the early occupied Grounding must spend its separate allowance");
+        expectPath(mesh.route(*owner), incumbent);
+    }
+
     require(router.route_stats.preempt_success == 0, "the free placed path preempted a route");
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
 // Route a distant placed Trunk whose Grounding arrives from beyond the ordinary corridor.
-// Called by case860() for a wider departure seen by the short backward proof.
+// Called by case860() with and without an occupied Grounding probe before the wider proof.
 
 } // namespace
 
 void case860()
 {
     checkShortBackwardTakeoff();
-    checkWiderBackwardTakeoff();
+    checkWiderBackwardTakeoff(false);
+    checkWiderBackwardTakeoff(true);
 }
 // Check the short placed Backward probe and the wider route it can reveal.
 // Called by runRoutingEngineRegression() for 8.60_moving_trunks_checks_short_backward_takeoff.

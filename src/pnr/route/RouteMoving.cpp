@@ -3671,19 +3671,22 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
 
         if (!immediate_source_only && !result.success && !result.timed_out &&
-            (!result.cancelled || (free_grounding_spent && occupied_takeoff_grounding)) &&
             !router.routeStageSearchCancelled() && !InputRepairBudget::stopped())
         {
-            // Prove the placed Trunk before replacements, using any wider JUMP seen by the short proof.
+            const bool can_continue_takeoff = !result.cancelled ||
+                (free_grounding_spent && occupied_takeoff_grounding);
+            // The wider free proof uses Forward work independently of the occupied Grounding allowance.
             const bool probe_mapped_takeoff = router.moving_trunks_stage && !task.fanout &&
-                anchors.empty() && !sink_held_by_parent && occupied_takeoff_grounding &&
-                !router.active_route_request->previous;
-            if (probe_mapped_takeoff)
+                anchors.empty() && !sink_held_by_parent &&
+                (occupied_takeoff_grounding || wider_takeoff_untried) &&
+                (!router.active_route_request || !router.active_route_request->previous);
+            if (probe_mapped_takeoff &&
+                (can_continue_takeoff || (free_grounding_spent && wider_takeoff_untried)))
                 try_mapped_takeoff(forward_expansions_left, wider_takeoff_untried
                     ? MappedTakeoffProbe::wider_after_probe : MappedTakeoffProbe::prefer_wide);
             // A physical exit into the sink Crossbar can Ground without
             // spending the forward work needed for a remote suffix.
-            if (!result.success && !try_takeoff(source_starts, result, true))
+            if (!result.success && can_continue_takeoff && !try_takeoff(source_starts, result, true))
                 try_takeoff(source_starts, result, false);
         }
     }
