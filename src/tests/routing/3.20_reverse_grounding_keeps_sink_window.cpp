@@ -38,7 +38,7 @@ void checkSinkWindow(int relay_y, bool reachable)
 // Check the four-JUMP return from the forward DST with the relay inside or outside the sink window.
 // Called by case320() for the free route and the overshoot control.
 
-void checkPlacedTakeoffKeepsForwardBounds()
+void checkPlacedTakeoffKeepsForwardBounds(bool moving)
 {
     using namespace fpga;
     Mesh mesh(10, 10);
@@ -51,15 +51,26 @@ void checkPlacedTakeoffKeepsForwardBounds()
     mesh.ground(shorter, sink, 71);
     mesh.finalize();
 
-    auto &router = mesh.router;
-    router.moving_stage = router.moving_trunks_stage = true;
-    router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
-    require(pnr::route_detail::traceMovingConnection(router, task, false),
-            "Moving failed to Ground the free Takeoff inside the Forward bounds");
-    expectPath(mesh.route(task), expected);
+    if (moving)
+    {
+        auto &router = mesh.router;
+        router.moving_stage = router.moving_trunks_stage = true;
+        router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+        require(pnr::route_detail::traceMovingConnection(router, task, false),
+                "Moving failed to Ground the free Takeoff inside the Forward bounds");
+        expectPath(mesh.route(task), expected);
+    }
+    else
+    {
+        Route route;
+        require(fixedTrace(mesh, task, source, output_local, route),
+                "Fixed routing failed to Ground the free Takeoff inside the Forward bounds");
+        expectPath(route, expected);
+        fpga::releaseRouteLeases(route);
+    }
     mesh.audit();
 }
-// Route a nearby Moving trunk while its shorter Grounding would leave the Forward bounds.
+// Check fixed and Moving traces when a shorter Grounding would leave the Forward bounds.
 // Called by case320().
 
 } // namespace
@@ -68,7 +79,8 @@ void case320()
 {
     checkSinkWindow(12, true);
     checkSinkWindow(16, false);
-    checkPlacedTakeoffKeepsForwardBounds();
+    checkPlacedTakeoffKeepsForwardBounds(false);
+    checkPlacedTakeoffKeepsForwardBounds(true);
 }
 // Verify that a direction switch rebuilds Grounding within the applicable Forward and sink bounds.
 // Called by runRoutingEngineRegression() for 3.20_reverse_grounding_keeps_sink_window.

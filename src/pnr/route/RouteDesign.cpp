@@ -2481,7 +2481,7 @@ bool traceFixedConnection(
         ReverseJoinResult path = fastSearchToGroundingAnchor(arrival, node, arrival_wire, to, pins,
             -1, radius,
             debug_attempt, reserved_joints, router ? &index : nullptr,
-            source_local, check_takeoff, &approach_remaining);
+            source_local, check_takeoff, &approach_remaining, false, &from.coord);
         docking_expansions -= approach_limit - approach_remaining;
         grounding_limit_reached |= approach_remaining == 0;
         if (congestion)
@@ -2513,7 +2513,7 @@ bool traceFixedConnection(
         append_docking_path(prefix, path.fragments);
         return Result::connected;
     };
-    // Ground from one eligible DST or driver LOCAL while leaving work for later approaches.
+    // Ground an eligible arrival within the original Forward bounds and remaining work.
     // Called by TraceRouteForward::finishApproach() for eligible anchors.
 
     docking.local_terminal = [&](Tile &tile, int local, std::vector<Wire> &terminal)
