@@ -2869,7 +2869,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     backward.max_expansions = remaining;
                     suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr, reserved, nullptr, hop_limit);
                 }
-                if (nearby_detour && retry_with_overshoot && !suffix.success && remaining)
+                if (moving_fanout && nearby_detour && retry_with_overshoot &&
+                    !suffix.success && remaining)
                 {
                     // The reverse probe already checked the short return. Follow
                     // the nearby retained starts through the wider corridor.

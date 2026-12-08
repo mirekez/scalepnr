@@ -28,6 +28,7 @@ void case772()
 
     auto &router = mesh.router;
     router.moving_stage = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     require(traceMovingConnection(router, request, true,
                     MovingForwardProbe::before_endpoint_relocation),
             "the wider Grounding pass missed the free retained branch");
