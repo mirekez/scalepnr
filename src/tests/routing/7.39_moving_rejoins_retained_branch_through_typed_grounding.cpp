@@ -103,6 +103,46 @@ static void checkNearbyRetainedReturn(bool other_landing_on_sink)
 // Take the two-JUMP return even when a longer suffix can rejoin the sink Crossbar's DST.
 // Called by case739() with and without a retained landing on the sink Crossbar.
 
+static void checkNearBranchBeforeRemoteGrounding()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(24, 12);
+    constexpr Coord driver{1, 3}, remote{4, 3}, relay{10, 3}, near{16, 5};
+    constexpr Coord sibling{17, 4}, sink{20, 6}, approach{17, 5}, turn{18, 6};
+    constexpr int finish = 76;
+    auto request = connection(mesh, driver, sink);
+    request.fanout = true;
+    auto &other = mesh.cell(sibling, "completed_sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", other, "I0", "request");
+    const auto seed = mesh.task(*request.net, *request.from, other);
+    const auto trunk = mesh.line({driver, remote, relay, near, sibling});
+    Route expected{trunk[0], trunk[1], trunk[2], trunk[3],
+                   mesh.jump(near, approach, landing_node),
+                   mesh.jump(approach, turn, landing_node),
+                   mesh.jump(turn, sink, landing_node, finish)};
+    mesh.ground(expected, sink, finish);
+    mesh.finalize();
+    mesh.store(seed, trunk);
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+            "the nearby retained branch could not complete the placed Fanout");
+    expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(seed), trunk);
+    const auto remote_search = std::ranges::find_if(router.failure_decisions, [](const auto &decision)
+    {
+        return decision.contains("CONNECTION_END phase=remote_retained_grounding");
+    });
+    // Detect a backward probe that tried to find a farther retained DST.
+    // Called once per recorded decision by find_if().
+    require(remote_search == router.failure_decisions.end(),
+            "the router spent Grounding work on the remote branch before taking the nearer route");
+    mesh.audit();
+}
+// Check that a nearby three-JUMP suffix wins before the remote Grounding probe runs.
+// Called by case739().
+
 void case739()
 {
     using namespace fpga;
@@ -164,6 +204,7 @@ void case739()
     checkRetainedDetour(true);
     checkNearbyRetainedReturn(false);
     checkNearbyRetainedReturn(true);
+    checkNearBranchBeforeRemoteGrounding();
 }
 // Rejoin a retained Fanout through typed Grounding or a seven-Tile detour.
 // Called by runRoutingEngineRegression() for 7.39_moving_rejoins_retained_branch_through_typed_grounding.
