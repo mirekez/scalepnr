@@ -1644,23 +1644,24 @@ void RouteEndpoints::prepareBackwardTrace(BackwardResolveIndex &index)
     trace.prepared = true;
 }
 
-// Moving may cross an ineligible Tile without attempting cell placement.
-// Called by RouteEndpoints::canPlaceAtReverseLanding(), RouteEndpoints::canProbeSink(), RouteEndpoints::recordBackwardDstBlock(),
-// RouteEndpoints::tryDriver(), RouteDesign::sinkMoving(), TraceRouteBackward::next(),
-// TraceRouteBackward::tryBlockedTakeoff(), TraceRouteForward::canFinishJump() and TraceRouteForward::next().
-//
-// Traces also use this gate before admitting a marked endpoint jump.
-bool RouteEndpoints::canPlaceIn(fpga::Tile &tile) const
+bool RouteEndpoints::canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budget) const
 {
-    return !placement_allowed || placement_allowed(tile);
+    if (!placement_allowed)
+        return true;
+    const RouteSearchBudget::Pause pause{parent_budget};
+    return placement_allowed(tile);
 }
+// Check packing eligibility outside the calling search timer when a budget is supplied.
+// Called by sinkMoving(), next(), tryBlockedTakeoff(), canPlaceAtReverseLanding(),
+// canProbeSink(), tryDriver(), recordBackwardDstBlock(), and canGroundMarkedLanding().
 
-// Decide whether a sink probe may inspect this arrival Tile.
-// Called by RouteEndpoints::tryTerminal() and TraceRouteForward::next().
-bool RouteEndpoints::canProbeSink(fpga::Tile &tile) const
+bool RouteEndpoints::canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_budget) const
 {
-    return sink && (inspect_ineligible_arrivals || canPlaceIn(tile));
+    return sink && (inspect_ineligible_arrivals ||
+        canPlaceIn(tile, sink_probe_runs_nested_work ? parent_budget : nullptr));
 }
+// Decide whether a sink probe may inspect this arrival Tile outside the root's routing timer.
+// Called by RouteEndpoints::appendTerminal() and TraceRouteForward::next().
 
 // Check whether the forward trace has a mapped terminal or a physical exit.
 // Called by TraceRouteForward::next().
@@ -1708,7 +1709,7 @@ bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
     std::vector<fpga::Wire> terminal;
     if (type == CB_NODE_DST)
     {
-        if (!canProbeSink(tile))
+        if (!canProbeSink(tile, parent_budget))
             return false;
         const RouteSearchBudget::Pause pause{sink_probe_runs_nested_work ? parent_budget : nullptr};
         if (!sink(tile, node, root_dst, terminal))
@@ -1759,7 +1760,7 @@ bool RouteEndpoints::appendTerminal(fpga::Tile &tile, fpga::CBNodeNameType type,
     }
     return true;
 }
-// Append a proved terminal and assign ownership of its arrival.
+// Append a proved terminal after checking eligibility and assign ownership of its arrival.
 // Called by TraceRouteForward::next() and TraceRouteForward::tryLocalTerminal().
 // The terminal-only check needs each fragment's coordinates and resource type.
 

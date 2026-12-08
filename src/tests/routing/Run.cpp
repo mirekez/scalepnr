@@ -21,6 +21,7 @@ void case22TileVisits();
 void case22AttemptBudget();
 void case22Depth();
 void case23();
+void case23LandingPlacementTimer();
 void case24();
 void case32();
 void case33();
@@ -53,6 +54,7 @@ void case48();
 void case51();
 void case52();
 void case53();
+void case54();
 void case70();
 void case71();
 void case72();
@@ -193,6 +195,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"2.2_trace_forward_attempt_budget", case22AttemptBudget},
         Test{"2.2_trace_forward_depth", case22Depth},
         Test{"2.3_trace_forward_moving_destination", case23},
+        Test{"2.3_trace_forward_landing_placement_timer", case23LandingPlacementTimer},
         Test{"2.4_forward_skips_bridges_to_overshooting_landing", case24},
         Test{"3.2_grounding_via_local_relay", case32},
         Test{"3.3_endpoint_preemption_proof", case33},
@@ -225,6 +228,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.1_prove_preemption_replacements", case51},
         Test{"5.2_preemption_bounds_replacement_path_depth", case52},
         Test{"5.3_preemption_preserves_typed_first_jump", case53},
+        Test{"5.4_preemption_retries_wider_retained_suffix", case54},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},

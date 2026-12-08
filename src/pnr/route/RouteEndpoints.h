@@ -634,11 +634,11 @@ struct RouteEndpoints
     // RouteEndpoints::recordBackwardDstBlock(), RouteEndpoints::tryDriver(), RouteDesign::sinkMoving(),
     // TraceRouteBackward::next(), TraceRouteBackward::tryBlockedTakeoff(), TraceRouteForward::canFinishJump()
     // and TraceRouteForward::next().
-    bool canPlaceIn(fpga::Tile &tile) const;
+    bool canPlaceIn(fpga::Tile &tile, RouteSearchBudget *parent_budget = nullptr) const;
 
     // Decide whether a sink probe may inspect this arrival Tile.
     // Called by RouteEndpoints::tryTerminal() and TraceRouteForward::next().
-    bool canProbeSink(fpga::Tile &tile) const;
+    bool canProbeSink(fpga::Tile &tile, RouteSearchBudget *parent_budget = nullptr) const;
     // Check whether the forward trace has a mapped terminal or a physical exit.
     // Called by TraceRouteForward::next().
     bool canContinueIn(const fpga::Tile &tile) const;

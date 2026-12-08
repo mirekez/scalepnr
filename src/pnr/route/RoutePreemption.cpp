@@ -4259,6 +4259,8 @@ struct ReplacementDistances
     size_t complete_layers = 0;
     bool exhausted = false;
     bool measured = false;
+    int overshoot_tiles = route_overshoot_tiles;
+    bool wider_landing_seen = false;
 
     explicit ReplacementDistances(Coord sink) : lowest(sink), highest(sink)
     {
@@ -4276,13 +4278,23 @@ struct ReplacementDistances
     // Enclose every origin the fixed replacement search may use.
     // Called by replacePreemptionVictims() for the retained and newly proved prefixes.
 
-    bool insideCorridor(Coord tile) const
+    bool insideCorridor(Coord tile, int allowance) const
     {
-        return tile.x >= lowest.x - route_overshoot_tiles && tile.x <= highest.x + route_overshoot_tiles &&
-               tile.y >= lowest.y - route_overshoot_tiles && tile.y <= highest.y + route_overshoot_tiles;
+        return tile.x >= lowest.x - allowance && tile.x <= highest.x + allowance &&
+               tile.y >= lowest.y - allowance && tile.y <= highest.y + allowance;
     }
-    // Check whether any forward proof can use this Tile under its existing overshoot limit.
-    // Called by measure() before walking the Crossbar at the predecessor of a JUMP.
+    // Check whether the rectangle of retained origins and the sink can reach this Tile.
+    // Called by measure() with the active overshoot or the larger bound for a retry.
+
+    void useWiderCorridor()
+    {
+        overshoot_tiles = held_route_overshoot_tiles;
+        hops.clear();
+        explored = complete_layers = 0;
+        exhausted = measured = false;
+    }
+    // Recompute reverse distances under the larger geometry within the same proof deadline.
+    // Called by replacePreemptionVictims() when a narrow proof encounters a newly eligible JUMP.
 
     // Return an optimistic JUMP distance, including for nodes beyond the completed layers.
     // Called by proveReplacementSuffix() before tracing a candidate continuation.
@@ -4359,11 +4371,24 @@ struct ReplacementDistances
                     return;
                 if (const auto *sources = resolveBackwardSources(index, arrival, true))
                     for (const auto &source : *sources)
-                        if (source.tile && source.tile->cb_type &&
-                            insideCorridor(source.tile->coord) &&
-                            !jumpOvershootsTarget(source.tile->coord, {arrival.x, arrival.y}, finish.tile) &&
-                            visit(visit, *source.tile, CB_NODE_SRC, source.src, complete_layers))
+                    {
+                        if (!source.tile || !source.tile->cb_type)
+                            continue;
+                        const Coord predecessor = source.tile->coord;
+                        const Coord landing{arrival.x, arrival.y};
+                        if (!insideCorridor(predecessor, overshoot_tiles) ||
+                            jumpOvershootsTarget(predecessor, landing, finish.tile, overshoot_tiles))
+                        {
+                            if (!wider_landing_seen && overshoot_tiles == route_overshoot_tiles &&
+                                insideCorridor(predecessor, held_route_overshoot_tiles) &&
+                                !jumpOvershootsTarget(predecessor, landing, finish.tile, held_route_overshoot_tiles) &&
+                                available(*source.tile, CB_NODE_SRC, source.src))
+                                wider_landing_seen = true;
+                            continue;
+                        }
+                        if (visit(visit, *source.tile, CB_NODE_SRC, source.src, complete_layers))
                             return;
+                    }
             }
         }
     }
@@ -4445,6 +4470,11 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     // Stop this candidate proof without failing the enclosing route search.
     // Called by the flight and Grounding recursion and by fastSearch().
 
+    const RouteOvershoot overshoot{
+        .tiles = distances.overshoot_tiles,
+        .wider_landing_seen = distances.overshoot_tiles == route_overshoot_tiles
+            ? &distances.wider_landing_seen : nullptr,
+        .held_sink = std::nullopt};
     const auto trace = [&](const auto &next, ReplacementEndpoint at, size_t depth,
                            bool &cutoff) -> bool
     {
@@ -4539,9 +4569,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                 while (!stopped() && device.nextJumpTarget(*tile, src, cursor, target))
                 {
                     const ReplacementEndpoint arrived{target.tile->coord, CB_NODE_DST, target.dst_node};
-                    if (jumpOvershootsTarget(first.tile, arrived.tile, last.tile) ||
-                        jumpOvershootsTarget(at.tile, arrived.tile, last.tile) ||
-                        (arrived != last && occupied(*target.tile, CB_NODE_DST).testBit(arrived.node)))
+                    if ((arrived != last && occupied(*target.tile, CB_NODE_DST).testBit(arrived.node)) ||
+                        overshoot.rejects(first.tile, at.tile, arrived.tile, last.tile))
                         continue;
                     const auto size = path.size();
                     ReplacementEndpoint previous = at;
@@ -4613,7 +4642,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         return false;
     }, stopped);
 }
-// Prove a replacement suffix within the requested JUMP depth, skipping starts beyond physical reach.
+// Prove a replacement suffix within the active overshoot and JUMP depth, skipping unreachable starts.
 // Called by the short and normal retained-origin passes and by the shared-suffix search in replacePreemptionVictims().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,
@@ -4934,10 +4963,21 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 // Prove a replacement from a surviving sibling of the same physical driver.
                 // Called after checking the victim's own retained origins in replacePreemptionVictims().
                 constexpr size_t short_replacement_hops = 8;
+                constexpr size_t full_replacement_hops = std::numeric_limits<size_t>::max();
+                const auto try_wider_corridor = [&]
+                {
+                    if (first.type != CB_NODE_DST || first.tile == last.tile ||
+                        !distances.wider_landing_seen || stopped())
+                        return false;
+                    distances.useWiderCorridor();
+                    return try_retained_origins(full_replacement_hops);
+                };
+                // Retry an unfinished transit when the narrow proof excluded an eligible JUMP.
+                // Called after the ordinary replacement paths in replacePreemptionVictims().
                 if (!std::ranges::any_of(proved, share) &&
                     !(keep > 1 && try_retained_origins(short_replacement_hops)) &&
-                    !try_retained_origins(std::numeric_limits<size_t>::max()) &&
-                    !try_sibling_origins())
+                    !try_retained_origins(full_replacement_hops) &&
+                    !try_sibling_origins() && !try_wider_corridor())
                 {
                     if (diagnose)
                         PNR_LOG1("ROUT", "PREEMPTION_VICTIM_REJECT route='{}'"

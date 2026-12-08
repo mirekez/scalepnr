@@ -15,6 +15,7 @@ set(routing_engine_cases
     2.2_trace_forward_attempt_budget
     2.2_trace_forward_depth
     2.3_trace_forward_moving_destination
+    2.3_trace_forward_landing_placement_timer
     2.4_forward_skips_bridges_to_overshooting_landing
     3.2_grounding_via_local_relay
     3.3_endpoint_preemption_proof
@@ -47,6 +48,7 @@ set(routing_engine_cases
     5.1_prove_preemption_replacements
     5.2_preemption_bounds_replacement_path_depth
     5.3_preemption_preserves_typed_first_jump
+    5.4_preemption_retries_wider_retained_suffix
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
