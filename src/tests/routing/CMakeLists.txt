@@ -121,6 +121,7 @@ set(routing_engine_cases
     7.70_moving_keeps_occupied_takeoff_after_grounding_limit
     7.71_moving_reserves_work_after_remote_retained_grounding
     7.72_moving_grounds_retained_branch_through_wider_detour
+    7.73_moving_traces_free_driver_before_grounding_cut
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

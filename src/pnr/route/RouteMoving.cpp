@@ -2438,10 +2438,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Prove occupied Takeoffs with compact Grounding before deeper searches, inside the same forward bounds.
     // Called for retained branches and mapped driver outputs in traceMovingConnection().
 
-    const auto try_retained_grounding_cut = [&](TraceRouteForward &result)
+    const auto try_retained_grounding_cut = [&](TraceRouteForward &result, size_t &grounding_work)
     {
         if (!router.route_preemption_enabled || !router.fanout_preemption_enabled ||
-            !router.canCutRoutes() || stop_trace() || docking_expansions == 0)
+            !router.canCutRoutes() || stop_trace() || grounding_work == 0)
             return false;
 
         RouteLandingOffsets retained;
@@ -2484,7 +2484,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         RouteSearchBudget budget{"fastSearchRetainedPairedGrounding"};
         for (auto *target : targets)
         {
-            if (!target || !target->cb_type || !docking_expansions || stop_trace())
+            if (!target || !target->cb_type || !grounding_work || stop_trace())
                 continue;
             const auto reserved = fpga::packedInputJointReservations(*target, task.to, task.to_port);
             const auto incoming_dsts = incomingDstMaskForRouteTile(*target);
@@ -2580,7 +2580,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     {
                         if (!RouteSearchBudget::enterSearch(&budget))
                             return false;
-                        --docking_expansions;
+                        --grounding_work;
                         countRouteSearchExpansion(RouteSearchEngine::backward_join);
                         auto ingress = RouteEndpoints::compactIngress(*target, pin, entry);
                         ingress.suffix.front().pos = ROUTE_POS_FORK;
@@ -2624,9 +2624,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     const auto approach = [&](const auto &self, Tile &landing, int dst,
                                               const GroundingHop *toward_terminal) -> bool
                     {
-                        if (!docking_expansions || stop_trace() || !RouteSearchBudget::enterSearch(&budget))
+                        if (!grounding_work || stop_trace() || !RouteSearchBudget::enterSearch(&budget))
                             return false;
-                        --docking_expansions;
+                        --grounding_work;
                         countRouteSearchExpansion(RouteSearchEngine::backward_join);
                         const auto *sources = resolveBackwardSources(index,
                             {landing.coord.x, landing.coord.y, dst}, true);
@@ -2648,9 +2648,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                     const int predecessor = anchor->first.second;
                                     if (!from->cb_type->dst_src.get(predecessor).nodes.testBit(source.src))
                                         continue;
-                                    if (!docking_expansions || stop_trace() || !RouteSearchBudget::enterSearch(&budget))
+                                    if (!grounding_work || stop_trace() || !RouteSearchBudget::enterSearch(&budget))
                                         return false;
-                                    --docking_expansions;
+                                    --grounding_work;
                                     countRouteSearchExpansion(RouteSearchEngine::backward_join);
                                     if (try_anchor(anchor->second,
                                             GroundingHop{*from, predecessor, source.src, landing, dst, nullptr}))
@@ -2663,9 +2663,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                     {
                                         if (kind != CB_NODE_DST)
                                             return false;
-                                        if (!docking_expansions || stop_trace() || !RouteSearchBudget::enterSearch(&budget))
+                                        if (!grounding_work || stop_trace() || !RouteSearchBudget::enterSearch(&budget))
                                             return true;
-                                        --docking_expansions;
+                                        --grounding_work;
                                         countRouteSearchExpansion(RouteSearchEngine::backward_join);
                                         const GroundingHop hop{*from, predecessor, source.src, landing, dst, toward_terminal};
                                         const auto anchor = retained.find({from, predecessor});
@@ -2692,7 +2692,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     trace.docking = &endpoints;
                     trace.retained_anchors = &retained;
                     trace.engine = RouteSearchEngine::backward_join;
-                    trace.moving_work_left = &docking_expansions;
+                    trace.moving_work_left = &grounding_work;
                     bool wider_landing_seen = false;
                     trace.overshoot.wider_landing_seen = &wider_landing_seen;
                     const auto nearest = std::ranges::min_element(retained, {}, [&](const auto &landing)
@@ -2708,9 +2708,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     // Exclude the exact suffix whose owner could not be replaced.
                     // Called by TraceRouteBackward::next() at an eligible retained DST.
                     trace.accept_route = &accept;
-                    while (docking_expansions && !stop_trace())
+                    while (grounding_work && !stop_trace())
                     {
-                        trace.max_expansions = docking_expansions;
+                        trace.max_expansions = grounding_work;
                         BackwardTakeoffRoute suffix;
                         {
                             const RouteSearchBudget::Pause pause{&budget};
@@ -2754,7 +2754,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 {
                     for (const auto &entry : localSearchEntries(*target->cb_type, pin))
                     {
-                        if (!docking_expansions || stop_trace() || RouteSearchBudget::expired(&budget))
+                        if (!grounding_work || stop_trace() || RouteSearchBudget::expired(&budget))
                             return false;
                         if (try_entry(entry, approach_kind))
                             return true;
@@ -3229,6 +3229,16 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     bool source_gathered = false;
     bool source_nearby_tried = false;
     auto placed_grounding = PlacedGrounding::may_reach_start;
+    size_t retained_cut_work = 0;
+    const auto try_occupied_retained_grounding = [&](TraceRouteForward &trace_result)
+    {
+        if (moving_fanout && !source_starts.empty() && placed_grounding != PlacedGrounding::disconnected)
+            retained_cut_work = docking_expansions;
+        else
+            try_retained_grounding_cut(trace_result, docking_expansions);
+    };
+    // Preserve the retained Grounding allowance until the free mapped driver has been tried.
+    // Called when the retained free search fails in traceMovingConnection().
     if (probe_nearby_retained && !result.success && !result.cancelled)
     {
         if (probe_nearby_source)
@@ -3257,7 +3267,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 placed_grounding = check_placed_grounding();
             if (placed_grounding != PlacedGrounding::may_reach_start)
             {
-                try_retained_grounding_cut(result);
+                try_occupied_retained_grounding(result);
             }
             else
             {
@@ -3286,13 +3296,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     if (!result.success && !result.timed_out && cut_allowance &&
                         (!result.cancelled || result.budget_exhausted ||
                          (spent_free_grounding && !InputRepairBudget::stopped())))
-                        try_retained_grounding_cut(result);
+                        try_occupied_retained_grounding(result);
                 }
             }
         }
     }
 
-    if (!result.success && !result.cancelled)
+    const bool retained_takeoff_allowed = !result.cancelled;
+    if (!result.success && retained_takeoff_allowed && !retained_cut_work)
         try_takeoff(anchors, result, false);
 
     forward_expansions_left += driver_takeoff_allowance;
@@ -3445,6 +3456,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         result_prefixes = &source_prefixes;
         const bool free_grounding_spent = !docking_expansions && grounding_budget_exhausted;
         docking_expansions += occupied_takeoff_grounding;
+        if (retained_cut_work && !result.success && !result.timed_out && !stop_trace() &&
+            (try_retained_grounding_cut(result, retained_cut_work) ||
+             (retained_takeoff_allowed && try_takeoff(anchors, result, false))))
+        {
+            result_starts = &anchors;
+            result_prefixes = &prefixes;
+        }
+
         if (!immediate_source_only && !result.success && !result.timed_out &&
             (!result.cancelled || (free_grounding_spent && occupied_takeoff_grounding)) &&
             !router.routeStageSearchCancelled() && !InputRepairBudget::stopped())

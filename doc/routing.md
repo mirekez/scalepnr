@@ -154,6 +154,8 @@ try other branches or hand the connection to Moving destinations.
   and the two-JUMP retry fails, trace forward from retained DSTs within
   five Tiles of the sink. Use at most five JUMPs and the remaining work
   in the same allowance.
+  If the retained route fails and the mapped driver has a usable output,
+  try its free Takeoff before proving an occupied retained Grounding.
   A retained DST on the sink Crossbar can reach a different Grounding
   DST on that Crossbar through a free detour. For that return,
   try five Tiles and then seven if a free JUMP requires the extra room.
