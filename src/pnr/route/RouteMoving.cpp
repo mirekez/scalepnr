@@ -9758,6 +9758,7 @@ bool RouteDesign::driverMoving(
                                 release(fpga->getTile(cut.tile.x, cut.tile.y), cut.type, cut.node);
                             }
                             projected_grounding = &grounding.ingress;
+                            wider_landing_seen = false;
                             auto endpoint = run_backward(blocked_takeoff, projected_grounding, false, true,
                                                          expansion_limit);
                             needs_deeper_scan |= endpoint.expansion_limit_reached;
@@ -9769,6 +9770,13 @@ bool RouteDesign::driverMoving(
                                 if (endpoint.success)
                                     PNR_LOG1("ROUT", "Moving driver fixed route found with original search direction through occupied Grounding: net='{}'",
                                              task.net_name);
+                            }
+                            if (!endpoint.success && held_placement && !fixed_takeoffs.empty() &&
+                                wider_landing_seen && occupied_scan_work && !stop_backward())
+                            {
+                                endpoint = run_backward(blocked_takeoff, projected_grounding, false, true,
+                                                        expansion_limit, /*wider_held_route=*/true);
+                                needs_deeper_scan |= endpoint.expansion_limit_reached;
                             }
                             projected_grounding = nullptr;
                             while (changed_count)
@@ -9786,7 +9794,7 @@ bool RouteDesign::driverMoving(
                             occupied_grounding.emplace(std::move(grounding));
                             return true;
                         };
-                        // Search one Grounding within its pass allowance, retrying the placement heading for a fixed driver.
+                        // Search one occupied Grounding, including the seven-Tile corridor for a held driver when eligible.
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
                         const auto search_grounding = [&](bool retry_rejected)
