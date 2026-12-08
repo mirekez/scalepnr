@@ -297,6 +297,9 @@ Moving keeps it only when its registered owners share the prefix's physical
 driver. Otherwise Moving considers the earlier source-connected branches.
 During Moving, the placed trace returns to its parent frame when Grounding
 fails within five Tiles of every mapped sink.
+After the direction switch, reverse Grounding keeps the five-Tile overshoot
+bounds from the original Forward start to the mapped sink. The same limit
+applies to each JUMP in the suffix.
 The Moving destination placement scan and the fresh forward search to a
 packed destination bound JUMPs by STEP and increase the depth only after
 checking the exits at that limit. The placement scan computes STEP from
