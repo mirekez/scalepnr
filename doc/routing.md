@@ -1211,6 +1211,8 @@ Check short routes from the displaced path's retained prefix and from
 surviving branches of the same output before searching deeper from either.
 Resume each retained origin at its first unsearched depth when the bounds
 and projected leases are unchanged.
+A complete reverse guide rules out any disconnected origin inside its
+measured rectangle before the replacement search copies that route prefix.
 For a wider retry, build the reverse guide inside the widened bounds of
 the origin being tested and use it before tracing further JUMPs.
 A replacement that uses a surviving branch shares its source-connected
