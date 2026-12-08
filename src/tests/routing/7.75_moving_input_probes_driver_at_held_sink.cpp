@@ -8,7 +8,7 @@ namespace routing_engines
 namespace
 {
 
-void checkHeldInputTakeoff(Coord driver_tile)
+void checkHeldInputTakeoff(Coord driver_tile, bool packed_sink = false)
 {
     using namespace pnr::route_detail;
     Mesh mesh;
@@ -20,9 +20,19 @@ void checkHeldInputTakeoff(Coord driver_tile)
     auto &consumer = mesh.cell(consumer_tile, "placed_consumer", {{"I0", false}});
     auto &signal = mesh.net(driver, "O", sibling, "I0", "held_input_detour");
     mesh.net(driver, "O", sink, "I0", "held_input_detour");
-    auto &output = mesh.net(sink, "O", consumer, "I0", "enclosing_route");
+    auto *owner = &sink;
+    if (packed_sink)
+    {
+        owner = &mesh.cell(sink_tile, "packed_sink_owner", {{"I0", false}, {"O", true}},
+                           false, "MUXF7", 9);
+        mesh.net(sink, "O", *owner, "I0", "packed_connection").void_net = true;
+        auto &tile = mesh.tile(sink_tile);
+        tile.tile_type->pin_map.output_nodes[tile.getNodeNum("MUXF7", "O", 9)].setBit(output_local);
+    }
+
+    auto &output = mesh.net(*owner, "O", consumer, "I0", "enclosing_route");
     const auto seed = mesh.task(signal, driver, sibling);
-    const auto request = mesh.task(output, sink, consumer);
+    const auto request = mesh.task(output, *owner, consumer);
     auto input = mesh.task(signal, driver, sink);
     input.fanout = true;
     const auto retained = mesh.line({driver_tile, branch_tile, sibling_tile});
@@ -36,7 +46,7 @@ void checkHeldInputTakeoff(Coord driver_tile)
     auto &router = mesh.router;
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
-    router.moving_input_cells.insert(&sink);
+    router.moving_input_cells.insert(owner);
     pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, request, true);
     std::vector inputs{input};
     std::string reason;
@@ -56,7 +66,7 @@ void checkHeldInputTakeoff(Coord driver_tile)
     mesh.audit();
 }
 // Route a moved sink's input through a free Takeoff whose first JUMP needs seven-Tile bounds.
-// Called by case775() at five and six Tiles from the sink.
+// Called by case775() at five and six Tiles from the sink and for a held cluster.
 
 } // namespace
 
@@ -64,6 +74,7 @@ void case775()
 {
     checkHeldInputTakeoff({8, 4});
     checkHeldInputTakeoff({8, 3});
+    checkHeldInputTakeoff({8, 4}, true);
 }
 // Exercise the wider Takeoff on both sides of the direction-switch distance.
 // Called by runRoutingEngineRegression() for 7.75_moving_input_probes_driver_at_held_sink.

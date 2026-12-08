@@ -3472,9 +3472,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled())))
             result = trace(immediate_source_only ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_only);
+        // A held cluster can receive inputs at members other than its move trigger.
         if (!result.success && !result.timed_out && !stop_trace() && moving_fanout &&
             forward_probe == MovingForwardProbe::before_endpoint_relocation &&
-            router.moving_input_cells.contains(movingPlacementTarget(task.to)))
+            (router.moving_input_cells.contains(movingPlacementTarget(task.to)) ||
+             (router.active_route_request && router.active_route_request->previous &&
+              enclosingMoveUsesPlacementFrom(router, destinationMoveCluster(*task.to)))))
             try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
         result_starts = &source_starts;
         result_prefixes = &source_prefixes;
