@@ -3139,9 +3139,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     forward_expansions_left += driver_takeoff_allowance;
     const bool retained_limit_reached = task.fanout && result.budget_exhausted;
     const bool retained_grounding_exhausted = task.fanout && grounding_budget_exhausted;
+    // A nested Moving Trunk can advertise driver relocation while its placed
+    // Fanout probe still holds the endpoints for the enclosing move.
     const bool sink_held_by_parent = task.fanout && !result.success &&
-        !has_relocation_fallback && router.active_route_request && enclosingRepairUsesDriverFrom(
-            router, destinationMoveCluster(*task.to), true);
+        (protected_endpoint ||
+         (!has_relocation_fallback && router.active_route_request && enclosingRepairUsesDriverFrom(
+             router, destinationMoveCluster(*task.to), true)));
     // A bounded placed probe can trace past the first JUMP using its reserved work.
     const bool immediate_source_only = retained_limit_reached && !driver_takeoff_allowance &&
                                        !sink_held_by_parent && !protected_endpoint;
@@ -3162,7 +3165,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
         docking_expansions -= occupied_takeoff_grounding;
         grounding_budget_exhausted = false;
-        const auto try_held_backward = [&]
+        const auto try_held_fanout_takeoff = [&]
         {
             if (source_starts.size() != 1 || targets.size() != 1 || !docking_expansions)
                 return false;
@@ -3179,7 +3182,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 return false;
             });
             // Keep only the mapped input LOCALs the held sink can still lease.
-            // Called for each mapped pin in try_held_backward().
+            // Called for each mapped pin in try_held_fanout_takeoff().
             NodeMask output;
             output.setBit(std::get<1>(source_starts.front()));
             const std::array takeoffs{FixedDriverTakeoff{&source, output}};
@@ -3195,9 +3198,17 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             backward.engine = RouteSearchEngine::backward_join;
             const size_t allowance = std::min(docking_expansions, full_search_states_per_hop);
             size_t remaining = allowance;
+            bool wider_landing_seen = false;
+            backward.overshoot.wider_landing_seen = &wider_landing_seen;
             backward.max_expansions = allowance;
             backward.moving_work_left = &remaining;
             auto route = backward.run(target, available_pins, source.coord, index, nullptr, nullptr, reserved, nullptr);
+            if (!route.success && wider_landing_seen && remaining && !stop_trace())
+            {
+                backward.overshoot = {.tiles = held_route_overshoot_tiles};
+                backward.max_expansions = remaining;
+                route = backward.run(target, available_pins, source.coord, index, nullptr, nullptr, reserved, nullptr);
+            }
             docking_expansions -= allowance - remaining;
             if (!route.success || route.fragments.empty())
                 return false;
@@ -3214,7 +3225,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const int short_takeoff_hops = movingSourceSearchDepth();
         if (sink_held_by_parent &&
             shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops) &&
-            !try_held_backward())
+            !try_held_fanout_takeoff())
             result = trace("source_short_detour", source_starts, source_prefixes,
                            false, {}, short_takeoff_hops);
         if (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled()))

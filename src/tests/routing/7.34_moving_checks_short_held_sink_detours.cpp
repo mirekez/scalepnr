@@ -127,7 +127,7 @@ static void skipsUnreachableShortDetour()
 // Called by case734().
 // Each unit JUMP in the corridor has a different physical departure Tile.
 
-static void checksBackwardTakeoffAtHeldSink()
+static void checksBackwardTakeoffAtHeldSink(bool during_nested_trunk, bool needs_wider_overshoot = false)
 {
     Mesh mesh(32, 18);
     constexpr Coord source{4, 4}, landing{11, 4}, sibling_tile{4, 3};
@@ -145,7 +145,8 @@ static void checksBackwardTakeoffAtHeldSink()
     branch.fanout = true;
     const auto seed_path = mesh.line({source, sibling_tile});
     const auto request_path = mesh.line({sink, downstream});
-    const auto expected = mesh.line({source, landing, {11, 8}, {15, 9}, {17, 10}, {20, 10}, {23, 10}, sink});
+    const Coord turn = needs_wider_overshoot ? Coord{11, 16} : Coord{11, 8};
+    const auto expected = mesh.line({source, landing, turn, {15, 9}, {17, 10}, {20, 10}, {23, 10}, sink});
     constexpr int lane_a = 90, lane_b = 91;
     mesh.jump(landing, {12, 4}, landing_node, lane_a);
     mesh.jump(landing, {12, 4}, landing_node, lane_b, 1);
@@ -163,15 +164,21 @@ static void checksBackwardTakeoffAtHeldSink()
 
     auto &router = mesh.router;
     router.moving_stage = true;
+    router.moving_trunks_stage = during_nested_trunk;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, request, true);
     std::vector outputs{branch};
     pnr::RouteDesign::MovingConnectionFailure failure;
     std::string reason;
     const auto before = work(Engine::moving_destination);
+    const auto reverse_before = work(Engine::backward_join);
     require(router.rerouteMovedOutputs(outputs, &reason, failure), reason);
     const auto expanded = work(Engine::moving_destination) - before;
     require(expanded <= pnr::route_detail::fixed_trace_budget,
             "the held branch spent " + std::to_string(expanded) + " Forward states before its Backward Takeoff");
+    require(work(Engine::backward_join) > reverse_before &&
+                work(Engine::backward_join) - reverse_before <= pnr::route_detail::full_search_states_per_hop,
+            "the Backward Takeoff exceeded its shared allowance");
     require(enclosing_move.finish(true) && driver.coord == source && held.coord == sink,
             "the Backward Takeoff changed a held placement");
     expectPath(mesh.route(seed), seed_path);
@@ -180,16 +187,18 @@ static void checksBackwardTakeoffAtHeldSink()
     mesh.audit();
 }
 // Find a held Fanout from its Grounding before a disconnected corridor consumes Forward work.
-// Called by case734() with one mapped Takeoff shared by the expected path and the decoy.
+// Called by case734() in Moving destinations and its nested Moving Trunks mode.
 // Each Crossbar needs separate arcs for the two numeric decoy lanes.
 
 void case734()
 {
     checksReachableShortDetour();
     skipsUnreachableShortDetour();
-    checksBackwardTakeoffAtHeldSink();
+    checksBackwardTakeoffAtHeldSink(false);
+    checksBackwardTakeoffAtHeldSink(true);
+    checksBackwardTakeoffAtHeldSink(true, true);
 }
-// Test both the short held-sink probe and the remote route that must bypass it.
+// Test the short held-sink probe, remote bypass, and Backward Takeoff in both Moving modes.
 // Called by runRoutingEngineRegression() for 7.34_moving_checks_short_held_sink_detours.
 
 } // namespace routing_engines
