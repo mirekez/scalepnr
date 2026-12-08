@@ -3155,7 +3155,8 @@ SearchStep RouteEndpoints::TerminalSearch::enter(
 // Called by RouteEndpoints::visitBackwardTerminals().
 bool RouteEndpoints::TerminalSearch::run(
     fpga::Tile &target, BackwardResolveIndex &index, std::ostream *decisions,
-    BackwardTakeoffRoute &result, bool &stopped, int pin) const
+    BackwardTakeoffRoute &result, bool &stopped, int pin, fpga::Coord source_hint,
+    const RouteOvershoot *overshoot) const
 {
     if (target.isPinNodeLeased(pin))
         return false;
@@ -3181,7 +3182,8 @@ bool RouteEndpoints::TerminalSearch::run(
             triedCompactPath(node.node, path, target, pin))
             return false;
         if (available(node, target, pin))
-            return true;
+            return !overshoot || node.tile == path.node.tile ||
+                !overshoot->rejects(target.coord, path.node.tile->coord, node.tile->coord, source_hint);
         retainTypedDiagnostic(path, &node, target, pin, result);
         return false;
     };
@@ -3194,8 +3196,8 @@ bool RouteEndpoints::TerminalSearch::run(
         return docking->searchStopped() || remaining_ingress_expansions == 0 ||
                remaining_expansions == 0;
     };
-    // Keep resolved LOCAL links within the connection's backward search area
-    // before starting the angle-guided trace at an incoming physical DST.
+    // The index radius bounds topology lookup. The trace corridor bounds each resolved LOCAL link.
+    // Start the angle-guided trace only after Grounding reaches an eligible incoming DST.
     const TypedGroundingSearch search{
         .target = target.coord,
         .radius = index.radius,
@@ -3215,7 +3217,7 @@ bool RouteEndpoints::TerminalSearch::run(
     }
     return joined;
 }
-// Trace alternate Grounding paths through Crossbar arcs and resolved LOCAL links within the ingress allowance.
+// Trace alternate Grounding paths through Crossbar arcs and resolved LOCAL links within the active corridor.
 // Called by RouteEndpoints::visitBackwardTerminals() after the compact entries.
 
 // Present the caller's explicit driver view only at the RouteEndpoints boundary.
@@ -3398,7 +3400,8 @@ void RouteEndpoints::visitBackwardTerminals(
     BackwardResolveIndex &index, std::ostream *decisions,
     BackwardTakeoffRoute &result, bool &stopped, size_t &remaining_expansions,
     const NodeMask &reserved_terminal_joints,
-    const std::function<bool(const BackwardTerminalIngress &)> &visitor) const
+    const std::function<bool(const BackwardTerminalIngress &)> &visitor,
+    const RouteOvershoot *overshoot) const
 {
     const auto &trace = index.shared_cache ? index.shared_cache->trace : index.trace;
     const auto directions = trace.dst_directions.find(&target);
@@ -3456,11 +3459,11 @@ void RouteEndpoints::visitBackwardTerminals(
     TerminalSearch typed_walk{this, visitor, remaining_expansions, reserved_terminal_joints, reachable};
     visitSearchNodes(*target.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
     {
-        return typed_walk.run(target, index, decisions, result, stopped, pin);
+        return typed_walk.run(target, index, decisions, result, stopped, pin, source_hint, overshoot);
     });
 }
-// Try live compact entries and bounded typed ingress paths while preserving packed reservations.
-// Called by TraceRouteBackward::run() and moveTrunkSink().
+// Try live compact entries and typed ingress paths within the supplied trace corridor and packed reservations.
+// Called by TraceRouteBackward::run(), moveTrunkSink() and RouteDesign::routeFanoutConnection().
 
 // Visit the exact incoming physical arcs used by reverse tracing.
 // Called by RouteEndpoints::TerminalSearch::enter() and RouteDesign::repairTaskGapsImpl(), with calls in

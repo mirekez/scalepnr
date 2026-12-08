@@ -1069,7 +1069,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
     else
         docking->visitBackwardTerminals(target, pins, source_hint, index, decisions,
                                        result, stopped, grounding_expansions,
-                                       reserved_terminal_joints, visit);
+                                       reserved_terminal_joints, visit, &overshoot);
     charge_grounding();
     if (!result.success && moving_work_left && *moving_work_left == 0)
         result.expansion_limit_reached = true;
