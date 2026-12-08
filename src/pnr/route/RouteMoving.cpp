@@ -2912,7 +2912,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         retained_disconnected,
         disconnected,
     };
-    const auto check_placed_grounding = [&](const Tile *held_source = nullptr)
+    const auto check_placed_grounding = [&](const Tile *held_source = nullptr,
+                                            bool free_only = false)
     {
         auto &device = fpga::Device::current();
         auto index = router.backwardResolveIndex(sink_aim,
@@ -3039,7 +3040,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         connection_event(std::format(
             "CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding net=\"{}\" anchors={} expanded={}",
             task.net_name, anchors.size(), visited.size()));
-        if (source_reachable || router.route_preemption_enabled)
+        if (source_reachable || (!free_only && router.route_preemption_enabled))
             return PlacedGrounding::retained_disconnected;
         connection_event(std::format(
             "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding net=\"{}\"",
@@ -3105,21 +3106,35 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix;
     const auto retained_phase = retained_landing_only ? "retained_landing" :
         probe_nearby_retained ? "retained_nearby" : "retained_tree";
+    const bool reconnecting_moved_input = !task.fanout &&
+        forward_probe == MovingForwardProbe::after_placed_driver_probe &&
+        router.moving_input_cells.contains(movingPlacementTarget(task.to));
+    bool source_gathered = false;
+    auto placed_grounding = PlacedGrounding::may_reach_start;
+    if (reconnecting_moved_input)
+    {
+        gather_source_starts();
+        source_gathered = true;
+        placed_grounding = check_placed_grounding(nullptr, true);
+    }
     // Leave enough work to trace the driver Takeoff after the retained scan.
     const size_t takeoff_limit = protected_endpoint ? forward_expansion_limit : initial_moving_placement_states;
     const size_t driver_takeoff_allowance = task.fanout && !retained_landing_only && !anchors.empty()
         ? std::min(forward_expansion_limit / 2, takeoff_limit) : 0;
     forward_expansions_left -= driver_takeoff_allowance;
-    auto result = trace(retained_phase, anchors, prefixes,
-                        probe_nearby_retained || retained_landing_only);
+    TraceRouteForward result;
+    if (placed_grounding == PlacedGrounding::may_reach_start)
+        result = trace(retained_phase, anchors, prefixes,
+                       probe_nearby_retained || retained_landing_only);
+    else
+        try_retained_grounding_cut(result);
     if (retained_landing_only && !result.success)
         return false;
 
-    bool source_gathered = false;
     bool source_nearby_tried = false;
     size_t remote_grounding_work = 0;
-    auto placed_grounding = PlacedGrounding::may_reach_start;
-    if (probe_nearby_retained && !result.success && !result.cancelled)
+    if (probe_nearby_retained && placed_grounding == PlacedGrounding::may_reach_start &&
+        !result.success && !result.cancelled)
     {
         if (probe_nearby_source)
         {
@@ -3210,7 +3225,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // A bounded placed probe can trace past the first JUMP using its reserved work.
     const bool immediate_source_only = retained_limit_reached && !driver_takeoff_allowance &&
                                        !sink_held_by_parent && !protected_endpoint;
-    if (!result.success && placed_grounding != PlacedGrounding::disconnected &&
+    const bool placed_cut_available = reconnecting_moved_input &&
+        router.route_preemption_enabled && router.canCutRoutes();
+    if (!result.success && (placed_grounding != PlacedGrounding::disconnected || placed_cut_available) &&
         (!result.cancelled || retained_limit_reached || retained_grounding_exhausted) &&
         !result.timed_out &&
         !router.routeStageSearchCancelled() &&
@@ -3230,8 +3247,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const bool single_remote_held_connection = sink_held_by_parent && source_starts.size() == 1 &&
             targets.size() == 1 && !withinSearchWindow(std::get<0>(source_starts.front())->coord,
                                                        targets.front()->coord, ROUTE_DIRECTION_SWITCH_DISTANCE);
-        const bool free_source_disconnected = single_remote_held_connection && docking_expansions &&
-            check_placed_grounding(std::get<0>(source_starts.front())) == PlacedGrounding::disconnected;
+        const bool free_source_disconnected = placed_grounding == PlacedGrounding::disconnected ||
+            (single_remote_held_connection && docking_expansions &&
+             check_placed_grounding(std::get<0>(source_starts.front())) == PlacedGrounding::disconnected);
         // A spent retained search cannot cancel the driver's reserved occupied Takeoff.
         if (free_source_disconnected)
             result = {};
