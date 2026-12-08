@@ -247,6 +247,7 @@ on each axis. A path outside that allowance can move closer or keep that
 coordinate while using the other axis.
 
 Fixed-endpoint Fanout branches reverse search within five Tiles of the mapped sink.
+Grounding keeps the selected Forward branch as the origin for its overshoot checks.
 Grounding probes share one expansion allowance across the candidate branch
 points in a Fanout attempt. Each fixed-endpoint approach can spend up to one
 hop's expansion allowance. The scheduled Fanouts stage tries up to 64
