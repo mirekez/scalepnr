@@ -199,7 +199,8 @@ struct TraceRouteForward
     // A marked exit remains a candidate only for an eligible next-hop endpoint.
     // Called by TraceRouteForward::next().
     // A jump may reach different Tiles and only one may admit the requested terminal.
-    bool canFinishJump(fpga::Tile &tile, int src, fpga::Coord aim) const;
+    bool canFinishJump(fpga::Tile &tile, int src, fpga::Coord aim,
+                       RouteSearchBudget *placement_budget) const;
 
     // Failure replay can read the marks that were visible to the original walk.
     // Called by TraceRouteForward::next().

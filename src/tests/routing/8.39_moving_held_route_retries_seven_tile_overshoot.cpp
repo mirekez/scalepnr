@@ -5,7 +5,7 @@ namespace routing_engines
 namespace
 {
 
-void checkRouteOvershoot(int detour, bool expected, bool hold_driver = true)
+void checkRouteOvershoot(int detour, bool expected, bool hold_driver = true, bool held_by_parent = false)
 {
     Mesh mesh;
     constexpr Coord driver{8, 1}, sink{8, 8};
@@ -27,11 +27,13 @@ void checkRouteOvershoot(int detour, bool expected, bool hold_driver = true)
     const auto driver_pos = task.from->pos;
     const auto sink_pos = task.to->pos;
     std::string reason;
+    pnr::RouteDesign::MovingConnectionFailure parent;
     const bool complete = router.routeWithDriverMoving(
-        task, nullptr, &reason, nullptr, nullptr, nullptr, nullptr, hold_driver);
+        task, nullptr, &reason, nullptr, nullptr, nullptr, held_by_parent ? &parent : nullptr,
+        hold_driver && !held_by_parent);
     require(complete == expected && router.routeTaskIsComplete(task) == expected,
-            std::format("route with {} Tiles of overshoot and hold_driver={} returned {}: {}",
-                        detour, hold_driver, complete, reason));
+            std::format("route with {} Tiles of overshoot, hold_driver={} and held_by_parent={} returned {}: {}",
+                        detour, hold_driver, held_by_parent, complete, reason));
     if (expected)
         expectPath(mesh.route(task), path);
     require(task.from->coord == driver && task.to->coord == sink &&
@@ -41,7 +43,7 @@ void checkRouteOvershoot(int detour, bool expected, bool hold_driver = true)
     mesh.audit();
 }
 // Check that a lateral detour routes at the existing sites and owns each JUMP.
-// Called by case839() for held endpoints and a driver eligible for relocation.
+// Called by case839() for explicit holds, a parent hold and a relocatable driver.
 
 void checkFreeDetourBeforeOccupiedTakeoff()
 {
@@ -84,6 +86,7 @@ void case839()
     checkFreeDetourBeforeOccupiedTakeoff();
     checkRouteOvershoot(5, true, false);
     checkRouteOvershoot(7, true, false);
+    checkRouteOvershoot(7, true, true, true);
 }
 // Check the seven-Tile retry and its priority over occupied Takeoff.
 // Called by runRoutingEngineRegression() for 8.39_moving_held_route_retries_seven_tile_overshoot.

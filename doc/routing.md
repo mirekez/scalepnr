@@ -67,6 +67,8 @@ already reached by the first direction.
   If a held connection fails within five Tiles of overshoot and the trace
   encountered a JUMP that fits within seven, try one free search with
   seven Tiles of overshoot before trying occupied Takeoff or Grounding.
+  Apply the same held Takeoff allowance when the driver is fixed and the
+  enclosing move holds the sink in place.
   Before a deep driver relocation scan, give the current mapped driver a
   bounded free search if it has a direct Takeoff that fits seven Tiles.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
@@ -100,6 +102,9 @@ already reached by the first direction.
   in Moving destinations apply this allowance to both mapped driver LOCALs
   and retained partial routes. Keep part of the retained allowance for the
   occupied Grounding proof in both Trunk contexts.
+  For an occupied Grounding, retry the retained DSTs within seven Tiles
+  when the first reverse proof excluded a free JUMP at that limit.
+  The retry uses the work left in the original Grounding allowance.
   After the immediate Grounding scan, give each start an initial allowance
   divided across its first landings before the full pass, both when selecting
   a sink placement and when retracing it.
@@ -142,6 +147,9 @@ already reached by the first direction.
   Try up to eight JUMPs from each retained origin before deepening the
   replacement search under the same deadline. Use the physical JUMP spans
   to skip origins that cannot reach the sink within that depth.
+  A retained DST on a different Tile from the input may retry within seven
+  Tiles of overshoot if the ordinary proof excluded a free JUMP at that limit.
+  Both corridors share the replacement deadline.
   Try another LOCAL or JOINT chain to the same SRC only when the failed
   continuation entered that Crossbar again within its visit limit.
 
@@ -149,6 +157,7 @@ A recursive search frame owns its active path marks. Allow three visits to
 a Tile on one candidate path. The forward and reverse directions share the
 visit count at their join. Each root starts its own search timer. The caller
 suspends its timer while a nested search or placement probe is active.
+This includes the packing eligibility check at a reached or marked landing.
 A search timeout raises a routing failure while its connection is on the
 call stack. A branch that runs low on stack space returns to its caller, which
 can then try shorter paths. A shortened deadend proof leaves the node eligible

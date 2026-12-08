@@ -2758,6 +2758,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     trace.retained_anchors = &retained;
                     trace.engine = RouteSearchEngine::backward_join;
                     trace.moving_work_left = &docking_expansions;
+                    bool wider_landing_seen = false;
+                    trace.overshoot.wider_landing_seen = &wider_landing_seen;
                     const auto nearest = std::ranges::min_element(retained, {}, [&](const auto &landing)
                     { return routeDistance(landing.first.first->coord, target->coord); });
                     std::vector<std::vector<Wire>> refused;
@@ -2783,12 +2785,21 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                 index, decisions, &ingress, reserved, nullptr);
                             if (decisions)
                                 *decisions << "RETAINED_GROUNDING_REVERSE dst=" << entry.dst
+                                           << " overshoot=" << trace.overshoot.tiles
                                            << " expanded=" << suffix.expanded
                                            << " incoming=" << suffix.incoming_edges
                                            << " joined=" << suffix.completed_from_anchor << '\n';
                         }
                         if (!suffix.success || !suffix.completed_from_anchor || suffix.fragments.empty())
+                        {
+                            if (trace.overshoot.tiles == route_overshoot_tiles && wider_landing_seen)
+                            {
+                                trace.overshoot.tiles = held_route_overshoot_tiles;
+                                trace.overshoot.wider_landing_seen = nullptr;
+                                continue;
+                            }
                             break;
+                        }
                         const auto original_pin = suffix.fragments.back();
                         suffix.fragments.back() = endpoint(*target, pin);
                         if (claim_grounding(suffix.anchor_id, std::move(suffix.fragments),
@@ -8772,7 +8783,7 @@ bool RouteDesign::driverMoving(
     const bool retrying_parent_placement = !recursive_input_failure.empty();
     const bool can_move_sink = allow_sink_move && !active_driver && !retrying_parent_placement;
     bool rejected_grounding_scan_exhausted = false;
-    const size_t occupied_takeoff_allowance = fixed_endpoints && route_preemption_enabled
+    const size_t occupied_takeoff_allowance = route_preemption_enabled
         ? moving_trace_budget : 0;
     size_t held_takeoff_work_left = moving_trace_budget + occupied_takeoff_allowance;
     std::vector<std::vector<Wire>> rejected_routes;
@@ -8798,12 +8809,6 @@ bool RouteDesign::driverMoving(
     };
     // Skip only the exact path whose Takeoff and Grounding could not be granted together.
     // Called by traceBackwardToTakeoff() during a retry from the same placed driver.
-    const auto stop_backward = [&]
-    {
-        return routeStageSearchCancelled() || (fixed_endpoints && held_takeoff_work_left == 0);
-    };
-    // Stop an exhausted held proof so the caller can try a different enclosing placement.
-    // Called by search_trunk() before retrying and by its recursive routing searches.
     struct TrunkScanWork
     {
         size_t free = moving_trunk_scan_budget;
@@ -8851,6 +8856,13 @@ bool RouteDesign::driverMoving(
         {
             return member->outline.fixed;
         });
+        const bool held_placement = fixed_endpoints || (fixed_driver && !can_move_sink);
+        const auto stop_backward = [&]
+        {
+            return routeStageSearchCancelled() || (held_placement && held_takeoff_work_left == 0);
+        };
+        // Stop an exhausted held proof so the caller can try a different enclosing placement.
+        // Called by search_trunk() and the placement retries in driverMoving().
 
         Tile *old_tile = &*source->tile;
         Coord old_coord = old_tile->coord;
@@ -9563,7 +9575,7 @@ bool RouteDesign::driverMoving(
                     };
                     const RouteOvershoot overshoot{
                         .tiles = wider_held_route ? held_route_overshoot_tiles : route_overshoot_tiles,
-                        .wider_landing_seen = fixed_endpoints && !wider_held_route
+                        .wider_landing_seen = held_placement && !wider_held_route
                             ? &wider_landing_seen : nullptr,
                         .held_sink = wider_held_route ? std::optional{target_tile->coord} : std::nullopt};
                     const auto mapped_takeoffs = placed_only
@@ -9594,7 +9606,7 @@ bool RouteDesign::driverMoving(
                         { return !placed_only && !candidate_positions(tile).empty(); },
                         RouteSearchEngine::moving_trunk, std::move(blocked), takeoffs,
                         std::move(fixed_preemption), grounding, reserved,
-                        fixed_endpoints && !wider_held_route ? &held_takeoff_work_left : nullptr,
+                        held_placement && !wider_held_route ? &held_takeoff_work_left : nullptr,
                         rejected_routes.empty() ? TakeoffPathAccept{} : accept_new_route,
                         &work_left, fixed_driver_position, overshoot);
                     scan_work -= work_limit - work_left;
@@ -9634,7 +9646,7 @@ bool RouteDesign::driverMoving(
                                           BackwardTakeoffChoice &choice)
                     { return placement_probe(tile, src, choice, &landing, dst, !fixed_placement); };
                 // Keep part of the held proof's allowance for the occupied Takeoff pass.
-                const size_t occupied_takeoff_reserve = fixed_endpoints && route_preemption_enabled && !blocked_current
+                const size_t occupied_takeoff_reserve = held_placement && route_preemption_enabled && !blocked_current
                     ? held_takeoff_work_left / 2 : 0;
                 held_takeoff_work_left -= occupied_takeoff_reserve;
                 // Test both free corridors at the mapped driver before exploring relocations.
@@ -9696,7 +9708,7 @@ bool RouteDesign::driverMoving(
                     return true;
 
                 // Try a free wider corridor before proving replacements for occupied resources.
-                if (fixed_endpoints && !fixed_placement && !backward_route.success &&
+                if (held_placement && !fixed_placement && !backward_route.success &&
                     wider_landing_seen && !fixed_takeoffs.empty() && free_scan_work &&
                     !routeStageSearchCancelled())
                 {
@@ -9879,7 +9891,7 @@ bool RouteDesign::driverMoving(
                 return fail(
                     "source routing cancelled before selecting Takeoff");
             }
-            if (fixed_endpoints && held_takeoff_work_left == 0)
+            if (held_placement && held_takeoff_work_left == 0)
                 return fail("held trunk exhausted its shared Takeoff allowance");
             if (trunk_scan_limit_reached)
                 return fail("backward trunk exhausted its placement scan allowance");
@@ -10094,7 +10106,7 @@ bool RouteDesign::driverMoving(
                 if (replacement_rejected && (fixed_endpoints || !can_move_sink) && !stop_backward())
                 {
                     reject_current_route();
-                    if (fixed_endpoints)
+                    if (held_placement)
                         --held_takeoff_work_left;
                     continue;
                 }

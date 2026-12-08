@@ -460,14 +460,15 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
 // Called by TraceRouteBackward::next() at the direction switch and while checking direct predecessors.
 // A fixed endpoint can expose different output LOCALs on several routing Tiles.
 
-bool TraceRouteBackward::RetainedBounds::narrow(fpga::Coord reached, fpga::Coord sink)
+bool TraceRouteBackward::RetainedBounds::narrow(fpga::Coord reached, fpga::Coord sink,
+                                               int overshoot_tiles)
 {
-    const auto axis = [](int reached, int sink, int &lowest, int &highest)
+    const auto axis = [overshoot_tiles](int reached, int sink, int &lowest, int &highest)
     {
-        if (reached > sink + route_overshoot_tiles)
-            lowest = std::max(lowest, reached - route_overshoot_tiles);
-        else if (reached < sink - route_overshoot_tiles)
-            highest = std::min(highest, reached + route_overshoot_tiles);
+        if (reached > sink + overshoot_tiles)
+            lowest = std::max(lowest, reached - overshoot_tiles);
+        else if (reached < sink - overshoot_tiles)
+            highest = std::min(highest, reached + overshoot_tiles);
         return lowest <= highest;
     };
     // Limit one coordinate to anchors whose forward corridor includes the reached Tile.
@@ -475,7 +476,7 @@ bool TraceRouteBackward::RetainedBounds::narrow(fpga::Coord reached, fpga::Coord
     return axis(reached.x, sink.x, lowest.x, highest.x) &&
            axis(reached.y, sink.y, lowest.y, highest.y);
 }
-// Narrow the possible retained origins after adding one predecessor Tile.
+// Narrow the retained origins to those that can include the predecessor within the current overshoot.
 // Called before TraceRouteBackward::next() opens a retained predecessor's Crossbar.
 
 bool TraceRouteBackward::RetainedBounds::contains(fpga::Coord anchor) const
@@ -642,9 +643,21 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             if (retained_bounds)
             {
                 predecessor_bounds = *retained_bounds;
-                if (jumpOvershootsTarget(tile.coord, arrival_tile.coord, ingress.tile->coord) ||
-                    !predecessor_bounds.narrow(tile.coord, ingress.tile->coord))
+                const auto reaches_origin = [&](RetainedBounds &bounds, int allowance)
                 {
+                    return !jumpOvershootsTarget(tile.coord, arrival_tile.coord, ingress.tile->coord, allowance) &&
+                           bounds.narrow(tile.coord, ingress.tile->coord, allowance);
+                };
+                // Check the new JUMP and its remaining retained origins under one overshoot bound.
+                // Called for the active corridor and an eligible retry in next().
+                if (!reaches_origin(predecessor_bounds, overshoot.tiles))
+                {
+                    if (overshoot.wider_landing_seen && !*overshoot.wider_landing_seen &&
+                        !tile.cb.src_busy.nodes.testBit(source->src))
+                    {
+                        auto wider_bounds = *retained_bounds;
+                        *overshoot.wider_landing_seen = reaches_origin(wider_bounds, held_route_overshoot_tiles);
+                    }
                     if (decisions)
                         *decisions << "RETAINED_BACKWARD_OVERSHOOT tile=(" << tile.coord.x << ','
                                    << tile.coord.y << ") src=" << source->src << '\n';

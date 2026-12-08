@@ -32,18 +32,18 @@ constexpr int ROUTE_POS_SOURCE = 0;
 constexpr int ROUTE_POS_TRANSIT = 1;
 constexpr int ROUTE_POS_FORK = 2;
 
-// Check whether a marked jump can finish at this mapped or placeable endpoint.
-// Called by TraceRouteForward::canFinishJump() and TraceRouteForward::next().
 bool canGroundMarkedLanding(const RouteEndpoints &docking, fpga::Tile &tile,
-                            fpga::Coord aim)
+                            fpga::Coord aim, RouteSearchBudget *placement_budget)
 {
     if (!docking.terminal_tiles.empty())
         return std::ranges::find(docking.terminal_tiles, &tile) !=
                docking.terminal_tiles.end();
     if (docking.sink)
-        return docking.canPlaceIn(tile);
+        return docking.canPlaceIn(tile, placement_budget);
     return isDestinationRouteTile(tile, aim);
 }
+// Check whether a marked JUMP can Ground at a mapped or placeable endpoint.
+// Called by TraceRouteForward::canFinishJump() and TraceRouteForward::next().
 
 } // namespace
 
@@ -68,22 +68,22 @@ bool TraceRouteForward::isDeadend(fpga::Tile &tile, int src,
     return true;
 }
 
-// Keep a marked jump when at least one physical landing can finish Grounding.
-// Called by TraceRouteForward::next().
-// A jump may reach different Tiles and only one may admit the requested terminal.
 bool TraceRouteForward::canFinishJump(fpga::Tile &tile, int src,
-                                      fpga::Coord aim) const
+                                      fpga::Coord aim, RouteSearchBudget *placement_budget) const
 {
     fpga::Device::JumpTargetCursor cursor;
     fpga::TileJumpTarget target;
     while (fpga::Device::current().nextJumpTarget(tile, src, cursor, target))
     {
-        if (target.tile && canGroundMarkedLanding(*docking, *target.tile, aim))
+        if (target.tile && canGroundMarkedLanding(*docking, *target.tile, aim, placement_budget))
             return true;
     }
 
     return false;
 }
+// Keep a marked JUMP if any resolved landing can finish the connection.
+// Called by TraceRouteForward::next().
+// Each physical landing can lead to a different Crossbar and packing result.
 
 // Mark the SRC as a dead end after exhausting the eligible continuations at every landing.
 // Called by TraceRouteForward::recordDeadend(), with calls in fanout_gap_replay.cpp.
@@ -475,7 +475,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
     // RouteEndpoints owns terminal enumeration; this call owns only one Tile hop.
     const bool terminal_within_bounds = !placement_bounds || placement_bounds->contains(tile.coord);
     if (diagnostic && terminal_within_bounds &&
-        ((type == fpga::CB_NODE_DST && docking->canProbeSink(tile)) ||
+        ((type == fpga::CB_NODE_DST && docking->canProbeSink(tile, net_budget)) ||
          (type == fpga::CB_NODE_LOCAL && docking->hasLocalTerminal() &&
           !tile.cb.local_busy.nodes.testBit(arrival))))
         diagnostic->before_probe(type, docking->hasLocalTerminal());
@@ -558,11 +558,12 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
          std::ranges::find(docking->terminal_tiles, &tile) != docking->terminal_tiles.end());
     if (diagnostic)
         diagnostic->busy_exits(cursor, tile, masks.sources, -1, *this);
+    auto *placement_budget = docking->sink_probe_runs_nested_work ? net_budget : nullptr;
     const auto follow_jump = [&](int src, const CrossbarPath *path, size_t limit, bool &pass_cutoff,
                                  size_t branch_end, bool exact_join_only = false)
     {
         const bool marked = markedForTransit(tile, src);
-        if (marked && !canFinishJump(tile, src, aim))
+        if (marked && !canFinishJump(tile, src, aim, placement_budget))
         {
             ++failure_cache_hits;
             return false;
@@ -591,7 +592,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                 continue;
             if ((terminal_only && target.tile != &tile) ||
                 (check_overshoot && overshoot.rejects(start, tile.coord, target.tile->coord, destination)) ||
-                (marked && !canGroundMarkedLanding(*docking, *target.tile, aim)))
+                (marked && !canGroundMarkedLanding(*docking, *target.tile, aim, placement_budget)))
                 continue;
             if (takeoff_distances && takeoff_distances->minimum(
                     {target.tile->coord.x, target.tile->coord.y, target.dst_node}) > limit - depth)
@@ -843,7 +844,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Trace angle-ranked exits, sharing shallow work at the first arrival and keeping direct exits into mapped sinks.
+// Trace angle-ranked exits, sharing shallow work at the first arrival and timing Moving packing separately.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.

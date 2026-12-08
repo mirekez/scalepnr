@@ -4,11 +4,11 @@
 namespace routing_engines
 {
 
-void case768()
+static void checkRetainedGrounding(bool seven_tiles)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
-    Mesh mesh(20, 12);
+    Mesh mesh(24, 12);
     constexpr Coord driver{3, 6}, anchor{7, 7}, sink{14, 8};
     constexpr Coord first_relay{10, 7}, last_relay{11, 8};
     constexpr Coord owner_source{10, 5}, owner_anchor{11, 5}, bypass{13, 6};
@@ -51,9 +51,21 @@ void case768()
     arrival.owns_from = false;
     const Route prefix{mesh.pin(driver, output_local, true), departure, arrival};
     Route expected = prefix;
-    expected.push_back(mesh.jump(anchor, first_relay, landing_node));
-    expected.push_back(mesh.jump(first_relay, last_relay, landing_node));
-    expected.push_back(mesh.jump(last_relay, sink, landing_node, terminal));
+    if (seven_tiles)
+    {
+        constexpr Coord near_relay{13, 7}, far_relay{19, 7}, corridor_edge{21, 7}, return_tile{21, 8};
+        expected.push_back(mesh.jump(anchor, near_relay, landing_node));
+        expected.push_back(mesh.jump(near_relay, far_relay, landing_node));
+        expected.push_back(mesh.jump(far_relay, corridor_edge, landing_node));
+        expected.push_back(mesh.jump(corridor_edge, return_tile, landing_node));
+        expected.push_back(mesh.jump(return_tile, sink, landing_node, terminal));
+    }
+    else
+    {
+        expected.push_back(mesh.jump(anchor, first_relay, landing_node));
+        expected.push_back(mesh.jump(first_relay, last_relay, landing_node));
+        expected.push_back(mesh.jump(last_relay, sink, landing_node, terminal));
+    }
     ground_through_pair(expected, terminal, input_local);
 
     auto &owner = mesh.cell(owner_source, "owner_source", {{"O", true}});
@@ -92,6 +104,14 @@ void case768()
     mesh.audit();
 }
 // Finish a nested Moving Trunk through its retained arrival and replace one occupied Grounding.
+// Called by case768() with the three-JUMP suffix and the seven-Tile detour.
+
+void case768()
+{
+    checkRetainedGrounding(false);
+    checkRetainedGrounding(true);
+}
+// Test occupied Grounding with ordinary and seven-Tile retained approaches.
 // Called by runRoutingEngineRegression() for 7.68_moving_nested_trunk_uses_occupied_grounding.
 
 } // namespace routing_engines
