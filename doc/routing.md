@@ -119,6 +119,10 @@ already reached by the first direction.
   For an occupied Grounding, retry the retained DSTs within seven Tiles
   when the first reverse proof excluded a free JUMP at that limit.
   The retry uses the work left in the original Grounding allowance.
+  A retained DST on the sink Crossbar can reach a different Grounding
+  DST on that Crossbar through a free detour. After the immediate checks,
+  try five Tiles and then seven if a free JUMP requires the extra room.
+  Both passes share up to 8,000 states from the existing Grounding allowance.
   Before the long Forward search, a held trunk without a retained branch
   can spend its reserved occupied Takeoff work on a free arrival through
   an occupied Grounding JOINT. Lease the JOINT after proving the request
@@ -465,6 +469,8 @@ placement starts new allowances because it exposes different Grounding.
 Recursive work can complete queued tasks, so dispatch checks live completion rather than trusting an old queue entry.
 An active routing call can prepare a route plan, apply it, and retry a placement.
 Any unfinished connection it hands off goes directly to the next routing stage or throws failed routing.
+The Moving dispatcher finishes each connection before taking the next one.
+If it returns with an unfinished connection, the scheduler reports the failure immediately.
 
 **Routing failures.** A soft failure sends only the failed Basic trunk or Fanout
 suffix to its designated Moving stage. The current stage keeps trying its other
