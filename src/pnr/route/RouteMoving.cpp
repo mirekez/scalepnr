@@ -2869,6 +2869,44 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     backward.max_expansions = remaining;
                     suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr, reserved, nullptr, hop_limit);
                 }
+                if (nearby_detour && retry_with_overshoot && !suffix.success && remaining)
+                {
+                    // The reverse probe already checked the short return. Follow
+                    // the nearby retained starts through the wider corridor.
+                    const std::array<fpga::Tile *, 1> terminal_tiles{tile};
+                    RouteEndpoints endpoint_search{probe_terminal, local_probe};
+                    endpoint_search.terminal_tiles = terminal_tiles;
+                    endpoint_search.search_cancel = &stop_trace;
+                    TraceRouteForward forward;
+                    forward.docking = &endpoint_search;
+                    forward.engine = RouteSearchEngine::moving_destination;
+                    forward.overshoot = {.tiles = held_route_overshoot_tiles};
+                    constexpr size_t wider_return_hops = 5;
+                    forward.max_hops = wider_return_hops;
+                    for (size_t i = 0; i < anchors.size() && remaining && !stop_trace(); ++i)
+                    {
+                        const auto [anchor, node, type] = anchors[i];
+                        if (!eligible(anchors[i]) ||
+                            !withinSearchWindow(anchor->coord, tile->coord,
+                                                fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
+                            continue;
+                        forward.max_expansions = forward_expansion_limit
+                            ? std::min(remaining, forward_expansions_left) : remaining;
+                        if (forward.max_expansions == 0)
+                            break;
+                        const bool found = forward.run(anchor, type, node, tile->coord, prefixes[i].second);
+                        remaining -= std::min(remaining, forward.expansions_used);
+                        charge_forward_work(forward.expansions_used);
+                        if (found)
+                        {
+                            suffix.success = suffix.completed_from_anchor = true;
+                            suffix.anchor_id = i;
+                            suffix.fragments = std::move(forward.fragments);
+                            break;
+                        }
+                    }
+                    suffix.expanded = allowance - remaining;
+                }
                 docking_expansions -= allowance - remaining;
                 connection_event(std::format(
                     "CONNECTION_END phase={} net=\"{}\" states_used={} wider_retry={} success={}",
@@ -2899,8 +2937,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         return false;
     };
-    // Rejoin a retained DST through free Grounding with bounded return and approach searches.
-    // Called after immediate branch and driver checks and after a nearby Forward attempt.
+    // Join a retained DST through free Grounding, including a wider Forward return when needed.
+    // Called by traceMovingConnection() in its nearby, same-Crossbar and remote branch checks.
 
     const auto has_near_and_remote_anchors = [&]
     {
