@@ -527,6 +527,9 @@ placement starts new allowances because it exposes different Grounding.
 When the free Grounding check has ruled out every physical ingress, other
 free traces with the same sink and leases can skip that check. An incomplete
 check leaves those traces eligible. Occupied Grounding uses its own proof.
+For a moved input with a retained prefix, check the placed component before
+continuing from the old tip. A completed disconnection check leaves the
+immediate and occupied approaches available before trying driver relocation.
 
 ### Work and failure
 

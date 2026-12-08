@@ -1176,6 +1176,10 @@ void deduplicateRouteTasks(std::vector<RouteDesign::RouteTask> &tasks);
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim = true,
                            MovingForwardProbe probe = MovingForwardProbe::normal);
+// Check a moved input before its retained tip starts a full continuation.
+// Called by RouteDesign::routeNetTaskImpl() for inputs held at their new placement.
+std::optional<bool> traceMovingInputBeforeContinuation(RouteDesign &router,
+    RouteDesign::RouteTask &task, MovingForwardProbe probe);
 class TaskCongestionDiagnostic
 {
   public:

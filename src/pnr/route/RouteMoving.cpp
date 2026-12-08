@@ -1570,9 +1570,9 @@ static bool shortTakeoffCanReachGrounding(const RouteDesign &router,
 static bool probeHeldTrunkGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
 
 // Finish a placed Moving connection from a retained branch or the mapped driver LOCAL.
-// Called by RouteDesign::routeNetTaskImpl(), RouteDesign::routeFanoutConnection() and sinkMoving().
-bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
-                           bool allow_complete_victim, MovingForwardProbe forward_probe)
+// Called by traceMovingConnection() and traceMovingInputBeforeContinuation().
+static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTask &task,
+    bool allow_complete_victim, MovingForwardProbe forward_probe, bool *disconnected_placement)
 {
     if (!(router.moving_stage || router.moving_trunks_stage ||
           !router.moving_input_cells.empty()) ||
@@ -2919,7 +2919,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         auto index = router.backwardResolveIndex(sink_aim,
             std::max(device.size_width, device.size_height));
         absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int, bool>> visited;
-        const size_t limit = std::min(docking_expansions, full_search_states_per_hop);
+        const size_t limit = std::min(docking_expansions, disconnected_placement
+            ? fixed_trace_budget : full_search_states_per_hop);
         constexpr int margin = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE + held_route_overshoot_tiles;
         RoutePlacementBounds corridor{sink_aim, sink_aim};
         const auto include_in_corridor = [&](Coord at)
@@ -3118,6 +3119,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         gather_source_starts();
         source_gathered = true;
         placed_grounding = check_placed_grounding(nullptr, true);
+    }
+    if (disconnected_placement)
+    {
+        *disconnected_placement = placed_grounding == PlacedGrounding::disconnected;
+        if (!*disconnected_placement)
+            return false;
     }
     const bool nearby_moved_input = reconnecting_moved_input && !anchors.empty() &&
         std::ranges::any_of(source_starts, [&](const auto &start)
@@ -3435,6 +3442,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     router.fanout_branch_indexes.clear();
     return true;
 }
+bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
+                           bool allow_complete_victim, MovingForwardProbe probe)
+{
+    return traceMovingConnectionImpl(router, task, allow_complete_victim, probe, nullptr);
+}
 // Finish a placed Moving connection and preserve Grounding work for alternate approaches.
 // Called by RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
 // and RouteDesign::routeTaskOrFail().
@@ -3458,6 +3470,19 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 8.16_moving_trunks_try_takeoff_after_expensive_landing.cpp, 8.24_moving_grounds_occupied_takeoff_before_typed_chains.cpp,
 // 8.32_moving_remote_trunk_leaves_work_for_driver_move.cpp, 8.34_moving_bounds_remote_nested_input_probe.cpp,
 // 8.51_moving_checks_direct_takeoff_for_nearby_input.cpp and 9.1_const_preemption_replacement.cpp.
+
+std::optional<bool> traceMovingInputBeforeContinuation(RouteDesign &router,
+    RouteDesign::RouteTask &task, MovingForwardProbe probe)
+{
+    bool disconnected_placement = false;
+    if (traceMovingConnectionImpl(router, task, true, probe, &disconnected_placement))
+        return true;
+    if (disconnected_placement)
+        return false;
+    return std::nullopt;
+}
+// Finish immediate or occupied approaches after ruling out a free continuation.
+// Called by RouteDesign::routeNetTaskImpl(); an inconclusive check leaves the ordinary continuation available.
 
 // An admitted connection cannot disappear merely because its placement is missing.
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving() and RouteDesign::driverMoving().
