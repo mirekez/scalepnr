@@ -11087,7 +11087,49 @@ bool RouteDesign::driverMoving(
         }
 
         route_first_states.clear();
-        if (!search_trunk(true, cluster))
+        const auto lease_direct_placement_route = [&]
+        {
+            const auto &route = backward_route.fragments;
+            if (route.size() != 3 || occupied_grounding || backward_route.takeoff_needs_preemption ||
+                routeStageSearchCancelled())
+                return false;
+            const auto &takeoff = route.front();
+            const auto &grounding = route[1];
+            const auto &pin = route.back();
+            if (takeoff.type != Wire::WIRE_CROSSBAR || takeoff.pos != ROUTE_POS_SOURCE ||
+                takeoff.jump < 0 || takeoff.from == takeoff.to ||
+                grounding.type != Wire::WIRE_CROSSBAR || grounding.jump >= 0 ||
+                takeoff.to != grounding.from || grounding.from != grounding.to ||
+                grounding.local != takeoff.dst || pin.type != Wire::WIRE_TILE_PIN ||
+                pin.from != grounding.from)
+                return false;
+
+            auto *driver_crossbar = fpga->getTile(takeoff.from.x, takeoff.from.y);
+            auto *sink_crossbar = fpga->getTile(pin.from.x, pin.from.y);
+            if (!driver_crossbar || !sink_crossbar ||
+                !routeTileEndpointNodes(*driver_crossbar, *task.from, task.from_port, true).testBit(takeoff.local) ||
+                !routeTileInputNodes(*sink_crossbar, *task.to, task.to_port).testBit(pin.local) ||
+                sourceLocalOwnedByDifferentEndpoint(*driver_crossbar, takeoff.local, *task.from,
+                                                   task.from_port, task.net) ||
+                !terminalEntryAvoidsReservedJoints(takeoff.joint, takeoff.joint2,
+                    fpga::packedInputJointReservations(*driver_crossbar)) ||
+                !terminalEntryAvoidsReservedJoints(grounding.joint, grounding.joint2,
+                    fpga::packedInputJointReservations(*sink_crossbar, task.to, task.to_port)))
+                return false;
+
+            fillTilePinEndpoint(backward_route.fragments.back(), *task.to,
+                                task.to_port, fpga::TILE_PIN_INPUT);
+            if (!lease_trunk(cluster))
+                return false;
+            PNR_LOG1("ROUT", "Moving driver revalidated direct placement route: net='{}', source=({},{})/{}, "
+                     "takeoff={} grounding={}", task.net_name, selected_resource->coord.x,
+                     selected_resource->coord.y, selected_pos, takeoff.jump, grounding.local);
+            return true;
+        };
+        // Lease a direct placement route after verifying its endpoint mappings and live resources.
+        // Called by driverMoving() before retracing from the selected placement.
+        bool leased = lease_direct_placement_route();
+        if (!leased && !search_trunk(true, cluster))
         {
             if (!route_stage_failed)
                 rollback_route_first_move();
@@ -11101,8 +11143,7 @@ bool RouteDesign::driverMoving(
             rejected_grounding_cuts.clear();
             continue;
         }
-        bool leased = false;
-        do
+        while (!leased)
         {
             PNR_LOG1("ROUT",
                      "Moving driver fixed route: net='{}', placement_fragments={}, routed_fragments={}",
@@ -11115,7 +11156,9 @@ bool RouteDesign::driverMoving(
             if (leased || !replacement_rejected || can_move_sink || stop_backward())
                 break;
             reject_current_route();
-        } while (search_trunk(true, cluster));
+            if (!search_trunk(true, cluster))
+                break;
+        }
 
         if (!leased)
         {
@@ -11178,7 +11221,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Connect the placed driver locally or trace backward to a Takeoff using free or occupied Grounding.
+// Route a placed or relocated driver using live endpoint mappings, Grounding and Takeoff leases.
 // Called by RouteDesign::routeWithDriverMoving() and probeHeldTrunkGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

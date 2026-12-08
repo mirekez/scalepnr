@@ -912,12 +912,14 @@ starts.
 4. Select the placement attempt before routing its other inputs. Retire routes
    whose endpoints change: moving a physical driver invalidates its source
    trees; moving an input invalidates its private suffix, preserving shared
-   trunks and surviving branches. After moving the cluster, try short fixed
-   searches with the direction switch and the placement search's original
-   heading before a deeper scan. Both use the same Grounding allowance.
-   Install the proved trunk in source-to-sink order. Queue former sinks of the same driver port
-   for Fanouts from the new trunk. Prove all displaced transit routes before the
-   selected Takeoff or Grounding claims their resources.
+   trunks and surviving branches. After moving the cluster, revalidate a
+   free one-JUMP route against the published endpoint mappings and leases.
+   Other routes use short fixed searches with the direction switch and the
+   placement search's original heading before a deeper scan. Both searches
+   use the same Grounding allowance. Install the proved trunk in source-to-sink
+   order and reconnect former sinks from the new trunk in the active request.
+   Prove all displaced transit routes before the selected Takeoff or Grounding
+   claims their resources.
 5. Reconstruct every live ordinary input, including inputs without a stored
    route binding. `moveInputSources()` first skips completed bindings and can
    try normal angle-guided routing at the existing source location. When an

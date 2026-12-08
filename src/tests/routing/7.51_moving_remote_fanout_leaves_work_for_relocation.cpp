@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-static void checkRemotePlacedProbe(bool from_retained)
+static void checkRemotePlacedProbe(bool from_retained, bool expect_disconnection)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -42,15 +42,16 @@ static void checkRemotePlacedProbe(bool from_retained)
         }
     mesh.arc(corridor_end, CB_NODE_DST, track_a, CB_NODE_LOCAL, 181);
     mesh.arc(corridor_end, CB_NODE_DST, track_b, CB_NODE_LOCAL, 182);
-    for (int relay = 0; relay < 4; ++relay)
-    {
-        // Keep the backward connectivity check inconclusive in both cases.
-        const Coord remote{24 + relay % 2, 6 + relay / 2};
-        const auto incoming = mesh.jump(remote, old_sink, 187, 94 + relay, 6, true);
-        mesh.arc(old_sink, CB_NODE_DST, incoming.dst, CB_NODE_LOCAL, input_local);
-        for (int joint = 240; joint < 800; ++joint)
-            mesh.arc(remote, CB_NODE_JOINT, joint, CB_NODE_SRC, incoming.jump);
-    }
+    if (!expect_disconnection)
+        for (int relay = 0; relay < 4; ++relay)
+        {
+            // Keep the backward connectivity check inconclusive when testing Forward work.
+            const Coord remote{24 + relay % 2, 6 + relay / 2};
+            const auto incoming = mesh.jump(remote, old_sink, 187, 94 + relay, 6, true);
+            mesh.arc(old_sink, CB_NODE_DST, incoming.dst, CB_NODE_LOCAL, input_local);
+            for (int joint = 240; joint < 800; ++joint)
+                mesh.arc(remote, CB_NODE_JOINT, joint, CB_NODE_SRC, incoming.jump);
+        }
     mesh.finalize();
     mesh.store(trunk_task, trunk);
 
@@ -62,12 +63,14 @@ static void checkRemotePlacedProbe(bool from_retained)
     const auto before = work(Engine::moving_destination);
     require(!traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "the placed Fanout unexpectedly reached the isolated sink");
-    const auto phase = from_retained ? "CONNECTION_END phase=retained_tree" : "CONNECTION_END phase=source_exit";
+    const auto phase = expect_disconnection
+        ? "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding"
+        : from_retained ? "CONNECTION_END phase=retained_tree" : "CONNECTION_END phase=source_exit";
     require(std::ranges::any_of(router.failure_decisions, [&](const auto &decision)
     {
         return decision.contains(phase);
-    }), "the placed probe skipped the expected forward phase");
-    // Confirm that the placed probe reaches the expected deeper phase before checking its work.
+    }), "the placed probe used the wrong search phase for its Grounding result");
+    // Check the retained search or the conclusive free-source skip before measuring work.
     // Called by any_of() for each recorded routing decision.
     require(work(Engine::moving_destination) - before <= initial_moving_placement_states + 40,
             "the remote placed probe consumed the work needed to try relocation");
@@ -81,12 +84,13 @@ static void checkRemotePlacedProbe(bool from_retained)
     mesh.audit();
 }
 // Bound a remote driver or retained probe and complete the Fanout through sink relocation.
-// Called by case751() for the two placed probe phases.
+// Called by case751() for a proved disconnection and both deeper placed probe phases.
 
 void case751()
 {
-    checkRemotePlacedProbe(false);
-    checkRemotePlacedProbe(true);
+    checkRemotePlacedProbe(false, true);
+    checkRemotePlacedProbe(false, false);
+    checkRemotePlacedProbe(true, false);
 }
 // Verify that both kinds of remote placed probe leave work for relocation.
 // Called by runRoutingEngineRegression() for 7.51_moving_remote_fanout_leaves_work_for_relocation.
