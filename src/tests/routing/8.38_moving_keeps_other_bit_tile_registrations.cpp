@@ -46,6 +46,13 @@ void case838()
     const auto driver_path = mesh.line({input_source, source}, output_local, input_local, 3);
     const auto independent_path =
         mesh.line({other_source, input_source, other_sink}, output_local, input_local, 4);
+
+    constexpr Coord sibling_sink{2, 3};
+    auto &sibling_load = mesh.cell(sibling_sink, "sibling_input_load", {{"I0", false}});
+    mesh.net(input_driver, "O", sibling_load, "I0", "input_bus");
+    auto sibling_input = mesh.task(input_net, input_driver, sibling_load);
+    sibling_input.fanout = true;
+    mesh.line({input_source, sibling_sink}, output_local, input_local, 6);
     mesh.finalize();
     mesh.store(driver_input, driver_path);
     mesh.store(independent_input, independent_path);
@@ -53,9 +60,18 @@ void case838()
 
     auto &router = mesh.router;
     router.route_preemption_enabled = true;
+    router.fanout_stage = true;
+    require(router.routeFanoutTask(sibling_input), "could not install the sibling input Fanout");
+    router.fanout_stage = false;
+    const Route sibling_path = mesh.route(sibling_input);
+    const auto revision_before_move = routeMutationRevision();
     std::string reason;
     const bool complete = router.moveUnfinishedTrunk(task, nullptr, &reason);
     require(complete, reason);
+    const auto registration_changes = routeMutationRevision() - revision_before_move;
+    require(registration_changes <= 8,
+            "Moving repeated the Tile registration refresh for the same net (" +
+            std::to_string(registration_changes) + " changes)");
     const bool rejected_grounding = std::ranges::any_of(router.failure_decisions, [](const auto &decision)
     {
         return decision.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
@@ -67,13 +83,14 @@ void case838()
     expectPath(mesh.route(victim), owned);
     expectPath(mesh.route(driver_input), driver_path);
     expectPath(mesh.route(independent_input), independent_path);
+    expectPath(mesh.route(sibling_input), sibling_path);
     require(allNetOwnersMatch(mesh.tile(input_source), CB_NODE_SRC, independent_path[2].jump,
                 [&](const NetRouteRef &ref) { return ref.net == &input_net; }),
             "the failed move removed the untouched bus bit's owner from the Tile index");
     require(router.pending_route_todo.empty(), "a rejected move queued an existing owner");
     mesh.audit();
 }
-// Reject a driver candidate and audit both physical signals on the same RTL net.
+// Reject a driver candidate and audit registration work and leases for both physical signals on one RTL net.
 // Called by runRoutingEngineRegression() for 8.38_moving_keeps_other_bit_tile_registrations.
 
 } // namespace routing_engines
