@@ -55,6 +55,41 @@ static void checkOccupiedReverseArrival()
 // Called by case12() after checking the ordinary direct and typed reverse transit.
 // Each test JOINT requires a pair of directed arcs to the common departure SRC.
 
+static void checkEarlierIngressLimit()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{0, 4}, sink{9, 4}, isolated{9, 5};
+    constexpr int long_arrival = 70, short_arrival = 71;
+    const auto long_path = mesh.line({source, {1, 4}, {2, 4}, {3, 4}, {4, 4},
+                                      {5, 4}, {6, 4}, {7, 4}, {8, 4}});
+    mesh.jump({8, 4}, sink, landing_node, long_arrival);
+    mesh.jump(isolated, sink, output_local, short_arrival, 0, true);
+    mesh.arc(sink, CB_NODE_DST, long_arrival, CB_NODE_LOCAL, input_local);
+    mesh.arc(sink, CB_NODE_DST, short_arrival, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    constexpr size_t ingress_limit = 6;
+    size_t scan_work = 64;
+    const auto result = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+        source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+        {
+            choice.local = output_local;
+            return tile.coord == source && src == long_path[1].jump;
+        }, {}, nullptr, nullptr, ingress_limit, {}, Engine::trace_backward, {}, {}, {},
+        nullptr, {}, nullptr, {}, &scan_work);
+    // Accept Takeoff only at the exact original driver.
+    // Passed by checkEarlierIngressLimit() to traceBackwardToTakeoff().
+    require(!result.success && scan_work > 0 && result.expanded > ingress_limit,
+            "the trace did not spend one ingress limit and try the later ingress");
+    require(result.expansion_limit_reached,
+            "the later ingress hid the earlier unfinished reverse search");
+    mesh.audit();
+}
+// Report incomplete work when an early ingress hits its limit and a later ingress exhausts naturally.
+// Called by case12().
+
 // Verify angle-ranked ingress and bounded handling of busy reverse arrivals.
 // Used by 1.2_trace_backward.
 void case12()
@@ -94,6 +129,7 @@ void case12()
     }), "backward trace lost the LOCAL relay");
     m.audit();
     checkOccupiedReverseArrival();
+    checkEarlierIngressLimit();
 }
 
 } // namespace routing_engines
