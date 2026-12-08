@@ -159,6 +159,9 @@ try other branches or hand the connection to Moving destinations.
   The retry uses the work left in the original Grounding allowance.
   After the immediate checks, try a two-JUMP return to a nearby retained
   Crossbar. Both overshoot limits share up to 2,000 Grounding states.
+  When a retained DST is on the sink Crossbar, Moving Fanouts can use
+  the remaining nearby allowance for a four-JUMP return from another
+  retained Crossbar before starting the longer same-Crossbar search.
   In Moving Fanouts, if the narrow probe found an eligible wider JUMP
   and the two-JUMP retry fails, trace forward from retained DSTs within
   five Tiles of the sink. Use at most six JUMPs and the remaining work

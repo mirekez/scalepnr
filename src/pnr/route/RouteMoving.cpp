@@ -2822,11 +2822,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             RouteLandingOffsets retained;
             fpga::Coord source_hint = tile->coord;
             int closest = std::numeric_limits<int>::max(), radius = retained_grounding_radius;
+            bool retained_on_sink_crossbar = false;
             for (size_t index = 0; index < anchors.size(); ++index)
             {
+                const auto [anchor, dst, type] = anchors[index];
+                if (anchor == tile && type == fpga::CB_NODE_DST && tile->cb.dst_busy.nodes.testBit(dst))
+                    retained_on_sink_crossbar = true;
                 if (!eligible(anchors[index]))
                     continue;
-                const auto [anchor, dst, type] = anchors[index];
                 retained.emplace(std::pair{anchor, dst}, index);
                 if (!nearby_detour && !remote)
                     continue;
@@ -2868,6 +2871,17 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     backward.overshoot = {.tiles = held_route_overshoot_tiles};
                     backward.max_expansions = remaining;
                     suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr, reserved, nullptr, hop_limit);
+                }
+                if (moving_fanout && nearby_detour && retained_on_sink_crossbar &&
+                    !suffix.success && remaining && !stop_trace())
+                {
+                    // Check a short ordinary return from a nearby branch before
+                    // searching for a longer return to the sink Crossbar itself.
+                    constexpr size_t nearby_detour_hops = 4;
+                    backward.overshoot = {};
+                    backward.max_expansions = remaining;
+                    suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr,
+                                          reserved, nullptr, nearby_detour_hops);
                 }
                 if (moving_fanout && nearby_detour && retry_with_overshoot &&
                     !suffix.success && remaining)
@@ -2938,7 +2952,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         }
         return false;
     };
-    // Join a retained DST through free Grounding, including a wider Forward return when needed.
+    // Ground through nearby, same-Crossbar or remote retained DSTs with bounded detour probes.
     // Called by traceMovingConnection() in its nearby, same-Crossbar and remote branch checks.
 
     const auto has_near_and_remote_anchors = [&]
