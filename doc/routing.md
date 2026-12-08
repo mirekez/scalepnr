@@ -249,8 +249,9 @@ for the active connection.
   shared Grounding allowance for the subsequent retained Forward trace.
   Before the long Forward search, a held trunk without a retained branch
   can spend its reserved occupied Takeoff work on a free arrival through
-  an occupied Grounding JOINT. Lease the JOINT after proving the request
-  and all affected branches' replacements.
+  an occupied Grounding JOINT. A distant placed Trunk can use the same
+  proof at its original endpoints after its short free backward pass.
+  Lease the JOINT after proving the request and all affected replacements.
   After the immediate Grounding scan, give each start an initial allowance
   divided across its first landings before the full pass, both when selecting
   a sink placement and when retracing it.
