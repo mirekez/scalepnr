@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-void case773()
+void case776()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
