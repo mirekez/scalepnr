@@ -18,7 +18,8 @@ Register fast and slow clock constraints and declare the groups asynchronous.
 Collect routing tasks starting at the three register data inputs.
 Check that three tasks are Basic trunks and two are Fanout branches.
 Run the Basic batch, then the shared-logic Fanout.
-Attempt the asynchronous crossing in the Moving batch.
+Route the asynchronous crossing in the production Fanout stage.
+Any Moving fallback finishes inside the same call.
 
 ## Checks
 

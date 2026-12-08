@@ -2,6 +2,7 @@
 #include "Device.h"
 #include "JumpEncoding.h"
 #include "RouteClocks.h"
+#include "RouteTaskTiming.h"
 #include "tcl_pnr.h"
 
 #include <array>
@@ -654,8 +655,6 @@ void repairTest(Fixture& f, bool swapping, bool crossing=false) {
             "repair reassigned a clock domain");
 }
 
-// Route ordinary data and an asynchronous crossing in a two-clock design.
-// Used by multi_clock.data_routing.
 void dataRoutingTest(Fixture& f)
 {
     f.clocks();
@@ -737,18 +736,20 @@ void dataRoutingTest(Fixture& f)
         "multi-clock data collection lost data pins or async crossing");
     auto basic = std::move(router.route_todo);
     auto suffixes = std::move(router.fanout_route_todo);
-    std::vector<pnr::RouteDesign::RouteTask> fanout, moving;
+    std::vector<pnr::RouteDesign::RouteTask> fanout, crossing;
     for (auto& task : suffixes) {
         require(task.to_port != "C", "generic routing collected a clock pin");
-        (task.to == cdc ? moving : fanout).push_back(task);
+        (task.to == cdc ? crossing : fanout).push_back(task);
     }
     auto first = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Generic, basic);
     require(first.completed == 3, "Basic failed on two-clock data paths");
     auto second = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Fanout, fanout);
     require(second.completed == 1, "Fanouts failed on shared mixed-domain logic");
-    router.moving_stage = true;
-    auto third = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Moving, moving);
-    require(third.completed == 1, "Moving failed to route an asynchronous crossing");
+    router.fanout_stage = true;
+    router.route_progress_stage = pnr::route_detail::FANOUT_STAGE_INDEX;
+    router.route_progress_stage_name = "Fanouts";
+    auto third = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Fanout, crossing);
+    require(third.completed == 1, "Fanouts failed to route an asynchronous crossing");
     size_t bindings = 0;
     for (auto& net : f.top.nets) for (auto& binding : net.routes) {
         ++bindings;
@@ -756,6 +757,8 @@ void dataRoutingTest(Fixture& f)
     }
     require(bindings == 5, "data routing lost a physical connection across clock domains");
 }
+// Route ordinary data and an asynchronous crossing in a two-clock design.
+// Used by multi_clock.data_routing.
 }
 
 int main(int argc, char** argv) {
