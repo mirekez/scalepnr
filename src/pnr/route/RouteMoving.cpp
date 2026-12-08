@@ -3268,20 +3268,21 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Check whether the mapped driver and sink admit a bounded remote Backward proof.
     // Called before trying the driver Takeoff and the held component check.
 
-    enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only };
+    enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only, nearby_after_grounding };
     const auto try_mapped_takeoff = [&](size_t &search_work,
                                        MappedTakeoffProbe probe = MappedTakeoffProbe::ordinary)
     {
-        // A nearby driver can still have a Takeoff that leaves the five-Tile corridor.
         if (source_starts.size() != 1 || targets.size() != 1 || !search_work ||
-            (!mapped_driver_is_remote() && probe != MappedTakeoffProbe::wide_only))
+            (!mapped_driver_is_remote() && probe != MappedTakeoffProbe::wide_only &&
+             probe != MappedTakeoffProbe::nearby_after_grounding))
             return false;
         auto &source = *std::get<0>(source_starts.front());
         auto &target = *targets.front();
         NodeMask output;
         output.setBit(std::get<1>(source_starts.front()));
         const std::array takeoffs{FixedDriverTakeoff{&source, output}};
-        const bool wide_takeoff = probe != MappedTakeoffProbe::ordinary &&
+        const bool wide_takeoff = (probe == MappedTakeoffProbe::prefer_wide ||
+                                   probe == MappedTakeoffProbe::wide_only) &&
             placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
         if (probe == MappedTakeoffProbe::wide_only && !wide_takeoff)
             return false;
@@ -3515,11 +3516,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         {
             const bool displaced_output = forward_probe == MovingForwardProbe::before_endpoint_relocation &&
                 router.moving_input_cells.contains(movingSourcePlacementOwner(task.from));
-            // Forward Grounding may have spent its share without testing the wider Takeoff.
-            // Charge that free proof to the remaining driver trace work before checking any victims.
-            if (displaced_output)
+            const bool held_input = held_moved_input();
+            // The Forward Grounding limit can leave a nearby input's free Takeoff untried.
+            if (held_input && !docking_expansions && grounding_budget_exhausted &&
+                !free_source_disconnected && !mapped_driver_is_remote())
+                try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::nearby_after_grounding);
+            else if (displaced_output)
                 try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::wide_only);
-            else if (held_moved_input())
+            else if (held_input)
                 try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
         }
         result_starts = &source_starts;

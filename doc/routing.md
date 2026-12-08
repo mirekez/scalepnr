@@ -150,6 +150,9 @@ try other branches or call Moving destinations for the active connection.
   Use the same wider Backward check for a displaced Fanout of the moved
   driver's output. Charge it to the remaining driver trace allowance before
   proving replacements for occupied endpoints.
+  If the Forward Grounding allowance runs out on a held Fanout input with
+  a nearby mapped driver, use the remaining driver trace allowance for a
+  free Backward proof before testing occupied endpoints.
   For a held Fanout input in Moving Trunks, try the placed driver after
   the nearby branches and before the deep retained scan. Retry within
   seven Tiles when the first Backward search finds a wider JUMP.
