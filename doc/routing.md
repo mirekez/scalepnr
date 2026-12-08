@@ -496,6 +496,10 @@ replacement respects the previous proofs. Start with the longest usable
 prefix and try earlier source-connected arrivals if needed. The replacement
 trace increases its hop limit one JUMP at a time through the first STEP.
 Later passes increase by STEP. All passes spend one shared state allowance.
+Backward Moving gives each complete endpoint candidate up to 4,000
+replacement states, shared across every affected binding. A refused
+candidate leaves its owners in place and the next candidate starts with a
+fresh allowance under the enclosing connection deadline.
 After the one- and two-JUMP attempts, a bounded backward walk measures the
 minimum remaining JUMPs under the projected leases. The forward trace skips
 continuations that cannot fit its current depth. Earlier retained branch
