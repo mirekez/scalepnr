@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-static void checkDisconnectedPlacedDriver()
+static void checkDisconnectedPlacedDriver(pnr::route_detail::MovingForwardProbe probe)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -33,7 +33,7 @@ static void checkDisconnectedPlacedDriver()
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(task.to);
     const auto before = work(Engine::moving_destination);
-    require(!traceMovingConnection(router, task, false, MovingForwardProbe::after_placed_driver_probe),
+    require(!traceMovingConnection(router, task, false, probe),
             "the old driver reached the moved input");
     const auto states = work(Engine::moving_destination) - before;
     require(states < 100, "the moved input retraced a disconnected placed driver for " +
@@ -46,7 +46,7 @@ static void checkDisconnectedPlacedDriver()
     mesh.audit();
 }
 // Check a moved input whose old driver can approach the sink through many disconnected paths.
-// Called by case834() for the 10-by-10 mesh before driver relocation.
+// Called by case834() through both placed retry paths before driver relocation.
 
 void case834()
 {
@@ -103,7 +103,8 @@ void case834()
             "Moving Trunks did not reconnect the input with the sink held");
     expectPath(mesh.route(task), expected);
     mesh.audit();
-    checkDisconnectedPlacedDriver();
+    checkDisconnectedPlacedDriver(MovingForwardProbe::before_endpoint_relocation);
+    checkDisconnectedPlacedDriver(MovingForwardProbe::after_placed_driver_probe);
 }
 // Bound or skip the placed probe before reconnecting a held input by relocating its driver.
 // Called by runRoutingEngineRegression() for 8.34_moving_bounds_remote_nested_input_probe.
