@@ -122,6 +122,8 @@ already reached by the first direction.
   arrivals found by the shallow scan, including when Moving holds the sink.
   Alternate JOINT paths to the same first landing use its one share of
   Grounding work.
+  Check placed Takeoffs through four JUMPs before the eight-JUMP pass.
+  Both passes share the first landing's allowance.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
   Grounding approach through a LOCAL relay before trying longer detours.
