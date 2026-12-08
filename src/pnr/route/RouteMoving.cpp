@@ -10149,6 +10149,7 @@ bool RouteDesign::driverMoving(
                     {
                         const auto trace_occupied_grounding = [&](TrunkGrounding &grounding,
                                                                    size_t expansion_limit,
+                                                                   size_t hop_limit,
                                                                    bool &needs_deeper_scan)
                         {
                             struct GroundingLeaseView
@@ -10204,7 +10205,7 @@ bool RouteDesign::driverMoving(
                             }
                             if (!endpoint.success && occupied_scan_work && !stop_backward())
                                 endpoint = run_backward(blocked_takeoff, projected_grounding, false, true,
-                                                        expansion_limit);
+                                    expansion_limit, false, 0, false, hop_limit);
                             needs_deeper_scan |= endpoint.expansion_limit_reached;
                             if (fixed_placement && !endpoint.success && occupied_scan_work && !stop_backward())
                             {
@@ -10238,20 +10239,26 @@ bool RouteDesign::driverMoving(
                             occupied_grounding.emplace(std::move(grounding));
                             return true;
                         };
-                        // Try a direct Takeoff to occupied Grounding, then search its ordinary and eligible wider corridors.
+                        // Check one occupied Grounding within the requested hop and state limits.
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
                         const auto search_grounding = [&](bool retry_rejected)
                         {
-                            for (const size_t limit : {full_search_states_per_hop, moving_trace_budget})
+                            constexpr size_t short_placement_work = 32;
+                            for (const size_t limit : {short_placement_work, full_search_states_per_hop,
+                                                       moving_trace_budget})
                             {
+                                const bool short_placement = limit == short_placement_work;
+                                if (short_placement && (fixed_placement || !fixed_takeoffs.empty()))
+                                    continue;
+                                const size_t hop_limit = short_placement ? 2 : std::numeric_limits<size_t>::max();
                                 bool needs_deeper_scan = false;
                                 const auto try_grounding = [&](TrunkGrounding &grounding)
                                 {
                                     if (!rejected_grounding_cuts.empty() && retry_rejected !=
                                             grounding_cut_was_rejected(trunkGroundingCuts(grounding)))
                                         return false;
-                                    return trace_occupied_grounding(grounding, limit, needs_deeper_scan);
+                                    return trace_occupied_grounding(grounding, limit, hop_limit, needs_deeper_scan);
                                 };
                                 // Check one eligible Grounding using the current pass allowance.
                                 // Called by visitTrunkGrounding() for compact entries and paired incoming cuts.
@@ -10259,13 +10266,14 @@ bool RouteDesign::driverMoving(
                                 if (!backward_route.success && occupied_scan_work && !stop_backward())
                                     visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
                                         try_grounding, &backward_index);
-                                if (backward_route.success || !needs_deeper_scan || !occupied_scan_work || stop_backward())
+                                if (backward_route.success || (!short_placement && !needs_deeper_scan) ||
+                                    !occupied_scan_work || stop_backward())
                                     break;
                             }
                         };
-                        // Give each occupied Grounding a short proof before deepening or retrying a refused cut.
+                        // Check nearby driver placements across occupied Grounding entries before deepening one entry.
                         // Called by search_trunk() during the in-place occupied Grounding scan.
-                        // The deeper pass depends on which Grounding searches used their short allowance.
+                        // The deeper passes follow the results of earlier traces through individual lease masks.
                         search_grounding(false);
                         if (!rejected_grounding_cuts.empty() && !backward_route.success &&
                             occupied_scan_work && !stop_backward())
