@@ -92,6 +92,8 @@ try other branches or call Moving destinations for the active connection.
   share an allowance across the connection's Grounding attempts. Keep the
   ordinary allowance for the first free pass and reserve another when
   occupied Takeoff is eligible.
+  A held input with no retained branch checks its nearby mapped driver
+  with a bounded Backward trace before tracing forward from that driver.
   If a held connection fails within five Tiles of overshoot and the trace
   encountered a JUMP that fits within seven, try one free search with
   seven Tiles of overshoot before trying occupied Takeoff or Grounding.

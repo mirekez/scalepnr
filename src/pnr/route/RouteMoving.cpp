@@ -3311,14 +3311,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Check whether the mapped driver and sink admit a bounded remote Backward proof.
     // Called before trying the driver Takeoff and the held component check.
 
-    enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only, nearby_after_grounding };
+    enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only, allow_nearby };
     const auto try_mapped_takeoff = [&](size_t &search_work,
                                        MappedTakeoffProbe probe = MappedTakeoffProbe::ordinary)
     {
         auto *source = mapped_driver_crossbar();
         if (!source || targets.size() != 1 || !search_work ||
             (!mapped_driver_is_remote(source) && probe != MappedTakeoffProbe::wide_only &&
-             probe != MappedTakeoffProbe::nearby_after_grounding))
+             probe != MappedTakeoffProbe::allow_nearby))
             return false;
         auto &target = *targets.front();
         NodeMask output;
@@ -3527,6 +3527,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         grounding_budget_exhausted = false;
         const auto *source_crossbar = mapped_driver_crossbar();
         const bool single_remote_connection = mapped_driver_is_remote(source_crossbar);
+        const bool nearby_protected_takeoff = protected_endpoint && anchors.empty() &&
+            source_crossbar && targets.size() == 1 && !single_remote_connection;
         // Reaching a retained DST gives a branch a chance to route. A separate
         // free Takeoff from the driver cannot cross that DST's existing lease.
         const bool check_fanout_takeoff = probe_nearby_source && source_crossbar && !sink_held_by_parent;
@@ -3540,9 +3542,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Check short detours only when the sink's Grounding range is within reach.
         const int short_takeoff_hops = movingSourceSearchDepth();
         if ((sink_held_by_parent || check_fanout_takeoff) && !free_source_disconnected &&
-            shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops))
+            (nearby_protected_takeoff ||
+             shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops)))
         {
-            const bool joined = try_mapped_takeoff(docking_expansions);
+            // A held input can lose its last retained branch. Its exact Grounding
+            // can still reach a free Takeoff with both endpoints in place.
+            const auto takeoff_probe = nearby_protected_takeoff
+                ? MappedTakeoffProbe::allow_nearby : MappedTakeoffProbe::ordinary;
+            const bool joined = try_mapped_takeoff(docking_expansions, takeoff_probe);
             if (!joined && sink_held_by_parent && task.fanout)
                 result = trace("source_short_detour", source_starts, source_prefixes,
                                false, {}, short_takeoff_hops);
@@ -3593,7 +3600,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             // The Forward Grounding limit can leave a nearby input's free Takeoff untried.
             if (held_input && !docking_expansions && grounding_budget_exhausted &&
                 !free_source_disconnected && !single_remote_connection)
-                try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::nearby_after_grounding);
+                try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::allow_nearby);
             else if (displaced_output)
                 try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::wide_only);
             else if (held_input)

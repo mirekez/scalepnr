@@ -247,6 +247,56 @@ static void skipsDisconnectedProtectedConnection(bool retain_trunk)
 // Called by case734() with a large driver component and a small separate sink component.
 // Each Tile in the driver corridor needs separate physical arcs for both numeric lanes.
 
+static void checkNearbyProtectedTakeoff()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh;
+    constexpr Coord driver{7, 6}, sink{3, 3}, downstream{3, 2};
+    auto &source = mesh.cell(driver, "protected_driver", {{"O", true}});
+    auto &owner = mesh.cell(sink, "held_parent", {{"I0", false}, {"O", true}});
+    auto &input_signal = mesh.net(source, "O", owner, "I0", "held_input");
+    auto input = mesh.task(input_signal, source, owner);
+    input.fanout = true;
+    auto &consumer = mesh.cell(downstream, "parent_output", {{"I0", false}});
+    auto &signal = mesh.net(owner, "O", consumer, "I0", "enclosing_request");
+    const auto request = mesh.task(signal, owner, consumer);
+    const auto request_path = mesh.line({sink, downstream});
+    const auto expected = mesh.line({driver, {3, 6}, {3, 8}, {4, 9}, {7, 9}, {7, 3}, sink});
+    const auto blocked = mesh.jump(driver, sink, output_local, 80, 3, true);
+    mesh.arc(sink, CB_NODE_DST, 80, CB_NODE_LOCAL, input_local);
+    const auto victim = occupyJump(mesh, blocked);
+    mesh.finalize();
+    mesh.store(request, request_path);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, request, true);
+    require(traceMovingConnection(router, input, true, MovingForwardProbe::protected_endpoint),
+            "the nearby protected input missed the free six-JUMP Takeoff");
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("phase=source_backward ") && event.contains("success=true");
+    }), "the nearby protected input skipped the bounded Backward Takeoff");
+    // Verify the fixed-endpoint proof completed.
+    // Called by any_of() for the recorded Moving decisions.
+    require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_BEGIN phase=source_exit ");
+    }), "the nearby protected input started Forward tracing before its free proof");
+    // Detect a Forward source trace that would spend work before the Backward proof.
+    // Called by none_of() for the recorded Moving decisions.
+    require(router.route_stats.preempt_success == 0 && enclosing_move.finish(true),
+            "the nearby protected Takeoff displaced a live route");
+    expectPath(mesh.route(input), expected);
+    expectPath(mesh.route(request), request_path);
+    expectPath(mesh.route(victim.task), victim.original);
+    mesh.audit();
+}
+// Join the nearby protected driver through a free detour when the direct Takeoff is occupied.
+// Called by case734() for a held input without a retained branch.
+
 void case734()
 {
     checksReachableShortDetour();
@@ -257,6 +307,7 @@ void case734()
     checksBackwardTakeoffAtHeldSink(true, true, false);
     skipsDisconnectedProtectedConnection(false);
     skipsDisconnectedProtectedConnection(true);
+    checkNearbyProtectedTakeoff();
 }
 // Test the short held-sink probe, remote bypass, and Backward Takeoff in both Moving modes.
 // Called by runRoutingEngineRegression() for 7.34_moving_checks_short_held_sink_detours.
