@@ -8099,8 +8099,6 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs, std::string *
 }
 
 
-// Route a still-open incident connection without relocating its endpoints.
-// Called by moveInputSources() and rerouteMovedOutputs() after Repair returns.
 bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe probe)
 {
     if (routeStageSearchCancelled())
@@ -8116,10 +8114,15 @@ bool RouteDesign::reconnectPlacedConnection(RouteTask &task, MovingForwardProbe 
         complete_routes_only = previous_complete_only;
         route_recursion_budget = previous_budget;
     });
+    // Leave part of the connection's time for the enclosing Moving search.
+    const RouteReplacementBudget replacement_budget(
+        probe != MovingForwardProbe::normal ? 2 * full_search_states_per_hop : 0);
     complete_routes_only = true;
     route_recursion_budget = route_suffix_depth_limit;
     return routeNetTask(task, 0, probe) && routeTaskIsComplete(task);
 }
+// Route a still-open incident connection at the placed endpoints with the requested probe policy.
+// Called by moveInputSources(), rerouteMovedOutputs(), and case512().
 
 bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
                                    std::string *reason, MovingConnectionFailure &failure)
