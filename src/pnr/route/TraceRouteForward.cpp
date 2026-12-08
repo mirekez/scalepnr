@@ -656,6 +656,14 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             if (type == fpga::CB_NODE_DST && target.tile == &tile &&
                 target.dst_node == arrival)
                 continue;
+            // An exact Takeoff cannot finish at a different DST on its last JUMP.
+            if (join_tile && depth == limit &&
+                (target.tile != join_tile || target.dst_node != join_dst))
+            {
+                pass_cutoff = true;
+                continue;
+            }
+
             auto *grounding = first_jump_work ? first_jump_work->grounding : nullptr;
             auto *landing_work = first_jump_work
                 ? &first_jump_work->spent.try_emplace({src, target.tile, target.dst_node},
