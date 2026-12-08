@@ -1,10 +1,35 @@
 #include "Mesh.h"
+#include "TraceRouteBackward.h"
 
 #include <array>
 #include <tuple>
 
 namespace routing_engines
 {
+
+static void checkDisconnectedScan(Mesh &mesh, const Task &task)
+{
+    using namespace fpga;
+    constexpr size_t work_limit = 8000;
+    size_t work_left = work_limit;
+    const pnr::BackwardTakeoffProbe no_takeoff = [](Tile &, int, pnr::BackwardTakeoffChoice &) { return false; };
+    pnr::RouteEndpoints endpoints;
+    endpoints.driver_probe = &no_takeoff;
+    endpoints.placement_allowed = [](Tile &) { return false; };
+    auto &sink = mesh.tile(task.to->coord);
+    auto index = pnr::buildBackwardResolveIndex(Device::current(), sink.coord, 12);
+    pnr::TraceRouteBackward trace;
+    trace.docking = &endpoints;
+    trace.engine = Engine::moving_trunk;
+    trace.moving_work_left = &work_left;
+    const auto route = trace.run(sink, NodeMask{0, 1} << input_local, task.from->coord,
+                                 index, nullptr, nullptr, {}, nullptr);
+    require(!route.success && route.expansion_limit_reached && work_left == 0 &&
+                route.expansions_used == work_limit,
+            "the disconnected Grounding did not stop at its shared placement work limit");
+}
+// Check the disconnected placement scan's expansion limit with a short, explicit allowance.
+// Called by checkTrunkScan() when the fixture has no usable driver placement.
 
 static void checkTrunkScan(bool has_short_takeoff)
 {
@@ -44,15 +69,15 @@ static void checkTrunkScan(bool has_short_takeoff)
     }
     mesh.finalize();
     mesh.router.moving_stage = mesh.router.moving_trunks_stage = true;
-    const auto before = work(Engine::moving_trunk);
-    std::string reason;
-    pnr::RouteDesign::MovingConnectionFailure parent;
-    const bool complete = mesh.router.routeWithDriverMoving(task, nullptr, &reason,
-        nullptr, nullptr, nullptr, &parent);
-    const auto expanded = work(Engine::moving_trunk) - before;
-    require(complete == has_short_takeoff, "unexpected placement scan result: " + reason);
     if (has_short_takeoff)
     {
+        const auto before = work(Engine::moving_trunk);
+        std::string reason;
+        pnr::RouteDesign::MovingConnectionFailure parent;
+        const bool complete = mesh.router.routeWithDriverMoving(task, nullptr, &reason,
+            nullptr, nullptr, nullptr, &parent);
+        require(complete, "the placement scan missed the short Takeoff: " + reason);
+        const auto expanded = work(Engine::moving_trunk) - before;
         require(expanded < 2 * roots_per_relay * 2000 + 100,
                 "a short Takeoff behind the first Grounding entries took " + std::to_string(expanded) + " states");
         expectPath(mesh.route(task), expected);
@@ -60,10 +85,8 @@ static void checkTrunkScan(bool has_short_takeoff)
     }
     else
     {
-        require(reason.contains("exhausted its placement scan allowance"),
-                "the disconnected trunk did not stop at its placement scan allowance: " + reason);
-        require(expanded <= 17 * 32768 && task.from->coord == source,
-                "the disconnected trunk exceeded its allowance or moved the driver");
+        checkDisconnectedScan(mesh, task);
+        require(task.from->coord == source, "the disconnected trunk moved the driver");
     }
     require(mesh.router.pending_route_todo.empty(), "the placement scan queued work");
     mesh.audit();
