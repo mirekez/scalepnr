@@ -3344,12 +3344,21 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         // A spent retained search cannot cancel the driver's reserved occupied Takeoff.
         if (free_source_disconnected)
             result = {};
-        const auto try_mapped_takeoff = [&](size_t &search_work, bool check_wide_first_jump = false)
+        enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only };
+        const auto try_mapped_takeoff = [&](size_t &search_work,
+                                           MappedTakeoffProbe probe = MappedTakeoffProbe::ordinary)
         {
             if (!single_remote_connection || !search_work)
                 return false;
             auto &source = *std::get<0>(source_starts.front());
             auto &target = *targets.front();
+            NodeMask output;
+            output.setBit(std::get<1>(source_starts.front()));
+            const std::array takeoffs{FixedDriverTakeoff{&source, output}};
+            const bool wide_takeoff = probe != MappedTakeoffProbe::ordinary &&
+                placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
+            if (probe == MappedTakeoffProbe::wide_only && !wide_takeoff)
+                return false;
             const auto pins = pins_for(target);
             NodeMask available_pins;
             pins.for_each_set_bit([&](int pin)
@@ -3360,9 +3369,6 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             });
             // Keep only the mapped input LOCALs the sink can still lease.
             // Called for each mapped pin in try_mapped_takeoff().
-            NodeMask output;
-            output.setBit(std::get<1>(source_starts.front()));
-            const std::array takeoffs{FixedDriverTakeoff{&source, output}};
             auto index = router.backwardResolveIndex(target.coord, radius);
             const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
             RouteEndpoints endpoints;
@@ -3376,9 +3382,6 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             const size_t allowance = std::min(search_work, full_search_states_per_hop);
             size_t remaining = allowance;
             bool wider_landing_seen = false;
-            // A free first JUMP can need seven Tiles before either trace reaches the other.
-            const bool wide_takeoff = check_wide_first_jump &&
-                placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
             backward.overshoot = wide_takeoff
                 ? RouteOvershoot{.tiles = held_route_overshoot_tiles}
                 : RouteOvershoot{.wider_landing_seen = &wider_landing_seen};
@@ -3405,7 +3408,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             return true;
         };
         // Prove a free connection from the mapped sink LOCAL to the mapped driver.
-        // Called before a held Forward detour or an occupied Takeoff in traceMovingConnection().
+        // Called for held sinks, moved inputs and before an occupied Takeoff in traceMovingConnection().
         // Each mapped input LOCAL must be checked against its driver-specific packing reservation.
         // Check short detours only when the sink's Grounding range is within reach.
         const int short_takeoff_hops = movingSourceSearchDepth();
@@ -3452,6 +3455,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled())))
             result = trace(immediate_source_only ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_only);
+        if (!result.success && !result.timed_out && !stop_trace() && moving_fanout &&
+            forward_probe == MovingForwardProbe::before_endpoint_relocation &&
+            router.moving_input_cells.contains(movingPlacementTarget(task.to)))
+            try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
         result_starts = &source_starts;
         result_prefixes = &source_prefixes;
         const bool free_grounding_spent = !docking_expansions && grounding_budget_exhausted;
@@ -3473,7 +3480,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 anchors.empty() && !sink_held_by_parent && occupied_takeoff_grounding &&
                 !router.active_route_request->previous;
             if (probe_mapped_takeoff)
-                try_mapped_takeoff(forward_expansions_left, true);
+                try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::prefer_wide);
             // A physical exit into the sink Crossbar can Ground without
             // spending the forward work needed for a remote suffix.
             if (!result.success && !try_takeoff(source_starts, result, true))

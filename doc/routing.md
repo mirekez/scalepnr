@@ -136,6 +136,9 @@ try other branches or hand the connection to Moving destinations.
   In Moving Destinations, try retained branches nearest the old sink first
   when selecting a placement. After a rejected placement, try the trigger's
   retained prefix before branches borrowed from sibling routes.
+  For a moved sink's Fanout input, try free Backward Grounding at the
+  current placements if the Forward search failed and a free first JUMP
+  needs seven Tiles of overshoot. Do this before occupied endpoint proofs.
   The free and occupied scans each have their own placement scan allowance.
   Limit each initial occupied Grounding trace to 2,000 states before
   deepening. Both passes charge the same occupied scan allowance.

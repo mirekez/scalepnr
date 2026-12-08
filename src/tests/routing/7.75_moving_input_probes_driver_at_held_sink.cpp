@@ -1,0 +1,58 @@
+#include "Mesh.h"
+
+#include <algorithm>
+
+namespace routing_engines
+{
+
+void case775()
+{
+    using namespace pnr::route_detail;
+    Mesh mesh;
+    constexpr Coord driver_tile{8, 3}, branch_tile{8, 4}, sibling_tile{9, 4};
+    constexpr Coord sink_tile{7, 9}, consumer_tile{8, 9};
+    auto &driver = mesh.cell(driver_tile, "placed_driver", {{"O", true}});
+    auto &sibling = mesh.cell(sibling_tile, "placed_sibling", {{"I0", false}});
+    auto &sink = mesh.cell(sink_tile, "moved_sink", {{"I0", false}, {"O", true}});
+    auto &consumer = mesh.cell(consumer_tile, "placed_consumer", {{"I0", false}});
+    auto &signal = mesh.net(driver, "O", sibling, "I0", "held_input_detour");
+    mesh.net(driver, "O", sink, "I0", "held_input_detour");
+    auto &output = mesh.net(sink, "O", consumer, "I0", "enclosing_route");
+    const auto seed = mesh.task(signal, driver, sibling);
+    const auto request = mesh.task(output, sink, consumer);
+    auto input = mesh.task(signal, driver, sink);
+    input.fanout = true;
+    const auto retained = mesh.line({driver_tile, branch_tile, sibling_tile});
+    const auto trigger = mesh.line({sink_tile, consumer_tile});
+    const auto expected = mesh.line({driver_tile, {1, 1}, {0, 3}, {0, 9}, sink_tile},
+                                    output_local, input_local, 2);
+    mesh.finalize();
+    mesh.store(seed, retained);
+    mesh.store(request, trigger);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    router.moving_input_cells.insert(&sink);
+    pnr::RouteDesign::ActiveRouteRequest enclosing_move(router, request, true);
+    std::vector inputs{input};
+    std::string reason;
+    const bool complete = router.moveInputSources(inputs, &reason);
+    require(complete, reason);
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_END phase=source_backward ") &&
+               event.contains("held_input_detour") && event.contains("wide_takeoff=true") &&
+               event.contains("success=true");
+    }), "the held input skipped the free Backward Takeoff in its placed probe");
+    require(enclosing_move.finish(true) && driver.coord == driver_tile && sink.coord == sink_tile,
+            "reconnecting the input changed an endpoint of the placed connection");
+    expectPath(mesh.route(input), expected);
+    expectPath(mesh.route(seed), retained);
+    expectPath(mesh.route(request), trigger);
+    mesh.audit();
+}
+// Route a moved sink's input through a free Takeoff whose first JUMP needs seven-Tile bounds.
+// Called by runRoutingEngineRegression() for 7.75_moving_input_probes_driver_at_held_sink.
+
+} // namespace routing_engines
