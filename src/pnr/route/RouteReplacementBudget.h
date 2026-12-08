@@ -14,15 +14,15 @@ public:
         if (work != 0 && !parent)
             current = &remaining;
     }
-    // Share a placed search allowance across its occupied candidates.
-    // Called by RouteDesign::routeTaskOrFail() before its placed search.
+    // Share the active allowance or start a new one for the current proof scope.
+    // Called by RouteDesign::routeTaskOrFail(), RouteDesign::replacePreemptedRoutes() and checkPlacedReplacementBudget().
 
     ~RouteReplacementBudget()
     {
         current = parent;
     }
     // Restore the enclosing proof allowance when the connection returns.
-    // Called on scope exit in RouteDesign::routeTaskOrFail().
+    // Called on scope exit in RouteDesign::routeTaskOrFail(), RouteDesign::replacePreemptedRoutes() and checkPlacedReplacementBudget().
 
     RouteReplacementBudget(const RouteReplacementBudget &) = delete;
     RouteReplacementBudget &operator=(const RouteReplacementBudget &) = delete;
@@ -31,7 +31,7 @@ public:
     {
         return current ? *current : candidate_work;
     }
-    // Use the active placed search's remaining work, with a per-candidate default.
+    // Use the active scope's remaining work, with a fallback for unscoped proofs.
     // Called by replacePreemptionVictims().
 
 private:

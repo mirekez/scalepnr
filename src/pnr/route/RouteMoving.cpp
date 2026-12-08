@@ -3198,9 +3198,6 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         routing_trunk &&
         !anchors.empty() && task.net->findRouteBinding(task.from, task.to, task.from_port,
                                                        task.to_port, task.net_name).index < task.net->routes.size();
-    const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix;
-    const auto retained_phase = retained_landing_only ? "retained_landing" :
-        probe_nearby_retained ? "retained_nearby" : "retained_tree";
     const bool reconnecting_moved_input = !task.fanout &&
         (forward_probe == MovingForwardProbe::before_endpoint_relocation ||
          forward_probe == MovingForwardProbe::after_placed_driver_probe) &&
@@ -3213,6 +3210,15 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         source_gathered = true;
         placed_grounding = check_placed_grounding(nullptr, true);
     }
+    const bool nearby_moved_input = reconnecting_moved_input && !anchors.empty() &&
+        std::ranges::any_of(source_starts, [&](const auto &start)
+        {
+            return withinSearchWindow(std::get<0>(start)->coord, sink_aim,
+                                      fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+        });
+    const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix || nearby_moved_input;
+    const auto retained_phase = retained_landing_only ? "retained_landing" :
+        probe_nearby_retained ? "retained_nearby" : "retained_tree";
     // Leave enough work to trace the driver Takeoff after the retained scan.
     const size_t takeoff_limit = protected_endpoint ? forward_expansion_limit : initial_moving_placement_states;
     const size_t driver_takeoff_allowance = task.fanout && !retained_landing_only && !anchors.empty()
@@ -3336,12 +3342,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     if (probe_nearby_retained && placed_grounding == PlacedGrounding::may_reach_start &&
         !result.success && !result.cancelled)
     {
-        if (probe_nearby_source)
+        if (probe_nearby_source || nearby_moved_input)
         {
-            // Try a free one-jump Takeoff after immediate branch Grounding and
-            // before a retained branch can spend the shared Moving attempt budget.
-            gather_source_starts();
-            source_gathered = true;
+            // Try a free one-JUMP Takeoff before the deeper retained search.
+            if (!source_gathered)
+            {
+                gather_source_starts();
+                source_gathered = true;
+            }
             if (!source_starts.empty())
             {
                 auto nearby = trace("source_nearby", source_starts, source_prefixes, true);
@@ -3609,7 +3617,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 7.70_moving_keeps_occupied_takeoff_after_grounding_limit.cpp, 7.73_moving_tries_driver_before_single_remote_reverse.cpp,
 // 8.14_moving_trunks_check_short_grounding_after_long_takeoff.cpp, 8.15_moving_trunks_check_typed_takeoff_return.cpp,
 // 8.16_moving_trunks_try_takeoff_after_expensive_landing.cpp, 8.24_moving_grounds_occupied_takeoff_before_typed_chains.cpp,
-// 8.32_moving_remote_trunk_leaves_work_for_driver_move.cpp and 9.1_const_preemption_replacement.cpp.
+// 8.32_moving_remote_trunk_leaves_work_for_driver_move.cpp, 8.34_moving_bounds_remote_nested_input_probe.cpp,
+// 8.51_moving_checks_direct_takeoff_for_nearby_input.cpp and 9.1_const_preemption_replacement.cpp.
 
 // An admitted connection cannot disappear merely because its placement is missing.
 // Called by RouteDesign::moveInputSources(), RouteDesign::sinkMoving() and RouteDesign::driverMoving().

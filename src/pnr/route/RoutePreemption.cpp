@@ -5294,6 +5294,8 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
         PNR_LOG1("ROUT", "PREEMPTION_REPLACEMENT_BEGIN route='{}' victims={} cuts={}",
                  task.net_name, victims.size(), nodes);
     }
+    const route_detail::RouteReplacementBudget replacement_budget(
+        2 * route_detail::full_search_states_per_hop);
     if (victims.empty() || !replacePreemptionVictims(*this, victims, cuts, requester,
             [&] { return routeStageSearchCancelled(); }, diagnose))
         return false;
@@ -5308,7 +5310,7 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     route_changed = true;
     return true;
 }
-// Prove and apply every replacement for the occupied endpoint resources and report refused proofs during a stall.
+// Prove all endpoint replacements within one candidate's work allowance, then apply them together.
 // Called by driverMoving() after validating the complete requester.
 
 // Verify every directed Crossbar arc and the resolved physical jump of a compact Takeoff.
