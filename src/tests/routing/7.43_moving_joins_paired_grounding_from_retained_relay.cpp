@@ -61,7 +61,7 @@ void checkPairedGrounding(bool protected_owner)
 // Prove a two-jump retained approach and check the last jump's owner policy.
 // Called by case743() with an eligible transit and with a protected owner.
 
-void checkReservedGroundingAfterFreeTrace()
+void checkReservedGroundingAfterFreeTrace(bool crowded_terminal)
 {
     using namespace fpga;
     Mesh mesh(10, 10);
@@ -84,6 +84,24 @@ void checkReservedGroundingAfterFreeTrace()
     expected.push_back(final_jump);
     mesh.ground(expected, sink, occupied_terminal);
     const auto transit = occupyJump(mesh, final_jump);
+
+    std::optional<Task> decoy;
+    Route decoy_route;
+    if (crowded_terminal)
+    {
+        constexpr Coord decoy_source{5, 0}, decoy_departure{8, 4}, decoy_sink{7, 8};
+        constexpr int decoy_terminal = 69, decoy_arrival = 91;
+        decoy = connection(mesh, decoy_source, decoy_sink);
+        decoy->net->route_protected = true;
+        decoy_route = {mesh.pin(decoy_source, output_local, true),
+                       mesh.jump(decoy_source, decoy_departure, output_local, decoy_arrival, 4, true),
+                       mesh.jump(decoy_departure, sink, decoy_arrival, decoy_terminal, 4),
+                       mesh.jump(sink, decoy_sink, decoy_terminal, landing_node, 4)};
+        mesh.ground(decoy_route, decoy_sink, landing_node);
+        mesh.arc(sink, CB_NODE_DST, decoy_terminal, CB_NODE_LOCAL, input_local);
+        for (int dst = 200; dst < 720; ++dst)
+            mesh.arc(decoy_departure, CB_NODE_DST, dst, CB_NODE_SRC, decoy_route[2].jump);
+    }
     mesh.jump(corridor_end, sink, first_arrival, free_terminal, 3);
     mesh.arc(sink, CB_NODE_DST, free_terminal, CB_NODE_LOCAL, input_local);
     for (int x = 3; x < corridor_end.x; ++x)
@@ -96,6 +114,8 @@ void checkReservedGroundingAfterFreeTrace()
         }
     mesh.finalize();
     mesh.store(seed, trunk);
+    if (decoy)
+        mesh.store(*decoy, decoy_route);
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;
@@ -114,10 +134,12 @@ void checkReservedGroundingAfterFreeTrace()
     expectPath(mesh.route(branch), expected);
     expectPath(mesh.route(seed), trunk);
     expectPath(mesh.route(transit.task), transit.bypass);
+    if (decoy)
+        expectPath(mesh.route(*decoy), decoy_route);
     mesh.audit();
 }
 // Use the reserved occupied Grounding work after the free approach exhausts its share.
-// Called by case743() with a held sink and a retained source tree.
+// Called by case743() with a held sink and with an additional earlier occupied ingress.
 // The disconnected corridor needs distinct physical lanes across several Tiles.
 
 void checkRetainedGroundingWithOccupiedJoint(bool overshooting_corridor)
@@ -204,7 +226,8 @@ void case743()
 {
     checkPairedGrounding(false);
     checkPairedGrounding(true);
-    checkReservedGroundingAfterFreeTrace();
+    checkReservedGroundingAfterFreeTrace(false);
+    checkReservedGroundingAfterFreeTrace(true);
     checkRetainedGroundingWithOccupiedJoint(false);
     checkRetainedGroundingWithOccupiedJoint(true);
 }

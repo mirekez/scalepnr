@@ -135,6 +135,8 @@ already reached by the first direction.
   This covers nested Moving Trunks and moved drivers that have lost their trunk.
   When a free JUMP exceeds five Tiles of overshoot and fits seven, retry
   within the same allowance.
+  For occupied Grounding, check direct JUMPs from retained DSTs across all
+  compact entries before spending work on two-JUMP approaches.
   For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
   spans cannot reach Grounding range from any mapped driver output. Continue
   with the ordinary Forward pass.
@@ -409,6 +411,9 @@ After the one- and two-JUMP attempts, a bounded backward walk measures the
 minimum remaining JUMPs under the projected leases. The forward trace skips
 continuations that cannot fit its current depth. Earlier retained branch
 points use the same distance table while the projected leases stay the same.
+A surviving sibling can retry within seven Tiles of overshoot when its
+five-Tile proof encounters an otherwise eligible JUMP. The retry shares
+the replacement proof's timer.
 After every proof succeeds, publish complete replacements, transfer shared
 claims to surviving bindings and release claims with no owner.
 When a request has its own free arrival, it can use an occupied Grounding
