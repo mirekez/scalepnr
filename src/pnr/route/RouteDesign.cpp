@@ -2538,6 +2538,14 @@ bool traceFixedConnection(
     std::vector<Wire> partial;
     TraceRouteForward trace;
     trace.docking = &docking;
+    const bool nested_fixed_input = can_preempt && !allow_partial && !io_endpoint &&
+        !start_from_dst && !branch_from_existing && router->moving_stage &&
+        !router->moving_trunks_stage && router->active_route_request &&
+        router->active_route_request->previous && !router->moving_input_cells.empty() &&
+        withinSearchWindow(from.coord, to.coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+    bool wider_jump_seen = false;
+    if (nested_fixed_input)
+        trace.overshoot.wider_landing_seen = &wider_jump_seen;
     trace.max_expansions = fixed_trace_budget;
     trace.max_hops = allow_partial
         ? static_cast<size_t>(std::max(1, router->route_suffix_depth_limit))
@@ -2632,6 +2640,41 @@ bool traceFixedConnection(
     // Called by traceFixedConnection() and recursively for each retained physical jump.
     if (!trace_with_prefix_visits(trace_with_prefix_visits, retained_prefix))
         return false;
+    // Check the wider free route before proving replacements for an occupied endpoint.
+    if (wider_jump_seen && !trace.success && !trace.cancelled && !trace.budget_exhausted &&
+        !trace.timed_out && !blocked_paths.empty() && docking_expansions && !stop_trace())
+    {
+        NodeMask output;
+        output.setBit(from_pos);
+        const std::array takeoffs{FixedDriverTakeoff{&from, output}};
+        auto index = router->backwardResolveIndex(to.coord, radius);
+        RouteEndpoints endpoints;
+        endpoints.search_cancel = &stop_trace;
+        TraceRouteBackward backward;
+        backward.docking = &endpoints;
+        backward.fixed_driver_tiles = takeoffs;
+        backward.fixed_driver_position = from.coord;
+        backward.engine = RouteSearchEngine::backward_join;
+        backward.overshoot = {.tiles = held_route_overshoot_tiles};
+        const size_t allowance = std::min(docking_expansions, full_search_states_per_hop);
+        size_t remaining = allowance;
+        backward.max_expansions = allowance;
+        backward.moving_work_left = &remaining;
+        auto available = backward.run(to, pins, from.coord, index, diagnostic.decisions,
+                                      nullptr, reserved_joints, nullptr);
+        docking_expansions -= allowance - remaining;
+        if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", current_route_name))
+            std::cout << std::format(
+                "FIXED_WIDE_TAKEOFF net=\"{}\" states_used={} success={}\n",
+                current_route_name, allowance - remaining, available.success);
+        if (available.success && !available.fragments.empty() && !stop_trace())
+        {
+            fillTilePinEndpoint(available.fragments.back(), dst_inst, to_port, fpga::TILE_PIN_INPUT);
+            trace.fragments = std::move(available.fragments);
+            trace.success = true;
+        }
+    }
+
     if (stats)
     {
         stats->search_pops += trace.expanded;
@@ -2750,7 +2793,7 @@ bool traceFixedConnection(
     (void)iteration_limit;
     return true;
 }
-// Prepare the incoming topology and route a fixed connection from its selected starting node.
+// Route a fixed connection and check wider free approaches before replacing nested endpoint owners.
 // Called by routePlacedConnection(), extendPartialRoute() and routeFanoutConnection().
 // Also called by Mesh::fixedTrace(), fanout_gap_replay.cpp,
 // 3.2_grounding_via_local_relay.cpp and 3.9_forward_resumes_after_grounding_failure.cpp.
