@@ -526,6 +526,9 @@ the same Crossbar. The owner's mandatory pin reservations still apply.
 If an owner cannot be reconnected during a held trunk search, keep its route
 and continue searching from the same placements. Skip the complete rejected
 path and charge the new search to the remaining held Takeoff allowance.
+If an in-place candidate fails its replacement proof and the sink cannot
+repack, keep the sink and search the remaining Takeoffs. The same active
+request can still reach that sink from an alternate driver site.
 If a recursive input holds its sink in place, a newly packed driver also tries
 other paths from its selected placement before trying another placement. A
 failed fixed retrace rejects that driver position and leaves any remaining

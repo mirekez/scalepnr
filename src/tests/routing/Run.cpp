@@ -186,6 +186,7 @@ void case853();
 void case854();
 void case855();
 void case856();
+void case857();
 void case91();
 void case92();
 void case101();
@@ -386,6 +387,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.54_moving_checks_direct_occupied_grounding_takeoff", case854},
         Test{"8.55_moving_keeps_narrow_work_for_repacked_sink", case855},
         Test{"8.56_moving_checks_short_occupied_grounding_placements", case856},
+        Test{"8.57_moving_retries_takeoff_after_sink_repack_fails", case857},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
