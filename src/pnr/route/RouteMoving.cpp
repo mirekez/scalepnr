@@ -10040,8 +10040,9 @@ bool RouteDesign::driverMoving(
                 if (can_probe_mapped_driver && (fixed_driver || task.to->outline.fixed || direct_wider_takeoff))
                 {
                     constexpr size_t narrow_limit = initial_moving_placement_states / 2;
+                    // Keep resolved LOCAL links inside the same corridor as JUMPs on the first placed proofs.
                     backward_route = run_backward({}, nullptr, false, false,
-                                                  narrow_limit, false, narrow_limit);
+                                                  narrow_limit, false, narrow_limit, true);
                     if (!backward_route.success && (wider_landing_seen || direct_wider_takeoff) &&
                         can_trace_free())
                     {
@@ -10065,7 +10066,7 @@ bool RouteDesign::driverMoving(
                         {
                             const bool free_ingress = backward_route.free_terminal_ingress;
                             backward_route = run_backward({}, nullptr, false, false,
-                                                          ingress_limit, true, wider_work_left);
+                                                          ingress_limit, true, wider_work_left, true);
                             backward_route.free_terminal_ingress |= free_ingress;
                         }
                     }

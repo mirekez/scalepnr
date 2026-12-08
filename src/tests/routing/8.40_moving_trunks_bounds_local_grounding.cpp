@@ -120,6 +120,46 @@ void checkPlacedTrunkGroundingChoice(bool has_shorter_route)
 // Prefer the shorter proved route at the placed driver and accept the detour when it is the only route.
 // Called by case840() with and without a second physical route through the seven-Tile corridor.
 
+void checkPlacedGroundingSkipsRemoteLocalFanIn()
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{8, 2}, entry{8, 4}, sink{8, 8}, nearby{8, 6}, remote{0, 8};
+    constexpr int remote_local = 150, nearby_local = 151, nearby_dst = 80, remote_joint = 90;
+    auto task = connection(mesh, driver, sink);
+    task.from->outline.fixed = task.to->outline.fixed = true;
+    addLocalGroundingDetour(mesh, driver, entry, sink, 8);
+    mesh.arc(sink, CB_NODE_LOCAL, remote_local, CB_NODE_JOINT, remote_joint);
+    mesh.arc(sink, CB_NODE_JOINT, remote_joint, CB_NODE_LOCAL, input_local);
+    for (int joint = 100; joint < 2500; ++joint)
+        mesh.arc(remote, CB_NODE_JOINT, joint, CB_NODE_LOCAL, remote_local);
+
+    const auto takeoff = mesh.jump(driver, nearby, output_local, nearby_dst, 1, true);
+    mesh.arc(nearby, CB_NODE_DST, nearby_dst, CB_NODE_LOCAL, nearby_local);
+    CBType::ResolvedLocal link{};
+    link.delta = sink - nearby;
+    link.target_cb_type_id = mesh.tile(sink).cb_type->type_id;
+    link.target_nodes.setBit(nearby_local);
+    mesh.tile(nearby).cb_type->local_by_local[nearby_local].push_back(link);
+    mesh.arc(sink, CB_NODE_LOCAL, nearby_local, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    const auto before = work(Engine::backward_join);
+    std::string reason;
+    require(router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr,
+                                        nullptr, nullptr, /*fixed_endpoints=*/true), reason);
+    expectPath(mesh.route(task), {takeoff, mesh.pin(sink, input_local, false)});
+    const auto spent = work(Engine::backward_join) - before;
+    require(spent < 200, "placed Grounding spent " + std::to_string(spent) + " states on remote LOCAL fan-in");
+    mesh.audit();
+}
+// Reach an in-bounds typed Grounding without enumerating remote LOCAL predecessors first.
+// Called by case840() to check the fixed driver's first bounded searches.
+// The loop adds distinct predecessor nodes behind the remote LOCAL link.
+
 } // namespace
 
 void case840()
@@ -130,6 +170,7 @@ void case840()
     checkLocalGroundingOvershoot(8, pnr::held_route_overshoot_tiles, false);
     checkPlacedTrunkGroundingChoice(true);
     checkPlacedTrunkGroundingChoice(false);
+    checkPlacedGroundingSkipsRemoteLocalFanIn();
 }
 // Check LOCAL bounds in the shorter placed proof and preserve an eligible detour when needed.
 // Called by runRoutingEngineRegression() for 8.40_moving_trunks_bounds_local_grounding.

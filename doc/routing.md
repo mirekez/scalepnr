@@ -920,10 +920,15 @@ starts.
    free one-JUMP route against the published endpoint mappings and leases.
    Other routes use short fixed searches with the direction switch and the
    placement search's original heading before a deeper scan. Both searches
-   use the same Grounding allowance. When testing occupied Grounding after
-   placing the driver, first check a resolved one-JUMP predecessor on its
-   mapped Crossbar. This check uses the exact Takeoff and the existing owner
-   proof rules. Continue with the other traces if the direct path is unavailable.
+   use the same Grounding allowance. The early mapped driver searches apply
+   the JUMP corridor to resolved LOCAL links. If these searches fail, the
+   deeper pass can still consider dedicated LOCAL links outside that corridor.
+   A completed scan that excluded no LOCAL predecessors can establish that
+   the free Grounding component is disconnected.
+   When testing occupied Grounding after placing the driver, first check a
+   resolved one-JUMP predecessor on its mapped Crossbar. This check uses the
+   exact Takeoff and the existing owner proof rules. Continue with the other
+   traces if the direct path is unavailable.
    Install the proved trunk in source-to-sink order and reconnect former sinks
    from the new trunk in the active request.
    Prove all displaced transit routes before the selected Takeoff or Grounding
