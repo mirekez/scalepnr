@@ -62,6 +62,7 @@ void case56();
 void case57();
 void case58();
 void case59();
+void case510();
 void case70();
 void case71();
 void case72();
@@ -275,6 +276,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.7_fanout_returns_without_direct_grounding", case57},
         Test{"5.8_fanout_bounds_replacement_guide_by_origin", case58},
         Test{"5.9_replacement_skips_blocked_bridged_exit", case59},
+        Test{"5.10_basic_leaves_replacement_work_for_moving", case510},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},

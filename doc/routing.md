@@ -27,7 +27,9 @@ within seven if the first pass encountered an eligible JUMP there. Both
 passes share up to 8,000 states from the existing Grounding allowance.
 An ordinary Fanout shares 4,000 replacement states across its cut candidates,
 their owners' retained prefixes, and reverse reachability checks.
-The placed Forward check in Moving Trunks uses the same allowance.
+The placed Forward checks in Basic and Moving Trunks use the same allowance.
+Basic leaves its remaining connection time for Moving Trunks when the
+replacement proof uses up the placed search's states.
 Backward driver routing still has its own search allowance. If the proof
 runs out of states, the leases stay with their owners and Fanouts can
 try other branches or call Moving destinations for the active connection.
@@ -598,6 +600,11 @@ check leaves those traces eligible. Occupied Grounding uses its own proof.
 For a moved input with a retained prefix, check the placed component before
 continuing from the old tip. A completed disconnection check leaves the
 immediate and occupied approaches available before trying driver relocation.
+If the placed Fanout still needs a separate Takeoff, include each usable
+LOCAL mapped to its driver pin. For a distant connection between two mapped
+Crossbars, try a bounded backward proof before the deeper Forward trace.
+This proof uses the remaining placed search allowance and keeps both
+endpoints at their current positions.
 
 ### Work and failure
 
