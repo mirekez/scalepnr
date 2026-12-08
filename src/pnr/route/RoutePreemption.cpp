@@ -5107,6 +5107,13 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 // Called by the short and normal replacement passes in replacePreemptionVictims().
                 // Each retained origin must preserve its own exact prefix.
                 bool sibling_wider_landing_seen = false;
+                struct SiblingPrefixProof
+                {
+                    std::span<const Wire> prefix;
+                    ReplacementDepth depth;
+                };
+                using SiblingPrefixKey = std::tuple<int, int, int, size_t, int>;
+                absl::flat_hash_map<SiblingPrefixKey, std::vector<SiblingPrefixProof>> sibling_prefix_proofs;
                 const auto try_sibling_origins = [&](size_t max_hops, int overshoot_tiles = route_overshoot_tiles)
                 {
                     for (size_t sibling_index = 0; !stopped() && sibling_index < victim.net->routes.size();
@@ -5136,8 +5143,20 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             const auto start = replacementStart((*sibling_route)[size - 1]);
                             if (start.type != CB_NODE_DST || start.node < 0)
                                 continue;
+                            const auto prefix = std::span(*sibling_route).first(size);
+                            auto &proofs = sibling_prefix_proofs[{start.tile.x, start.tile.y, start.node,
+                                                                 size, overshoot_tiles}];
+                            const auto earlier = std::ranges::find_if(proofs, [&](const auto &attempt)
+                            {
+                                return attempt.prefix.data() == prefix.data() ||
+                                       std::ranges::equal(attempt.prefix, prefix, pnr::samePhysicalFragment);
+                            });
+                            auto &depth = earlier != proofs.end() ? earlier->depth
+                                : proofs.emplace_back(SiblingPrefixProof{prefix, {}}).depth;
+                            if (depth.exhausted || depth.next_hops > max_hops)
+                                continue;
                             ++tried_prefixes;
-                            proof.route.assign(sibling_route->begin(), sibling_route->begin() + size);
+                            proof.route.assign(prefix.begin(), prefix.end());
                             const auto begin = diagnose ? std::chrono::steady_clock::now()
                                                         : std::chrono::steady_clock::time_point{};
                             constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
@@ -5148,7 +5167,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                          sibling.route_name, size, start.tile.x, start.tile.y,
                                          start.node, max_hops, overshoot_tiles);
                             const bool found = proveReplacementSuffix(router, start, last, binding, released, reserved,
-                                                                       sibling_distances, proof.route, work_left, stopped, max_hops);
+                                sibling_distances, proof.route, work_left, stopped, max_hops, &depth);
                             if (diagnose)
                                 PNR_LOG1("ROUT", "PREEMPTION_SIBLING_END prefix={} success={} states={} "
                                          "guide_states={} guide_depth={} guide_exhausted={} elapsed_us={}",
@@ -5172,7 +5191,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                     }
                     return false;
                 };
-                // Prove a replacement from a surviving sibling of the same physical driver.
+                // Prove a replacement from a surviving sibling and resume exact prefixes at their next depth.
                 // Called at both depths and when retrying with seven Tiles of overshoot.
                 constexpr size_t short_replacement_hops = 8;
                 constexpr size_t full_replacement_hops = std::numeric_limits<size_t>::max();
