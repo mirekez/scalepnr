@@ -142,6 +142,7 @@ set(routing_engine_cases
     7.79_moving_checks_nearby_input_after_grounding_limit
     7.80_moving_checks_wider_remote_retained_grounding
     7.81_moving_checks_wider_fixed_input_before_preemption
+    7.82_retained_grounding_checks_later_predecessor
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
