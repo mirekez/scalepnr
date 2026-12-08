@@ -190,6 +190,7 @@ set(routing_engine_cases
     8.59_held_fanout_checks_later_grounding_ingress
     8.60_moving_trunks_checks_short_backward_takeoff
     8.61_moving_input_checks_free_wider_takeoff
+    8.62_placed_trunk_checks_occupied_grounding
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

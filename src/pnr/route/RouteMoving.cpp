@@ -3428,8 +3428,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Check for a free arrival with an occupied JOINT at the held input LOCAL.
         // Called before the long Forward Takeoff for a trunk without a retained anchor.
         // Each available LOCAL has its own compact Grounding entries and packed reservations.
-        if (!result.success && protected_endpoint && anchors.empty() && single_remote_connection &&
-            allow_complete_victim && occupied_takeoff_grounding && !stop_trace() && has_occupied_joint_grounding())
+        if (!result.success && (protected_endpoint || distant_placed_trunk) &&
+            anchors.empty() && single_remote_connection && allow_complete_victim &&
+            occupied_takeoff_grounding && !stop_trace() && has_occupied_joint_grounding())
         {
             const size_t before = occupied_takeoff_grounding;
             const bool routed = probeHeldTrunkGrounding(router, task, occupied_takeoff_grounding);
@@ -8366,7 +8367,7 @@ static bool probeHeldTrunkGrounding(RouteDesign &router, RouteDesign::RouteTask 
     return request.finish(routed);
 }
 // Prove occupied Grounding at held endpoints using the remaining occupied Takeoff allowance.
-// Called by traceMovingConnection() when the trunk has no retained branch.
+// Called by traceMovingConnectionImpl() for a held or distant placed Trunk without a retained branch.
 }
 
 // Prove a free local trunk and leave enough resources for the packing candidate's Const inputs.

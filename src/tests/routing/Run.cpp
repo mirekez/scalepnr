@@ -196,6 +196,7 @@ void case858();
 void case859();
 void case860();
 void case861();
+void case862();
 void case91();
 void case92();
 void case101();
@@ -406,6 +407,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.59_held_fanout_checks_later_grounding_ingress", case859},
         Test{"8.60_moving_trunks_checks_short_backward_takeoff", case860},
         Test{"8.61_moving_input_checks_free_wider_takeoff", case861},
+        Test{"8.62_placed_trunk_checks_occupied_grounding", case862},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
