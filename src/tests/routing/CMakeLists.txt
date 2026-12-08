@@ -171,3 +171,7 @@ foreach(case IN LISTS routing_engine_cases)
 endforeach()
 set_property(TEST 7.20_moving_validates_retained_prefix_once APPEND PROPERTY
     ENVIRONMENT "SCALEPNR_ROUTE_HISTORY_NODE=0,4,LOCAL,10" "SCALEPNR_ROUTE_HISTORY_LOG=-")
+set_property(TEST 8.39_moving_held_route_retries_seven_tile_overshoot APPEND PROPERTY
+    ENVIRONMENT "SCALEPNR_AUDIT_FAILED_SOURCE=1")
+set_tests_properties(8.39_moving_held_route_retries_seven_tile_overshoot PROPERTIES
+    FAIL_REGULAR_EXPRESSION "BACKWARD_TRACE tile=")

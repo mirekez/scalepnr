@@ -8917,9 +8917,7 @@ bool RouteDesign::driverMoving(
         Coord old_coord = old_tile->coord;
         int old_pos = source->pos;
         uintptr_t source_cluster_key = movingClusterKey(source);
-        const bool selected_debug_source =
-            routeTaskDebugMatches(task) ||
-            envFlagEnabled("SCALEPNR_AUDIT_FAILED_SOURCE");
+        const bool selected_debug_source = routeTaskDebugMatches(task);
         const auto debug_source = [&]()
         { return selected_debug_source || route_deadline_diagnostics; };
         if (debug_source())
