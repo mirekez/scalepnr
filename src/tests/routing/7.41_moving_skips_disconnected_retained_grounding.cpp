@@ -9,11 +9,13 @@ namespace routing_engines
 namespace
 {
 
+enum class RemoteApproach { none, jump, local, local_with_jump };
+
 void checkRetainedGrounding(bool occupied_approach, bool compact_component = false,
-                            bool outside_corridor = false)
+                            RemoteApproach remote = RemoteApproach::none)
 {
     using namespace fpga;
-    Mesh mesh(outside_corridor ? 30 : 10, 10);
+    Mesh mesh(remote == RemoteApproach::none ? 10 : 30, 10);
     constexpr Coord driver{0, 4}, branch{2, 4}, sibling{2, 2}, sink{9, 4};
     constexpr Coord landing_approach{8, 4}, isolated_approach{9, 5};
     constexpr int first_joint = 36, relay_local = 70, second_joint = 37;
@@ -37,7 +39,7 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
             mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, joint);
             mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
         }
-    if (outside_corridor)
+    if (remote == RemoteApproach::jump)
     {
         constexpr Coord beyond_bounds{27, 5};
         constexpr int remote_arrival = 77;
@@ -47,6 +49,22 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
         mesh.arc(isolated_approach, CB_NODE_DST, remote_arrival, CB_NODE_SRC, isolated_entry.jump);
         for (int joint = 100; joint < 2500; ++joint)
             mesh.arc(beyond_bounds, CB_NODE_JOINT, joint, CB_NODE_SRC, long_approach.jump);
+    }
+    if (remote == RemoteApproach::local || remote == RemoteApproach::local_with_jump)
+    {
+        constexpr Coord beyond_bounds{27, 5};
+        constexpr int remote_local_node = 191;
+        CBType::ResolvedLocal link{};
+        link.delta = sink - beyond_bounds;
+        link.target_cb_type_id = mesh.tile(sink).cb_type->type_id;
+        link.target_node_type = CB_NODE_LOCAL;
+        link.target_nodes.setBit(input_local);
+        mesh.tile(beyond_bounds).cb_type->local_by_local[remote_local_node].push_back(link);
+        if (remote == RemoteApproach::local_with_jump)
+        {
+            const auto entry = mesh.jump({26, 5}, beyond_bounds, output_local, landing_node, 0, true);
+            mesh.arc(beyond_bounds, CB_NODE_DST, entry.dst, CB_NODE_LOCAL, remote_local_node);
+        }
     }
 
     std::optional<Transit> transit;
@@ -97,17 +115,21 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
     });
     if (occupied_approach)
         require(routed && skipped, "Moving did not skip free tracing before proving the occupied Grounding");
+    else if (remote == RemoteApproach::local_with_jump)
+        require(!routed && !skipped, "the precheck discarded a physical arrival behind a remote LOCAL");
     else
         require(!routed && skipped, compact_component ?
             "the retained trace did not skip the disconnected compact Grounding component" :
-            "the retained trace did not skip the disconnected typed Grounding component");
+            remote == RemoteApproach::local ?
+                "the retained trace did not check the disconnected dedicated LOCAL" :
+                "the retained trace did not skip the disconnected typed Grounding component");
     if (transit)
     {
         expectPath(mesh.route(request), proposed);
         expectPath(mesh.route(transit->task), transit->bypass);
         expectPath(mesh.route(request), proposed);
     }
-    else
+    else if (remote != RemoteApproach::local_with_jump)
         require(work(Engine::moving_destination) - before < 100 &&
                     request.net->findRouteBinding(request.from, request.to, request.from_port,
                                                   request.to_port, request.net_name).index >=
@@ -118,7 +140,7 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
             "Moving did not preserve the expected Grounding and Repair ownership");
     mesh.audit();
 }
-// Check a closed Grounding component, including a remote decoy, and a reachable occupied entry.
+// Check disconnected Grounding with or without remote LOCAL or JUMP approaches, and a reachable occupied entry.
 // Called by case741() for typed and compact disconnections and a Grounding preemption.
 
 } // namespace
@@ -127,7 +149,9 @@ void case741()
 {
     checkRetainedGrounding(false);
     checkRetainedGrounding(false, true);
-    checkRetainedGrounding(false, true, true);
+    checkRetainedGrounding(false, true, RemoteApproach::jump);
+    checkRetainedGrounding(false, false, RemoteApproach::local);
+    checkRetainedGrounding(false, false, RemoteApproach::local_with_jump);
     checkRetainedGrounding(true);
 }
 // Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.

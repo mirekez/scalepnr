@@ -2990,12 +2990,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         retained_disconnected,
         disconnected,
     };
-    const auto check_placed_grounding = [&](const Tile *held_source = nullptr)
+    const auto check_placed_grounding = [&](const Tile *held_source = nullptr,
+                                            bool free_only = false)
     {
         auto &device = fpga::Device::current();
         auto index = router.backwardResolveIndex(sink_aim,
             std::max(device.size_width, device.size_height));
-        absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int>> visited;
+        absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int, bool>> visited;
         const size_t limit = std::min(docking_expansions, full_search_states_per_hop);
         constexpr int margin = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE + held_route_overshoot_tiles;
         RoutePlacementBounds corridor{sink_aim, sink_aim};
@@ -3037,7 +3038,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         // Identify the numeric node that made the component scan stop.
         // Called by the component walk on a reachable start or a search limit.
         const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type,
-                              int node) -> bool
+                              int node, bool reached_by_remote_local) -> bool
         {
             if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
                 return false;
@@ -3051,7 +3052,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     return record_component_end("held_driver", tile, node);
                 source_reachable = true;
             }
-            const auto visit = std::tuple{&tile, type, node};
+            const auto visit = std::tuple{&tile, type, node, reached_by_remote_local};
             if (congestionNodeMask(tile.cb, type).testBit(node) ||
                 (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(visit))
                 return false;
@@ -3062,7 +3063,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             countRouteSearchExpansion(RouteSearchEngine::backward_join);
             if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
                     [&](CBNodeNameType previous, int from)
-                    { return self(self, tile, previous, from); }))
+                    { return self(self, tile, previous, from, reached_by_remote_local); }))
                 return true;
             bool reachable = false;
             visitBackwardPhysicalSources(index, tile.coord, type, node,
@@ -3070,17 +3071,19 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 {
                     if (reachable)
                         return;
-                    // Include the direction switch and all overshoot that a
-                    // Forward Grounding or held Backward Takeoff can use.
-                    if (!corridor.contains(at))
+                    const bool outside = !corridor.contains(at);
+                    // Follow dedicated LOCALs outside the corridor. A JUMP
+                    // behind those links may have different root bounds.
+                    if (previous == CB_NODE_SRC && reached_by_remote_local)
                     {
-                        // A dedicated LOCAL outside the JUMP corridor leaves this proof inconclusive.
-                        reachable = previous != CB_NODE_SRC &&
-                            record_component_end("local_outside_corridor", tile, node);
+                        reachable = record_component_end("jump_behind_remote_local", tile, node);
                         return;
                     }
+                    if (previous == CB_NODE_SRC && outside)
+                        return;
                     if (auto *source = device.getTile(at.x, at.y))
-                        reachable = self(self, *source, previous, from);
+                        reachable = self(self, *source, previous, from,
+                                         reached_by_remote_local || outside);
                 });
             return reachable;
         };
@@ -3091,7 +3094,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         {
             return tile && tile->cb_type && pins_for(*tile).for_each_set_bit([&](int pin)
             {
-                return terminal_available(*tile, pin) && walk(walk, *tile, CB_NODE_LOCAL, pin);
+                return terminal_available(*tile, pin) && walk(walk, *tile, CB_NODE_LOCAL, pin, false);
             });
         });
         docking_expansions -= visited.size();
@@ -3115,14 +3118,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         connection_event(std::format(
             "CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding net=\"{}\" anchors={} expanded={}",
             task.net_name, anchors.size(), visited.size()));
-        if (source_reachable || router.route_preemption_enabled)
+        if (source_reachable || (!free_only && router.route_preemption_enabled))
             return PlacedGrounding::retained_disconnected;
         connection_event(std::format(
             "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding net=\"{}\"",
             task.net_name));
         return PlacedGrounding::disconnected;
     };
-    // Check the sink component within the JUMP bounds of the available placed endpoints.
+    // Check the sink's Grounding component using bounded JUMPs and resolved LOCAL links.
     // Called before the retained Fanout trace and the placed Takeoff to a held sink.
 
     const auto gather_source_starts = [&]
@@ -3181,20 +3184,22 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix;
     const auto retained_phase = retained_landing_only ? "retained_landing" :
         probe_nearby_retained ? "retained_nearby" : "retained_tree";
+    const bool reconnecting_moved_input = !task.fanout &&
+        forward_probe == MovingForwardProbe::after_placed_driver_probe &&
+        router.moving_input_cells.contains(movingPlacementTarget(task.to));
+    bool source_gathered = false;
+    auto placed_grounding = PlacedGrounding::may_reach_start;
+    if (reconnecting_moved_input)
+    {
+        gather_source_starts();
+        source_gathered = true;
+        placed_grounding = check_placed_grounding(nullptr, true);
+    }
     // Leave enough work to trace the driver Takeoff after the retained scan.
     const size_t takeoff_limit = protected_endpoint ? forward_expansion_limit : initial_moving_placement_states;
     const size_t driver_takeoff_allowance = task.fanout && !retained_landing_only && !anchors.empty()
         ? std::min(forward_expansion_limit / 2, takeoff_limit) : 0;
     forward_expansions_left -= driver_takeoff_allowance;
-    auto result = trace(retained_phase, anchors, prefixes,
-                        probe_nearby_retained || retained_landing_only);
-    if (retained_landing_only && !result.success)
-        return false;
-
-    bool source_gathered = false;
-    bool source_nearby_tried = false;
-    size_t remote_grounding_work = 0;
-    auto placed_grounding = PlacedGrounding::may_reach_start;
     size_t retained_cut_work = 0;
     const auto held_moved_input = [&]
     {
@@ -3208,14 +3213,28 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const auto try_occupied_retained_grounding = [&](TraceRouteForward &trace_result)
     {
         if (!source_starts.empty() && placed_grounding != PlacedGrounding::disconnected &&
-            (moving_fanout || (router.moving_trunks_stage && held_moved_input())))
+            (moving_fanout || reconnecting_moved_input ||
+             (router.moving_trunks_stage && held_moved_input())))
             retained_cut_work = docking_expansions;
         else
             try_retained_grounding_cut(trace_result, docking_expansions);
     };
     // Preserve the retained Grounding allowance until the free mapped driver has been tried.
     // Called when the retained free search fails in traceMovingConnection().
-    if (probe_nearby_retained && !result.success && !result.cancelled)
+
+    TraceRouteForward result;
+    if (placed_grounding == PlacedGrounding::may_reach_start)
+        result = trace(retained_phase, anchors, prefixes,
+                       probe_nearby_retained || retained_landing_only);
+    else
+        try_occupied_retained_grounding(result);
+    if (retained_landing_only && !result.success)
+        return false;
+
+    bool source_nearby_tried = false;
+    size_t remote_grounding_work = 0;
+    if (probe_nearby_retained && placed_grounding == PlacedGrounding::may_reach_start &&
+        !result.success && !result.cancelled)
     {
         if (probe_nearby_source)
         {
@@ -3307,7 +3326,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // A bounded placed probe can trace past the first JUMP using its reserved work.
     const bool immediate_source_only = retained_limit_reached && !driver_takeoff_allowance &&
                                        !sink_held_by_parent && !protected_endpoint;
-    if (!result.success && placed_grounding != PlacedGrounding::disconnected &&
+    const bool placed_cut_available = reconnecting_moved_input &&
+        router.route_preemption_enabled && router.canCutRoutes();
+    if (!result.success && (placed_grounding != PlacedGrounding::disconnected || placed_cut_available) &&
         (!result.cancelled || retained_limit_reached || retained_grounding_exhausted) &&
         !result.timed_out &&
         !router.routeStageSearchCancelled() &&
@@ -3329,8 +3350,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             !withinSearchWindow(std::get<0>(source_starts.front())->coord,
                                 targets.front()->coord, ROUTE_DIRECTION_SWITCH_DISTANCE);
         const bool single_remote_held_connection = sink_held_by_parent && single_remote_connection;
-        const bool free_source_disconnected = single_remote_held_connection && docking_expansions &&
-            check_placed_grounding(std::get<0>(source_starts.front())) == PlacedGrounding::disconnected;
+        const bool free_source_disconnected = placed_grounding == PlacedGrounding::disconnected ||
+            (single_remote_held_connection && docking_expansions &&
+             check_placed_grounding(std::get<0>(source_starts.front())) == PlacedGrounding::disconnected);
         // A spent retained search cannot cancel the driver's reserved occupied Takeoff.
         if (free_source_disconnected)
             result = {};
@@ -9959,6 +9981,13 @@ bool RouteDesign::driverMoving(
                 auto backward_index = backwardResolveIndex(
                     task.to->tile->coord, reverse_radius);
                 bool wider_landing_seen = false;
+                bool free_ingress_disconnected = false;
+                const auto can_trace_free = [&]
+                {
+                    return !free_ingress_disconnected && free_scan_work && !stop_backward();
+                };
+                // Keep a disconnected sink out of further free traces with the same leases.
+                // Called before placed, wider and alternate-heading free passes.
                 const auto run_backward = [&](BackwardBlockedTakeoffProbe blocked = {},
                                               const BackwardTerminalIngress *grounding = nullptr,
                                               bool original_heading = false,
@@ -10018,6 +10047,7 @@ bool RouteDesign::driverMoving(
                         held_placement && !wider_held_route ? &held_takeoff_work_left : nullptr,
                         rejected_routes.empty() ? TakeoffPathAccept{} : accept_new_route,
                         &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit, hop_limit);
+                    free_ingress_disconnected |= !occupied_phase && route.free_terminal_ingress_disconnected;
                     scan_work -= work_limit - work_left;
                     trunk_scan_limit_reached |= scan_work == 0;
                     reverse_expanded += route.expanded;
@@ -10060,7 +10090,7 @@ bool RouteDesign::driverMoving(
                     ? held_takeoff_work_left / 2 : 0;
                 held_takeoff_work_left -= occupied_takeoff_reserve;
                 const bool can_probe_mapped_driver = !fixed_placement &&
-                    !placed_takeoffs.empty() && free_scan_work && !stop_backward();
+                    !placed_takeoffs.empty() && can_trace_free();
                 const bool direct_wider_takeoff = can_probe_mapped_driver &&
                     std::ranges::any_of(placed_takeoffs, [&](const FixedDriverTakeoff &driver)
                     { return placedTakeoffHasSevenTileExit(driver, target_tile->coord); });
@@ -10071,7 +10101,7 @@ bool RouteDesign::driverMoving(
                     backward_route = run_backward({}, nullptr, false, false,
                                                   narrow_limit, false, narrow_limit);
                     if (!backward_route.success && (wider_landing_seen || direct_wider_takeoff) &&
-                        free_scan_work && !stop_backward())
+                        can_trace_free())
                     {
                         const size_t unused_narrow_work = wider_landing_seen &&
                             !backward_route.expansion_limit_reached
@@ -10089,7 +10119,7 @@ bool RouteDesign::driverMoving(
                                                           true, narrow_limit / 2, true, short_reverse_hops);
                             wider_work_left -= backward_route.expansions_used;
                         }
-                        if (!backward_route.success && free_scan_work && !stop_backward())
+                        if (!backward_route.success && can_trace_free())
                         {
                             const bool free_ingress = backward_route.free_terminal_ingress;
                             backward_route = run_backward({}, nullptr, false, false,
@@ -10099,13 +10129,13 @@ bool RouteDesign::driverMoving(
                     }
                     proved_placed_takeoff = backward_route.success;
                 }
-                if (!backward_route.success && free_scan_work && !stop_backward() &&
+                if (!backward_route.success && can_trace_free() &&
                     (!fixed_driver || fixed_placement))
                     backward_route = run_backward(blocked_current, nullptr, false, false,
                         full_search_states_per_hop);
                 // Let the original heading reach this same driver before the deeper
                 // direction-switch scan can spend the free Grounding allowance.
-                if (fixed_placement && !backward_route.success && free_scan_work && !stop_backward())
+                if (fixed_placement && !backward_route.success && can_trace_free())
                 {
                     auto alternate = run_backward({}, nullptr, true, false,
                         full_search_states_per_hop);
@@ -10119,7 +10149,7 @@ bool RouteDesign::driverMoving(
                         backward_route.free_terminal_ingress |= alternate.free_terminal_ingress;
                 }
 
-                if (!backward_route.success && free_scan_work && !stop_backward())
+                if (!backward_route.success && can_trace_free())
                 {
                     const bool short_free_ingress = backward_route.free_terminal_ingress;
                     backward_route = run_backward(blocked_current);
@@ -10130,7 +10160,7 @@ bool RouteDesign::driverMoving(
                 // Try the placement search's ordering with the same fixed endpoint.
                 if (fixed_placement &&
                     (!backward_route.success || backward_route.fragments.size() > placement_fragments) &&
-                    free_scan_work && !stop_backward())
+                    can_trace_free())
                 {
                     auto alternate = run_backward(std::move(blocked_current), nullptr, true);
                     if (alternate.success &&
@@ -10146,7 +10176,7 @@ bool RouteDesign::driverMoving(
 
                 // Try a free wider corridor before proving replacements for occupied resources.
                 if (held_placement && !fixed_placement && !backward_route.success &&
-                    wider_landing_seen && !fixed_takeoffs.empty() && free_scan_work &&
+                    wider_landing_seen && !fixed_takeoffs.empty() && !free_ingress_disconnected && free_scan_work &&
                     !routeStageSearchCancelled())
                 {
                     auto wider_route = run_backward({}, nullptr, false, false,

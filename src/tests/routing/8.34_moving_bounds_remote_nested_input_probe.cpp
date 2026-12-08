@@ -3,6 +3,51 @@
 namespace routing_engines
 {
 
+static void checkDisconnectedPlacedDriver()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord old_driver{1, 8}, branch{2, 8}, new_driver{9, 2}, sink{9, 1};
+    constexpr int first_lane = 80, second_lane = 81;
+    auto task = connection(mesh, old_driver, sink);
+    mesh.packable(new_driver);
+    constexpr std::array corridor{branch, Coord{3, 8}, Coord{4, 8}, Coord{5, 8}, Coord{6, 8},
+        Coord{7, 8}, Coord{8, 8}, Coord{8, 7}, Coord{7, 7}, Coord{6, 7}, Coord{5, 7},
+        Coord{4, 7}, Coord{3, 7}, Coord{3, 6}, Coord{4, 6}, Coord{5, 6}, Coord{6, 6}};
+    Route prefix{mesh.pin(old_driver, output_local, true),
+                 mesh.jump(old_driver, branch, output_local, first_lane, 0, true)};
+    mesh.jump(old_driver, branch, output_local, second_lane, 1, true);
+    for (size_t index = 1; index < corridor.size(); ++index)
+        for (int arrival : {first_lane, second_lane})
+        {
+            mesh.jump(corridor[index - 1], corridor[index], arrival, first_lane);
+            mesh.jump(corridor[index - 1], corridor[index], arrival, second_lane, 1);
+        }
+    const auto expected = mesh.line({new_driver, sink});
+    mesh.finalize();
+    mesh.store(task, prefix);
+    mesh.tile(branch).cb.dst_busy.nodes.setBit(first_lane);
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    router.moving_input_cells.insert(task.to);
+    const auto before = work(Engine::moving_destination);
+    require(!traceMovingConnection(router, task, false, MovingForwardProbe::after_placed_driver_probe),
+            "the old driver reached the moved input");
+    const auto states = work(Engine::moving_destination) - before;
+    require(states < 100, "the moved input retraced a disconnected placed driver for " +
+                          std::to_string(states) + " states");
+    std::string reason;
+    require(router.routeWithDriverMoving(task, nullptr, &reason), reason);
+    require(task.from->coord == new_driver && task.to->coord == sink,
+            "Moving did not keep the sink in place and relocate the driver");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Check a moved input whose old driver can approach the sink through many disconnected paths.
+// Called by case834() for the 10-by-10 mesh before driver relocation.
+
 void case834()
 {
     using namespace fpga;
@@ -58,8 +103,9 @@ void case834()
             "Moving Trunks did not reconnect the input with the sink held");
     expectPath(mesh.route(task), expected);
     mesh.audit();
+    checkDisconnectedPlacedDriver();
 }
-// Bound the placed trace from a retained partial route and finish the held input by relocating its driver.
+// Bound or skip the placed probe before reconnecting a held input by relocating its driver.
 // Called by runRoutingEngineRegression() for 8.34_moving_bounds_remote_nested_input_probe.
 
 } // namespace routing_engines

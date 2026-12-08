@@ -1,5 +1,8 @@
 #include "Mesh.h"
 
+#include <optional>
+#include <string>
+
 namespace routing_engines
 {
 namespace
@@ -56,8 +59,21 @@ void checkDedicatedLocalIngress(bool incoming)
     constexpr int arrival = 81, exit_local = 131, first_joint = 70, lanes = 4, layers = 5;
     auto task = connection(mesh, source, sink);
     int source_exit = -1;
+    std::optional<Task> incumbent;
+    Route incumbent_route;
     if (incoming)
         source_exit = mesh.jump(source, relay, output_local, arrival, 0, true).jump;
+    else
+    {
+        mesh.jump(source, {4, 3}, output_local, arrival, 0, true);
+        constexpr Coord other_source{8, 4}, other_sink{8, 5};
+        auto &driver = mesh.cell(other_source, "transit_driver", {{"O", true}});
+        auto &load = mesh.cell(other_sink, "transit_sink", {{"I0", false}});
+        auto &net = mesh.net(driver, "O", load, "I0", "transit");
+        incumbent = mesh.task(net, driver, load);
+        incumbent_route = mesh.line({other_source, sink, other_sink});
+        mesh.arc(sink, CB_NODE_DST, incumbent_route[1].dst, CB_NODE_LOCAL, input_local);
+    }
     for (int lane = 0; lane < lanes; ++lane)
     {
         mesh.arc(relay, CB_NODE_DST, arrival, CB_NODE_JOINT, first_joint + lane);
@@ -75,6 +91,8 @@ void checkDedicatedLocalIngress(bool incoming)
     link.target_nodes.setBit(input_local);
     mesh.tile(relay).cb_type->local_by_local[exit_local].push_back(link);
     mesh.finalize();
+    if (incumbent)
+        mesh.store(*incumbent, incumbent_route);
     auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
     const auto trace = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
         source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
@@ -83,6 +101,8 @@ void checkDedicatedLocalIngress(bool incoming)
             return tile.coord == source && src == source_exit;
         }, {}, nullptr, nullptr);
     require(trace.success == incoming, "the trace used the wrong side of the dedicated LOCAL");
+    require(trace.free_terminal_ingress_disconnected == !incoming,
+            "the terminal scan did not classify the dedicated LOCAL");
     require(trace.expansions_used < 65, "a dedicated LOCAL spent " +
                                         std::to_string(trace.expansions_used) + " states without an ingress");
     if (incoming)
@@ -92,9 +112,24 @@ void checkDedicatedLocalIngress(bool incoming)
         mesh.store(task, std::move(routed));
         mesh.audit();
     }
+    else
+    {
+        task.to->outline.fixed = true;
+        std::string reason;
+        const auto before = work(Engine::backward_join);
+        require(!mesh.router.routeWithDriverMoving(task, nullptr, &reason),
+                "Moving found a trunk without a physical Grounding ingress");
+        const auto moving_work = work(Engine::backward_join) - before;
+        require(moving_work > 0, "the blocked driver fixture never checked Grounding (" + reason + ")");
+        require(moving_work <= trace.expansions_used,
+                "Moving repeated the disconnected Grounding check, using " +
+                    std::to_string(moving_work) + " states for a " +
+                    std::to_string(trace.expansions_used) + "-state component");
+        mesh.audit();
+    }
 }
 // Check a resolved LOCAL arriving from a Crossbar whose shared typed paths may lack a physical ingress.
-// Called by case12UnusableIngress() with and without the incoming JUMP on the other Crossbar.
+// Called by case12UnusableIngress() with and without a physical JUMP, including Moving on disconnection.
 
 } // namespace
 
