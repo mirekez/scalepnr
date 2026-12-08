@@ -14,8 +14,8 @@ Run with `ctest -R '^puzzle.routing_50k_90$'`.
 ## Checks
 
 - Prepare the immutable routing topology before timing the first Basic connection.
-- Finish unresolved Basic seeds through production Moving Trunks before starting Fanouts.
-- Route unresolved Fanout branches through production Moving destinations within the fixture deadline.
+- Finish each Basic trunk before dispatching the next connection.
+- Finish each Fanout within its original call, including any Moving fallback.
 - Verify every binding and every final route lease.
 - Keep the original mesh, seed and time limits when changing the encoding.
 - Report a failed batch in its original stage with the first unfinished connection.
@@ -30,4 +30,4 @@ three-jump path from (18,51)/DST4087 to the input LOCAL in (16,46).
 
 On 2026-11-26 generated IDs adopted the Crossbar parser's encoding. On 2026-11-28 the fixture gained stage-specific failure reporting and Grounding gained the two-relay join.
 On 2026-12-07 the fixture stopped recycling Moving Trunks work into Basic.
-On 2026-12-08 the fixture adopted the production ordering and dispatch for both Moving stages.
+On 2026-12-08 the fixture adopted synchronous Basic and Fanout dispatch.

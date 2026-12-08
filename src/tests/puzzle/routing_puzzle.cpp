@@ -1,6 +1,5 @@
 #include "RoutePreemption.h"
 #include "RouteDesign.h"
-#include "RouteMoving.h"
 #include "TimingPath.h"
 
 #include "Cell.h"
@@ -1665,25 +1664,6 @@ void compactCompleted(std::vector<pnr::RouteDesign::RouteTask>& tasks)
     });
 }
 
-void collectOrdinaryRouteWork(pnr::RouteDesign& router,
-                       std::vector<pnr::RouteDesign::RouteTask>& generic,
-                       std::vector<pnr::RouteDesign::RouteTask>& fanout)
-{
-    auto collect = [&](std::vector<pnr::RouteDesign::RouteTask>& queued,
-                       bool force_fanout) {
-        for (pnr::RouteDesign::RouteTask& task : queued) {
-            task.remove_after_pass = false;
-            task.fanout = force_fanout || task.fanout;
-            router.enqueueRouteTask(task, task.fanout ? fanout : generic);
-        }
-        queued.clear();
-    };
-    collect(router.pending_route_todo, false);
-    collect(router.fanout_route_todo, true);
-}
-// Collect work introduced during the ordinary routing stages.
-// Called by reroutePuzzle() after each batch.
-
 bool taskRouteIsComplete(const pnr::RouteDesign::RouteTask& task)
 {
     if (!task.net) {
@@ -1701,15 +1681,6 @@ bool taskRouteIsComplete(const pnr::RouteDesign::RouteTask& task)
     }
     return false;
 }
-
-struct StageCounts
-{
-    size_t basic_passes = 0;
-    size_t fanout_passes = 0;
-    size_t moving_passes = 0;
-    size_t left_after_basic = 0;
-    size_t left_after_fanout = 0;
-};
 
 void printPassStart(const char* stage, size_t pass, size_t generic_queued,
                     size_t fanout_queued)
@@ -1837,7 +1808,7 @@ void checkRoutingPass(const char *stage, const pnr::RouteDesign::RouteBatchResul
                                   tasks.size())};
 }
 
-StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
+void reroutePuzzle(GeneratedPuzzle& puzzle)
 {
     pnr::RouteDesign router;
     router.fpga = &fpga::Device::current();
@@ -1867,113 +1838,36 @@ StageCounts reroutePuzzle(GeneratedPuzzle& puzzle)
     std::fprintf(stdout, "routing_puzzle connectivity_seconds=%.3f\n",
         std::chrono::duration<double>(std::chrono::steady_clock::now() - connectivity_started).count());
 
-    StageCounts counts;
-    constexpr size_t max_basic_passes = 32;
-    router.route_progress_stage = pnr::route_detail::BASIC_STAGE_INDEX;
-    router.route_progress_stage_name = "Basic";
-    for (; counts.basic_passes < max_basic_passes && !basic.empty();
-         ++counts.basic_passes) {
-        size_t pass = counts.basic_passes + 1;
-        printPassStart("Basic", pass, basic.size(), fanouts.size());
-        auto pass_started = std::chrono::steady_clock::now();
-        pnr::RouteDesign::RouteStats stats_before = router.route_stats;
-        pnr::RouteDesign::RouteBatchResult result = router.routeTaskBatch(
-            pnr::RouteDesign::RouteTaskMode::Generic, basic, basic.size(), 5);
-        compactCompleted(basic);
-        size_t queued_before = basic.size() + fanouts.size();
-        collectOrdinaryRouteWork(router, basic, fanouts);
-        printPassResult("Basic", pass, result, stats_before,
-            router.route_stats, basic.size(), fanouts.size(), pass_started);
-        checkRoutingPass("Basic", result, basic, router);
-        bool queued_work = basic.size() + fanouts.size() > queued_before;
-        if (result.completed == 0 && result.advanced == 0
-            && result.changed == 0 && !queued_work) {
-            break;
-        }
-    }
-    counts.left_after_basic = basic.size() + router.moving_deferred_todo.size();
-
-    const auto run_moving = [&](std::vector<pnr::RouteDesign::RouteTask> &tasks,
-                                bool trunks)
+    const auto run_stage = [&](pnr::RouteDesign::RouteTaskMode mode, int stage_index,
+                               const char* stage, std::vector<pnr::RouteDesign::RouteTask>& tasks)
     {
         if (tasks.empty())
             return;
-        if (trunks)
-            pnr::prepareMovingSourceTasks(tasks);
-        router.moving_stage = true;
-        router.moving_trunks_stage = trunks;
-        router.fanout_stage = false;
-        router.route_progress_stage = trunks ? pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX
-                                             : pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
-        const char *stage = trunks ? "Moving Trunks" : "Moving destinations";
+        router.fanout_stage = mode == pnr::RouteDesign::RouteTaskMode::Fanout;
+        router.route_progress_stage = stage_index;
         router.route_progress_stage_name = stage;
-        router.route_todo = std::move(tasks);
-
+        printPassStart(stage, 1, basic.size(), fanouts.size());
         const auto started = std::chrono::steady_clock::now();
         const auto stats_before = router.route_stats;
-        pnr::RouteDesign::RouteBatchResult result;
-        result.before = router.route_todo.size();
-        printPassStart(stage, ++counts.moving_passes, trunks ? result.before : 0,
-                       trunks ? 0 : result.before);
-        std::array<pnr::route_detail::RouteStageReport,
-                   pnr::route_detail::ROUTE_STAGE_COUNT> reports{};
-        result.failed = !router.routeMovingConnections(reports);
-        const auto &report = reports[router.route_progress_stage];
-        result.after = router.route_todo.size();
-        result.attempted = report.attempted;
-        result.completed = report.completed;
-        printPassResult(stage, counts.moving_passes, result, stats_before,
-            router.route_stats, trunks ? result.after : 0, trunks ? 0 : result.after, started);
-        checkRoutingPass(stage, result, router.route_todo, router);
-        router.moving_trunks_stage = false;
-        router.moving_stage = false;
-    };
-    // Finish all dispatched Moving work before beginning the next routing stage.
-    // Called for Basic's unresolved trunks and Fanouts' unresolved branches.
-
-    for (const auto &task : router.moving_deferred_todo)
-        router.enqueueRouteTask(task, basic);
-    router.moving_deferred_todo.clear();
-    run_moving(basic, true);
-    collectOrdinaryRouteWork(router, basic, fanouts);
-    require(basic.empty() && router.moving_deferred_todo.empty(),
-            "Moving Trunks left another trunk to dispatch");
-
-    router.fanout_stage = true;
-    router.route_progress_stage = pnr::route_detail::FANOUT_STAGE_INDEX;
-    router.route_progress_stage_name = "Fanout";
-    do {
-        ++counts.fanout_passes;
-        printPassStart(
-            "Fanout", counts.fanout_passes, basic.size(), fanouts.size());
-        auto pass_started = std::chrono::steady_clock::now();
-        pnr::RouteDesign::RouteStats stats_before = router.route_stats;
-        pnr::RouteDesign::RouteBatchResult result = router.routeTaskBatch(
-            pnr::RouteDesign::RouteTaskMode::Fanout, fanouts, fanouts.size(), 5);
-        compactCompleted(fanouts);
-        collectOrdinaryRouteWork(router, basic, fanouts);
-        printPassResult("Fanout", counts.fanout_passes, result, stats_before,
-            router.route_stats, basic.size(), fanouts.size(), pass_started);
-        checkRoutingPass("Fanout", result, fanouts, router);
-        if (fanouts.empty()
-            || (result.completed == 0 && result.advanced == 0
-                && result.changed == 0)) {
-            break;
-        }
-    } while (counts.fanout_passes < 32);
-    require(basic.empty() && router.moving_deferred_todo.empty(),
-            "Fanouts left an unresolved trunk after Moving Trunks");
-    counts.left_after_fanout = fanouts.size() + router.moving_destination_todo.size();
-    for (const auto &task : router.moving_destination_todo)
-        router.enqueueRouteTask(task, fanouts);
-    router.moving_destination_todo.clear();
-    run_moving(fanouts, false);
-    require(router.pending_route_todo.empty() && router.moving_deferred_todo.empty() &&
+        const auto result = router.routeTaskBatch(mode, tasks, tasks.size(), 5);
+        compactCompleted(tasks);
+        printPassResult(stage, 1, result, stats_before, router.route_stats,
+                        basic.size(), fanouts.size(), started);
+        checkRoutingPass(stage, result, tasks, router);
+        require(tasks.empty() && router.pending_route_todo.empty() &&
+                router.fanout_route_todo.empty() && router.moving_deferred_todo.empty() &&
                 router.moving_destination_todo.empty(),
-            "Moving destinations left a connection for later dispatch");
-    return counts;
+                std::format("{} left a connection for later dispatch", stage));
+    };
+    // Finish a production batch, including any Moving fallback within each connection.
+    // Called by reroutePuzzle() for Basic trunks and then for their Fanout branches.
+
+    run_stage(pnr::RouteDesign::RouteTaskMode::Generic, pnr::route_detail::BASIC_STAGE_INDEX,
+              "Basic", basic);
+    run_stage(pnr::RouteDesign::RouteTaskMode::Fanout, pnr::route_detail::FANOUT_STAGE_INDEX,
+              "Fanout", fanouts);
 }
-// Route the generated connections through Basic, Moving Trunks, Fanouts and Moving destinations.
+// Route the generated trunks and Fanouts through the synchronous production dispatcher.
 // Called by routes_puzzle_case() before the final binding and occupancy audit.
 
 void auditReroutedPuzzle(const GeneratedPuzzle& puzzle)
@@ -2011,7 +1905,7 @@ void routes_puzzle_case(PuzzleParameters parameters)
     auditAndPrintGeneratedDiversity(puzzle);
     auditGeneratedFanout(puzzle);
     clearPerfectRouting(puzzle);
-    StageCounts stages = reroutePuzzle(puzzle);
+    reroutePuzzle(puzzle);
     auditReroutedPuzzle(puzzle);
 
     double seconds = std::chrono::duration<double>(
@@ -2020,17 +1914,16 @@ void routes_puzzle_case(PuzzleParameters parameters)
         "routing_puzzle: cells=%zu tiles=%dx%d generated_fullness=%d%% "
         "resources=%zu/%zu tile_fullness=%zu..%zu%% "
         "fanout_merge=%d%% fanout_trees=%zu merged_nets=%zu suffixes=%zu "
-        "passes=%zu/%zu/%zu remaining=%zu/%zu "
         "seconds=%.3f\n",
         parameters.design_cells, parameters.width(), parameters.height(),
         parameters.fullness_percent, puzzle.routed_resources,
         puzzle.route_capacity, puzzle.minimum_tile_fullness,
         puzzle.maximum_tile_fullness, parameters.fanout_merge_percent,
         puzzle.fanout_trees.size(), puzzle.merged_net_count,
-        puzzle.fanout_suffix_count,
-        stages.basic_passes, stages.fanout_passes, stages.moving_passes,
-        stages.left_after_basic, stages.left_after_fanout, seconds);
+        puzzle.fanout_suffix_count, seconds);
 }
+// Generate, route, and audit one deterministic numeric mesh.
+// Called by main() for the requested puzzle parameters.
 
 } // namespace
 

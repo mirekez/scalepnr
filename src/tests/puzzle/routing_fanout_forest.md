@@ -15,8 +15,8 @@ Run with `ctest -R '^puzzle.routing_fanout_forest$'`.
 
 - Prepare the immutable routing topology before timing the first Basic connection.
 - Schedule one Basic trunk for each physical source.
-- Finish unresolved seeds through production Moving Trunks before routing their Fanout branches.
-- Route unresolved Fanout branches through production Moving destinations.
+- Finish the Basic trunks before routing their Fanout branches.
+- Run each trunk and Fanout through synchronous dispatch, including Moving when needed.
 - Audit the final route binding for every sink.
 - Run within the fixture's shared routing deadline.
 
@@ -31,4 +31,4 @@ the allowance before Docking considers the entry that connects to the branch.
 2026-11-28: report Fanout failure before entering another fixture stage.
 On 2026-11-28 Grounding began checking two-relay joins across free sink entries.
 On 2026-12-07 the shared harness stopped feeding Moving handoffs back into Basic.
-On 2026-12-08 the fixture adopted the production ordering and dispatch for both Moving stages.
+On 2026-12-08 the fixture adopted synchronous Basic and Fanout dispatch.
