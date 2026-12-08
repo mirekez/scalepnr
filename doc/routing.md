@@ -175,7 +175,9 @@ for the active connection.
   occupied Grounding proof in both Trunk contexts.
   For an occupied Grounding, retry the retained DSTs within seven Tiles
   when the first reverse proof excluded a free JUMP at that limit.
-  The retry uses the work left in the original Grounding allowance.
+  First check whether the wider predecessor graph can reach a retained DST.
+  A complete disconnected component rules out the wider path search.
+  Both checks use the work left in the original Grounding allowance.
   After the immediate checks, try a two-JUMP return to a nearby retained
   Crossbar. Both overshoot limits share up to 2,000 Grounding states.
   An input Fanout held by an enclosing move can use a three-JUMP return

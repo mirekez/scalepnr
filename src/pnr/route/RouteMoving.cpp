@@ -2470,6 +2470,57 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             const auto reserved = fpga::packedInputJointReservations(*target, task.to, task.to_port);
             const auto incoming_dsts = incomingDstMaskForRouteTile(*target);
             auto index = router.backwardResolveIndex(target->coord, fpga::ROUTE_DIAGNOSTIC_RADIUS);
+            const auto may_reach_retained = [&](int arrival, int allowance)
+            {
+                const size_t limit = std::min(docking_expansions / 2, full_search_states_per_hop);
+                Coord minimum = target->coord, maximum = target->coord;
+                for (const auto &[anchor, offset] : retained)
+                {
+                    const auto at = anchor.first->coord;
+                    minimum.x = std::min(minimum.x, at.x);
+                    minimum.y = std::min(minimum.y, at.y);
+                    maximum.x = std::max(maximum.x, at.x);
+                    maximum.y = std::max(maximum.y, at.y);
+                }
+                const Coord margin{allowance, allowance};
+                const RoutePlacementBounds bounds{minimum - margin, maximum + margin};
+                absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int>> visited;
+                const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type, int node) -> bool
+                {
+                    if (type == CB_NODE_DST && retained.contains({&tile, node}))
+                        return true;
+                    const bool terminal = &tile == target && type == CB_NODE_DST && node == arrival;
+                    if (!terminal && fpga::congestionNodeMask(tile.cb, type).testBit(node))
+                        return false;
+                    if (visited.contains({&tile, type, node}))
+                        return false;
+                    if (visited.size() >= limit || stop_trace() || !routeSearchHasStackRoom() ||
+                        !RouteSearchBudget::enterSearch(&budget) || !InputRepairBudget::expand())
+                        return true;
+                    visited.emplace(&tile, type, node);
+                    --docking_expansions;
+                    countRouteSearchExpansion(RouteSearchEngine::backward_join);
+                    if (type == CB_NODE_DST)
+                    {
+                        const auto *sources = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, node}, true);
+                        return sources && std::ranges::any_of(*sources, [&](const auto &source)
+                        {
+                            return source.tile && source.tile->cb_type && bounds.contains(source.tile->coord) &&
+                                !jumpOvershootsTarget(source.tile->coord, tile.coord, target->coord, allowance) &&
+                                self(self, *source.tile, CB_NODE_SRC, source.src);
+                        });
+                    }
+                    return CrossbarTraversal::predecessors(*tile.cb_type, type, node,
+                        [&](CBNodeNameType previous, int previous_node)
+                        { return self(self, tile, previous, previous_node); });
+                };
+                // Ignore path-specific leases and visit each reachable numeric node once.
+                // Called from the selected Grounding DST and recursively for its predecessors.
+                return walk(walk, *target, CB_NODE_DST, arrival);
+            };
+            // Rule out a wider route only after exhausting the optimistic predecessor graph.
+            // Called by the occupied Grounding retry before spending work on complete paths.
+            // The bounds cover every retained root and the walk follows the actual numeric arcs.
             const bool joined = pins_for(*target).for_each_set_bit([&](int pin)
             {
                 if (!terminal_available(*target, pin))
@@ -2710,6 +2761,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         {
                             if (trace.overshoot.tiles == route_overshoot_tiles && wider_landing_seen)
                             {
+                                if (!may_reach_retained(entry.dst, held_route_overshoot_tiles))
+                                    break;
                                 trace.overshoot.tiles = held_route_overshoot_tiles;
                                 trace.overshoot.wider_landing_seen = nullptr;
                                 continue;
