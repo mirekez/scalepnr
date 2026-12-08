@@ -91,13 +91,21 @@ bool mayFeedTakeoffAnchor(const fpga::Tile &driver, const fpga::Tile &anchor, in
     const auto *sources = resolveBackwardSources(index, {at.x, at.y, dst}, true);
     return sources && std::ranges::any_of(*sources, [&](const auto &source)
     {
-        return source.tile &&
-               (!free_only || !overshoot.rejects(driver.coord, driver.coord,
-                                                  source.tile->coord, anchor.coord)) &&
+        if (!source.tile)
+            return false;
+        // Grounding can already have released the final SRC in this lease view.
+        // The Takeoff being proved can release an occupied SRC only on the driver.
+        if (source.tile->cb.src_busy.nodes.testBit(source.src) &&
+            (free_only || source.tile != &driver))
+            return false;
+        return (!free_only || !overshoot.rejects(driver.coord, driver.coord,
+                                                 source.tile->coord, anchor.coord)) &&
                mayFeedTakeoffSource(source, driver, index, budget);
     });
+    // Check every resolved predecessor against the live leases and Takeoff bounds.
+    // Called by any_of() when the exact DST has no dedicated LOCAL ingress.
 }
-// Check whether an exact DST has an ingress inside the applicable Takeoff bounds.
+// Check whether an exact DST has an eligible physical ingress in the active lease view.
 // Called by TraceRouteBackward::next() at the direction switch.
 
 } // namespace

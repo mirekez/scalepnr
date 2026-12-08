@@ -62,6 +62,9 @@ try other branches or call Moving destinations for the active connection.
   Try direct and two-JUMP paths to that DST before deeper Takeoff paths,
   including when the driver and that DST are in adjacent Crossbars.
   Free Takeoff skips anchors whose physical ingress lies outside its overshoot bounds.
+  An exact anchor with only occupied incoming SRCs needs either a paired
+  Grounding release of the final SRC or an eligible Takeoff on the mapped
+  driver Crossbar. The search checks the active lease view before joining.
   After the short search fails, use the complete incoming JUMP index to count
   the minimum remaining JUMPs from possible arrivals. Use current Crossbar
   leases and the same overshoot bounds in both directions. Skip an arrival when its

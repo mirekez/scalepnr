@@ -270,6 +270,61 @@ static void checkPredecessorOutsideTakeoffBounds()
 // Reject an anchor whose only physical predecessor lies beyond the forward search bounds.
 // Called by case46() before joining the adjacent anchor with a viable predecessor.
 
+static void checkOccupiedFinalDeparture()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{2, 4}, predecessor{4, 4}, sink{5, 4};
+    constexpr Coord other_driver{4, 3}, other_sink{6, 4};
+    constexpr int other_arrival = 91, anchor_dst = 2;
+
+    Route expected{mesh.jump(driver, predecessor, output_local, landing_node, 0, true),
+                   mesh.jump(predecessor, sink, landing_node, anchor_dst, 1)};
+    mesh.ground(expected, sink, anchor_dst);
+    const auto incumbent = connection(mesh, other_driver, other_sink);
+    Route transit{mesh.pin(other_driver, output_local, true),
+                  mesh.jump(other_driver, predecessor, output_local, other_arrival, 0, true),
+                  mesh.jump(predecessor, sink, other_arrival, anchor_dst, 1),
+                  mesh.jump(sink, other_sink, anchor_dst)};
+    mesh.ground(transit, other_sink, landing_node);
+    mesh.finalize();
+    mesh.store(incumbent, transit);
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    auto &anchor = mesh.tile(sink);
+    auto &departure = mesh.tile(predecessor);
+    NodeMask inputs, outputs;
+    inputs.setBit(input_local);
+    outputs.setBit(output_local);
+    const pnr::FixedDriverTakeoff fixed{&mesh.tile(driver), outputs};
+    const auto grounding = pnr::RouteEndpoints::compactIngress(anchor, input_local,
+        CBType::TerminalEntry{.dst = anchor_dst, .joint = -1, .joint2 = -1});
+    pnr::BackwardTakeoffStateView projected;
+    projected.emplace(&anchor, anchor.cb).first->second.dst_busy.nodes.clearBit(anchor_dst);
+
+    const auto search = [&]
+    {
+        return pnr::traceBackwardToTakeoff(anchor, inputs, driver, index, {}, {}, &projected,
+            nullptr, 128, {}, Engine::trace_backward, {}, {&fixed, 1},
+            [](const Wire &, bool) { return false; }, &grounding);
+    };
+    // Prove the exact Grounding under the same lease view used for occupied endpoints.
+    // Called before and after making the final departure available in the proof.
+    const auto before = work(Engine::forward_join);
+    const auto blocked = search();
+    require(!blocked.success && work(Engine::forward_join) == before,
+            "fixed Takeoff searched through a foreign occupied final SRC");
+
+    projected.emplace(&departure, departure.cb).first->second.src_busy.nodes.clearBit(expected[1].jump);
+    const auto available = search();
+    require(available.success, "fixed Takeoff missed a final SRC released by paired Grounding");
+    expectPath(available.fragments, expected);
+    expectPath(mesh.route(incumbent), transit);
+    mesh.audit();
+}
+// Skip an anchor with only a busy transit SRC and keep one released by paired Grounding.
+// Called by case46() with a live independent transit owner.
+
 static void checkBridgeTakeoffAllowance()
 {
     using namespace fpga;
@@ -376,6 +431,7 @@ void case46()
     checkBridgeTakeoffAllowance();
     checkExactJumpBeforeShorterExits();
     checkPredecessorOutsideTakeoffBounds();
+    checkOccupiedFinalDeparture();
     checkTwoJumpsBeforeDeepDetour();
     checkThreeJumpsBeforeDeepTakeoff(false);
     checkThreeJumpsBeforeDeepTakeoff(true);
