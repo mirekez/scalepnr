@@ -303,6 +303,64 @@ void checkRetainedGroundingJumpBounds(int turn_x, bool expect_connection)
 // Check a JUMP away from the sink while it stays inside the overall branch rectangle.
 // Called by case741() with both an excessive and a permitted turn.
 
+void checkWiderOccupiedGrounding(bool connected)
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{0, 5}, branch{1, 5}, sibling{1, 6}, sink{1, 4}, owner_driver{1, 3};
+    constexpr std::array corridor{Coord{3, 6}, Coord{4, 6}, Coord{5, 6}, Coord{6, 6},
+                                  Coord{7, 6}, Coord{7, 5}, Coord{7, 4}};
+    constexpr int lanes = 8, arrival = 80, terminal_dst = 30, shared_joint = 63;
+    auto request = connection(mesh, driver, sink);
+    request.fanout = true;
+    auto &load = mesh.cell(sibling, "sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", load, "I0", "request");
+    const auto sibling_task = mesh.task(*request.net, *request.from, load);
+    const auto trunk = mesh.line({driver, branch, sibling});
+    if (connected)
+        mesh.jump(branch, corridor.front(), landing_node, arrival);
+    for (size_t i = 1; i < corridor.size(); ++i)
+        for (int previous = 0; previous < lanes; ++previous)
+            for (int lane = 0; lane < lanes; ++lane)
+                mesh.jump(corridor[i - 1], corridor[i], arrival + previous, arrival + lane, lane);
+    for (int lane = 0; lane < lanes; ++lane)
+        mesh.jump(corridor.back(), sink, arrival + lane, terminal_dst);
+    mesh.arc(sink, CB_NODE_DST, terminal_dst, CB_NODE_JOINT, shared_joint);
+    mesh.arc(sink, CB_NODE_JOINT, shared_joint, CB_NODE_LOCAL, input_local);
+
+    auto &owner_from = mesh.cell(owner_driver, "grounding_owner", {{"O", true}});
+    auto &owner_to = mesh.cell(sink, "grounding_sink", {{"I1", false}});
+    auto &incumbent = mesh.net(owner_from, "O", owner_to, "I1", "grounding_owner");
+    const auto owner = mesh.task(incumbent, owner_from, owner_to, "I1");
+    Route original{mesh.pin(owner_driver, output_local, true),
+                   mesh.jump(owner_driver, sink, output_local, 71, 0, true)};
+    mesh.ground(original, sink, 71, secondary_local, shared_joint);
+    Route bypass{original.front(), mesh.jump(owner_driver, sink, output_local, 72, 1, true)};
+    mesh.ground(bypass, sink, 72, secondary_local);
+    mesh.finalize();
+    mesh.store(owner, original);
+    mesh.store(sibling_task, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
+    const auto before = work(Engine::backward_join);
+    const bool routed = active.finish(pnr::route_detail::traceMovingConnection(router, request, true,
+        pnr::route_detail::MovingForwardProbe::before_endpoint_relocation));
+    require(routed == connected, "the wider occupied Grounding reachability result was incorrect");
+    if (!connected)
+    {
+        const auto expanded = work(Engine::backward_join) - before;
+        require(expanded < 600, "the disconnected wider Grounding spent " +
+                               std::to_string(expanded) + " reverse states");
+    }
+    expectPath(mesh.route(owner), connected ? bypass : original);
+    expectPath(mesh.route(sibling_task), trunk);
+    mesh.audit();
+}
+// Check the wider occupied Grounding with a dense disconnected corridor and its connected control.
+// Called by case741().
+
 } // namespace
 
 void case741()
@@ -318,6 +376,8 @@ void case741()
     checkSeparateDriverGrounding();
     checkRetainedGroundingJumpBounds(9, false);
     checkRetainedGroundingJumpBounds(6, true);
+    checkWiderOccupiedGrounding(false);
+    checkWiderOccupiedGrounding(true);
 }
 // Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.
 // Called by runRoutingEngineRegression() for 7.41_moving_skips_disconnected_retained_grounding.
