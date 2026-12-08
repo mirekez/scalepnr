@@ -210,7 +210,8 @@ struct TraceRouteBackward
                         BackwardTakeoffRoute &result, const TerminalIngress &ingress,
                         size_t &remaining_expansions, size_t *takeoff_work_left,
                         RouteSearchBudget *root_budget, BackwardResolveIndex &index,
-                        size_t nearby_takeoff_limit, BridgeTakeoffWork *bridge_work);
+                        size_t nearby_takeoff_limit, size_t takeoff_hops,
+                        BridgeTakeoffWork *bridge_work);
 
     struct RetainedBounds
     {
@@ -228,7 +229,7 @@ struct TraceRouteBackward
               std::ostream *decisions, BackwardTakeoffRoute &result,
               bool &stopped, const TerminalIngress &ingress, size_t depth,
               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
-              size_t depth_limit, bool &cutoff, size_t *takeoff_work_left,
+              size_t depth_limit, size_t root_hop_limit, bool &cutoff, size_t *takeoff_work_left,
               const RetainedBounds *retained_bounds,
               const RoutePlacementBounds *placement_bounds,
               size_t nearby_takeoff_limit,

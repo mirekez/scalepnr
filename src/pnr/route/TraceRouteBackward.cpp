@@ -350,8 +350,12 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                                                RouteSearchBudget *root_budget,
                                                BackwardResolveIndex &index,
                                                size_t nearby_takeoff_limit,
+                                               size_t takeoff_hops,
                                                BridgeTakeoffWork *bridge_work)
 {
+    if (takeoff_hops == 0)
+        return false;
+
     TakeoffPathAccept accept_prefix;
     if (accept_route)
         accept_prefix = [&](std::span<const fpga::Wire> prefix)
@@ -391,7 +395,8 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
             const RouteSearchBudget::Pause pause{root_budget};
             const bool joined = nearby
                 ? fastSearchToTakeoffAnchor(*driver.tile, driver.output_locals, anchor, dst,
-                    result.fragments, remaining, docking->search_cancel, preempt, accept_prefix, &index, overshoot)
+                    result.fragments, remaining, docking->search_cancel, preempt, accept_prefix,
+                    &index, overshoot, takeoff_hops)
                 : fastSearchToDirectTakeoffAnchor(*driver.tile, driver.output_locals, anchor, dst,
                     result.fragments, remaining, docking->search_cancel, accept_prefix, index, overshoot);
             const size_t used = allowance - remaining;
@@ -457,7 +462,7 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
 
     return false;
 }
-// Join an exact reverse DST under the approach allowance or through a resolved direct JUMP.
+// Join an exact reverse DST within the approach allowance and remaining root hops.
 // Called by TraceRouteBackward::next() at the direction switch and while checking direct predecessors.
 // A fixed endpoint can expose different output LOCALs on several routing Tiles.
 
@@ -514,7 +519,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               BackwardTakeoffRoute &result, bool &stopped,
                               const TerminalIngress &ingress, size_t depth,
                               bool entering_tile, RouteSearchBudget *root_budget, size_t &remaining_expansions,
-                              size_t depth_limit, bool &cutoff, size_t *takeoff_work_left,
+                              size_t depth_limit, size_t root_hop_limit, bool &cutoff, size_t *takeoff_work_left,
                               const RetainedBounds *retained_bounds,
                               const RoutePlacementBounds *placement_bounds,
                               size_t nearby_takeoff_limit,
@@ -571,11 +576,13 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             return true;
         }
     }
+    const size_t takeoff_hops = root_hop_limit - depth;
     if (nearFixedDriver(arrival_tile))
     {
         const bool bridge_has_work = !bridge_work || bridge_work->free ||
             (docking->fixed_takeoff_preemption && bridge_work->occupied);
-        const bool can_join = bridge_has_work && (!takeoff_work_left || *takeoff_work_left != 0) &&
+        const bool can_join = takeoff_hops && bridge_has_work &&
+            (!takeoff_work_left || *takeoff_work_left != 0) &&
             std::ranges::any_of(fixed_driver_tiles, [&](const auto &driver)
         {
             return driver.tile && withinSearchWindow(arrival_tile.coord, driver.tile->coord,
@@ -585,7 +592,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
         });
         if (can_join && !RouteSearchBudget::expired(root_budget) &&
             tryForwardJoin(arrival_tile, arrival_dst, result, ingress, remaining_expansions,
-                           takeoff_work_left, root_budget, index, nearby_takeoff_limit, bridge_work))
+                           takeoff_work_left, root_budget, index, nearby_takeoff_limit, takeoff_hops, bridge_work))
             return true;
         if (remaining_expansions == 0 || docking->searchStopped())
         {
@@ -713,7 +720,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             {
                 checked_direct_takeoff = true;
                 if (tryForwardJoin(arrival_tile, arrival_dst, result, ingress, remaining_expansions,
-                                   takeoff_work_left, root_budget, index, nearby_takeoff_limit, nullptr))
+                                   takeoff_work_left, root_budget, index, nearby_takeoff_limit, takeoff_hops, nullptr))
                     return true;
                 if (remaining_expansions == 0 || docking->searchStopped())
                 {
@@ -873,7 +880,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                                             placement_bounds ? &predecessor_placement : nullptr)
                         : next(tile, dst, source_hint, index, decisions, result, stopped,
                                ingress, depth + 1, &tile != &arrival_tile, root_budget,
-                               remaining_expansions, limit, pass_cutoff, takeoff_work_left,
+                               remaining_expansions, limit, root_hop_limit, pass_cutoff, takeoff_work_left,
                                retained_bounds ? &predecessor_bounds : nullptr,
                                placement_bounds ? &predecessor_placement : nullptr,
                                nearby_takeoff_limit,
@@ -926,7 +933,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs and keep each direction switch within its Takeoff allowance.
+// Trace incoming JUMPs and carry the root's remaining hops into a forward Takeoff.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
@@ -968,7 +975,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         return trace.next(*ingress.tile, ingress.dst, source_hint, index, decisions,
                           result, stopped, ingress, 0,
                           RouteTileVisit::visits(*ingress.tile) == 0, &budget,
-                          work_remaining, hops, cutoff, takeoff_work_left,
+                          work_remaining, hops, depth_limit, cutoff, takeoff_work_left,
                           trace.retained_anchors ? &retained_bounds : nullptr,
                           scan_placements ? &all_placements : nullptr, nearby_takeoff_limit);
     };

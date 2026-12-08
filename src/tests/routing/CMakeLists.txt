@@ -46,6 +46,8 @@ set(routing_engine_cases
     4.6_fixed_takeoff_skips_disconnected_anchors
     4.7_backward_index_resolves_each_physical_source
     4.8_fixed_takeoff_follows_long_direct_jump
+    4.9_fixed_takeoff_keeps_backward_hop_limit
+    4.10_same_crossbar_takeoff_uses_distance_guide
     5.1_prove_preemption_replacements
     5.2_preemption_bounds_replacement_path_depth
     5.3_preemption_preserves_typed_first_jump
@@ -184,6 +186,7 @@ set(routing_engine_cases
     8.56_moving_checks_short_occupied_grounding_placements
     8.57_moving_retries_takeoff_after_sink_repack_fails
     8.58_moving_checks_three_jump_return_for_held_trunk
+    8.59_held_fanout_checks_later_grounding_ingress
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
