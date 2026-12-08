@@ -1,6 +1,7 @@
 #include "Mesh.h"
 
 #include <array>
+#include <charconv>
 
 namespace routing_engines
 {
@@ -133,8 +134,28 @@ void checkReservedGroundingAfterFreeTrace(bool crowded_terminal)
     const auto expanded = work(Engine::backward_join) - before;
     require(completed, "the free trace hid the reserved Grounding proof after " +
                        std::to_string(expanded) + " backward states");
-    require(expanded > 9500 && expanded <= 10000,
-            "the occupied proof should spend part of the 500 states left after free Grounding");
+    const auto &decisions = router.failure_decisions;
+    require(std::ranges::any_of(decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_END phase=retained_tree") &&
+               event.contains("docking_left=0 ") && event.contains("success=false ");
+    }), "the free retained Grounding should exhaust its allowance");
+    require(std::ranges::any_of(decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_END phase=source_backward") &&
+               event.contains("states_used=2000 ");
+    }), "the independent placed-driver probe should exercise its own allowance");
+    constexpr std::string_view reserve = " allowance=500 states_used=";
+    const auto occupied = std::ranges::find_if(decisions, [&](const auto &event)
+    {
+        return event.contains("RETAINED_GROUNDING_JOIN") && event.contains(reserve);
+    });
+    require(occupied != decisions.end(), "the occupied Grounding should receive the reserved 500 states");
+    size_t occupied_states = 0;
+    const auto parsed = std::from_chars(occupied->data() + occupied->find(reserve) + reserve.size(),
+                                        occupied->data() + occupied->size(), occupied_states);
+    require(parsed.ec == std::errc{} && occupied_states > 0 && occupied_states <= 500,
+            "the occupied proof should use part of its reserved 500 states");
     require(request.finish(completed), "the occupied last JUMP did not keep its owner connected");
     expectPath(mesh.route(branch), expected);
     expectPath(mesh.route(seed), trunk);

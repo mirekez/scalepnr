@@ -2443,6 +2443,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         if (!router.route_preemption_enabled || !router.fanout_preemption_enabled ||
             !router.canCutRoutes() || stop_trace() || grounding_work == 0)
             return false;
+        const size_t initial_grounding_work = grounding_work;
 
         RouteLandingOffsets retained;
         for (size_t index = 0; index < anchors.size(); ++index)
@@ -2564,9 +2565,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         result.fragments = std::move(fragments);
                         suffix_leased = true;
                         connection_event(std::format(
-                            "RETAINED_GROUNDING_JOIN net=\"{}\" anchor={} incoming=({},{})/{} occupied_src={} landing=({},{})/{}",
+                            "RETAINED_GROUNDING_JOIN net=\"{}\" anchor={} incoming=({},{})/{} occupied_src={} landing=({},{})/{} allowance={} states_used={}",
                             task.net_name, anchor, incoming_cut.tile.x, incoming_cut.tile.y, incoming_cut.node,
-                            incoming_busy, target->coord.x, target->coord.y, entry.dst));
+                            incoming_busy, target->coord.x, target->coord.y, entry.dst,
+                            initial_grounding_work, initial_grounding_work - grounding_work));
                         PNR_LOG1("ROUT",
                             "Moving retained occupied Grounding: net='{}', fragments={}, dst=({},{})/{}",
                             task.net_name, result.fragments.size(),
