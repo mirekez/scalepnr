@@ -1917,8 +1917,6 @@ bool pnr::hasRetainedFanoutPrefix(const std::vector<Wire> *route)
 
 namespace pnr
 {
-// Reuse a source-connected branch that can enter another mapped sink input.
-// Called by RouteDesign::routeFanoutConnection() and reuseCompletedMovedInput().
 bool attachSharedDestinationLocalFanout(
     RouteDesign::RouteTask &task,
     const RouteDesign::FanoutBranchIndex &branch_index,
@@ -1981,8 +1979,8 @@ bool attachSharedDestinationLocalFanout(
 
             int selected_pin = -1;
             size_t shared_end = fragment_index;
-            Wire numeric_terminal;
-            bool append_numeric_terminal = false;
+            std::optional<Wire> terminal_extension;
+            int new_terminal_joint = -1;
             bool maps_to_target =
                 (pin_nodes & (NodeMask{0, 1} << fragment.local)) != NodeMask{};
             bool has_foreign_owner = false;
@@ -2053,6 +2051,56 @@ bool attachSharedDestinationLocalFanout(
                         });
                 }
 
+                if (selected_pin < 0 && terminal_on_target)
+                {
+                    const int first_joint = terminal.joint2 >= 0 ? terminal.joint2 : terminal.joint;
+                    const auto same_source = [&](const NetRouteRef &owner)
+                    {
+                        if (!owner.net || owner.binding_index >= owner.net->routes.size())
+                            return false;
+                        const auto &binding = owner.net->routes[owner.binding_index];
+                        return samePhysicalSource(binding.from, binding.from_port, task.from, task.from_port);
+                    };
+                    // Keep partial Grounding reuse on the requesting driver's live tree.
+                    // Called for the shared DST and its first JOINT.
+                    if (first_joint >= 0 &&
+                        to_route_tile->cb.dst_busy.nodes.testBit(terminal.local) &&
+                        to_route_tile->cb.joint_busy.nodes.testBit(first_joint) &&
+                        fpga::allNetOwnersMatch(*to_route_tile, fpga::CB_NODE_DST, terminal.local, same_source) &&
+                        fpga::allNetOwnersMatch(*to_route_tile, fpga::CB_NODE_JOINT, first_joint, same_source))
+                    {
+                        const NodeMask unavailable = to_route_tile->cb.joint_busy.nodes |
+                            fpga::packedInputJointReservations(*to_route_tile, task.to, task.to_port);
+                        const NodeMask free_pins = pin_nodes & ~to_route_tile->cb.local_busy.nodes &
+                            ~to_route_tile->pin_state.leased_nodes;
+                        free_pins.for_each_set_bit([&](int pin)
+                        {
+                            return localSearch(*to_route_tile->cb_type, LocalSearchDirection::input,
+                                pin, terminal.local, {}, [&](LocalPath path)
+                                {
+                                    const int shared_joint = path.joint2 >= 0 ? path.joint2 : path.joint;
+                                    const int extra_joint = path.joint2 >= 0 ? path.joint : -1;
+                                    if (shared_joint != first_joint ||
+                                        (extra_joint >= 0 && unavailable.testBit(extra_joint)))
+                                        return false;
+                                    selected_pin = pin;
+                                    shared_end = fragment_index - 1;
+                                    new_terminal_joint = extra_joint;
+                                    terminal_extension = terminal;
+                                    terminal_extension->joint = path.joint;
+                                    terminal_extension->joint2 = path.joint2;
+                                    // The exact destination fragment differs, so each branch
+                                    // records its own claim for the reused DST and JOINT.
+                                    terminal_extension->shared = false;
+                                    terminal_extension->owns_dst = true;
+                                    return true;
+                                });
+                        });
+                        // Select an input that shares the first JOINT and has its own continuation.
+                        // Called for each free mapped pin during compact Grounding reuse.
+                    }
+                }
+
                 // A numeric repair can end in an arbitrary JOINT chain. Reuse
                 // its connected prefix up to the node feeding the new pin, not
                 // its old pin.
@@ -2109,7 +2157,7 @@ bool attachSharedDestinationLocalFanout(
                             continue;
                         selected_pin = free_pins.firstSetBit();
                         shared_end = end - 1;
-                        append_numeric_terminal = true;
+                        auto &numeric_terminal = terminal_extension.emplace();
                         numeric_terminal.type = Wire::WIRE_ROUTE_EDGE;
                         numeric_terminal.from = numeric_terminal.to =
                             to_route_tile->coord;
@@ -2156,12 +2204,14 @@ bool attachSharedDestinationLocalFanout(
                 to_route_tile->cb.local_busy.nodes |= NodeMask{0, 1} << selected_pin;
                 // This branch shares the terminal dst/joints and must not
                 // release them.
-                if (!append_numeric_terminal)
+                if (new_terminal_joint >= 0)
+                    to_route_tile->cb.joint_busy.nodes.setBit(new_terminal_joint);
+                if (!terminal_extension)
                     shared_route.back().owns_dst = false;
             }
 
-            if (append_numeric_terminal)
-                shared_route.push_back(std::move(numeric_terminal));
+            if (terminal_extension)
+                shared_route.push_back(std::move(*terminal_extension));
             Wire pin;
             pin.from = to_route_tile->coord;
             pin.to = to_route_tile->coord;
@@ -2188,6 +2238,9 @@ bool attachSharedDestinationLocalFanout(
 
     return false;
 }
+
+// Complete a matching Fanout through its placed driver's existing Grounding.
+// Called by RouteDesign::routeFanoutConnection() and reuseCompletedMovedInput().
 
 // Borrow an exact Grounding path already owned by the same physical source.
 // Called by RouteDesign::sinkMoving() for a reached candidate at a leased input.
