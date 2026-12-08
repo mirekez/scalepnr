@@ -2560,8 +2560,11 @@ bool traceFixedConnection(
         if (trace.success || trace.cancelled || trace.timed_out || trace.budget_exhausted ||
             !router || router->route_progress_stage != FANOUT_STAGE_INDEX || !router->fanout_stage ||
             router->moving_stage || !branch_from_existing || !start_from_dst || &from != &to ||
-            !docking_expansions || stop_trace() ||
-            std::ranges::all_of(blocked_paths, [](const BlockedEndpoint &candidate) { return candidate.takeoff; }))
+            !docking_expansions || stop_trace())
+            return;
+        const bool occupied_grounding = std::ranges::any_of(blocked_paths, [](const BlockedEndpoint &candidate)
+            { return !candidate.takeoff; });
+        if (!occupied_grounding && freeTransitSources(from, from_pos) == NodeMask{})
             return;
 
         const RouteLandingOffsets anchors{{{&from, from_pos}, 0}};
@@ -2595,7 +2598,7 @@ bool traceFixedConnection(
             PNR_LOG1("ROUT", "Fanout grounded through a free return: net='{}' Crossbar=({},{}) states={}",
                      current_route_name, from.coord.x, from.coord.y, allowance - remaining);
     };
-    // Return from a retained DST to a free input entry before cutting its occupied Grounding JOINTs.
+    // Return from a retained DST to a free Grounding when direct Grounding is occupied or absent.
     // Called under the retained prefix's Tile visits after the fixed Forward trace.
 
     const auto trace_with_prefix_visits = [&](const auto &self, std::span<const Wire> prefix) -> bool
