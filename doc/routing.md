@@ -33,6 +33,9 @@ replacement proof uses up the placed search's states.
 Fanout inputs of a held Moving cell share one placed allowance across the
 replacement candidates for that input. The allowance also applies when the
 retained tree is empty and the input trace starts at the driver.
+Bound replacement proofs in the placed reconnection of a protected input
+or output, or when that reconnection precedes endpoint relocation. Share
+the allowance across the occupied candidates of that placed attempt.
 Backward driver routing has its own search allowance. When Moving retraces
 a free placement proof, it tries free approaches before occupied Takeoffs.
 If the proof runs out of states, the leases stay with

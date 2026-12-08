@@ -60,6 +60,7 @@ set(routing_engine_cases
     5.9_replacement_skips_blocked_bridged_exit
     5.10_basic_leaves_replacement_work_for_moving
     5.11_held_fanout_limits_replacement_work
+    5.12_placed_moving_reconnection_limits_replacement_work
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
