@@ -96,8 +96,10 @@ already reached by the first direction.
   enclosing move's retries. The enclosing move finishes those connections
   before it can report success. An input may use a completed
   sibling's Grounding and lease a different LOCAL on the same Crossbar.
-  Moving Trunks also checks driver placements on the sink Crossbar for
-  a free path from the output LOCAL to the input LOCAL before preemption.
+  Moving Trunks checks the existing driver placement for a free path from
+  the output LOCAL to the input LOCAL on the sink Crossbar before tracing
+  any JUMPs. It checks alternative driver positions for a local path
+  before preemption.
   When an enclosing move holds a sink within five Tiles of its mapped driver,
   a free first JUMP can land one Tile beyond the overshoot limit if one free
   return JUMP reaches the sink Crossbar and Grounding completes there.
@@ -197,6 +199,8 @@ already reached by the first direction.
   Try up to eight JUMPs from each retained origin before deepening the
   replacement search under the same deadline. Use the physical JUMP spans
   to skip origins that cannot reach the sink within that depth.
+  Count visits in the retained prefix before tracing the replacement suffix,
+  so the search rejects a fourth Tile visit before following it.
   A retained DST on a different Tile from the input may retry within seven
   Tiles of overshoot if the ordinary proof excluded a free JUMP at that limit.
   Both corridors share the replacement deadline.
@@ -1076,6 +1080,8 @@ the reverse walk there. The forward proof still checks its exact origin,
 leases, and path before publishing a replacement.
 Check short routes from the displaced path's retained prefix and from
 surviving branches of the same output before searching deeper from either.
+Resume each retained origin at its first unsearched depth when the bounds
+and projected leases are unchanged.
 A replacement that uses a surviving branch shares its source-connected
 prefix and owns its new suffix.
 A proved replacement from an earlier retained prefix can feed both logical

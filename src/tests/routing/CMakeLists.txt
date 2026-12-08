@@ -156,6 +156,7 @@ set(routing_engine_cases
     8.39_moving_held_route_retries_seven_tile_overshoot
     8.40_moving_trunks_bounds_local_grounding
     8.41_moving_keeps_enclosing_trunk_sink
+    8.42_moving_grounds_from_placed_driver_without_jump
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

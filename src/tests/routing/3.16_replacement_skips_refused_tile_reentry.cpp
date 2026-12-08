@@ -1,9 +1,14 @@
 #include "Mesh.h"
 
+#include <array>
+
 namespace routing_engines
 {
 
-void case316()
+namespace
+{
+
+void checkReplacementTileReentry(bool retain_turns)
 {
     using namespace fpga;
     Mesh mesh;
@@ -19,10 +24,17 @@ void case316()
     auto &load = mesh.cell(owner_sink, "owned_sink", {{"I0", false}});
     auto &net = mesh.net(driver, "O", load, "I0", "owned_transit");
     auto victim = mesh.task(net, driver, load);
+    const std::array turns{
+        mesh.jump(repeated, first_turn, first_arrival),
+        mesh.jump(first_turn, repeated, landing_node, second_arrival),
+        mesh.jump(repeated, second_turn, second_arrival),
+        mesh.jump(second_turn, repeated, landing_node, third_arrival)};
     Route original{mesh.pin(owner_source, output_local, true),
-                   mesh.jump(owner_source, repeated, output_local, first_arrival, 0, true),
-                   mesh.jump(repeated, original_landing, first_arrival),
-                   mesh.jump(original_landing, owner_sink, landing_node, finish)};
+                   mesh.jump(owner_source, repeated, output_local, first_arrival, 0, true)};
+    if (retain_turns)
+        original.insert(original.end(), turns.begin(), turns.end());
+    original.push_back(mesh.jump(repeated, original_landing, retain_turns ? third_arrival : first_arrival));
+    original.push_back(mesh.jump(original_landing, owner_sink, landing_node, finish));
     mesh.ground(original, owner_sink, finish);
     const Wire decoy_exit = mesh.jump(repeated, decoy, third_arrival);
     mesh.tile(repeated).cb_type->dst_src[third_arrival].nodes.clearBit(decoy_exit.jump);
@@ -38,26 +50,37 @@ void case316()
         mesh.arc(repeated, CB_NODE_JOINT, joint_base + (layers - 1) * lanes + lane,
                  CB_NODE_SRC, decoy_exit.jump);
     }
-    Route bypass{original[0], original[1],
-                 mesh.jump(repeated, first_turn, first_arrival),
-                 mesh.jump(first_turn, repeated, landing_node, second_arrival),
-                 mesh.jump(repeated, second_turn, second_arrival),
-                 mesh.jump(second_turn, repeated, landing_node, third_arrival),
-                 mesh.jump(repeated, first_bypass, third_arrival, landing_node, 0, false, 90),
-                 mesh.jump(first_bypass, second_bypass, landing_node),
-                 mesh.jump(second_bypass, owner_sink, landing_node, finish)};
+    Route bypass{original[0], original[1]};
+    bypass.insert(bypass.end(), turns.begin(), turns.end());
+    bypass.push_back(mesh.jump(repeated, first_bypass, third_arrival, landing_node, 0, false, 90));
+    bypass.push_back(mesh.jump(first_bypass, second_bypass, landing_node));
+    bypass.push_back(mesh.jump(second_bypass, owner_sink, landing_node, finish));
     mesh.ground(bypass, owner_sink, finish);
     mesh.store(victim, original);
     mesh.finalize();
     mesh.router.route_preemption_enabled = true;
     const auto before = work(Engine::preemption_replacement);
-    require(mesh.router.routeNetTask(requester), "ineligible fourth Tile visit hid the valid replacement");
-    require(work(Engine::preemption_replacement) - before < 128,
-            "replacement retried equivalent JOINT chains after the Tile visit limit");
+    require(mesh.router.routeNetTask(requester), retain_turns
+            ? "visits in the retained prefix hid the valid replacement"
+            : "ineligible fourth Tile visit hid the valid replacement");
+    const auto expanded = work(Engine::preemption_replacement) - before;
+    require(expanded < 128,
+            "replacement expanded " + std::to_string(expanded) +
+                " states while checking a fourth Tile visit");
     expectPath(mesh.route(requester), request);
     expectPath(mesh.route(victim), bypass);
     require(mesh.router.route_stats.preempt_success == 1, "requester did not use the proved cut");
     mesh.audit();
+}
+// Check the replacement with the three existing visits in either the retained prefix or the suffix.
+// Called by case316().
+
+} // namespace
+
+void case316()
+{
+    checkReplacementTileReentry(false);
+    checkReplacementTileReentry(true);
 }
 // Check that a refused fourth Tile visit cannot trigger equivalent JOINT-chain retries.
 // Called by runRoutingEngineRegression() for 3.16_replacement_skips_refused_tile_reentry.
