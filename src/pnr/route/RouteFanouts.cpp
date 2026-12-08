@@ -460,48 +460,35 @@ void RouteDesign::scheduleOneSeedPerSource(
 // Called by RouteDesign::routeTaskBatch().
 bool RouteDesign::prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &result)
 {
-    // The outer scheduler sends a demoted trunk back to Basic.
-    if (!task.fanout)
-        return false;
-
-    if (prepareRouteTaskEndpoints(task, false))
+    if (task.fanout)
     {
-        logRouteTaskDecision(
-            "batch.fanout.passthrough", task,
-            "reused and retargeted tile-local passthrough before Fanout assertion");
-    }
+        if (prepareRouteTaskEndpoints(task, false))
+            logRouteTaskDecision("batch.fanout.passthrough", task, "prepared the placed Fanout endpoints");
+        task.endpoints_prepared = true;
+        const bool has_complete_seed = sourceTreeHasCompleteExit(*task.from, task.from_port);
+        const auto *route = findBoundRoute(task.net, task.from, task.to, task.from_port,
+                                           task.to_port, task.net_name);
+        if (!pnr::fanoutWaitsForGenericSeed(true, task.fanout,
+                                           route && routeIsComplete(*route), has_complete_seed))
+            return true;
 
-    task.endpoints_prepared = true;
-    const bool has_complete_seed = sourceTreeHasCompleteExit(*task.from, task.from_port);
-    const auto *route = findBoundRoute(task.net, task.from, task.to, task.from_port,
-                                       task.to_port, task.net_name);
-    if (pnr::fanoutWaitsForGenericSeed(true, task.fanout,
-                                      route && routeIsComplete(*route),
-                                      has_complete_seed))
-    {
         if (hasCutRoutes())
         {
-            // Endpoint retargeting removed the root. Establish its replacement
-            // before repairing the other branches.
+            // Rebuild the source here so every displaced branch can finish in this call.
             task.fanout = false;
+            return true;
         }
-
-        else
-        {
-            logRouteTaskDecision("batch.fanout.handoff_missing_seed", task,
-                                 "fanout has no routed source exit; hand off to Moving destinations");
-            moving_destination_todo.push_back(std::move(task));
-            task.remove_after_pass = true;
-            noteRouteTaskRetired();
-            ++result.deferred_fanout;
-            return false;
-        }
-
     }
 
-    return true;
+    logRouteTaskDecision("batch.fanout.handoff_missing_seed", task,
+                         "connection needs a routed source exit; hand off to Moving destinations");
+    moving_destination_todo.push_back(std::move(task));
+    task.remove_after_pass = true;
+    noteRouteTaskRetired();
+    ++result.deferred_fanout;
+    return false;
 }
-// Prepare the endpoints and resolve an absent source exit in the active call or in the next allowed stage.
+// Prepare or hand off a Fanout stage connection while resolving any displaced routes in the active call.
 // Called by RouteDesign::routeTaskBatch().
 
 // Route one Fanout and complete repairs for any displaced bindings.

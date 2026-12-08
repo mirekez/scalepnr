@@ -9284,27 +9284,18 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                     failRouting(&*it, "missing routing task endpoint");
                 }
 
-                if (fanout_stage && !it->fanout)
-                {
-                    // Leave Generic repair seeds untouched; pass finalization
-                    // moves them back to Generic mode before any dependent
-                    // Fanout runs.
-                    ++it;
-                    continue;
-                }
-
                 const std::vector<Wire> *queued_route =
                     findBoundRoute(it->net, it->from, it->to, it->from_port,
                                    it->to_port, it->net_name);
                 bool queued_route_complete =
                     queued_route && routeIsComplete(*queued_route);
-                if (fanout_stage &&
+                if (fanout_stage && (!it->fanout ||
                     pnr::fanoutWaitsForGenericSeed(
                         true, it->fanout, queued_route_complete,
-                        sourceTreeHasCompleteExit(*it->from, it->from_port)))
+                        sourceTreeHasCompleteExit(*it->from, it->from_port))))
                 {
                     logRouteTaskDecision("loop.fanout.handoff_missing_seed", *it,
-                                         "fanout has no routed source exit; hand off to Moving destinations");
+                                         "connection needs a routed source exit; hand off to Moving destinations");
                     moving_destination_todo.push_back(*it);
                     it->remove_after_pass = true;
                     noteRouteTaskRetired();

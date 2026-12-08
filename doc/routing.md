@@ -449,11 +449,14 @@ placement starts new allowances because it exposes different Grounding.
 
 **Run / stage / pass / task:** a run admits part of the design; stages execute in the order above; passes belong inside a stage; a task must complete one physical connection.
 Recursive work can complete queued tasks, so dispatch checks live completion rather than trusting an old queue entry.
+An active routing call can prepare a route plan, apply it, and retry a placement.
+Any unfinished connection it hands off goes directly to the next routing stage.
 
 **Routing failures.** A soft failure sends only the failed Basic trunk or Fanout
 suffix to its designated Moving stage. The current stage keeps trying its other
-tasks until each one completes or is queued for Moving. A stage deadline or
-watchdog cancellation sends the remaining work to the same queue. Terminal
+tasks until each one completes or hands off to the corresponding Moving stage.
+A stage deadline or watchdog cancellation sends the remaining work to that
+Moving stage. Terminal
 failures in Clock, Const and Moving are hard failures.
 A cancelled Moving placement returns to the stage scheduler for its deadline
 or watchdog report.
