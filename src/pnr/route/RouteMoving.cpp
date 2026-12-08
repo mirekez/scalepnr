@@ -5046,6 +5046,37 @@ bool RouteDesign::sinkMoving(
 
         };
 
+        const auto rank_placement_branches = [&](size_t first)
+        {
+            if (anchors.size() - first < 2)
+                return;
+            struct Branch
+            {
+                RouteStartNodes::value_type start;
+                std::vector<Wire> prefix;
+                bool retains_trigger;
+            };
+            std::vector<Branch> ranked;
+            ranked.reserve(anchors.size() - first);
+            for (size_t i = first; i < anchors.size(); ++i)
+                ranked.push_back({anchors[i], std::move(branch_prefixes[i]), anchor_retains_trigger[i]});
+            std::ranges::stable_sort(ranked, {}, [&](const Branch &entry)
+            {
+                const auto *tile = std::get<0>(entry.start);
+                return std::pair{!entry.retains_trigger, routeDistance(tile->coord, old_coord)};
+            });
+            for (size_t i = 0; i < ranked.size(); ++i)
+            {
+                anchors[first + i] = ranked[i].start;
+                branch_prefixes[first + i] = std::move(ranked[i].prefix);
+                anchor_retains_trigger[first + i] = ranked[i].retains_trigger;
+            }
+        };
+        // Try nearby branches first within the trigger's retained prefix and the sibling starts.
+        // Called after collecting indexed branches and after finding additional unindexed branches.
+        // Each start must move with its own prefix and ownership flag, which masks cannot reorder together.
+
+        rank_placement_branches(0);
         const RouteStartNodes *active_starts = nullptr;
         // The fast index is not an exhaustive proof that no routed sibling
         // exists. On exhaustion, move the branch point using authoritative
@@ -5097,6 +5128,7 @@ bool RouteDesign::sinkMoving(
                     collect_module(*module);
             }
 
+            rank_placement_branches(indexed_anchor_count);
         };
 
         Tile *new_tile = nullptr;

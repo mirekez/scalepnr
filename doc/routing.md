@@ -133,6 +133,9 @@ try other branches or hand the connection to Moving destinations.
   With a nearby driver hint, start with four JUMPs and spend at most half
   the root allowance, up to 4,000 states, on that short placement scan.
   The short and deep passes share the same root timer and state allowance.
+  In Moving Destinations, try retained branches nearest the old sink first
+  when selecting a placement. After a rejected placement, try the trigger's
+  retained prefix before branches borrowed from sibling routes.
   The free and occupied scans each have their own placement scan allowance.
   Limit each initial occupied Grounding trace to 2,000 states before
   deepening. Both passes charge the same occupied scan allowance.

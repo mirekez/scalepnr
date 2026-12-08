@@ -60,16 +60,16 @@ void checkFreeDriverBeforeGrounding(bool free_route)
     mesh.audit();
 }
 // Compare a free driver path with an occupied retained Grounding and its provable replacement.
-// Called by case773() with the free Takeoff present and absent.
+// Called by case774() with the free Takeoff present and absent.
 
 } // namespace
 
-void case773()
+void case774()
 {
     checkFreeDriverBeforeGrounding(true);
     checkFreeDriverBeforeGrounding(false);
 }
 // Prefer a free driver path and preserve preemption when that path is absent.
-// Called by runRoutingEngineRegression() for 7.73_moving_traces_free_driver_before_grounding_cut.
+// Called by runRoutingEngineRegression() for 7.74_moving_traces_free_driver_before_grounding_cut.
 
 } // namespace routing_engines
