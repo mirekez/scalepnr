@@ -81,7 +81,7 @@ static void checkSurvivingSibling(bool add_long_retained_route, bool needs_seven
 // Verify that a sibling can supply a live prefix and later transfer its leases to the replacement.
 // Called by case317() with a competing original prefix and with an outward sibling detour.
 
-static void checkWiderSiblingOriginBounds()
+static size_t checkWiderSiblingOriginBounds(int additional_siblings = 0)
 {
     using namespace fpga;
     Mesh mesh;
@@ -109,6 +109,18 @@ static void checkWiderSiblingOriginBounds()
                     mesh.jump(early, relay, landing_node), mesh.jump(relay, late, landing_node),
                     mesh.jump(late, sibling_sink, landing_node)};
     mesh.ground(surviving, sibling_sink, landing_node);
+    std::vector<Task> additional_tasks;
+    std::vector<Route> additional_paths;
+    for (int index = 0; index < additional_siblings; ++index)
+    {
+        const Coord terminal{9, 3 + index};
+        auto &cell = mesh.cell(terminal, "additional_input_" + std::to_string(index), {{"I0", false}});
+        mesh.net(driver, "O", cell, "I0", "branched_source");
+        additional_tasks.push_back(mesh.task(net, driver, cell));
+        Route &path = additional_paths.emplace_back(surviving.begin(), surviving.end() - 3);
+        path.push_back(mesh.jump(late, terminal, landing_node));
+        mesh.ground(path, terminal, landing_node);
+    }
     Route bypass{surviving[0], surviving[1], surviving[2],
                  mesh.jump(early, detour, landing_node),
                  mesh.jump(detour, sink, landing_node, replacement_dst)};
@@ -130,6 +142,11 @@ static void checkWiderSiblingOriginBounds()
     auto &router = mesh.router;
     require(router.routeFanoutTask(sibling), "could not establish the sibling for the wider proof");
     expectPath(mesh.route(sibling), surviving);
+    for (size_t index = 0; index < additional_tasks.size(); ++index)
+    {
+        require(router.routeFanoutTask(additional_tasks[index]), "could not route an additional sibling");
+        expectPath(mesh.route(additional_tasks[index]), additional_paths[index]);
+    }
     router.route_preemption_enabled = true;
     const auto before = work(Engine::preemption_replacement);
     require(router.routeNetTask(requester), "could not replace the victim from the earlier sibling arrival");
@@ -138,7 +155,10 @@ static void checkWiderSiblingOriginBounds()
     expectPath(mesh.route(requester), requested);
     expectPath(mesh.route(victim), bypass);
     expectPath(mesh.route(sibling), surviving);
+    for (size_t index = 0; index < additional_tasks.size(); ++index)
+        expectPath(mesh.route(additional_tasks[index]), additional_paths[index]);
     mesh.audit();
+    return expanded;
 }
 // Check that a wider proof ignores a decoy outside its own starting point's bounds.
 // Called by case317().
@@ -149,7 +169,11 @@ void case317()
     checkSurvivingSibling(false);
     checkSurvivingSibling(true);
     checkSurvivingSibling(false, true);
-    checkWiderSiblingOriginBounds();
+    const size_t one_sibling = checkWiderSiblingOriginBounds();
+    const size_t six_siblings = checkWiderSiblingOriginBounds(5);
+    require(six_siblings <= one_sibling + 10,
+            "six siblings spent " + std::to_string(six_siblings) + " states after one spent " +
+                std::to_string(one_sibling));
 }
 // Check sibling replacements at both widths and bound work on an unreachable wider origin.
 // Called by runRoutingEngineRegression() for 3.17_replacement_uses_surviving_sibling.
