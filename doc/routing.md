@@ -918,8 +918,12 @@ starts.
    free one-JUMP route against the published endpoint mappings and leases.
    Other routes use short fixed searches with the direction switch and the
    placement search's original heading before a deeper scan. Both searches
-   use the same Grounding allowance. Install the proved trunk in source-to-sink
-   order and reconnect former sinks from the new trunk in the active request.
+   use the same Grounding allowance. When testing occupied Grounding after
+   placing the driver, first check a resolved one-JUMP predecessor on its
+   mapped Crossbar. This check uses the exact Takeoff and the existing owner
+   proof rules. Continue with the other traces if the direct path is unavailable.
+   Install the proved trunk in source-to-sink order and reconnect former sinks
+   from the new trunk in the active request.
    Prove all displaced transit routes before the selected Takeoff or Grounding
    claims their resources.
 5. Reconstruct every live ordinary input, including inputs without a stored

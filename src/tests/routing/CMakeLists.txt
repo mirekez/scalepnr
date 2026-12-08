@@ -177,6 +177,7 @@ set(routing_engine_cases
     8.51_moving_checks_direct_takeoff_for_nearby_input
     8.52_moving_revalidates_direct_driver_placement_route
     8.53_moving_checks_three_jump_return_for_held_fanout
+    8.54_moving_checks_direct_occupied_grounding_takeoff
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

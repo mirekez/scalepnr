@@ -10171,8 +10171,27 @@ bool RouteDesign::driverMoving(
                             }
                             projected_grounding = &grounding.ingress;
                             wider_landing_seen = false;
-                            auto endpoint = run_backward(blocked_takeoff, projected_grounding, false, true,
-                                                         expansion_limit);
+                            BackwardTakeoffRoute endpoint;
+                            if (fixed_placement && !fixed_takeoffs.empty())
+                            {
+                                const auto &ingress = *projected_grounding;
+                                const auto at = ingress.tile->coord;
+                                const auto *incoming = resolveBackwardSources(backward_index,
+                                    {at.x, at.y, ingress.dst}, true);
+                                const bool direct_takeoff = incoming && std::ranges::any_of(*incoming,
+                                    [&](const auto &edge)
+                                    {
+                                        return std::ranges::any_of(fixed_takeoffs,
+                                            [&](const auto &driver) { return driver.tile == edge.tile; });
+                                    });
+                                // Validate an exact direct Takeoff before a forward join tries detours.
+                                if (direct_takeoff)
+                                    endpoint = run_backward(blocked_takeoff, projected_grounding,
+                                        true, true, expansion_limit, false, 0, false, /*hop_limit=*/1);
+                            }
+                            if (!endpoint.success && occupied_scan_work && !stop_backward())
+                                endpoint = run_backward(blocked_takeoff, projected_grounding, false, true,
+                                                        expansion_limit);
                             needs_deeper_scan |= endpoint.expansion_limit_reached;
                             if (fixed_placement && !endpoint.success && occupied_scan_work && !stop_backward())
                             {
@@ -10206,7 +10225,7 @@ bool RouteDesign::driverMoving(
                             occupied_grounding.emplace(std::move(grounding));
                             return true;
                         };
-                        // Search one occupied Grounding, including the seven-Tile corridor for a held driver when eligible.
+                        // Try a direct Takeoff to occupied Grounding, then search its ordinary and eligible wider corridors.
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
                         const auto search_grounding = [&](bool retry_rejected)
