@@ -33,9 +33,11 @@ replacement proof uses up the placed search's states.
 Fanout inputs of a held Moving cell share one placed allowance across the
 replacement candidates for that input. The allowance also applies when the
 retained tree is empty and the input trace starts at the driver.
-Backward driver routing still has its own search allowance. If the proof
-runs out of states, the leases stay with their owners and Fanouts can
-try other branches or call Moving destinations for the active connection.
+Backward driver routing has its own search allowance. When Moving retraces
+a free placement proof, it tries free approaches before occupied Takeoffs.
+If the proof runs out of states, the leases stay with
+their owners and Fanouts can try other branches or call Moving destinations
+for the active connection.
 
 ### Routing engines
 

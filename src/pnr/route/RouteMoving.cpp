@@ -9610,6 +9610,8 @@ bool RouteDesign::driverMoving(
                                       std::span<rtl::Inst *const> detached_cluster = {},
                                       bool local_grounding_only = false)
         {
+            const bool retracing_free_placement = fixed_placement && backward_route.success &&
+                !backward_route.takeoff_needs_preemption && !occupied_grounding;
             backward_route = {};
             occupied_grounding.reset();
             if (!fixed_placement)
@@ -10202,6 +10204,9 @@ bool RouteDesign::driverMoving(
                     std::optional<Coord> fixed_driver_position;
                     if (mapped_takeoffs.size() == 1)
                         fixed_driver_position = mapped_takeoffs.front().tile->coord;
+                    // Retrace a proved free placement before considering occupied Takeoffs.
+                    if (!occupied_phase && retracing_free_placement)
+                        blocked = {};
                     FixedTakeoffPreemptionProbe fixed_preemption;
                     if (blocked && !takeoffs.empty())
                         fixed_preemption = [&](const Wire &first, bool traced_landing)
@@ -10238,12 +10243,13 @@ bool RouteDesign::driverMoving(
                         std::cout << std::format(
                             "MOVING_TRUNK_TRACE net=\"{}\" target=({},{}) fixed={} original_heading={}"
                             " scan={} overshoot={} root_limit={} occupied_dst={} expanded={} states_used={}"
-                            " scan_work_left={} probes={} limit={} success={} hop_limit={}\n",
+                            " scan_work_left={} probes={} limit={} success={} occupied_takeoff={} hop_limit={}\n",
                             task.net_name, target_tile->coord.x, target_tile->coord.y, takeoffs.size(),
                             original_heading, occupied_phase ? "occupied" : "free", overshoot.tiles, expansion_limit,
                             grounding ? grounding->dst : -1, route.expanded,
                             route.expansions_used, scan_work, route.probe_calls, route.expansion_limit_reached,
-                            route.success, hop_limit == std::numeric_limits<size_t>::max()
+                            route.success, route.takeoff_needs_preemption,
+                            hop_limit == std::numeric_limits<size_t>::max()
                                 ? std::string{"full"} : std::to_string(hop_limit));
                     if (grounding && debug_source())
                         PNR_LOG1("ROUT", "occupied Grounding trace: tile=({},{}) dst={} "
@@ -10265,7 +10271,8 @@ bool RouteDesign::driverMoving(
                                           BackwardTakeoffChoice &choice)
                     { return placement_probe(tile, src, choice, &landing, dst, !fixed_placement); };
                 // Keep part of the held proof's allowance for the occupied Takeoff pass.
-                const size_t occupied_takeoff_reserve = held_placement && route_preemption_enabled && !blocked_current
+                const size_t occupied_takeoff_reserve = held_placement && route_preemption_enabled &&
+                    (!blocked_current || retracing_free_placement)
                     ? held_takeoff_work_left / 2 : 0;
                 held_takeoff_work_left -= occupied_takeoff_reserve;
                 const bool can_probe_mapped_driver = !fixed_placement &&

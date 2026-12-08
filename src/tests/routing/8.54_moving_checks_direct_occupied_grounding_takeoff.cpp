@@ -3,6 +3,39 @@
 namespace routing_engines
 {
 
+static void checkFreeTakeoffBeforeOccupiedApproach()
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord old_driver{7, 7};
+    constexpr Coord driver{2, 3}, occupied_arrival{3, 3}, occupied_approach{7, 3}, sink{9, 3};
+    constexpr int occupied_dst = 16;
+    auto task = connection(mesh, old_driver, sink);
+    mesh.packable(driver);
+    const auto expected = mesh.line({driver, {2, 4}, {5, 4}, {7, 4}, sink});
+    const auto contested = mesh.jump(driver, occupied_arrival, output_local, landing_node, 0, true);
+    const auto incumbent = occupyJump(mesh, contested);
+    mesh.jump(occupied_arrival, occupied_approach, landing_node, occupied_dst);
+    mesh.jump(occupied_approach, sink, occupied_dst, occupied_dst);
+    mesh.arc(sink, CB_NODE_DST, occupied_dst, CB_NODE_LOCAL, input_local);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+    std::string reason;
+    require(router.routeWithDriverMoving(task, nullptr, &reason), reason);
+    require(task.from->coord == driver && task.to->coord == sink,
+            "the driver did not move to the position with the free Takeoff");
+    require(router.route_stats.preempt_success == 0,
+            "the fixed driver retrace preempted a Takeoff before testing the free approach");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(incumbent.task), incumbent.original);
+    mesh.audit();
+}
+// Prefer a completely free fixed-driver retrace over an earlier occupied approach.
+// Called by case854().
+
 void case854()
 {
     Mesh mesh(10, 10);
@@ -52,6 +85,7 @@ void case854()
     require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
             "the original owner was not reconnected within the same request");
     mesh.audit();
+    checkFreeTakeoffBeforeOccupiedApproach();
 }
 // Exercise the direct, occupied JUMP to a held sink after publishing the driver's placement.
 // Called by runRoutingEngineRegression() for 8.54_moving_checks_direct_occupied_grounding_takeoff.
