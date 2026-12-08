@@ -5,6 +5,47 @@
 namespace routing_engines
 {
 
+static void checkReturnToRetainedCrossbar()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(24, 13);
+    constexpr Coord driver{5, 7}, sink{12, 7}, sibling{12, 8};
+    constexpr int returning_dst = 76;
+    auto request = connection(mesh, driver, sink);
+    request.fanout = true;
+    request.from->outline.fixed = request.to->outline.fixed = true;
+    auto &other = mesh.cell(sibling, "completed_sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", other, "I0", "request");
+    const auto trunk_task = mesh.task(*request.net, *request.from, other);
+    const auto trunk = mesh.line({driver, sink, sibling});
+    Route expected{trunk[0], trunk[1]};
+    constexpr std::array detour{sink, Coord{16, 5}, Coord{19, 3}, Coord{18, 0},
+        Coord{14, 0}, Coord{10, 1}, Coord{8, 4}, Coord{10, 6}};
+    for (size_t index = 1; index < detour.size(); ++index)
+        expected.push_back(mesh.jump(detour[index - 1], detour[index], landing_node));
+    expected.push_back(mesh.jump(detour.back(), sink, landing_node, returning_dst));
+    mesh.ground(expected, sink, returning_dst);
+    mesh.finalize();
+    mesh.store(trunk_task, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    const auto before = work(Engine::backward_join);
+    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+            "the Fanout missed the seven-Tile return to its retained Crossbar");
+    require(work(Engine::backward_join) - before <= 2 * initial_moving_placement_states,
+            "the return to the retained Crossbar exceeded the shared Grounding allowance");
+    require(request.from->coord == driver && request.to->coord == sink && router.route_stats.preempt_success == 0,
+            "the return changed placement or cut an existing branch");
+    expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(trunk_task), trunk);
+    mesh.audit();
+}
+// Rejoin a retained DST on the sink Crossbar from a distinct Grounding DST through a seven-Tile detour.
+// Called by case739() after the typed Grounding fixture.
+// Each JUMP starts at a separate Tile and the final arrival must use a different numeric DST.
+
 void case739()
 {
     using namespace fpga;
@@ -62,8 +103,9 @@ void case739()
             "the typed Grounding did not claim every intermediate node and the input LOCAL");
     require(router.route_stats.preempt_success == 0, "the free proof cut an existing route");
     mesh.audit();
+    checkReturnToRetainedCrossbar();
 }
-// Rejoin a retained Fanout through a Grounding that has no compact terminal entry.
+// Rejoin a retained Fanout through typed Grounding and through a seven-Tile return to the same Crossbar.
 // Called by runRoutingEngineRegression() for 7.39_moving_rejoins_retained_branch_through_typed_grounding.
 // The two-lane corridor models many distinct forward choices that cannot reach the sink.
 

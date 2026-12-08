@@ -119,6 +119,10 @@ already reached by the first direction.
   For an occupied Grounding, retry the retained DSTs within seven Tiles
   when the first reverse proof excluded a free JUMP at that limit.
   The retry uses the work left in the original Grounding allowance.
+  A retained DST on the sink Crossbar can reach a different Grounding
+  DST on that Crossbar through a free detour. After the immediate checks,
+  try five Tiles and then seven if a free JUMP requires the extra room.
+  Both passes share up to 8,000 states from the existing Grounding allowance.
   Before the long Forward search, a held trunk without a retained branch
   can spend its reserved occupied Takeoff work on a free arrival through
   an occupied Grounding JOINT. Lease the JOINT after proving the request
