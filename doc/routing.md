@@ -322,7 +322,9 @@ If replacement for occupied Grounding fails, restore the rejected driver
 placement and try an eligible sink placement before trying more driver
 positions. Moving Destinations traces forward to a routable Fanout sink placement.
 Select a legal cell packing position along the trace before trying its other inputs; do not run broad input/output routability searches to approve a position.
-Then recursively route or move the input drivers. If an input fails, try another parent position; retain successful nested moves and recheck affected connections.
+Then recursively route or move the input drivers. Keep both endpoints of a
+completed enclosing connection at their existing positions during nested moves.
+If an input fails, try another parent position; retain successful nested moves and recheck affected connections.
 
 **Deadends:** each Tile has persistent, symmetric `CBState::src_deadend` and `CBState::dst_deadend` masks, separate from occupancy.
 Only `TraceRouteForward` writes SRC marks; only `TraceRouteBackward` writes DST marks. A mark requires every eligible SRC in each next Tile, or every eligible DST in each predecessor Tile for reverse tracing, to be persistently marked already. An empty eligible mask also qualifies. Occupancy blocks a hop during the current search, but leases can be released when a recursive branch returns or by later preemption; occupancy alone cannot prove a deadend that must never be rolled back.

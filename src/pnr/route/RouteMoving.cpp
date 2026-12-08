@@ -75,12 +75,12 @@ static fpga::Rect packingCrossbarExtent(fpga::Device &device)
 // Called by the open placement scan in RouteDesign::sinkMoving().
 // Each resource can attach to a different Crossbar, so a node mask alone cannot supply its coordinates.
 
-static bool enclosingRepairUsesDriverFrom(const RouteDesign &router,
-                                          const std::vector<rtl::Inst *> &cluster,
-                                          bool include_active_repair = false)
+static bool enclosingMoveUsesPlacementFrom(const RouteDesign &router,
+                                           const std::vector<rtl::Inst *> &cluster,
+                                           bool include_current_request = false)
 {
     auto *parent = router.active_route_request;
-    if (parent && !include_active_repair)
+    if (parent && !include_current_request)
         parent = parent->previous;
     for (; parent; parent = parent->previous)
     {
@@ -88,16 +88,20 @@ static bool enclosingRepairUsesDriverFrom(const RouteDesign &router,
         if (!request.from || request.from_port.empty())
             continue;
         const auto driver = routeSourceEndpoint(request.from, request.from_port).first;
-        if ((std::ranges::find(cluster, request.from) != cluster.end() ||
-             std::ranges::find(cluster, driver) != cluster.end()) &&
-            router.routeTaskIsComplete(request))
+        const auto *sink = movingPlacementTarget(request.to);
+        const bool moves_endpoint = std::ranges::any_of(cluster, [&](const rtl::Inst *member)
+        {
+            return member == request.from || member == driver ||
+                   member == request.to || member == sink;
+        });
+        if (moves_endpoint && router.routeTaskIsComplete(request))
             return true;
     }
     return false;
 }
-// Find a completed enclosing request whose driver would move with the candidate cluster.
-// Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(), rerouteMovedOutputs() and moveTrunkSink().
-// Each active repair has a different live request and physical source.
+// Hold either endpoint of a completed enclosing route at its current placement.
+// Called by traceMovingConnection(), RouteDesign::sinkMoving(), RouteDesign::driverMoving(), rerouteMovedOutputs() and moveTrunkSink().
+// Each active request has its own physical endpoints and completion state.
 
 // Enable source diagnostics within the configured window before the Moving Trunks deadline.
 // Called by RouteDesign::routeOutTry(), RouteDesign::routeStageSearchCancelled() and TaskCongestionDiagnostic::refresh().
@@ -3186,8 +3190,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // The enclosing move still holds its endpoint in that case.
     const bool sink_held_by_parent = !result.success &&
         (protected_endpoint ||
-         (task.fanout && !has_relocation_fallback && router.active_route_request && enclosingRepairUsesDriverFrom(
-             router, destinationMoveCluster(*task.to), true)));
+         (task.fanout && !has_relocation_fallback && router.active_route_request &&
+          enclosingMoveUsesPlacementFrom(router, destinationMoveCluster(*task.to), true)));
     // A bounded placed probe can trace past the first JUMP using its reserved work.
     const bool immediate_source_only = retained_limit_reached && !driver_takeoff_allowance &&
                                        !sink_held_by_parent && !protected_endpoint;
@@ -3983,9 +3987,9 @@ bool RouteDesign::sinkMoving(
     }
 
     std::vector<rtl::Inst *> move_cluster = destinationMoveCluster(*inst);
-    if (enclosingRepairUsesDriverFrom(*this, move_cluster))
+    if (enclosingMoveUsesPlacementFrom(*this, move_cluster))
     {
-        set_fail("an enclosing repair already uses this driver's placement");
+        set_fail("a completed enclosing route already uses this placement");
         return false;
     }
 
@@ -8039,7 +8043,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
             !active_sink && !isIoBuffer(*sink, Tech::current().buffers_ports);
         const bool protected_sink = active_sink ||
             (active_route_request && output.to && output.to->tile.peer &&
-             enclosingRepairUsesDriverFrom(*this, destinationMoveCluster(*output.to), true));
+             enclosingMoveUsesPlacementFrom(*this, destinationMoveCluster(*output.to), true));
         auto probe = MovingForwardProbe::normal;
         if (protected_sink)
             probe = MovingForwardProbe::protected_endpoint;
@@ -8494,7 +8498,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
     auto *old = task.to->tile.peer;
     auto cluster = strictMoveCluster(task.to);
     if (!old || cluster.empty() ||
-        enclosingRepairUsesDriverFrom(router, cluster) ||
+        enclosingMoveUsesPlacementFrom(router, cluster) ||
         !fpga::ElementPackingPreview::orderPack(cluster) ||
         std::ranges::any_of(cluster, [&](rtl::Inst *member)
         {
@@ -8969,7 +8973,8 @@ bool RouteDesign::driverMoving(
                     return fail(invalid);
             }
         }
-        const bool keep_driver_placement = !reconnect_driver_inputs || enclosingRepairUsesDriverFrom(*this, cluster);
+        const bool keep_driver_placement =
+            !reconnect_driver_inputs || enclosingMoveUsesPlacementFrom(*this, cluster);
         const bool fixed_driver = keep_driver_placement || std::ranges::any_of(cluster, [](const rtl::Inst *member)
         {
             return member->outline.fixed;
