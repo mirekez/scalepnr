@@ -467,7 +467,8 @@ centers on the placed sink. An unplaced endpoint has no image.
 `routing_failure3.png` centers on the failure location. Each PNG covers a 10 × 10
 Tile window, shifted inside the device near its edges. Each view highlights
 the failed net and `routing_failure.txt` records the requested image centers
-and the routing failure location.
+and the routing failure location. The report lists each placed endpoint's
+resource position and the numeric LOCAL nodes on its mapped Crossbars.
 
 The global execution contract is [run-based PnR](pnr.md). Routing must
 finish the current admitted part before the next run. Earlier runs' placements

@@ -1,5 +1,8 @@
 # routing_soft_failure_handoff
 
+The first failure report also records the placed endpoint positions and their
+mapped Crossbar LOCAL nodes for replay.
+
 Check how Basic and Fanout dispatch continue after a soft route failure.
 
 Fixture
