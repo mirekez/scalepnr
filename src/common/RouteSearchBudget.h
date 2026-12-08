@@ -27,6 +27,51 @@ struct RouteSearchBudget
     using TimeoutHandler = void (*)(std::string_view);
     inline static thread_local TimeoutHandler report_timeout = nullptr;
 
+    class Connection
+    {
+    public:
+        using TimeoutHandler = void (*)(void *);
+
+        Connection(TimeoutHandler report, void *request)
+            : report(report), request(request)
+        {
+            if (!active)
+            {
+                const auto &configuration = clock();
+                deadline = ticks(configuration) + configuration.ticks_per_second;
+                active = this;
+            }
+        }
+        // Start one wall-clock deadline for the outer connection and all of its nested work.
+        // Called by RouteDesign::ActiveRouteRequest().
+
+        Connection(const Connection &) = delete;
+        Connection &operator=(const Connection &) = delete;
+
+        ~Connection()
+        {
+            if (active == this)
+                active = nullptr;
+        }
+        // End the connection deadline when the outer attempt unwinds.
+        // Called when RouteDesign::ActiveRouteRequest leaves scope.
+
+        static void stop()
+        {
+            if (active)
+                active->deadline = 0;
+        }
+        // Stop charging elapsed time once routing has entered failure reporting.
+        // Called by RouteDesign::failRouting().
+
+    private:
+        friend struct RouteSearchBudget;
+        inline static thread_local Connection *active = nullptr;
+        TimeoutHandler report;
+        void *request;
+        uint64_t deadline = 0;
+    };
+
     explicit RouteSearchBudget(std::string_view engine)
         : engine(engine)
     {
@@ -38,27 +83,32 @@ struct RouteSearchBudget
     // Called by the fast traces, RouteEndpoints and Repair.
     static bool enterSearch(RouteSearchBudget *budget)
     {
-        if (!budget)
-            return true;
-        if (!budget->started)
-        {
-            budget->start = ticks(clock());
-            budget->started = true;
-            return true;
-        }
-
-        return !expired(budget);
+        if (!budget || budget->started)
+            return !expired(budget);
+        const auto now = ticks(clock());
+        checkConnection(now);
+        budget->start = now;
+        budget->started = true;
+        return true;
     }
+    // Start the individual search clock and check the enclosing connection deadline.
+    // Called by the recursive search engines at an expansion.
 
     static bool expired(RouteSearchBudget *budget)
     {
+        if ((!Connection::active || !Connection::active->deadline) &&
+            (!budget || !budget->started))
+            return false;
+        const auto &configuration = clock();
+        const auto now = ticks(configuration);
+        checkConnection(now);
         if (!budget || !budget->started)
             return false;
         if (!budget->timed_out)
         {
-            const auto &configuration = clock();
-            const auto now = budget->paused_at ? budget->paused_at : ticks(configuration);
-            budget->timed_out = now >= budget->start && now - budget->start >= configuration.ticks_per_second;
+            const auto search_now = budget->paused_at ? budget->paused_at : now;
+            budget->timed_out = search_now >= budget->start &&
+                search_now - budget->start >= configuration.ticks_per_second;
             if (budget->timed_out)
             {
                 std::fprintf(stderr, "ROUTE_SEARCH_TIMEOUT engine=%.*s limit_ms=1000\n",
@@ -72,8 +122,8 @@ struct RouteSearchBudget
 
         return budget->timed_out;
     }
-    // Throw on the first expiration without starting an idle attempt.
-    // Called by the recursive engines and their root result checks.
+    // Throw when the connection or individual search first reaches its deadline.
+    // Called by the recursive engines, their root result checks and RouteDesign::routeStageSearchCancelled().
 
     // Suspend the parent timer while a nested search or placement probe owns the call stack.
     // Called by the forward and backward traces and the occupied Grounding proof.
@@ -120,6 +170,18 @@ struct RouteSearchBudget
     }
 
 private:
+    static void checkConnection(uint64_t now)
+    {
+        auto *connection = Connection::active;
+        if (!connection || !connection->deadline || now < connection->deadline)
+            return;
+        connection->deadline = 0;
+        connection->report(connection->request);
+        throw RouteSearchTimeout("routing failed: connection timeout after 1 second");
+    }
+    // Report the expired connection once, before failure diagnostics run their own searches.
+    // Called by enterSearch() and expired().
+
     bool started = false;
     bool timed_out = false;
     uint64_t start = 0;

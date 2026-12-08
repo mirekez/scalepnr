@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <optional>
 #include <streambuf>
+#include <thread>
 
 namespace routing_engines
 {
@@ -396,6 +398,51 @@ void checkDeadlineBetweenQueuedTasks()
 // Check stage entry, static backward trace preparation and cancellation between queued loads.
 // Called by case713().
 
+void checkConnectionDeadlineInNestedSearch()
+{
+    Mesh mesh;
+    auto outer = connection(mesh, {1, 4}, {4, 4});
+    auto nested = connection(mesh, {1, 6}, {4, 6});
+    outer.net_name = "outer_deadline";
+    nested.net_name = "nested_deadline";
+    mesh.finalize();
+    auto &router = mesh.router;
+    {
+        pnr::RouteDesign::ActiveRouteRequest request(router, outer, false);
+        router.failRouting(&outer, "ordinary routing failure", fpga::CB_NODE_LOCAL,
+                           -1, false, true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        require(!pnr::RouteSearchBudget::expired(nullptr) && !router.route_stage_failed,
+                "failure reporting kept the connection clock running");
+    }
+    bool failed = false;
+    try
+    {
+        pnr::RouteDesign::ActiveRouteRequest request(router, outer, false);
+        pnr::RouteSearchBudget parent_search("parent search");
+        pnr::RouteSearchBudget::enterSearch(&parent_search);
+        const pnr::RouteSearchBudget::Pause pause(&parent_search);
+        pnr::RouteDesign::ActiveRouteRequest child(router, nested, false);
+        pnr::route_detail::TaskCongestionDiagnostic diagnostic(router, nested, "nested search");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        pnr::RouteSearchBudget fresh_search("fresh search");
+        pnr::RouteSearchBudget::enterSearch(&fresh_search);
+    }
+    catch (const pnr::RouteSearchTimeout &error)
+    {
+        const std::string_view message(error.what());
+        failed = message.contains("connection timeout after 1 second") &&
+            message.contains("outer_deadline");
+    }
+    require(failed && router.route_stage_failed && router.active_route_request == nullptr,
+            "a fresh nested search ran past its outer connection's deadline");
+    require(router.pending_route_todo.empty() && router.moving_deferred_todo.empty() &&
+            router.moving_destination_todo.empty(), "a connection timeout scheduled another attempt");
+    mesh.audit();
+}
+// Expire the whole connection while its parent search is paused and the child starts a fresh search.
+// Called by case713().
+
 } // namespace
 
 // Keep Moving stage cancellation with the scheduler both before and after publishing placements.
@@ -407,6 +454,9 @@ void case713()
     checkDeadlineOnNestedOutput();
     checkDeadlineOnPlacementAnchor();
     checkDeadlineBetweenQueuedTasks();
+    checkConnectionDeadlineInNestedSearch();
 }
+// Check cancellation at both the stage deadline and the enclosing connection deadline.
+// Called by runRoutingEngineRegression() for 7.13_moving_preserves_deadline_cancellation.
 
 } // namespace routing_engines

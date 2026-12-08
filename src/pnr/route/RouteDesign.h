@@ -10,6 +10,7 @@
 #include "RouteEndpoints.h"
 #include "Inst.h"
 #include "RegBunch.h"
+#include "RouteSearchBudget.h"
 #include "RouteTaskTiming.h"
 #include "RouteTileVisit.h"
 #include "TileSet.h"
@@ -329,6 +330,7 @@ struct RouteDesign
         RouteDesign &router;
         const RouteTask &request;
         ActiveRouteRequest *previous;
+        RouteSearchBudget::Connection connection_deadline;
         RouteTileVisit::Attempt route_visit_attempt;
         bool hard_failure;
         std::optional<bool> watchdog_attempt;
@@ -343,6 +345,9 @@ struct RouteDesign
         // partial_preemption.cpp.
         ActiveRouteRequest(RouteDesign &router, const RouteTask &request,
                             bool hard_failure);
+        // Report the active net and its outer request before aborting routing.
+        // Called by RouteSearchBudget::Connection when its deadline expires.
+        static void failConnectionTimeout(void *request);
         // Close the watchdog attempt after the requester and its cut repairs have finished.
         // Called on scope exit in RouteDesign::moveInputSources(), RouteDesign::moveUnfinishedCell(),
         // RouteDesign::sinkMoving(), RouteDesign::moveUnfinishedDestination(),
