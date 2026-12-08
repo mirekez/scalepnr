@@ -159,6 +159,8 @@ try other branches or call Moving destinations for the active connection.
   Crossbar. Both overshoot limits share up to 2,000 Grounding states.
   An input Fanout held by an enclosing move can use a three-JUMP return
   through a LOCAL relay within the same Grounding allowance.
+  A held input Trunk with a retained prefix can also use three JUMPs when
+  its two-JUMP pass identifies an eligible seven-Tile retry.
   For a moved input with a nearby placed driver, check immediate retained
   Grounding and then a free one-JUMP driver Takeoff before deeper detours.
   A retained DST on the sink Crossbar can reach a different Grounding

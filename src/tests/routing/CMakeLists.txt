@@ -181,6 +181,7 @@ set(routing_engine_cases
     8.55_moving_keeps_narrow_work_for_repacked_sink
     8.56_moving_checks_short_occupied_grounding_placements
     8.57_moving_retries_takeoff_after_sink_repack_fails
+    8.58_moving_checks_three_jump_return_for_held_trunk
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
