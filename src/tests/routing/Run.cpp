@@ -124,6 +124,7 @@ void case767();
 void case768();
 void case769();
 void case770();
+void case771();
 void case81();
 void case82();
 void case83();
@@ -304,6 +305,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.68_moving_nested_trunk_uses_occupied_grounding", case768},
         Test{"7.69_moving_preserves_forward_work_for_driver_takeoff", case769},
         Test{"7.70_moving_keeps_occupied_takeoff_after_grounding_limit", case770},
+        Test{"7.71_moving_reserves_work_after_remote_retained_grounding", case771},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
