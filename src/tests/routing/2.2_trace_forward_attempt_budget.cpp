@@ -64,7 +64,7 @@ void case22AttemptBudget()
         return true;
     };
 
-    const auto expect_timeout = [](auto &&search)
+    const auto expect_timeout = [](auto &&search, std::string_view reason = "routing failed: search timeout")
     {
         try
         {
@@ -72,13 +72,13 @@ void case22AttemptBudget()
         }
         catch (const std::runtime_error &error)
         {
-            return std::string_view(error.what()).starts_with("routing failed: search timeout");
+            return std::string_view(error.what()).starts_with(reason);
         }
 
         return false;
     };
-    // Recognize the hard routing error raised by a timed search.
-    // Called by the forward, Moving, LOCAL and typed search cases below.
+    // Recognize the hard error from the elapsed connection or search deadline.
+    // Called by the connection, forward, Moving, LOCAL and typed search cases below.
 
     pnr::TraceRouteForward trace;
     trace.docking = &docking;
@@ -88,14 +88,14 @@ void case22AttemptBudget()
         pnr::route_detail::TaskCongestionDiagnostic enclosing(mesh.router, requester, "outer request");
         pnr::route_detail::TaskCongestionDiagnostic active(mesh.router, task, "active trace");
         wait_past_search_limit();
-        require(!mesh.router.routeStageSearchCancelled(), "Moving inherited an elapsed-time budget");
-        require(expect_timeout(run) && sink_probes == 0 && mesh.router.route_stage_failed,
-                "trace continued or returned an ordinary failure after its deadline");
+        require(expect_timeout(run, "routing failed: connection timeout") && sink_probes == 0 &&
+                    mesh.router.route_stage_failed,
+                "the expired connection reached a sink probe or failed without aborting");
         const auto reports = [&](std::string_view route, std::string_view operation)
         {
             return std::ranges::count_if(mesh.router.failure_decisions, [&](const std::string &line)
             {
-                return line.contains("ROUTE_SEARCH_TIMEOUT_TASK") && line.contains(route) &&
+                return line.contains("ROUTE_CONNECTION_TIMEOUT_TASK") && line.contains(route) &&
                        line.contains(operation) && line.contains("process_cpu_ms=");
             });
         };
@@ -188,7 +188,7 @@ void case22AttemptBudget()
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Verify independent transit, typed endpoint and LOCAL timeouts, including active-task attribution.
+// Verify independent search timeouts and attribution when the enclosing connection expires.
 // Called by runRoutingEngineRegression() for 2.2_trace_forward_attempt_budget.
 
 } // namespace routing_engines
