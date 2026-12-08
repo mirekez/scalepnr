@@ -4326,6 +4326,16 @@ struct ReplacementDistances
         return exhausted ? std::numeric_limits<size_t>::max() : complete_layers;
     }
 
+    bool excludesOrigin(ReplacementEndpoint origin) const
+    {
+        return exhausted && overshoot_tiles == measured_overshoot_tiles &&
+               (origin.type == CB_NODE_DST || origin.type == CB_NODE_LOCAL) &&
+               insideCorridor(origin.tile, 0) &&
+               minimum(origin) == std::numeric_limits<size_t>::max();
+    }
+    // Check disconnection before copying a retained prefix inside the measured origin rectangle.
+    // Called by the retained and sibling origin scans in replacePreemptionVictims().
+
     void measure(RouteDesign &router, ReplacementEndpoint finish, const RouteMasksByTile &released,
                  const RouteMasksByTile &reserved, const NodeMask &terminal_reservations,
                  size_t &work_left, absl::FunctionRef<bool()> stopped)
@@ -5074,6 +5084,8 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             ? &retained_depths[kept - 1] : nullptr;
                         if (depth_progress && (depth_progress->exhausted || depth_progress->next_hops > max_hops))
                             continue;
+                        if (distances.excludesOrigin(start))
+                            continue;
                         ++tried;
                         proof.route.assign(original.begin(), original.begin() + kept);
                         if (diagnose)
@@ -5148,6 +5160,8 @@ static bool replacePreemptionVictims(RouteDesign &router,
                         {
                             const auto start = replacementStart((*sibling_route)[size - 1]);
                             if (start.type != CB_NODE_DST || start.node < 0)
+                                continue;
+                            if (sibling_distances.excludesOrigin(start))
                                 continue;
                             const auto prefix = std::span(*sibling_route).first(size);
                             auto &proofs = sibling_prefix_proofs[{start.tile.x, start.tile.y, start.node,
