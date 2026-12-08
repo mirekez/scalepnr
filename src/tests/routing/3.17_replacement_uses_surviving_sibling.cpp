@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-static void checkSurvivingSibling(bool add_long_retained_route)
+static void checkSurvivingSibling(bool add_long_retained_route, bool needs_seven_tiles = false)
 {
     using namespace fpga;
     Mesh mesh;
@@ -29,8 +29,15 @@ static void checkSurvivingSibling(bool add_long_retained_route)
     mesh.ground(original, sink, original_dst, secondary_local, joint);
 
     Route surviving{original[0], original[1], mesh.jump(fork, sibling_relay, landing_node, sibling_dst)};
-    Route bypass{surviving[0], surviving[1], surviving[2],
-                 mesh.jump(sibling_relay, sink, sibling_dst, bypass_dst)};
+    Route bypass{surviving[0], surviving[1], surviving[2]};
+    if (needs_seven_tiles)
+    {
+        constexpr Coord turn{1, 7};
+        bypass.push_back(mesh.jump(sibling_relay, turn, sibling_dst, landing_node));
+        bypass.push_back(mesh.jump(turn, sink, landing_node, bypass_dst));
+    }
+    else
+        bypass.push_back(mesh.jump(sibling_relay, sink, sibling_dst, bypass_dst));
     mesh.ground(bypass, sink, bypass_dst, secondary_local);
     surviving.push_back(mesh.jump(sibling_relay, sibling_sink, sibling_dst));
     mesh.ground(surviving, sibling_sink, landing_node);
@@ -72,14 +79,15 @@ static void checkSurvivingSibling(bool add_long_retained_route)
     mesh.audit();
 }
 // Verify that a sibling can supply a live prefix and later transfer its leases to the replacement.
-// Called by case317() with and without a longer route from the displaced branch's own prefix.
+// Called by case317() with a competing original prefix and with an outward sibling detour.
 
 void case317()
 {
     checkSurvivingSibling(false);
     checkSurvivingSibling(true);
+    checkSurvivingSibling(false, true);
 }
-// Require the short sibling route with both exclusive and competing replacement paths.
+// Require the sibling route when it competes with an earlier prefix or needs seven Tiles of overshoot.
 // Called by runRoutingEngineRegression() for 3.17_replacement_uses_surviving_sibling.
 
 } // namespace routing_engines
