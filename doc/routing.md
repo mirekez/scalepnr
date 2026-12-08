@@ -21,9 +21,10 @@ already reached by the first direction.
 
 `RouteFanouts.cpp` owns Fanout seed tracking, branch selection, branch retries, and reuse of completed sink inputs. `RouteDesign.cpp` dispatches the routing stages.
 
-When a retained DST is already on the sink Crossbar but its immediate
-Grounding needs occupied JOINTs, Fanouts checks for a free return to the
-Crossbar before preemption. It tries five Tiles of overshoot and retries
+When a retained DST is already on the sink Crossbar, Fanouts can check
+for a free return before preemption. It does this when immediate Grounding
+needs occupied JOINTs or an available SRC can leave the Crossbar.
+It tries five Tiles of overshoot and retries
 within seven if the first pass encountered an eligible JUMP there. Both
 passes share up to 8,000 states from the existing Grounding allowance.
 A Fanout cut candidate shares 4,000 replacement states across its
@@ -977,6 +978,9 @@ When a placed Fanout has nearby and remote retained arrivals, try the
 Forward suffix before the deep backward search for remote arrivals. Keep
 part of the existing Grounding allowance for that remote search if the
 Forward attempt fails.
+The placed Grounding precheck follows JUMPs inside the bounds of the
+available endpoints. A dedicated LOCAL connection outside those bounds
+leaves reachability inconclusive.
 
 ## Constant Routing
 
