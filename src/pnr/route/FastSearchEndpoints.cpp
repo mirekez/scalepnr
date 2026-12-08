@@ -5,6 +5,7 @@
 #include "Device.h"
 #include "InputRepairBudget.h"
 #include "RouteSearchBudget.h"
+#include "RouteSearchStack.h"
 #include "RoutePreemption.h"
 #include "RouteSource.h"
 #include "RouteTaskTiming.h"
@@ -3329,7 +3330,7 @@ BackwardTerminalIngress RouteEndpoints::compactIngress(
 static std::array<NodeMask, fpga::CB_NODE_DST + 1>
 terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
                                   BackwardResolveIndex &index, const RouteEndpoints &endpoints,
-                                  const NodeMask &reserved_terminal_joints)
+                                  const NodeMask &reserved_terminal_joints, NodeMask &physical_pins)
 {
     using namespace fpga;
     auto &crossbar = *target.cb_type;
@@ -3371,6 +3372,7 @@ terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
             mark(mark, CB_NODE_DST, dst);
         return false;
     });
+    physical_pins = pins & reachable[CB_NODE_LOCAL];
     const auto &incoming = index.shared_cache ? index.shared_cache->local_incoming
                                               : index.local_incoming;
     if (!incoming.empty())
@@ -3413,6 +3415,56 @@ terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
 }
 // Mark free target Crossbar nodes reachable from physical DSTs and resolved LOCAL ingress.
 // Called by RouteEndpoints::visitBackwardTerminals() for noncompact ingress.
+
+static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &search,
+    fpga::Tile &target, int pin, BackwardResolveIndex &index, fpga::Coord corridor_target,
+    const RouteOvershoot *overshoot)
+{
+    using namespace fpga;
+    size_t work_left = std::min(route_detail::full_search_states_per_hop, search.remaining_expansions / 2);
+    absl::flat_hash_set<BackwardLocalKey, BackwardLocalKeyHash> visited;
+    const auto &incoming = index.shared_cache ? index.shared_cache->local_incoming : index.local_incoming;
+    const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type, int node) -> bool
+    {
+        if ((&tile == &target && !search.reachable_from_ingress[type].testBit(node)) ||
+            (type == CB_NODE_JOINT && (&tile == &target ? search.reserved_terminal_joints.testBit(node)
+                : fpga::packedInputJointReservations(tile).testBit(node))) ||
+            !search.available({&tile, type, node}, target, pin) ||
+            !visited.insert({tile.coord.x, tile.coord.y, type, node}).second)
+            return false;
+        if (!work_left || !routeSearchHasStackRoom() || search.docking->searchStopped())
+            return true;
+        --work_left;
+        --search.remaining_expansions;
+        countRouteSearchExpansion(RouteSearchEngine::backward_join);
+        if (type == CB_NODE_DST)
+        {
+            if (tile.incoming_dst_nodes.testBit(node))
+                return true;
+            if (tile.incoming_dst_nodes == NodeMask{})
+                if (const auto *sources = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, node}, true);
+                    sources && !sources->empty())
+                    return true;
+        }
+        if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
+                [&](CBNodeNameType previous, int number) { return self(self, tile, previous, number); }))
+            return true;
+        const auto sources = incoming.find({tile.coord.x, tile.coord.y, type, node});
+        return sources != incoming.end() && std::ranges::any_of(sources->second, [&](const auto &source)
+        {
+            return source.tile && source.tile->cb_type &&
+                withinSearchWindow(source.tile->coord, target.coord, index.radius) &&
+                (!overshoot || source.tile == &tile ||
+                 !overshoot->rejects(target.coord, tile.coord, source.tile->coord, corridor_target)) &&
+                self(self, *source.tile, CB_NODE_LOCAL, source.local);
+        });
+    };
+    // Visit distinct available nodes and check for a physical DST beyond the dedicated links.
+    // Called for the mapped input and recursively for typed predecessors of the current node.
+    return walk(walk, target, CB_NODE_LOCAL, pin);
+}
+// Rule out typed Grounding only after exhausting the available LOCAL component without a physical arrival.
+// Called by RouteEndpoints::visitBackwardTerminals() for pins reached only through dedicated LOCAL links.
 
 void RouteEndpoints::visitBackwardTerminals(
     fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
@@ -3475,12 +3527,16 @@ void RouteEndpoints::visitBackwardTerminals(
     if (result.success || stopped)
         return;
 
-    const auto reachable = terminalNodesReachableFromIngress(target, pins, index, *this, reserved_terminal_joints);
+    NodeMask physical_pins;
+    const auto reachable = terminalNodesReachableFromIngress(target, pins, index, *this,
+                                                              reserved_terminal_joints, physical_pins);
     TerminalSearch typed_walk{this, visitor, remaining_expansions, reserved_terminal_joints, reachable};
     const fpga::Coord corridor_target = fixed_driver_position.value_or(source_hint);
     visitSearchNodes(*target.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
     {
         return reachable[fpga::CB_NODE_LOCAL].testBit(pin) &&
+            (physical_pins.testBit(pin) || localIngressMayReachJump(typed_walk, target, pin, index,
+                                                                   corridor_target, overshoot)) &&
             typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target, overshoot);
     });
 }

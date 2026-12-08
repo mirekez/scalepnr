@@ -193,6 +193,8 @@ try other branches or hand the connection to Moving destinations.
   The check includes the direction switch and held-route overshoot.
   Begin typed Grounding only at inputs reachable from physical DST arrivals
   or resolved LOCAL ingress through available Crossbar nodes.
+  For a route that needs a resolved LOCAL ingress, check its free component
+  for a physical arrival before enumerating alternate typed paths.
   Prove occupied Takeoff with its reserved Grounding allowance.
   For occupied Grounding, check direct JUMPs from retained DSTs across all
   compact entries before spending work on two-JUMP approaches.
