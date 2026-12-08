@@ -158,7 +158,7 @@ try other branches or hand the connection to Moving destinations.
   Crossbar. Both overshoot limits share up to 2,000 Grounding states.
   In Moving Fanouts, if the narrow probe found an eligible wider JUMP
   and the two-JUMP retry fails, trace forward from retained DSTs within
-  five Tiles of the sink. Use at most five JUMPs and the remaining work
+  five Tiles of the sink. Use at most six JUMPs and the remaining work
   in the same allowance.
   If the retained route fails and the mapped driver has a usable output,
   try its free Takeoff before proving an occupied retained Grounding.

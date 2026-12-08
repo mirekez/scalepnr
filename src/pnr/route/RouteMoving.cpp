@@ -2882,7 +2882,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     forward.docking = &endpoint_search;
                     forward.engine = RouteSearchEngine::moving_destination;
                     forward.overshoot = {.tiles = held_route_overshoot_tiles};
-                    constexpr size_t wider_return_hops = 5;
+                    constexpr size_t wider_return_hops = 6;
                     forward.max_hops = wider_return_hops;
                     for (size_t i = 0; i < anchors.size() && remaining && !stop_trace(); ++i)
                     {

@@ -3,13 +3,15 @@
 namespace routing_engines
 {
 
-void case776()
+namespace
+{
+
+void checkWiderRetainedReturn(Coord sink, std::initializer_list<Coord> suffix)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh;
-    constexpr Coord driver{9, 0}, anchor{9, 1}, sibling{9, 2}, sink{7, 4};
-    constexpr Coord west{4, 1}, turn{1, 2}, beyond{0, 3}, ingress{6, 3};
+    constexpr Coord driver{9, 0}, anchor{9, 1}, sibling{9, 2};
 
     auto request = connection(mesh, driver, sink);
     request.fanout = true;
@@ -17,11 +19,13 @@ void case776()
     mesh.net(*request.from, "O", other, "I0", "request");
     const auto trunk_task = mesh.task(*request.net, *request.from, other);
     const auto trunk = mesh.line({driver, anchor, sibling});
-    Route expected{trunk[0], trunk[1], mesh.jump(anchor, west, landing_node),
-                   mesh.jump(west, turn, landing_node),
-                   mesh.jump(turn, beyond, landing_node),
-                   mesh.jump(beyond, ingress, landing_node),
-                   mesh.jump(ingress, sink, landing_node)};
+    Route expected{trunk[0], trunk[1]};
+    Coord from = anchor;
+    for (const Coord to : suffix)
+    {
+        expected.push_back(mesh.jump(from, to, landing_node));
+        from = to;
+    }
     mesh.ground(expected, sink, landing_node);
     mesh.finalize();
     mesh.store(trunk_task, trunk);
@@ -39,6 +43,17 @@ void case776()
     mesh.audit();
 }
 // Connect a retained branch through the only free wider Grounding path.
-// Called by runRoutingEngineRegression() for the retained five-JUMP regression.
+// Called by case776() for five- and six-JUMP returns from a nearby branch.
+// Each consecutive pair of Crossbars needs its own physical JUMP.
+
+} // namespace
+
+void case776()
+{
+    checkWiderRetainedReturn({7, 4}, {{4, 1}, {1, 2}, {0, 3}, {6, 3}, {7, 4}});
+    checkWiderRetainedReturn({7, 4}, {{4, 1}, {2, 2}, {1, 2}, {0, 3}, {6, 3}, {7, 4}});
+}
+// Exercise five- and six-JUMP returns through seven-Tile overshoot.
+// Called by runRoutingEngineRegression() for 7.76_moving_grounds_retained_branch_through_wider_detour.
 
 } // namespace routing_engines
