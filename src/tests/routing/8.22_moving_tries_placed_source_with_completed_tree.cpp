@@ -56,6 +56,43 @@ static void checkCurrentPlacementBeforeRelocation()
 // Limit the initial proof at a movable driver with a completed Fanout before finding a new Takeoff.
 // Called by case822() to exercise relocation while preserving the driver's completed output.
 
+// Finish a new output at the current placement despite a separately scheduled, blocked input.
+// Called by case822() for the unchanged-driver path in Moving Trunks.
+static void checkUnchangedDriverKeepsScheduledInput()
+{
+    Mesh mesh;
+    const Coord source{2, 4}, new_sink{8, 4}, input_source{1, 2};
+    auto &driver = mesh.cell(source, "placed_driver", {{"I0", false}, {"O", true}}, true);
+    auto &receiver = mesh.cell(new_sink, "new_sink", {{"I0", false}});
+    auto &upstream = mesh.cell(input_source, "upstream_driver", {{"O", true}});
+    auto &output = mesh.net(driver, "O", receiver, "I0", "placed_output");
+    auto &input = mesh.net(upstream, "O", driver, "I0", "scheduled_input");
+    auto request = mesh.task(output, driver, receiver);
+    const auto pending = mesh.task(input, upstream, driver);
+
+    const auto expected = mesh.line({source, {5, 4}, new_sink}, output_local, input_local, 8);
+    mesh.finalize();
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.fanout_stage = true;
+    router.route_todo.push_back(pending);
+    require(router.movingInputTasks(driver).size() == 1,
+            "the separately scheduled input is missing from the driver's live inputs");
+
+    std::string reason;
+    bool moved = false;
+    pnr::RouteDesign::MovingConnectionFailure parent;
+    const bool connected = router.routeWithDriverMoving(request, nullptr, &reason,
+        nullptr, &moved, nullptr, &parent);
+    require(connected && !moved && driver.coord == source,
+            "the placed output took over an unrelated queued input: " + reason);
+    expectPath(mesh.route(request), expected);
+    require(router.route_todo.size() == 1 &&
+                pnr::route_detail::sameRouteTask(router.route_todo.front(), pending) &&
+                !router.routeTaskIsComplete(pending) && router.pending_route_todo.empty(),
+            "the placed output changed the scheduled input or created deferred work");
+    mesh.audit();
+}
+
 void case822()
 {
     using namespace fpga;
@@ -88,6 +125,7 @@ void case822()
     expectPath(mesh.route(existing_task), existing_route);
     mesh.audit();
     checkCurrentPlacementBeforeRelocation();
+    checkUnchangedDriverKeepsScheduledInput();
 }
 // Route from the current placement before searching for a new place for a driver with a completed tree.
 // Called by runRoutingEngineRegression() for 8.22_moving_tries_placed_source_with_completed_tree.

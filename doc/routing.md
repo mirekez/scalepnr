@@ -986,6 +986,8 @@ starts.
    Moving connection from its mapped output LOCAL before tracing backward.
    For each remaining input it calls the same `moveUnfinishedTrunk()` method,
    which may move that driver and recursively process its own inputs.
+   If the trunk uses the current driver placement and neither endpoint moved,
+   an untouched input with an unstarted Fanout keeps its original request.
 6. Return success only after all of the moved cluster's inputs are complete.
    Recheck earlier inputs after a nested move because it may invalidate another
    connection. Preserve pending displaced branches and other affected work;

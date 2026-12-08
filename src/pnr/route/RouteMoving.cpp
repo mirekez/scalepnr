@@ -10746,8 +10746,7 @@ bool RouteDesign::driverMoving(
             }, &failed_fragment) || log_trunk_lease_rejection(phase, failed_fragment);
         };
 
-        // The selected Takeoff uses the live placement. Replace only this branch
-        // and reconnect the driver's inputs in the caller before returning.
+        // Publish the Takeoff at the live placement and retain incident input work.
         if (placement_unchanged)
         {
             if (!fixed_driver && !proved_placed_takeoff && !search_trunk(true))
@@ -10824,10 +10823,29 @@ bool RouteDesign::driverMoving(
             fpga::registerNetRouteTiles(*task.net, owner->wires[route_index],
                                         binding_index);
             route_changed = route_progress = true;
+            const auto has_unstarted_fanout = [&](const RouteTask &input)
+            {
+                if (!fanout_stage || !sink_move.members.empty() || routeTaskIsComplete(input))
+                    return false;
+                return std::ranges::any_of(route_todo, [&](const RouteTask &scheduled)
+                {
+                    return scheduled.attempt == 0 && !scheduled.remove_after_pass &&
+                           sameRouteTask(scheduled, input);
+                });
+            };
+            // Recognize an untouched input that already has its own Fanout request.
+            // Called when collecting inputs of the driver whose placement stayed the same.
+            // The work list identifies physical connections by endpoints and port, outside Crossbar masks.
             if (reconnect_driver_inputs)
+            {
                 for (auto *member : cluster)
                     for (auto &input : movingInputTasks(*member))
-                        appendUniqueRouteTask(connections.inputs, input);
+                        if (!has_unstarted_fanout(input))
+                            appendUniqueRouteTask(connections.inputs, input);
+                        else
+                            logRouteTaskDecision("source.input.original_fanout", input);
+            }
+
             connections.cell = reconnect_driver_inputs ? source : nullptr;
             connections.trigger_net = task.net;
             connections.trigger_route_id = task.net->routes[binding_index].route_id;
