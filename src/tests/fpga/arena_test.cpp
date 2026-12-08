@@ -1548,6 +1548,10 @@ void routing_tasks_fail_fast(bool soft_only = false)
         // Both hard and soft failures render the placed endpoints and the failure location.
         const auto artifact_dir = std::filesystem::path(directory);
         require(text.find(hard_failure ? "failure_mode=hard" : "failure_mode=soft") != std::string::npos &&
+                    text.find("driver_resource=2,4/0 type=") != std::string::npos &&
+                    text.find("sink_resource=20,4/0 type=") != std::string::npos &&
+                    text.find("driver_crossbar=2,4 locals=") != std::string::npos &&
+                    text.find("sink_crossbar=20,4 locals=") != std::string::npos &&
                     text.find("driver_image_coord=2,4\n") != std::string::npos &&
                     text.find("sink_image_coord=20,4\n") != std::string::npos &&
                     text.find("driver_image_written=true") != std::string::npos &&

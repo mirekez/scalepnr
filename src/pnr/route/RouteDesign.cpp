@@ -8196,6 +8196,25 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                         ? failure_candidate_directory
                         : std::string{})
                 << '\n';
+            for (const bool driver : {true, false})
+            {
+                auto *inst = driver ? task->from : task->to;
+                const char *role = driver ? "driver" : "sink";
+                if (!inst || !inst->tile.peer || !inst->cell_ref.peer)
+                    continue;
+                const auto &port = driver ? task->from_port : task->to_port;
+                const Coord resource = inst->tile->coord;
+                report << role << "_resource=" << resource.x << ',' << resource.y << '/'
+                       << inst->pos << " type=" << inst->cell_ref->type << '\n';
+                for (Tile *tile : routeTileCandidates(*inst, port, driver))
+                {
+                    if (!tile || !tile->cb_type)
+                        continue;
+                    const auto locals = routeTileEndpointNodes(*tile, *inst, port, driver);
+                    report << role << "_crossbar=" << tile->coord.x << ',' << tile->coord.y
+                           << " locals=" << locals.str() << '\n';
+                }
+            }
             const auto write_image = [&](std::string_view key, const FailureImage &image)
             {
                 if (image.center)
@@ -8235,7 +8254,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
 
     }
 
-    // Capture the original GAP for diagnosis before trimming the live binding.
+    // Capture the original route for diagnosis before trimming the live binding.
     if (inFanoutRoutingStage() && !search_timeout &&
         !route_stage_deadline_expired && !route_stage_watchdog_expired)
         trimFailedFanout(*task);
@@ -8249,7 +8268,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
         throw std::runtime_error("routing failed: " + std::string(reason));
     std::exit(EXIT_FAILURE);
 }
-// Capture failed routing and render the driver, sink, and GAP midpoint or failure location from live state.
+// Capture the failed connection's live placements, numeric Crossbar endpoints and rendered views.
 // Called by the routing scheduler, Moving, blocking Repair and TaskCongestionDiagnostic::failSearchTimeout().
 
 const RouteDesign::RouteTask *

@@ -17,6 +17,7 @@ Reject impossible destination terminals before transit.
 - Write the failure report and PNGs centered on the driver, sink, and failure location.
 - Keep the bounded decision history in chronological order.
 - Reports must name the failed binding and correct failure policy.
+- Reports include the resource position and numeric Crossbar LOCALs of both placed endpoints.
 - Release all task-local routing scopes after failure.
 
 History:
