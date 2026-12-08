@@ -147,6 +147,9 @@ try other branches or call Moving destinations for the active connection.
   For a moved sink's Fanout input, try free Backward Grounding at the
   current placements if the Forward search failed and a free first JUMP
   needs seven Tiles of overshoot. Do this before occupied endpoint proofs.
+  When the nearby retained Grounding pass exhausts its allowance on a
+  held input with a remote mapped driver, try the wider Takeoff before
+  the deep retained Forward trace.
   Use the same wider Backward check for a displaced Fanout of the moved
   driver's output. Charge it to the remaining driver trace allowance before
   proving replacements for occupied endpoints.

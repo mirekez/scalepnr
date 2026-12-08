@@ -2788,6 +2788,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     constexpr int retained_grounding_radius = 12;
     enum class RetainedGroundingProbe { typed, partial_trunk, same_crossbar, nearby_detour, remote };
     bool nearby_grounding_retried_wider = false;
+    bool nearby_grounding_exhausted = false;
     const auto join_retained_grounding = [&](TraceRouteForward &result, RetainedGroundingProbe probe)
     {
         const bool same_crossbar = probe == RetainedGroundingProbe::same_crossbar;
@@ -2940,6 +2941,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     }
                     suffix.expanded = allowance - remaining;
                 }
+                if (nearby_detour && !suffix.success && remaining == 0)
+                    nearby_grounding_exhausted = true;
                 docking_expansions -= allowance - remaining;
                 connection_event(std::format(
                     "CONNECTION_END phase={} net=\"{}\" states_used={} wider_retry={} success={}",
@@ -3342,6 +3345,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // Each mapped input LOCAL must be checked against its driver-specific packing reservation.
 
     bool source_nearby_tried = false;
+    bool tried_held_remote_takeoff = false;
     size_t remote_grounding_work = 0;
     if (probe_nearby_retained && placed_grounding == PlacedGrounding::may_reach_start &&
         !result.success && !result.cancelled)
@@ -3372,8 +3376,20 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         {
             if (probe_nearby_source && !anchors.empty() && docking_expansions)
                 placed_grounding = check_placed_grounding();
-            if (placed_grounding != PlacedGrounding::disconnected && router.moving_trunks_stage &&
-                task.fanout && held_moved_input() && try_mapped_takeoff(docking_expansions))
+            bool joined_held_takeoff = false;
+            if (placed_grounding != PlacedGrounding::disconnected && task.fanout && held_moved_input())
+            {
+                if (router.moving_trunks_stage)
+                    joined_held_takeoff = try_mapped_takeoff(docking_expansions);
+                else if (moving_fanout && nearby_grounding_exhausted && mapped_driver_is_remote() &&
+                         docking_expansions >= full_search_states_per_hop)
+                {
+                    // Use the existing wider Takeoff proof before the deep retained scan.
+                    tried_held_remote_takeoff = true;
+                    joined_held_takeoff = try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
+                }
+            }
+            if (joined_held_takeoff)
             {
                 result_starts = &source_starts;
                 result_prefixes = &source_prefixes;
@@ -3523,7 +3539,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled())))
             result = trace(immediate_source_probe ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_probe);
-        if (!result.success && !result.timed_out && !stop_trace() && moving_fanout)
+        if (!result.success && !result.timed_out && !stop_trace() &&
+            moving_fanout && !tried_held_remote_takeoff)
         {
             const bool displaced_output = forward_probe == MovingForwardProbe::before_endpoint_relocation &&
                 router.moving_input_cells.contains(movingSourcePlacementOwner(task.from));

@@ -10,6 +10,7 @@ namespace
 
 void checkHeldInputTakeoff(Coord driver_tile, bool packed_sink = false)
 {
+    using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh;
     constexpr Coord branch_tile{8, 2}, sibling_tile{9, 2};
@@ -39,6 +40,18 @@ void checkHeldInputTakeoff(Coord driver_tile, bool packed_sink = false)
     const auto trigger = mesh.line({sink_tile, consumer_tile});
     const auto expected = mesh.line({driver_tile, {1, 1}, {0, 3}, {0, 9}, sink_tile},
                                     output_local, input_local, 2);
+    const bool remote_driver = sink_tile.y - driver_tile.y > ROUTE_DIRECTION_SWITCH_DISTANCE;
+    if (remote_driver)
+    {
+        mesh.jump({4, 9}, sink_tile, 190, 90, 6, true);
+        mesh.arc(sink_tile, CB_NODE_DST, 90, CB_NODE_JOINT, 220);
+        mesh.arc(sink_tile, CB_NODE_JOINT, 220, CB_NODE_JOINT, 230);
+        for (int joint = 240; joint < 1000; ++joint)
+        {
+            mesh.arc(sink_tile, CB_NODE_JOINT, 230, CB_NODE_JOINT, joint);
+            mesh.arc(sink_tile, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
+        }
+    }
     mesh.finalize();
     mesh.store(seed, retained);
     mesh.store(request, trigger);
@@ -58,6 +71,25 @@ void checkHeldInputTakeoff(Coord driver_tile, bool packed_sink = false)
                event.contains("held_input_detour") && event.contains("wide_takeoff=true") &&
                event.contains("success=true");
     }), "the held input skipped the free Backward Takeoff in its placed probe");
+    if (remote_driver)
+    {
+        const std::string spent = "states_used=" + std::to_string(full_search_states_per_hop) + ' ';
+        require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
+        {
+            return event.contains("phase=nearby_retained_grounding ") && event.contains(spent) &&
+                   event.contains("success=false");
+        }), "the remote input did not exhaust its nearby Grounding work");
+        // Confirm that the disconnected JOINT chains exhaust the nearby Grounding work.
+        // Called by any_of() on the held input's decisions.
+        require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("held_input_detour") &&
+                   (event.contains("CONNECTION_BEGIN phase=retained_tree ") ||
+                    event.contains("CONNECTION_BEGIN phase=source_exit "));
+        }), "the held remote input started deeper Forward search before the wider proof");
+        // Detect a deeper Forward trace before the wider proof for the held input.
+        // Called by none_of() on the held input's decisions.
+    }
     require(enclosing_move.finish(true) && driver.coord == driver_tile && sink.coord == sink_tile,
             "reconnecting the input changed an endpoint of the placed connection");
     expectPath(mesh.route(input), expected);
@@ -65,7 +97,7 @@ void checkHeldInputTakeoff(Coord driver_tile, bool packed_sink = false)
     expectPath(mesh.route(request), trigger);
     mesh.audit();
 }
-// Route a moved sink's input through a free Takeoff whose first JUMP needs seven-Tile bounds.
+// Route a moved sink's input through a wider Takeoff, including after nearby Grounding exhausts.
 // Called by case775() at five and six Tiles from the sink and for a held cluster.
 
 } // namespace
