@@ -163,8 +163,8 @@ already reached by the first direction.
   terminates routing.
   Endpoint retargeting reconnects affected bindings in the requesting call.
   A moved endpoint's inputs and affected outputs finish in that same call.
-  If an affected connection fails after the placement is published, report
-  that connection as the routing failure before another placement is tried.
+  The call can try another placement and finish those connections before
+  returning. If it runs out of alternatives, report the connection that failed.
   At stage completion, an unfinished physical binding is a hard failure
   reported directly from the binding.
 - **Preemption**. Prove the requester's entire connection and every affected

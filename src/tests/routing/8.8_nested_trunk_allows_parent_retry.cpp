@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-// Retry a moved sink after its nested trunk exhausts a committed driver placement.
+// Retry a moved sink in the original call after its nested trunk exhausts the first driver placement.
 // Called by runRoutingEngineRegression() for 8.8_nested_trunk_allows_parent_retry.
 void case88()
 {
@@ -54,6 +54,10 @@ void case88()
     expectPath(mesh.route(trunk), trigger_route);
     expectPath(mesh.route(input), resolved_input);
     expectPath(mesh.route(control_input), upstream_route);
+    require(router.route_todo.empty() && router.pending_route_todo.empty() &&
+                router.fanout_route_todo.empty() && router.moving_deferred_todo.empty() &&
+                router.moving_destination_todo.empty(),
+            "the nested move sent unfinished work to a scheduler queue");
     mesh.audit();
 }
 
