@@ -2836,7 +2836,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 backward.max_expansions = std::min(remaining, full_search_states_per_hop);
                 bool wider_landing_seen = false;
                 backward.overshoot.wider_landing_seen = &wider_landing_seen;
-                constexpr size_t nearby_return_hops = 2;
+                const bool held_fanout_input = task.fanout &&
+                    router.moving_input_cells.contains(movingPlacementTarget(task.to));
+                const size_t nearby_return_hops = held_fanout_input ? 3 : 2;
                 const size_t hop_limit = nearby_detour ? nearby_return_hops : std::numeric_limits<size_t>::max();
                 suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr, reserved, nullptr, hop_limit);
                 const bool retry_with_overshoot = !suffix.success && wider_landing_seen && remaining && !stop_trace();
@@ -3469,7 +3471,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 // 8.14_moving_trunks_check_short_grounding_after_long_takeoff.cpp, 8.15_moving_trunks_check_typed_takeoff_return.cpp,
 // 8.16_moving_trunks_try_takeoff_after_expensive_landing.cpp, 8.24_moving_grounds_occupied_takeoff_before_typed_chains.cpp,
 // 8.32_moving_remote_trunk_leaves_work_for_driver_move.cpp, 8.34_moving_bounds_remote_nested_input_probe.cpp,
-// 8.51_moving_checks_direct_takeoff_for_nearby_input.cpp and 9.1_const_preemption_replacement.cpp.
+// 8.51_moving_checks_direct_takeoff_for_nearby_input.cpp, 8.53_moving_checks_three_jump_return_for_held_fanout.cpp,
+// and 9.1_const_preemption_replacement.cpp.
 
 std::optional<bool> traceMovingInputBeforeContinuation(RouteDesign &router,
     RouteDesign::RouteTask &task, MovingForwardProbe probe)
