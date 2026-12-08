@@ -5,26 +5,32 @@
 namespace routing_engines
 {
 
-static void checkReturnToRetainedCrossbar()
+static void checkRetainedDetour(bool remote)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
-    Mesh mesh(24, 13);
-    constexpr Coord driver{5, 7}, sink{12, 7}, sibling{12, 8};
+    Mesh mesh(24, 28);
+    constexpr Coord driver{5, 7}, anchor{12, 7}, sibling{12, 8};
     constexpr int returning_dst = 76;
+    constexpr std::array same_crossbar_path{anchor, Coord{16, 5}, Coord{19, 3}, Coord{18, 0},
+        Coord{14, 0}, Coord{10, 1}, Coord{8, 4}, Coord{10, 6}, anchor};
+    constexpr std::array remote_path{anchor, Coord{19, 9}, Coord{19, 10}, Coord{18, 11},
+        Coord{18, 12}, Coord{17, 13}, Coord{17, 14}, Coord{17, 16}, Coord{16, 17},
+        Coord{16, 18}, Coord{14, 20}, Coord{13, 22}, Coord{12, 24}};
+    const std::span<const Coord> detour = remote ? std::span<const Coord>{remote_path}
+                                                : std::span<const Coord>{same_crossbar_path};
+    const Coord sink = detour.back();
     auto request = connection(mesh, driver, sink);
     request.fanout = true;
     request.from->outline.fixed = request.to->outline.fixed = true;
     auto &other = mesh.cell(sibling, "completed_sibling", {{"I0", false}});
     mesh.net(*request.from, "O", other, "I0", "request");
     const auto trunk_task = mesh.task(*request.net, *request.from, other);
-    const auto trunk = mesh.line({driver, sink, sibling});
+    const auto trunk = mesh.line({driver, anchor, sibling});
     Route expected{trunk[0], trunk[1]};
-    constexpr std::array detour{sink, Coord{16, 5}, Coord{19, 3}, Coord{18, 0},
-        Coord{14, 0}, Coord{10, 1}, Coord{8, 4}, Coord{10, 6}};
     for (size_t index = 1; index < detour.size(); ++index)
-        expected.push_back(mesh.jump(detour[index - 1], detour[index], landing_node));
-    expected.push_back(mesh.jump(detour.back(), sink, landing_node, returning_dst));
+        expected.push_back(mesh.jump(detour[index - 1], detour[index], landing_node,
+                            index + 1 == detour.size() ? returning_dst : landing_node));
     mesh.ground(expected, sink, returning_dst);
     mesh.finalize();
     mesh.store(trunk_task, trunk);
@@ -33,18 +39,19 @@ static void checkReturnToRetainedCrossbar()
     router.moving_stage = true;
     const auto before = work(Engine::backward_join);
     require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
-            "the Fanout missed the seven-Tile return to its retained Crossbar");
-    require(work(Engine::backward_join) - before <= 2 * initial_moving_placement_states,
-            "the return to the retained Crossbar exceeded the shared Grounding allowance");
+            "the Fanout missed the seven-Tile detour to its retained DST");
+    const size_t allowance = remote ? 5 * full_search_states_per_hop : 2 * initial_moving_placement_states;
+    require(work(Engine::backward_join) - before <= allowance,
+            "the retained detour exceeded the shared Grounding allowance");
     require(request.from->coord == driver && request.to->coord == sink && router.route_stats.preempt_success == 0,
-            "the return changed placement or cut an existing branch");
+            "the detour changed placement or cut an existing branch");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
-// Rejoin a retained DST on the sink Crossbar from a distinct Grounding DST through a seven-Tile detour.
-// Called by case739() after the typed Grounding fixture.
-// Each JUMP starts at a separate Tile and the final arrival must use a different numeric DST.
+// Rejoin a retained DST on the same Crossbar or a remote Crossbar through a seven-Tile detour.
+// Called by case739() for the return and the remote approach after the typed Grounding fixture.
+// Each JUMP connects a specific pair of numeric nodes, and the final arrival uses a distinct DST.
 
 void case739()
 {
@@ -103,9 +110,10 @@ void case739()
             "the typed Grounding did not claim every intermediate node and the input LOCAL");
     require(router.route_stats.preempt_success == 0, "the free proof cut an existing route");
     mesh.audit();
-    checkReturnToRetainedCrossbar();
+    checkRetainedDetour(false);
+    checkRetainedDetour(true);
 }
-// Rejoin a retained Fanout through typed Grounding and through a seven-Tile return to the same Crossbar.
+// Rejoin a retained Fanout through typed Grounding or a seven-Tile detour.
 // Called by runRoutingEngineRegression() for 7.39_moving_rejoins_retained_branch_through_typed_grounding.
 // The two-lane corridor models many distinct forward choices that cannot reach the sink.
 
