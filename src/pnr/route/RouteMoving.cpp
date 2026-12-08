@@ -3107,7 +3107,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     const auto retained_phase = retained_landing_only ? "retained_landing" :
         probe_nearby_retained ? "retained_nearby" : "retained_tree";
     const bool reconnecting_moved_input = !task.fanout &&
-        forward_probe == MovingForwardProbe::after_placed_driver_probe &&
+        (forward_probe == MovingForwardProbe::before_endpoint_relocation ||
+         forward_probe == MovingForwardProbe::after_placed_driver_probe) &&
         router.moving_input_cells.contains(movingPlacementTarget(task.to));
     bool source_gathered = false;
     auto placed_grounding = PlacedGrounding::may_reach_start;
