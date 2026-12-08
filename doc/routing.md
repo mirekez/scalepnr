@@ -102,6 +102,9 @@ already reached by the first direction.
   in Moving destinations apply this allowance to both mapped driver LOCALs
   and retained partial routes. Keep part of the retained allowance for the
   occupied Grounding proof in both Trunk contexts.
+  For an occupied Grounding, retry the retained DSTs within seven Tiles
+  when the first reverse proof excluded a free JUMP at that limit.
+  The retry uses the work left in the original Grounding allowance.
   After the immediate Grounding scan, give each start an initial allowance
   divided across its first landings before the full pass, both when selecting
   a sink placement and when retracing it.

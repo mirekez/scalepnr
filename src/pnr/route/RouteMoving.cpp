@@ -2758,6 +2758,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     trace.retained_anchors = &retained;
                     trace.engine = RouteSearchEngine::backward_join;
                     trace.moving_work_left = &docking_expansions;
+                    bool wider_landing_seen = false;
+                    trace.overshoot.wider_landing_seen = &wider_landing_seen;
                     const auto nearest = std::ranges::min_element(retained, {}, [&](const auto &landing)
                     { return routeDistance(landing.first.first->coord, target->coord); });
                     std::vector<std::vector<Wire>> refused;
@@ -2783,12 +2785,21 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                 index, decisions, &ingress, reserved, nullptr);
                             if (decisions)
                                 *decisions << "RETAINED_GROUNDING_REVERSE dst=" << entry.dst
+                                           << " overshoot=" << trace.overshoot.tiles
                                            << " expanded=" << suffix.expanded
                                            << " incoming=" << suffix.incoming_edges
                                            << " joined=" << suffix.completed_from_anchor << '\n';
                         }
                         if (!suffix.success || !suffix.completed_from_anchor || suffix.fragments.empty())
+                        {
+                            if (trace.overshoot.tiles == route_overshoot_tiles && wider_landing_seen)
+                            {
+                                trace.overshoot.tiles = held_route_overshoot_tiles;
+                                trace.overshoot.wider_landing_seen = nullptr;
+                                continue;
+                            }
                             break;
+                        }
                         const auto original_pin = suffix.fragments.back();
                         suffix.fragments.back() = endpoint(*target, pin);
                         if (claim_grounding(suffix.anchor_id, std::move(suffix.fragments),

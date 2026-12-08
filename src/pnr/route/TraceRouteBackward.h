@@ -216,7 +216,7 @@ struct TraceRouteBackward
         fpga::Coord lowest;
         fpga::Coord highest;
 
-        bool narrow(fpga::Coord reached, fpga::Coord sink);
+        bool narrow(fpga::Coord reached, fpga::Coord sink, int overshoot_tiles);
         bool contains(fpga::Coord anchor) const;
     };
 
