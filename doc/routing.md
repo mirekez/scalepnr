@@ -418,8 +418,12 @@ displaced owner's complete route are proved before the JOINT is reassigned.
 Each reverse JUMP narrows the retained origins that can reach the sink within
 the forward overshoot limit. Stop following a JUMP when those bounds exclude
 every retained origin.
-For remote retained Grounding, leave part of the search allowance for later
-free direct predecessors of the same SRC. Charge each attempt to its root.
+For remote retained Grounding, check a connected retained DST first.
+Otherwise, start with the free direct predecessor whose live incoming JUMP
+brings the search closest to the retained origin. Leave part of the search
+allowance for other direct predecessors of the same SRC. Charge each attempt
+to its root. Try paths of up to eight JUMPs from the selected ingress before
+deepening, within the same ingress timer and search allowance.
 When a sink placement requires an occupied Takeoff, Moving proves the complete
 request and every affected owner's replacement before selecting that placement.
 It checks the Takeoff again at the fixed placement and tries the next candidate

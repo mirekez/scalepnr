@@ -521,6 +521,49 @@ static bool crossesFixedSinkTooFar(fpga::Coord from, fpga::Coord to, fpga::Coord
 // Recognize a forward JUMP that crosses the fixed input and goes too far on the other side.
 // Called by TraceRouteBackward::next() during Moving Trunks, including the unplaced driver search.
 
+static int preferredRetainedPredecessor(
+    fpga::Tile &tile, const NodeMask &direct_arrivals, const NodeMask &free_arrivals,
+    const RouteLandingOffsets &retained, fpga::Coord source_hint, fpga::Coord sink,
+    int overshoot_tiles, BackwardResolveIndex &index, absl::FunctionRef<bool()> stopped)
+{
+    for (auto anchor = retained.lower_bound({&tile, 0});
+         anchor != retained.end() && anchor->first.first == &tile; ++anchor)
+        if (direct_arrivals.testBit(anchor->first.second))
+            return anchor->first.second;
+
+    int preferred = -1;
+    int best_distance = std::numeric_limits<int>::max();
+    free_arrivals.for_each_set_bit([&](int dst)
+    {
+        if (stopped())
+            return true;
+        const auto *incoming = resolveBackwardSources(index, {tile.coord.x, tile.coord.y, dst}, true);
+        if (!incoming)
+            return false;
+        for (const auto &source : *incoming)
+        {
+            if (!source.tile || source.tile->cb.src_busy.nodes.testBit(source.src) ||
+                !RouteTileVisit::available(source.tile) ||
+                jumpOvershootsTarget(source.tile->coord, tile.coord, sink, overshoot_tiles))
+                continue;
+            const auto distance = routeDistance(source.tile->coord, source_hint);
+            if (distance < best_distance)
+            {
+                best_distance = distance;
+                preferred = dst;
+            }
+        }
+        return false;
+    });
+    // Compare live incoming JUMPs that lead into one free direct predecessor.
+    // Called for each free direct DST by preferredRetainedPredecessor().
+    // Each JUMP has a different physical origin, distance and lease.
+    return preferred;
+}
+// Pick a direct retained DST or order a free approach by the next JUMP's resolved origin.
+// Called by TraceRouteBackward::next() for remote retained Grounding with hops left.
+// A DST can have multiple resolved incoming JUMPs whose locations and leases vary independently.
+
 bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                               fpga::Coord source_hint,
                               BackwardResolveIndex &index,
@@ -809,11 +852,10 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             bool tried_continuation = false;
             const bool remote_retained = direct && retained_anchors &&
                 !withinSearchWindow(ingress.tile->coord, source_hint, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+            const auto &direct_arrivals = masks->source_dsts.get(source->src).nodes;
             auto untried_direct_arrivals = remote_retained
-                ? masks->source_dsts.get(source->src).nodes & ~tile.cb.dst_busy.nodes : NodeMask{};
-            const bool joined = visitBackwardTransit(*tile.cb_type, *masks, backwardDirections(index, tile),
-                source_hint - tile.coord, source->src, blocked_locals, blocked_joints,
-                [&](int dst, const CrossbarPath *path)
+                ? direct_arrivals & ~tile.cb.dst_busy.nodes : NodeMask{};
+            const auto visit_predecessor = [&](int dst, const CrossbarPath *path)
             {
                 tried_continuation = false;
                 if (share_bridge_work && dst != bridge_dst)
@@ -922,7 +964,28 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     return true;
                 reverse_edges.resize(path_size);
                 return false;
-            }, search_stopped, transit, [&]
+            };
+            // Test a direct or typed predecessor under its active leases, hop limit and work allowance.
+            // Called for the preferred remote approach and by visitBackwardTransit().
+
+            const int preferred = remote_retained && depth + 1 < limit
+                ? preferredRetainedPredecessor(tile, direct_arrivals, untried_direct_arrivals,
+                    *retained_anchors, source_hint, ingress.tile->coord, overshoot.tiles, index, search_stopped)
+                : -1;
+            if (preferred >= 0 && !search_stopped())
+            {
+                if (decisions)
+                    *decisions << "RETAINED_BACKWARD_PREFERRED tile=(" << tile.coord.x << ',' << tile.coord.y
+                               << ") dst=" << preferred << '\n';
+                if (visit_predecessor(preferred, nullptr))
+                    return true;
+            }
+            const bool joined = visitBackwardTransit(*tile.cb_type, *masks, backwardDirections(index, tile),
+                source_hint - tile.coord, source->src, blocked_locals, blocked_joints,
+                [&](int dst, const CrossbarPath *path)
+                {
+                    return dst != preferred && visit_predecessor(dst, path);
+                }, search_stopped, transit, [&]
             {
                 // A different chain can change the suffix leases, but it cannot reopen an ineligible DST.
                 return tried_continuation && (!share_bridge_work || approach_work.free ||
@@ -1013,17 +1076,34 @@ bool TraceRouteBackward::IngressVisitor::operator()(
                           scan_placements ? &all_placements : nullptr, nearby_takeoff_limit);
     };
     // Start a bounded pass from the same Grounding ingress with the same root timer.
-    // Called by IngressVisitor::operator() for retained and placement depth passes.
+    // Called by IngressVisitor::operator() for shallow passes and deeper Grounding and placement traces.
     constexpr size_t near_placement_hops = 4;
     const bool nearby_driver = step <= route_detail::initial_moving_placement_hops;
-    const size_t short_hops = std::min(depth_limit, nearby_driver ? near_placement_hops
+    const bool remote_retained = trace.retained_anchors &&
+        !withinSearchWindow(ingress.tile->coord, source_hint, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE) &&
+        depth_limit > route_detail::initial_moving_placement_hops;
+    const size_t short_hops = std::min(depth_limit, scan_placements && nearby_driver ? near_placement_hops
                                             : route_detail::initial_moving_placement_hops);
-    const size_t short_states = nearby_driver
-        ? std::min(route_detail::initial_moving_placement_states, ingress_limit / 2)
-        : route_detail::initial_moving_placement_states;
-    const bool check_short_placement = scan_placements && short_states && ingress_limit > short_states;
+    const size_t short_states = remote_retained
+        ? std::min(route_detail::fixed_trace_budget, ingress_limit / 2)
+        : nearby_driver ? std::min(route_detail::initial_moving_placement_states, ingress_limit / 2)
+                        : route_detail::initial_moving_placement_states;
+    const bool check_short = (scan_placements || remote_retained) && short_states && ingress_limit > short_states;
     bool joined = false;
-    if (trace.retained_anchors)
+    if (check_short)
+    {
+        size_t short_work_left = short_states;
+        joined = trace_ingress(short_hops, short_work_left, cutoff);
+        remaining_expansions -= short_states - short_work_left;
+        if (result.expansion_limit_reached && !trace.docking->searchStopped())
+        {
+            result.expansion_limit_reached = false;
+            stopped = false;
+            joined = false;
+            cutoff = true;
+        }
+    }
+    if (!joined && trace.retained_anchors)
     {
         // Try other arrivals at the current depth before following a long detour.
         const auto try_depth = [&](size_t hops, bool &pass_cutoff)
@@ -1041,24 +1121,8 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         joined = iterativeFastSearch(ingress.tile->coord, source_hint, depth_limit,
                                      try_depth, stop_depths);
     }
-    else
-    {
-        if (check_short_placement)
-        {
-            size_t short_work_left = short_states;
-            joined = trace_ingress(short_hops, short_work_left, cutoff);
-            remaining_expansions -= short_states - short_work_left;
-            if (result.expansion_limit_reached && !trace.docking->searchStopped())
-            {
-                result.expansion_limit_reached = false;
-                stopped = false;
-                joined = false;
-                cutoff = true;
-            }
-        }
-        if (!joined && (!check_short_placement || cutoff))
-            joined = trace_ingress(depth_limit, remaining_expansions, cutoff);
-    }
+    else if (!joined && (!check_short || cutoff))
+        joined = trace_ingress(depth_limit, remaining_expansions, cutoff);
     const size_t used = ingress_limit - remaining_expansions;
     result.expansions_used += used;
     if (moving_work)
@@ -1076,7 +1140,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     stopped = (moving_work && *moving_work == 0) || trace.docking->searchStopped();
     return stopped;
 }
-// Find a Takeoff or retained branch within the ingress's hop, state and time limits.
+// Check short retained and placement paths while sharing the ingress timer and work allowance.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one driver or retained-branch trace with the sink's packing reservations.
