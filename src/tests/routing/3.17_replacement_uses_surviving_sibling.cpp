@@ -81,13 +81,77 @@ static void checkSurvivingSibling(bool add_long_retained_route, bool needs_seven
 // Verify that a sibling can supply a live prefix and later transfer its leases to the replacement.
 // Called by case317() with a competing original prefix and with an outward sibling detour.
 
+static void checkWiderSiblingOriginBounds()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{6, 8}, sink{8, 8}, owner_source{6, 7}, fork{5, 8};
+    constexpr Coord early{0, 8}, relay{1, 8}, late{8, 9}, sibling_sink{9, 9};
+    constexpr Coord decoy_first{2, 9}, decoy_second{1, 9}, outside{0, 9}, return_tile{1, 7}, detour{1, 1};
+    constexpr int request_dst = 41, original_dst = 42, replacement_dst = 44, shared_joint = 63;
+    auto requester = connection(mesh, source, sink);
+    Route requested{mesh.pin(source, output_local, true),
+                    mesh.jump(source, sink, output_local, request_dst, 0, true)};
+    mesh.ground(requested, sink, request_dst, input_local, shared_joint);
+    auto &driver = mesh.cell(owner_source, "owner", {{"O", true}});
+    auto &load = mesh.cell(sink, "displaced_input", {{"I1", false}});
+    auto &other_load = mesh.cell(sibling_sink, "surviving_input", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", load, "I1", "branched_source");
+    mesh.net(driver, "O", other_load, "I0", "branched_source");
+    auto victim = mesh.task(net, driver, load, "I1");
+    auto sibling = mesh.task(net, driver, other_load);
+
+    Route original{mesh.pin(owner_source, output_local, true),
+                   mesh.jump(owner_source, fork, output_local, landing_node, 0, true),
+                   mesh.jump(fork, sink, landing_node, original_dst)};
+    mesh.ground(original, sink, original_dst, secondary_local, shared_joint);
+    Route surviving{original[0], original[1], mesh.jump(fork, early, landing_node),
+                    mesh.jump(early, relay, landing_node), mesh.jump(relay, late, landing_node),
+                    mesh.jump(late, sibling_sink, landing_node)};
+    mesh.ground(surviving, sibling_sink, landing_node);
+    Route bypass{surviving[0], surviving[1], surviving[2],
+                 mesh.jump(early, detour, landing_node),
+                 mesh.jump(detour, sink, landing_node, replacement_dst)};
+    mesh.ground(bypass, sink, replacement_dst, secondary_local);
+
+    constexpr int lanes = 10, first_lane_dst = 80;
+    for (int lane = 0; lane < lanes; ++lane)
+    {
+        mesh.jump(late, decoy_first, landing_node, first_lane_dst + lane, lane);
+        for (int arrival = 0; arrival < lanes; ++arrival)
+            mesh.jump(decoy_first, decoy_second, first_lane_dst + arrival, first_lane_dst + lane, lane);
+        mesh.jump(decoy_second, outside, first_lane_dst + lane);
+    }
+    mesh.jump(outside, return_tile, landing_node);
+    mesh.jump(return_tile, sink, landing_node, replacement_dst);
+
+    mesh.finalize();
+    mesh.store(victim, original);
+    auto &router = mesh.router;
+    require(router.routeFanoutTask(sibling), "could not establish the sibling for the wider proof");
+    expectPath(mesh.route(sibling), surviving);
+    router.route_preemption_enabled = true;
+    const auto before = work(Engine::preemption_replacement);
+    require(router.routeNetTask(requester), "could not replace the victim from the earlier sibling arrival");
+    const auto expanded = work(Engine::preemption_replacement) - before;
+    require(expanded < 200, "wider sibling replacement expanded " + std::to_string(expanded) + " states");
+    expectPath(mesh.route(requester), requested);
+    expectPath(mesh.route(victim), bypass);
+    expectPath(mesh.route(sibling), surviving);
+    mesh.audit();
+}
+// Check that a wider proof ignores a decoy outside its own starting point's bounds.
+// Called by case317().
+// The decoy uses distinct JUMP lanes, each with a separate physical destination.
+
 void case317()
 {
     checkSurvivingSibling(false);
     checkSurvivingSibling(true);
     checkSurvivingSibling(false, true);
+    checkWiderSiblingOriginBounds();
 }
-// Require the sibling route when it competes with an earlier prefix or needs seven Tiles of overshoot.
+// Check sibling replacements at both widths and bound work on an unreachable wider origin.
 // Called by runRoutingEngineRegression() for 3.17_replacement_uses_surviving_sibling.
 
 } // namespace routing_engines
