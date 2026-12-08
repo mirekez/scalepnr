@@ -6543,8 +6543,9 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     if (!missing_fanout_trunk)
     {
         const bool can_search_backward = moving_trunks_stage && allow_source_move;
+        const bool ordinary_basic = allow_moving_fallback && route_progress_stage == BASIC_STAGE_INDEX;
         const RouteReplacementBudget replacement_budget(
-            ordinary_fanout || can_search_backward ? 2 * full_search_states_per_hop : 0);
+            ordinary_basic || ordinary_fanout || can_search_backward ? 2 * full_search_states_per_hop : 0);
         FlagScope free_scope{route_preemption_enabled,
                              route_preemption_enabled};
         rtl::Inst *target = movingPlacementTarget(task.to);
@@ -6860,7 +6861,8 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
 // Complete a connection and use Moving within its active request when placed routing exhausts.
 // Called by RouteDesign::routeDesign(), RouteDesign::routeInstTask() and RouteDesign::routeTaskBatch(), with
 // calls in 7.21_moving_keeps_driver_probe_after_retained_limit.cpp, 7.26_moving_recovers_placed_fanout.cpp,
-// 7.29_moving_recovers_placed_generic.cpp, 7.35_moving_rechecks_occupied_endpoints_backward.cpp,
+// 5.10_basic_leaves_replacement_work_for_moving.cpp, 7.29_moving_recovers_placed_generic.cpp,
+// 7.35_moving_rechecks_occupied_endpoints_backward.cpp,
 // 7.4_moving_destination_to_io.cpp, 7.6_unattempted_fanout_at_placed_sink.cpp,
 // 7.7_nested_trunk_displaced_fanout.cpp, 7.8_restore_takeoff_after_failed_repair.cpp, arena_test.cpp, basic_transit_local.cpp, fanout_local_trunk.cpp,
 // fanout_numeric_grounding.cpp, fanout_numeric_seed.cpp, fanout_transit_local.cpp, moving_foreign_victim.cpp,

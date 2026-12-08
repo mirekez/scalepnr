@@ -27,7 +27,9 @@ within seven if the first pass encountered an eligible JUMP there. Both
 passes share up to 8,000 states from the existing Grounding allowance.
 An ordinary Fanout shares 4,000 replacement states across its cut candidates,
 their owners' retained prefixes, and reverse reachability checks.
-The placed Forward check in Moving Trunks uses the same allowance.
+The placed Forward checks in Basic and Moving Trunks use the same allowance.
+Basic leaves its remaining connection time for Moving Trunks when the
+replacement proof uses up the placed search's states.
 Backward driver routing still has its own search allowance. If the proof
 runs out of states, the leases stay with their owners and Fanouts can
 try other branches or call Moving destinations for the active connection.
