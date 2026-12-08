@@ -86,6 +86,7 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
         };
         mesh.jump(branch, corridor.front(), landing_node);
         mesh.jump(branch, corridor.front(), landing_node, alternate_landing, 1);
+        mesh.jump(driver, corridor.front(), output_local, alternate_landing, 2, true);
         for (size_t index = 1; index < corridor.size(); ++index)
             for (int dst : {landing_node, alternate_landing})
             {
@@ -107,6 +108,7 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
     const auto before = work(Engine::moving_destination);
+    const auto before_grounding = work(Engine::backward_join);
     pnr::RouteDesign::ActiveRouteRequest repair(router, request, true);
     const bool routed = repair.finish(pnr::route_detail::traceMovingConnection(router, request));
     const bool skipped = std::ranges::any_of(router.failure_decisions, [](const auto &event)
@@ -130,11 +132,17 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
         expectPath(mesh.route(request), proposed);
     }
     else if (remote != RemoteApproach::local_with_jump)
+    {
         require(work(Engine::moving_destination) - before < 100 &&
                     request.net->findRouteBinding(request.from, request.to, request.from_port,
                                                   request.to_port, request.net_name).index >=
                         request.net->routes.size(),
-                "Moving traced the disconnected two-lane corridor");
+                "Moving traced the disconnected two-lane corridor from a branch or the driver");
+        const auto grounding_work = work(Engine::backward_join) - before_grounding;
+        const size_t grounding_limit = remote == RemoteApproach::jump ? 3000 : 1200;
+        require(grounding_work < grounding_limit, "the driver retraced disconnected Grounding through " +
+                                      std::to_string(grounding_work) + " states");
+    }
     expectPath(mesh.route(trunk_task), trunk);
     require(router.route_stats.preempt_success == static_cast<size_t>(occupied_approach),
             "Moving did not preserve the expected Grounding and Repair ownership");
