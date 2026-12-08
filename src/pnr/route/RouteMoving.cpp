@@ -1764,6 +1764,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     size_t terminal_probes = 0, docking_calls = 0, forward_join = 0,
            backward_join = 0, typed_grounding = 0;
+    const bool trace_grounding = routeDebugMatches("SCALEPNR_DEBUG_FORWARD_NET", task.net_name);
     const auto &fabric = fpga::Device::current();
     const int radius = std::max(fabric.size_width, fabric.size_height);
     constexpr size_t grounding_allowance = full_search_states_per_hop *
@@ -1894,6 +1895,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             docking_expansions -= used;
             if (branch_work)
                 *branch_work -= used;
+            if (trace_grounding)
+                std::cout << std::format(
+                    "MOVING_GROUNDING from=({},{})/{} sink=({},{}) allowance={} used={} "
+                    "connection_work_left={} forward_bounds={} connected={}\n",
+                    tile.coord.x, tile.coord.y, node, target->coord.x, target->coord.y,
+                    approach_limit, used, docking_expansions, forward_origin != nullptr, docked.success);
             if (short_work)
             {
                 *short_work -= used;
@@ -2066,28 +2073,30 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const bool share_branch_grounding = !starts_at_driver_outputs && starts.size() > 1;
         size_t branch_grounding_work = docking_expansions;
         TakeoffGroundingBudget takeoff_grounding;
+        const Coord *forward_origin = nullptr;
         const auto prepare_anchor = [&](size_t index, size_t allowance)
         {
+            forward_origin = &std::get<0>(starts[index])->coord;
             if (share_branch_grounding)
                 branch_grounding_work = docking_expansions / (starts.size() - index);
             if (has_relocation_fallback && !protected_endpoint && !starts_at_driver_outputs &&
-                !withinSearchWindow(std::get<0>(starts[index])->coord, sink_aim,
+                !withinSearchWindow(*forward_origin, sink_aim,
                                     2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE))
                 return std::min(allowance, initial_moving_placement_states);
             return allowance;
         };
-        // Share Grounding work across retained branches and bound each remote branch before relocating.
+        // Remember each Forward start and give its Grounding a share of the remaining work.
         // Called by routeForwardToPlacement() before starting each anchor.
         docking.approach = [&](Tile &tile, CBNodeNameType type, int node, std::vector<Wire> &path)
         {
             using Result = RouteEndpoints::ApproachResult;
             auto *work = share_branch_grounding ? &branch_grounding_work : takeoff_grounding.remaining;
-            const auto result = reverse_on_approach(tile, type, node, path, false, nullptr, work);
+            const auto result = reverse_on_approach(tile, type, node, path, false, forward_origin, work);
             if (takeoff_grounding.remaining && result == Result::anchor_budget_exhausted)
                 return Result::failed;
             return result;
         };
-        // Charge each direction switch to its retained branch or first driver landing.
+        // Keep the Forward start's bounds and charge Grounding to the active branch or Takeoff.
         // Called by TraceRouteForward::finishApproach() during the deeper placed trace.
         const bool single_driver_takeoff = starts.size() == 1 && starts_at_driver_outputs;
         const bool placed_takeoff = has_relocation_fallback && !protected_endpoint && single_driver_takeoff;

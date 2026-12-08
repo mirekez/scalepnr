@@ -38,14 +38,51 @@ void checkSinkWindow(int relay_y, bool reachable)
 // Check the four-JUMP return from the forward DST with the relay inside or outside the sink window.
 // Called by case320() for the free route and the overshoot control.
 
+void checkPlacedTakeoffKeepsForwardBounds(bool moving)
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord source{8, 2}, anchor{5, 5}, sink{1, 2};
+    constexpr Coord outside{5, 8};
+    auto task = connection(mesh, source, sink);
+    const auto expected = mesh.line({source, anchor, {4, 6}, {4, 5}, sink});
+    Route shorter{mesh.jump(anchor, outside, landing_node, 70, 2),
+                  mesh.jump(outside, sink, 70, 71, 2)};
+    mesh.ground(shorter, sink, 71);
+    mesh.finalize();
+
+    if (moving)
+    {
+        auto &router = mesh.router;
+        router.moving_stage = router.moving_trunks_stage = true;
+        router.route_progress_stage = pnr::route_detail::MOVING_TRUNKS_STAGE_INDEX;
+        require(pnr::route_detail::traceMovingConnection(router, task, false),
+                "Moving failed to Ground the free Takeoff inside the Forward bounds");
+        expectPath(mesh.route(task), expected);
+    }
+    else
+    {
+        Route route;
+        require(fixedTrace(mesh, task, source, output_local, route),
+                "Fixed routing failed to Ground the free Takeoff inside the Forward bounds");
+        expectPath(route, expected);
+        fpga::releaseRouteLeases(route);
+    }
+    mesh.audit();
+}
+// Check fixed and Moving traces when a shorter Grounding would leave the Forward bounds.
+// Called by case320().
+
 } // namespace
 
 void case320()
 {
     checkSinkWindow(12, true);
     checkSinkWindow(16, false);
+    checkPlacedTakeoffKeepsForwardBounds(false);
+    checkPlacedTakeoffKeepsForwardBounds(true);
 }
-// Verify the direction switch preserves a legal return near the sink without expanding the sink window.
+// Verify that a direction switch rebuilds Grounding within the applicable Forward and sink bounds.
 // Called by runRoutingEngineRegression() for 3.20_reverse_grounding_keeps_sink_window.
 
 } // namespace routing_engines
