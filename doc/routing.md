@@ -135,8 +135,8 @@ already reached by the first direction.
   This covers nested Moving Trunks and moved drivers that have lost their trunk.
   When a free JUMP exceeds five Tiles of overshoot and fits seven, retry
   within the same allowance.
-  For a protected trunk with a single mapped driver and no retained branch,
-  a complete check of the sink's free component can rule out both directions.
+  For a held sink with a single mapped driver, a complete check of the sink's
+  free component can rule out both directions of the placed driver's Takeoff.
   The check includes the direction switch and held-route overshoot.
   Prove occupied Takeoff with its reserved Grounding allowance.
   For occupied Grounding, check direct JUMPs from retained DSTs across all

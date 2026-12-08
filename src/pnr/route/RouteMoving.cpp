@@ -3059,7 +3059,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         return PlacedGrounding::disconnected;
     };
     // Classify retained branches or a protected driver using the live sink component.
-    // Called before the retained Fanout trace and the placed Takeoff of a protected trunk.
+    // Called before the retained Fanout trace and the placed Takeoff to a held sink.
 
     const auto gather_source_starts = [&]
     {
@@ -3208,21 +3208,20 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
         docking_expansions -= occupied_takeoff_grounding;
         grounding_budget_exhausted = false;
-        bool free_source_disconnected = false;
+        const bool single_remote_held_connection = sink_held_by_parent && source_starts.size() == 1 &&
+            targets.size() == 1 && !withinSearchWindow(std::get<0>(source_starts.front())->coord,
+                                                       targets.front()->coord, ROUTE_DIRECTION_SWITCH_DISTANCE);
+        const bool free_source_disconnected = single_remote_held_connection && docking_expansions &&
+            check_placed_grounding(std::get<0>(source_starts.front())) == PlacedGrounding::disconnected;
+        // A spent retained search cannot cancel the driver's reserved occupied Takeoff.
+        if (free_source_disconnected)
+            result = {};
         const auto try_held_takeoff = [&]
         {
-            if (source_starts.size() != 1 || targets.size() != 1 || !docking_expansions)
+            if (!single_remote_held_connection || !docking_expansions)
                 return false;
             auto &source = *std::get<0>(source_starts.front());
             auto &target = *targets.front();
-            if (withinSearchWindow(source.coord, target.coord, ROUTE_DIRECTION_SWITCH_DISTANCE))
-                return false;
-            if (protected_endpoint && !task.fanout && anchors.empty() &&
-                check_placed_grounding(&source) == PlacedGrounding::disconnected)
-            {
-                free_source_disconnected = true;
-                return false;
-            }
             const auto pins = pins_for(target);
             NodeMask available_pins;
             pins.for_each_set_bit([&](int pin)
@@ -3277,7 +3276,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         // Each mapped input LOCAL must be checked against its driver-specific packing reservation.
         // Check short detours only when the sink's Grounding range is within reach.
         const int short_takeoff_hops = movingSourceSearchDepth();
-        if (sink_held_by_parent &&
+        if (sink_held_by_parent && !free_source_disconnected &&
             shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops))
         {
             const bool joined = try_held_takeoff();
