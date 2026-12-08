@@ -317,8 +317,15 @@ void checkWiderOccupiedGrounding(bool connected)
     mesh.net(*request.from, "O", load, "I0", "request");
     const auto sibling_task = mesh.task(*request.net, *request.from, load);
     const auto trunk = mesh.line({driver, branch, sibling});
+    Route expected;
     if (connected)
-        mesh.jump(branch, corridor.front(), landing_node, arrival);
+    {
+        constexpr int shortcut_dst = 88;
+        expected = {trunk[0], trunk[1], mesh.jump(branch, corridor.front(), landing_node, arrival),
+                    mesh.jump(corridor.front(), corridor.back(), arrival, shortcut_dst, lanes),
+                    mesh.jump(corridor.back(), sink, shortcut_dst, terminal_dst)};
+        mesh.ground(expected, sink, terminal_dst, input_local, shared_joint);
+    }
     for (size_t i = 1; i < corridor.size(); ++i)
         for (int previous = 0; previous < lanes; ++previous)
             for (int lane = 0; lane < lanes; ++lane)
@@ -354,6 +361,8 @@ void checkWiderOccupiedGrounding(bool connected)
         require(expanded < 600, "the disconnected wider Grounding spent " +
                                std::to_string(expanded) + " reverse states");
     }
+    if (connected)
+        expectPath(mesh.route(request), expected);
     expectPath(mesh.route(owner), connected ? bypass : original);
     expectPath(mesh.route(sibling_task), trunk);
     mesh.audit();
