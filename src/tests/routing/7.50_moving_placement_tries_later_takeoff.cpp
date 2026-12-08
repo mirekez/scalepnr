@@ -17,12 +17,14 @@ void checkOpenPlacement()
     auto &sink = mesh.cell(old_sink, "sink", {{"I0", false}}, true);
     driver.outline.fixed = true;
     mesh.packable(selected);
+    mesh.packable({5, 3});
     auto &net = mesh.net(driver, "O", sink, "I0", "placement_trigger");
     auto task = mesh.task(net, driver, sink);
     const auto expected = mesh.line({source, {4, 4}, selected});
 
     constexpr Coord corridor_end{24, 3};
     mesh.jump(source, {5, 3}, output_local, decoy_a, 0, true);
+    mesh.jump(source, {5, 3}, output_local, decoy_b, 1, true);
     for (int x = 5; x < corridor_end.x; ++x)
         for (int entry : {decoy_a, decoy_b})
         {
@@ -43,6 +45,14 @@ void checkOpenPlacement()
             "the placement scan spent more than one landing's allowance before trying the usable Takeoff");
     require(driver.coord == source && sink.coord == selected && router.routeTaskIsComplete(task),
             "the placement scan missed the sink reached by the later Takeoff");
+    const auto scan = std::ranges::find_if(router.failure_decisions, [](const auto &decision)
+    {
+        return decision.contains("SCAN phase=source_exit") && decision.contains("success=true");
+    });
+    // Read the packing work of the successful open placement scan.
+    // Called for each recorded decision by find_if().
+    require(scan != router.failure_decisions.end() && scan->contains("packing_previews=1 "),
+            scan == router.failure_decisions.end() ? "no successful source scan" : *scan);
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }

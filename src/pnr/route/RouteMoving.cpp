@@ -4616,6 +4616,7 @@ bool RouteDesign::sinkMoving(
             std::vector<fpga::RouteCutNode> &released;
         };
 
+        const auto placement_orders = clusterPlacementOrders(move_cluster);
         std::function<bool(const LandingTakeoff *)> accept_move_placement;
         auto place_move_cluster = [&](Tile &tile,
                                       std::vector<rtl::Inst *> *placed,
@@ -4627,8 +4628,6 @@ bool RouteDesign::sinkMoving(
                 placed->clear();
             }
 
-            std::vector<std::vector<rtl::Inst *>> orders =
-                clusterPlacementOrders(move_cluster);
             auto clear_placed = [&]()
             {
                 if (!placed)
@@ -4819,7 +4818,7 @@ bool RouteDesign::sinkMoving(
                 return ok;
             };
 
-            for (const std::vector<rtl::Inst *> &order : orders)
+            for (const auto &order : placement_orders)
             {
                 if (try_order(order))
                 {
@@ -5338,22 +5337,29 @@ bool RouteDesign::sinkMoving(
         // Called by place_move_cluster on each packed leaf.
 
         auto move_progress_time = std::chrono::steady_clock::now();
-        auto can_pack_at_resource = [&](Tile &resource)
-        {
-            for (const auto &order : clusterPlacementOrders(move_cluster))
-            {
-                fpga::ElementPackingPreview preview(resource);
-                if (movingPackingFits(resource, preview, order, 0))
-                    return true;
-            }
-
-            return false;
-        };
-
+        size_t packing_previews = 0;
         RouteDiagnostic::DeadendReplay replay_deadends;
         auto scan_move_candidate = [&](bool fixed_sink = false,
                                        size_t hop_limit = std::numeric_limits<size_t>::max())
         {
+            std::unordered_map<const Tile *, bool> resource_fits;
+            const auto can_pack_at_resource = [&](Tile &resource)
+            {
+                const auto [fit, first_probe] = resource_fits.try_emplace(&resource, false);
+                if (first_probe)
+                {
+                    ++packing_previews;
+                    fit->second = std::ranges::any_of(placement_orders, [&](const auto &order)
+                    {
+                        fpga::ElementPackingPreview preview(resource);
+                        return movingPackingFits(resource, preview, order, 0);
+                    });
+                }
+                return fit->second;
+            };
+            // Reuse the pure packing check for all arrivals on the same resource within this scan.
+            // Called by the placement filter and the candidate probe in scan_move_candidate().
+
             routing_placed_sink = fixed_sink;
             const auto fixed_targets = fixed_sink
                 ? routeTileCandidates(*inst, route_task.to_port, false)
@@ -5738,12 +5744,14 @@ bool RouteDesign::sinkMoving(
                 rememberFailureDecision(std::format(
                     "SCAN phase={} net=\"{}\" expanded_total={} probes={} "
                     "success={} cancelled={} "
-                    "reject_packing={} reject_no_tile={} "
+                    "reject_packing={} reject_no_tile={} packing_previews={} "
                     "recursive_connection_failure=\"{}\"",
                     phase, route_task.net_name, forward.expanded,
                     move_candidates, forward.success, forward.cancelled,
-                    move_reject_place, move_reject_no_tile, recursive_connection_failure));
+                    move_reject_place, move_reject_no_tile, packing_previews, recursive_connection_failure));
             };
+            // Record the search and packing work for each completed placement phase.
+            // Called after the retained, source, and alternate traces in scan_move_candidate().
 
             RouteEndpoints docking{probe};
             docking.search_cancel = &move_search_cancelled;
@@ -9841,7 +9849,8 @@ bool RouteDesign::driverMoving(
                                               size_t expansion_limit = moving_trace_budget,
                                               bool wider_held_route = false,
                                               size_t placed_probe_limit = 0,
-                                              bool bound_local_grounding = false)
+                                              bool bound_local_grounding = false,
+                                              size_t hop_limit = std::numeric_limits<size_t>::max())
                 {
                     auto &scan_work = occupied_phase ? occupied_scan_work : free_scan_work;
                     const bool placed_only = placed_probe_limit != 0;
@@ -9891,7 +9900,7 @@ bool RouteDesign::driverMoving(
                         std::move(fixed_preemption), grounding, reserved,
                         held_placement && !wider_held_route ? &held_takeoff_work_left : nullptr,
                         rejected_routes.empty() ? TakeoffPathAccept{} : accept_new_route,
-                        &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit);
+                        &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit, hop_limit);
                     scan_work -= work_limit - work_left;
                     trunk_scan_limit_reached |= scan_work == 0;
                     reverse_expanded += route.expanded;
@@ -9903,12 +9912,13 @@ bool RouteDesign::driverMoving(
                         std::cout << std::format(
                             "MOVING_TRUNK_TRACE net=\"{}\" target=({},{}) fixed={} original_heading={}"
                             " scan={} overshoot={} root_limit={} occupied_dst={} expanded={} states_used={}"
-                            " scan_work_left={} probes={} limit={} success={}\n",
+                            " scan_work_left={} probes={} limit={} success={} hop_limit={}\n",
                             task.net_name, target_tile->coord.x, target_tile->coord.y, takeoffs.size(),
                             original_heading, occupied_phase ? "occupied" : "free", overshoot.tiles, expansion_limit,
                             grounding ? grounding->dst : -1, route.expanded,
                             route.expansions_used, scan_work, route.probe_calls, route.expansion_limit_reached,
-                            route.success);
+                            route.success, hop_limit == std::numeric_limits<size_t>::max()
+                                ? std::string{"full"} : std::to_string(hop_limit));
                     if (grounding && debug_source())
                         PNR_LOG1("ROUT", "occupied Grounding trace: tile=({},{}) dst={} "
                                  "expanded={} incoming={} probes={} limit={} success={}",
@@ -9917,8 +9927,8 @@ bool RouteDesign::driverMoving(
                                  route.expansion_limit_reached, route.success);
                     return route;
                 };
-                // Trace the current Grounding choices within one scan using the requested JUMP corridor.
-                // Called for short probes, held Takeoff retries and occupied Grounding alternatives.
+                // Trace Grounding and Takeoff within the requested corridor and hop limit.
+                // Called for placed probes, held Takeoff retries and occupied Grounding alternatives.
 
                 const BackwardBlockedTakeoffProbe blocked_takeoff =
                     [&](Tile &tile, int src, Tile &landing, int dst, BackwardTakeoffChoice &choice)
@@ -9946,13 +9956,25 @@ bool RouteDesign::driverMoving(
                     if (!backward_route.success && (wider_landing_seen || direct_wider_takeoff) &&
                         free_scan_work && !stop_backward())
                     {
-                        const size_t wider_limit = fixed_driver
+                        size_t wider_work_left = fixed_driver
                             ? 2 * initial_moving_placement_states : narrow_limit;
                         // A movable driver has a short allowance at its old site.
                         // Leave room for other Grounding entries before trying relocation.
-                        const size_t ingress_limit = fixed_driver ? wider_limit : wider_limit / 4;
-                        backward_route = run_backward({}, nullptr, false, false,
-                                                      ingress_limit, true, wider_limit);
+                        const size_t ingress_limit = fixed_driver ? wider_work_left : wider_work_left / 4;
+                        if (!fixed_driver)
+                        {
+                            constexpr size_t short_reverse_hops = 6;
+                            backward_route = run_backward({}, nullptr, false, false, ingress_limit,
+                                                          true, wider_work_left / 2, true, short_reverse_hops);
+                            wider_work_left -= backward_route.expansions_used;
+                        }
+                        if (!backward_route.success && free_scan_work && !stop_backward())
+                        {
+                            const bool free_ingress = backward_route.free_terminal_ingress;
+                            backward_route = run_backward({}, nullptr, false, false,
+                                                          ingress_limit, true, wider_work_left);
+                            backward_route.free_terminal_ingress |= free_ingress;
+                        }
                     }
                     proved_placed_takeoff = backward_route.success;
                 }
