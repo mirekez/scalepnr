@@ -179,8 +179,8 @@ set(routing_engine_cases
     8.47_moving_reuses_narrow_work_for_wider_takeoff
     8.48_moving_trunks_limit_placed_replacement_work
     8.49_moving_reconnects_displaced_basic_trunk
-    8.50_moving_tries_free_sink_lane_before_occupied_grounding
-    8.51_moving_trunks_reconnects_held_input_in_wider_corridor
+    8.52_moving_tries_free_sink_lane_before_occupied_grounding
+    8.53_moving_trunks_reconnects_held_input_in_wider_corridor
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

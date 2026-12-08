@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-void case851()
+void case853()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -32,6 +32,6 @@ void case851()
     mesh.audit();
 }
 // Reconnect a held input whose free path needs wider bounds after the first JUMP.
-// Called by runRoutingEngineRegression() for 8.51_moving_trunks_reconnects_held_input_in_wider_corridor.
+// Called by runRoutingEngineRegression() for 8.53_moving_trunks_reconnects_held_input_in_wider_corridor.
 
 } // namespace routing_engines
