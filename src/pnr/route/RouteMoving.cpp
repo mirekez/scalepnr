@@ -3527,8 +3527,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         grounding_budget_exhausted = false;
         const auto *source_crossbar = mapped_driver_crossbar();
         const bool single_remote_connection = mapped_driver_is_remote(source_crossbar);
-        const bool nearby_protected_takeoff = protected_endpoint && anchors.empty() &&
-            source_crossbar && targets.size() == 1 && !single_remote_connection;
+        const bool nearby_held_takeoff = source_crossbar && targets.size() == 1 &&
+            !single_remote_connection && (nearby_moved_input || (protected_endpoint && anchors.empty()));
         // Reaching a retained DST gives a branch a chance to route. A separate
         // free Takeoff from the driver cannot cross that DST's existing lease.
         const bool check_fanout_takeoff = probe_nearby_source && source_crossbar && !sink_held_by_parent;
@@ -3541,13 +3541,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             result = {};
         // Check short detours only when the sink's Grounding range is within reach.
         const int short_takeoff_hops = movingSourceSearchDepth();
-        if ((sink_held_by_parent || check_fanout_takeoff) && !free_source_disconnected &&
-            (nearby_protected_takeoff ||
+        if ((nearby_held_takeoff || sink_held_by_parent || check_fanout_takeoff) &&
+            !free_source_disconnected && (nearby_held_takeoff ||
              shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops)))
         {
-            // A held input can lose its last retained branch. Its exact Grounding
-            // can still reach a free Takeoff with both endpoints in place.
-            const auto takeoff_probe = nearby_protected_takeoff
+            // A moved input can keep a prefix that no longer reaches its pin.
+            // Check the exact Grounding to the mapped driver before Forward work.
+            const auto takeoff_probe = nearby_held_takeoff
                 ? MappedTakeoffProbe::allow_nearby : MappedTakeoffProbe::ordinary;
             const bool joined = try_mapped_takeoff(docking_expansions, takeoff_probe);
             if (!joined && sink_held_by_parent && task.fanout)
