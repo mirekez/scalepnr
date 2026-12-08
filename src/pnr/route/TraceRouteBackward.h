@@ -210,7 +210,7 @@ struct TraceRouteBackward
                         BackwardTakeoffRoute &result, const TerminalIngress &ingress,
                         size_t &remaining_expansions, size_t *takeoff_work_left,
                         RouteSearchBudget *root_budget, BackwardResolveIndex &index,
-                        BridgeTakeoffWork *bridge_work);
+                        size_t nearby_takeoff_limit, BridgeTakeoffWork *bridge_work);
 
     struct RetainedBounds
     {
@@ -231,6 +231,7 @@ struct TraceRouteBackward
               size_t depth_limit, bool &cutoff, size_t *takeoff_work_left,
               const RetainedBounds *retained_bounds,
               const RoutePlacementBounds *placement_bounds,
+              size_t nearby_takeoff_limit,
               BridgeTakeoffWork *bridge_work = nullptr);
 
     // Finish only at the driver on an occupied first jump.
@@ -255,6 +256,7 @@ struct TraceRouteBackward
         bool &stopped;
         size_t *takeoff_work_left;
         size_t hop_limit;
+        size_t nearby_takeoff_limit;
         // RouteEndpoints leases terminal ingress; each visitor starts one Tile-hop trace.
         // Passed by TraceRouteBackward::run() to RouteEndpoints::visitBackwardTerminals().
         bool operator()(const BackwardTerminalIngress &ingress) const;
@@ -269,7 +271,8 @@ struct TraceRouteBackward
                              const BackwardTerminalIngress *grounding,
                              const NodeMask &reserved_terminal_joints,
                              size_t *takeoff_work_left,
-                             size_t hop_limit = std::numeric_limits<size_t>::max());
+                             size_t hop_limit = std::numeric_limits<size_t>::max(),
+                             size_t nearby_takeoff_limit = route_detail::full_search_states_per_hop);
 };
 
 // Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
@@ -294,6 +297,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     size_t *takeoff_work_left = nullptr,
     const TakeoffPathAccept &accept_route = {}, size_t *moving_work_left = nullptr,
     std::optional<fpga::Coord> fixed_driver_position = std::nullopt,
-    RouteOvershoot overshoot = {});
+    RouteOvershoot overshoot = {},
+    size_t nearby_takeoff_limit = route_detail::full_search_states_per_hop);
 
 } // namespace pnr

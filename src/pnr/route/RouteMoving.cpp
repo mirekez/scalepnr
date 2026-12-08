@@ -9793,6 +9793,8 @@ bool RouteDesign::driverMoving(
                         ? std::span<const FixedDriverTakeoff>{placed_takeoffs} : fixed_takeoffs;
                     const auto takeoffs = original_heading
                         ? std::span<const FixedDriverTakeoff>{} : mapped_takeoffs;
+                    const size_t nearby_takeoff_limit = placed_only && wider_held_route && !fixed_driver
+                        ? expansion_limit / 2 : full_search_states_per_hop;
                     std::optional<Coord> fixed_driver_position;
                     if (mapped_takeoffs.size() == 1)
                         fixed_driver_position = mapped_takeoffs.front().tile->coord;
@@ -9819,7 +9821,7 @@ bool RouteDesign::driverMoving(
                         std::move(fixed_preemption), grounding, reserved,
                         held_placement && !wider_held_route ? &held_takeoff_work_left : nullptr,
                         rejected_routes.empty() ? TakeoffPathAccept{} : accept_new_route,
-                        &work_left, fixed_driver_position, overshoot);
+                        &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit);
                     scan_work -= work_limit - work_left;
                     trunk_scan_limit_reached |= scan_work == 0;
                     reverse_expanded += route.expanded;
