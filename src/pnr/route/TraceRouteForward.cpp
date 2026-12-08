@@ -307,30 +307,31 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         !all_placements.narrow(*forward_origin, *forward_origin, tile->coord))
         return false;
 
-    const size_t limit = std::min(max_hops, 10 * fastSearchStep(tile->coord, depth_target));
+    const size_t hop_step = fastSearchStep(tile->coord, depth_target);
+    const size_t limit = std::min(max_hops, 10 * hop_step);
     assert(!share_arrival_visit || RouteTileVisit::visits(*tile) != 0);
     TakeoffDistances distances;
     const TakeoffDistances *takeoff_distances = nullptr;
-    const auto trace_root = [&](size_t depth_limit, bool &reached_limit)
+    const auto trace_root = [&](size_t depth_limit, bool &reached_limit, size_t expansion_end = 0)
     {
         return next(forward_origin ? *forward_origin : tile->coord,
                     aim, destination, queued, reentries, *tile, node, type, -1, 1,
-                    share_arrival_visit ? 2 : 1, &budget, depth_limit, max_expansions,
+                    share_arrival_visit ? 2 : 1, &budget, depth_limit,
+                    expansion_end ? expansion_end : max_expansions,
                     reached_limit, false, first_jumps.limit ? &first_jumps : nullptr,
                     placement_bounds, takeoff_distances);
     };
     // Start a forward pass with the same root budget and active arrival.
     // Called at each hop limit for a Takeoff join, placement scan or fixed target searched forward.
     constexpr size_t short_takeoff_hops = 2;
-    const bool short_takeoff = join_tile && limit > short_takeoff_hops &&
-        fastSearchStep(tile->coord, depth_target) > short_takeoff_hops;
+    const bool short_takeoff = join_tile && limit > short_takeoff_hops && hop_step > short_takeoff_hops;
     const bool short_placed_takeoff = takeoff_grounding && limit > short_takeoff_hops;
     const bool short_takeoff_pass = short_takeoff || short_placed_takeoff;
     constexpr size_t short_placement_hops = route_detail::initial_moving_placement_hops;
     const bool short_placement = placement_bounds &&
         engine == RouteSearchEngine::moving_destination &&
         max_expansions > route_detail::initial_moving_placement_states &&
-        std::min(limit, fastSearchStep(tile->coord, depth_target)) > short_placement_hops;
+        std::min(limit, hop_step) > short_placement_hops;
     // Find a close placement before a detour can consume the first landing's allowance.
     if (short_takeoff_pass)
         trace_root(short_takeoff_hops, cutoff);
@@ -380,6 +381,17 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
             *diagnostic->decisions << "TAKEOFF_DISTANCES examined=" << examined
                                    << " complete_hops=" << distances.covered << '\n';
     }
+    constexpr size_t three_jump_takeoff = 3;
+    if (short_takeoff && std::min(hop_step, limit) > three_jump_takeoff &&
+        !success && cutoff && !cancelled)
+    {
+        // Check an outward turn followed by a return to the exact DST before
+        // a longer corridor can consume the remaining Takeoff work.
+        const size_t remaining = max_expansions - expansions_used;
+        const size_t three_jump_work = std::min(remaining / 2, route_detail::fixed_trace_budget);
+        if (three_jump_work)
+            trace_root(three_jump_takeoff, cutoff, expansions_used + three_jump_work);
+    }
     if (!success && !cancelled && (!short_takeoff_pass || cutoff))
     {
         if (join_tile || placement_bounds || (!docking->terminal_tiles.empty() && !docking->approach))
@@ -411,7 +423,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         diagnostic->finish_anchor(queued, *this);
     return success;
 }
-// Start a forward root and share its allowance across short routes, deep traces and exact Takeoff joins.
+// Start a forward root and share its allowance across short exact Takeoffs and deeper traces.
 // Called by fastSearchToTakeoffAnchor(), routeForwardToPlacement(), traceFixedConnection() and traceMovingConnection(), with calls in fanout_gap_replay.cpp.
 
 

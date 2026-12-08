@@ -214,6 +214,33 @@ static void checkTwoJumpsBeforeDeepDetour()
 // Called by case46() with a state allowance shared across both choices.
 // Each decoy JUMP has two physical lanes with distinct landing nodes.
 
+static void checkThreeJumpsBeforeDeepTakeoff(bool complete_index)
+{
+    using namespace fpga;
+    Mesh mesh(12, 12);
+    constexpr Coord driver{6, 6}, anchor{4, 2};
+    const auto expected = mesh.line({driver, {6, 7}, {7, 8}, anchor});
+    mesh.line({driver, {5, 5}, {4, 5}, {4, 4}, {4, 3}, anchor});
+    mesh.finalize();
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, anchor, complete_index ? 12 : 6);
+    require(index.trace.complete_local_topology == complete_index,
+            "the fixture must exercise the requested incoming index");
+    Route prefix;
+    constexpr size_t allowance = pnr::route_detail::full_search_states_per_hop;
+    size_t remaining = allowance;
+    require(pnr::fastSearchToTakeoffAnchor(mesh.tile(driver), NodeMask{0, 1} << output_local,
+                mesh.tile(anchor), landing_node, prefix, remaining, nullptr, {}, {}, &index),
+            "fixed Takeoff missed the short outward turn");
+    prefix.push_back(expected.back());
+    expectPath(prefix, expected);
+    require(allowance - remaining < pnr::route_detail::fixed_trace_budget,
+            "the exact three-JUMP path needed a deep Takeoff scan");
+    mesh.audit();
+}
+// Find an exact three-JUMP Takeoff before an angle-preferred five-JUMP detour.
+// Called by case46() with both bounded and complete incoming indexes.
+
 static void checkPredecessorOutsideTakeoffBounds()
 {
     using namespace fpga;
@@ -346,6 +373,8 @@ void case46()
     checkExactJumpBeforeShorterExits();
     checkPredecessorOutsideTakeoffBounds();
     checkTwoJumpsBeforeDeepDetour();
+    checkThreeJumpsBeforeDeepTakeoff(false);
+    checkThreeJumpsBeforeDeepTakeoff(true);
     checkExactTakeoffPrunesUnreachableArrivals();
     using namespace fpga;
     Mesh mesh;
