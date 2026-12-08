@@ -150,6 +150,8 @@ try other branches or call Moving destinations for the active connection.
   The retry uses the work left in the original Grounding allowance.
   After the immediate checks, try a two-JUMP return to a nearby retained
   Crossbar. Both overshoot limits share up to 2,000 Grounding states.
+  For a moved input with a nearby placed driver, check immediate retained
+  Grounding and then a free one-JUMP driver Takeoff before deeper detours.
   A retained DST on the sink Crossbar can reach a different Grounding
   DST on that Crossbar through a free detour. For that return,
   try five Tiles and then seven if a free JUMP requires the extra room.
