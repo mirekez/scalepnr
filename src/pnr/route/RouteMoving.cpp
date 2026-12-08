@@ -2914,13 +2914,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         retained_disconnected,
         disconnected,
     };
+    enum class GroundingLinks { jumps, dedicated_local, remote_local };
     const auto check_placed_grounding = [&](const Tile *held_source = nullptr,
                                             bool forward_only = false)
     {
         auto &device = fpga::Device::current();
         auto index = router.backwardResolveIndex(sink_aim,
             std::max(device.size_width, device.size_height));
-        absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int, bool>> visited;
+        absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int, GroundingLinks, Tile *>> visited;
         const size_t limit = std::min(docking_expansions, disconnected_placement
             ? fixed_trace_budget : full_search_states_per_hop);
         constexpr int margin = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE + held_route_overshoot_tiles;
@@ -2963,7 +2964,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Identify the numeric node that made the component scan stop.
         // Called by the component walk on a reachable start or a search limit.
         const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type,
-                              int node, bool reached_by_remote_local) -> bool
+                              int node, GroundingLinks links, Tile &input_tile) -> bool
         {
             if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
                 return false;
@@ -2978,7 +2979,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     return record_component_end("held_driver", tile, node);
                 source_reachable = true;
             }
-            const auto visit = std::tuple{&tile, type, node, reached_by_remote_local};
+            const auto visit = std::tuple{&tile, type, node, links, &input_tile};
             if (congestionNodeMask(tile.cb, type).testBit(node) ||
                 (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(visit))
                 return false;
@@ -2989,7 +2990,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             countRouteSearchExpansion(RouteSearchEngine::backward_join);
             if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
                     [&](CBNodeNameType previous, int from)
-                    { return self(self, tile, previous, from, reached_by_remote_local); }))
+                    { return self(self, tile, previous, from, links, input_tile); }))
                 return true;
             bool reachable = false;
             visitBackwardPhysicalSources(index, tile.coord, type, node,
@@ -3002,18 +3003,27 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     // resolved connection, including dedicated LOCALs.
                     if (forward_only && outside)
                         return;
-                    // Follow dedicated LOCALs outside the corridor. A JUMP
-                    // behind those links may have different root bounds.
-                    if (previous == CB_NODE_SRC && reached_by_remote_local)
+                    auto previous_links = links;
+                    if (previous == CB_NODE_SRC)
                     {
-                        reachable = record_component_end("jump_behind_remote_local", tile, node);
-                        return;
+                        // A resolved LOCAL can move the actual Grounding Crossbar.
+                        if (links == GroundingLinks::remote_local)
+                        {
+                            reachable = record_component_end("jump_behind_remote_local", tile, node);
+                            return;
+                        }
+                        // Check a pure JUMP approach against the widest applicable
+                        // per-hop limit as well as the combined endpoint corridor.
+                        if (outside || (links == GroundingLinks::jumps && jumpOvershootsTarget(
+                            at, tile.coord, input_tile.coord, held_route_overshoot_tiles)))
+                            return;
                     }
-                    if (previous == CB_NODE_SRC && outside)
-                        return;
+                    else if (outside)
+                        previous_links = GroundingLinks::remote_local;
+                    else if (links == GroundingLinks::jumps)
+                        previous_links = GroundingLinks::dedicated_local;
                     if (auto *source = device.getTile(at.x, at.y))
-                        reachable = self(self, *source, previous, from,
-                                         reached_by_remote_local || outside);
+                        reachable = self(self, *source, previous, from, previous_links, input_tile);
                 });
             return reachable;
         };
@@ -3024,7 +3034,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         {
             return tile && tile->cb_type && pins_for(*tile).for_each_set_bit([&](int pin)
             {
-                return terminal_available(*tile, pin) && walk(walk, *tile, CB_NODE_LOCAL, pin, false);
+                return terminal_available(*tile, pin) &&
+                       walk(walk, *tile, CB_NODE_LOCAL, pin, GroundingLinks::jumps, *tile);
             });
         });
         docking_expansions -= visited.size();
