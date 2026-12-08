@@ -79,7 +79,8 @@ static bool enclosingMoveUsesPlacementFrom(const RouteDesign &router,
                                            const std::vector<rtl::Inst *> &cluster,
                                            bool include_current_request = false)
 {
-    auto *parent = router.active_route_request;
+    const auto *requester = router.active_route_request;
+    auto *parent = requester;
     if (parent && !include_current_request)
         parent = parent->previous;
     for (; parent; parent = parent->previous)
@@ -89,17 +90,21 @@ static bool enclosingMoveUsesPlacementFrom(const RouteDesign &router,
             continue;
         const auto driver = routeSourceEndpoint(request.from, request.from_port).first;
         const auto *sink = movingPlacementTarget(request.to);
+        // Direct feedback can reconnect both routes in the same immediate move.
+        const bool direct_feedback = requester && parent == requester->previous && driver && sink &&
+            movingPlacementTarget(requester->request.to) == driver &&
+            routeSourceEndpoint(requester->request.from, requester->request.from_port).first == sink;
         const bool moves_endpoint = std::ranges::any_of(cluster, [&](const rtl::Inst *member)
         {
             return member == request.from || member == driver ||
-                   member == request.to || member == sink;
+                   (!direct_feedback && (member == request.to || member == sink));
         });
         if (moves_endpoint && router.routeTaskIsComplete(request))
             return true;
     }
     return false;
 }
-// Hold either endpoint of a completed enclosing route at its current placement.
+// Hold a completed enclosing route's placements while allowing its immediate feedback connection.
 // Called by traceMovingConnection(), RouteDesign::sinkMoving(), RouteDesign::driverMoving(), rerouteMovedOutputs() and moveTrunkSink().
 // Each active request has its own physical endpoints and completion state.
 
