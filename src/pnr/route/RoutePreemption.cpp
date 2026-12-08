@@ -4293,15 +4293,16 @@ struct ReplacementDistances
     // Check whether the rectangle of retained origins and the sink can reach this Tile.
     // Called by measure() with the active overshoot or the larger bound for a retry.
 
-    void useWiderCorridor()
+    void restrictToOrigin(Coord origin, Coord sink)
     {
-        overshoot_tiles = held_route_overshoot_tiles;
+        lowest = highest = sink;
+        includeOrigin(origin);
         hops.clear();
         explored = complete_layers = 0;
         exhausted = measured = false;
     }
-    // Recompute reverse distances under the larger geometry within the same proof deadline.
-    // Called by replacePreemptionVictims() when a narrow proof encounters a newly eligible JUMP.
+    // Rebuild the reverse guide inside the actual bounds of a single retained origin.
+    // Called by proveReplacementSuffix() when trying a wider route.
 
     // Return an optimistic JUMP distance, including for nodes beyond the completed layers.
     // Called by proveReplacementSuffix() before tracing a candidate continuation.
@@ -4453,6 +4454,9 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     auto &depth_progress = retained_depth ? *retained_depth : initial_depth;
     if (depth_progress.exhausted)
         return false;
+    const bool wider = distances.overshoot_tiles > route_overshoot_tiles;
+    if (wider)
+        distances.restrictToOrigin(first.tile, last.tile);
     auto &device = fpga::Device::current();
     const auto &index = router.docking_resolved_arcs;
     if (max_hops != std::numeric_limits<size_t>::max() &&
@@ -4698,7 +4702,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         first_pass = false;
         for (size_t hops = first_limit; hops <= limit; ++hops)
         {
-            if (hops > 2 && !distances.measured)
+            if ((wider || hops > 2) && !distances.measured)
                 distances.measure(router, last, released, reserved, terminal_reservations, stopped);
             cutoff = false;
             if (trace(trace, first, hops, cutoff))
@@ -5100,7 +5104,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                         return false;
                     if (first.type == CB_NODE_DST && first.tile != last.tile && distances.wider_landing_seen)
                     {
-                        distances.useWiderCorridor();
+                        distances.overshoot_tiles = held_route_overshoot_tiles;
                         if (try_retained_origins(full_replacement_hops))
                             return true;
                     }
