@@ -1,6 +1,9 @@
 #include "Mesh.h"
 
 #include <array>
+#include <charconv>
+#include <format>
+#include <sstream>
 
 namespace routing_engines
 {
@@ -18,7 +21,9 @@ void case844()
                                      {4, 8}, {3, 9}, {4, 13}, sink});
     mesh.jump(decoy, {4, 8}, decoy_arrival);
     constexpr std::array corridor{Coord{10, 4}, Coord{10, 5}, Coord{9, 5}, Coord{8, 5},
-                                  Coord{8, 4}, Coord{9, 4}};
+        Coord{8, 4}, Coord{9, 4}, Coord{9, 3}, Coord{9, 2}, Coord{9, 1}, Coord{9, 0},
+        Coord{10, 0}, Coord{11, 0}, Coord{12, 0}, Coord{13, 0}, Coord{14, 0}, Coord{15, 0},
+        Coord{15, 1}, Coord{15, 2}, Coord{15, 3}, Coord{15, 4}};
     for (int lane = 0; lane < lanes; ++lane)
     {
         mesh.jump(source, corridor.front(), output_local, lane_dst + lane, lane, true);
@@ -33,14 +38,37 @@ void case844()
     mesh.finalize();
 
     std::string reason;
-    require(mesh.router.routeWithDriverMoving(task, nullptr, &reason), reason);
+    std::ostringstream decisions;
+    {
+        pnr::RouteCongestionTrace trace(task.net_name, "Moving Trunks", {task.net}, &decisions);
+        require(mesh.router.routeWithDriverMoving(task, nullptr, &reason), reason);
+    }
     require(task.from->coord == source && task.to->coord == sink,
             "a near-driver Forward join consumed the wider placed probe");
+
+    const auto probe_prefix = std::format("FIXED_TAKEOFF_PROBE driver=({},{}) anchor=({},{}) dst={} expanded=",
+        source.x, source.y, decoy.x, decoy.y, decoy_arrival);
+    constexpr size_t nearby_takeoff_limit = 250;
+    bool reached_limit = false;
+    std::istringstream probes(decisions.str());
+    for (std::string line; std::getline(probes, line);)
+    {
+        if (!line.starts_with(probe_prefix))
+            continue;
+        size_t expanded = 0;
+        const auto parsed = std::from_chars(line.data() + probe_prefix.size(),
+            line.data() + line.size(), expanded);
+        require(parsed.ec == std::errc{}, "the nearby Takeoff did not report its expansion count");
+        require(expanded <= nearby_takeoff_limit,
+                "the nearby Takeoff spent " + std::to_string(expanded) + " Forward states");
+        reached_limit |= expanded == nearby_takeoff_limit;
+    }
+    require(reached_limit, "the decoy did not exercise the nearby Takeoff allowance");
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
 // Preserve work for the legal wider Takeoff after a costly direction switch at another arrival.
 // Called by runRoutingEngineRegression() for 8.44_moving_limits_nearby_takeoff_attempts.
-// The corridor's lanes provide distinct JUMPs for the near-driver proof.
+// The corridor has distinct JUMPs per lane, and each probe reports its numerical work.
 
 } // namespace routing_engines
