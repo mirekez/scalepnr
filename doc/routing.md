@@ -191,6 +191,8 @@ already reached by the first direction.
   Try up to eight JUMPs from each retained origin before deepening the
   replacement search under the same deadline. Use the physical JUMP spans
   to skip origins that cannot reach the sink within that depth.
+  Count visits in the retained prefix before tracing the replacement suffix,
+  so the search rejects a fourth Tile visit before following it.
   A retained DST on a different Tile from the input may retry within seven
   Tiles of overshoot if the ordinary proof excluded a free JUMP at that limit.
   Both corridors share the replacement deadline.
