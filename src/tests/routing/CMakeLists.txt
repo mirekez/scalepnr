@@ -188,8 +188,9 @@ set(routing_engine_cases
     8.53_moving_checks_three_jump_return_for_held_fanout
     8.54_moving_checks_direct_occupied_grounding_takeoff
     8.55_moving_keeps_narrow_work_for_repacked_sink
-    8.56_moving_tries_free_sink_lane_before_occupied_grounding
+    8.56_moving_checks_short_occupied_grounding_placements
     8.57_moving_trunks_reconnects_held_input_in_wider_corridor
+    8.58_moving_tries_free_sink_lane_before_occupied_grounding
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
