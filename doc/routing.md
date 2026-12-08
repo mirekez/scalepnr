@@ -632,6 +632,8 @@ destinations from the same call. Both fallbacks retain the original
 connection deadline and keep the existing prefix available to the search.
 Moving retains its own cumulative time budget and reports a subtotal of the
 enclosing stage's work. The scheduler releases unattempted Fanouts after all trunks complete.
+A displaced binding also tries Moving within its owning request when its
+placed reconnection exhausts in Basic or Fanouts.
 
 A deadline, watchdog cancellation, or exhausted Moving search terminates
 dispatch. Rejected placements can be retried within the active request.

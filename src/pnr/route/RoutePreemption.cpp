@@ -4163,8 +4163,11 @@ bool RouteDesign::ActiveRouteRequest::finish(bool completed)
             rebuilt_displaced_routes = false;
             break;
         }
+        const bool can_try_moving = !router.moving_stage &&
+            (router.route_progress_stage == route_detail::BASIC_STAGE_INDEX ||
+             router.route_progress_stage == route_detail::FANOUT_STAGE_INDEX);
         const bool routed = router.routeTaskOrFail(task, router.route_progress_stage_name,
-            router.route_suffix_depth_limit, hard_failure, router.moving_stage);
+            router.route_suffix_depth_limit, hard_failure, router.moving_stage, can_try_moving);
         if (!routed)
         {
             rebuilt_displaced_routes = false;
@@ -4178,10 +4181,10 @@ bool RouteDesign::ActiveRouteRequest::finish(bool completed)
            !router.route_stage_deadline_expired && !router.route_stage_watchdog_expired &&
            router.routeTaskIsComplete(request);
 }
-// Finish connections displaced by endpoint relocation in the enclosing routing call.
+// Complete displaced bindings before releasing the current request's deadline.
 // Called by RouteDesign::moveInputSources(), moveUnfinishedCell(), sinkMoving(), moveUnfinishedDestination(),
 // moveUnfinishedTrunk(), driverMoving(), repairCutRoute(), repairTaskGaps(), routeFanoutTask(), routeNetTask(),
-// routeTaskBatch() and routeTaskOrFail(), with calls in 5.1_repair_after_cut.cpp, 5.7_repair_restarts_after_success.cpp and partial_preemption.cpp.
+// routeTaskBatch() and routeTaskOrFail(), with calls in 8.49_moving_reconnects_displaced_basic_trunk.cpp, 5.1_repair_after_cut.cpp, 5.7_repair_restarts_after_success.cpp and partial_preemption.cpp.
 // Each displaced binding can have a separate sink and must complete individually.
 
 static std::vector<Wire> proveConstCanUseOtherWay(
