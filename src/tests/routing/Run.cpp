@@ -54,6 +54,7 @@ void case47();
 void case48();
 void case49();
 void case410();
+void case411();
 void case51();
 void case52();
 void case53();
@@ -197,6 +198,7 @@ void case859();
 void case860();
 void case861();
 void case862();
+void case863();
 void case91();
 void case92();
 void case101();
@@ -265,6 +267,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"4.8_fixed_takeoff_follows_long_direct_jump", case48},
         Test{"4.9_fixed_takeoff_keeps_backward_hop_limit", case49},
         Test{"4.10_same_crossbar_takeoff_uses_distance_guide", case410},
+        Test{"4.11_adjacent_takeoff_uses_distance_guide", case411},
         Test{"5.1_prove_preemption_replacements", case51},
         Test{"5.2_preemption_bounds_replacement_path_depth", case52},
         Test{"5.3_preemption_preserves_typed_first_jump", case53},
@@ -408,6 +411,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.60_moving_trunks_checks_short_backward_takeoff", case860},
         Test{"8.61_moving_input_checks_free_wider_takeoff", case861},
         Test{"8.62_placed_trunk_checks_occupied_grounding", case862},
+        Test{"8.63_moving_input_checks_free_takeoff_after_forward_failure", case863},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
