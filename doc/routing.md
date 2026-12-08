@@ -123,6 +123,9 @@ already reached by the first direction.
   Alternate JOINT paths to the same first landing use its one share of
   Grounding work.
   Check placed Takeoffs through four JUMPs before the eight-JUMP pass.
+  A protected Fanout can use the bounded Backward Takeoff before deep
+  Forward tracing, including during a nested Moving Trunk. When a free JUMP
+  exceeds five Tiles of overshoot and fits seven, retry within the same allowance.
   Both passes share the first landing's allowance.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
