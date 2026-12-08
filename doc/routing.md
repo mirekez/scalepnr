@@ -115,6 +115,8 @@ try other branches or call Moving destinations for the active connection.
   When a movable driver retries its current placement within seven Tiles
   of overshoot, give each Grounding entry up to 500 of the 2,000 states
   available for that pass before trying relocation.
+  If the narrow scan exhausts after rejecting a JUMP that fits within seven Tiles,
+  give its unused work to the full-depth wider proof after the short pass.
   A direction switch at a nearby arrival uses up to half of that entry's
   work. The reverse trace can still try a direct Takeoff from a later DST.
   Start with up to six reverse JUMPs and keep typed LOCAL Grounding
