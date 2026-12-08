@@ -10,6 +10,7 @@
 #include "LocalSearch.h"
 #include "PinLookupCache.h"
 #include "RouteHelpers.h"
+#include "RouteReplacementBudget.h"
 #include "RouteSearchBudget.h"
 #include "RouteSearchStack.h"
 #include "RouteSource.h"
@@ -1605,8 +1606,6 @@ static rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver)
 
 static bool probeHeldTrunkGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
 
-// Finish a placed Moving connection from a retained branch or the mapped driver LOCAL.
-// Called by traceMovingConnection() and traceMovingInputBeforeContinuation().
 static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTask &task,
     bool allow_complete_victim, MovingForwardProbe forward_probe, bool *disconnected_placement)
 {
@@ -1708,6 +1707,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Only a source-connected branch supplies a different start before Moving.
     if (forward_probe == MovingForwardProbe::after_placed_driver_probe && anchors.empty())
         return false;
+
+    const bool held_fanout = task.fanout &&
+        router.moving_input_cells.contains(movingPlacementTarget(task.to));
+    const RouteReplacementBudget held_fanout_replacement_budget(
+        held_fanout ? 2 * full_search_states_per_hop : 0);
 
     // A completed local-only sibling has no fabric branch point. Like a removed
     // seed, it must allow this task to establish the first physical takeoff.
