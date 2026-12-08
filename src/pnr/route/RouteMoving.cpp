@@ -10039,9 +10039,15 @@ bool RouteDesign::driverMoving(
                 // The placed path may need seven Tiles after its first JUMP.
                 if (can_probe_mapped_driver && (fixed_driver || task.to->outline.fixed || direct_wider_takeoff))
                 {
-                    constexpr size_t narrow_limit = initial_moving_placement_states / 2;
+                    constexpr size_t default_narrow_limit = initial_moving_placement_states / 2;
+                    const bool sink_repacked_in_place = !fixed_driver && task.to->outline.fixed &&
+                        !sink_move.members.empty() && task.to->tile->coord == sink_move.origin;
+                    // The alternate input pin can have more free arrivals in the original corridor.
+                    const size_t narrow_limit = sink_repacked_in_place
+                        ? 3 * initial_moving_placement_states / 4 : default_narrow_limit;
+                    const size_t wider_limit = initial_moving_placement_states - narrow_limit;
                     backward_route = run_backward({}, nullptr, false, false,
-                                                  narrow_limit, false, narrow_limit);
+                                                  default_narrow_limit, false, narrow_limit);
                     if (!backward_route.success && (wider_landing_seen || direct_wider_takeoff) &&
                         can_trace_free())
                     {
@@ -10050,15 +10056,15 @@ bool RouteDesign::driverMoving(
                                 ? narrow_limit - std::min(narrow_limit, backward_route.expansions_used)
                                 : 0;
                         size_t wider_work_left = fixed_driver
-                            ? 2 * initial_moving_placement_states : narrow_limit + unused_narrow_work;
+                            ? 2 * initial_moving_placement_states : wider_limit + unused_narrow_work;
                         // Keep the short wider attempt and use unspent narrow work for the full-depth check.
                         const size_t ingress_limit = fixed_driver ? wider_work_left
-                            : narrow_limit / 4 + unused_narrow_work;
+                            : wider_limit / 4 + unused_narrow_work;
                         if (!fixed_driver)
                         {
                             constexpr size_t short_reverse_hops = 6;
-                            backward_route = run_backward({}, nullptr, false, false, narrow_limit / 4,
-                                                          true, narrow_limit / 2, true, short_reverse_hops);
+                            backward_route = run_backward({}, nullptr, false, false, wider_limit / 4,
+                                                          true, wider_limit / 2, true, short_reverse_hops);
                             wider_work_left -= backward_route.expansions_used;
                         }
                         if (!backward_route.success && can_trace_free())
@@ -11031,6 +11037,7 @@ bool RouteDesign::driverMoving(
         };
         // Restore the driver placement and its original bindings, lease masks and Tile registrations.
         // Called by driverMoving() after a packing, fixed retrace or replacement proof fails before publishing a new route.
+        // The bindings and lease masks belong to separate nets and Tiles, so each snapshot must be restored individually.
 
         std::vector<RouteTask> displaced_outputs;
         for (auto &[net, endpoint] : source_ports)
