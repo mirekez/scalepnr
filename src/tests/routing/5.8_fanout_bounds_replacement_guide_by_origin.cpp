@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-void case58()
+static void checkReplacementGuideBounds(bool nested_moving)
 {
     using namespace fpga;
     Mesh mesh;
@@ -34,21 +34,32 @@ void case58()
     mesh.store(owner, original);
 
     auto &router = mesh.router;
-    router.fanout_stage = router.route_preemption_enabled = true;
-    router.route_progress_stage = pnr::route_detail::FANOUT_STAGE_INDEX;
+    router.route_preemption_enabled = true;
+    router.fanout_stage = !nested_moving;
+    router.moving_stage = nested_moving;
+    router.route_progress_stage = nested_moving ? pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX
+                                                : pnr::route_detail::FANOUT_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest active(router, requester, false);
     const auto before = work(Engine::preemption_replacement);
     require(pnr::RouteDesign::preemptTakeoff(&router, requested[1], requester, true,
                                              nullptr, false, false, requested),
             "the owner could not use its three-JUMP bypass");
     const auto expanded = work(Engine::preemption_replacement) - before;
-    require(expanded < 100, "the guide visited unrelated nodes outside the current origin's corridor: " +
-                            std::to_string(expanded) + " states");
+    require(expanded < 100, "the guide used " + std::to_string(expanded) +
+                " states with unrelated nodes outside the current origin's corridor");
     expectPath(mesh.route(owner), bypass);
     mesh.audit();
 }
 // Prove a short replacement without walking fabric that only an earlier origin could reach.
-// Called by runRoutingEngineRegression() for 5.8_fanout_bounds_replacement_guide_by_origin.
+// Called by case58() for both Fanouts and Moving destinations.
 // Each unrelated JOINT needs its own directed arc to the remote SRC.
+
+void case58()
+{
+    checkReplacementGuideBounds(false);
+    checkReplacementGuideBounds(true);
+}
+// Check the same retained replacement bounds for ordinary and nested Fanouts.
+// Called by runRoutingEngineRegression() for 5.8_fanout_bounds_replacement_guide_by_origin.
 
 } // namespace routing_engines

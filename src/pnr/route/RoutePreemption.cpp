@@ -4313,7 +4313,7 @@ struct ReplacementDistances
         exhausted = measured = false;
     }
     // Use a reverse guide for this origin and reuse it while its bounds stay the same.
-    // Called by proveReplacementSuffix() for ordinary Fanouts and wider routes.
+    // Called by proveReplacementSuffix() for Fanouts, Moving destinations and wider routes.
 
     // Return an optimistic JUMP distance, including for nodes beyond the completed layers.
     // Called by proveReplacementSuffix() before tracing a candidate continuation.
@@ -4866,6 +4866,8 @@ static bool replacePreemptionVictims(RouteDesign &router,
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     const bool ordinary_fanouts = router.route_progress_stage == route_detail::FANOUT_STAGE_INDEX &&
         router.fanout_stage && !router.moving_stage && !router.moving_trunks_stage;
+    const bool use_origin_corridor = ordinary_fanouts ||
+        router.route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
     size_t candidate_work = ordinary_fanouts ? 2 * route_detail::full_search_states_per_hop
                                              : std::numeric_limits<size_t>::max();
     size_t &work_left = route_detail::RouteReplacementBudget::workLeft(candidate_work);
@@ -5020,7 +5022,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 };
                 // Identify proved suffixes that can supply an additional retained origin.
                 // Called when deriving the search corridor and trying to attach to a proved route.
-                ReplacementDistances distances(last.tile, ordinary_fanouts);
+                ReplacementDistances distances(last.tile, use_origin_corridor);
                 for (const auto &edge : std::span(original).first(keep))
                     distances.includeOrigin(replacementStart(edge).tile);
                 for (const auto &earlier : proved)
@@ -5122,7 +5124,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             [&](size_t i) { return !pnr::samePhysicalFragment(original[i], (*sibling_route)[i]); });
                         // The displaced route's own proof has already checked the common prefix.
                         const auto arrivals = std::span(*sibling_route).subspan(common);
-                        ReplacementDistances sibling_distances(last.tile, ordinary_fanouts);
+                        ReplacementDistances sibling_distances(last.tile, use_origin_corridor);
                         sibling_distances.overshoot_tiles = overshoot_tiles;
                         for (const auto &edge : arrivals)
                             if (const auto start = replacementStart(edge); start.type == CB_NODE_DST)
