@@ -5,33 +5,33 @@
 namespace pnr::route_detail
 {
 
-class FanoutReplacementBudget
+class RouteReplacementBudget
 {
 public:
-    explicit FanoutReplacementBudget(size_t work)
+    explicit RouteReplacementBudget(size_t work)
         : parent(current), remaining(work)
     {
         if (work != 0 && !parent)
             current = &remaining;
     }
-    // Share one ordinary Fanout's replacement allowance across occupied candidates.
-    // Called by RouteDesign::routeTaskOrFail() before its placed Fanout search.
+    // Share a placed search allowance across its occupied candidates.
+    // Called by RouteDesign::routeTaskOrFail() before its placed search.
 
-    ~FanoutReplacementBudget()
+    ~RouteReplacementBudget()
     {
         current = parent;
     }
     // Restore the enclosing proof allowance when the connection returns.
     // Called on scope exit in RouteDesign::routeTaskOrFail().
 
-    FanoutReplacementBudget(const FanoutReplacementBudget &) = delete;
-    FanoutReplacementBudget &operator=(const FanoutReplacementBudget &) = delete;
+    RouteReplacementBudget(const RouteReplacementBudget &) = delete;
+    RouteReplacementBudget &operator=(const RouteReplacementBudget &) = delete;
 
     static size_t &workLeft(size_t &candidate_work)
     {
         return current ? *current : candidate_work;
     }
-    // Select the active Fanout's remaining proof work, or a standalone candidate's allowance.
+    // Use the active placed search's remaining work, with a per-candidate default.
     // Called by replacePreemptionVictims().
 
 private:
