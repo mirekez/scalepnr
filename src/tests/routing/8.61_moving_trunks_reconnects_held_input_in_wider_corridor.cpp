@@ -1,9 +1,13 @@
 #include "Mesh.h"
 
+#include <algorithm>
+
 namespace routing_engines
 {
+namespace
+{
 
-void case861()
+void checkWiderContinuation()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -32,6 +36,80 @@ void case861()
     mesh.audit();
 }
 // Reconnect a held input whose free path needs wider bounds after the first JUMP.
+// Called by case861() to verify the wider continuation from the placed driver.
+
+void checkWiderTakeoffAfterNarrowLimit()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{1, 1}, sink{8, 1}, sibling{3, 0};
+    constexpr Coord first_arrival{2, 7}, final_approach{6, 7};
+    auto request = connection(mesh, driver, sink);
+    request.fanout = true;
+    auto &other = mesh.cell(sibling, "routed_sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", other, "I0", "request");
+    const auto retained = mesh.task(*request.net, *request.from, other);
+    const auto trunk = mesh.line({driver, {2, 1}, sibling});
+    const auto expected = mesh.line({driver, first_arrival, final_approach, sink});
+
+    constexpr int decoy_landing_base = 70, lane_base = 100, lanes = 15;
+    mesh.arc(sink, CB_NODE_JOINT, 61, CB_NODE_JOINT, 62);
+    mesh.arc(sink, CB_NODE_JOINT, 62, CB_NODE_JOINT, 63);
+    mesh.arc(sink, CB_NODE_JOINT, 63, CB_NODE_LOCAL, input_local);
+    for (int row = 1; row <= 5; ++row)
+    {
+        const Coord approach{7, row};
+        const int landing = decoy_landing_base + row;
+        const auto exit = mesh.jump(approach, sink, lane_base, landing, 1);
+        mesh.arc(sink, CB_NODE_DST, landing, CB_NODE_JOINT, 61);
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            mesh.arc(approach, CB_NODE_DST, lane_base + lane, CB_NODE_SRC, exit.jump);
+            for (int x = 3; x < approach.x; ++x)
+            {
+                const auto edge = mesh.jump({x, row}, {x + 1, row}, lane_base, lane_base + lane, lane);
+                for (int arrival = 1; arrival < lanes; ++arrival)
+                    mesh.arc({x, row}, CB_NODE_DST, lane_base + arrival, CB_NODE_SRC, edge.jump);
+            }
+
+        }
+
+    }
+
+    mesh.finalize();
+    mesh.store(retained, trunk);
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    router.moving_input_cells.insert(request.to);
+    require(traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
+            "Moving Trunks repeated the exhausted narrow Takeoff and missed the free wider route");
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("phase=source_backward") && event.contains("wide_takeoff=false") &&
+               event.contains("wider_untried=true");
+    }), "the ordinary proof must spend its allowance after seeing a wider JUMP");
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("phase=source_backward") && event.contains("wide_takeoff=true") &&
+               event.contains("success=true");
+    }), "the held Fanout did not use the wider placed Backward proof");
+    expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(retained), trunk);
+    mesh.audit();
+}
+// Reconnect a held Fanout whose ordinary Backward proof spends its allowance on typed decoys.
+// Called by case861() for a free driver Takeoff beyond the ordinary overshoot limit.
+
+} // namespace
+
+void case861()
+{
+    checkWiderContinuation();
+    checkWiderTakeoffAfterNarrowLimit();
+}
+// Verify wider held Fanout routes that need extra reach at and after Takeoff.
 // Called by runRoutingEngineRegression() for 8.61_moving_trunks_reconnects_held_input_in_wider_corridor.
 
 } // namespace routing_engines

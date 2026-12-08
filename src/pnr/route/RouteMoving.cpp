@@ -3339,7 +3339,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Check whether the mapped driver and sink admit a bounded remote Backward proof.
     // Called before trying the driver Takeoff and the held component check.
 
-    enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only, allow_nearby };
+    enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only, allow_nearby, wider_after_limit };
+    bool wider_takeoff_untried = false;
     const auto try_mapped_takeoff = [&](size_t &search_work,
                                        MappedTakeoffProbe probe = MappedTakeoffProbe::ordinary)
     {
@@ -3353,9 +3354,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         for (const auto &start : source_starts)
             output.setBit(std::get<1>(start));
         const std::array takeoffs{FixedDriverTakeoff{source, output}};
-        const bool wide_takeoff = (probe == MappedTakeoffProbe::prefer_wide ||
-                                   probe == MappedTakeoffProbe::wide_only) &&
-            placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
+        const bool wide_takeoff = probe == MappedTakeoffProbe::wider_after_limit ||
+            ((probe == MappedTakeoffProbe::prefer_wide || probe == MappedTakeoffProbe::wide_only) &&
+             placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord));
         if (probe == MappedTakeoffProbe::wide_only && !wide_takeoff)
             return false;
         const auto pins = pins_for(target);
@@ -3394,10 +3395,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             backward.max_expansions = remaining;
             route = backward.run(target, available_pins, source->coord, index, nullptr, nullptr, reserved, nullptr);
         }
+        wider_takeoff_untried = !route.success && wider_landing_seen && !retry_with_overshoot && !remaining;
         search_work -= allowance - remaining;
         connection_event(std::format(
-            "CONNECTION_END phase=source_backward net=\"{}\" states_used={} wide_takeoff={} wider_retry={} success={}",
-            task.net_name, allowance - remaining, wide_takeoff, retry_with_overshoot, route.success));
+            "CONNECTION_END phase=source_backward net=\"{}\" states_used={} wide_takeoff={} wider_retry={} success={} wider_untried={}",
+            task.net_name, allowance - remaining, wide_takeoff, retry_with_overshoot, route.success,
+            wider_takeoff_untried));
         if (!route.success || route.fragments.empty())
             return false;
         route.fragments.back() = endpoint(target, route.fragments.back().local);
@@ -3406,7 +3409,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         result.success = true;
         return true;
     };
-    // Prove a free connection from the mapped sink LOCAL to the mapped driver.
+    // Prove a free connection to the mapped driver and report a wider JUMP left untried at the limit.
     // Called for held sinks, moved inputs and before an occupied Takeoff in traceMovingConnection().
     // Each mapped input LOCAL must be checked against its driver-specific packing reservation.
 
@@ -3573,10 +3576,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             !free_source_disconnected && (nearby_held_takeoff ||
              shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops)))
         {
-            // A moved input can keep a prefix that no longer reaches its pin.
-            // Check the exact Grounding to the mapped driver before Forward work.
-            const auto takeoff_probe = nearby_held_takeoff
-                ? MappedTakeoffProbe::allow_nearby : MappedTakeoffProbe::ordinary;
+            // Use this probe to check the wider JUMP observed at the narrow limit.
+            auto takeoff_probe = MappedTakeoffProbe::ordinary;
+            if (nearby_held_takeoff)
+                takeoff_probe = MappedTakeoffProbe::allow_nearby;
+            else if (wider_takeoff_untried)
+                takeoff_probe = MappedTakeoffProbe::wider_after_limit;
             const bool joined = try_mapped_takeoff(docking_expansions, takeoff_probe);
             if (!joined && sink_held_by_parent && task.fanout)
                 result = trace("source_short_detour", source_starts, source_prefixes,
