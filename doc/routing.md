@@ -21,6 +21,12 @@ already reached by the first direction.
 
 `RouteFanouts.cpp` owns Fanout seed tracking, branch selection, branch retries, and reuse of completed sink inputs. `RouteDesign.cpp` dispatches the routing stages.
 
+When a retained DST is already on the sink Crossbar but its immediate
+Grounding needs occupied JOINTs, Fanouts checks for a free return to the
+Crossbar before preemption. It tries five Tiles of overshoot and retries
+within seven if the first pass encountered an eligible JUMP there. Both
+passes share up to 8,000 states from the existing Grounding allowance.
+
 ### Routing engines
 
 - **Forward**. Start at the mapped driver LOCAL or a source-connected

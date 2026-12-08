@@ -2555,6 +2555,49 @@ bool traceFixedConnection(
         !router->routeStageSearchCancelled())
         router->backwardResolveIndex(to.coord, radius);
 
+    const auto try_free_return = [&]
+    {
+        if (trace.success || trace.cancelled || trace.timed_out || trace.budget_exhausted ||
+            !router || router->route_progress_stage != FANOUT_STAGE_INDEX || !router->fanout_stage ||
+            router->moving_stage || !branch_from_existing || !start_from_dst || &from != &to ||
+            !docking_expansions || stop_trace() ||
+            std::ranges::all_of(blocked_paths, [](const BlockedEndpoint &candidate) { return candidate.takeoff; }))
+            return;
+
+        const RouteLandingOffsets anchors{{{&from, from_pos}, 0}};
+        auto index = router->backwardResolveIndex(to.coord, fpga::ROUTE_DIAGNOSTIC_RADIUS);
+        RouteEndpoints endpoints;
+        endpoints.search_cancel = &stop_trace;
+        TraceRouteBackward backward;
+        backward.docking = &endpoints;
+        backward.retained_anchors = &anchors;
+        backward.engine = RouteSearchEngine::backward_join;
+        const size_t allowance = std::min(docking_expansions, 2 * initial_moving_placement_states);
+        size_t remaining = allowance;
+        backward.moving_work_left = &remaining;
+        backward.max_expansions = std::min(remaining, full_search_states_per_hop);
+        bool wider_landing_seen = false;
+        backward.overshoot.wider_landing_seen = &wider_landing_seen;
+        auto suffix = backward.run(to, pins, from.coord, index, diagnostic.decisions, nullptr, reserved_joints, nullptr);
+        if (!suffix.success && wider_landing_seen && remaining && !stop_trace())
+        {
+            backward.overshoot = {.tiles = held_route_overshoot_tiles};
+            backward.max_expansions = remaining;
+            suffix = backward.run(to, pins, from.coord, index, diagnostic.decisions, nullptr, reserved_joints, nullptr);
+        }
+        docking_expansions -= allowance - remaining;
+        if (!suffix.completed_from_anchor || suffix.fragments.empty() || stop_trace())
+            return;
+        fillTilePinEndpoint(suffix.fragments.back(), dst_inst, to_port, fpga::TILE_PIN_INPUT);
+        trace.fragments = std::move(suffix.fragments);
+        trace.success = true;
+        if (debug_attempt || routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", current_route_name))
+            PNR_LOG1("ROUT", "Fanout grounded through a free return: net='{}' Crossbar=({},{}) states={}",
+                     current_route_name, from.coord.x, from.coord.y, allowance - remaining);
+    };
+    // Return from a retained DST to a free input entry before cutting its occupied Grounding JOINTs.
+    // Called under the retained prefix's Tile visits after the fixed Forward trace.
+
     const auto trace_with_prefix_visits = [&](const auto &self, std::span<const Wire> prefix) -> bool
     {
         const auto departure = std::ranges::find_if(prefix, [](const Wire &fragment)
@@ -2567,6 +2610,7 @@ bool traceFixedConnection(
             // The trace counts the current anchor and all new physical entrances.
             trace.run(&from, type, from_pos, to.coord,
                       start_from_dst ? std::max<size_t>(1, retained_prefix.size()) : 0);
+            try_free_return();
             return true;
         }
 
