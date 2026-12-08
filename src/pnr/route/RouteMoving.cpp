@@ -10280,7 +10280,10 @@ bool RouteDesign::driverMoving(
                             projected_grounding = &grounding.ingress;
                             wider_landing_seen = false;
                             BackwardTakeoffRoute endpoint;
-                            if (fixed_placement && !fixed_takeoffs.empty())
+                            // The short pass checks the placed Takeoff backward before starting any forward join.
+                            const bool short_fixed = fixed_placement &&
+                                hop_limit != std::numeric_limits<size_t>::max();
+                            if (fixed_placement && !short_fixed && !fixed_takeoffs.empty())
                             {
                                 const auto &ingress = *projected_grounding;
                                 const auto at = ingress.tile->coord;
@@ -10298,10 +10301,11 @@ bool RouteDesign::driverMoving(
                                         true, true, expansion_limit, false, 0, false, /*hop_limit=*/1);
                             }
                             if (!endpoint.success && occupied_scan_work && !stop_backward())
-                                endpoint = run_backward(takeoff_probe, projected_grounding, false, true,
+                                endpoint = run_backward(takeoff_probe, projected_grounding, short_fixed, true,
                                     expansion_limit, false, 0, false, hop_limit);
                             needs_deeper_scan |= endpoint.expansion_limit_reached;
-                            if (fixed_placement && !endpoint.success && occupied_scan_work && !stop_backward())
+                            if (fixed_placement && !short_fixed && !endpoint.success &&
+                                occupied_scan_work && !stop_backward())
                             {
                                 endpoint = run_backward(takeoff_probe, projected_grounding, true, true,
                                                         expansion_limit);
@@ -10310,7 +10314,7 @@ bool RouteDesign::driverMoving(
                                     PNR_LOG1("ROUT", "Moving driver fixed route found with original search direction through occupied Grounding: net='{}'",
                                              task.net_name);
                             }
-                            if (!endpoint.success && held_placement && !fixed_takeoffs.empty() &&
+                            if (!endpoint.success && !short_fixed && held_placement && !fixed_takeoffs.empty() &&
                                 wider_landing_seen && occupied_scan_work && !stop_backward())
                             {
                                 endpoint = run_backward(takeoff_probe, projected_grounding, false, true,
@@ -10344,7 +10348,7 @@ bool RouteDesign::driverMoving(
                                                        moving_trace_budget})
                             {
                                 const bool short_placement = limit == short_placement_work;
-                                if (short_placement && (fixed_placement || !fixed_takeoffs.empty()))
+                                if (short_placement && !fixed_placement && !fixed_takeoffs.empty())
                                     continue;
                                 const size_t hop_limit = short_placement ? 2 : std::numeric_limits<size_t>::max();
                                 bool needs_deeper_scan = false;
