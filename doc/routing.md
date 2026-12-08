@@ -127,6 +127,9 @@ already reached by the first direction.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
   Grounding approach through a LOCAL relay before trying longer detours.
+  With a remote sink held by an enclosing move, a single mapped driver
+  LOCAL and one sink Crossbar, try a Backward Takeoff before the long Forward
+  detour. Charge the proof to the placed connection's Grounding allowance.
   For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
   spans cannot reach Grounding range from any mapped driver output. Continue
   with the ordinary Forward pass.

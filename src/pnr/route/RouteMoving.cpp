@@ -3162,10 +3162,59 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
         docking_expansions -= occupied_takeoff_grounding;
         grounding_budget_exhausted = false;
+        const auto try_held_backward = [&]
+        {
+            if (source_starts.size() != 1 || targets.size() != 1 || !docking_expansions)
+                return false;
+            auto &source = *std::get<0>(source_starts.front());
+            auto &target = *targets.front();
+            if (withinSearchWindow(source.coord, target.coord, ROUTE_DIRECTION_SWITCH_DISTANCE))
+                return false;
+            const auto pins = pins_for(target);
+            NodeMask available_pins;
+            pins.for_each_set_bit([&](int pin)
+            {
+                if (terminal_available(target, pin))
+                    available_pins.setBit(pin);
+                return false;
+            });
+            // Keep only the mapped input LOCALs the held sink can still lease.
+            // Called for each mapped pin in try_held_backward().
+            NodeMask output;
+            output.setBit(std::get<1>(source_starts.front()));
+            const std::array takeoffs{FixedDriverTakeoff{&source, output}};
+            auto index = router.backwardResolveIndex(target.coord, radius);
+            const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
+            RouteEndpoints endpoints;
+            endpoints.search_cancel = &stop_trace;
+            endpoints.placement_allowed = [](Tile &) { return false; };
+            TraceRouteBackward backward;
+            backward.docking = &endpoints;
+            backward.fixed_driver_tiles = takeoffs;
+            backward.fixed_driver_position = source.coord;
+            backward.engine = RouteSearchEngine::backward_join;
+            const size_t allowance = std::min(docking_expansions, full_search_states_per_hop);
+            size_t remaining = allowance;
+            backward.max_expansions = allowance;
+            backward.moving_work_left = &remaining;
+            auto route = backward.run(target, available_pins, source.coord, index, nullptr, nullptr, reserved, nullptr);
+            docking_expansions -= allowance - remaining;
+            if (!route.success || route.fragments.empty())
+                return false;
+            route.fragments.back() = endpoint(target, route.fragments.back().local);
+            result = {};
+            result.fragments = std::move(route.fragments);
+            result.success = true;
+            return true;
+        };
+        // Prove a held Fanout from its Grounding to one mapped driver using the remaining Grounding work.
+        // Called before the long Forward detour in traceMovingConnection().
+        // Each mapped input LOCAL must be checked against its driver-specific packing reservation.
         // Check short detours only when the sink's Grounding range is within reach.
         const int short_takeoff_hops = movingSourceSearchDepth();
         if (sink_held_by_parent &&
-            shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops))
+            shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops) &&
+            !try_held_backward())
             result = trace("source_short_detour", source_starts, source_prefixes,
                            false, {}, short_takeoff_hops);
         if (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled()))
