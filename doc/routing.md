@@ -37,7 +37,10 @@ already reached by the first direction.
   applying attempt limits.
 - **Backward**. Start at the mapped sink LOCAL. Ground through available
   JOINTs and LOCALs to its incoming DSTs. Resolved LOCAL links used for this
-  Grounding stay within the connection's backward search radius. Follow resolved
+  Grounding stay within the connection's backward search radius. A free trunk
+  at a placed driver with a LOCAL detour outside the seven-Tile corridor gets
+  one bounded probe at the same placement. Use the shorter route if the probe
+  proves one. Follow resolved
   predecessors toward the driver. Within five Tiles of a mapped driver,
   search forward from its output LOCAL to the exact DST reached by the backward trace.
   Check a resolved JUMP from the mapped driver's Crossbar directly when its
@@ -99,6 +102,8 @@ already reached by the first direction.
   the root allowance, up to 4,000 states, on that short placement scan.
   The short and deep passes share the same root timer and state allowance.
   The free and occupied scans each have their own placement scan allowance.
+  Limit each initial occupied Grounding trace to 2,000 states before
+  deepening. Both passes charge the same occupied scan allowance.
   Typed Grounding and physical JUMPs use the same remaining scan work, so
   the last entry can spend only the work that remains after earlier entries.
   For a distant sink, share a bounded placed probe across its first

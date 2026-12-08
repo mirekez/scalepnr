@@ -9676,7 +9676,8 @@ bool RouteDesign::driverMoving(
                                               bool occupied_phase = false,
                                               size_t expansion_limit = moving_trace_budget,
                                               bool wider_held_route = false,
-                                              size_t placed_probe_limit = 0)
+                                              size_t placed_probe_limit = 0,
+                                              bool bound_local_grounding = false)
                 {
                     auto &scan_work = occupied_phase ? occupied_scan_work : free_scan_work;
                     const bool placed_only = placed_probe_limit != 0;
@@ -9692,7 +9693,8 @@ bool RouteDesign::driverMoving(
                         .tiles = wider_held_route ? held_route_overshoot_tiles : route_overshoot_tiles,
                         .wider_landing_seen = held_placement && !wider_held_route
                             ? &wider_landing_seen : nullptr,
-                        .held_sink = wider_held_route ? std::optional{target_tile->coord} : std::nullopt};
+                        .held_sink = wider_held_route ? std::optional{target_tile->coord} : std::nullopt,
+                        .bound_local_grounding = bound_local_grounding};
                     const auto mapped_takeoffs = placed_only
                         ? std::span<const FixedDriverTakeoff>{placed_takeoffs} : fixed_takeoffs;
                     const auto takeoffs = original_heading
@@ -9851,7 +9853,9 @@ bool RouteDesign::driverMoving(
                     // fresh trace for each proved occupied entry.
                     if (!backward_route.success && occupied_scan_work && !stop_backward())
                     {
-                        const auto trace_occupied_grounding = [&](TrunkGrounding &grounding)
+                        const auto trace_occupied_grounding = [&](TrunkGrounding &grounding,
+                                                                   size_t expansion_limit,
+                                                                   bool &needs_deeper_scan)
                         {
                             struct GroundingLeaseView
                             {
@@ -9885,10 +9889,14 @@ bool RouteDesign::driverMoving(
                                 release(fpga->getTile(cut.tile.x, cut.tile.y), cut.type, cut.node);
                             }
                             projected_grounding = &grounding.ingress;
-                            auto endpoint = run_backward(blocked_takeoff, projected_grounding, false, true);
+                            auto endpoint = run_backward(blocked_takeoff, projected_grounding, false, true,
+                                                         expansion_limit);
+                            needs_deeper_scan |= endpoint.expansion_limit_reached;
                             if (fixed_placement && !endpoint.success && occupied_scan_work && !stop_backward())
                             {
-                                endpoint = run_backward(blocked_takeoff, projected_grounding, true, true);
+                                endpoint = run_backward(blocked_takeoff, projected_grounding, true, true,
+                                                        expansion_limit);
+                                needs_deeper_scan |= endpoint.expansion_limit_reached;
                                 if (endpoint.success)
                                     PNR_LOG1("ROUT", "Moving driver fixed route found with original search direction through occupied Grounding: net='{}'",
                                              task.net_name);
@@ -9909,31 +9917,69 @@ bool RouteDesign::driverMoving(
                             occupied_grounding.emplace(std::move(grounding));
                             return true;
                         };
-                        // Search one Grounding with the validated lease releases and retry the placement heading for a fixed driver.
+                        // Search one Grounding within its pass allowance, retrying the placement heading for a fixed driver.
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
                         const auto search_grounding = [&](bool retry_rejected)
                         {
-                            const auto try_grounding = [&](TrunkGrounding &grounding)
+                            for (const size_t limit : {full_search_states_per_hop, moving_trace_budget})
                             {
-                                if (!rejected_grounding_cuts.empty() && retry_rejected !=
-                                        grounding_cut_was_rejected(trunkGroundingCuts(grounding)))
-                                    return false;
-                                return trace_occupied_grounding(grounding);
-                            };
-                            visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, try_grounding);
-                            if (!backward_route.success && occupied_scan_work && !stop_backward())
-                                visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
-                                    try_grounding, &backward_index);
+                                bool needs_deeper_scan = false;
+                                const auto try_grounding = [&](TrunkGrounding &grounding)
+                                {
+                                    if (!rejected_grounding_cuts.empty() && retry_rejected !=
+                                            grounding_cut_was_rejected(trunkGroundingCuts(grounding)))
+                                        return false;
+                                    return trace_occupied_grounding(grounding, limit, needs_deeper_scan);
+                                };
+                                // Check one eligible Grounding using the current pass allowance.
+                                // Called by visitTrunkGrounding() for compact entries and paired incoming cuts.
+                                visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, try_grounding);
+                                if (!backward_route.success && occupied_scan_work && !stop_backward())
+                                    visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true,
+                                        try_grounding, &backward_index);
+                                if (backward_route.success || !needs_deeper_scan || !occupied_scan_work || stop_backward())
+                                    break;
+                            }
                         };
-                        // Give different occupied resources a turn before retrying a refused cut.
+                        // Give each occupied Grounding a short proof before deepening or retrying a refused cut.
                         // Called by search_trunk() during the in-place occupied Grounding scan.
+                        // The deeper pass depends on which Grounding searches used their short allowance.
                         search_grounding(false);
                         if (!rejected_grounding_cuts.empty() && !backward_route.success &&
                             occupied_scan_work && !stop_backward())
                             search_grounding(true);
                     }
 
+                }
+
+                // Give a free same-placement route a bounded alternative before using a remote LOCAL detour.
+                const bool at_placed_driver = fixed_placement || backward_route.used_fixed_takeoff ||
+                    (selected_resource == old_tile && selected_pos == old_pos);
+                if (backward_route.success && at_placed_driver && placed_takeoffs.size() == 1 &&
+                    !occupied_grounding && !backward_route.takeoff_needs_preemption &&
+                    free_scan_work && !routeStageSearchCancelled())
+                {
+                    const Coord driver_coord = placed_takeoffs.front().tile->coord;
+                    const RouteOvershoot bounds{.tiles = held_route_overshoot_tiles};
+                    const bool remote_grounding = std::ranges::any_of(backward_route.fragments, [&](const Wire &edge)
+                    {
+                        return edge.type == Wire::WIRE_ROUTE_EDGE && edge.from != edge.to &&
+                            edge.from_node_type == CB_NODE_LOCAL &&
+                            bounds.rejects(target_tile->coord, edge.to, edge.from, driver_coord);
+                    });
+                    // Detect resolved LOCAL hops outside the placed route's JUMP corridor.
+                    // Called once per selected free route by search_trunk().
+                    if (remote_grounding)
+                    {
+                        const size_t limit = 2 * initial_moving_placement_states;
+                        auto shorter = run_backward({}, nullptr, false, false, limit, true, limit, true);
+                        if (shorter.success && shorter.fragments.size() < backward_route.fragments.size())
+                        {
+                            backward_route = std::move(shorter);
+                            proved_placed_takeoff = true;
+                        }
+                    }
                 }
 
                 if (backward_route.success && backward_route.used_fixed_takeoff && !fixed_placement)

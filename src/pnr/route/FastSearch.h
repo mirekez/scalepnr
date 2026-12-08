@@ -373,13 +373,14 @@ inline constexpr int held_route_overshoot_tiles = 7;
 bool jumpOvershootsTarget(fpga::Coord from, fpga::Coord to, fpga::Coord destination,
                          int overshoot_tiles = route_overshoot_tiles);
 
-// Carry held-route bounds and report when the wider corridor can admit a rejected JUMP.
+// Carry held-route bounds and report when the wider corridor can admit a rejected hop.
 // Used by TraceRouteBackward and its forward Takeoff join.
 struct RouteOvershoot
 {
     int tiles = route_overshoot_tiles;
     bool *wider_landing_seen = nullptr;
     std::optional<fpga::Coord> held_sink;
+    bool bound_local_grounding = false;
 
     bool rejects(fpga::Coord root, fpga::Coord from, fpga::Coord to, fpga::Coord target) const;
 };

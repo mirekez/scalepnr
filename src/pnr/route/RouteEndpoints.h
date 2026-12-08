@@ -459,7 +459,8 @@ struct RouteEndpoints
         // Called by RouteEndpoints::visitBackwardTerminals().
         bool run(fpga::Tile &target, BackwardResolveIndex &index,
                  std::ostream *decisions, BackwardTakeoffRoute &result,
-                 bool &stopped, int pin) const;
+                 bool &stopped, int pin, fpga::Coord corridor_target,
+                 const RouteOvershoot *overshoot) const;
         // Log the Tile and typed node at a backward ingress.
         // Called by RouteEndpoints::TerminalSearch::enter().
         static void debug_ingress(std::ostream *out, fpga::Tile &tile,
@@ -480,13 +481,15 @@ struct RouteEndpoints
         const std::function<bool(const BackwardTerminalIngress &)> &visitor)
         const;
     // Enumerate bounded terminal ingress paths that preserve other packed inputs.
-    // Called by TraceRouteBackward::run() and moveTrunkSink().
+    // Called by TraceRouteBackward::run(), moveTrunkSink() and RouteDesign::routeFanoutConnection().
     void visitBackwardTerminals(
         fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
         BackwardResolveIndex &index, std::ostream *decisions,
         BackwardTakeoffRoute &result, bool &stopped,
         size_t &remaining_expansions, const NodeMask &reserved_terminal_joints,
-        const std::function<bool(const BackwardTerminalIngress &)> &visitor)
+        const std::function<bool(const BackwardTerminalIngress &)> &visitor,
+        const RouteOvershoot *overshoot = nullptr,
+        std::optional<fpga::Coord> fixed_driver_position = std::nullopt)
         const;
 
     // Describe one compact DST-to-LOCAL connection and the nodes it must lease.
