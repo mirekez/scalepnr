@@ -5396,6 +5396,20 @@ bool RouteDesign::routeNetTaskImpl(RouteTask &task, int depth, MovingForwardProb
     if (existing_route && !existing_route->empty())
     {
         ++route_stats.continuation_attempts;
+        if (moving_stage && probe == MovingForwardProbe::before_endpoint_relocation &&
+            moving_input_cells.contains(movingPlacementTarget(task.to)))
+        {
+            if (const auto placed = traceMovingInputBeforeContinuation(*this, task, probe))
+            {
+                if (*placed)
+                    return true;
+                ++route_stats.cont_no_advance;
+                ++task.attempt;
+                --route_recursion_budget;
+                rememberRouteTaskFailure(task, existing_route);
+                return false;
+            }
+        }
         // A source-connected landing may already reach the moved input.
         // Check its local Grounding before tracing from the old tip.
         if (moving_trunks_stage && route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&

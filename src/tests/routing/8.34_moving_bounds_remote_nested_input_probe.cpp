@@ -4,7 +4,8 @@ namespace routing_engines
 {
 
 static void checkDisconnectedPlacedDriver(pnr::route_detail::MovingForwardProbe probe,
-                                          bool remote_local_decoy = false)
+                                          bool remote_local_decoy = false,
+                                          bool continue_prefix = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -46,10 +47,14 @@ static void checkDisconnectedPlacedDriver(pnr::route_detail::MovingForwardProbe 
     router.moving_stage = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(task.to);
-    const auto before = work(Engine::moving_destination);
-    require(!traceMovingConnection(router, task, false, probe),
-            "the old driver reached the moved input");
-    const auto states = work(Engine::moving_destination) - before;
+    const auto forward_work = [] { return work(Engine::moving_destination) + work(Engine::trace_forward); };
+    // Count both routes that a moved input can take through the Forward search.
+    // Called before and after the placed attempt.
+    const auto before = forward_work();
+    const bool routed = continue_prefix ? router.reconnectPlacedConnection(task, probe)
+                                       : traceMovingConnection(router, task, false, probe);
+    require(!routed, "the old driver reached the moved input");
+    const auto states = forward_work() - before;
     require(states < 100, "the moved input retraced a disconnected placed driver for " +
                           std::to_string(states) + " states");
     std::string reason;
@@ -61,6 +66,30 @@ static void checkDisconnectedPlacedDriver(pnr::route_detail::MovingForwardProbe 
 }
 // Check a moved input whose old driver can approach the sink through many disconnected paths.
 // Called by case834() through both placed retry paths before driver relocation.
+
+static void checkConnectedPlacedPrefix()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{1, 4}, branch{3, 4}, relay{5, 4}, sink{7, 4};
+    auto task = connection(mesh, driver, sink);
+    const auto expected = mesh.line({driver, branch, relay, sink});
+    mesh.finalize();
+    mesh.store(task, {expected[0], expected[1]});
+    mesh.tile(branch).cb.dst_busy.nodes.setBit(expected[1].dst);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    router.moving_input_cells.insert(task.to);
+    require(router.reconnectPlacedConnection(task, MovingForwardProbe::before_endpoint_relocation),
+            "the placed check prevented a valid continuation");
+    expectPath(mesh.route(task), expected);
+    mesh.audit();
+}
+// Keep the ordinary retained continuation when the moved sink can reach its branch.
+// Called by case834() after checking the disconnected placed paths.
 
 void case834()
 {
@@ -120,6 +149,8 @@ void case834()
     checkDisconnectedPlacedDriver(MovingForwardProbe::before_endpoint_relocation);
     checkDisconnectedPlacedDriver(MovingForwardProbe::after_placed_driver_probe);
     checkDisconnectedPlacedDriver(MovingForwardProbe::before_endpoint_relocation, true);
+    checkDisconnectedPlacedDriver(MovingForwardProbe::before_endpoint_relocation, false, true);
+    checkConnectedPlacedPrefix();
 }
 // Bound or skip the placed probe before reconnecting a held input by relocating its driver.
 // Called by runRoutingEngineRegression() for 8.34_moving_bounds_remote_nested_input_probe.

@@ -176,6 +176,8 @@ try other branches or call Moving destinations for the active connection.
   The retry uses the work left in the original Grounding allowance.
   After the immediate checks, try a two-JUMP return to a nearby retained
   Crossbar. Both overshoot limits share up to 2,000 Grounding states.
+  An input Fanout held by an enclosing move can use a three-JUMP return
+  through a LOCAL relay within the same Grounding allowance.
   For a moved input with a nearby placed driver, check immediate retained
   Grounding and then a free one-JUMP driver Takeoff before deeper detours.
   When a retained DST is on the sink Crossbar, Moving Fanouts can use
@@ -568,6 +570,9 @@ placement starts new allowances because it exposes different Grounding.
 When the free Grounding check has ruled out every physical ingress, other
 free traces with the same sink and leases can skip that check. An incomplete
 check leaves those traces eligible. Occupied Grounding uses its own proof.
+For a moved input with a retained prefix, check the placed component before
+continuing from the old tip. A completed disconnection check leaves the
+immediate and occupied approaches available before trying driver relocation.
 
 ### Work and failure
 
