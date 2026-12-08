@@ -318,6 +318,8 @@ struct RouteDesign
         std::optional<RouteTask> task;
         std::string reason;
         bool published_move = false;
+        std::vector<RouteTask> unfinished_inputs;
+        std::vector<RouteTask> unfinished_outputs;
     };
 
     // A requesting connection owns its cuts until it has published its route.
@@ -985,6 +987,8 @@ struct RouteDesign
         rtl::Inst *cell = nullptr;
         rtl::Net *trigger_net = nullptr;
         uint64_t trigger_route_id = 0;
+        std::optional<size_t> retained_prefix;
+        bool driver_stays_placed = false;
     };
 
     // Trace to a legal destination placement and route the trigger.
@@ -993,7 +997,7 @@ struct RouteDesign
         const RouteTask &task, std::vector<RouteTask> *moved_tasks,
         const RouteTask *trigger_task, std::string *fail_reason,
         bool replay_failed_candidates, bool *already_complete,
-        MovedRouteConnections &connections);
+        MovedRouteConnections &connections, const std::string &recursive_connection_failure);
 
     struct TrunkSinkMove;
     // Trace backward to the mapped driver or a legal replacement placement.
@@ -1002,7 +1006,7 @@ struct RouteDesign
         RouteTask &task,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
         bool *candidate_retryable, TrunkSinkMove &sink_move,
-        MovedRouteConnections &connections,
+        MovedRouteConnections &connections, const std::string &recursive_input_failure,
         bool allow_sink_move, bool fixed_endpoints);
 
     // Find unfinished connections of the moved cluster that already have scheduler entries.

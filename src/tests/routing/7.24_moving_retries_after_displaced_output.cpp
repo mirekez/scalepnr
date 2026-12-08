@@ -52,11 +52,13 @@ void case724()
             !mesh.tile(rejected).isPinNodeLeased(input_local) &&
             !mesh.tile(rejected).cb.src_busy.nodes.testBit(isolated_jump.jump),
             "the rejected parent position kept private route leases");
-    require(router.pending_route_todo.empty(),
-            "the displaced output remained queued after reconnection");
+    require(router.route_todo.empty() && router.pending_route_todo.empty() &&
+                router.fanout_route_todo.empty() && router.moving_deferred_todo.empty() &&
+                router.moving_destination_todo.empty(),
+            "the destination move sent its displaced output to a scheduler queue");
     mesh.audit();
 }
-// Retry the parent destination after its first placement leaves a displaced output isolated.
+// Retry the parent destination in the same call after its first placement isolates a displaced output.
 // Called by runRoutingEngineRegression() for 7.24_moving_retries_after_displaced_output.
 
 } // namespace routing_engines

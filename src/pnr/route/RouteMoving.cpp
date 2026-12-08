@@ -3550,6 +3550,56 @@ bool RouteDesign::sourceTreeTouchesFinishedInst(
     return false;
 }
 
+static void appendUnfinishedMovedTasks(
+    RouteDesign &router, std::vector<RouteDesign::RouteTask> &tasks,
+    std::span<const RouteDesign::RouteTask> affected)
+{
+    for (const auto &task : affected)
+        if (!router.routeTaskIsComplete(task))
+            appendUniqueRouteTask(tasks, task);
+}
+// Keep unfinished connections from a move that changed live placements.
+// Called by keepUnfinishedMovedConnections().
+// Each binding has its own endpoint identity and completion state, which require individual checks.
+
+static void keepUnfinishedMovedConnections(
+    RouteDesign &router, RouteDesign::MovingConnectionFailure &failure,
+    RouteDesign::MovingConnectionFailure &&current,
+    std::span<const RouteDesign::RouteTask> inputs,
+    std::span<const RouteDesign::RouteTask> outputs)
+{
+    const auto complete = [&](const auto &task) { return router.routeTaskIsComplete(task); };
+    std::erase_if(failure.unfinished_inputs, complete);
+    std::erase_if(failure.unfinished_outputs, complete);
+    appendUnfinishedMovedTasks(router, failure.unfinished_inputs, current.unfinished_inputs);
+    appendUnfinishedMovedTasks(router, failure.unfinished_outputs, current.unfinished_outputs);
+    appendUnfinishedMovedTasks(router, failure.unfinished_inputs, inputs);
+    appendUnfinishedMovedTasks(router, failure.unfinished_outputs, outputs);
+    failure.published_move |= current.published_move;
+    if (current.task || !failure.task || complete(*failure.task))
+    {
+        failure.task = std::move(current.task);
+        failure.reason = std::move(current.reason);
+    }
+}
+// Carry unfinished bindings and the deepest failure across placement attempts.
+// Called by RouteDesign::moveUnfinishedCell() and RouteDesign::routeWithDriverMoving().
+
+static bool finishUnfinishedMovedConnections(
+    RouteDesign &router, RouteDesign::MovingConnectionFailure &prior, std::string *reason,
+    RouteDesign::MovingConnectionFailure &current)
+{
+    if (prior.unfinished_inputs.empty() && prior.unfinished_outputs.empty())
+        return true;
+    if (!router.moveInputSources(prior.unfinished_inputs, reason, current))
+        return false;
+
+    const InputRouteProtection protected_inputs(router, prior.unfinished_inputs);
+    return router.rerouteMovedOutputs(prior.unfinished_outputs, reason, current);
+}
+// Finish retained child connections once the new placement's incident connections are routed.
+// Called by RouteDesign::moveUnfinishedCell() and RouteDesign::routeWithDriverMoving().
+
 bool RouteDesign::moveUnfinishedCell(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
     const RouteTask *trigger_task, std::string *fail_reason,
@@ -3559,47 +3609,63 @@ bool RouteDesign::moveUnfinishedCell(
     ActiveRouteRequest repair(*this, trigger_task ? *trigger_task : task, true);
     TaskCongestionDiagnostic diagnostic(*this, repair.request, "moveUnfinishedCell");
     MovingConnectionFailure connection_failure;
-    std::string local_reason;
+    std::string local_reason, recursive_connection_failure;
     if (!fail_reason)
         fail_reason = &local_reason;
-
-    MovedRouteConnections connections;
-    std::vector<RouteTask> affected;
-    bool completed = sinkMoving(task, &affected, trigger_task, fail_reason,
-        replay_failed_candidates, already_complete, connections);
-    if (completed && connections.trigger_net)
+    bool completed = false;
+    std::vector<RouteTask> displaced_outputs;
+    for (;;)
     {
+        MovedRouteConnections connections;
+        std::vector<RouteTask> affected;
+        completed = sinkMoving(task, &affected, trigger_task, fail_reason,
+            replay_failed_candidates, already_complete, connections, recursive_connection_failure);
+        if (!completed)
+            break;
+        const bool new_placement = connections.trigger_net != nullptr;
+        if (!new_placement && connection_failure.unfinished_inputs.empty() &&
+            connection_failure.unfinished_outputs.empty())
+            break;
+        connection_failure.published_move |= new_placement;
+        for (const auto &output : connections.outputs)
+            appendUniqueRouteTask(displaced_outputs, output);
+
         const bool protect = connections.cell && moving_input_cells.insert(connections.cell).second;
         const on_return release([&]
         {
             if (protect)
                 moving_input_cells.erase(connections.cell);
         });
-        const bool inputs_completed = moveInputSources(connections.inputs, fail_reason, connection_failure);
+        MovingConnectionFailure current_failure;
+        const bool inputs_completed = moveInputSources(connections.inputs, fail_reason, current_failure);
         if (inputs_completed)
         {
             const InputRouteProtection protected_inputs(*this, connections.inputs);
-            completed = rerouteMovedOutputs(connections.outputs, fail_reason, connection_failure);
+            if (rerouteMovedOutputs(displaced_outputs, fail_reason, current_failure) &&
+                finishUnfinishedMovedConnections(*this, connection_failure, fail_reason, current_failure))
+            {
+                if (moved_tasks)
+                    for (const auto &connection : affected)
+                        appendUniqueRouteTask(*moved_tasks, connection);
+                fail_reason->clear();
+                break;
+            }
         }
-        else
-            completed = false;
 
-        if (completed)
-        {
-            if (moved_tasks)
-                for (const auto &connection : affected)
-                    appendUniqueRouteTask(*moved_tasks, connection);
-            fail_reason->clear();
-        }
-        else
-        {
-            connection_failure.published_move = true;
-            if (fail_reason->empty())
-                *fail_reason = "could not reconnect the moved destination";
-            logRouteTaskDecision(inputs_completed ? "destination.recursive_output_reject"
-                                                  : "destination.recursive_input_reject",
-                                 trigger_task ? *trigger_task : task, *fail_reason);
-        }
+        completed = false;
+        recursive_connection_failure = fail_reason->empty()
+            ? "recursive destination connection did not complete" : *fail_reason;
+        logRouteTaskDecision(inputs_completed ? "destination.recursive_output_reject"
+                                              : "destination.recursive_input_reject",
+                             trigger_task ? *trigger_task : task, recursive_connection_failure);
+        keepUnfinishedMovedConnections(*this, connection_failure, std::move(current_failure),
+                                       connections.inputs, displaced_outputs);
+        if (!new_placement || routeStageSearchCancelled())
+            break;
+        auto &net = *connections.trigger_net;
+        const size_t index = net.findRouteBindingById(connections.trigger_route_id);
+        if (index < net.routes.size())
+            fpga::truncateNetRoute(net, index, *connections.retained_prefix);
     }
     if (!completed && already_complete)
         *already_complete = false;
@@ -3620,7 +3686,7 @@ bool RouteDesign::moveUnfinishedCell(
         repair_diagnostic.emplace(*this, repair.request, "Moving blocking Repair");
     return repair.finish(completed);
 }
-// Route a sink and reconnect every affected connection before returning from its move.
+// Route a sink and keep its nested connections in the enclosing move when retrying placements.
 // Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::routeMovingConnections(), with calls
 // in 7.0_moving_destination_find_branch.cpp, 7.1_moving_destination_find_place.cpp,
 // 7.2_moving_destination_preempt_place.cpp, 7.3_moving_destination_fix_other_inputs.cpp,
@@ -3639,7 +3705,7 @@ bool RouteDesign::sinkMoving(
     const RouteTask &task, std::vector<RouteTask> *moved_tasks,
     const RouteTask *trigger_task, std::string *fail_reason,
     bool replay_failed_candidates, bool *already_complete,
-    MovedRouteConnections &connections)
+    MovedRouteConnections &connections, const std::string &recursive_connection_failure)
 {
     if (route_stage_failed)
         return false;
@@ -3778,6 +3844,8 @@ bool RouteDesign::sinkMoving(
         packing_note([&] { return "MOVING_FAILED " + reason; });
         failure_packing_trace = packing_trace;
         failure_packing_net = route_task.net_name;
+        if (!recursive_connection_failure.empty())
+            reason = recursive_connection_failure + "; no alternative parent placement; " + reason;
         rememberFailureDecision(std::format(
             "MOVING_DESTINATION_REJECT net=\"{}\" reason=\"{}\"", route_task.net_name, reason));
         if (fail_reason)
@@ -5440,10 +5508,11 @@ bool RouteDesign::sinkMoving(
                 rememberFailureDecision(std::format(
                     "SCAN phase={} net=\"{}\" expanded_total={} probes={} "
                     "success={} cancelled={} "
-                    "reject_packing={} reject_no_tile={}",
+                    "reject_packing={} reject_no_tile={} "
+                    "recursive_connection_failure=\"{}\"",
                     phase, route_task.net_name, forward.expanded,
                     move_candidates, forward.success, forward.cancelled,
-                    move_reject_place, move_reject_no_tile));
+                    move_reject_place, move_reject_no_tile, recursive_connection_failure));
             };
 
             RouteEndpoints docking{probe};
@@ -6319,6 +6388,7 @@ bool RouteDesign::sinkMoving(
             grounded = *fpga::routeBindingStorage(*binding);
         else if (!starts_at_source)
             grounded = branch_prefixes[forward.anchor];
+        size_t retry_prefix_size = grounded.size();
         if (!retains_trigger)
             for (auto &wire : grounded)
                 wire.shared = true;
@@ -6329,7 +6399,16 @@ bool RouteDesign::sinkMoving(
         grounded.insert(grounded.end(), selected_borrowed_terminal.begin(),
                         selected_borrowed_terminal.end());
         if (starts_at_source)
-            prependSourceEndpoint(grounded, *route_task.from, route_task.from_port);
+        {
+            prependSourceEndpoint(grounded, *route_task.from,
+                                  route_task.from_port);
+            const auto takeoff = std::ranges::find_if(grounded, [](const Wire &wire)
+            {
+                return movingBranchLandingDst(wire) >= 0;
+            });
+            if (takeoff != grounded.end())
+                retry_prefix_size = takeoff - grounded.begin() + 1;
+        }
         binding = findNetRouteBinding(*route_task.net, *route_task.from,
                                       *route_task.to, route_task.from_port,
                                       route_task.to_port, route_task.net_name);
@@ -6347,6 +6426,7 @@ bool RouteDesign::sinkMoving(
             *route_task.net, *route_task.to, storage, route_task.from,
             route_task.to, route_task.from_port, route_task.to_port,
             route_task.net_name);
+        const auto trigger_route_id = route_task.net->routes[committed].route_id;
         fpga::registerNetRouteTiles(*route_task.net, *slot, committed);
         auto is_grounded_trigger = [&](const rtl::NetRouteBinding &candidate)
         {
@@ -6816,6 +6896,8 @@ bool RouteDesign::sinkMoving(
         collectMovedConnections(move_cluster, route_task, connections);
         connections.cell = inst;
         connections.trigger_net = route_task.net;
+        connections.trigger_route_id = trigger_route_id;
+        connections.retained_prefix = retry_prefix_size;
         return true;
     }
 
@@ -7903,12 +7985,14 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 }
 // Reconnect displaced outputs and retain the unfinished connections of a rejected downstream move.
 // Called by RouteDesign::routeWithDriverMoving(), RouteDesign::moveUnfinishedCell(),
-// RouteDesign::routeNetTask(), with calls in
+// RouteDesign::routeNetTask() and finishUnfinishedMovedConnections(), with calls in
 // 7.27_moving_recovers_displaced_output_in_place.cpp, 7.34_moving_checks_short_held_sink_detours.cpp,
 // and 7.35_moving_rechecks_occupied_endpoints_backward.cpp.
 
 struct RouteDesign::TrunkSinkMove
 {
+    Coord origin;
+    std::vector<uint64_t> tried;
     std::vector<rtl::Inst *> members;
     std::vector<RouteTask> displaced_outputs;
 };
@@ -7994,9 +8078,10 @@ bool RouteDesign::routeWithDriverMoving(
     canonicalizeRouteTaskSource(task);
     ActiveRouteRequest repair(*this, task, true);
     TaskCongestionDiagnostic diagnostic(*this, task, __func__);
-    TrunkSinkMove sink_move;
+    const bool placed_sink = task.to && task.to->tile.peer;
+    TrunkSinkMove sink_move{.origin = placed_sink ? task.to->tile->coord : Coord{-1, -1}};
     MovingConnectionFailure input_failure;
-    std::string local_reason;
+    std::string local_reason, recursive_input_failure;
     if (!fail_reason)
         fail_reason = &local_reason;
     bool completed = false;
@@ -8015,7 +8100,7 @@ bool RouteDesign::routeWithDriverMoving(
         MovedRouteConnections connections;
         completed = driverMoving(
             task, fail_reason, released_prefixes, &moved_driver, candidate_retryable,
-            sink_move, connections,
+            sink_move, connections, recursive_input_failure,
             allow_sink_move && !try_held_takeoff, fixed_endpoints || try_held_takeoff);
         if (try_held_takeoff)
         {
@@ -8029,7 +8114,10 @@ bool RouteDesign::routeWithDriverMoving(
             }
         }
         *source_moved |= moved_driver;
-        if (completed && connections.trigger_net)
+        const bool has_unfinished_connections = !input_failure.unfinished_inputs.empty() ||
+                                                !input_failure.unfinished_outputs.empty();
+        if (completed && (connections.trigger_net ||
+                          (sink_move.members.empty() && has_unfinished_connections)))
         {
             const bool was_moving = moving_stage, was_moving_trunks = moving_trunks_stage;
             moving_stage = moving_trunks_stage = true;
@@ -8044,26 +8132,36 @@ bool RouteDesign::routeWithDriverMoving(
             for (const auto &output : connections.outputs)
                 if (!sameRouteTask(output, task) && !routeWasCut(output))
                     appendUniqueRouteTask(displaced_outputs, output);
-            completed = moveInputSources(connections.inputs, fail_reason, input_failure);
+            MovingConnectionFailure current_failure;
+            completed = moveInputSources(connections.inputs, fail_reason, current_failure);
             if (completed)
             {
                 const InputRouteProtection protected_inputs(*this, connections.inputs);
-                completed = rerouteMovedOutputs(displaced_outputs, fail_reason, input_failure);
+                completed = rerouteMovedOutputs(displaced_outputs, fail_reason, current_failure);
+                if (completed && sink_move.members.empty())
+                    completed = finishUnfinishedMovedConnections(*this, input_failure, fail_reason, current_failure);
             }
             if (!completed)
             {
-                if (fail_reason->empty())
-                    *fail_reason = "could not reconnect the moved source";
-                logRouteTaskDecision("source.recursive_connection_reject", task, *fail_reason);
-                if (!moved_driver && sink_move.members.empty() && !input_failure.published_move)
+                keepUnfinishedMovedConnections(*this, input_failure, std::move(current_failure),
+                                               connections.inputs, displaced_outputs);
+                if (!connections.trigger_net || routeStageSearchCancelled() ||
+                    (hasCutRoutes() && !active_route_request->finish(true)))
+                    break;
+                auto &net = *connections.trigger_net;
+                const size_t binding = net.findRouteBindingById(connections.trigger_route_id);
+                if (binding < net.routes.size())
+                    fpga::discardNetBranch(net, binding);
+                if (connections.driver_stays_placed)
                 {
-                    // Discard this attempt's new trunk at the unchanged placement.
-                    auto &net = *connections.trigger_net;
-                    const auto binding = net.findRouteBindingById(connections.trigger_route_id);
-                    if (binding < net.routes.size())
-                        fpga::discardNetBranch(net, binding);
+                    auto &positions = move_tried_placements[movingClusterKey(connections.cell)];
+                    if (!placementWasTried(positions, connections.cell->coord, connections.cell->pos))
+                        positions.push_back(placementKey(connections.cell->coord, connections.cell->pos));
                 }
-                break;
+
+                recursive_input_failure = fail_reason->empty() ? "recursive connection routing failed" : *fail_reason;
+                logRouteTaskDecision("source.recursive_connection_reject", task, recursive_input_failure);
+                continue;
             }
 
             fail_reason->clear();
@@ -8091,14 +8189,26 @@ bool RouteDesign::routeWithDriverMoving(
             collectMovedConnections(sink_move.members, task, incident);
             for (const auto &output : incident.outputs)
                 appendUniqueRouteTask(sink_move.displaced_outputs, output);
-            completed = moveInputSources(incident.inputs, fail_reason, input_failure);
+            MovingConnectionFailure current_failure;
+            completed = moveInputSources(incident.inputs, fail_reason, current_failure);
             if (completed)
             {
                 const InputRouteProtection protected_inputs(*this, incident.inputs);
-                completed = rerouteMovedOutputs(sink_move.displaced_outputs, fail_reason, input_failure);
+                completed = rerouteMovedOutputs(sink_move.displaced_outputs, fail_reason, current_failure) &&
+                    finishUnfinishedMovedConnections(*this, input_failure, fail_reason, current_failure);
             }
+            if (!completed)
+                keepUnfinishedMovedConnections(*this, input_failure, std::move(current_failure),
+                                               incident.inputs, sink_move.displaced_outputs);
         }
-        break;
+
+        if (completed || routeStageSearchCancelled())
+            break;
+        canonicalizeRouteTaskSource(task);
+        if (hasCutRoutes() && !repair.finish(routeTaskIsComplete(task)))
+            break;
+        if (!allow_sink_move || !moveTrunkSink(*this, task, sink_move))
+            break;
     }
 
     if (completed)
@@ -8258,8 +8368,6 @@ static bool visitTrunkSinkTiles(
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                           RouteDesign::TrunkSinkMove &sink_move)
 {
-    if (!sink_move.members.empty())
-        return false;
     auto *old = task.to->tile.peer;
     auto cluster = strictMoveCluster(task.to);
     if (!old || cluster.empty() ||
@@ -8275,6 +8383,8 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
         return false;
 
     const int old_pos = task.to->pos;
+    if (sink_move.tried.empty())
+        sink_move.tried.push_back(placementKey(old->coord, old_pos));
     Tile *selected = nullptr;
     std::vector<fpga::ElementPackingChoice> placements;
     std::vector<fpga::ElementPackingChoice> original;
@@ -8287,7 +8397,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
 
     size_t typed_grounding_budget = moving_trace_budget;
     auto &device = router.fpga ? *router.fpga : fpga::Device::current();
-    visitTrunkSinkTiles(device, old->coord, [&](Tile &candidate)
+    visitTrunkSinkTiles(device, sink_move.origin, [&](Tile &candidate)
     {
         if (router.routeStageSearchCancelled())
             return true;
@@ -8297,7 +8407,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
         fpga::ElementPackingPreview preview(candidate);
         return movingPackingFits(candidate, preview, cluster, 0, [&]
         {
-            if (&candidate == old && task.to->pos == old_pos)
+            if (placementWasTried(sink_move.tried, candidate.coord, task.to->pos))
                 return false;
             for (Tile *target : routeTileCandidates(*task.to, task.to_port, false))
             {
@@ -8407,6 +8517,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
     }
 
     router.route_changed = router.route_progress = true;
+    sink_move.tried.push_back(placementKey(selected->coord, task.to->pos));
     PNR_LOG1("ROUT", "Moving Trunks sink placed: net='{}' ({},{})/{} -> ({},{})/{}",
              task.net_name, old->coord.x, old->coord.y, old_pos,
              selected->coord.x, selected->coord.y, task.to->pos);
@@ -8508,7 +8619,7 @@ bool RouteDesign::driverMoving(
     RouteTask &task,
     std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
     bool *candidate_retryable, TrunkSinkMove &sink_move,
-    MovedRouteConnections &connections,
+    MovedRouteConnections &connections, const std::string &recursive_input_failure,
     bool allow_sink_move, bool fixed_endpoints)
 {
     if (route_stage_failed)
@@ -8661,7 +8772,11 @@ bool RouteDesign::driverMoving(
 
     } active_input{moving_input_cells, source, active_driver};
 
-    const bool can_move_sink = allow_sink_move && !active_driver;
+    // Input recursion can reject an already committed parent placement. Keep
+    // successful child moves and try another parent position, never an input
+    // proof.
+    const bool retrying_parent_placement = !recursive_input_failure.empty();
+    const bool can_move_sink = allow_sink_move && !active_driver && !retrying_parent_placement;
     bool rejected_grounding_scan_exhausted = false;
     const size_t occupied_takeoff_allowance = route_preemption_enabled
         ? moving_trace_budget : 0;
@@ -8926,7 +9041,8 @@ bool RouteDesign::driverMoving(
                 pin_lookup_cache.emplace();
 
             std::vector<FixedDriverTakeoff> placed_takeoffs;
-            if (std::ranges::all_of(cluster, [&](const rtl::Inst *member)
+            if ((fixed_placement || !retrying_parent_placement) &&
+                std::ranges::all_of(cluster, [&](const rtl::Inst *member)
                 {
                     return member->tile.peer == driver_resource && member->pos >= 0;
                 }))
@@ -8979,7 +9095,7 @@ bool RouteDesign::driverMoving(
                         BackwardTakeoffChoice &choice)
                 {
                     choice.counts_toward_probe_limit = false;
-                    if (fixed_placement)
+                    if (fixed_placement || retrying_parent_placement)
                         return false;
                     bool owns_old_resource =
                         &route_tile == old_tile ||
@@ -9077,7 +9193,7 @@ bool RouteDesign::driverMoving(
                                     << "SOURCE_PACKING_PREVIEW tile=("
                                     << candidate->coord.x << ','
                                     << candidate->coord.y << ")\n";
-                            if (candidate == old_tile)
+                            if (candidate == old_tile && !retrying_parent_placement)
                             {
                                 std::vector<fpga::ElementPackingChoice>
                                     placements;
@@ -9826,6 +9942,10 @@ bool RouteDesign::driverMoving(
                 return fail("backward trunk exhausted its placement scan allowance");
 
             return fail(
+                (recursive_input_failure.empty()
+                     ? std::string{}
+                     : recursive_input_failure +
+                           "; no alternative parent placement; ") +
                 "backward trunk found no route-guided placement; expanded=" +
                 std::to_string(reverse_expanded) +
                 " free_sink_ingress=" + std::to_string(free_terminal_ingress) +
@@ -10087,6 +10207,7 @@ bool RouteDesign::driverMoving(
             connections.cell = reconnect_driver_inputs ? source : nullptr;
             connections.trigger_net = task.net;
             connections.trigger_route_id = task.net->routes[binding_index].route_id;
+            connections.driver_stays_placed = reconnect_driver_inputs;
             PNR_LOG1("ROUT",
                      "routeDesign source route completed in place: net='{}', "
                      "source='{}' ({},{})/{}, reverse_expanded={}, trunk_fragments={}",

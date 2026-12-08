@@ -163,8 +163,8 @@ already reached by the first direction.
   terminates routing.
   Endpoint retargeting reconnects affected bindings in the requesting call.
   A moved endpoint's inputs and affected outputs finish in that same call.
-  If an affected connection fails after the placement is published, report
-  that connection as the routing failure before another placement is tried.
+  The call can try another placement and finish those connections before
+  returning. If it runs out of alternatives, report the connection that failed.
   At stage completion, an unfinished physical binding is a hard failure
   reported directly from the binding.
 - **Preemption**. Prove the requester's entire connection and every affected
@@ -452,11 +452,14 @@ placement starts new allowances because it exposes different Grounding.
 
 **Run / stage / pass / task:** a run admits part of the design; stages execute in the order above; passes belong inside a stage; a task must complete one physical connection.
 Recursive work can complete queued tasks, so dispatch checks live completion rather than trusting an old queue entry.
+An active routing call can prepare a route plan, apply it, and retry a placement.
+Any unfinished connection it hands off goes directly to the next routing stage or throws failed routing.
 
 **Routing failures.** A soft failure sends only the failed Basic trunk or Fanout
 suffix to its designated Moving stage. The current stage keeps trying its other
-tasks until each one completes or is queued for Moving. A stage deadline or
-watchdog cancellation sends the remaining work to the same queue. Terminal
+tasks until each one completes or hands off to the corresponding Moving stage.
+A stage deadline or watchdog cancellation sends the remaining work to that
+Moving stage. Terminal
 failures in Clock, Const and Moving are hard failures.
 A cancelled Moving placement returns to the stage scheduler for its deadline
 or watchdog report.
