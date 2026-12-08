@@ -48,6 +48,7 @@ set(routing_engine_cases
     4.8_fixed_takeoff_follows_long_direct_jump
     4.9_fixed_takeoff_keeps_backward_hop_limit
     4.10_same_crossbar_takeoff_uses_distance_guide
+    4.11_adjacent_takeoff_uses_distance_guide
     5.1_prove_preemption_replacements
     5.2_preemption_bounds_replacement_path_depth
     5.3_preemption_preserves_typed_first_jump
@@ -191,6 +192,7 @@ set(routing_engine_cases
     8.60_moving_trunks_checks_short_backward_takeoff
     8.61_moving_input_checks_free_wider_takeoff
     8.62_placed_trunk_checks_occupied_grounding
+    8.63_moving_input_checks_free_takeoff_after_forward_failure
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
