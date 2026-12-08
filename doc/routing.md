@@ -451,6 +451,8 @@ placement starts new allowances because it exposes different Grounding.
 Recursive work can complete queued tasks, so dispatch checks live completion rather than trusting an old queue entry.
 An active routing call can prepare a route plan, apply it, and retry a placement.
 Any unfinished connection it hands off goes directly to the next routing stage or throws failed routing.
+The Moving dispatcher finishes each connection before taking the next one.
+If it returns with an unfinished connection, the scheduler reports the failure immediately.
 
 **Routing failures.** A soft failure sends only the failed Basic trunk or Fanout
 suffix to its designated Moving stage. The current stage keeps trying its other

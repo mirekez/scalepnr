@@ -6751,11 +6751,6 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
     resetPassPreemptionState();
     size_t attempted_this_batch = 0;
 
-    // Index pending Generic sources once per pass; scanning the full task queue
-    // for every fanout is quadratic on large requeued Moving queues.
-    auto moving_pending_seed_sources =
-        collectMovingSeedSources(tasks, mode == RouteTaskMode::Moving);
-
     auto watched_route = [&]() -> std::vector<Wire> *
     {
         if (!debug_route_watch.initialized)
@@ -6824,14 +6819,6 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
         {
             it->search.clear();
             it->remove_after_pass = true;
-            // An inner operation may have completed this seed after batch
-            // indexing.
-            if (mode == RouteTaskMode::Moving && !it->fanout)
-            {
-                moving_pending_seed_sources.erase(
-                    sourceRouteKey(it->from, it->from_port));
-            }
-
             ++route_stats.already_complete;
             ++result.completed;
             ++result.active;
@@ -6960,8 +6947,6 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
         if (mode == RouteTaskMode::Generic)
         {
             it->fanout = false;
-            moving_pending_seed_sources.insert(
-                sourceRouteKey(it->from, it->from_port));
         }
 
         else if (mode == RouteTaskMode::Fanout && it->fanout)
@@ -7157,12 +7142,6 @@ RouteDesign::routeTaskBatch(RouteTaskMode mode, std::vector<RouteTask> &tasks,
             }
 
             ++result.active;
-            if (mode == RouteTaskMode::Moving && !it->fanout && it->from)
-            {
-                moving_pending_seed_sources.erase(
-                    sourceRouteKey(it->from, it->from_port));
-            }
-
             // The outer pass compacts all completed tasks once. Erasing each
             // item here shifts the remaining vector and is quadratic on large
             // designs.
@@ -8212,7 +8191,7 @@ void RouteDesign::failRouting(const RouteTask *task, std::string_view reason,
                         continue;
                     const auto locals = routeTileEndpointNodes(*tile, *inst, port, driver);
                     report << role << "_crossbar=" << tile->coord.x << ',' << tile->coord.y
-                           << " locals=" << locals.str() << '\n';
+                           << " locals=" << maskBitsForDump(locals, CB_MAX_NODES) << '\n';
                 }
             }
             const auto write_image = [&](std::string_view key, const FailureImage &image)
@@ -8315,11 +8294,7 @@ size_t RouteDesign::stageRemainingTasks(size_t stage_index) const
 // Count the live tasks remaining in the requested stage and its pending repairs.
 // Called by routeMovingConnections() and routeDesign().
 
-// Dispatch the routing stages and report unfinished connections.
-// Find an admitted incomplete binding for a Fanout driver that lost its Generic trunk.
-// Called by RouteDesign::routeDesign() at the Fanouts handoff.
-// A physical source can have separate retained bindings in several indexed logical nets.
-
+// Dispatch each routing stage to completion, allowing direct handoffs from Basic and Fanouts.
 // Called by Tech::routeDesign(), with calls in fanout_numeric_seed.cpp, fanout_search_budget.cpp,
 // fanout_shared_input_repair.cpp, fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp,
 // fixed_endpoint_routing.cpp, 7.13_moving_preserves_deadline_cancellation.cpp and
@@ -9155,17 +9130,18 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
         if (moving_stage)
         {
             moving.relocate_next = false;
-            routeMovingConnections(stage_reports);
+            const bool moving_complete = routeMovingConnections(stage_reports);
             low_progress_passes = 0;
-            if (routeStageSearchCancelled())
+            if (!moving_complete)
             {
                 stage_time_charge.finish();
                 if (route_stage_watchdog_expired)
-                {
                     fail_stage_watchdog(pass_stage_index);
-                }
-
-                fail_stage_timeout(pass_stage_index);
+                else if (route_stage_deadline_expired)
+                    fail_stage_timeout(pass_stage_index);
+                else
+                    failRouting(firstUnfinishedTask(), "Moving left a connection unfinished",
+                                fpga::CB_NODE_LOCAL, -1, true);
             }
 
         }
@@ -9186,21 +9162,11 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                          static_cast<size_t>(std::max(64, design_cells / 4)));
         }
 
-        if (!heartbeat_enabled)
+        if (!moving_stage && !heartbeat_enabled)
         {
-            RouteTaskMode mode = moving_stage
-                                     ? RouteTaskMode::Moving
-                                     : (fanout_stage ? RouteTaskMode::Fanout
-                                                     : RouteTaskMode::Generic);
+            const RouteTaskMode mode = fanout_stage ? RouteTaskMode::Fanout : RouteTaskMode::Generic;
             RouteBatchResult batch =
-                routeTaskBatch(mode, route_todo, task_limit_this_pass,
-                               route_recursion_limit, moving_stage);
-            if (pnr::routeStageWatchdogRequiresFailure(
-                    route_stage_watchdog_expired, moving_stage))
-            {
-                stage_time_charge.finish();
-                fail_stage_watchdog(pass_stage_index);
-            }
+                routeTaskBatch(mode, route_todo, task_limit_this_pass, route_recursion_limit);
 
             attempted_this_pass = batch.attempted;
             task_failed_this_pass = batch.failed;
@@ -9229,17 +9195,12 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
         }
 
-        else
+        else if (!moving_stage)
         {
             std::vector<std::string> heartbeat_attempted_names;
             std::vector<std::string> heartbeat_active_names;
             std::vector<std::string> heartbeat_advanced_names;
             std::vector<std::string> heartbeat_changed_names;
-            // Index pending Generic sources once per pass; Moving fanouts then
-            // wait for their own source in constant expected time.
-            auto moving_pending_seed_sources =
-                collectMovingSeedSources(route_todo, moving_stage);
-
             for (auto it = route_todo.begin(); it != route_todo.end();)
             {
                 canonicalizeRouteTaskSource(*it);
@@ -9250,14 +9211,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                 {
                     it->search.clear();
                     it->remove_after_pass = true;
-                    // Release dependent fanouts even when completion happened
-                    // mid-pass.
-                    if (moving_stage && !it->fanout)
-                    {
-                        moving_pending_seed_sources.erase(
-                            sourceRouteKey(it->from, it->from_port));
-                    }
-
                     ++route_stats.already_complete;
                     ++completed_this_pass;
                     ++active_this_pass;
@@ -9351,18 +9304,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                              it->to ? it->to->makeName(FULL_NAME_LIMIT)
                                     : std::string{},
                              it->to_port, it->fanout, it->attempt);
-                }
-
-                if (moving_stage && it->fanout &&
-                    !sourceTreeHasCompleteExit(*it->from, it->from_port))
-                {
-                    logRouteTaskDecision(
-                        "loop.moving.promote_missing_seed", *it,
-                        "fanout task lost its routed source exit before "
-                        "this Moving attempt");
-                    it->fanout = false;
-                    moving_pending_seed_sources.insert(
-                        sourceRouteKey(it->from, it->from_port));
                 }
 
                 bool heartbeat_sample = false;
@@ -9616,12 +9557,6 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
                     noteRouteTaskRetired();
                     ++completed_this_pass;
                     ++active_this_pass;
-                    if (moving_stage && !it->fanout && it->from)
-                    {
-                        moving_pending_seed_sources.erase(
-                            sourceRouteKey(it->from, it->from_port));
-                    }
-
                     // Compact once after the pass. Erasing every completed task
                     // here is quadratic for large designs because each erase
                     // moves the tail.
@@ -10888,8 +10823,11 @@ void RouteDesign::routeDesign(std::list<Referable<RegBunch>> &bunch_list)
 
     image.write(std::string("route_output.png"));
 }
-// Dispatch routing stages and hand an active Fanout with no source exit to Moving destinations.
-// Called by Tech::routeDesign() and the routing scheduler regressions.
+// Dispatch each routing stage to completion, allowing direct handoffs from Basic and Fanouts.
+// Called by Tech::routeDesign(), with calls in fanout_numeric_seed.cpp, fanout_search_budget.cpp,
+// fanout_shared_input_repair.cpp, fanout_trunk_handoff.cpp, fixed_endpoint_preemption.cpp,
+// fixed_endpoint_routing.cpp, 7.13_moving_preserves_deadline_cancellation.cpp and
+// 7.16_start_fanouts_from_retained_trunks.cpp.
 
 // Traverse the design to draw placed instances and routed connections.
 // Called by RouteDesign::recurseDrawDesign() and RouteDesign::routeDesign().
