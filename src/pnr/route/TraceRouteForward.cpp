@@ -625,7 +625,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
         while (!stopped() && (branch_end == expansion_end || expansions_used < branch_end) &&
                fpga::Device::current().nextJumpTarget(tile, src, landings, target))
         {
-            if (exact_join_only && (target.tile != join_tile || target.dst_node != join_dst))
+            const bool joins_exact = target.tile == join_tile && target.dst_node == join_dst;
+            if (exact_join_only && !joins_exact)
                 continue;
             if ((terminal_only && target.tile != &tile) ||
                 (check_overshoot && overshoot.rejects(start, tile.coord, target.tile->coord, destination)) ||
@@ -660,8 +661,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                 ++reentries[target.tile];
             if (diagnostic)
                 diagnostic->target(cursor, src, target);
-            if (target.tile->cb.dst_busy.nodes.testBit(target.dst_node) &&
-                (target.tile != join_tile || target.dst_node != join_dst))
+            if (target.tile->cb.dst_busy.nodes.testBit(target.dst_node) && !joins_exact)
             {
                 blocked(*target.tile, "forward_target_lease",
                         {{fpga::CB_NODE_DST, target.dst_node}});
@@ -672,10 +672,9 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             if (type == fpga::CB_NODE_DST && target.tile == &tile &&
                 target.dst_node == arrival)
                 continue;
-            // An exact Takeoff cannot finish at a different DST on its last JUMP.
-            if (join_tile && depth == limit &&
-                (target.tile != join_tile || target.dst_node != join_dst))
+            if (join_tile && depth == limit && !joins_exact)
             {
+                // Only the exact DST can finish this pass. Keep the exit eligible at a larger depth.
                 pass_cutoff = true;
                 continue;
             }
@@ -790,7 +789,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             recordDeadend(tile, src, depth, cursor);
         return stopped();
     };
-    // Follow a physical exit, optionally requiring the exact Takeoff anchor.
+    // Follow a physical exit and require the exact Takeoff anchor at the hop limit.
     // Called by the SRC, ordered direct, and bridged phases of next().
 
     if (type == fpga::CB_NODE_SRC)
@@ -889,7 +888,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Trace angle-ranked exits, sharing shallow work at the first arrival and timing Moving packing separately.
+// Trace angle-ranked exits with separate Moving packing timing and exact Takeoff landing checks.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.
