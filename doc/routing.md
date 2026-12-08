@@ -125,6 +125,9 @@ already reached by the first direction.
   tries up to three JUMPs, then up to eight, then its deeper pass. The passes
   keep the same angle order and share the root's state and time allowance
   and each first landing's state allowance.
+  The shallow probe from a placed driver also shares work among the direct
+  exits from each first arrival. It keeps their angle order and limits each
+  early exit before it can consume the arrival's entire allowance.
   An unbound Fanout already
   scheduled in Moving destinations follows that queue when only its
   driver moves. A failed ordinary connection

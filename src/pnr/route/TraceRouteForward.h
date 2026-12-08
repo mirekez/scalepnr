@@ -256,7 +256,8 @@ struct TraceRouteForward
               RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
               bool &cutoff, bool terminal_only = false, FirstJumpWork *first_jump_work = nullptr,
               const RoutePlacementBounds *placement_bounds = nullptr,
-              const TakeoffDistances *takeoff_distances = nullptr);
+              const TakeoffDistances *takeoff_distances = nullptr,
+              bool share_direct_work = false);
 };
 
 // Trace candidate starts within one expansion allowance and a per-path hop limit.
