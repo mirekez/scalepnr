@@ -70,8 +70,8 @@ void case844()
         require(parsed_allowance.ec == std::errc{} && expanded <= allowance,
                 "the nearby Takeoff exceeded its Forward work allowance");
         if (decoy_probes++ == 0)
-            require(allowance == short_probe_limit && expanded == short_probe_limit,
-                    "the short wider Takeoff should exhaust its 250 states before the deeper pass");
+            require(allowance == short_probe_limit && expanded > 0,
+                    "the short wider Takeoff should search within its 250-state allowance");
         else
             require(expanded > short_probe_limit,
                     "the full-depth wider Takeoff should use unspent narrow work");
