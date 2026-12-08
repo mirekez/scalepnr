@@ -4914,7 +4914,8 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 // Try each retained origin at the given depth and keep its complete replacement.
                 // Called by the short and normal replacement passes in replacePreemptionVictims().
                 // Each retained origin must preserve its own exact prefix.
-                const auto try_sibling_origins = [&](size_t max_hops)
+                bool sibling_wider_landing_seen = false;
+                const auto try_sibling_origins = [&](size_t max_hops, int overshoot_tiles = route_overshoot_tiles)
                 {
                     for (size_t sibling_index = 0; !stopped() && sibling_index < victim.net->routes.size();
                          ++sibling_index)
@@ -4932,6 +4933,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                         // The displaced route's own proof has already checked the common prefix.
                         const auto arrivals = std::span(*sibling_route).subspan(common);
                         ReplacementDistances sibling_distances(last.tile);
+                        sibling_distances.overshoot_tiles = overshoot_tiles;
                         for (const auto &edge : arrivals)
                             if (const auto start = replacementStart(edge); start.type == CB_NODE_DST)
                                 sibling_distances.includeOrigin(start.tile);
@@ -4957,22 +4959,28 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             proof.uses_sibling_prefix = true;
                             return true;
                         }
+                        sibling_wider_landing_seen |= sibling_distances.wider_landing_seen;
                     }
                     return false;
                 };
                 // Prove a replacement from a surviving sibling of the same physical driver.
-                // Called at both depths after checking the victim's own origins at that depth.
+                // Called at both depths and when retrying with seven Tiles of overshoot.
                 constexpr size_t short_replacement_hops = 8;
                 constexpr size_t full_replacement_hops = std::numeric_limits<size_t>::max();
                 const auto try_wider_corridor = [&]
                 {
-                    if (first.type != CB_NODE_DST || first.tile == last.tile ||
-                        !distances.wider_landing_seen || stopped())
+                    if (stopped())
                         return false;
-                    distances.useWiderCorridor();
-                    return try_retained_origins(full_replacement_hops);
+                    if (first.type == CB_NODE_DST && first.tile != last.tile && distances.wider_landing_seen)
+                    {
+                        distances.useWiderCorridor();
+                        if (try_retained_origins(full_replacement_hops))
+                            return true;
+                    }
+                    return sibling_wider_landing_seen && !stopped() &&
+                        try_sibling_origins(full_replacement_hops, held_route_overshoot_tiles);
                 };
-                // Retry an unfinished transit when the narrow proof excluded an eligible JUMP.
+                // Retry the retained or sibling route when its narrow proof excluded an eligible JUMP.
                 // Called after the ordinary replacement paths in replacePreemptionVictims().
                 if (!std::ranges::any_of(proved, share) &&
                     !(keep > 1 && try_retained_origins(short_replacement_hops)) &&

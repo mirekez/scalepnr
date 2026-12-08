@@ -2540,7 +2540,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         if (retained.empty())
             return false;
 
-        enum class GroundingApproach { shared_arrival, short_jumps, reverse_transit };
+        enum class GroundingApproach { shared_arrival, direct_jump, relay_jump, reverse_transit };
         struct GroundingHop
         {
             Tile &from;
@@ -2588,7 +2588,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         return false;
                     const bool busy_joint = target->cb.joint_busy.nodes.testBit(entry.joint) ||
                                             target->cb.joint_busy.nodes.testBit(entry.joint2);
-                    const bool short_jumps = approach_kind == GroundingApproach::short_jumps;
+                    const bool direct_jump = approach_kind == GroundingApproach::direct_jump;
+                    const bool short_jumps = direct_jump || approach_kind == GroundingApproach::relay_jump;
                     if ((!busy_joint && (!short_jumps || !target->cb.dst_busy.nodes.testBit(entry.dst))) ||
                         !incoming_dsts.testBit(entry.dst) ||
                         !terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2, reserved))
@@ -2724,6 +2725,25 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                 (toward_terminal && (from == &toward_terminal->landing ||
                                     from->cb.src_busy.nodes.testBit(source.src))))
                                 continue;
+                            if (direct_jump)
+                            {
+                                // A direct proof can use only retained arrivals on this Crossbar.
+                                for (auto anchor = retained.lower_bound({from, 0});
+                                     anchor != retained.end() && anchor->first.first == from; ++anchor)
+                                {
+                                    const int predecessor = anchor->first.second;
+                                    if (!from->cb_type->dst_src.get(predecessor).nodes.testBit(source.src))
+                                        continue;
+                                    if (!docking_expansions || stop_trace() || !RouteSearchBudget::enterSearch(&budget))
+                                        return false;
+                                    --docking_expansions;
+                                    countRouteSearchExpansion(RouteSearchEngine::backward_join);
+                                    if (try_anchor(anchor->second,
+                                            GroundingHop{*from, predecessor, source.src, landing, dst, nullptr}))
+                                        return true;
+                                }
+                                continue;
+                            }
                             if (CrossbarTraversal::predecessors(*from->cb_type, CB_NODE_SRC, source.src,
                                     [&](CBNodeNameType kind, int predecessor)
                                     {
@@ -2736,7 +2756,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                                         const GroundingHop hop{*from, predecessor, source.src, landing, dst, toward_terminal};
                                         const auto anchor = retained.find({from, predecessor});
                                         if (anchor != retained.end())
-                                            return try_anchor(anchor->second, hop);
+                                            return toward_terminal && try_anchor(anchor->second, hop);
                                         return !toward_terminal && !from->cb.dst_busy.nodes.testBit(predecessor) &&
                                             self(self, *from, predecessor, &hop);
                                     }))
@@ -2744,7 +2764,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         }
                         return false;
                     };
-                    // Join the occupied terminal to a retained DST directly or through one free relay.
+                    // Join the occupied terminal to a retained DST in the selected direct or relay pass.
                     // Called by the compact terminal probe and recursively for the free predecessor jump.
                     // Each resolved SRC has its own predecessor DSTs and live leases.
                     if (short_jumps)
@@ -2814,7 +2834,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 // Prove one occupied terminal using the selected approach to its DST.
                 // Called for each eligible entry in the occupied Grounding passes.
                 for (const auto approach_kind : {GroundingApproach::shared_arrival,
-                                                GroundingApproach::short_jumps,
+                                                GroundingApproach::direct_jump,
+                                                GroundingApproach::relay_jump,
                                                 GroundingApproach::reverse_transit})
                 {
                     for (const auto &entry : localSearchEntries(*target->cb_type, pin))
