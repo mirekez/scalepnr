@@ -11,6 +11,7 @@
 #include "PinLookupCache.h"
 #include "RouteHelpers.h"
 #include "RouteSearchBudget.h"
+#include "RouteSearchStack.h"
 #include "RouteSource.h"
 #include "Tech.h"
 #include "TraceRouteBackward.h"
@@ -2920,18 +2921,18 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     decltype(prefixes) source_prefixes;
     enum class PlacedGrounding
     {
-        may_reach_retained,
+        may_reach_start,
         retained_disconnected,
         disconnected,
     };
-    const auto check_placed_grounding = [&]
+    const auto check_placed_grounding = [&](const Tile *held_source = nullptr)
     {
         auto &device = fpga::Device::current();
         auto index = router.backwardResolveIndex(sink_aim,
             std::max(device.size_width, device.size_height));
         absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int, bool>> visited;
         const size_t limit = std::min(docking_expansions, full_search_states_per_hop);
-        const bool may_cut_takeoff = router.route_preemption_enabled &&
+        const bool may_cut_takeoff = !held_source && router.route_preemption_enabled &&
             router.fanout_preemption_enabled && router.canCutRoutes();
         RouteSearchBudget budget{"placedGroundingComponent"};
         bool source_reachable = false;
@@ -2958,7 +2959,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (type == CB_NODE_LOCAL &&
                 std::ranges::find(source_starts, RouteStartNodes::value_type{&tile, node, type}) !=
                     source_starts.end())
+            {
+                if (held_source)
+                    return true;
                 source_reachable = true;
+            }
             const bool occupied = congestionNodeMask(tile.cb, type).testBit(node);
             // A busy compact Grounding starts its own cut check, even if the
             // ordinary predecessor walk has already reached that DST.
@@ -2968,7 +2973,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             const bool busy_node = !compact_terminal && occupied;
             if (busy_node && (!may_cut_takeoff || (type != CB_NODE_DST && type != CB_NODE_SRC)))
                 return false;
-            if (visited.size() >= limit || stop_trace() ||
+            if (visited.size() >= limit || !routeSearchHasStackRoom() || stop_trace() ||
                 !RouteSearchBudget::enterSearch(&budget) || !InputRepairBudget::expand())
                 return true;
             visited.insert(visit);
@@ -2998,9 +3003,19 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             visitBackwardPhysicalSources(index, tile.coord, type, node,
                 [&](Coord at, CBNodeNameType previous, int from)
                 {
-                    if (!reachable)
-                        if (auto *source = device.getTile(at.x, at.y))
-                            reachable = self(self, *source, previous, from, false);
+                    if (reachable)
+                        return;
+                    // Include the direction switch and all overshoot that a
+                    // Forward Grounding or held Backward Takeoff can use.
+                    constexpr int margin = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE + held_route_overshoot_tiles;
+                    if (held_source && jumpOvershootsTarget(held_source->coord, at, sink_aim, margin))
+                    {
+                        // A dedicated LOCAL outside the JUMP corridor leaves this proof inconclusive.
+                        reachable = previous != CB_NODE_SRC;
+                        return;
+                    }
+                    if (auto *source = device.getTile(at.x, at.y))
+                        reachable = self(self, *source, previous, from, false);
                 });
             return reachable || (may_cut_takeoff && type == CB_NODE_SRC &&
                                  is_retained_takeoff(tile, node));
@@ -3018,14 +3033,21 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     return true;
                 // A normal trace may prove a Grounding cut at a compact terminal.
                 // Include every such DST as a root, even when its leases are busy.
-                return router.route_preemption_enabled &&
+                return !held_source && router.route_preemption_enabled &&
                     std::ranges::any_of(localSearchEntries(*tile->cb_type, pin), [&](const auto &entry)
                     { return walk(walk, *tile, CB_NODE_DST, entry.dst, true); });
             });
         });
         docking_expansions -= visited.size();
         if (reachable_or_incomplete || stop_trace() || RouteSearchBudget::expired(&budget))
-            return PlacedGrounding::may_reach_retained;
+            return PlacedGrounding::may_reach_start;
+        if (held_source)
+        {
+            connection_event(std::format(
+                "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding net=\"{}\" expanded={}",
+                task.net_name, visited.size()));
+            return PlacedGrounding::disconnected;
+        }
         connection_event(std::format(
             "CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding net=\"{}\" anchors={} expanded={}",
             task.net_name, anchors.size(), visited.size()));
@@ -3036,8 +3058,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             task.net_name));
         return PlacedGrounding::disconnected;
     };
-    // Classify the retained branch points and driver LOCALs using the live sink component.
-    // Called by traceMovingConnection() before its deeper placed Fanout probes.
+    // Classify retained branches or a protected driver using the live sink component.
+    // Called before the retained Fanout trace and the placed Takeoff of a protected trunk.
 
     const auto gather_source_starts = [&]
     {
@@ -3107,7 +3129,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
 
     bool source_gathered = false;
     bool source_nearby_tried = false;
-    auto placed_grounding = PlacedGrounding::may_reach_retained;
+    auto placed_grounding = PlacedGrounding::may_reach_start;
     if (probe_nearby_retained && !result.success && !result.cancelled)
     {
         if (probe_nearby_source)
@@ -3132,7 +3154,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         {
             if (probe_nearby_source && !anchors.empty() && docking_expansions)
                 placed_grounding = check_placed_grounding();
-            if (placed_grounding != PlacedGrounding::may_reach_retained)
+            if (placed_grounding != PlacedGrounding::may_reach_start)
             {
                 try_retained_grounding_cut(result);
             }
@@ -3186,6 +3208,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
         docking_expansions -= occupied_takeoff_grounding;
         grounding_budget_exhausted = false;
+        bool free_source_disconnected = false;
         const auto try_held_takeoff = [&]
         {
             if (source_starts.size() != 1 || targets.size() != 1 || !docking_expansions)
@@ -3194,6 +3217,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             auto &target = *targets.front();
             if (withinSearchWindow(source.coord, target.coord, ROUTE_DIRECTION_SWITCH_DISTANCE))
                 return false;
+            if (protected_endpoint && !task.fanout && anchors.empty() &&
+                check_placed_grounding(&source) == PlacedGrounding::disconnected)
+            {
+                free_source_disconnected = true;
+                return false;
+            }
             const auto pins = pins_for(target);
             NodeMask available_pins;
             pins.for_each_set_bit([&](int pin)
@@ -3256,7 +3285,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 result = trace("source_short_detour", source_starts, source_prefixes,
                                false, {}, short_takeoff_hops);
         }
-        if (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled()))
+        if (!free_source_disconnected &&
+            (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled())))
             result = trace(immediate_source_only ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_only);
         result_starts = &source_starts;
