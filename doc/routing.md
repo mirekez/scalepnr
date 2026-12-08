@@ -198,6 +198,8 @@ try other branches or hand the connection to Moving destinations.
   Prove occupied Takeoff with its reserved Grounding allowance.
   For occupied Grounding, check direct JUMPs from retained DSTs across all
   compact entries before spending work on two-JUMP approaches.
+  If the placed sink's free component cannot reach a retained branch, skip
+  its free trace and prove any occupied Grounding or Takeoff separately.
   For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
   spans cannot reach Grounding range from any mapped driver output. Continue
   with the ordinary Forward pass.

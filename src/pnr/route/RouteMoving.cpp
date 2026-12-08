@@ -2917,10 +2917,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         auto &device = fpga::Device::current();
         auto index = router.backwardResolveIndex(sink_aim,
             std::max(device.size_width, device.size_height));
-        absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int, bool>> visited;
+        absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int>> visited;
         const size_t limit = std::min(docking_expansions, full_search_states_per_hop);
-        const bool may_cut_takeoff = !held_source && router.route_preemption_enabled &&
-            router.fanout_preemption_enabled && router.canCutRoutes();
         constexpr int margin = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE + held_route_overshoot_tiles;
         RoutePlacementBounds corridor{sink_aim, sink_aim};
         const auto include_in_corridor = [&](Coord at)
@@ -2951,7 +2949,6 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         std::string_view component_end = "exhausted";
         Coord component_tile{-1, -1};
         int component_node = -1;
-        bool ended_in_compact_probe = false;
         const auto record_component_end = [&](std::string_view why, const Tile &tile, int node)
         {
             component_end = why;
@@ -2960,22 +2957,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             return true;
         };
         // Identify the numeric node that made the component scan stop.
-        // Called by the component walk on a reachable start, a potential cut, or a search limit.
-        const auto is_retained_takeoff = [&](Tile &tile, int src)
-        {
-            if (!tile.cb_type)
-                return false;
-            tile.cb_type->ensureDerivedMasks();
-            return tile.cb_type->dsts_reaching_src.get(src).nodes.for_each_set_bit([&](int dst)
-            {
-                return retained_landings.contains({tile.coord.x, tile.coord.y, dst});
-            });
-        };
-        // Recognize a physical SRC that a retained branch can use for Takeoff.
-        // Called by walk() at a blocked physical entrance.
-        // Test the exact retained landing keys for the SRC's sparse DST candidates.
+        // Called by the component walk on a reachable start or a search limit.
         const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type,
-                              int node, bool compact_terminal) -> bool
+                              int node) -> bool
         {
             if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
                 return false;
@@ -2989,41 +2973,18 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     return record_component_end("held_driver", tile, node);
                 source_reachable = true;
             }
-            const bool occupied = congestionNodeMask(tile.cb, type).testBit(node);
-            // A busy compact Grounding starts its own cut check, even if the
-            // ordinary predecessor walk has already reached that DST.
-            const auto visit = std::tuple{&tile, type, node, compact_terminal && occupied};
-            if ((type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(visit))
-                return false;
-            const bool busy_node = !compact_terminal && occupied;
-            if (busy_node && (!may_cut_takeoff || (type != CB_NODE_DST && type != CB_NODE_SRC)))
+            const auto visit = std::tuple{&tile, type, node};
+            if (congestionNodeMask(tile.cb, type).testBit(node) ||
+                (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(visit))
                 return false;
             if (visited.size() >= limit || !routeSearchHasStackRoom() || stop_trace() ||
                 !RouteSearchBudget::enterSearch(&budget) || !InputRepairBudget::expand())
                 return record_component_end("search_limit", tile, node);
             visited.insert(visit);
             countRouteSearchExpansion(RouteSearchEngine::backward_join);
-            if (busy_node)
-            {
-                if (type == CB_NODE_SRC)
-                    return is_retained_takeoff(tile, node) &&
-                        record_component_end("occupied_src", tile, node);
-
-                // Let Takeoff validation check whether it can free both ends
-                // of this exact jump from a retained arrival.
-                bool retained_takeoff = false;
-                visitBackwardPhysicalSources(index, tile.coord, type, node,
-                    [&](Coord at, CBNodeNameType previous, int src)
-                    {
-                        if (!retained_takeoff && previous == CB_NODE_SRC)
-                            if (auto *source = device.getTile(at.x, at.y))
-                                retained_takeoff = is_retained_takeoff(*source, src);
-                    });
-                return retained_takeoff && record_component_end("occupied_dst", tile, node);
-            }
             if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
                     [&](CBNodeNameType previous, int from)
-                    { return self(self, tile, previous, from, false); }))
+                    { return self(self, tile, previous, from); }))
                 return true;
             bool reachable = false;
             visitBackwardPhysicalSources(index, tile.coord, type, node,
@@ -3041,40 +3002,28 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         return;
                     }
                     if (auto *source = device.getTile(at.x, at.y))
-                        reachable = self(self, *source, previous, from, false);
+                        reachable = self(self, *source, previous, from);
                 });
-            return reachable || (may_cut_takeoff && type == CB_NODE_SRC &&
-                is_retained_takeoff(tile, node) && record_component_end("retained_takeoff", tile, node));
+            return reachable;
         };
         // Record reachable driver LOCALs and stop at a retained DST or an incomplete proof.
-        // Called recursively and for each input LOCAL and compact Grounding DST below.
+        // Called recursively and for each input LOCAL below.
 
         const bool reachable_or_incomplete = std::ranges::any_of(targets, [&](Tile *tile)
         {
             return tile && tile->cb_type && pins_for(*tile).for_each_set_bit([&](int pin)
             {
-                if (!terminal_available(*tile, pin))
-                    return false;
-                if (walk(walk, *tile, CB_NODE_LOCAL, pin, false))
-                    return true;
-                // A normal trace may prove a Grounding cut at a compact terminal.
-                // Include every such DST as a root, even when its leases are busy.
-                return !held_source && router.route_preemption_enabled &&
-                    std::ranges::any_of(localSearchEntries(*tile->cb_type, pin), [&](const auto &entry)
-                    {
-                        ended_in_compact_probe = walk(walk, *tile, CB_NODE_DST, entry.dst, true);
-                        return ended_in_compact_probe;
-                    });
+                return terminal_available(*tile, pin) && walk(walk, *tile, CB_NODE_LOCAL, pin);
             });
         });
         docking_expansions -= visited.size();
         if (trace_grounding || routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
             std::cout << std::format(
                 "PLACED_GROUNDING_COMPONENT net=\"{}\" sink=({},{}) end={} at=({},{})/{} "
-                "states={} source_reachable={} held_source={} compact_probe={} "
+                "states={} source_reachable={} held_source={} "
                 "bounds=({},{})-({},{})\n",
                 task.net_name, sink_aim.x, sink_aim.y, component_end, component_tile.x, component_tile.y,
-                component_node, visited.size(), source_reachable, held_source != nullptr, ended_in_compact_probe,
+                component_node, visited.size(), source_reachable, held_source != nullptr,
                 corridor.minimum.x, corridor.minimum.y, corridor.maximum.x, corridor.maximum.y);
         if (reachable_or_incomplete || stop_trace() || RouteSearchBudget::expired(&budget))
             return PlacedGrounding::may_reach_start;
