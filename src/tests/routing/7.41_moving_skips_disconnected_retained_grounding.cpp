@@ -9,10 +9,11 @@ namespace routing_engines
 namespace
 {
 
-void checkRetainedGrounding(bool occupied_approach, bool compact_component = false)
+void checkRetainedGrounding(bool occupied_approach, bool compact_component = false,
+                            bool outside_corridor = false)
 {
     using namespace fpga;
-    Mesh mesh;
+    Mesh mesh(outside_corridor ? 30 : 10, 10);
     constexpr Coord driver{0, 4}, branch{2, 4}, sibling{2, 2}, sink{9, 4};
     constexpr Coord landing_approach{8, 4}, isolated_approach{9, 5};
     constexpr int first_joint = 36, relay_local = 70, second_joint = 37;
@@ -25,7 +26,7 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
     const auto trunk_task = mesh.task(*request.net, *request.from, other);
     const auto trunk = mesh.line({driver, branch, sibling});
 
-    mesh.jump(isolated_approach, sink, output_local, landing_node, 1, true);
+    const auto isolated_entry = mesh.jump(isolated_approach, sink, output_local, landing_node, 1, true);
     mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, first_joint);
     mesh.arc(sink, CB_NODE_JOINT, first_joint, CB_NODE_LOCAL, relay_local);
     mesh.arc(sink, CB_NODE_LOCAL, relay_local, CB_NODE_JOINT, second_joint);
@@ -36,6 +37,17 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
             mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, joint);
             mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
         }
+    if (outside_corridor)
+    {
+        constexpr Coord beyond_bounds{27, 5};
+        constexpr int remote_arrival = 77;
+        mesh.jump({15, 5}, isolated_approach, remote_arrival, remote_arrival);
+        mesh.jump({21, 5}, {15, 5}, remote_arrival, remote_arrival);
+        const auto long_approach = mesh.jump(beyond_bounds, {21, 5}, remote_arrival, remote_arrival);
+        mesh.arc(isolated_approach, CB_NODE_DST, remote_arrival, CB_NODE_SRC, isolated_entry.jump);
+        for (int joint = 100; joint < 2500; ++joint)
+            mesh.arc(beyond_bounds, CB_NODE_JOINT, joint, CB_NODE_SRC, long_approach.jump);
+    }
 
     std::optional<Transit> transit;
     Route proposed{trunk[0], trunk[1]};
@@ -106,7 +118,7 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
             "Moving did not preserve the expected Grounding and Repair ownership");
     mesh.audit();
 }
-// Check a closed Grounding component and a reachable occupied compact entry.
+// Check a closed Grounding component, including a remote decoy, and a reachable occupied entry.
 // Called by case741() for typed and compact disconnections and a Grounding preemption.
 
 } // namespace
@@ -115,6 +127,7 @@ void case741()
 {
     checkRetainedGrounding(false);
     checkRetainedGrounding(false, true);
+    checkRetainedGrounding(false, true, true);
     checkRetainedGrounding(true);
 }
 // Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.

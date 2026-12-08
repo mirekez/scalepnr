@@ -2921,8 +2921,46 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const size_t limit = std::min(docking_expansions, full_search_states_per_hop);
         const bool may_cut_takeoff = !held_source && router.route_preemption_enabled &&
             router.fanout_preemption_enabled && router.canCutRoutes();
+        constexpr int margin = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE + held_route_overshoot_tiles;
+        RoutePlacementBounds corridor{sink_aim, sink_aim};
+        const auto include_in_corridor = [&](Coord at)
+        {
+            corridor.minimum.x = std::min(corridor.minimum.x, at.x);
+            corridor.minimum.y = std::min(corridor.minimum.y, at.y);
+            corridor.maximum.x = std::max(corridor.maximum.x, at.x);
+            corridor.maximum.y = std::max(corridor.maximum.y, at.y);
+        };
+        // Enclose each endpoint that a fixed placement trace can use.
+        // Called for the placed input Crossbars and eligible retained or driver starts.
+        if (held_source)
+            include_in_corridor(held_source->coord);
+        else
+        {
+            for (const Tile *target : targets)
+                if (target && target->cb_type)
+                    include_in_corridor(target->coord);
+            for (const auto &start : anchors)
+                include_in_corridor(std::get<0>(start)->coord);
+            for (const auto &start : source_starts)
+                include_in_corridor(std::get<0>(start)->coord);
+        }
+        corridor.minimum = corridor.minimum - Coord{margin, margin};
+        corridor.maximum = corridor.maximum + Coord{margin, margin};
         RouteSearchBudget budget{"placedGroundingComponent"};
         bool source_reachable = false;
+        std::string_view component_end = "exhausted";
+        Coord component_tile{-1, -1};
+        int component_node = -1;
+        bool ended_in_compact_probe = false;
+        const auto record_component_end = [&](std::string_view why, const Tile &tile, int node)
+        {
+            component_end = why;
+            component_tile = tile.coord;
+            component_node = node;
+            return true;
+        };
+        // Identify the numeric node that made the component scan stop.
+        // Called by the component walk on a reachable start, a potential cut, or a search limit.
         const auto is_retained_takeoff = [&](Tile &tile, int src)
         {
             if (!tile.cb_type)
@@ -2942,13 +2980,13 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
                 return false;
             if (type == CB_NODE_DST && retained_landings.contains({tile.coord.x, tile.coord.y, node}))
-                return true;
+                return record_component_end("retained_dst", tile, node);
             if (type == CB_NODE_LOCAL &&
                 std::ranges::find(source_starts, RouteStartNodes::value_type{&tile, node, type}) !=
                     source_starts.end())
             {
                 if (held_source)
-                    return true;
+                    return record_component_end("held_driver", tile, node);
                 source_reachable = true;
             }
             const bool occupied = congestionNodeMask(tile.cb, type).testBit(node);
@@ -2962,13 +3000,14 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 return false;
             if (visited.size() >= limit || !routeSearchHasStackRoom() || stop_trace() ||
                 !RouteSearchBudget::enterSearch(&budget) || !InputRepairBudget::expand())
-                return true;
+                return record_component_end("search_limit", tile, node);
             visited.insert(visit);
             countRouteSearchExpansion(RouteSearchEngine::backward_join);
             if (busy_node)
             {
                 if (type == CB_NODE_SRC)
-                    return is_retained_takeoff(tile, node);
+                    return is_retained_takeoff(tile, node) &&
+                        record_component_end("occupied_src", tile, node);
 
                 // Let Takeoff validation check whether it can free both ends
                 // of this exact jump from a retained arrival.
@@ -2980,7 +3019,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                             if (auto *source = device.getTile(at.x, at.y))
                                 retained_takeoff = is_retained_takeoff(*source, src);
                     });
-                return retained_takeoff;
+                return retained_takeoff && record_component_end("occupied_dst", tile, node);
             }
             if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
                     [&](CBNodeNameType previous, int from)
@@ -2994,18 +3033,18 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                         return;
                     // Include the direction switch and all overshoot that a
                     // Forward Grounding or held Backward Takeoff can use.
-                    constexpr int margin = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE + held_route_overshoot_tiles;
-                    if (held_source && jumpOvershootsTarget(held_source->coord, at, sink_aim, margin))
+                    if (!corridor.contains(at))
                     {
                         // A dedicated LOCAL outside the JUMP corridor leaves this proof inconclusive.
-                        reachable = previous != CB_NODE_SRC;
+                        reachable = previous != CB_NODE_SRC &&
+                            record_component_end("local_outside_corridor", tile, node);
                         return;
                     }
                     if (auto *source = device.getTile(at.x, at.y))
                         reachable = self(self, *source, previous, from, false);
                 });
             return reachable || (may_cut_takeoff && type == CB_NODE_SRC &&
-                                 is_retained_takeoff(tile, node));
+                is_retained_takeoff(tile, node) && record_component_end("retained_takeoff", tile, node));
         };
         // Record reachable driver LOCALs and stop at a retained DST or an incomplete proof.
         // Called recursively and for each input LOCAL and compact Grounding DST below.
@@ -3022,10 +3061,21 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                 // Include every such DST as a root, even when its leases are busy.
                 return !held_source && router.route_preemption_enabled &&
                     std::ranges::any_of(localSearchEntries(*tile->cb_type, pin), [&](const auto &entry)
-                    { return walk(walk, *tile, CB_NODE_DST, entry.dst, true); });
+                    {
+                        ended_in_compact_probe = walk(walk, *tile, CB_NODE_DST, entry.dst, true);
+                        return ended_in_compact_probe;
+                    });
             });
         });
         docking_expansions -= visited.size();
+        if (trace_grounding || routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+            std::cout << std::format(
+                "PLACED_GROUNDING_COMPONENT net=\"{}\" sink=({},{}) end={} at=({},{})/{} "
+                "states={} source_reachable={} held_source={} compact_probe={} "
+                "bounds=({},{})-({},{})\n",
+                task.net_name, sink_aim.x, sink_aim.y, component_end, component_tile.x, component_tile.y,
+                component_node, visited.size(), source_reachable, held_source != nullptr, ended_in_compact_probe,
+                corridor.minimum.x, corridor.minimum.y, corridor.maximum.x, corridor.maximum.y);
         if (reachable_or_incomplete || stop_trace() || RouteSearchBudget::expired(&budget))
             return PlacedGrounding::may_reach_start;
         if (held_source)
@@ -3045,7 +3095,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             task.net_name));
         return PlacedGrounding::disconnected;
     };
-    // Classify retained branches or a protected driver using the live sink component.
+    // Check the sink component within the JUMP bounds of the available placed endpoints.
     // Called before the retained Fanout trace and the placed Takeoff to a held sink.
 
     const auto gather_source_starts = [&]

@@ -963,6 +963,9 @@ When a placed Fanout has nearby and remote retained arrivals, try the
 Forward suffix before the deep backward search for remote arrivals. Keep
 part of the existing Grounding allowance for that remote search if the
 Forward attempt fails.
+The placed Grounding precheck follows JUMPs inside the bounds of the
+available endpoints. A dedicated LOCAL connection outside those bounds
+leaves reachability inconclusive.
 
 ## Constant Routing
 
