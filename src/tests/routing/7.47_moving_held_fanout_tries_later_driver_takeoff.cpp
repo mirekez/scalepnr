@@ -5,13 +5,13 @@
 namespace routing_engines
 {
 
-static void checkForwardWorkForLaterTakeoff()
+static void checkForwardWorkForLaterTakeoff(bool shared_takeoff)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(30, 12);
-    constexpr Coord source{4, 3}, sibling{4, 1}, sink{24, 9};
-    constexpr int decoy_a = 90, decoy_b = 91;
+    constexpr Coord source{4, 3}, sibling{4, 1}, takeoff{4, 4}, sink{24, 9};
+    constexpr int decoy_a = 90, decoy_b = 91, decoy_c = 92;
     auto task = connection(mesh, source, sink);
     task.fanout = true;
     task.from->outline.fixed = task.to->outline.fixed = true;
@@ -19,23 +19,30 @@ static void checkForwardWorkForLaterTakeoff()
     mesh.net(*task.from, "O", other, "I0", "request");
     const auto trunk_task = mesh.task(*task.net, *task.from, other);
     const auto trunk = mesh.line({source, sibling});
-    const auto expected = mesh.line({source, {4, 4}, {10, 5}, {16, 6}, {22, 7}, sink});
+    const auto expected = mesh.line({source, takeoff, {10, 5}, {16, 6}, {22, 7}, sink},
+                                    output_local, input_local, shared_takeoff ? 1 : 0);
 
-    constexpr std::array corridor{
+    std::array corridor{
         Coord{5, 3}, Coord{6, 3}, Coord{7, 3}, Coord{8, 3}, Coord{9, 3},
         Coord{10, 3}, Coord{11, 3}, Coord{12, 3}, Coord{13, 3}, Coord{14, 3},
         Coord{15, 3}, Coord{16, 3}, Coord{17, 3}, Coord{18, 3}, Coord{19, 3},
         Coord{20, 3}, Coord{21, 3}, Coord{22, 3}, Coord{23, 3}, Coord{24, 3},
     };
-    mesh.jump(source, corridor.front(), output_local, decoy_a, 0, true);
+    if (shared_takeoff)
+        for (auto &tile : corridor)
+            tile = tile + Coord{5, 2};
+    mesh.jump(shared_takeoff ? takeoff : source, corridor.front(),
+              shared_takeoff ? landing_node : output_local, decoy_a, 0, !shared_takeoff);
     for (size_t i = 1; i < corridor.size(); ++i)
-        for (int entry : {decoy_a, decoy_b})
+        for (int entry : {decoy_a, decoy_b, decoy_c})
         {
             mesh.jump(corridor[i - 1], corridor[i], entry, decoy_a);
             mesh.jump(corridor[i - 1], corridor[i], entry, decoy_b, 1);
+            mesh.jump(corridor[i - 1], corridor[i], entry, decoy_c, 2);
         }
     mesh.arc(corridor.back(), CB_NODE_DST, decoy_a, CB_NODE_LOCAL, 181);
     mesh.arc(corridor.back(), CB_NODE_DST, decoy_b, CB_NODE_LOCAL, 182);
+    mesh.arc(corridor.back(), CB_NODE_DST, decoy_c, CB_NODE_LOCAL, 183);
     mesh.finalize();
     mesh.store(trunk_task, trunk);
 
@@ -56,8 +63,8 @@ static void checkForwardWorkForLaterTakeoff()
     mesh.audit();
 }
 // Finish a shallow driver route before a deep search of the dead first landing.
-// Called by case747() with a long direct corridor and a five-JUMP Takeoff.
-// Two physical lanes per Tile create different paths at the same angle.
+// Called by case747() with competing routes that leave the driver or its first arrival.
+// Different physical lanes create distinct paths at the same angle.
 
 static void checkGroundingWorkForLaterTakeoff()
 {
@@ -160,7 +167,8 @@ static void checkShortRouteThroughSharedTakeoff()
 
 void case747()
 {
-    checkForwardWorkForLaterTakeoff();
+    checkForwardWorkForLaterTakeoff(false);
+    checkForwardWorkForLaterTakeoff(true);
     checkGroundingWorkForLaterTakeoff();
     checkShortRouteThroughSharedTakeoff();
 }

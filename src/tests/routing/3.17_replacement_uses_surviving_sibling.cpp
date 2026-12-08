@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-void case317()
+static void checkSurvivingSibling(bool add_long_retained_route)
 {
     using namespace fpga;
     Mesh mesh;
@@ -35,6 +35,16 @@ void case317()
     surviving.push_back(mesh.jump(sibling_relay, sibling_sink, sibling_dst));
     mesh.ground(surviving, sibling_sink, landing_node);
 
+    if (add_long_retained_route)
+    {
+        const auto detour = mesh.line({original_relay, {6, 5}, {5, 5}, {4, 5}, {4, 4},
+                                       {4, 3}, {5, 3}, {6, 3}, {7, 3}, sink},
+                                      landing_node, secondary_local);
+        // The first hop of mesh.line() starts at a LOCAL. This detour starts
+        // from the arrival that the displaced branch already owns.
+        mesh.arc(original_relay, CB_NODE_DST, landing_node, CB_NODE_SRC, detour[1].jump);
+    }
+
     mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I0", 7}].setBit(background_input);
     mesh.finalize();
     mesh.store(victim, original);
@@ -62,6 +72,14 @@ void case317()
     mesh.audit();
 }
 // Verify that a sibling can supply a live prefix and later transfer its leases to the replacement.
+// Called by case317() with and without a longer route from the displaced branch's own prefix.
+
+void case317()
+{
+    checkSurvivingSibling(false);
+    checkSurvivingSibling(true);
+}
+// Require the short sibling route with both exclusive and competing replacement paths.
 // Called by runRoutingEngineRegression() for 3.17_replacement_uses_surviving_sibling.
 
 } // namespace routing_engines

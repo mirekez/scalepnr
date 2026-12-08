@@ -4914,7 +4914,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 // Try each retained origin at the given depth and keep its complete replacement.
                 // Called by the short and normal replacement passes in replacePreemptionVictims().
                 // Each retained origin must preserve its own exact prefix.
-                const auto try_sibling_origins = [&]()
+                const auto try_sibling_origins = [&](size_t max_hops)
                 {
                     for (size_t sibling_index = 0; !stopped() && sibling_index < victim.net->routes.size();
                          ++sibling_index)
@@ -4945,7 +4945,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             ++tried_prefixes;
                             proof.route.assign(sibling_route->begin(), sibling_route->begin() + size);
                             if (!proveReplacementSuffix(router, start, last, binding, released, reserved,
-                                                        sibling_distances, proof.route, stopped))
+                                                        sibling_distances, proof.route, stopped, max_hops))
                                 continue;
                             for (auto &wire : std::span(proof.route).first(size))
                             {
@@ -4961,7 +4961,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                     return false;
                 };
                 // Prove a replacement from a surviving sibling of the same physical driver.
-                // Called after checking the victim's own retained origins in replacePreemptionVictims().
+                // Called at both depths after checking the victim's own origins at that depth.
                 constexpr size_t short_replacement_hops = 8;
                 constexpr size_t full_replacement_hops = std::numeric_limits<size_t>::max();
                 const auto try_wider_corridor = [&]
@@ -4976,8 +4976,9 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 // Called after the ordinary replacement paths in replacePreemptionVictims().
                 if (!std::ranges::any_of(proved, share) &&
                     !(keep > 1 && try_retained_origins(short_replacement_hops)) &&
+                    !try_sibling_origins(short_replacement_hops) &&
                     !try_retained_origins(full_replacement_hops) &&
-                    !try_sibling_origins() && !try_wider_corridor())
+                    !try_sibling_origins(full_replacement_hops) && !try_wider_corridor())
                 {
                     if (diagnose)
                         PNR_LOG1("ROUT", "PREEMPTION_VICTIM_REJECT route='{}'"

@@ -249,6 +249,7 @@ struct TraceRouteForward::FirstJumpWork
     size_t limit;
     TakeoffGroundingBudget *grounding;
     absl::flat_hash_map<std::tuple<int, const fpga::Tile *, int>, Landing> spent;
+    bool share_arrival_work = false;
 };
 
 bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
@@ -350,6 +351,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         const size_t short_depth = std::min(limit, short_placement_hops);
         first_jumps.limit = short_depth > first_placed_hops
             ? std::max<size_t>(1, short_landing_work / 2) : short_landing_work;
+        first_jumps.share_arrival_work = true;
         bool placed_probe_cutoff = false;
         trace_root(std::min(short_depth, first_placed_hops), placed_probe_cutoff);
         if (!success && !cancelled && short_depth > first_placed_hops)
@@ -357,6 +359,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
             first_jumps.limit = short_landing_work;
             trace_root(short_depth, placed_probe_cutoff);
         }
+        first_jumps.share_arrival_work = false;
         first_jumps.limit = full_landing_work;
     }
     if (short_takeoff && !success && cutoff && !cancelled && join_incoming &&
@@ -419,7 +422,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                              RouteSearchBudget *net_budget, size_t depth_limit, size_t expansion_end,
                              bool &cutoff, bool terminal_only, FirstJumpWork *first_jump_work,
                              const RoutePlacementBounds *placement_bounds,
-                             const TakeoffDistances *takeoff_distances)
+                             const TakeoffDistances *takeoff_distances, bool share_direct_work)
 {
     if (!routeSearchHasStackRoom())
         return false;
@@ -566,7 +569,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
         diagnostic->busy_exits(cursor, tile, masks.sources, -1, *this);
     auto *placement_budget = docking->sink_probe_runs_nested_work ? net_budget : nullptr;
     const auto follow_jump = [&](int src, const CrossbarPath *path, size_t limit, bool &pass_cutoff,
-                                 bool exact_join_only = false)
+                                 size_t branch_end, bool exact_join_only = false)
     {
         const bool marked = markedForTransit(tile, src);
         if (marked && !canFinishJump(tile, src, aim, placement_budget))
@@ -591,7 +594,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
         fpga::TileJumpTarget target;
         const bool needs_mapped_landing =
             only_mapped_landing || (docking->require_mapped_last_landing && depth == limit);
-        while (!stopped() && fpga::Device::current().nextJumpTarget(tile, src, landings, target))
+        while (!stopped() && (branch_end == expansion_end || expansions_used < branch_end) &&
+               fpga::Device::current().nextJumpTarget(tile, src, landings, target))
         {
             if (exact_join_only && (target.tile != join_tile || target.dst_node != join_dst))
                 continue;
@@ -714,8 +718,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             const size_t jump_start = expansions_used;
             const size_t jump_end = landing_work
                 ? jump_start + std::min(first_jump_work->limit - landing_work->expanded,
-                                        expansion_end - jump_start)
-                : expansion_end;
+                                        branch_end - jump_start)
+                : branch_end;
             bool jump_cutoff = false;
             // Alternative JOINT chains to the same landing use the same Grounding allowance.
             if (grounding)
@@ -727,7 +731,8 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                             target.tile == &tile ? same_tile_depth + 1 : 1,
                             net_budget, limit, jump_end, jump_cutoff,
                             terminal_only || marked || only_mapped_landing,
-                            nullptr, placement_bounds ? &landing_bounds : nullptr, takeoff_distances);
+                            nullptr, placement_bounds ? &landing_bounds : nullptr, takeoff_distances,
+                            first_jump_work && first_jump_work->share_arrival_work);
             });
             if (grounding)
                 grounding->remaining = nullptr;
@@ -744,6 +749,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
                     << " limit=" << first_jump_work->limit << '\n';
             fragments.resize(path_begin);
         }
+        pass_cutoff |= branch_end < expansion_end && expansions_used == branch_end;
         if (!stopped() && !exact_join_only)
             recordDeadend(tile, src, depth, cursor);
         return stopped();
@@ -753,7 +759,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
 
     if (type == fpga::CB_NODE_SRC)
     {
-        if (!stopped() && follow_jump(arrival, nullptr, depth_limit, cutoff))
+        if (!stopped() && follow_jump(arrival, nullptr, depth_limit, cutoff, expansion_end))
             return success;
     }
     else
@@ -763,13 +769,25 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
         for (bool exact_join_only = exact_first;; exact_join_only = false)
         {
             FastSearchCursor direct;
+            const auto sources = masks.sources & ~tile.cb.src_busy.nodes &
+                                 ~(root ? root_exclusions : empty_mask);
+            auto untried = sources;
             while (!stopped())
             {
-                const int src = fastSearch(*tile.cb_type, angle, direct,
-                    masks.sources & ~tile.cb.src_busy.nodes & ~(root ? root_exclusions : empty_mask));
+                const int src = fastSearch(*tile.cb_type, angle, direct, sources);
                 if (src < 0)
                     break;
-                if (follow_jump(src, nullptr, depth_limit, cutoff, exact_join_only))
+                size_t branch_end = expansion_end;
+                if (share_direct_work)
+                {
+                    untried.clearBit(src);
+                    const size_t remaining = expansion_end - expansions_used;
+                    // Leave some of this arrival's shallow allowance for later direct exits.
+                    if (untried != empty_mask)
+                        branch_end = expansions_used + std::min(remaining,
+                            std::max(remaining / 2, depth_limit - depth + 1));
+                }
+                if (follow_jump(src, nullptr, depth_limit, cutoff, branch_end, exact_join_only))
                     return success;
             }
             if (!exact_join_only)
@@ -806,7 +824,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             {
                 const size_t states_before_jump = queued;
                 const size_t reentries_before_jump = join_tile ? reentries_here() : 0;
-                const bool finished = follow_jump(src, path, limit, pass_cutoff);
+                const bool finished = follow_jump(src, path, limit, pass_cutoff, expansion_end);
                 // The JOINT chain cannot change which physical landings a SRC reaches.
                 // A different chain only helps once a landing enters the search.
                 retry_bridge = queued != states_before_jump &&
@@ -835,7 +853,7 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
     cancelled = cancelled || RouteSearchBudget::timedOut(net_budget);
     return success;
 }
-// Trace angle-ranked exits while accounting for Moving packing checks separately from routing work.
+// Trace angle-ranked exits, sharing shallow work at the first arrival and timing Moving packing separately.
 // Called by TraceRouteForward::run() and recursively by TraceRouteForward::next().
 
 // Ask the caller for bounded Grounding from a reached endpoint-window candidate.

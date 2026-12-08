@@ -137,6 +137,9 @@ already reached by the first direction.
   tries up to three JUMPs, then up to eight, then its deeper pass. The passes
   keep the same angle order and share the root's state and time allowance
   and each first landing's state allowance.
+  The shallow probe from a placed driver also shares work among the direct
+  exits from each first arrival. It keeps their angle order and limits each
+  early exit before it can consume the arrival's entire allowance.
   An unbound Fanout already
   scheduled in Moving destinations follows that queue when only its
   driver moves. A failed ordinary connection
@@ -1003,9 +1006,10 @@ of the retained origins within the existing overshoot limit. A leased
 predecessor records a distance for a retained origin on that node and stops
 the reverse walk there. The forward proof still checks its exact origin,
 leases, and path before publishing a replacement.
-If the displaced path cannot reach its input from its retained prefix, try
-arrivals on surviving branches from the same output. The replacement shares
-the source-connected prefix of that branch and owns its new suffix.
+Check short routes from the displaced path's retained prefix and from
+surviving branches of the same output before searching deeper from either.
+A replacement that uses a surviving branch shares its source-connected
+prefix and owns its new suffix.
 A proved replacement from an earlier retained prefix can feed both logical
 inputs when they share the same physical input, driver and preceding route.
 
