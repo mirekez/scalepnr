@@ -55,6 +55,7 @@ void case51();
 void case52();
 void case53();
 void case54();
+void case55();
 void case70();
 void case71();
 void case72();
@@ -162,6 +163,7 @@ void case838();
 void case839();
 void case840();
 void case841();
+void case842();
 void case91();
 void case92();
 void case101();
@@ -231,6 +233,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.2_preemption_bounds_replacement_path_depth", case52},
         Test{"5.3_preemption_preserves_typed_first_jump", case53},
         Test{"5.4_preemption_retries_wider_retained_suffix", case54},
+        Test{"5.5_fanout_checks_free_return_before_grounding_cut", case55},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},
@@ -338,6 +341,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.39_moving_held_route_retries_seven_tile_overshoot", case839},
         Test{"8.40_moving_trunks_bounds_local_grounding", case840},
         Test{"8.41_moving_keeps_enclosing_trunk_sink", case841},
+        Test{"8.42_moving_grounds_from_placed_driver_without_jump", case842},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

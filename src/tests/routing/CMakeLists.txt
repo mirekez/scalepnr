@@ -49,6 +49,7 @@ set(routing_engine_cases
     5.2_preemption_bounds_replacement_path_depth
     5.3_preemption_preserves_typed_first_jump
     5.4_preemption_retries_wider_retained_suffix
+    5.5_fanout_checks_free_return_before_grounding_cut
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
@@ -156,6 +157,7 @@ set(routing_engine_cases
     8.39_moving_held_route_retries_seven_tile_overshoot
     8.40_moving_trunks_bounds_local_grounding
     8.41_moving_keeps_enclosing_trunk_sink
+    8.42_moving_grounds_from_placed_driver_without_jump
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

@@ -21,6 +21,12 @@ already reached by the first direction.
 
 `RouteFanouts.cpp` owns Fanout seed tracking, branch selection, branch retries, and reuse of completed sink inputs. `RouteDesign.cpp` dispatches the routing stages.
 
+When a retained DST is already on the sink Crossbar but its immediate
+Grounding needs occupied JOINTs, Fanouts checks for a free return to the
+Crossbar before preemption. It tries five Tiles of overshoot and retries
+within seven if the first pass encountered an eligible JUMP there. Both
+passes share up to 8,000 states from the existing Grounding allowance.
+
 ### Routing engines
 
 - **Forward**. Start at the mapped driver LOCAL or a source-connected
@@ -92,8 +98,10 @@ already reached by the first direction.
   enclosing move's retries. The enclosing move finishes those connections
   before it can report success. An input may use a completed
   sibling's Grounding and lease a different LOCAL on the same Crossbar.
-  Moving Trunks also checks driver placements on the sink Crossbar for
-  a free path from the output LOCAL to the input LOCAL before preemption.
+  Moving Trunks checks the existing driver placement for a free path from
+  the output LOCAL to the input LOCAL on the sink Crossbar before tracing
+  any JUMPs. It checks alternative driver positions for a local path
+  before preemption.
   When an enclosing move holds a sink within five Tiles of its mapped driver,
   a free first JUMP can land one Tile beyond the overshoot limit if one free
   return JUMP reaches the sink Crossbar and Grounding completes there.
