@@ -81,8 +81,12 @@ already reached by the first direction.
   scan allowance. A fixed driver can use up to 8,000 states for this pass.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. A driver with a completed
-  tree first tries the new connection from its current placement. When the
-  driver can relocate, the placed probe allows up to 4,000 states for free
+  tree first tries the new connection from its current placement. When a new
+  remote trunk has one output LOCAL and one sink Crossbar and its Forward
+  trace fails, try a bounded free Backward proof before occupied Takeoff.
+  Use seven-Tile bounds for this proof when a free direct Takeoff is outside
+  the ordinary five-Tile bounds and inside seven. When the driver can relocate,
+  the placed probe allows up to 4,000 states for free
   Grounding and 4,000 for occupied Grounding. The relocation pass selects a
   placement and releases its trial path. A fresh search routes the selected
   fixed endpoint. The fixed sink trace uses at most the hop count already
