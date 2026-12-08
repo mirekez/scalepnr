@@ -8098,10 +8098,13 @@ bool RouteDesign::routeWithDriverMoving(
     {
         bool moved_driver = false;
         MovedRouteConnections connections;
+        const auto placement_search = fixed_endpoints ? DriverPlacementSearch::held_endpoints
+            : try_held_takeoff ? DriverPlacementSearch::current_site_probe
+                               : DriverPlacementSearch::relocation_allowed;
         completed = driverMoving(
             task, fail_reason, released_prefixes, &moved_driver, candidate_retryable,
             sink_move, connections, recursive_input_failure,
-            allow_sink_move && !try_held_takeoff, fixed_endpoints || try_held_takeoff);
+            allow_sink_move && !try_held_takeoff, placement_search);
         if (try_held_takeoff)
         {
             // A new branch can reach the placed driver without disturbing its existing tree.
@@ -8247,7 +8250,7 @@ bool RouteDesign::routeWithDriverMoving(
             appendUniqueRouteTask(*moved_tasks, output);
     return true;
 }
-// Route backward from Grounding and finish connections left by nested endpoint moves.
+// Try the existing Takeoff of a driver with a completed tree, then finish any required endpoint moves.
 // Called by RouteDesign::moveUnfinishedTrunk(), moveInputSources(), rerouteMovedOutputs(),
 // moveUnfinishedDestinationImpl(), routeMovingConnections() and routeTaskOrFail().
 
@@ -8620,8 +8623,9 @@ bool RouteDesign::driverMoving(
     std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
     bool *candidate_retryable, TrunkSinkMove &sink_move,
     MovedRouteConnections &connections, const std::string &recursive_input_failure,
-    bool allow_sink_move, bool fixed_endpoints)
+    bool allow_sink_move, DriverPlacementSearch placement_search)
 {
+    const bool fixed_endpoints = placement_search != DriverPlacementSearch::relocation_allowed;
     if (route_stage_failed)
         return false;
     TaskCongestionDiagnostic diagnostic(*this, task, __func__);
@@ -8846,12 +8850,21 @@ bool RouteDesign::driverMoving(
                     return fail(invalid);
             }
         }
-        const bool keep_driver_placement =
-            !reconnect_driver_inputs || enclosingMoveUsesPlacementFrom(*this, cluster);
-        const bool fixed_driver = keep_driver_placement || std::ranges::any_of(cluster, [](const rtl::Inst *member)
+        const bool probe_existing_site = placement_search == DriverPlacementSearch::current_site_probe;
+        const bool required_by_enclosing_move = (reconnect_driver_inputs || probe_existing_site) &&
+                                                enclosingMoveUsesPlacementFrom(*this, cluster);
+        const bool keep_driver_placement = !reconnect_driver_inputs || required_by_enclosing_move;
+        const bool fixed_cluster_member = std::ranges::any_of(cluster, [](const rtl::Inst *member)
         {
             return member->outline.fixed;
         });
+        const bool fixed_driver = keep_driver_placement || fixed_cluster_member;
+        if (probe_existing_site && !active_driver && !fixed_io_driver &&
+            !required_by_enclosing_move && !fixed_cluster_member)
+        {
+            placement_scan.free = std::min(placement_scan.free, initial_moving_placement_states);
+            placement_scan.occupied = std::min(placement_scan.occupied, initial_moving_placement_states);
+        }
         const bool held_placement = fixed_endpoints || (fixed_driver && !can_move_sink);
         const auto stop_backward = [&]
         {
@@ -10776,7 +10789,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward to a driver Takeoff and give a mapped driver bounded work before the deep scan.
+// Trace backward to a driver Takeoff and limit the initial Grounding probe when relocation is available.
 // Called by RouteDesign::routeWithDriverMoving().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

@@ -81,8 +81,10 @@ already reached by the first direction.
   scan allowance. A fixed driver can use up to 8,000 states for this pass.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. A driver with a completed
-  tree first tries the new connection from its current placement. The relocation
-  pass selects a placement and releases its trial path. A fresh search routes the selected
+  tree first tries the new connection from its current placement. When the
+  driver can relocate, the placed probe allows up to 4,000 states for free
+  Grounding and 4,000 for occupied Grounding. The relocation pass selects a
+  placement and releases its trial path. A fresh search routes the selected
   fixed endpoint. The fixed sink trace uses at most the hop count already
   proved during placement. Reconnect other connections affected by the relocation
   through recursive calls before returning. If a nested attempt leaves a cell

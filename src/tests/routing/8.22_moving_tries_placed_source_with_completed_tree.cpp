@@ -3,6 +3,59 @@
 namespace routing_engines
 {
 
+static void checkCurrentPlacementBeforeRelocation()
+{
+    using namespace fpga;
+    Mesh mesh(18, 10);
+    constexpr Coord original{2, 4}, sink{14, 4}, new_driver{13, 6}, sibling_sink{2, 1};
+    constexpr int blocked = 32, direct = 70, sibling_dst = 73, transit = 90, lanes = 6;
+    auto &driver = mesh.cell(original, "fanout_driver", {{"O", true}}, true);
+    auto &receiver = mesh.cell(sink, "held_receiver", {{"I0", false}}, true);
+    auto &sibling = mesh.cell(sibling_sink, "existing_receiver", {{"I0", false}});
+    receiver.outline.fixed = true;
+    auto &signal = mesh.net(driver, "O", receiver, "I0", "driver_with_tree");
+    mesh.net(driver, "O", sibling, "I0", "driver_with_tree");
+    auto request = mesh.task(signal, driver, receiver);
+    auto incumbent = mesh.task(signal, driver, sibling);
+    mesh.packable(new_driver);
+
+    for (int x = 8; x < 13; ++x)
+        for (int from = 0; from < lanes; ++from)
+            for (int to = 0; to < lanes; ++to)
+                mesh.jump({x, 4}, {x + 1, 4}, transit + from, transit + to, to);
+    for (int from = 0; from < lanes; ++from)
+        mesh.jump({13, 4}, sink, transit + from, blocked);
+    mesh.arc(sink, CB_NODE_DST, blocked, CB_NODE_LOCAL, input_local);
+
+    const auto old_branch = mesh.line({original, sibling_sink}, output_local, input_local, 7);
+    Route requested{mesh.pin(new_driver, output_local, true),
+                    mesh.jump(new_driver, sink, output_local, direct, 8, true)};
+    mesh.ground(requested, sink, direct);
+    Route reconnected{mesh.pin(new_driver, output_local, true),
+                      mesh.jump(new_driver, {7, 4}, output_local, sibling_dst, 9, true),
+                      mesh.jump({7, 4}, sibling_sink, sibling_dst, sibling_dst, 9)};
+    mesh.ground(reconnected, sibling_sink, sibling_dst);
+    mesh.finalize();
+    mesh.store(incumbent, old_branch);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    const auto before = work(Engine::moving_trunk);
+    pnr::RouteDesign::MovingConnectionFailure parent;
+    std::string reason;
+    const bool connected = router.routeWithDriverMoving(request, nullptr, &reason, nullptr,
+                                                        nullptr, nullptr, &parent);
+    require(connected && driver.coord == new_driver, "Moving did not reach the short relocation: " + reason);
+    const auto expanded = work(Engine::moving_trunk) - before;
+    require(expanded < 18000, "the held preview delayed relocation by " + std::to_string(expanded) + " states");
+    expectPath(mesh.route(request), requested);
+    expectPath(mesh.route(incumbent), reconnected);
+    require(router.pending_route_todo.empty(), "Moving left a prior Fanout unfinished");
+    mesh.audit();
+}
+// Limit the initial proof at a movable driver with a completed Fanout before finding a new Takeoff.
+// Called by case822() to exercise relocation while preserving the driver's completed output.
+
 void case822()
 {
     using namespace fpga;
@@ -34,6 +87,7 @@ void case822()
     expectPath(mesh.route(task), requested_route);
     expectPath(mesh.route(existing_task), existing_route);
     mesh.audit();
+    checkCurrentPlacementBeforeRelocation();
 }
 // Route from the current placement before searching for a new place for a driver with a completed tree.
 // Called by runRoutingEngineRegression() for 8.22_moving_tries_placed_source_with_completed_tree.
