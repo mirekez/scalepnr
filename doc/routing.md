@@ -49,6 +49,8 @@ already reached by the first direction.
   leases and the same overshoot bounds in both directions. Skip an arrival when its
   remaining JUMPs exceed the current depth limit. Charge this work to the
   same Takeoff allowance and keep enough states for the forward search.
+  When the next depth exceeds three JUMPs, give a three-JUMP Takeoff a
+  bounded pass before the deeper trace. The pass shares the root allowance.
   Occupied Takeoff keeps every reached Tile inside the same driver-to-anchor bounds.
   Grounding and Takeoff check packed input reservations and numeric leases.
   Reverse transit checks a blocked DST once for a given SRC. Other JOINT
@@ -123,9 +125,6 @@ already reached by the first direction.
   Alternate JOINT paths to the same first landing use its one share of
   Grounding work.
   Check placed Takeoffs through four JUMPs before the eight-JUMP pass.
-  A protected Fanout can use the bounded Backward Takeoff before deep
-  Forward tracing, including during a nested Moving Trunk. When a free JUMP
-  exceeds five Tiles of overshoot and fits seven, retry within the same allowance.
   Both passes share the first landing's allowance.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
@@ -133,6 +132,9 @@ already reached by the first direction.
   With a remote sink held by an enclosing move, a single mapped driver
   LOCAL and one sink Crossbar, try a Backward Takeoff before the long Forward
   detour. Charge the proof to the placed connection's Grounding allowance.
+  This also applies to a protected Fanout during a nested Moving Trunk.
+  When a free JUMP exceeds five Tiles of overshoot and fits seven, retry
+  within the same allowance.
   For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
   spans cannot reach Grounding range from any mapped driver output. Continue
   with the ordinary Forward pass.
