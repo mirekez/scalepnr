@@ -9570,7 +9570,7 @@ bool RouteDesign::driverMoving(
                     };
                     const RouteOvershoot overshoot{
                         .tiles = wider_held_route ? held_route_overshoot_tiles : route_overshoot_tiles,
-                        .wider_landing_seen = held_placement && !wider_held_route
+                        .wider_landing_seen = (held_placement || placed_only) && !wider_held_route
                             ? &wider_landing_seen : nullptr,
                         .held_sink = wider_held_route ? std::optional{target_tile->coord} : std::nullopt,
                         .bound_local_grounding = bound_local_grounding};
@@ -9645,18 +9645,21 @@ bool RouteDesign::driverMoving(
                 const size_t occupied_takeoff_reserve = held_placement && route_preemption_enabled && !blocked_current
                     ? held_takeoff_work_left / 2 : 0;
                 held_takeoff_work_left -= occupied_takeoff_reserve;
-                // Test both free corridors at the mapped driver before the deep scan.
-                if (!fixed_placement && (!fixed_driver || held_placement) &&
-                    free_scan_work && !stop_backward() &&
+                const bool can_probe_mapped_driver = !fixed_placement &&
+                    !placed_takeoffs.empty() && free_scan_work && !stop_backward();
+                const bool direct_wider_takeoff = can_probe_mapped_driver &&
                     std::ranges::any_of(placed_takeoffs, [&](const FixedDriverTakeoff &driver)
-                    { return placedTakeoffHasSevenTileExit(driver, target_tile->coord); }))
+                    { return placedTakeoffHasSevenTileExit(driver, target_tile->coord); });
+                // The placed path may need seven Tiles after its first JUMP.
+                if (can_probe_mapped_driver && (fixed_driver || task.to->outline.fixed || direct_wider_takeoff))
                 {
                     constexpr size_t narrow_limit = initial_moving_placement_states / 2;
                     backward_route = run_backward({}, nullptr, false, false,
                                                   narrow_limit, false, narrow_limit);
-                    if (!backward_route.success && free_scan_work && !stop_backward())
+                    if (!backward_route.success && (wider_landing_seen || direct_wider_takeoff) &&
+                        free_scan_work && !stop_backward())
                     {
-                        const size_t wider_limit = held_placement
+                        const size_t wider_limit = fixed_driver
                             ? 2 * initial_moving_placement_states : narrow_limit;
                         backward_route = run_backward({}, nullptr, false, false,
                                                       wider_limit, true, wider_limit);
@@ -10773,7 +10776,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward to a driver Takeoff and try eligible free Grounding before preemption.
+// Trace backward to a driver Takeoff and give a mapped driver bounded work before the deep scan.
 // Called by RouteDesign::routeWithDriverMoving().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
