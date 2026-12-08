@@ -123,6 +123,8 @@ already reached by the first direction.
   DST on that Crossbar through a free detour. After the immediate checks,
   try five Tiles and then seven if a free JUMP requires the extra room.
   Both passes share up to 8,000 states from the existing Grounding allowance.
+  If nearby branches fail, the same bounded retry can trace to a retained
+  DST outside the nearby Grounding radius before a deep Forward attempt.
   Before the long Forward search, a held trunk without a retained branch
   can spend its reserved occupied Takeoff work on a free arrival through
   an occupied Grounding JOINT. Lease the JOINT after proving the request
