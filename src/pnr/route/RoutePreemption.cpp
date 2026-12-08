@@ -4418,11 +4418,22 @@ static Wire replacementEdge(ReplacementEndpoint from, ReplacementEndpoint to)
 // Represent the proved numeric arc in the ordinary route format.
 // Called by proveReplacementSuffix() for Crossbar arcs and resolved JUMPs.
 
+struct ReplacementDepth
+{
+    size_t next_hops = 0;
+    bool exhausted = false;
+};
+
 static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint first, ReplacementEndpoint last,
     const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
     const RouteMasksByTile &reserved, ReplacementDistances &distances, std::vector<Wire> &path,
-    absl::FunctionRef<bool()> cancelled, size_t max_hops = std::numeric_limits<size_t>::max())
+    absl::FunctionRef<bool()> cancelled, size_t max_hops = std::numeric_limits<size_t>::max(),
+    ReplacementDepth *retained_depth = nullptr)
 {
+    ReplacementDepth initial_depth;
+    auto &depth_progress = retained_depth ? *retained_depth : initial_depth;
+    if (depth_progress.exhausted)
+        return false;
     auto &device = fpga::Device::current();
     const auto &index = router.docking_resolved_arcs;
     if (max_hops != std::numeric_limits<size_t>::max() &&
@@ -4638,24 +4649,33 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     };
     // Trace eligible JUMPs under the predicted occupancy and count only accepted Tile reentries for bridge retries.
     // Called at the retained prefix and recursively for each resolved departure.
-    if (first.tile == last.tile)
+    if (first.tile == last.tile && depth_progress.next_hops == 0)
     {
         bool cutoff = false;
         if (trace(trace, first, 0, cutoff))
             return true;
         if (stopped())
             return false;
+        depth_progress.next_hops = 1;
         if (!distances.measured)
             distances.measure(router, last, released, reserved, terminal_reservations, stopped);
         if (distances.minimum(first) == std::numeric_limits<size_t>::max())
+        {
+            depth_progress.exhausted = true;
             return false;
+        }
     }
 
     const size_t depth = std::min(max_hops, 10 * fastSearchStep(first.tile, last.tile));
     bool first_pass = true;
     return iterativeFastSearch(first.tile, last.tile, depth, [&](size_t limit, bool &cutoff)
     {
-        const size_t first_limit = first_pass ? 1 : limit;
+        if (limit < depth_progress.next_hops)
+        {
+            cutoff = true;
+            return false;
+        }
+        const size_t first_limit = first_pass ? std::max(size_t{1}, depth_progress.next_hops) : limit;
         first_pass = false;
         for (size_t hops = first_limit; hops <= limit; ++hops)
         {
@@ -4664,14 +4684,20 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
             cutoff = false;
             if (trace(trace, first, hops, cutoff))
                 return true;
-            if (!cutoff || stopped())
+            if (stopped())
                 break;
+            depth_progress.next_hops = hops + 1;
+            if (!cutoff)
+            {
+                depth_progress.exhausted = true;
+                break;
+            }
         }
 
         return false;
     }, stopped);
 }
-// Prove a replacement suffix within the active overshoot and JUMP depth, skipping unreachable starts.
+// Prove a replacement suffix, deepening past any depths already searched under the same conditions.
 // Called by the short and normal retained-origin passes and by the shared-suffix search in replacePreemptionVictims().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,
@@ -4922,6 +4948,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 // Try departures from a previously proved route driven by the same output.
                 // Called while proving another victim after a shared transit cut.
                 size_t tried_prefixes = 0;
+                std::vector<ReplacementDepth> retained_depths(keep);
                 const auto try_retained_origins = [&](size_t max_hops)
                 {
                     size_t tried = 0;
@@ -4933,16 +4960,20 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             (start.type != CB_NODE_DST && start.type != CB_NODE_LOCAL)))
                             continue;
                         previous_start = start;
+                        auto *depth_progress = distances.overshoot_tiles == route_overshoot_tiles
+                            ? &retained_depths[kept - 1] : nullptr;
+                        if (depth_progress && (depth_progress->exhausted || depth_progress->next_hops > max_hops))
+                            continue;
                         ++tried;
                         proof.route.assign(original.begin(), original.begin() + kept);
                         if (diagnose)
                             PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_BEGIN route='{}' prefix={} "
-                                     "from=({},{})/{}:{} max_hops={} overshoot={}",
+                                     "from=({},{})/{}:{} max_hops={} first_unsearched={} overshoot={}",
                                      binding.route_name, kept, start.tile.x, start.tile.y,
                                      static_cast<int>(start.type), start.node, max_hops,
-                                     distances.overshoot_tiles);
+                                     depth_progress ? depth_progress->next_hops : 0, distances.overshoot_tiles);
                         if (!proveReplacementSuffix(router, start, last, binding, released, reserved,
-                                                    distances, proof.route, stopped, max_hops))
+                                                    distances, proof.route, stopped, max_hops, depth_progress))
                             continue;
                         proof.first = start;
                         proof.replacement_start = kept;

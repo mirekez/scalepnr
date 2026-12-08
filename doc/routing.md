@@ -1072,6 +1072,8 @@ the reverse walk there. The forward proof still checks its exact origin,
 leases, and path before publishing a replacement.
 Check short routes from the displaced path's retained prefix and from
 surviving branches of the same output before searching deeper from either.
+Resume each retained origin at its first unsearched depth when the bounds
+and projected leases are unchanged.
 A replacement that uses a surviving branch shares its source-connected
 prefix and owns its new suffix.
 A proved replacement from an earlier retained prefix can feed both logical
