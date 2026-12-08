@@ -403,7 +403,8 @@ bool TraceRouteBackward::tryForwardJoin(fpga::Tile &anchor, int dst,
                 capture->stream() << "FIXED_TAKEOFF_PROBE driver=(" << driver.tile->coord.x
                     << ',' << driver.tile->coord.y << ") anchor=(" << anchor.coord.x << ','
                     << anchor.coord.y << ") dst=" << dst << " expanded=" << used
-                    << " preemption=" << static_cast<bool>(preempt) << " connected=" << joined << '\n';
+                    << " preemption=" << static_cast<bool>(preempt) << " connected=" << joined
+                    << " allowance=" << allowance << '\n';
             return joined;
         };
         // Charge each exact Takeoff to the backward root and any shared held-endpoint allowance.

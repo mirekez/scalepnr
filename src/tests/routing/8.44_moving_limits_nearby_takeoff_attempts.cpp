@@ -48,8 +48,9 @@ void case844()
 
     const auto probe_prefix = std::format("FIXED_TAKEOFF_PROBE driver=({},{}) anchor=({},{}) dst={} expanded=",
         source.x, source.y, decoy.x, decoy.y, decoy_arrival);
-    constexpr size_t nearby_takeoff_limit = 250;
-    bool reached_limit = false;
+    constexpr size_t short_probe_limit = 250;
+    constexpr std::string_view allowance_field = " allowance=";
+    size_t decoy_probes = 0;
     std::istringstream probes(decisions.str());
     for (std::string line; std::getline(probes, line);)
     {
@@ -59,11 +60,23 @@ void case844()
         const auto parsed = std::from_chars(line.data() + probe_prefix.size(),
             line.data() + line.size(), expanded);
         require(parsed.ec == std::errc{}, "the nearby Takeoff did not report its expansion count");
-        require(expanded <= nearby_takeoff_limit,
-                "the nearby Takeoff spent " + std::to_string(expanded) + " Forward states");
-        reached_limit |= expanded == nearby_takeoff_limit;
+        const auto allowance_position = line.find(allowance_field);
+        require(allowance_position != std::string::npos && line.contains(" connected=0 "),
+                "the decoy should reject and report its work allowance");
+        size_t allowance = 0;
+        const auto parsed_allowance = std::from_chars(
+            line.data() + allowance_position + allowance_field.size(),
+            line.data() + line.size(), allowance);
+        require(parsed_allowance.ec == std::errc{} && expanded <= allowance,
+                "the nearby Takeoff exceeded its Forward work allowance");
+        if (decoy_probes++ == 0)
+            require(allowance == short_probe_limit && expanded == short_probe_limit,
+                    "the short wider Takeoff should exhaust its 250 states before the deeper pass");
+        else
+            require(expanded > short_probe_limit,
+                    "the full-depth wider Takeoff should use unspent narrow work");
     }
-    require(reached_limit, "the decoy did not exercise the nearby Takeoff allowance");
+    require(decoy_probes == 2, "the decoy should exercise both wider Takeoff passes");
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
