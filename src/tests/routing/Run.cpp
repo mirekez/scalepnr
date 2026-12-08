@@ -195,6 +195,7 @@ void case853();
 void case854();
 void case855();
 void case856();
+void case857();
 void case91();
 void case92();
 void case101();
@@ -402,8 +403,9 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.52_moving_revalidates_direct_driver_placement_route", case852},
         Test{"8.53_moving_checks_three_jump_return_for_held_fanout", case853},
         Test{"8.54_moving_checks_direct_occupied_grounding_takeoff", case854},
-        Test{"8.55_moving_trunks_reconnects_held_input_in_wider_corridor", case855},
+        Test{"8.55_moving_keeps_narrow_work_for_repacked_sink", case855},
         Test{"8.56_moving_tries_free_sink_lane_before_occupied_grounding", case856},
+        Test{"8.57_moving_trunks_reconnects_held_input_in_wider_corridor", case857},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
