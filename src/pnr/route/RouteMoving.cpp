@@ -3349,9 +3349,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
         docking_expansions -= occupied_takeoff_grounding;
         grounding_budget_exhausted = false;
-        const bool single_remote_connection = source_starts.size() == 1 &&
-            targets.size() == 1 && !withinSearchWindow(std::get<0>(source_starts.front())->coord,
-                                                       targets.front()->coord, ROUTE_DIRECTION_SWITCH_DISTANCE);
+        const bool single_mapped_connection = source_starts.size() == 1 && targets.size() == 1;
+        const bool single_remote_connection = single_mapped_connection &&
+            !withinSearchWindow(std::get<0>(source_starts.front())->coord,
+                                targets.front()->coord, ROUTE_DIRECTION_SWITCH_DISTANCE);
         const bool single_remote_held_connection = sink_held_by_parent && single_remote_connection;
         const bool free_source_disconnected = single_remote_held_connection && docking_expansions &&
             check_placed_grounding(std::get<0>(source_starts.front())) == PlacedGrounding::disconnected;
@@ -3362,7 +3363,9 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         const auto try_mapped_takeoff = [&](size_t &search_work,
                                            MappedTakeoffProbe probe = MappedTakeoffProbe::ordinary)
         {
-            if (!single_remote_connection || !search_work)
+            // A nearby driver can still have a Takeoff that leaves the five-Tile corridor.
+            if (!single_mapped_connection || !search_work ||
+                (!single_remote_connection && probe != MappedTakeoffProbe::wide_only))
                 return false;
             auto &source = *std::get<0>(source_starts.front());
             auto &target = *targets.front();

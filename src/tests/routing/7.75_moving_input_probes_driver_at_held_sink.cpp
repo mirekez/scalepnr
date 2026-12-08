@@ -5,11 +5,14 @@
 namespace routing_engines
 {
 
-void case775()
+namespace
+{
+
+void checkHeldInputTakeoff(Coord driver_tile)
 {
     using namespace pnr::route_detail;
     Mesh mesh;
-    constexpr Coord driver_tile{8, 3}, branch_tile{8, 4}, sibling_tile{9, 4};
+    constexpr Coord branch_tile{8, 2}, sibling_tile{9, 2};
     constexpr Coord sink_tile{7, 9}, consumer_tile{8, 9};
     auto &driver = mesh.cell(driver_tile, "placed_driver", {{"O", true}});
     auto &sibling = mesh.cell(sibling_tile, "placed_sibling", {{"I0", false}});
@@ -53,6 +56,16 @@ void case775()
     mesh.audit();
 }
 // Route a moved sink's input through a free Takeoff whose first JUMP needs seven-Tile bounds.
+// Called by case775() at five and six Tiles from the sink.
+
+} // namespace
+
+void case775()
+{
+    checkHeldInputTakeoff({8, 4});
+    checkHeldInputTakeoff({8, 3});
+}
+// Exercise the wider Takeoff on both sides of the direction-switch distance.
 // Called by runRoutingEngineRegression() for 7.75_moving_input_probes_driver_at_held_sink.
 
 } // namespace routing_engines
