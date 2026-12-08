@@ -2967,7 +2967,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         {
             if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
                 return false;
-            if (type == CB_NODE_DST && retained_landings.contains({tile.coord.x, tile.coord.y, node}))
+            if (!held_source && type == CB_NODE_DST &&
+                retained_landings.contains({tile.coord.x, tile.coord.y, node}))
                 return record_component_end("retained_dst", tile, node);
             if (type == CB_NODE_LOCAL &&
                 std::ranges::find(source_starts, RouteStartNodes::value_type{&tile, node, type}) !=
@@ -3055,7 +3056,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         return PlacedGrounding::disconnected;
     };
     // Check the sink's Grounding component using bounded JUMPs and resolved LOCAL links.
-    // Called before the retained Fanout trace and the placed Takeoff to a held sink.
+    // Called before the retained Fanout trace and before a separate Takeoff from a mapped output.
 
     const auto gather_source_starts = [&]
     {
@@ -3270,12 +3271,17 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
         docking_expansions -= occupied_takeoff_grounding;
         grounding_budget_exhausted = false;
-        const bool single_remote_held_connection = sink_held_by_parent && source_starts.size() == 1 &&
+        const bool single_source = source_starts.size() == 1;
+        const bool single_remote_held_connection = sink_held_by_parent && single_source &&
             targets.size() == 1 && !withinSearchWindow(std::get<0>(source_starts.front())->coord,
                                                        targets.front()->coord, ROUTE_DIRECTION_SWITCH_DISTANCE);
+        // Reaching a retained DST gives a branch a chance to route. A separate
+        // free Takeoff from the driver cannot cross that DST's existing lease.
+        const bool check_fanout_takeoff = probe_nearby_source && single_source && !sink_held_by_parent;
         const bool free_source_disconnected = placed_grounding == PlacedGrounding::disconnected ||
-            (single_remote_held_connection && docking_expansions &&
-             check_placed_grounding(std::get<0>(source_starts.front())) == PlacedGrounding::disconnected);
+            ((single_remote_held_connection || check_fanout_takeoff) && docking_expansions &&
+             check_placed_grounding(std::get<0>(source_starts.front()), check_fanout_takeoff) ==
+                PlacedGrounding::disconnected);
         // A spent retained search cannot cancel the driver's reserved occupied Takeoff.
         if (free_source_disconnected)
             result = {};

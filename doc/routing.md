@@ -995,8 +995,11 @@ Forward suffix before the deep backward search for remote arrivals. Keep
 part of the existing Grounding allowance for that remote search if the
 Forward attempt fails.
 The placed Grounding precheck follows JUMPs inside the bounds of the
-available endpoints. A dedicated LOCAL connection outside those bounds
-leaves reachability inconclusive.
+available endpoints. A JUMP behind a dedicated LOCAL outside those bounds
+can leave the combined search inconclusive. After a retained branch fails,
+check a separate free Forward Takeoff within the mapped driver's corridor.
+Its search must reach the output LOCAL through free resources. Reaching a
+leased retained DST only establishes a possible branch from that DST.
 
 ## Constant Routing
 
