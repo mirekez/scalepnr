@@ -36,7 +36,7 @@ void case412()
     require(!joined && direct_prefix.empty(), "the adjacent DST cannot be reached in one JUMP");
     require(direct_work_left == takeoff_allowance - 1,
             "a one-JUMP exact Takeoff expanded " +
-            std::to_string(takeoff_allowance - direct_work_left) + " states for unrelated landings");
+            std::to_string(takeoff_allowance - direct_work_left) + " states for unrelated arrivals");
 
     size_t work_left = takeoff_allowance;
     const auto route = pnr::traceBackwardToTakeoff(
@@ -44,14 +44,14 @@ void case412()
         nullptr, nullptr, takeoff_allowance, {}, Engine::moving_trunk, {}, {&fixed, 1}, {},
         nullptr, {}, nullptr, {}, &work_left, driver, {.held_sink = sink}, takeoff_allowance, 4);
     require(route.success && route.used_fixed_takeoff,
-            "landings at the hop limit exhausted the exact Takeoff before its three-JUMP path");
+            "arrivals at the hop limit exhausted the exact Takeoff before its three-JUMP path");
     require(route.expansions_used == takeoff_allowance - work_left &&
                 route.expansions_used < takeoff_allowance,
             "the exact Takeoff did not stay within its shared allowance");
     expectPath(route.fragments, expected);
     mesh.audit();
 }
-// Prove the three-JUMP exact Takeoff after discarding unrelated second landings.
-// Called by runRoutingEngineRegression() for 4.12_exact_takeoff_skips_unrelated_final_landings.
+// Prove the three-JUMP exact Takeoff after discarding unrelated second arrivals.
+// Called by runRoutingEngineRegression() for 4.12_exact_takeoff_skips_unrelated_final_arrivals.
 // Each pair of lanes adds a physical two-JUMP path across independent fabric resources.
 }
