@@ -136,6 +136,7 @@ void case774();
 void case775();
 void case776();
 void case777();
+void case778();
 void case81();
 void case82();
 void case83();
@@ -336,6 +337,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.75_moving_input_probes_driver_at_held_sink", case775},
         Test{"7.76_moving_grounds_retained_branch_through_wider_detour", case776},
         Test{"7.77_moving_tries_nearby_return_before_same_crossbar", case777},
+        Test{"7.78_moving_probes_wider_displaced_output", case778},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

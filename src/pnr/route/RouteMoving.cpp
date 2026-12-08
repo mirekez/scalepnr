@@ -1590,6 +1590,19 @@ static bool placedTakeoffHasSevenTileExit(const FixedDriverTakeoff &driver, Coor
 // Called by traceMovingConnection() and RouteDesign::driverMoving() before a placed Backward search.
 // The mapped LOCALs and SRCs can lead to different Tile coordinates and independently leased DSTs.
 
+static rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver)
+{
+    return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *
+    {
+        rtl::Inst *owner = nullptr;
+        std::string owner_port;
+        return passthroughInputSourceEndpoint(*endpoint, owner, owner_port) ? owner : nullptr;
+    });
+}
+// Resolve the placement owner of a physical driver, including a generated passthrough.
+// Called by traceMovingConnection(), movingSourceNeedsRelocation(), collectMovedConnections(),
+// moveInputSources(), driverMoving() and routeMovingConnections().
+
 static bool probeHeldTrunkGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
 
 // Finish a placed Moving connection from a retained branch or the mapped driver LOCAL.
@@ -3490,8 +3503,17 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled())))
             result = trace(immediate_source_probe ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_probe);
-        if (!result.success && !result.timed_out && !stop_trace() && moving_fanout && held_moved_input())
-            try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
+        if (!result.success && !result.timed_out && !stop_trace() && moving_fanout)
+        {
+            const bool displaced_output = forward_probe == MovingForwardProbe::before_endpoint_relocation &&
+                router.moving_input_cells.contains(movingSourcePlacementOwner(task.from));
+            // Forward Grounding may have spent its share without testing the wider Takeoff.
+            // Charge that free proof to the remaining driver trace work before checking any victims.
+            if (displaced_output)
+                try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::wide_only);
+            else if (held_moved_input())
+                try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
+        }
         result_starts = &source_starts;
         result_prefixes = &source_prefixes;
         const bool free_grounding_spent = !docking_expansions && grounding_budget_exhausted;
@@ -3720,18 +3742,6 @@ bool RouteDesign::movingTrunkWasReleased(const RouteTask &task) const
                                        task.to_port, task.net_name);
     return route && route->empty() &&
            !sourceTreeHasCompleteExit(*task.from, task.from_port);
-}
-
-// Resolve the placement owner of a physical driver, including a generated passthrough.
-// Called by movingSourceNeedsRelocation(), moveInputSources(), driverMoving() and routeMovingConnections().
-static rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver)
-{
-    return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *
-    {
-        rtl::Inst *owner = nullptr;
-        std::string owner_port;
-        return passthroughInputSourceEndpoint(*endpoint, owner, owner_port) ? owner : nullptr;
-    });
 }
 
 // Check whether a driver cluster has neither a committed nor a free Takeoff for this physical output.
