@@ -10067,16 +10067,20 @@ bool RouteDesign::driverMoving(
                     if (!backward_route.success && (wider_landing_seen || direct_wider_takeoff) &&
                         free_scan_work && !stop_backward())
                     {
+                        const size_t unused_narrow_work = wider_landing_seen &&
+                            !backward_route.expansion_limit_reached
+                                ? narrow_limit - std::min(narrow_limit, backward_route.expansions_used)
+                                : 0;
                         size_t wider_work_left = fixed_driver
-                            ? 2 * initial_moving_placement_states : narrow_limit;
-                        // A movable driver has a short allowance at its old site.
-                        // Leave room for other Grounding entries before trying relocation.
-                        const size_t ingress_limit = fixed_driver ? wider_work_left : wider_work_left / 4;
+                            ? 2 * initial_moving_placement_states : narrow_limit + unused_narrow_work;
+                        // Keep the short wider attempt and use unspent narrow work for the full-depth check.
+                        const size_t ingress_limit = fixed_driver ? wider_work_left
+                            : narrow_limit / 4 + unused_narrow_work;
                         if (!fixed_driver)
                         {
                             constexpr size_t short_reverse_hops = 6;
-                            backward_route = run_backward({}, nullptr, false, false, ingress_limit,
-                                                          true, wider_work_left / 2, true, short_reverse_hops);
+                            backward_route = run_backward({}, nullptr, false, false, narrow_limit / 4,
+                                                          true, narrow_limit / 2, true, short_reverse_hops);
                             wider_work_left -= backward_route.expansions_used;
                         }
                         if (!backward_route.success && free_scan_work && !stop_backward())

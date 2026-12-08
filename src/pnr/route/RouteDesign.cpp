@@ -8,7 +8,7 @@
 #include "LocalSearch.h"
 #include "RouteDiagnostic.h"
 #include "FastSearch.h"
-#include "FanoutReplacementBudget.h"
+#include "RouteReplacementBudget.h"
 #include "InputRepairBudget.h"
 #include "PinLookupCache.h"
 #include "RouteClocks.h"
@@ -6462,8 +6462,6 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     ActiveRouteRequest repair(*this, task, hard_failure || allow_moving_fallback);
     const bool ordinary_fanout = allow_moving_fallback &&
         (fanout_stage || route_progress_stage == FANOUT_STAGE_INDEX || task.fanout);
-    const FanoutReplacementBudget replacement_budget(
-        ordinary_fanout ? 2 * full_search_states_per_hop : 0);
     if (ordinary_fanout && task.fanout && !task.endpoints_prepared)
     {
         if (prepareRouteTaskEndpoints(task, false))
@@ -6530,6 +6528,9 @@ bool RouteDesign::routeTaskOrFail(RouteTask &task, std::string_view stage,
     bool task_complete = false;
     if (!missing_fanout_trunk)
     {
+        const bool can_search_backward = moving_trunks_stage && allow_source_move;
+        const RouteReplacementBudget replacement_budget(
+            ordinary_fanout || can_search_backward ? 2 * full_search_states_per_hop : 0);
         FlagScope free_scope{route_preemption_enabled,
                              route_preemption_enabled};
         rtl::Inst *target = movingPlacementTarget(task.to);

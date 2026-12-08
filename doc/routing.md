@@ -26,7 +26,9 @@ It tries five Tiles of overshoot and retries
 within seven if the first pass encountered an eligible JUMP there. Both
 passes share up to 8,000 states from the existing Grounding allowance.
 An ordinary Fanout shares 4,000 replacement states across its cut candidates,
-their owners' retained prefixes, and reverse reachability checks. If the proof
+their owners' retained prefixes, and reverse reachability checks.
+The placed Forward check in Moving Trunks uses the same allowance.
+Backward driver routing still has its own search allowance. If the proof
 runs out of states, the leases stay with their owners and Fanouts can
 try other branches or call Moving destinations for the active connection.
 
@@ -123,6 +125,8 @@ try other branches or call Moving destinations for the active connection.
   When a movable driver retries its current placement within seven Tiles
   of overshoot, give each Grounding entry up to 500 of the 2,000 states
   available for that pass before trying relocation.
+  If the narrow scan exhausts after rejecting a JUMP that fits within seven Tiles,
+  give its unused work to the full-depth wider proof after the short pass.
   A direction switch at a nearby arrival uses up to half of that entry's
   work. The reverse trace can still try a direct Takeoff from a later DST.
   Start with up to six reverse JUMPs and keep typed LOCAL Grounding
@@ -651,6 +655,8 @@ destinations from the same call. Both fallbacks retain the original
 connection deadline and keep the existing prefix available to the search.
 Moving retains its own cumulative time budget and reports a subtotal of the
 enclosing stage's work. The scheduler releases unattempted Fanouts after all trunks complete.
+A displaced binding also tries Moving within its owning request when its
+placed reconnection exhausts in Basic or Fanouts.
 
 A deadline, watchdog cancellation, or exhausted Moving search terminates
 dispatch. Rejected placements can be retried within the active request.
