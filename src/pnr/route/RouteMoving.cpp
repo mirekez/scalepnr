@@ -1568,7 +1568,7 @@ static bool shortTakeoffCanReachGrounding(const RouteDesign &router,
 // Called by traceMovingConnection() before the held-sink detour pass.
 // Each driver and sink Crossbar pair has its own coordinate difference.
 
-static bool probeHeldTrunkGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
+static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
 
 static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTask &task,
     bool allow_complete_victim, MovingForwardProbe forward_probe, bool *disconnected_placement)
@@ -2419,7 +2419,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Prove occupied Takeoffs with compact Grounding before deeper searches, inside the same forward bounds.
     // Called for retained branches and mapped driver outputs in traceMovingConnection().
 
-    const auto try_retained_grounding_cut = [&](TraceRouteForward &result)
+    enum class GroundingCutPass { all, short_routes, reverse_routes };
+    const auto try_retained_grounding_cut = [&](TraceRouteForward &result,
+                                                GroundingCutPass pass = GroundingCutPass::all)
     {
         if (!router.route_preemption_enabled || !router.fanout_preemption_enabled ||
             !router.canCutRoutes() || stop_trace() || docking_expansions == 0)
@@ -2786,6 +2788,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                                 GroundingApproach::relay_jump,
                                                 GroundingApproach::reverse_transit})
                 {
+                    const bool reverse = approach_kind == GroundingApproach::reverse_transit;
+                    if ((reverse && pass == GroundingCutPass::short_routes) ||
+                        (!reverse && pass == GroundingCutPass::reverse_routes))
+                        continue;
                     for (const auto &entry : localSearchEntries(*target->cb_type, pin))
                     {
                         if (!docking_expansions || stop_trace() || RouteSearchBudget::expired(&budget))
@@ -3278,7 +3284,38 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 placed_grounding = check_placed_grounding();
             if (placed_grounding != PlacedGrounding::may_reach_start)
             {
-                try_retained_grounding_cut(result);
+                const auto *current = findBoundRoute(task.net, task.from, task.to, task.from_port,
+                                                     task.to_port, task.net_name);
+                const bool held_remote_fanout = task.fanout && allow_complete_victim &&
+                    router.route_preemption_enabled && router.fanout_preemption_enabled &&
+                    router.canCutRoutes() && targets.size() == 1 && !source_starts.empty() &&
+                    (!current || current->empty()) &&
+                    router.moving_input_cells.contains(movingPlacementTarget(task.to)) &&
+                    std::ranges::none_of(source_starts, [&](const auto &start)
+                    {
+                        return withinSearchWindow(std::get<0>(start)->coord, sink_aim,
+                                                  fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+                    });
+                if (!held_remote_fanout)
+                    try_retained_grounding_cut(result);
+                else if (!try_retained_grounding_cut(result, GroundingCutPass::short_routes) &&
+                         !stop_trace())
+                {
+                    const size_t allowance = std::min(docking_expansions / 2, full_search_states_per_hop / 4);
+                    size_t driver_work = allowance;
+                    if (driver_work)
+                    {
+                        const RouteReplacementBudget replacement_budget(allowance);
+                        const bool routed = probePlacedDriverGrounding(router, task, driver_work);
+                        docking_expansions -= allowance - driver_work;
+                        connection_event(std::format(
+                            "CONNECTION_END phase=source_occupied_grounding net=\"{}\" states_used={} success={}",
+                            task.net_name, allowance - driver_work, routed));
+                        if (routed)
+                            return true;
+                    }
+                    try_retained_grounding_cut(result, GroundingCutPass::reverse_routes);
+                }
             }
             else
             {
@@ -3486,7 +3523,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             occupied_takeoff_grounding && !stop_trace() && has_occupied_joint_grounding())
         {
             const size_t before = occupied_takeoff_grounding;
-            const bool routed = probeHeldTrunkGrounding(router, task, occupied_takeoff_grounding);
+            const bool routed = probePlacedDriverGrounding(router, task, occupied_takeoff_grounding);
             connection_event(std::format(
                 "CONNECTION_END phase=source_occupied_grounding net=\"{}\" states_used={} success={}",
                 task.net_name, before - occupied_takeoff_grounding, routed));
@@ -8410,7 +8447,7 @@ struct RouteDesign::TrunkSinkMove
 
 namespace pnr::route_detail
 {
-static bool probeHeldTrunkGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left)
+static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left)
 {
     RouteDesign::ActiveRouteRequest request(router, task, true);
     RouteDesign::TrunkSinkMove sink_move{.origin = task.to->tile->coord};
@@ -8419,8 +8456,8 @@ static bool probeHeldTrunkGrounding(RouteDesign &router, RouteDesign::RouteTask 
         connections, {}, false, RouteDesign::DriverPlacementSearch::held_endpoints, &work_left);
     return request.finish(routed);
 }
-// Prove occupied Grounding at held endpoints using the remaining occupied Takeoff allowance.
-// Called by traceMovingConnectionImpl() for a held or distant placed Trunk without a retained branch.
+// Prove Grounding and any required cuts at the existing driver and sink positions.
+// Called by traceMovingConnectionImpl() for a held Fanout input or a held or distant placed Trunk.
 }
 
 // Prove a free local trunk and leave enough resources for the packing candidate's Const inputs.
@@ -11378,7 +11415,7 @@ bool RouteDesign::driverMoving(
 
 }
 // Route a placed or relocated driver using live endpoint mappings, Grounding and Takeoff leases.
-// Called by RouteDesign::routeWithDriverMoving() and probeHeldTrunkGrounding().
+// Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
 // Called by RouteDesign::sinkMoving(), RouteDesign::routeMovingConnections() and
