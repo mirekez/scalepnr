@@ -230,7 +230,7 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
   task.fanout=!source_moving;task.endpoints_prepared=true;
   std::vector<pnr::RouteDesign::RouteTask> affected;std::string reason;
   std::ostringstream trace;
-  bool done=false,moved=false,failed_after_cut=false;
+  bool done=false,moved=false,failed_after_cut=false,connection_timed_out=false;
   pnr::RouteDesign::MovingConnectionFailure parent_failure;
   {
     std::vector<rtl::Net*> nets;for(auto& net:f.parent->nets)nets.push_back(&net);
@@ -241,6 +241,21 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
             ? router.moveUnfinishedTrunk(task, &affected, &reason, nullptr, &moved)
             : router.moveUnfinishedCell(task, &affected, &task, &reason,
                                         false, nullptr, open ? nullptr : &parent_failure);
+    }
+
+    catch (const pnr::RouteSearchTimeout &error)
+    {
+        const std::string_view message = error.what();
+        if (open || source_moving || !message.contains("connection timeout after 1 second") ||
+            !message.contains(task.net_name))
+            throw;
+        const auto disconnected_net = SourceInputFixture::port(*receiver, other_port).makeNetName();
+        connection_timed_out = std::ranges::any_of(router.failure_decisions,
+            [&](const std::string &line)
+            {
+                return line.contains("ROUTE_CONNECTION_TIMEOUT_TASK") && line.contains(disconnected_net);
+            });
+        require(connection_timed_out, "the enclosing timeout did not identify the disconnected input");
     }
 
     catch (const std::runtime_error &error)
@@ -260,6 +275,8 @@ void run_moving_triangle(int family,bool open,bool source_moving) {
     if (source_moving)
       require(failed_after_cut && router.route_stage_failed,
               "closed source triangle did not end Moving Trunks");
+    else if (connection_timed_out)
+      require(router.route_stage_failed, "the enclosing connection timeout did not stop routing");
     else
       require(!router.route_stage_failed && reason.starts_with("recursive input ") &&
                   parent_failure.published_move && parent_failure.task &&

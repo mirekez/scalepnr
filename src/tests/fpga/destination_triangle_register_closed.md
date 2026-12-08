@@ -16,7 +16,8 @@ Bound failed destination relocation with a disconnected register logic input.
 - Share that allowance across compact and typed terminal ingress.
 - Budget exhaustion must not set a forward SRC deadend.
 - Failed driver placement does not prove forward continuation exhausted.
-- Require Destination Moving to reject the current move without latching a stage failure.
+- Require the disconnected input to reject the move at its state limit.
+- If the outer deadline arrives first, require a hard failure naming the input.
 - Keep the stationary register and original input driver in place.
 - Preserve the completed register trunk.
 - Inspect the live binding and verify the disconnected input stays incomplete.
