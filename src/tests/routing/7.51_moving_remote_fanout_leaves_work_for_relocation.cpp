@@ -42,16 +42,15 @@ static void checkRemotePlacedProbe(bool from_retained)
         }
     mesh.arc(corridor_end, CB_NODE_DST, track_a, CB_NODE_LOCAL, 181);
     mesh.arc(corridor_end, CB_NODE_DST, track_b, CB_NODE_LOCAL, 182);
-    if (from_retained)
-        for (int relay = 0; relay < 4; ++relay)
-        {
-            // Keep the backward connectivity check inconclusive within its state allowance.
-            const Coord remote{24 + relay % 2, 6 + relay / 2};
-            const auto incoming = mesh.jump(remote, old_sink, 187, 94 + relay, 6, true);
-            mesh.arc(old_sink, CB_NODE_DST, incoming.dst, CB_NODE_LOCAL, input_local);
-            for (int joint = 240; joint < 800; ++joint)
-                mesh.arc(remote, CB_NODE_JOINT, joint, CB_NODE_SRC, incoming.jump);
-        }
+    for (int relay = 0; relay < 4; ++relay)
+    {
+        // Keep the backward connectivity check inconclusive in both cases.
+        const Coord remote{24 + relay % 2, 6 + relay / 2};
+        const auto incoming = mesh.jump(remote, old_sink, 187, 94 + relay, 6, true);
+        mesh.arc(old_sink, CB_NODE_DST, incoming.dst, CB_NODE_LOCAL, input_local);
+        for (int joint = 240; joint < 800; ++joint)
+            mesh.arc(remote, CB_NODE_JOINT, joint, CB_NODE_SRC, incoming.jump);
+    }
     mesh.finalize();
     mesh.store(trunk_task, trunk);
 
