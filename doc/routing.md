@@ -30,6 +30,9 @@ their owners' retained prefixes, and reverse reachability checks.
 The placed Forward checks in Basic and Moving Trunks use the same allowance.
 Basic leaves its remaining connection time for Moving Trunks when the
 replacement proof uses up the placed search's states.
+Fanout inputs of a held Moving cell share one placed allowance across the
+replacement candidates for that input. The allowance also applies when the
+retained tree is empty and the input trace starts at the driver.
 Backward driver routing still has its own search allowance. If the proof
 runs out of states, the leases stay with their owners and Fanouts can
 try other branches or call Moving destinations for the active connection.
