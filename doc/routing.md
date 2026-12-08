@@ -36,8 +36,16 @@ retained tree is empty and the input trace starts at the driver.
 Bound replacement proofs in the placed reconnection of a protected input
 or output, or when that reconnection precedes endpoint relocation. Share
 the allowance across the occupied candidates of that placed attempt.
+When the Forward trace of a moved input reaches an occupied path, check
+for a free backward Takeoff before attempting the cut. Try up to four
+JUMPs in the five-Tile corridor, then retry within seven Tiles if the
+first check excluded an eligible landing. Share the Grounding allowance.
 Backward driver routing has its own search allowance. When Moving retraces
 a free placement proof, it tries free approaches before occupied Takeoffs.
+When a tentative placement uses separate occupied resources at Takeoff
+and Grounding, its fixed retrace gives a bounded share to choices that
+can use a free Takeoff and reserves the rest for proofs covering both ends.
+The single-endpoint allowance is shared across retries at the same placement.
 If the proof runs out of states, the leases stay with
 their owners and Fanouts can try other branches or call Moving destinations
 for the active connection.

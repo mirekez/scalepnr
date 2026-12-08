@@ -1,9 +1,87 @@
 #include "Mesh.h"
 
+#include <algorithm>
 #include <array>
 
 namespace routing_engines
 {
+
+static void checkFreeTakeoffToOccupiedGrounding()
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord old_driver{8, 3}, driver{2, 3}, occupied_approach{7, 3}, free_approach{7, 4}, sink{9, 3};
+    constexpr Coord grounding_driver{8, 2}, blocked_driver{9, 2};
+    constexpr int occupied_dst = 16, alternate_dst = 48, shared_joint = 63;
+    constexpr int refused_dst = 35, refused_joint = 64, blocked_local = 22;
+    auto request = connection(mesh, old_driver, sink);
+    request.to->outline.fixed = true;
+    mesh.packable(driver);
+    const auto contested = mesh.jump(driver, occupied_approach, output_local, landing_node, 0, true);
+    const auto first_owner = occupyJump(mesh, contested);
+
+    auto &sender = mesh.cell(grounding_driver, "grounding_owner", {{"O", true}});
+    auto &receiver = mesh.cell(sink, "grounding_receiver", {{"I1", false}});
+    auto &net = mesh.net(sender, "O", receiver, "I1", "grounding_owner");
+    const auto grounding_owner = mesh.task(net, sender, receiver, "I1");
+    Route original{mesh.pin(grounding_driver, output_local, true),
+                   mesh.jump(grounding_driver, sink, output_local, 75, 0, true)};
+    mesh.ground(original, sink, 75, secondary_local, shared_joint);
+    Route bypass{original.front(), mesh.jump(grounding_driver, sink, output_local, 76, 1, true)};
+    mesh.ground(bypass, sink, 76, secondary_local);
+    mesh.store(grounding_owner, original);
+
+    auto &blocked_sender = mesh.cell(blocked_driver, "blocked_owner", {{"O", true}});
+    auto &blocked_receiver = mesh.cell(sink, "blocked_receiver", {{"I1", false}}, false, "LUT6", 4);
+    mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I1", 4}].setBit(blocked_local);
+    auto &blocked_net = mesh.net(blocked_sender, "O", blocked_receiver, "I1", "blocked_owner");
+    const auto blocked_owner = mesh.task(blocked_net, blocked_sender, blocked_receiver, "I1");
+    Route blocked{mesh.pin(blocked_driver, output_local, true),
+                  mesh.jump(blocked_driver, sink, output_local, 77, 0, true)};
+    mesh.ground(blocked, sink, 77, blocked_local, refused_joint);
+    mesh.store(blocked_owner, blocked);
+
+    mesh.jump(occupied_approach, sink, landing_node, occupied_dst);
+    mesh.arc(sink, CB_NODE_DST, occupied_dst, CB_NODE_JOINT, shared_joint);
+    Route expected{mesh.pin(driver, output_local, true),
+                   mesh.jump(driver, {2, 4}, output_local, landing_node, 0, true),
+                   mesh.jump({2, 4}, {5, 4}, landing_node),
+                   mesh.jump({5, 4}, free_approach, landing_node),
+                   mesh.jump(free_approach, sink, landing_node, alternate_dst)};
+    mesh.ground(expected, sink, alternate_dst, input_local, shared_joint);
+    mesh.jump(free_approach, sink, landing_node, refused_dst, 1);
+    mesh.arc(sink, CB_NODE_DST, refused_dst, CB_NODE_JOINT, refused_joint);
+    mesh.arc(sink, CB_NODE_JOINT, refused_joint, CB_NODE_LOCAL, input_local);
+    mesh.arc(sink, CB_NODE_DST, refused_dst, CB_NODE_LOCAL, blocked_local);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    pnr::RouteDesign::MovingConnectionFailure parent;
+    std::string reason;
+    const bool complete = router.routeWithDriverMoving(request, nullptr, &reason, nullptr,
+                                                       nullptr, nullptr, &parent);
+    require(complete, reason);
+    const auto refused = std::ranges::count_if(router.failure_decisions, [](const auto &entry)
+    {
+        return entry.contains("TRUNK_LEASE_REJECT phase=replacement_proof") &&
+               entry.contains("occupied_grounding=true occupied_takeoff=false");
+    });
+    // Count refused single-endpoint replacements before the succeeding Grounding.
+    // Called by count_if() for each recorded Moving decision.
+    require(refused == 1, "the fixture did not reject exactly one Grounding replacement");
+    require(request.from->coord == driver && request.to->coord == sink,
+            "the driver or sink moved away from the intended route");
+    require(router.route_stats.preempt_success == 1,
+            "the fixed retrace displaced both endpoint owners before checking a free Takeoff");
+    expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(first_owner.task), first_owner.original);
+    expectPath(mesh.route(grounding_owner), bypass);
+    expectPath(mesh.route(blocked_owner), blocked);
+    mesh.audit();
+}
+// Check that a fixed retrace tries another single occupied Grounding after a refused replacement.
+// Called by case856().
 
 void case856()
 {
@@ -61,6 +139,7 @@ void case856()
     require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
             "Moving left an open incumbent or deferred work");
     mesh.audit();
+    checkFreeTakeoffToOccupiedGrounding();
 }
 // Test that an occupied Grounding with a short Takeoff can beat a dead corridor.
 // Called by runRoutingEngineRegression() for 8.56_moving_checks_short_occupied_grounding_placements.

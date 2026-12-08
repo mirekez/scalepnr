@@ -9603,6 +9603,8 @@ bool RouteDesign::driverMoving(
         int reverse_radius = std::max(12, search_distance + 12);
         BackwardTakeoffRoute backward_route;
         std::optional<TrunkGrounding> occupied_grounding;
+        bool prefer_free_takeoff_to_occupied_grounding = false;
+        size_t single_endpoint_work_left = 2 * full_search_states_per_hop;
         bool selected_local_path = false;
         bool proved_placed_takeoff = false;
         size_t placement_fragments = 0;
@@ -9634,6 +9636,28 @@ bool RouteDesign::driverMoving(
         {
             const bool retracing_free_placement = fixed_placement && backward_route.success &&
                 !backward_route.takeoff_needs_preemption && !occupied_grounding;
+            const bool retracing_occupied_endpoints = fixed_placement &&
+                backward_route.success && backward_route.takeoff_needs_preemption &&
+                backward_route.source_tile && occupied_grounding && !backward_route.fragments.empty();
+            const bool shared_endpoint_jump = [&]
+            {
+                if (!retracing_occupied_endpoints)
+                    return false;
+                const auto &first = backward_route.fragments.front();
+                const auto &grounding = *occupied_grounding;
+                const auto &takeoff_joints = backward_route.source_tile->cb.joint_busy.nodes;
+                const auto &grounding_joints = grounding.ingress.tile->cb.joint_busy.nodes;
+                return first.type == Wire::WIRE_CROSSBAR && first.pos == ROUTE_POS_SOURCE &&
+                    first.to == grounding.ingress.tile->coord && first.dst == grounding.path.dst &&
+                    !takeoff_joints.testBit(first.joint) && !takeoff_joints.testBit(first.joint2) &&
+                    !grounding_joints.testBit(grounding.path.joint) &&
+                    !grounding_joints.testBit(grounding.path.joint2) &&
+                    (!grounding.incoming_cut || (grounding.incoming_cut->tile == first.from &&
+                                                grounding.incoming_cut->node == first.jump));
+            }();
+            // Identify a placement whose occupied Takeoff and Grounding use the same JUMP.
+            // Called by search_trunk() before clearing the tentative route for a fixed retrace.
+            prefer_free_takeoff_to_occupied_grounding |= retracing_occupied_endpoints && !shared_endpoint_jump;
             backward_route = {};
             occupied_grounding.reset();
             if (!fixed_placement)
@@ -10423,7 +10447,8 @@ bool RouteDesign::driverMoving(
                         const auto trace_occupied_grounding = [&](TrunkGrounding &grounding,
                                                                    size_t expansion_limit,
                                                                    size_t hop_limit,
-                                                                   bool &needs_deeper_scan)
+                                                                   bool &needs_deeper_scan,
+                                                                   const BackwardBlockedTakeoffProbe &takeoff_probe)
                         {
                             const bool direct_only = hop_limit == 1;
                             bool direct_takeoff = false;
@@ -10477,17 +10502,18 @@ bool RouteDesign::driverMoving(
                             projected_grounding = &grounding.ingress;
                             wider_landing_seen = false;
                             BackwardTakeoffRoute endpoint;
+                            // Validate a direct arrival before exploring Takeoff detours to this DST.
                             if (direct_takeoff)
-                                endpoint = run_backward(blocked_takeoff, projected_grounding,
+                                endpoint = run_backward(takeoff_probe, projected_grounding,
                                     true, true, expansion_limit, false, 0, false, /*hop_limit=*/1);
                             if (!direct_only && !endpoint.success && occupied_scan_work && !stop_backward())
-                                endpoint = run_backward(blocked_takeoff, projected_grounding, false, true,
+                                endpoint = run_backward(takeoff_probe, projected_grounding, false, true,
                                     expansion_limit, false, 0, false, hop_limit);
                             needs_deeper_scan |= endpoint.expansion_limit_reached;
                             if (!direct_only && fixed_placement && !endpoint.success &&
                                 occupied_scan_work && !stop_backward())
                             {
-                                endpoint = run_backward(blocked_takeoff, projected_grounding, true, true,
+                                endpoint = run_backward(takeoff_probe, projected_grounding, true, true,
                                                         expansion_limit);
                                 needs_deeper_scan |= endpoint.expansion_limit_reached;
                                 if (endpoint.success)
@@ -10497,7 +10523,7 @@ bool RouteDesign::driverMoving(
                             if (!direct_only && !endpoint.success && held_placement && !fixed_takeoffs.empty() &&
                                 wider_landing_seen && occupied_scan_work && !stop_backward())
                             {
-                                endpoint = run_backward(blocked_takeoff, projected_grounding, false, true,
+                                endpoint = run_backward(takeoff_probe, projected_grounding, false, true,
                                                         expansion_limit, /*wider_held_route=*/true);
                                 needs_deeper_scan |= endpoint.expansion_limit_reached;
                             }
@@ -10520,7 +10546,8 @@ bool RouteDesign::driverMoving(
                         // Check one occupied Grounding within the requested hop and state limits.
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
-                        const auto search_grounding = [&](bool retry_rejected)
+                        const auto search_grounding = [&](bool retry_rejected,
+                                                          const BackwardBlockedTakeoffProbe &takeoff_probe)
                         {
                             constexpr size_t short_placement_work = 32;
                             const bool check_short = fixed_placement ? !fixed_takeoffs.empty()
@@ -10539,7 +10566,8 @@ bool RouteDesign::driverMoving(
                                     if (!rejected_grounding_cuts.empty() && retry_rejected !=
                                             grounding_cut_was_rejected(trunkGroundingCuts(grounding)))
                                         return false;
-                                    return trace_occupied_grounding(grounding, limit, hop_limit, needs_deeper_scan);
+                                    return trace_occupied_grounding(grounding, limit, hop_limit,
+                                                                    needs_deeper_scan, takeoff_probe);
                                 };
                                 // Check one eligible Grounding using the current pass allowance.
                                 // Called by visitTrunkGrounding() for compact entries and paired incoming cuts.
@@ -10552,13 +10580,27 @@ bool RouteDesign::driverMoving(
                                     break;
                             }
                         };
-                        // Check direct Takeoffs or nearby driver placements across all entries before deepening.
+                        // Check short Grounding paths across entries with the selected Takeoff policy before deepening.
                         // Called by search_trunk() during the in-place occupied Grounding scan.
                         // The deeper passes follow the results of earlier traces through individual lease masks.
-                        search_grounding(false);
+                        if (prefer_free_takeoff_to_occupied_grounding && single_endpoint_work_left)
+                        {
+                            const size_t single_endpoint_work =
+                                std::min(occupied_scan_work / 2, single_endpoint_work_left);
+                            const size_t combined_work = occupied_scan_work - single_endpoint_work;
+                            const size_t combined_takeoff_work = held_placement ? held_takeoff_work_left / 2 : 0;
+                            occupied_scan_work -= combined_work;
+                            held_takeoff_work_left -= combined_takeoff_work;
+                            search_grounding(false, {});
+                            single_endpoint_work_left -= single_endpoint_work - occupied_scan_work;
+                            held_takeoff_work_left += combined_takeoff_work;
+                            occupied_scan_work += combined_work;
+                        }
+                        if (!backward_route.success && occupied_scan_work && !stop_backward())
+                            search_grounding(false, blocked_takeoff);
                         if (!rejected_grounding_cuts.empty() && !backward_route.success &&
                             occupied_scan_work && !stop_backward())
-                            search_grounding(true);
+                            search_grounding(true, blocked_takeoff);
                     }
 
                 }
