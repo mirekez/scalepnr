@@ -9825,8 +9825,11 @@ bool RouteDesign::driverMoving(
                     {
                         const size_t wider_limit = fixed_driver
                             ? 2 * initial_moving_placement_states : narrow_limit;
+                        // A movable driver has a short allowance at its old site.
+                        // Leave room for other Grounding entries before trying relocation.
+                        const size_t ingress_limit = fixed_driver ? wider_limit : wider_limit / 4;
                         backward_route = run_backward({}, nullptr, false, false,
-                                                      wider_limit, true, wider_limit);
+                                                      ingress_limit, true, wider_limit);
                     }
                     proved_placed_takeoff = backward_route.success;
                 }

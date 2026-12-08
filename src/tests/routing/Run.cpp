@@ -165,10 +165,12 @@ void case839();
 void case840();
 void case841();
 void case842();
+void case843();
 void case91();
 void case92();
 void case101();
 void case111();
+void case121();
 
 } // namespace routing_engines
 
@@ -344,10 +346,12 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.40_moving_trunks_bounds_local_grounding", case840},
         Test{"8.41_moving_keeps_enclosing_trunk_sink", case841},
         Test{"8.42_moving_grounds_from_placed_driver_without_jump", case842},
+        Test{"8.43_moving_shares_wide_work_across_grounding_entries", case843},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
         Test{"11.1_clock_repair_batches_released_branches", case111},
+        Test{"12.1_incremental_placement_draws_deep_inputs", case121},
     };
     const auto entry = std::ranges::find(cases, name, &Test::name);
     require(entry != cases.end(), "unknown routing engine regression");
