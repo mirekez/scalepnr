@@ -2559,16 +2559,19 @@ bool traceFixedConnection(
         !router->routeStageSearchCancelled())
         router->backwardResolveIndex(to.coord, radius);
 
-    const auto try_free_return = [&]
+    const auto try_free_grounding = [&]
     {
         if (trace.success || trace.cancelled || trace.timed_out || trace.budget_exhausted ||
-            !router || router->route_progress_stage != FANOUT_STAGE_INDEX || !router->fanout_stage ||
-            router->moving_stage || !branch_from_existing || !start_from_dst || &from != &to ||
-            !docking_expansions || stop_trace())
+            !router || !docking_expansions || stop_trace())
             return;
-        const bool occupied_grounding = std::ranges::any_of(blocked_paths, [](const BlockedEndpoint &candidate)
-            { return !candidate.takeoff; });
-        if (!occupied_grounding && freeTransitSources(from, from_pos) == NodeMask{})
+        const bool retained_fanout_return = router->route_progress_stage == FANOUT_STAGE_INDEX &&
+            router->fanout_stage && !router->moving_stage && branch_from_existing && start_from_dst && &from == &to;
+        const bool moved_input_takeoff = !start_from_dst && !branch_from_existing && &from != &to &&
+            !blocked_paths.empty() && router->moving_input_cells.contains(movingPlacementTarget(&dst_inst));
+        if (!retained_fanout_return && !moved_input_takeoff)
+            return;
+        if (retained_fanout_return && freeTransitSources(from, from_pos) == NodeMask{} &&
+            std::ranges::none_of(blocked_paths, [](const BlockedEndpoint &candidate) { return !candidate.takeoff; }))
             return;
 
         const RouteLandingOffsets anchors{{{&from, from_pos}, 0}};
@@ -2577,33 +2580,58 @@ bool traceFixedConnection(
         endpoints.search_cancel = &stop_trace;
         TraceRouteBackward backward;
         backward.docking = &endpoints;
-        backward.retained_anchors = &anchors;
+        NodeMask outputs;
+        outputs.setBit(from_pos);
+        const std::array takeoffs{FixedDriverTakeoff{&from, outputs}};
+        if (moved_input_takeoff)
+        {
+            backward.fixed_driver_tiles = takeoffs;
+            backward.fixed_driver_position = from.coord;
+        }
+        else
+            backward.retained_anchors = &anchors;
         backward.engine = RouteSearchEngine::backward_join;
-        const size_t allowance = std::min(docking_expansions, 2 * initial_moving_placement_states);
+        const size_t scan_limit = moved_input_takeoff ? full_search_states_per_hop
+                                                     : 2 * initial_moving_placement_states;
+        const size_t ingress_limit = moved_input_takeoff ? full_search_states_per_hop / 8
+                                                        : full_search_states_per_hop;
+        const size_t hop_limit = moved_input_takeoff ? 4 : std::numeric_limits<size_t>::max();
+        const size_t allowance = std::min(docking_expansions, scan_limit);
         size_t remaining = allowance;
         backward.moving_work_left = &remaining;
-        backward.max_expansions = std::min(remaining, full_search_states_per_hop);
+        backward.max_expansions = std::min(remaining, ingress_limit);
         bool wider_landing_seen = false;
         backward.overshoot.wider_landing_seen = &wider_landing_seen;
-        auto suffix = backward.run(to, pins, from.coord, index, diagnostic.decisions, nullptr, reserved_joints, nullptr);
+        const auto run = [&]
+        {
+            return backward.run(to, pins, from.coord, index, diagnostic.decisions, nullptr,
+                                reserved_joints, nullptr, hop_limit, ingress_limit);
+        };
+        // Trace the exact placed endpoint within the current Grounding allowance.
+        // Called by try_free_grounding() at both overshoot limits.
+        auto suffix = run();
         if (!suffix.success && wider_landing_seen && remaining && !stop_trace())
         {
-            backward.overshoot = {.tiles = held_route_overshoot_tiles};
-            backward.max_expansions = remaining;
-            suffix = backward.run(to, pins, from.coord, index, diagnostic.decisions, nullptr, reserved_joints, nullptr);
+            backward.overshoot = {.tiles = held_route_overshoot_tiles,
+                .held_sink = moved_input_takeoff ? std::optional{to.coord} : std::nullopt};
+            backward.max_expansions = moved_input_takeoff ? std::min(remaining, ingress_limit) : remaining;
+            suffix = run();
         }
         docking_expansions -= allowance - remaining;
-        if (!suffix.completed_from_anchor || suffix.fragments.empty() || stop_trace())
+        const bool connected = moved_input_takeoff ? suffix.success : suffix.completed_from_anchor;
+        if (!connected || suffix.fragments.empty() || stop_trace())
             return;
         fillTilePinEndpoint(suffix.fragments.back(), dst_inst, to_port, fpga::TILE_PIN_INPUT);
         trace.fragments = std::move(suffix.fragments);
         trace.success = true;
         if (debug_attempt || routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", current_route_name))
-            PNR_LOG1("ROUT", "Fanout grounded through a free return: net='{}' Crossbar=({},{}) states={}",
+            PNR_LOG1("ROUT", "{}: net='{}' Crossbar=({},{}) states={}",
+                     moved_input_takeoff ? "Moved input grounded through a free Takeoff" :
+                                           "Fanout grounded through a free return",
                      current_route_name, from.coord.x, from.coord.y, allowance - remaining);
     };
-    // Return from a retained DST to a free Grounding when direct Grounding is occupied or absent.
-    // Called under the retained prefix's Tile visits after the fixed Forward trace.
+    // Try a free fixed Takeoff or a Fanout return before committing an occupied route.
+    // Called under trace_with_prefix_visits() after the fixed Forward trace.
 
     const auto trace_with_prefix_visits = [&](const auto &self, std::span<const Wire> prefix) -> bool
     {
@@ -2617,7 +2645,7 @@ bool traceFixedConnection(
             // The trace counts the current anchor and all new physical entrances.
             trace.run(&from, type, from_pos, to.coord,
                       start_from_dst ? std::max<size_t>(1, retained_prefix.size()) : 0);
-            try_free_return();
+            try_free_grounding();
             return true;
         }
 
