@@ -10382,7 +10382,7 @@ bool RouteDesign::driverMoving(
         if (!backward_route.success)
             search_trunk(false);
         placement_fragments = backward_route.fragments.size();
-        if (can_move_sink && !backward_route.success &&
+        if (can_move_sink && !rejected_grounding_scan_exhausted && !backward_route.success &&
             !routeStageSearchCancelled() &&
             moveTrunkSink(*this, task, sink_move))
             continue;
@@ -10614,19 +10614,20 @@ bool RouteDesign::driverMoving(
 
             if (!lease_trunk())
             {
-                // A held sink still leaves other endpoint paths to try.
-                if (replacement_rejected && (fixed_endpoints || !can_move_sink) && !stop_backward())
+                if (replacement_rejected && !stop_backward())
                 {
+                    if (can_move_sink && !rejected_grounding_scan_exhausted)
+                    {
+                        if (moveTrunkSink(*this, task, sink_move))
+                            continue;
+                        rejected_grounding_scan_exhausted = true;
+                    }
+                    // Keep the incumbent leases and check other Takeoffs at this sink.
                     reject_current_route();
                     if (held_placement)
                         --held_takeoff_work_left;
                     continue;
                 }
-                // A rejected replacement leaves the Grounding owner in place.
-                // Moving the sink can expose a different terminal for this driver.
-                if (replacement_rejected && can_move_sink && !routeStageSearchCancelled() &&
-                    moveTrunkSink(*this, task, sink_move))
-                    continue;
                 return fail(
                     "proven backward trunk could not be committed in place");
             }
