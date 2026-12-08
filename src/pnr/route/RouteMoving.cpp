@@ -9647,7 +9647,8 @@ bool RouteDesign::driverMoving(
                                               bool occupied_phase = false,
                                               size_t expansion_limit = moving_trace_budget,
                                               bool wider_held_route = false,
-                                              size_t placed_probe_limit = 0)
+                                              size_t placed_probe_limit = 0,
+                                              bool bound_local_grounding = false)
                 {
                     auto &scan_work = occupied_phase ? occupied_scan_work : free_scan_work;
                     const bool placed_only = placed_probe_limit != 0;
@@ -9663,7 +9664,8 @@ bool RouteDesign::driverMoving(
                         .tiles = wider_held_route ? held_route_overshoot_tiles : route_overshoot_tiles,
                         .wider_landing_seen = held_placement && !wider_held_route
                             ? &wider_landing_seen : nullptr,
-                        .held_sink = wider_held_route ? std::optional{target_tile->coord} : std::nullopt};
+                        .held_sink = wider_held_route ? std::optional{target_tile->coord} : std::nullopt,
+                        .bound_local_grounding = bound_local_grounding};
                     const auto mapped_takeoffs = placed_only
                         ? std::span<const FixedDriverTakeoff>{placed_takeoffs} : fixed_takeoffs;
                     const auto takeoffs = original_heading
@@ -9905,6 +9907,35 @@ bool RouteDesign::driverMoving(
                             search_grounding(true);
                     }
 
+                }
+
+                // Give a free same-placement route a bounded alternative before using a remote LOCAL detour.
+                const bool at_placed_driver = fixed_placement || backward_route.used_fixed_takeoff ||
+                    (selected_resource == old_tile && selected_pos == old_pos);
+                if (backward_route.success && at_placed_driver && placed_takeoffs.size() == 1 &&
+                    !occupied_grounding && !backward_route.takeoff_needs_preemption &&
+                    free_scan_work && !routeStageSearchCancelled())
+                {
+                    const Coord driver_coord = placed_takeoffs.front().tile->coord;
+                    const RouteOvershoot bounds{.tiles = held_route_overshoot_tiles};
+                    const bool remote_grounding = std::ranges::any_of(backward_route.fragments, [&](const Wire &edge)
+                    {
+                        return edge.type == Wire::WIRE_ROUTE_EDGE && edge.from != edge.to &&
+                            edge.from_node_type == CB_NODE_LOCAL &&
+                            bounds.rejects(target_tile->coord, edge.to, edge.from, driver_coord);
+                    });
+                    // Detect resolved LOCAL hops outside the placed route's JUMP corridor.
+                    // Called once per selected free route by search_trunk().
+                    if (remote_grounding)
+                    {
+                        const size_t limit = 2 * initial_moving_placement_states;
+                        auto shorter = run_backward({}, nullptr, false, false, limit, true, limit, true);
+                        if (shorter.success && shorter.fragments.size() < backward_route.fragments.size())
+                        {
+                            backward_route = std::move(shorter);
+                            proved_placed_takeoff = true;
+                        }
+                    }
                 }
 
                 if (backward_route.success && backward_route.used_fixed_takeoff && !fixed_placement)

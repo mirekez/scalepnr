@@ -36,9 +36,11 @@ already reached by the first direction.
   reverse probe. Choose branch points by distance to the mapped sink before
   applying attempt limits.
 - **Backward**. Start at the mapped sink LOCAL. Ground through available
-  JOINTs and LOCALs to its incoming DSTs. In the backward trace, resolved LOCAL
-  links used for Grounding respect the same overshoot corridor as JUMPs.
-  The backward index radius bounds which links the trace can see. Follow resolved
+  JOINTs and LOCALs to its incoming DSTs. Resolved LOCAL links used for this
+  Grounding stay within the connection's backward search radius. A free trunk
+  at a placed driver with a LOCAL detour outside the seven-Tile corridor gets
+  one bounded probe at the same placement. Use the shorter route if the probe
+  proves one. Follow resolved
   predecessors toward the driver. Within five Tiles of a mapped driver,
   search forward from its output LOCAL to the exact DST reached by the backward trace.
   Check a resolved JUMP from the mapped driver's Crossbar directly when its

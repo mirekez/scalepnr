@@ -8,15 +8,13 @@ namespace routing_engines
 namespace
 {
 
-void checkLocalGroundingOvershoot(int detour, int allowance, bool expected)
+Wire addLocalGroundingDetour(Mesh &mesh, Coord driver, Coord entry, Coord sink, int detour)
 {
     using namespace fpga;
-    Mesh mesh;
-    constexpr Coord driver{8, 2}, source_hint{7, 2}, entry{8, 4}, sink{8, 8};
     constexpr int relay = 150;
-    connection(mesh, driver, sink);
     const auto takeoff = mesh.jump(driver, entry, output_local, landing_node, 0, true);
     mesh.arc(entry, CB_NODE_DST, landing_node, CB_NODE_LOCAL, relay);
+    mesh.arc(sink, CB_NODE_LOCAL, relay, CB_NODE_LOCAL, input_local);
 
     const int outer = sink.x - detour;
     const auto link = [&](Coord from, Coord to)
@@ -26,17 +24,29 @@ void checkLocalGroundingOvershoot(int detour, int allowance, bool expected)
         CBType::ResolvedLocal hop{};
         hop.delta = to - from;
         hop.target_cb_type_id = landing.cb_type->type_id;
-        hop.target_nodes.setBit(to == sink ? input_local : relay);
+        hop.target_nodes.setBit(relay);
         departure.cb_type->local_by_local[relay].push_back(hop);
     };
     // Add one resolved numeric LOCAL link along the fixture's terminal chain.
-    // Called for the three sides of that chain in checkLocalGroundingOvershoot().
+    // Called for the three sides of that chain in addLocalGroundingDetour().
     for (int x = entry.x; x > outer; --x)
         link({x, entry.y}, {x - 1, entry.y});
     for (int y = entry.y; y < sink.y; ++y)
         link({outer, y}, {outer, y + 1});
     for (int x = outer; x < sink.x; ++x)
         link({x, sink.y}, {x + 1, sink.y});
+    return takeoff;
+}
+// Add one Takeoff and a typed Grounding chain with a controlled lateral detour.
+// Called by checkLocalGroundingOvershoot() and checkPlacedTrunkGroundingChoice().
+
+void checkLocalGroundingOvershoot(int detour, int allowance, bool expected)
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord driver{8, 2}, source_hint{7, 2}, entry{8, 4}, sink{8, 8};
+    connection(mesh, driver, sink);
+    const auto takeoff = addLocalGroundingDetour(mesh, driver, entry, sink, detour);
     mesh.finalize();
 
     auto index = mesh.router.backwardResolveIndex(sink, 10);
@@ -53,7 +63,8 @@ void checkLocalGroundingOvershoot(int detour, int allowance, bool expected)
     const auto result = pnr::traceBackwardToTakeoff(
         mesh.tile(sink), inputs, source_hint, index, probe, {}, nullptr, nullptr, 2000, {},
         Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, nullptr, driver,
-        {.tiles = allowance, .wider_landing_seen = &wider_landing_seen});
+        {.tiles = allowance, .wider_landing_seen = &wider_landing_seen,
+         .bound_local_grounding = true});
     require(result.success == expected,
             std::format("typed Grounding with detour {} and allowance {} returned {}",
                         detour, allowance, result.success));
@@ -78,6 +89,37 @@ void checkLocalGroundingOvershoot(int detour, int allowance, bool expected)
 // Trace a single legal Takeoff and a typed Grounding chain with a controlled lateral detour.
 // Called by case840() at the ordinary and widened corridor boundaries.
 
+void checkPlacedTrunkGroundingChoice(bool has_shorter_route)
+{
+    Mesh mesh;
+    constexpr Coord driver{8, 2}, entry{8, 4}, sink{8, 8};
+    auto task = connection(mesh, driver, sink);
+    task.from->outline.fixed = task.to->outline.fixed = true;
+    const auto detour = addLocalGroundingDetour(mesh, driver, entry, sink, 8);
+    Route shorter;
+    if (has_shorter_route)
+        shorter = mesh.line({driver, {8, 3}, {1, 5}, {1, 7}, sink}, output_local, input_local, 1);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
+    router.route_preemption_enabled = false;
+    std::string reason;
+    const bool completed = router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr,
+                                                         nullptr, nullptr, /*fixed_endpoints=*/true);
+    require(completed, std::format("placed trunk with alternative={} failed: {}", has_shorter_route, reason));
+    if (has_shorter_route)
+        expectPath(mesh.route(task), shorter);
+    else
+        expectPath(mesh.route(task), {detour, mesh.pin(sink, input_local, false)});
+    require(task.from->coord == driver && task.to->coord == sink && router.pending_route_todo.empty(),
+            "the Grounding choice moved an endpoint or deferred the trunk");
+    mesh.audit();
+}
+// Prefer the shorter proved route at the placed driver and accept the detour when it is the only route.
+// Called by case840() with and without a second physical route through the seven-Tile corridor.
+
 } // namespace
 
 void case840()
@@ -86,8 +128,10 @@ void case840()
     checkLocalGroundingOvershoot(7, pnr::route_overshoot_tiles, false);
     checkLocalGroundingOvershoot(7, pnr::held_route_overshoot_tiles, true);
     checkLocalGroundingOvershoot(8, pnr::held_route_overshoot_tiles, false);
+    checkPlacedTrunkGroundingChoice(true);
+    checkPlacedTrunkGroundingChoice(false);
 }
-// Check that typed LOCAL Grounding uses the same active overshoot allowance as JUMPs.
+// Check LOCAL bounds in the shorter placed proof and preserve an eligible detour when needed.
 // Called by runRoutingEngineRegression() for 8.40_moving_trunks_bounds_local_grounding.
 
 } // namespace routing_engines
