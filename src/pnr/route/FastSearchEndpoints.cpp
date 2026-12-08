@@ -3567,7 +3567,7 @@ static void retainBlockedPhysicalIngress(
 
 static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &search,
     fpga::Tile &target, int pin, BackwardResolveIndex &index, fpga::Coord corridor_target,
-    const RouteOvershoot *overshoot)
+    const RouteOvershoot *overshoot, bool &excluded_local_predecessor)
 {
     using namespace fpga;
     size_t work_left = std::min(route_detail::full_search_states_per_hop, search.remaining_expansions / 2);
@@ -3601,18 +3601,23 @@ static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &searc
         const auto sources = incoming.find({tile.coord.x, tile.coord.y, type, node});
         return sources != incoming.end() && std::ranges::any_of(sources->second, [&](const auto &source)
         {
-            return source.tile && source.tile->cb_type &&
-                withinSearchWindow(source.tile->coord, target.coord, index.radius) &&
-                (!overshoot || source.tile == &tile ||
-                 !overshoot->rejects(target.coord, tile.coord, source.tile->coord, corridor_target)) &&
-                self(self, *source.tile, CB_NODE_LOCAL, source.local);
+            if (!source.tile || !source.tile->cb_type ||
+                !withinSearchWindow(source.tile->coord, target.coord, index.radius))
+                return false;
+            if (overshoot && source.tile != &tile &&
+                overshoot->rejects(target.coord, tile.coord, source.tile->coord, corridor_target))
+            {
+                excluded_local_predecessor = true;
+                return false;
+            }
+            return self(self, *source.tile, CB_NODE_LOCAL, source.local);
         });
     };
     // Visit distinct available nodes and check for a physical DST beyond the dedicated links.
     // Called for the mapped input and recursively for typed predecessors of the current node.
     return walk(walk, target, CB_NODE_LOCAL, pin);
 }
-// Rule out typed Grounding only after exhausting the available LOCAL component without a physical arrival.
+// Look for a physical arrival behind the LOCAL component and report any predecessor excluded by the corridor.
 // Called by RouteEndpoints::visitBackwardTerminals() for pins reached only through dedicated LOCAL links.
 
 void RouteEndpoints::visitBackwardTerminals(
@@ -3629,6 +3634,7 @@ void RouteEndpoints::visitBackwardTerminals(
     const auto *direction_masks = directions == trace.dst_directions.end()
         ? nullptr : &directions->second;
     bool may_have_ingress = false;
+    bool excluded_local_predecessor = false;
     const auto visit_compact = [&](const BackwardTerminalIngress &ingress)
     {
         may_have_ingress = true;
@@ -3694,19 +3700,20 @@ void RouteEndpoints::visitBackwardTerminals(
     {
         if (!reachable[fpga::CB_NODE_LOCAL].testBit(pin) ||
             (!physical_pins.testBit(pin) &&
-             !localIngressMayReachJump(typed_walk, target, pin, index, corridor_target, overshoot)))
+             !localIngressMayReachJump(typed_walk, target, pin, index, corridor_target, overshoot,
+                                       excluded_local_predecessor)))
             return false;
         may_have_ingress = true;
         return typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target,
                               overshoot, physical_joints);
     });
     result.free_terminal_ingress_disconnected =
-        !overshoot && !may_have_ingress && !searchStopped();
+        !excluded_local_predecessor && !may_have_ingress && !searchStopped();
     if (!result.success && !stopped && result.diagnostic_fragments.empty())
         retainBlockedPhysicalIngress(typed_walk, target, pins & ~reachable[fpga::CB_NODE_LOCAL],
                                      physical_blockers, result);
 }
-// Try live compact entries and typed ingress paths, and report a proven disconnection without a LOCAL corridor.
+// Try live compact and typed entries and report a disconnection when the corridor omitted no LOCAL predecessor.
 // Called by TraceRouteBackward::run(), moveTrunkSink() and RouteDesign::routeFanoutConnection().
 
 // Visit the exact incoming physical arcs used by reverse tracing.
