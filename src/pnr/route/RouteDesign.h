@@ -379,7 +379,7 @@ struct RouteDesign
     // traceMovingConnection().
     bool canCutRoutes() const;
     // Check whether the active requester has displaced a route that needs repair.
-    // Called by RouteDesign::moveUnfinishedTrunk(), RouteDesign::driverMoving() and RouteDesign::prepareFanoutBatchTask().
+    // Called by RouteDesign::moveUnfinishedTrunk(), RouteDesign::driverMoving().
     bool hasCutRoutes() const;
     // Check whether this route task refers to a cut owned by the active repair request.
     // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
@@ -692,11 +692,11 @@ struct RouteDesign
     // moving_foreign_victim.cpp, moving_incident_retry.cpp, moving_test.cpp, source_boundary_restarts.cpp,
     // source_candidate_inputs.cpp, source_input_branch_preemption.cpp and source_input_preemption.cpp.
     //
-    // Basic and Fanouts can defer a failed connection and continue until stage cancellation.
+    // Basic and Fanouts can try Moving within the active connection before dispatch returns.
     bool routeTaskOrFail(RouteTask &task, std::string_view stage,
                          int attempt_budget = 5, bool hard_failure = true,
                          bool allow_source_move = false,
-                         bool defer_soft_failure = false);
+                         bool allow_moving_fallback = false);
     bool complete_routes_only = false;
     // Route one Fanout and complete repairs for any displaced bindings.
     // Called by RouteDesign::routeNetTaskImpl(), with calls in 2.2_trace_forward.cpp, 6.1_close_nearby_gap.cpp,
@@ -717,7 +717,7 @@ struct RouteDesign
     // Log the routing decision together with the task's seed and binding state.
     // Called by RouteDesign::collectRouteTasks(), RouteDesign::moveInputSources(),
     // RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
-    // RouteDesign::prepareFanoutBatchTask(), RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl() and
+    // RouteDesign::routeDesign(), RouteDesign::routeNetTaskImpl() and
     // RouteDesign::routeTaskBatch().
     void logRouteTaskDecision(const char *phase, const RouteTask &task,
                               const std::string &detail = "") const;
@@ -780,7 +780,7 @@ struct RouteDesign
     // RouteDesign::sinkMoving(), RouteDesign::driverMoving(),
     // RouteDesign::movingInputTasks(),
     // RouteDesign::normalizeMovingQueue(), RouteDesign::routeMovingConnections(),
-    // RouteDesign::prepareFanoutBatchTask(), RouteDesign::repairCutRoute(), RouteDesign::routeDesign() and
+    // RouteDesign::repairCutRoute(), RouteDesign::routeDesign() and
     // RouteDesign::routeTaskBatch(), with calls in fanout_numeric_seed.cpp, fanout_shared_input_repair.cpp,
     // fanout_trunk_handoff.cpp, moving_test.cpp and source_candidate_inputs.cpp.
     // Each indexed net has distinct bindings and physical source exits to inspect.
@@ -978,9 +978,6 @@ struct RouteDesign
     // Trace a Fanout from a source-connected branch to its placed sink.
     // Called by RouteDesign::routeFanoutTask().
     bool routeFanoutConnection(RouteTask &task, int depth, route_detail::MovingForwardProbe probe);
-    // Prepare one Fanout task for the batch or defer it until its trunk exists.
-    // Called by RouteDesign::routeTaskBatch().
-    bool prepareFanoutBatchTask(RouteTask &task, RouteBatchResult &result);
     // Apply the caller's victim protection to Grounding during a repair.
     // Called by RouteDesign::repairCutRoute() and RouteDesign::repairTaskGaps().
 

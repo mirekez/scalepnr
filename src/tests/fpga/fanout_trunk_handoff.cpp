@@ -217,7 +217,7 @@ struct Fixture {
 };
 } // namespace
 
-static void check_missing_trunk_handoff()
+static void check_missing_trunk_recovery()
 {
   Fixture fixture;
   auto &router = fixture.tech.route;
@@ -230,14 +230,16 @@ static void check_missing_trunk_handoff()
 
   const auto result = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Fanout,
                                              tasks, 1, 4);
-  require(!result.failed && tasks.size() == 1 && tasks.front().remove_after_pass &&
-              router.fanout_route_todo.empty(),
-          "Fanouts put the trunk-dependent connection back in its own stage");
-  require(router.moving_destination_todo.size() == 1 &&
-              router.moving_destination_todo.front().to == fixture.second,
-          "Fanouts did not send the trunk-dependent connection to Moving destinations");
+  require(!result.failed && result.attempted == 1 && result.completed == 1 &&
+              tasks.front().remove_after_pass && router.routeTaskIsComplete(tasks.front()),
+          "the active Fanout batch did not complete the missing trunk");
+  require(router.fanout_stage && !router.moving_stage &&
+              router.fanout_route_todo.empty() && router.moving_destination_todo.empty() &&
+              router.moving_deferred_todo.empty(),
+          "missing-trunk recovery left unfinished or rescheduled work");
+
 }
-// Check the stage handoff for a Fanout with no routed source exit.
+// Complete a Fanout with no routed source exit inside one batch.
 // Called by fanout_trunk_handoff_regression().
 
 static void run_handoff_regression(bool takeoff) {
@@ -252,10 +254,10 @@ static void run_handoff_regression(bool takeoff) {
 }
 
 void fanout_trunk_handoff_regression() {
-  check_missing_trunk_handoff();
+  check_missing_trunk_recovery();
   run_handoff_regression(false);
 }
-// Exercise the missing-trunk stage handoff and Grounding preemption when the trunk can be repaired.
+// Exercise active missing-trunk recovery and Grounding preemption after replacement is proved.
 // Called by the trunk handoff and control cases in grounding_preemption.cpp.
 
 void fanout_takeoff_handoff_regression() {

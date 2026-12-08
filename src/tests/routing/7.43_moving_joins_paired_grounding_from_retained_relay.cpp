@@ -104,6 +104,11 @@ void checkReservedGroundingAfterFreeTrace(bool crowded_terminal)
     }
     mesh.jump(corridor_end, sink, first_arrival, free_terminal, 3);
     mesh.arc(sink, CB_NODE_DST, free_terminal, CB_NODE_LOCAL, input_local);
+    for (int joint = 1200; joint < 3600; ++joint)
+    {
+        mesh.arc(sink, CB_NODE_DST, free_terminal, CB_NODE_JOINT, joint);
+        mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
+    }
     for (int x = 3; x < corridor_end.x; ++x)
         for (int lane = 0; lane < lanes; ++lane)
         {

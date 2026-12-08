@@ -381,20 +381,17 @@ void checkScheduledFanoutBranchLimit(bool closest_fork)
     }
     else
     {
-        require(!routed && fanout.remove_after_pass && router.moving_destination_todo.size() == 1 &&
-                    router.route_stats.route_searches - searches == 64,
-                "one scheduled Fanout searched past its bounded branch allowance");
-        require(!router.routeTaskIsComplete(fanout), "the deferred Fanout changed its sink");
-        router.route_progress_stage = std::numeric_limits<size_t>::max();
-        router.route_recursion_budget = 1;
-        auto &deferred = router.moving_destination_todo.front();
-        require(router.routeFanoutTask(deferred), "the deferred distant branch was lost");
-        expectPath(mesh.route(deferred), expected);
+        require(routed && router.routeTaskIsComplete(fanout) &&
+                    router.route_stats.route_searches - searches >= 64,
+                "the active Fanout did not finish after its initial branch limit");
+        require(router.pending_route_todo.empty() && router.moving_destination_todo.empty(),
+                "the distant branch left the active routing call");
+        expectPath(mesh.route(fanout), expected);
     }
     expectPath(mesh.route(trunk), trunk_route);
     mesh.audit();
 }
-// Verify the nearest usable fork is collected before the cap and a distant one can be retried.
+// Check the nearest fork and keep a distant fork search in the same connection.
 // Called by case22().
 
 } // namespace

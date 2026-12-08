@@ -10,14 +10,12 @@ intermediate LOCALs and JOINTs. A fixed-endpoint search reverses direction
 when it comes within five Tiles of its target and joins the exact node
 already reached by the first direction.
 
-### Routing stages, in order
+### Routing execution order
 
-1. **Clock:** connect clock sinks through dedicated resources; protect the completed clock trees.
-2. **Const:** connect each constant load from its local constant root; do not treat constants as ordinary trunks or fanouts.
-3. **Basic (Trunks):** route one trunk per ordinary physical driver; send failed trunks to Moving Trunks and leave additional sink branches for Fanouts.
-4. **Moving Trunks:** establish Grounding at the current or a nearby sink placement, then trace backward toward the old driver to find a legal Takeoff. Finish the moved endpoints' inputs in the requesting call. Finish all trunks before Fanouts.
-5. **Fanouts:** connect the remaining sinks by branching from source-connected trunks or completed sibling branches; send failed branches to Moving destinations.
-6. **Moving Fanouts:** trace forward from an existing branch point, find a legal new sink placement, and recursively route its inputs through Moving Trunks.
+1. **Clock** connects clock sinks through dedicated resources and protects completed clock trees.
+2. **Const** connects each constant load from its local constant root.
+3. **Basic** routes one trunk per ordinary physical driver. When the placed search exhausts, the active call uses **Moving Trunks** to establish Grounding and trace backward toward a legal Takeoff. It recursively finishes the connections affected by movement.
+4. **Fanouts** starts after all trunks complete. It connects additional sinks from source-connected trunks or completed siblings. The active call uses **Moving destinations** when the placed search exhausts. Moving destinations traces forward, finds a legal sink placement, and recursively routes its inputs through Moving Trunks.
 
 `RouteFanouts.cpp` owns Fanout seed tracking, branch selection, branch retries, and reuse of completed sink inputs. `RouteDesign.cpp` dispatches the routing stages.
 
@@ -27,10 +25,10 @@ needs occupied JOINTs or an available SRC can leave the Crossbar.
 It tries five Tiles of overshoot and retries
 within seven if the first pass encountered an eligible JUMP there. Both
 passes share up to 8,000 states from the existing Grounding allowance.
-A Fanout cut candidate shares 4,000 replacement states across its
-owners' retained prefixes and reverse reachability checks. If the proof
+An ordinary Fanout shares 4,000 replacement states across its cut candidates,
+their owners' retained prefixes, and reverse reachability checks. If the proof
 runs out of states, the leases stay with their owners and Fanouts can
-try other branches or hand the connection to Moving destinations.
+try other branches or call Moving destinations for the active connection.
 
 ### Routing engines
 
@@ -219,6 +217,8 @@ try other branches or hand the connection to Moving destinations.
   Prove occupied Takeoff with its reserved Grounding allowance.
   For occupied Grounding, check direct JUMPs from retained DSTs across all
   compact entries before spending work on two-JUMP approaches.
+  If the placed sink's free component cannot reach a retained branch, skip
+  its free trace and prove any occupied Grounding or Takeoff separately.
   For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
   spans cannot reach Grounding range from any mapped driver output. Continue
   with the ordinary Forward pass.
@@ -314,7 +314,7 @@ Grounding keeps the selected Forward branch as the origin for its overshoot chec
 Grounding probes share one expansion allowance across the candidate branch
 points in a Fanout attempt. Each fixed-endpoint approach can spend up to one
 hop's expansion allowance. The scheduled Fanouts stage tries up to 64
-branch and target pairs per attempt before deferral to Moving destinations.
+branch and target pairs before calling Moving destinations for the active connection.
 A Moving connection with fixed endpoints shares the same allowance across its
 Grounding probes within its retained tree. Each forward start receives an
 equal share of the work left for the untried branches. Hitting that share
@@ -540,22 +540,14 @@ placement starts new allowances because it exposes different Grounding.
 
 ### Work and failure
 
-**Run / stage / pass / task:** a run admits part of the design; stages execute in the order above; passes belong inside a stage; a task must complete one physical connection.
-Recursive work can complete queued tasks, so dispatch checks live completion rather than trusting an old queue entry.
-An active routing call can prepare a route plan, apply it, and retry a placement.
-Any unfinished connection it hands off goes directly to the next routing stage or throws failed routing.
-The Moving dispatcher finishes each connection before taking the next one.
-If it returns with an unfinished connection, the scheduler reports the failure immediately.
+A run admits part of the design. A routing task owns one physical connection
+and returns with that connection complete or failed. Recursive work can
+complete connections before their first dispatch, so dispatch checks live
+completion. A rejected placement leaves the active request available to try
+another candidate.
 
-**Routing failures.** A soft failure sends only the failed Basic trunk or Fanout
-suffix to its designated Moving stage. The current stage keeps trying its other
-tasks until each one completes or hands off to the corresponding Moving stage.
-A stage deadline or watchdog cancellation sends the remaining work to that
-Moving stage. Terminal
-failures in Clock, Const and Moving are hard failures.
-A cancelled Moving placement returns to the stage scheduler for its deadline
-or watchdog report.
-Rejected choices inside a still-active task are not task failures. Failure
+A terminal failure in any stage stops dispatch. A cancellation returns to the
+active connection's enclosing call for its deadline or watchdog report. Failure
 reports preserve live state and show the failed path and node ownership.
 `routing_failure1.png` centers on the placed driver and `routing_failure2.png`
 centers on the placed sink. An unplaced endpoint has no image.
@@ -652,34 +644,30 @@ When fixed Takeoff fails after a JUMP, it skips other chains to the same
 SRC if that attempt never returned to the departure Crossbar. In that case
 changing the chain cannot affect the rest of the route.
 
-**Report an unfinished connection as soon as its search ends.**
-Basic defers failed trunks to Moving Trunks. Fanouts defers failed suffixes
-to Moving destinations. Keep the connection's retained route and leases
-and continue dispatching the stage's other tasks. Enter the following
-Moving stage once the active queue is empty. The ordinary Fanouts stage starts after Moving Trunks completes.
-A deadline or watchdog cancellation
-ends dispatch and adds the remaining active work to the same handoff.
+**Finish each connection within its active request.**
+If the placed Basic search exhausts, try Moving Trunks from the same call.
+If the placed Fanout search exhausts or its trunk is missing, try Moving
+destinations from the same call. Both fallbacks retain the original
+connection deadline and keep the existing prefix available to the search.
+Moving retains its own cumulative time budget and reports a subtotal of the
+enclosing stage's work. The scheduler releases unattempted Fanouts after all trunks complete.
 
-Moving and Const terminate when their own connection fails. Rejected
-candidates inside the search remain part of the current connection attempt.
-A terminal stage failure stays latched until the scheduler changes stages
-or starts a new run.
+A deadline, watchdog cancellation, or exhausted Moving search terminates
+dispatch. Rejected placements can be retried within the active request.
+Unfinished work stays with its owning call until that call completes or fails.
 
 ## Routing failure
 
-**Report failures without losing unfinished work.** Record a soft event
-for each deferred trunk or suffix. Capture each stage's first event with
-the live Tile state, ownership audit, backward report and failed-net PNG.
-Stage-wide cancellation records the active connection and enclosing task CPU
-times in the failure history. Hard failures capture the failed connection.
-The history also records the rejection that exhausted a Moving destination's placement search.
-Deferral does not count as a routed connection.
+Capture a terminal failure with the active connection, Tile state, ownership
+audit, backward report and failed-net PNG. Stage-wide cancellation records
+the active connection and enclosing task CPU times. The failure history also
+records the rejection that exhausted a Moving destination's placement search.
 
 Exhausted traces in Moving Trunks (Basic moving), Moving destinations
 (Fanouts moving), Clock, and Const write diagnostics before exiting or throwing
 for the incremental-run caller. An unproved preemption leaves the requester
 search active so it can try another candidate. Moving deadlines and invalid
-task data remain hard errors. Scheduling is reserved for permitted stage handoffs.
+task data remain hard errors.
 Partial growth, a leased takeoff, a changed placement, and a `retryable` flag
 are not successful task completion.
 
@@ -787,15 +775,10 @@ and neutral resource names, without a vendor database.
 
 ## Top-Level Routing Requirements
 
-The following rules are the primary routing contract. They are requirements,
-not implementation suggestions, and the detailed rules later in this document
-must preserve them. Routing has exactly six ordered stages: Clock, Const,
-Basic, Moving Trunks, Fanouts, and Moving destinations. Each stage owns
-multiple bounded passes; a pass is work inside a stage and is not a stage
-itself. Clock and Const are mandatory exceptional stages. They complete their
-own route classes before ordinary routing starts and never classify their nets
-as trunks or fanouts. The Basic stage is called Generic routing in the current
-implementation and in the detailed sections below.
+Clock, Const, Basic and Fanouts execute in that order. Moving Trunks and
+Moving destinations execute inside the connection that requires movement.
+Clock and Const complete their own route classes before ordinary routing
+starts. Basic is called Generic routing in the implementation.
 
 ### 1. Clock Routing
 
@@ -823,8 +806,8 @@ Basic routing is direction-driven with immediate combinatorial direction change 
 performs an initial, brief allocation of routing resources for
 every net. For a multi-fanout net, it must select and route only one initial
 trunk to completion; the not-yet-attempted sink branches are deferred to Fanout
-routing. A failed trunk trace queues that connection for Moving Trunks while
-Basic continues with the remaining trunks.
+routing. An exhausted trunk trace calls Moving Trunks before Basic
+dispatches another connection.
 
 Every forward routing search reads `CBState::src_deadend`; every reverse
 search reads `CBState::dst_deadend`. Direction changes use the same directional
@@ -887,8 +870,8 @@ starts.
 1. Select one unfinished physical source-port-to-sink connection. If its live
    binding is already complete, skip it without changing placement or leases.
    After moving a driver or its cluster, restore its affected routes and
-   finish other outputs already scheduled in Moving Trunks, including
-   trunks without a binding. Untouched Fanout outputs start in Fanouts.
+   finish other affected trunk outputs, including trunks without a binding.
+   Untouched Fanout outputs start in Fanouts.
 2. Check Grounding at the old sink position. If there is no legal reverse
    ingress there, check nearby sink positions in square spiral order. Move to
    the first position with a legal packing and Grounding entry.
@@ -989,10 +972,9 @@ A reached destination Tile must be
 tested for Grounding even when it has no free outgoing SRC: completing at its
 input does not require leaving that Tile. Existing same-signal prefixes remain
 shared; new extensions must not steal resources from other signals.
-Failure to complete a selected suffix sends it to Moving destinations without
-leasing a speculative partial route. Fanouts continues with other branches that
-still have source trunks. An active Fanout that has no routed source exit may
-hand off to Moving destinations.
+When the placed search exhausts, the active Fanout calls Moving destinations
+before dispatching another branch. A connection without a routed source exit
+enters Moving destinations directly.
 
 ### 6. Moving Destinations
 

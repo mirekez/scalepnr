@@ -40,7 +40,7 @@ static void recoversPlacedFanout()
 // Recover a placed Fanout from the scheduler after destination relocation runs out of places.
 // Called by case732().
 
-static void handsOffDemotedTrunk()
+static void recoversDemotedTrunkInActiveBatch()
 {
     Mesh mesh;
     const Coord source{1, 4}, sink{8, 4};
@@ -54,31 +54,26 @@ static void handsOffDemotedTrunk()
     router.route_todo.push_back(task);
     const auto batch = router.routeTaskBatch(pnr::RouteDesign::RouteTaskMode::Fanout,
                                              router.route_todo, 1, 5);
-    require(!batch.failed && batch.attempted == 0 && batch.deferred_fanout == 1 &&
-                router.route_todo.front().remove_after_pass && router.pending_route_todo.empty() &&
-                router.moving_deferred_todo.empty() && router.moving_destination_todo.size() == 1 &&
-                router.moving_destination_todo.front().net == task.net,
-            "Fanouts left the demoted trunk in its current stage");
-
-    router.fanout_stage = false;
-    router.moving_stage = true;
-    router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
-    router.route_todo = std::move(router.moving_destination_todo);
-    std::array<pnr::route_detail::RouteStageReport, 6> reports{};
-    require(router.routeMovingConnections(reports) && router.routeTaskIsComplete(task),
-            "Moving destinations did not complete the handed-off trunk");
+    require(!batch.failed && batch.attempted == 1 && batch.completed == 1 &&
+                router.route_todo.front().remove_after_pass && router.routeTaskIsComplete(task),
+            "Fanout batch returned before completing its missing trunk");
+    require(router.fanout_stage && !router.moving_stage &&
+                router.route_progress_stage == pnr::route_detail::FANOUT_STAGE_INDEX &&
+                router.pending_route_todo.empty() && router.moving_deferred_todo.empty() &&
+                router.moving_destination_todo.empty(),
+            "trunk fallback left active flags or queued connections after returning");
     expectPath(mesh.route(task), expected);
     mesh.audit();
 }
-// Check that a demoted trunk can go directly from Fanouts to Moving destinations.
+// Complete a demoted trunk inside the Fanout batch and restore its dispatch context.
 // Called by case732().
 
 void case732()
 {
     recoversPlacedFanout();
-    handsOffDemotedTrunk();
+    recoversDemotedTrunkInActiveBatch();
 }
-// Check a placed Fanout recovery and a direct handoff to Moving destinations.
+// Check placed Fanout recovery and inline Moving for a missing trunk.
 // Called by runRoutingEngineRegression() for 7.32_moving_scheduler_recovers_placed_fanout.
 
 } // namespace routing_engines

@@ -1,6 +1,7 @@
 #include "RouteDump.h"
 #include "RoutePreemption.h"
 #include "FastSearch.h"
+#include "FanoutReplacementBudget.h"
 #include "RouteHelpers.h"
 #include "Device.h"
 #include "RouteEndpoints.h"
@@ -4862,8 +4863,12 @@ static bool replacePreemptionVictims(RouteDesign &router,
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     const bool ordinary_fanouts = router.route_progress_stage == route_detail::FANOUT_STAGE_INDEX &&
         router.fanout_stage && !router.moving_stage && !router.moving_trunks_stage;
-    size_t work_left = ordinary_fanouts ? 2 * route_detail::full_search_states_per_hop
-                                        : std::numeric_limits<size_t>::max();
+    size_t candidate_work = ordinary_fanouts ? 2 * route_detail::full_search_states_per_hop
+                                             : std::numeric_limits<size_t>::max();
+    size_t &work_left = ordinary_fanouts
+        ? route_detail::FanoutReplacementBudget::workLeft(candidate_work) : candidate_work;
+    if (work_left == 0)
+        return false;
     const auto interrupted = [&]
     {
         return !routeSearchHasStackRoom() || cancelled() || std::chrono::steady_clock::now() >= deadline;

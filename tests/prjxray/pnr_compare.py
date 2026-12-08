@@ -86,13 +86,9 @@ def verify_scalepnr_stages(text: str, expect_clock: bool) -> None:
         raise ValueError("Clock routing retained unrouted clock routes")
     if final_tasks["Const routing"] != 0:
         raise ValueError("Const routing retained unrouted constant routes")
-    # Basic may hand trunks to source relocation, but Fanouts cannot begin until
-    # that mandatory barrier has completed every physical source trunk.
-    if final_tasks["Moving Trunks"] != 0:
-        raise ValueError("Moving Trunks retained unrouted trunk tasks")
-    # Fanout leftovers are the documented input to destination relocation.
-    if final_tasks["Moving destinations"] != 0:
-        raise ValueError("Moving destinations retained unrouted physical routes")
+    for stage in ("Basic routing", "Moving Trunks", "Fanouts routing", "Moving destinations"):
+        if final_tasks[stage] != 0:
+            raise ValueError(f"{stage} retained {final_tasks[stage]} unrouted physical connections")
 
     if expect_clock:
         clock_reports = [
@@ -103,9 +99,9 @@ def verify_scalepnr_stages(text: str, expect_clock: bool) -> None:
         if not re.search(r"failed=0(?:\s|$)", clock_reports[-1]):
             raise ValueError(f"clock routing retained failures: {clock_reports[-1]}")
 
-# Check the six physical routing barriers and the clock summary for a single run.
+# Check the six routing reports and the clock summary for a single admitted run.
 # Called by verify_scalepnr and the incremental synthesized routing acceptance tests.
-# Each named stage reports its own handoff and task counts in a separate log line.
+# Each history line reports a separate stage and its own task counts.
 
 
 def verify_nextpnr(path: Path) -> None:

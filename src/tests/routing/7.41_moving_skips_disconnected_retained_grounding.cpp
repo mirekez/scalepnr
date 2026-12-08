@@ -96,7 +96,7 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
         return event.contains("CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding");
     });
     if (occupied_approach)
-        require(routed && !skipped, "the retained trace did not complete the occupied Grounding");
+        require(routed && skipped, "Moving did not skip free tracing before proving the occupied Grounding");
     else
         require(!routed && skipped, compact_component ?
             "the retained trace did not skip the disconnected compact Grounding component" :
