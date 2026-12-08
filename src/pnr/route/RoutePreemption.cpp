@@ -4266,10 +4266,13 @@ struct ReplacementDistances
     size_t complete_layers = 0;
     bool exhausted = false;
     bool measured = false;
+    const bool use_origin_corridor;
     int overshoot_tiles = route_overshoot_tiles;
+    int measured_overshoot_tiles = route_overshoot_tiles;
     bool wider_landing_seen = false;
 
-    explicit ReplacementDistances(Coord sink) : lowest(sink), highest(sink)
+    explicit ReplacementDistances(Coord sink, bool use_origin_corridor = false)
+        : lowest(sink), highest(sink), use_origin_corridor(use_origin_corridor)
     {
     }
     // Start the envelope of eligible replacement routes at the sink.
@@ -4295,14 +4298,18 @@ struct ReplacementDistances
 
     void restrictToOrigin(Coord origin, Coord sink)
     {
-        lowest = highest = sink;
-        includeOrigin(origin);
+        const Coord minimum{std::min(origin.x, sink.x), std::min(origin.y, sink.y)};
+        const Coord maximum{std::max(origin.x, sink.x), std::max(origin.y, sink.y)};
+        if (minimum == lowest && maximum == highest && overshoot_tiles == measured_overshoot_tiles)
+            return;
+        lowest = minimum;
+        highest = maximum;
         hops.clear();
         explored = complete_layers = 0;
         exhausted = measured = false;
     }
-    // Rebuild the reverse guide inside the actual bounds of a single retained origin.
-    // Called by proveReplacementSuffix() when trying a wider route.
+    // Use a reverse guide for this origin and reuse it while its bounds stay the same.
+    // Called by proveReplacementSuffix() for ordinary Fanouts and wider routes.
 
     // Return an optimistic JUMP distance, including for nodes beyond the completed layers.
     // Called by proveReplacementSuffix() before tracing a candidate continuation.
@@ -4319,6 +4326,7 @@ struct ReplacementDistances
                  size_t &work_left, absl::FunctionRef<bool()> stopped)
     {
         measured = true;
+        measured_overshoot_tiles = overshoot_tiles;
         auto &device = Device::current();
         auto index = router.backwardResolveIndex(finish.tile, std::max(device.size_width, device.size_height));
         std::vector<BackwardResolveKey> layer, next_layer;
@@ -4445,19 +4453,26 @@ struct ReplacementDepth
     bool exhausted = false;
 };
 
+struct ReplacementProofWork
+{
+    size_t transit_checks = 0;
+    size_t jump_targets = 0;
+    size_t grounding_arcs = 0;
+};
+
 static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint first, ReplacementEndpoint last,
     const rtl::NetRouteBinding &binding, const RouteMasksByTile &released,
     const RouteMasksByTile &reserved, ReplacementDistances &distances, std::vector<Wire> &path,
     size_t &work_left, absl::FunctionRef<bool()> cancelled,
     size_t max_hops = std::numeric_limits<size_t>::max(),
-    ReplacementDepth *retained_depth = nullptr)
+    ReplacementDepth *retained_depth = nullptr, ReplacementProofWork *diagnostic_work = nullptr)
 {
     ReplacementDepth initial_depth;
     auto &depth_progress = retained_depth ? *retained_depth : initial_depth;
     if (depth_progress.exhausted)
         return false;
     const bool wider = distances.overshoot_tiles > route_overshoot_tiles;
-    if (wider)
+    if (wider || distances.use_origin_corridor)
         distances.restrictToOrigin(first.tile, last.tile);
     auto &device = fpga::Device::current();
     const auto &index = router.docking_resolved_arcs;
@@ -4531,6 +4546,14 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     };
     // Stop this candidate proof without failing the enclosing route search.
     // Called by the flight and Grounding recursion and by fastSearch().
+    const auto stop_transit = [&]
+    {
+        if (diagnostic_work)
+            ++diagnostic_work->transit_checks;
+        return stopped();
+    };
+    // Count budget checks while selecting a departure and its internal arcs.
+    // Called by fastSearch() in the replacement trace.
 
     const RouteOvershoot overshoot{
         .tiles = distances.overshoot_tiles,
@@ -4583,6 +4606,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                 return CrossbarTraversal::predecessors(*tile->cb_type, downstream.type, downstream.node,
                     [&](CBNodeNameType kind, int node)
                     {
+                        if (diagnostic_work)
+                            ++diagnostic_work->grounding_arcs;
                         if (stopped())
                             return true;
                         const ReplacementEndpoint upstream{tile->coord, kind, node};
@@ -4634,6 +4659,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                 TileJumpTarget target;
                 while (!stopped() && device.nextJumpTarget(*tile, src, cursor, target))
                 {
+                    if (diagnostic_work)
+                        ++diagnostic_work->jump_targets;
                     const ReplacementEndpoint arrived{target.tile->coord, CB_NODE_DST, target.dst_node};
                     if ((arrived != last && occupied(*target.tile, CB_NODE_DST).testBit(arrived.node)) ||
                         overshoot.rejects(first.tile, at.tile, arrived.tile, last.tile))
@@ -4671,7 +4698,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                 // Another chain to this SRC can affect a suffix only after a legal return to this Crossbar.
                 retry_bridge = visit.reentries != reentries_at_departure;
                 return false;
-            }, stopped, CrossbarTransit::all, [&] { return retry_bridge; });
+            }, stop_transit, CrossbarTransit::all, [&] { return retry_bridge; });
     };
     // Trace eligible JUMPs under the predicted occupancy and count only accepted Tile reentries for bridge retries.
     // Called at the retained prefix and recursively for each resolved departure.
@@ -4959,7 +4986,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 };
                 // Identify proved suffixes that can supply an additional retained origin.
                 // Called when deriving the search corridor and trying to attach to a proved route.
-                ReplacementDistances distances(last.tile);
+                ReplacementDistances distances(last.tile, ordinary_fanouts);
                 for (const auto &edge : std::span(original).first(keep))
                     distances.includeOrigin(replacementStart(edge).tile);
                 for (const auto &earlier : proved)
@@ -5017,15 +5044,20 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                                     : std::chrono::steady_clock::time_point{};
                         constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
                         const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
+                        ReplacementProofWork diagnostic_work;
                         const bool found = proveReplacementSuffix(router, start, last, binding, released, reserved,
-                                                                  distances, proof.route, work_left, stopped, max_hops, depth_progress);
+                            distances, proof.route, work_left, stopped, max_hops, depth_progress,
+                            diagnose ? &diagnostic_work : nullptr);
                         if (diagnose)
                             PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_END prefix={} success={} states={} "
-                                     "guide_states={} guide_depth={} guide_exhausted={} elapsed_us={}",
+                                     "guide_states={} guide_depth={} guide_exhausted={} elapsed_us={} "
+                                     "transit_checks={} jump_targets={} grounding_arcs={}",
                                      kept, found, routeSearchCounts()[replacement_engine] - states_before,
                                      distances.explored, distances.complete_layers, distances.exhausted,
                                      std::chrono::duration_cast<std::chrono::microseconds>(
-                                         std::chrono::steady_clock::now() - begin).count());
+                                         std::chrono::steady_clock::now() - begin).count(),
+                                     diagnostic_work.transit_checks, diagnostic_work.jump_targets,
+                                     diagnostic_work.grounding_arcs);
                         if (!found)
                             continue;
                         proof.first = start;
@@ -5056,7 +5088,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             [&](size_t i) { return !pnr::samePhysicalFragment(original[i], (*sibling_route)[i]); });
                         // The displaced route's own proof has already checked the common prefix.
                         const auto arrivals = std::span(*sibling_route).subspan(common);
-                        ReplacementDistances sibling_distances(last.tile);
+                        ReplacementDistances sibling_distances(last.tile, ordinary_fanouts);
                         sibling_distances.overshoot_tiles = overshoot_tiles;
                         for (const auto &edge : arrivals)
                             if (const auto start = replacementStart(edge); start.type == CB_NODE_DST)

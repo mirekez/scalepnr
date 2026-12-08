@@ -31,6 +31,12 @@ void case56()
     mesh.jump(outside, return_tile, landing_node);
     mesh.jump(return_tile, owner_sink, landing_node, bypass_dst);
     mesh.arc(owner_sink, CB_NODE_DST, bypass_dst, CB_NODE_LOCAL, input_local);
+    constexpr Coord dead_approach{9, 7};
+    constexpr int dead_arrival = 65;
+    const auto unrelated = mesh.jump(dead_approach, owner_sink, output_local, dead_arrival, 0, true);
+    mesh.arc(owner_sink, CB_NODE_DST, dead_arrival, CB_NODE_LOCAL, input_local);
+    for (int joint = 100; joint < 2500; ++joint)
+        mesh.arc(dead_approach, CB_NODE_JOINT, joint, CB_NODE_SRC, unrelated.jump);
     mesh.finalize();
     mesh.store(owner, original);
 
