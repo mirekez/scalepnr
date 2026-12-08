@@ -75,13 +75,16 @@ already reached by the first direction.
   Apply the same held Takeoff allowance when the driver is fixed and the
   enclosing move holds the sink in place.
   Before a deep Grounding scan, give the current mapped driver a bounded
-  free search if it has a direct Takeoff that fits seven Tiles. Check five
-  Tiles first. When an enclosing move holds the placements, allow up to
-  8,000 states for the seven-Tile pass within the original scan allowance.
+  free search when an endpoint is held or a direct Takeoff needs seven
+  Tiles of overshoot. Check five Tiles first. If a JUMP at Takeoff or
+  later in the shallow trace needs seven Tiles, retry within the original
+  scan allowance. A fixed driver can use up to 8,000 states for this pass.
 - **Moving**. Probe packing along the forward trace for an unfixed sink and
   along the backward trace for an unfixed driver. A driver with a completed
-  tree first tries the new connection from its current placement. The relocation
-  pass selects a placement and releases its trial path. A fresh search routes the selected
+  tree first tries the new connection from its current placement. When the
+  driver can relocate, the placed probe allows up to 4,000 states for free
+  Grounding and 4,000 for occupied Grounding. The relocation pass selects a
+  placement and releases its trial path. A fresh search routes the selected
   fixed endpoint. The fixed sink trace uses at most the hop count already
   proved during placement. Reconnect other connections affected by the relocation
   through recursive calls before returning. If a nested attempt leaves a cell
@@ -116,6 +119,10 @@ already reached by the first direction.
   For an occupied Grounding, retry the retained DSTs within seven Tiles
   when the first reverse proof excluded a free JUMP at that limit.
   The retry uses the work left in the original Grounding allowance.
+  Before the long Forward search, a held trunk without a retained branch
+  can spend its reserved occupied Takeoff work on a free arrival through
+  an occupied Grounding JOINT. Lease the JOINT after proving the request
+  and all affected branches' replacements.
   After the immediate Grounding scan, give each start an initial allowance
   divided across its first landings before the full pass, both when selecting
   a sink placement and when retracing it.
@@ -330,7 +337,10 @@ If replacement for occupied Grounding fails, restore the rejected driver
 placement and try an eligible sink placement before trying more driver
 positions. Moving Destinations traces forward to a routable Fanout sink placement.
 Select a legal cell packing position along the trace before trying its other inputs; do not run broad input/output routability searches to approve a position.
-Then recursively route or move the input drivers. If an input fails, try another parent position; retain successful nested moves and recheck affected connections.
+Then recursively route or move the input drivers. Keep both endpoints of a
+completed enclosing connection in place during unrelated nested moves.
+Its immediate feedback connection can move the sink as its driver and
+reconnect both routes in the same call.
 
 **Deadends:** each Tile has persistent, symmetric `CBState::src_deadend` and `CBState::dst_deadend` masks, separate from occupancy.
 Only `TraceRouteForward` writes SRC marks; only `TraceRouteBackward` writes DST marks. A mark requires every eligible SRC in each next Tile, or every eligible DST in each predecessor Tile for reverse tracing, to be persistently marked already. An empty eligible mask also qualifies. Occupancy blocks a hop during the current search, but leases can be released when a recursive branch returns or by later preemption; occupancy alone cannot prove a deadend that must never be rolled back.
@@ -917,6 +927,9 @@ connections. A crossbar database may declare continuously driven local nodes in
 logical loads, creates stable logical source/net identities, and prepares any
 required tile-local passthrough endpoints. It does not search paths or lease
 nodes.
+
+A generated target that drives one mux input over its loaded dedicated lane
+leaves the mapped fabric output LOCAL available for ordinary outputs.
 
 Moving must collect the physical distributed-constant binding as an incident
 route, not reconstruct a generic task from a literal alias. The logical global

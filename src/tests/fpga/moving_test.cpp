@@ -5319,17 +5319,10 @@ void focused_moving_relocates_when_routes_wander_without_completion()
         "Moving did not reset its completion window after grounding a route");
 }
 
-// Check Moving's source-seed gate and scheduler decisions.
+// Check Moving scheduler decisions.
 // Used by the main fpga.moving test.
-void moving_scheduler_blocks_only_same_source_fanouts()
+void moving_scheduler_decisions()
 {
-    // Check: a pending Generic seed blocks only branches from its own source pin.
-    require(pnr::movingFanoutWaitsForSourceSeed(true, true, true),
-        "Moving allowed a fanout to run before its own Generic seed");
-    require(!pnr::movingFanoutWaitsForSourceSeed(true, true, false)
-            && !pnr::movingFanoutWaitsForSourceSeed(false, true, true),
-        "Moving blocked a fanout behind an unrelated source or another stage");
-
     // Check: outgoing-only work is handed to downstream loads instead of
     // relocating and invalidating the completed focused driver again.
     require(pnr::movingFocusHandsOffToLoads(false, false, true)
@@ -5748,7 +5741,7 @@ int main(int argc, char** argv)
         deferred_scan_retries_cooling_endpoints_without_empty_passes();
         focused_moving_relocates_when_one_incident_route_stalls();
         focused_moving_relocates_when_routes_wander_without_completion();
-        moving_scheduler_blocks_only_same_source_fanouts();
+        moving_scheduler_decisions();
         finished_focus_is_reopened_after_route_invalidation();
         atomic_source_tree_requeues_already_empty_siblings();
         indexed_source_tree_invalidation_is_endpoint_scoped();

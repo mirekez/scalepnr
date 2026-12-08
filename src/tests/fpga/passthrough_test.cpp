@@ -939,10 +939,98 @@ void groundedMuxPredecessorPacking()
 // Check the required LUT predecessor before packing a tied dedicated mux input.
 // Called by the grounded_predecessor test mode to replay a live-lease packing conflict.
 
+
+void dedicatedTargetOutputAlias()
+{
+    auto type = makePassthroughTileType();
+    constexpr int register_position = 68;
+    constexpr int mux_position = 1;
+    constexpr int predecessor_position = 7;
+    constexpr int shared_output = 164;
+    constexpr int constant_root = 79;
+    constexpr int constant_input = 121;
+    type.elements.push_back(makeElement("independent_register", fpga::ELEMENT_FD, 5));
+    resetOneTileDevice(type);
+    auto &device = fpga::Device::current();
+    device.grid_spec.size = {1, 1};
+    auto &tile = device.tile_grid.front();
+    tile.cb_coord = tile.coord;
+    type.pin_map.output_nodes[tile.getNodeNum("FDRE", "Q", register_position)].setBit(shared_output);
+    type.pin_map.output_nodes[tile.getNodeNum("LUT1", "O", predecessor_position)].setBit(shared_output);
+    type.pin_map.input_nodes[tile.getNodeNum("LUT1", "I0", predecessor_position)].setBit(constant_input);
+    auto cb = std::make_unique<fpga::CBType>("dedicated_output");
+    cb->constant_zero_nodes.setBit(constant_root);
+    cb->local_local[constant_root].nodes.setBit(constant_input);
+    cb->rememberNodeName(fpga::CB_NODE_LOCAL, constant_root, "constant_root");
+    cb->rememberNodeName(fpga::CB_NODE_LOCAL, constant_input, "constant_input");
+    cb->rememberNodeName(fpga::CB_NODE_LOCAL, shared_output, "fabric_output");
+    cb->rebuildOutgoingSrcs();
+    tile.cb_type = tile.cb.type = cb.get();
+
+    Fixture fixture;
+    fixture.parent_module.nets.reserve(12);
+    auto *owner = fixture.makeInst("register", "FDRE", portsFor(fpga::ELEMENT_FD));
+    auto *register_load = fixture.makeInst("register_load", "LUT5", {{"I0", rtl::Port::PORT_IN}});
+    fixture.connect(owner, "Q", register_load, "I0");
+    owner->pos = register_position;
+    owner->coord = tile.coord;
+    tile.assign(owner);
+
+    auto *ordinary_lut = fixture.makeInst("fabric_driver", "LUT1", portsFor(fpga::ELEMENT_LUT1));
+    auto *fabric_load = fixture.makeInst("fabric_load", "LUT5", {{"I0", rtl::Port::PORT_IN}});
+    fixture.connect(ordinary_lut, "O", fabric_load, "I0");
+    require(tile.getOutputPinNodes("FDRE", "Q", register_position).testBit(shared_output) &&
+                tile.getOutputPinNodes("LUT1", "O", predecessor_position).testBit(shared_output),
+            "fixture outputs do not map to the same Crossbar LOCAL");
+    require(tile.tryAddAt(ordinary_lut, predecessor_position, false) < 0,
+            "two fabric outputs were allowed to share the register's LOCAL");
+
+    auto *mux = fixture.makeInst("mux", "MUXF7",
+        {{"I0", rtl::Port::PORT_IN}, {"O", rtl::Port::PORT_OUT}});
+    mux->pos = mux_position;
+    mux->coord = tile.coord;
+    tile.assign(mux);
+
+    Referable<rtl::Port> supply_port;
+    supply_port.name = "zero";
+    supply_port.type = rtl::Port::PORT_OUT;
+    supply_port.is_global = true;
+    supply_port.designator = -1;
+    Referable<rtl::Conn> supply;
+    supply.port_ref.set(&supply_port);
+    supply.inst_ref.set(&fixture.top);
+    auto *mux_input = fixture.conn(mux, "I0");
+    mux_input->port_ref->designator = -1;
+    mux_input->set(&supply);
+
+    rtl::Inst *source = fixture.makeInst("physical_zero", "SOURCE", {{"O", rtl::Port::PORT_OUT}});
+    rtl::Inst *sink = mux;
+    std::string from_port = "O", to_port = "I0";
+    rtl::Net *net = &fixture.parent_module.nets.emplace_back();
+    net->distributed_source = net->route_protected = true;
+    net->designators.push_back(fixture.next_designator++);
+    require(fpga::preparePassthroughRouteEndpoints(source, from_port, sink, to_port, net, false),
+            "the constant endpoint lost its required mux predecessor");
+    require(sink != mux && sink->tile.peer == &tile && sink->pos == predecessor_position,
+            "the mux's dedicated helper was rejected for an unused fabric output mapping");
+    require(mux_input->follow() && mux_input->follow()->inst_ref.peer == sink &&
+                fixture.parent_module.nets.back().designatorIsVoid(mux_input->port_ref->designator),
+            "the helper's output was not kept on the dedicated mux input");
+    require(owner->tile.peer == &tile && owner->pos == register_position,
+            "packing the dedicated helper disturbed the register");
+}
+// Check that a dedicated mux predecessor can coexist with a register's mapped fabric output.
+// Called by the dedicated_output_alias test mode.
+
 }
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string(argv[1]) == "dedicated_output_alias")
+    {
+        dedicatedTargetOutputAlias();
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "grounded_predecessor")
     {
         groundedMuxPredecessorPacking();

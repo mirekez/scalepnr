@@ -1000,14 +1000,20 @@ struct RouteDesign
         MovedRouteConnections &connections, const std::string &recursive_connection_failure);
 
     struct TrunkSinkMove;
+    enum class DriverPlacementSearch
+    {
+        relocation_allowed,
+        current_site_probe,
+        held_endpoints
+    };
     // Trace backward to the mapped driver or a legal replacement placement.
-    // Called by RouteDesign::routeWithDriverMoving().
+    // Called by RouteDesign::routeWithDriverMoving() and probeHeldTrunkGrounding().
     bool driverMoving(
         RouteTask &task,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
         bool *candidate_retryable, TrunkSinkMove &sink_move,
         MovedRouteConnections &connections, const std::string &recursive_input_failure,
-        bool allow_sink_move, bool fixed_endpoints);
+        bool allow_sink_move, DriverPlacementSearch placement_search, size_t *occupied_grounding_probe_work = nullptr);
 
     // Find unfinished connections of the moved cluster that already have scheduler entries.
     // Called by RouteDesign::sinkMoving(), RouteDesign::driverMoving() and moveTrunkSink().

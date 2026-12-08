@@ -1820,11 +1820,37 @@ NodeMask outputNodesForElement(Tile& tile, ElementType type, int bit, rtl::Inst*
     return tile.getOutputPinNodes(passthroughCellType(type), output_port, pos);
 }
 
+bool targetPassthroughUsesDedicatedOutput(Tile &tile, rtl::Inst &inst, ElementType type, int bit)
+{
+    if (generatedPassthroughKind(&inst) != "target")
+        return false;
+    auto *output = firstOutputConn(inst);
+    if (!output)
+        return false;
+    const auto &sinks = rtl::Conn::getSinks(*output);
+    if (sinks.size() != 1)
+        return false;
+    auto *input = rtl::Conn::fromBase(sinks.front());
+    auto *sink = input ? input->inst_ref.peer : nullptr;
+    const auto sink_type = sink ? maybeInstElementType(*sink) : std::nullopt;
+    if (!sink_type || !sameAssignedTile(tile, *sink) || forcesFabricInput(sink) ||
+        !strictLocalChainInput(type, *sink_type, input->port_ref.peer))
+        return false;
+    const int sink_bit = elementBitFromPlacedPos(*sink_type, sink->pos);
+    return sink_bit >= 0 &&
+           placedStrictPeerUsesLane(tile, type, bit, *sink_type, sink_bit, true) &&
+           strictLocalChainLaneMatches(type, bit, *sink_type, sink_bit, input->port_ref.peer);
+}
+// Check that a generated target drives only its dedicated mux input.
+// Called by outputLocalCompatible() when the helper's fabric output mapping aliases another cell.
+
 bool outputLocalCompatible(Tile& tile, rtl::Inst* inst, ElementType type, int bit)
 {
     // Reject external outputs that alias an already occupied output local.
     if (!inst) return true;
     const bool passthrough = !generatedPassthroughKind(inst).empty();
+    if (passthrough && targetPassthroughUsesDedicatedOutput(tile, *inst, type, bit))
+        return true;
     if (!passthrough && (!tile.tile_type || tile.tile_type->pin_map.output_nodes.empty()
                          || !hasExternalOutputNet(*inst))) {
         return true;
@@ -1847,6 +1873,8 @@ bool outputLocalCompatible(Tile& tile, rtl::Inst* inst, ElementType type, int bi
         if ((candidate_nodes & owner_nodes) == NodeMask{}) {
             continue;
         }
+        if (targetPassthroughUsesDedicatedOutput(tile, *owner, *owner_type, owner_bit))
+            continue;
         if (connectedInOrder(*owner, *inst) && outputOnlyDrives(*owner, *inst)) {
             continue;
         }

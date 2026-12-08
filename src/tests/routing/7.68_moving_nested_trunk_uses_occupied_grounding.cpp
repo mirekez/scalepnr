@@ -106,12 +106,95 @@ static void checkRetainedGrounding(bool seven_tiles)
 // Finish a nested Moving Trunk through its retained arrival and replace one occupied Grounding.
 // Called by case768() with the three-JUMP suffix and the seven-Tile detour.
 
+static void checkMappedTakeoffWithoutRetainedBranch()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(32, 16);
+    constexpr Coord driver{3, 5}, sink{25, 8};
+    constexpr Coord owner_driver{24, 10}, fork{26, 11}, owner_sink{27, 12}, sibling_sink{29, 11};
+    constexpr int joint = 60, owner_arrival = 72, owner_input = 73, free_ingress = 75;
+    auto task = connection(mesh, driver, sink);
+    task.from->outline.fixed = task.to->outline.fixed = true;
+    Route expected{mesh.pin(driver, output_local, true),
+                   mesh.jump(driver, {9, 5}, output_local, landing_node, 0, true),
+                   mesh.jump({9, 5}, {15, 6}, landing_node),
+                   mesh.jump({15, 6}, {20, 8}, landing_node),
+                   mesh.jump({20, 8}, sink, landing_node)};
+    mesh.ground(expected, sink, landing_node, input_local, joint);
+    mesh.jump({25, 9}, sink, free_ingress, free_ingress);
+    mesh.arc(sink, CB_NODE_DST, free_ingress, CB_NODE_LOCAL, input_local);
+
+    auto &owner = mesh.cell(owner_driver, "owner", {{"O", true}});
+    auto &load = mesh.cell(owner_sink, "owner_sink", {{"I0", false}});
+    auto &other_load = mesh.cell(sibling_sink, "owner_sibling", {{"I0", false}});
+    auto &signal = mesh.net(owner, "O", load, "I0", "incumbent");
+    mesh.net(owner, "O", other_load, "I0", "incumbent");
+    auto incumbent = mesh.task(signal, owner, load);
+    auto sibling = mesh.task(signal, owner, other_load);
+    Route previous{mesh.pin(owner_driver, output_local, true),
+                   mesh.jump(owner_driver, sink, output_local, owner_arrival, 7, true),
+                   mesh.jump(sink, fork, owner_arrival, owner_input, 7, false, joint)};
+    Route bypass{previous[0], previous[1],
+                 mesh.jump(sink, fork, owner_arrival, owner_input, 8)};
+    Route shared = previous;
+    for (auto &wire : shared)
+    {
+        wire.shared = true;
+        wire.owns_landing = false;
+    }
+    Route sibling_bypass = bypass;
+    const auto last = mesh.jump(fork, owner_sink, owner_input, owner_input);
+    const auto other_last = mesh.jump(fork, sibling_sink, owner_input, owner_input);
+    previous.push_back(last);
+    bypass.push_back(last);
+    Route sibling_suffix{other_last};
+    sibling_suffix.front().pos = ROUTE_POS_FORK;
+    sibling_suffix.front().owns_dst = false;
+    sibling_bypass.push_back(other_last);
+    mesh.ground(previous, owner_sink, owner_input);
+    mesh.ground(bypass, owner_sink, owner_input);
+    mesh.ground(sibling_suffix, sibling_sink, owner_input);
+    mesh.ground(sibling_bypass, sibling_sink, owner_input);
+    mesh.finalize();
+    mesh.store(incumbent, previous);
+    require(pnr::commitPreparedRoute(sibling_suffix), "could not lease the sibling's private suffix");
+    fillTilePinEndpoint(sibling_suffix.back(), other_load, "I0", TILE_PIN_INPUT);
+    shared.insert(shared.end(), sibling_suffix.begin(), sibling_suffix.end());
+    other_load.wires.push_back(std::move(shared));
+    const size_t binding = fpga::attachNetRoute(signal, other_load, 0, &owner, &other_load,
+                                               "O", "I0", sibling.net_name);
+    fpga::registerNetRouteTiles(signal, other_load.wires[0], binding);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
+    const auto before = work(Engine::moving_trunk);
+    require(traceMovingConnection(router, task, true, MovingForwardProbe::protected_endpoint),
+            "the held trunk ignored occupied Grounding reachable from its mapped output");
+    require(work(Engine::moving_trunk) - before <= full_search_states_per_hop / 4,
+            "the occupied Grounding proof exceeded the reserved Takeoff work");
+    require(task.from->coord == driver && task.to->coord == sink,
+            "the occupied Grounding proof changed a held placement");
+    require(request.finish(true), "the protected input did not keep its binding");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(incumbent), bypass);
+    expectPath(mesh.route(sibling), sibling_bypass);
+    require(router.route_stats.preempt_success == 2 && router.pending_route_todo.empty(),
+            "Moving must reconnect both branches before leasing their JOINT");
+    mesh.audit();
+}
+// Connect a protected trunk through a JOINT after proving both incumbent replacements.
+// Called by case768() with a fixed input and no surviving branch.
+
 void case768()
 {
     checkRetainedGrounding(false);
     checkRetainedGrounding(true);
+    checkMappedTakeoffWithoutRetainedBranch();
 }
-// Test occupied Grounding with ordinary and seven-Tile retained approaches.
+// Test occupied Grounding from retained arrivals and a mapped output with no retained branch.
 // Called by runRoutingEngineRegression() for 7.68_moving_nested_trunk_uses_occupied_grounding.
 
 } // namespace routing_engines
