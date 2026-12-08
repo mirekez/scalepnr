@@ -151,6 +151,62 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
 // Check disconnected Grounding with or without remote LOCAL or JUMP approaches, and a reachable occupied entry.
 // Called by case741() for typed and compact disconnections and a Grounding preemption.
 
+void checkSeparateDriverGrounding()
+{
+    Mesh mesh(10, 10);
+    constexpr Coord driver{2, 4}, branch{6, 4}, sibling{6, 2}, sink{9, 4}, turn{7, 4};
+    auto request = connection(mesh, driver, sink);
+    request.fanout = true;
+    auto &other = mesh.cell(sibling, "loop_sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", other, "I0", "request");
+    const auto trunk_task = mesh.task(*request.net, *request.from, other);
+    const auto trunk = mesh.line({driver, branch, sibling});
+
+    int before_turn = landing_node;
+    for (int lane = 0; lane < 4; ++lane)
+    {
+        mesh.jump(branch, turn, before_turn, 70 + lane, lane);
+        mesh.jump(turn, branch, 70 + lane, 74 + lane, lane);
+        before_turn = 74 + lane;
+    }
+    mesh.jump(branch, {8, 4}, before_turn);
+    mesh.jump({8, 4}, sink, landing_node);
+    Route terminal;
+    mesh.ground(terminal, sink, landing_node);
+
+    constexpr int lanes = 8, decoy = 80;
+    for (int lane = 0; lane < lanes; ++lane)
+    {
+        mesh.jump(driver, {3, 5}, output_local, decoy + lane, lane, true);
+        for (int x = 3; x < 8; ++x)
+            for (int incoming = 0; incoming < lanes; ++incoming)
+                mesh.jump({x, 5}, {x + 1, 5}, decoy + incoming, decoy + lane, lane);
+    }
+    mesh.finalize();
+    mesh.store(trunk_task, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
+    const auto before = work(Engine::backward_join);
+    using pnr::route_detail::MovingForwardProbe;
+    require(!active.finish(pnr::route_detail::traceMovingConnection(router, request, true,
+                    MovingForwardProbe::before_endpoint_relocation)),
+            "the branch route exceeded the per-Tile visit limit");
+    const bool skipped_driver = std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_SKIP phase=source_exit reason=disconnected_grounding");
+    });
+    require(skipped_driver, "a retained DST made the disconnected driver eligible for a deep trace");
+    require(work(Engine::backward_join) - before < 1000,
+            "the disconnected driver still spent its deep Grounding budget");
+    expectPath(mesh.route(trunk_task), trunk);
+    mesh.audit();
+}
+// Check an input that can see a retained DST without having any free path to its driver LOCAL.
+// Called by case741() after its disconnected and occupied approaches.
+// The loops form distinct physical visits and multi-lane detours through Tiles.
+
 } // namespace
 
 void case741()
@@ -161,6 +217,7 @@ void case741()
     checkRetainedGrounding(false, false, RemoteApproach::local);
     checkRetainedGrounding(false, false, RemoteApproach::local_with_jump);
     checkRetainedGrounding(true);
+    checkSeparateDriverGrounding();
 }
 // Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.
 // Called by runRoutingEngineRegression() for 7.41_moving_skips_disconnected_retained_grounding.

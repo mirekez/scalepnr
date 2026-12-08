@@ -586,7 +586,9 @@ A run admits part of the design. A routing task owns one physical connection
 and returns with that connection complete or failed. Recursive work can
 complete connections before their first dispatch, so dispatch checks live
 completion. A rejected placement leaves the active request available to try
-another candidate.
+another candidate. When a driver placement is rejected before its new route
+commits, restore the saved paths under their original bindings and restore
+the corresponding leases and Tile registrations.
 
 The outer ordinary connection has one second of wall time. Its placed search,
 Moving fallback, nested routing, and replacement proofs all use that same
@@ -1042,8 +1044,11 @@ Forward suffix before the deep backward search for remote arrivals. Keep
 part of the existing Grounding allowance for that remote search if the
 Forward attempt fails.
 The placed Grounding precheck follows JUMPs inside the bounds of the
-available endpoints. A dedicated LOCAL connection outside those bounds
-leaves reachability inconclusive.
+available endpoints. A JUMP behind a dedicated LOCAL outside those bounds
+can leave the combined search inconclusive. After a retained branch fails,
+check a separate free Forward Takeoff within the mapped driver's corridor.
+Its search must reach the output LOCAL through free resources. Reaching a
+leased retained DST only establishes a possible branch from that DST.
 
 ## Constant Routing
 
