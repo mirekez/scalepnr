@@ -2879,9 +2879,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 backward.max_expansions = std::min(remaining, full_search_states_per_hop);
                 bool wider_landing_seen = false;
                 backward.overshoot.wider_landing_seen = &wider_landing_seen;
-                const bool held_fanout_input = task.fanout &&
-                    router.moving_input_cells.contains(movingPlacementTarget(task.to));
-                const size_t nearby_return_hops = held_fanout_input ? 3 : 2;
+                constexpr size_t held_input_return_hops = 3;
+                const bool held_input = router.moving_input_cells.contains(movingPlacementTarget(task.to));
+                const size_t nearby_return_hops = task.fanout && held_input ? held_input_return_hops : 2;
                 const size_t hop_limit = nearby_detour ? nearby_return_hops : std::numeric_limits<size_t>::max();
                 suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr, reserved, nullptr, hop_limit);
                 const bool retry_with_overshoot = !suffix.success && wider_landing_seen && remaining && !stop_trace();
@@ -2891,7 +2891,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 {
                     backward.overshoot = {.tiles = held_route_overshoot_tiles};
                     backward.max_expansions = remaining;
-                    suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr, reserved, nullptr, hop_limit);
+                    const size_t wider_hop_limit = nearby_detour && held_input ? held_input_return_hops : hop_limit;
+                    suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr,
+                                          reserved, nullptr, wider_hop_limit);
                 }
                 if (moving_fanout && nearby_detour && retained_on_sink_crossbar &&
                     !suffix.success && remaining && !stop_trace())
