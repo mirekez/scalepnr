@@ -104,6 +104,8 @@ already reached by the first direction.
   The free and occupied scans each have their own placement scan allowance.
   Limit each initial occupied Grounding trace to 2,000 states before
   deepening. Both passes charge the same occupied scan allowance.
+  If a narrow occupied Grounding trace excluded a JUMP that fits within seven
+  Tiles, a held driver may retry that entry using the same scan allowance.
   Typed Grounding and physical JUMPs use the same remaining scan work, so
   the last entry can spend only the work that remains after earlier entries.
   For a distant sink, share a bounded placed probe across its first
