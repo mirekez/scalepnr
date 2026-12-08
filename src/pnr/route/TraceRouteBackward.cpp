@@ -1109,7 +1109,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     const NodeMask &reserved_terminal_joints,
     size_t *takeoff_work_left, const TakeoffPathAccept &accept_route, size_t *moving_work_left,
     std::optional<fpga::Coord> fixed_driver_position, RouteOvershoot overshoot,
-    size_t nearby_takeoff_limit)
+    size_t nearby_takeoff_limit, size_t hop_limit)
 {
     RouteEndpoints docking;
     docking.placement_allowed = placement_allowed;
@@ -1128,10 +1128,9 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     trace.engine = engine;
     trace.max_expansions = max_expansions;
     return trace.run(target, pins, source_hint, index, decisions, grounding,
-                     reserved_terminal_joints, takeoff_work_left,
-                     std::numeric_limits<size_t>::max(), nearby_takeoff_limit);
+                     reserved_terminal_joints, takeoff_work_left, hop_limit, nearby_takeoff_limit);
 }
-// Start the backward trace with its shared Takeoff allowance and optional mapped driver bounds.
+// Start the backward trace with the caller's Takeoff allowance, hop limit and mapped driver bounds.
 // Called by RouteDesign::driverMoving() and the routing fixtures listed at the definition.
 
 } // namespace pnr
