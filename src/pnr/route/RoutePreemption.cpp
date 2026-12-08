@@ -4264,6 +4264,7 @@ struct ReplacementEndpoint
 struct ReplacementDistances
 {
     using Key = std::tuple<int, int, CBNodeNameType, int>;
+    static constexpr size_t work_limit = route_detail::full_search_states_per_hop;
     Coord lowest, highest;
     absl::flat_hash_map<Key, size_t> hops;
     size_t explored = 0;
@@ -4368,7 +4369,6 @@ struct ReplacementDistances
         };
         // Exclude projected leases and packed input reservations from reverse transit.
         // Called once per newly reached node by the reverse walk.
-        constexpr size_t work_limit = route_detail::full_search_states_per_hop;
         // Bound the stored frontier separately because leased candidates do not expand the walk.
         constexpr size_t discovery_limit = 8 * work_limit;
         const auto visit = [&](const auto &walk, Tile &tile, CBNodeNameType type, int node, size_t distance) -> bool
@@ -4551,6 +4551,13 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     };
     // Stop this candidate proof without failing the enclosing route search.
     // Called by the flight and Grounding recursion and by fastSearch().
+    const auto measure_distances = [&]
+    {
+        if (!distances.measured && (!wider || work_left > ReplacementDistances::work_limit))
+            distances.measure(router, last, released, reserved, terminal_reservations, work_left, stopped);
+    };
+    // Leave a widened trace free to try its JUMPs when a new reverse guide could spend its entire allowance.
+    // Called after the same-Crossbar attempt and before deeper passes in proveReplacementSuffix().
     const auto stop_transit = [&]
     {
         if (diagnostic_work)
@@ -4741,8 +4748,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         if (stopped())
             return false;
         depth_progress.next_hops = 1;
-        if (!distances.measured)
-            distances.measure(router, last, released, reserved, terminal_reservations, work_left, stopped);
+        measure_distances();
         if (distances.minimum(first) == std::numeric_limits<size_t>::max())
         {
             depth_progress.exhausted = true;
@@ -4763,8 +4769,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         first_pass = false;
         for (size_t hops = first_limit; hops <= limit; ++hops)
         {
-            if ((wider || hops > 2) && !distances.measured)
-                distances.measure(router, last, released, reserved, terminal_reservations, work_left, stopped);
+            if (wider || hops > 2)
+                measure_distances();
             cutoff = false;
             if (trace(trace, first, hops, cutoff))
                 return true;
@@ -4781,7 +4787,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         return false;
     }, stopped);
 }
-// Prove a replacement suffix, deepening past any depths already searched under the same conditions.
+// Prove a replacement suffix, tracing directly when a new wider guide could use all remaining work.
 // Called by the short and normal retained-origin passes and by the shared-suffix search in replacePreemptionVictims().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,

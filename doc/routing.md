@@ -617,7 +617,9 @@ continuations that cannot fit its current depth. Earlier retained branch
 points use the same distance table while the projected leases stay the same.
 A surviving sibling can retry within seven Tiles of overshoot when its
 five-Tile proof encounters an otherwise eligible JUMP. The retry shares
-the replacement proof's timer. Siblings that contain the same physical
+the replacement proof's timer. A widened proof traces JUMPs directly when
+building a new reverse guide could spend its entire remaining allowance.
+Siblings that contain the same physical
 prefix share the completed search depths for that prefix at each width.
 After every proof succeeds, publish complete replacements, transfer shared
 claims to surviving bindings and release claims with no owner.

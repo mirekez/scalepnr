@@ -5,7 +5,7 @@ namespace routing_engines
 namespace
 {
 
-void checkReplacementOvershoot(int overshoot, bool expected)
+void checkReplacementOvershoot(int overshoot, bool expected, bool dense_guide = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -29,6 +29,17 @@ void checkReplacementOvershoot(int overshoot, bool expected)
     Route requested{mesh.pin(new_source, output_local, true),
                     mesh.jump(new_source, anchor, output_local, new_dst, 1, true)};
     mesh.ground(requested, anchor, new_dst, input_local, contested_joint);
+
+    if (dense_guide)
+    {
+        constexpr Coord decoy{8, 7};
+        constexpr int isolated_dst = 76, isolated_arrival = 77;
+        const auto dead = mesh.jump(decoy, driver, isolated_dst, isolated_arrival);
+        mesh.arc(driver, CB_NODE_DST, isolated_arrival, CB_NODE_LOCAL, input_local);
+        for (int joint = 100; joint < 2500; ++joint)
+            mesh.arc(decoy, CB_NODE_JOINT, joint, CB_NODE_SRC, dead.jump);
+    }
+
     mesh.finalize();
     mesh.store(incumbent, original);
     auto &router = mesh.router;
@@ -47,7 +58,7 @@ void checkReplacementOvershoot(int overshoot, bool expected)
     mesh.audit();
 }
 // Check the requester and incumbent routes at one replacement overshoot distance.
-// Called by case54() for an eligible seven-Tile exit and an eight-Tile exit beyond the limit.
+// Called by case54() for both widths and a dense reverse guide at the allowed width.
 
 } // namespace
 
@@ -55,6 +66,7 @@ void case54()
 {
     checkReplacementOvershoot(7, true);
     checkReplacementOvershoot(8, false);
+    checkReplacementOvershoot(7, true, true);
 }
 // Verify the seven-Tile retry for a retained preemption replacement.
 // Called by runRoutingEngineRegression() for 5.4_preemption_retries_wider_retained_suffix.
