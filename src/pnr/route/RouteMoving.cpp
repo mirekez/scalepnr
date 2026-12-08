@@ -2844,7 +2844,29 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 const bool held_input = router.moving_input_cells.contains(movingPlacementTarget(task.to));
                 const size_t nearby_return_hops = task.fanout && held_input ? held_input_return_hops : 2;
                 const size_t hop_limit = nearby_detour ? nearby_return_hops : std::numeric_limits<size_t>::max();
-                suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr, reserved, nullptr, hop_limit);
+                // Leave room for later ingresses before deepening any one approach.
+                constexpr size_t initial_ingress_work = full_search_states_per_hop / 16;
+                const bool check_other_ingresses_first =
+                    nearby_detour && task.fanout && held_input && allowance > initial_ingress_work;
+                bool needs_deeper_probe = !check_other_ingresses_first;
+                if (check_other_ingresses_first)
+                {
+                    const size_t initial_scan_work = allowance / 2;
+                    size_t scan_left = initial_scan_work;
+                    backward.moving_work_left = &scan_left;
+                    backward.max_expansions = initial_ingress_work;
+                    suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr,
+                                          reserved, nullptr, hop_limit);
+                    const size_t scan_used = initial_scan_work - scan_left;
+                    remaining -= scan_used;
+                    // The typed Grounding walk can also spend the initial state cap.
+                    needs_deeper_probe = suffix.expansion_limit_reached || scan_used >= initial_ingress_work;
+                    backward.moving_work_left = &remaining;
+                    backward.max_expansions = remaining;
+                }
+                if (!suffix.success && needs_deeper_probe && remaining && !stop_trace())
+                    suffix = backward.run(*tile, pins, source_hint, index, nullptr, nullptr,
+                                          reserved, nullptr, hop_limit);
                 const bool retry_with_overshoot = !suffix.success && wider_landing_seen && remaining && !stop_trace();
                 if (retry_with_overshoot)
                 {
