@@ -21,6 +21,7 @@ void case828()
     mesh.packable(driver);
     auto &net = mesh.net(moving_driver, "O", load, "I0", "moving_trunk");
     auto task = mesh.task(net, moving_driver, load);
+    mesh.jump(driver, sink, output_local, blocked_dst, 1, true);
     for (const Coord relay : {Coord{4, 4}, Coord{4, 5}})
     {
         mesh.jump(driver, relay, output_local, landing_node, 0, true);
