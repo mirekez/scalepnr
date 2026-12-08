@@ -55,6 +55,7 @@ void case48();
 void case49();
 void case410();
 void case411();
+void case412();
 void case51();
 void case52();
 void case53();
@@ -269,6 +270,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"4.9_fixed_takeoff_keeps_backward_hop_limit", case49},
         Test{"4.10_same_crossbar_takeoff_uses_distance_guide", case410},
         Test{"4.11_adjacent_takeoff_uses_distance_guide", case411},
+        Test{"4.12_exact_takeoff_skips_unrelated_final_landings", case412},
         Test{"5.1_prove_preemption_replacements", case51},
         Test{"5.2_preemption_bounds_replacement_path_depth", case52},
         Test{"5.3_preemption_preserves_typed_first_jump", case53},
