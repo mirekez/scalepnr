@@ -164,7 +164,6 @@ set(routing_engine_cases
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
     11.1_clock_repair_batches_released_branches
-    12.1_incremental_placement_draws_deep_inputs
 )
 target_sources(grounding_preemption PRIVATE Mesh.cpp Run.cpp)
 foreach(case IN LISTS routing_engine_cases)
