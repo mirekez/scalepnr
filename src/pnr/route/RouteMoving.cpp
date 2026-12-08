@@ -3142,22 +3142,31 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             {
                 try_retained_grounding_cut(result);
             }
-            else if (!join_retained_grounding(result, resume_retained_prefix
-                        ? RetainedGroundingProbe::partial_trunk : RetainedGroundingProbe::typed) &&
-                     !join_retained_grounding(result, RetainedGroundingProbe::remote))
+            else
             {
-                const size_t cut_allowance = !anchors.empty() &&
-                    router.route_preemption_enabled && router.fanout_preemption_enabled && router.canCutRoutes()
-                    ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
-                docking_expansions -= cut_allowance;
-                result = trace("retained_tree", anchors, prefixes, false, std::move(result));
-                // The free Grounding pass can exhaust its share while the occupied proof still has work.
-                const bool spent_free_grounding = !docking_expansions && grounding_budget_exhausted;
-                docking_expansions += cut_allowance;
-                if (!result.success && !result.timed_out && cut_allowance &&
-                    (!result.cancelled || result.budget_exhausted ||
-                     (spent_free_grounding && !InputRepairBudget::stopped())))
-                    try_retained_grounding_cut(result);
+                // A remote reverse trace can spend the rest of its allowance before
+                // Forward reaches the first valid branch, even when that branch is close by.
+                const size_t forward_grounding = std::min(docking_expansions, full_search_states_per_hop);
+                docking_expansions -= forward_grounding;
+                const bool joined = join_retained_grounding(result, resume_retained_prefix
+                    ? RetainedGroundingProbe::partial_trunk : RetainedGroundingProbe::typed) ||
+                    join_retained_grounding(result, RetainedGroundingProbe::remote);
+                docking_expansions += forward_grounding;
+                if (!joined)
+                {
+                    const size_t cut_allowance = !anchors.empty() &&
+                        router.route_preemption_enabled && router.fanout_preemption_enabled && router.canCutRoutes()
+                        ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
+                    docking_expansions -= cut_allowance;
+                    result = trace("retained_tree", anchors, prefixes, false, std::move(result));
+                    // The free Grounding pass can exhaust its share while the occupied proof still has work.
+                    const bool spent_free_grounding = !docking_expansions && grounding_budget_exhausted;
+                    docking_expansions += cut_allowance;
+                    if (!result.success && !result.timed_out && cut_allowance &&
+                        (!result.cancelled || result.budget_exhausted ||
+                         (spent_free_grounding && !InputRepairBudget::stopped())))
+                        try_retained_grounding_cut(result);
+                }
             }
         }
     }
@@ -3365,7 +3374,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection and leave Grounding work for alternate first landings.
+// Finish a placed Moving connection and preserve Grounding work for alternate approaches.
 // Called by RouteDesign::routeFanoutConnection(), RouteDesign::routeNetTaskImpl(),
 // and RouteDesign::routeTaskOrFail().
 // Also called by SourceInputFixture.h, destination_prefix_output.cpp, fanout_gap_replay.cpp,

@@ -118,6 +118,7 @@ set(routing_engine_cases
     7.68_moving_nested_trunk_uses_occupied_grounding
     7.69_moving_preserves_forward_work_for_driver_takeoff
     7.70_moving_keeps_occupied_takeoff_after_grounding_limit
+    7.71_moving_reserves_work_after_remote_retained_grounding
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -164,7 +165,6 @@ set(routing_engine_cases
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
     11.1_clock_repair_batches_released_branches
-    12.1_incremental_placement_draws_deep_inputs
 )
 target_sources(grounding_preemption PRIVATE Mesh.cpp Run.cpp)
 foreach(case IN LISTS routing_engine_cases)

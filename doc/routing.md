@@ -147,6 +147,8 @@ try other branches or hand the connection to Moving destinations.
   Both passes share up to 8,000 states from the existing Grounding allowance.
   If nearby branches fail, the bounded retry can trace to a retained DST
   outside the nearby Grounding radius before a deep Forward attempt.
+  The typed and remote reverse probes leave up to 2,000 states of the
+  shared Grounding allowance for the subsequent retained Forward trace.
   Before the long Forward search, a held trunk without a retained branch
   can spend its reserved occupied Takeoff work on a free arrival through
   an occupied Grounding JOINT. Lease the JOINT after proving the request
@@ -1087,8 +1089,10 @@ For a retained arrival in the owner's input Crossbar, try exact local
 Grounding first, then check reverse reachability if Grounding fails. For other
 arrivals, try short replacements before checking reverse reachability. Count
 the minimum JUMPs backward from the fixed input and respect its packed JOINT
-reservations. Walk only the Tiles that could belong to a forward path from one
-of the retained origins within the existing overshoot limit. A leased
+reservations. Reverse Transit also respects packed JOINT and LOCAL
+reservations on intermediate Tiles. Walk only the Tiles that could belong
+to a forward path from one of the retained origins within the existing
+overshoot limit. A leased
 predecessor records a distance for a retained origin on that node and stops
 the reverse walk there. The forward proof still checks its exact origin,
 leases, and path before publishing a replacement.
@@ -1096,6 +1100,8 @@ Check short routes from the displaced path's retained prefix and from
 surviving branches of the same output before searching deeper from either.
 Resume each retained origin at its first unsearched depth when the bounds
 and projected leases are unchanged.
+For a wider retry, build the reverse guide inside the widened bounds of
+the origin being tested and use it before tracing further JUMPs.
 A replacement that uses a surviving branch shares its source-connected
 prefix and owns its new suffix.
 A proved replacement from an earlier retained prefix can feed both logical

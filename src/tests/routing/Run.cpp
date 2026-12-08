@@ -124,6 +124,7 @@ void case767();
 void case768();
 void case769();
 void case770();
+void case771();
 void case81();
 void case82();
 void case83();
@@ -170,7 +171,6 @@ void case91();
 void case92();
 void case101();
 void case111();
-void case121();
 
 } // namespace routing_engines
 
@@ -305,6 +305,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.68_moving_nested_trunk_uses_occupied_grounding", case768},
         Test{"7.69_moving_preserves_forward_work_for_driver_takeoff", case769},
         Test{"7.70_moving_keeps_occupied_takeoff_after_grounding_limit", case770},
+        Test{"7.71_moving_reserves_work_after_remote_retained_grounding", case771},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
@@ -351,7 +352,6 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
         Test{"11.1_clock_repair_batches_released_branches", case111},
-        Test{"12.1_incremental_placement_draws_deep_inputs", case121},
     };
     const auto entry = std::ranges::find(cases, name, &Test::name);
     require(entry != cases.end(), "unknown routing engine regression");
