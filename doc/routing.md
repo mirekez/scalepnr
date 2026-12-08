@@ -36,16 +36,19 @@ retained tree is empty and the input trace starts at the driver.
 Bound replacement proofs in the placed reconnection of a protected input
 or output, or when that reconnection precedes endpoint relocation. Share
 the allowance across the occupied candidates of that placed attempt.
-When the Forward trace of a moved input reaches an occupied path, check
-for a free backward Takeoff before attempting the cut. Try up to four
-JUMPs in the five-Tile corridor, then retry within seven Tiles if the
-first check excluded an eligible landing. Share the Grounding allowance.
+When the placed Forward trace of a nearby moved input fails, or a moved
+input reaches an occupied path, check for a free backward Takeoff. Try up
+to four JUMPs in the five-Tile corridor, then retry within seven Tiles if
+the first check excluded an eligible landing. Share the Grounding allowance.
 Backward driver routing has its own search allowance. When Moving retraces
 a free placement proof, it tries free approaches before occupied Takeoffs.
 When a tentative placement uses separate occupied resources at Takeoff
 and Grounding, its fixed retrace gives a bounded share to choices that
 can use a free Takeoff and reserves the rest for proofs covering both ends.
 The single-endpoint allowance is shared across retries at the same placement.
+An occupied Grounding scan checks routes of up to two JUMPs across all
+eligible entries before deepening. For a fixed retrace, the short pass
+checks the placed Takeoff directly from the reverse search.
 If the proof runs out of states, the leases stay with
 their owners and Fanouts can try other branches or call Moving destinations
 for the active connection.
@@ -370,9 +373,11 @@ depth supplied by the caller. All passes share the root timer and state
 allowance. A backward root also charges each forward Takeoff join against
 that allowance. The Takeoff can use only the JUMPs left after counting the
 backward suffix. Endpoint checks and the active Tile visit limit also apply.
-When an exact Takeoff returns to its driver's Crossbar, check short returns
-first. If they fail, the reverse distance guide can rule out arrivals that
-cannot reach the exact DST within the remaining JUMPs.
+Check short routes first for exact Takeoffs, including a Grounding DST on
+the driver Crossbar or an adjacent Crossbar. If the short attempt fails,
+the reverse distance guide rules out arrivals that cannot reach the exact
+DST within the remaining JUMPs. On a wider held route, apply this adjacent
+guide when the direction switch is at the held sink.
 
 `localSearch()` supplies compact endpoint connections. Reverse Grounding
 checks the short sink arrivals that the anchor can reach in at most two physical

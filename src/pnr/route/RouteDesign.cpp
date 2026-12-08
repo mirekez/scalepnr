@@ -2575,7 +2575,8 @@ bool traceFixedConnection(
         const bool retained_fanout_return = router->route_progress_stage == FANOUT_STAGE_INDEX &&
             router->fanout_stage && !router->moving_stage && branch_from_existing && start_from_dst && &from == &to;
         const bool moved_input_takeoff = !start_from_dst && !branch_from_existing && &from != &to &&
-            !blocked_paths.empty() && router->moving_input_cells.contains(movingPlacementTarget(&dst_inst));
+            router->moving_input_cells.contains(movingPlacementTarget(&dst_inst)) &&
+            (!blocked_paths.empty() || withinSearchWindow(from.coord, to.coord, ROUTE_DIRECTION_SWITCH_DISTANCE));
         if (!retained_fanout_return && !moved_input_takeoff)
             return;
         if (retained_fanout_return && freeTransitSources(from, from_pos) == NodeMask{} &&

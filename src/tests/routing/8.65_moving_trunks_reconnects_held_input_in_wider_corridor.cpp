@@ -36,7 +36,7 @@ void checkWiderContinuation()
     mesh.audit();
 }
 // Reconnect a held input whose free path needs wider bounds after the first JUMP.
-// Called by case863() to verify the wider continuation from the placed driver.
+// Called by case865() to verify the wider continuation from the placed driver.
 
 void checkWiderTakeoffAfterNarrowLimit()
 {
@@ -100,16 +100,16 @@ void checkWiderTakeoffAfterNarrowLimit()
     mesh.audit();
 }
 // Reconnect a held Fanout whose ordinary Backward proof spends its allowance on typed decoys.
-// Called by case863() for a free driver Takeoff beyond the ordinary overshoot limit.
+// Called by case865() for a free driver Takeoff beyond the ordinary overshoot limit.
 
 } // namespace
 
-void case863()
+void case865()
 {
     checkWiderContinuation();
     checkWiderTakeoffAfterNarrowLimit();
 }
 // Verify wider held Fanout routes that need extra reach at and after Takeoff.
-// Called by runRoutingEngineRegression() for 8.63_moving_trunks_reconnects_held_input_in_wider_corridor.
+// Called by runRoutingEngineRegression() for 8.65_moving_trunks_reconnects_held_input_in_wider_corridor.
 
 } // namespace routing_engines
