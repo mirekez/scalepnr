@@ -123,6 +123,9 @@ try other branches or hand the connection to Moving destinations.
   available for that pass before trying relocation.
   A direction switch at a nearby arrival uses up to half of that entry's
   work. The reverse trace can still try a direct Takeoff from a later DST.
+  When a fixed driver shares a resource Tile with a movable sink, check
+  for local Grounding at the current sink position and at other legal
+  positions on that Tile before walking incoming JUMPs.
   With a nearby driver hint, start with four JUMPs and spend at most half
   the root allowance, up to 4,000 states, on that short placement scan.
   The short and deep passes share the same root timer and state allowance.
