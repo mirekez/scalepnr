@@ -1065,8 +1065,10 @@ For a retained arrival in the owner's input Crossbar, try exact local
 Grounding first, then check reverse reachability if Grounding fails. For other
 arrivals, try short replacements before checking reverse reachability. Count
 the minimum JUMPs backward from the fixed input and respect its packed JOINT
-reservations. Walk only the Tiles that could belong to a forward path from one
-of the retained origins within the existing overshoot limit. A leased
+reservations. Reverse Transit also respects packed JOINT and LOCAL
+reservations on intermediate Tiles. Walk only the Tiles that could belong
+to a forward path from one of the retained origins within the existing
+overshoot limit. A leased
 predecessor records a distance for a retained origin on that node and stops
 the reverse walk there. The forward proof still checks its exact origin,
 leases, and path before publishing a replacement.

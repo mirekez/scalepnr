@@ -4321,9 +4321,28 @@ struct ReplacementDistances
         auto &device = Device::current();
         auto index = router.backwardResolveIndex(finish.tile, std::max(device.size_width, device.size_height));
         std::vector<BackwardResolveKey> layer, next_layer;
-        const auto available = [&](const Tile &tile, CBNodeNameType type, int node)
+        absl::flat_hash_map<const Tile *, NodeMask> transit_joint_reservations;
+        const auto available = [&](Tile &tile, CBNodeNameType type, int node)
         {
-            if (type == CB_NODE_JOINT && tile.coord == finish.tile && terminal_reservations.testBit(node))
+            if (type == CB_NODE_JOINT)
+            {
+                if (tile.coord == finish.tile)
+                {
+                    if (terminal_reservations.testBit(node))
+                        return false;
+                }
+                else
+                {
+                    auto reservation = transit_joint_reservations.find(&tile);
+                    if (reservation == transit_joint_reservations.end())
+                        reservation = transit_joint_reservations.emplace(
+                            &tile, fpga::packedInputJointReservations(tile)).first;
+                    if (reservation->second.testBit(node))
+                        return false;
+                }
+            }
+            if (type == CB_NODE_LOCAL && tile.coord != finish.tile &&
+                tile.input_local_reservations.contains(node))
                 return false;
             if (const auto added = reserved.find(tile.coord);
                 added != reserved.end() && added->second[type].testBit(node))
@@ -4334,7 +4353,7 @@ struct ReplacementDistances
             return !congestionNodeMask(tile.cb, type).testBit(node) &&
                    (type != CB_NODE_LOCAL || !tile.isPinNodeLeased(node));
         };
-        // Read the projected lease for one numeric node without changing the live Crossbar.
+        // Exclude projected leases and packed input reservations from reverse transit.
         // Called once per newly reached node by the reverse walk.
         constexpr size_t work_limit = route_detail::full_search_states_per_hop;
         // Bound the stored frontier separately because leased candidates do not expand the walk.
@@ -4867,10 +4886,18 @@ static bool replacePreemptionVictims(RouteDesign &router,
         {
             const ReplacementEndpoint last{pin.from, CB_NODE_LOCAL, pin.local};
             if (diagnose)
+            {
                 PNR_LOG1("ROUT", "PREEMPTION_VICTIM_BEGIN route='{}' retained={} "
                          "from=({},{})/{}:{} sink=({},{})/LOCAL_{}",
                          binding.route_name, keep, first.tile.x, first.tile.y,
                          static_cast<int>(first.type), first.node, last.tile.x, last.tile.y, last.node);
+                for (const auto &node : released_nodes)
+                    PNR_LOG1("ROUT", "PREEMPTION_RELEASE tile=({},{}) type={} node={}",
+                             node.tile.x, node.tile.y, static_cast<int>(node.type), node.node);
+                for (const auto &node : cuts)
+                    PNR_LOG1("ROUT", "PREEMPTION_CUT tile=({},{}) type={} node={}",
+                             node.tile.x, node.tile.y, static_cast<int>(node.type), node.node);
+            }
             const auto matches = [&](const ProvedVictimRoute &proof)
             {
                 const auto &other = proof.victim.net->routes[proof.victim.binding_index];
@@ -4972,8 +4999,20 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                      binding.route_name, kept, start.tile.x, start.tile.y,
                                      static_cast<int>(start.type), start.node, max_hops,
                                      depth_progress ? depth_progress->next_hops : 0, distances.overshoot_tiles);
-                        if (!proveReplacementSuffix(router, start, last, binding, released, reserved,
-                                                    distances, proof.route, stopped, max_hops, depth_progress))
+                        const auto begin = diagnose ? std::chrono::steady_clock::now()
+                                                    : std::chrono::steady_clock::time_point{};
+                        constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
+                        const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
+                        const bool found = proveReplacementSuffix(router, start, last, binding, released, reserved,
+                                                                  distances, proof.route, stopped, max_hops, depth_progress);
+                        if (diagnose)
+                            PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_END prefix={} success={} states={} "
+                                     "guide_states={} guide_depth={} guide_exhausted={} elapsed_us={}",
+                                     kept, found, routeSearchCounts()[replacement_engine] - states_before,
+                                     distances.explored, distances.complete_layers, distances.exhausted,
+                                     std::chrono::duration_cast<std::chrono::microseconds>(
+                                         std::chrono::steady_clock::now() - begin).count());
+                        if (!found)
                             continue;
                         proof.first = start;
                         proof.replacement_start = kept;
@@ -5017,8 +5056,25 @@ static bool replacePreemptionVictims(RouteDesign &router,
                                 continue;
                             ++tried_prefixes;
                             proof.route.assign(sibling_route->begin(), sibling_route->begin() + size);
-                            if (!proveReplacementSuffix(router, start, last, binding, released, reserved,
-                                                        sibling_distances, proof.route, stopped, max_hops))
+                            const auto begin = diagnose ? std::chrono::steady_clock::now()
+                                                        : std::chrono::steady_clock::time_point{};
+                            constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
+                            const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
+                            if (diagnose)
+                                PNR_LOG1("ROUT", "PREEMPTION_SIBLING_BEGIN route='{}' prefix={} "
+                                         "from=({},{})/DST_{} max_hops={} overshoot={}",
+                                         sibling.route_name, size, start.tile.x, start.tile.y,
+                                         start.node, max_hops, overshoot_tiles);
+                            const bool found = proveReplacementSuffix(router, start, last, binding, released, reserved,
+                                                                       sibling_distances, proof.route, stopped, max_hops);
+                            if (diagnose)
+                                PNR_LOG1("ROUT", "PREEMPTION_SIBLING_END prefix={} success={} states={} "
+                                         "guide_states={} guide_depth={} guide_exhausted={} elapsed_us={}",
+                                         size, found, routeSearchCounts()[replacement_engine] - states_before,
+                                         sibling_distances.explored, sibling_distances.complete_layers, sibling_distances.exhausted,
+                                         std::chrono::duration_cast<std::chrono::microseconds>(
+                                             std::chrono::steady_clock::now() - begin).count());
+                            if (!found)
                                 continue;
                             for (auto &wire : std::span(proof.route).first(size))
                             {
