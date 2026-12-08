@@ -147,6 +147,9 @@ try other branches or call Moving destinations for the active connection.
   For a moved sink's Fanout input, try free Backward Grounding at the
   current placements if the Forward search failed and a free first JUMP
   needs seven Tiles of overshoot. Do this before occupied endpoint proofs.
+  For a held Fanout input in Moving Trunks, try the placed driver after
+  the nearby branches and before the deep retained scan. Retry within
+  seven Tiles when the first Backward search finds a wider JUMP.
   The free and occupied scans each have their own placement scan allowance.
   Limit each initial occupied Grounding trace to 2,000 states before
   deepening. Both passes charge the same occupied scan allowance.
