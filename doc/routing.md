@@ -209,6 +209,10 @@ try other branches or hand the connection to Moving destinations.
   For a held sink with a single mapped driver, a complete check of the sink's
   free component can rule out both directions of the placed driver's Takeoff.
   The check includes the direction switch and held-route overshoot.
+  Begin typed Grounding only at inputs reachable from physical DST arrivals
+  or resolved LOCAL ingress through available Crossbar nodes.
+  For a route that needs a resolved LOCAL ingress, check its free component
+  for a physical arrival before enumerating alternate typed paths.
   Prove occupied Takeoff with its reserved Grounding allowance.
   For occupied Grounding, check direct JUMPs from retained DSTs across all
   compact entries before spending work on two-JUMP approaches.
@@ -250,6 +254,8 @@ try other branches or hand the connection to Moving destinations.
   A retained DST on a different Tile from the input may retry within seven
   Tiles of overshoot if the ordinary proof excluded a free JUMP at that limit.
   Both corridors share the replacement deadline.
+  Before constructing a LOCAL or JOINT path to a bridged SRC, check
+  whether a JUMP from it can continue within the remaining depth and leases.
   Try another LOCAL or JOINT chain to the same SRC only when the failed
   continuation entered that Crossbar again within its visit limit.
 

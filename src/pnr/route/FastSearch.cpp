@@ -381,7 +381,8 @@ bool visitTransitPaths(const CBType &type, const ForwardSearchMasks &links,
                        absl::FunctionRef<int(const NodeMask &, bool)> next,
                        absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
                        absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                       absl::FunctionRef<bool()> retry_bridge)
+                       absl::FunctionRef<bool()> retry_bridge,
+                       std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit = std::nullopt)
 {
     if (transit != CrossbarTransit::bridged)
         for (int node; !stopped() && (node = next(links.sources, false)) >= 0;)
@@ -399,6 +400,8 @@ bool visitTransitPaths(const CBType &type, const ForwardSearchMasks &links,
     bool joined = false;
     for (int node; !stopped() && (node = next(endpoints, true)) >= 0;)
     {
+        if (allow_bridged_exit && !(*allow_bridged_exit)(node))
+            continue;
         tryJoint(type, links, blocked_locals, blocked_joints, seen_locals, seen_joints, nullptr,
                  no_shortcuts, adjacency, [&](const NodeMask &, const CrossbarPath *path)
                  {
@@ -413,14 +416,15 @@ bool visitTransitPaths(const CBType &type, const ForwardSearchMasks &links,
 
 } // namespace
 
-// Visit the shortest angle-ranked physical departures, extending through available internal nodes.
-// Called by TraceRouteForward::next(), angle_priority.cpp and GAP fastSearch().
+// Visit angle-ranked departures and only build internal chains for eligible bridged exits.
+// Called by fastSearch() and proveReplacementSuffix().
 bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, int arrival,
                 const NodeMask &blocked_locals, const NodeMask &blocked_joints,
                 const NodeMask &blocked_sources,
                 absl::FunctionRef<bool(int, const CrossbarPath *)> visit,
                 absl::FunctionRef<bool()> stopped, CrossbarTransit transit,
-                absl::FunctionRef<bool()> retry_bridge)
+                absl::FunctionRef<bool()> retry_bridge,
+                std::optional<absl::FunctionRef<bool(int)>> allow_bridged_exit)
 {
     if (arrival_type == CB_NODE_SRC)
         return transit != CrossbarTransit::bridged && !stopped() && visit(arrival, nullptr);
@@ -437,7 +441,18 @@ bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, in
         [&](const NodeMask &endpoints, bool bridged)
         {
             return fastSearch(type, angle, order[bridged], endpoints & ~blocked_sources);
-        }, visit, stopped, transit, retry_bridge);
+        }, visit, stopped, transit, retry_bridge, allow_bridged_exit);
+}
+
+// Visit angle-ranked departures through free internal nodes.
+// Called by TraceRouteForward::next() and angle_priority.cpp.
+bool fastSearch(const CBType &type, Coord angle, CBNodeNameType arrival_type, int arrival,
+                const NodeMask &blocked_locals, const NodeMask &blocked_joints, const NodeMask &blocked_sources,
+                absl::FunctionRef<bool(int, const CrossbarPath *)> visit, absl::FunctionRef<bool()> stopped,
+                CrossbarTransit transit, absl::FunctionRef<bool()> retry_bridge)
+{
+    return fastSearch(type, angle, arrival_type, arrival, blocked_locals, blocked_joints, blocked_sources,
+                      visit, stopped, transit, retry_bridge, std::nullopt);
 }
 
 // Visit exact routes to reverse DSTs ordered by their incoming directions.

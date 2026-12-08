@@ -4458,6 +4458,7 @@ struct ReplacementProofWork
     size_t transit_checks = 0;
     size_t jump_targets = 0;
     size_t grounding_arcs = 0;
+    size_t skipped_bridged_exits = 0;
 };
 
 static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint first, ReplacementEndpoint last,
@@ -4650,6 +4651,33 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         joints |= fpga::packedInputJointReservations(*tile);
         for (const auto &reservation : tile->input_local_reservations)
             locals.setBit(reservation.first);
+        const auto can_follow_jump = [&](Tile &destination, ReplacementEndpoint arrived)
+        {
+            if ((arrived != last && occupied(destination, CB_NODE_DST).testBit(arrived.node)) ||
+                overshoot.rejects(first.tile, at.tile, arrived.tile, last.tile))
+                return false;
+            const size_t remaining_jumps = distances.minimum(arrived);
+            if (remaining_jumps < depth)
+                return true;
+            cutoff |= remaining_jumps != std::numeric_limits<size_t>::max();
+            return false;
+        };
+        // Reject arrivals blocked by leases, overshoot or the remaining JUMP depth.
+        // Called before finding an internal bridge and before appending a physical JUMP.
+        const auto allow_bridged_exit = [&](int src)
+        {
+            Device::JumpTargetCursor cursor;
+            TileJumpTarget target;
+            while (!stopped() && device.nextJumpTarget(*tile, src, cursor, target))
+                if (can_follow_jump(*target.tile, {target.tile->coord, CB_NODE_DST, target.dst_node}))
+                    return true;
+            if (diagnostic_work)
+                ++diagnostic_work->skipped_bridged_exits;
+            return false;
+        };
+        // Search for an admissible physical destination before building any internal route to the SRC.
+        // Called by fastSearch() after all direct departures fail.
+        // An SRC can resolve to several Tiles and each arrival has its own live leases and bounds.
         bool retry_bridge = false;
         return pnr::fastSearch(*tile->cb_type, last.tile - at.tile, at.type, at.node,
             locals, joints, sources, [&](int src, const CrossbarPath *bridge)
@@ -4662,8 +4690,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                     if (diagnostic_work)
                         ++diagnostic_work->jump_targets;
                     const ReplacementEndpoint arrived{target.tile->coord, CB_NODE_DST, target.dst_node};
-                    if ((arrived != last && occupied(*target.tile, CB_NODE_DST).testBit(arrived.node)) ||
-                        overshoot.rejects(first.tile, at.tile, arrived.tile, last.tile))
+                    if (!can_follow_jump(*target.tile, arrived))
                         continue;
                     const auto size = path.size();
                     ReplacementEndpoint previous = at;
@@ -4698,7 +4725,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                 // Another chain to this SRC can affect a suffix only after a legal return to this Crossbar.
                 retry_bridge = visit.reentries != reentries_at_departure;
                 return false;
-            }, stop_transit, CrossbarTransit::all, [&] { return retry_bridge; });
+            }, stop_transit, CrossbarTransit::all, [&] { return retry_bridge; }, allow_bridged_exit);
     };
     // Trace eligible JUMPs under the predicted occupancy and count only accepted Tile reentries for bridge retries.
     // Called at the retained prefix and recursively for each resolved departure.
@@ -5051,13 +5078,13 @@ static bool replacePreemptionVictims(RouteDesign &router,
                         if (diagnose)
                             PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_END prefix={} success={} states={} "
                                      "guide_states={} guide_depth={} guide_exhausted={} elapsed_us={} "
-                                     "transit_checks={} jump_targets={} grounding_arcs={}",
+                                     "transit_checks={} jump_targets={} grounding_arcs={} skipped_bridged_exits={}",
                                      kept, found, routeSearchCounts()[replacement_engine] - states_before,
                                      distances.explored, distances.complete_layers, distances.exhausted,
                                      std::chrono::duration_cast<std::chrono::microseconds>(
                                          std::chrono::steady_clock::now() - begin).count(),
                                      diagnostic_work.transit_checks, diagnostic_work.jump_targets,
-                                     diagnostic_work.grounding_arcs);
+                                     diagnostic_work.grounding_arcs, diagnostic_work.skipped_bridged_exits);
                         if (!found)
                             continue;
                         proof.first = start;
