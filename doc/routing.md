@@ -543,6 +543,11 @@ check leaves those traces eligible. Occupied Grounding uses its own proof.
 For a moved input with a retained prefix, check the placed component before
 continuing from the old tip. A completed disconnection check leaves the
 immediate and occupied approaches available before trying driver relocation.
+If the placed Fanout still needs a separate Takeoff, include each usable
+LOCAL mapped to its driver pin. For a distant connection between two mapped
+Crossbars, try a bounded backward proof before the deeper Forward trace.
+This proof uses the remaining placed search allowance and keeps both
+endpoints at their current positions.
 
 ### Work and failure
 

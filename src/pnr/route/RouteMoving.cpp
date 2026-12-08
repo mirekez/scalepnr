@@ -3083,7 +3083,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             source_prefixes.emplace_back(nullptr, 0);
         };
         // Add a usable driver LOCAL once when constructing the Takeoff starts.
-        // Called for retained roots and mapped Generic outputs in traceMovingConnection().
+        // Called for retained roots and mapped outputs in traceMovingConnection().
 
         if (task.fanout)
         {
@@ -3098,17 +3098,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 add_source_start(device.getTile(root.from.x, root.from.y), local);
             }
         }
-        else
-        {
-            for (auto *tile : routeTileCandidates(*task.from, task.from_port, true))
-                if (tile && tile->cb_type)
-                    routeTileEndpointNodes(*tile, *task.from, task.from_port, true)
-                        .for_each_set_bit([&](int local)
-                        {
-                            add_source_start(tile, local);
-                            return false;
-                        });
-        }
+        for (auto *tile : routeTileCandidates(*task.from, task.from_port, true))
+            if (tile && tile->cb_type)
+                routeTileEndpointNodes(*tile, *task.from, task.from_port, true)
+                    .for_each_set_bit([&](int local)
+                    {
+                        add_source_start(tile, local);
+                        return false;
+                    });
     };
     // Find live driver LOCALs for a legal in-place Takeoff once for this connection.
     // Called by the immediate Fanout probe and the later driver trace in traceMovingConnection().
@@ -3282,25 +3279,28 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
         docking_expansions -= occupied_takeoff_grounding;
         grounding_budget_exhausted = false;
-        const bool single_source = source_starts.size() == 1;
-        const bool single_remote_held_connection = sink_held_by_parent && single_source &&
-            targets.size() == 1 && !withinSearchWindow(std::get<0>(source_starts.front())->coord,
+        auto *source_crossbar = source_starts.empty() ? nullptr : std::get<0>(source_starts.front());
+        if (std::ranges::any_of(source_starts, [&](const auto &start)
+            { return std::get<0>(start) != source_crossbar; }))
+            source_crossbar = nullptr;
+        const bool single_remote_connection = source_crossbar &&
+            targets.size() == 1 && !withinSearchWindow(source_crossbar->coord,
                                                        targets.front()->coord, ROUTE_DIRECTION_SWITCH_DISTANCE);
         // Reaching a retained DST gives a branch a chance to route. A separate
         // free Takeoff from the driver cannot cross that DST's existing lease.
-        const bool check_fanout_takeoff = probe_nearby_source && single_source && !sink_held_by_parent;
+        const bool check_fanout_takeoff = probe_nearby_source && source_crossbar && !sink_held_by_parent;
         const bool free_source_disconnected = placed_grounding == PlacedGrounding::disconnected ||
-            ((single_remote_held_connection || check_fanout_takeoff) && docking_expansions &&
-             check_placed_grounding(std::get<0>(source_starts.front()), check_fanout_takeoff) ==
+            (((sink_held_by_parent && single_remote_connection) || check_fanout_takeoff) && docking_expansions &&
+             check_placed_grounding(source_crossbar, !single_remote_connection) ==
                 PlacedGrounding::disconnected);
         // A spent retained search cannot cancel the driver's reserved occupied Takeoff.
         if (free_source_disconnected)
             result = {};
-        const auto try_held_takeoff = [&]
+        const auto try_placed_takeoff_backward = [&]
         {
-            if (!single_remote_held_connection || !docking_expansions)
+            if (!single_remote_connection || !docking_expansions)
                 return false;
-            auto &source = *std::get<0>(source_starts.front());
+            auto &source = *source_crossbar;
             auto &target = *targets.front();
             const auto pins = pins_for(target);
             NodeMask available_pins;
@@ -3311,9 +3311,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 return false;
             });
             // Keep only the mapped input LOCALs the held sink can still lease.
-            // Called for each mapped pin in try_held_takeoff().
+            // Called for each mapped pin in try_placed_takeoff_backward().
             NodeMask output;
-            output.setBit(std::get<1>(source_starts.front()));
+            for (const auto &start : source_starts)
+                output.setBit(std::get<1>(start));
             const std::array takeoffs{FixedDriverTakeoff{&source, output}};
             auto index = router.backwardResolveIndex(target.coord, radius);
             const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
@@ -3351,16 +3352,16 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             result.success = true;
             return true;
         };
-        // Prove a held connection from its Grounding to one mapped driver using the remaining Grounding work.
+        // Prove the connection between placed Crossbars from its exact input to any mapped output LOCAL.
         // Called before the long Forward detour in traceMovingConnection().
-        // Each mapped input LOCAL must be checked against its driver-specific packing reservation.
+        // Each mapped input has its own availability, and each mapped output LOCAL can have different exits.
         // Check short detours only when the sink's Grounding range is within reach.
         const int short_takeoff_hops = movingSourceSearchDepth();
-        if (sink_held_by_parent && !free_source_disconnected &&
+        if ((sink_held_by_parent || check_fanout_takeoff) && !free_source_disconnected &&
             shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops))
         {
-            const bool joined = try_held_takeoff();
-            if (!joined && task.fanout)
+            const bool joined = try_placed_takeoff_backward();
+            if (!joined && sink_held_by_parent && task.fanout)
                 result = trace("source_short_detour", source_starts, source_prefixes,
                                false, {}, short_takeoff_hops);
         }
@@ -3384,7 +3385,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Check for a free arrival with an occupied JOINT at the held input LOCAL.
         // Called before the long Forward Takeoff for a trunk without a retained anchor.
         // Each available LOCAL has its own compact Grounding entries and packed reservations.
-        if (!result.success && protected_endpoint && anchors.empty() && single_remote_held_connection &&
+        if (!result.success && protected_endpoint && anchors.empty() && single_remote_connection &&
             allow_complete_victim && occupied_takeoff_grounding && !stop_trace() && has_occupied_joint_grounding())
         {
             const size_t before = occupied_takeoff_grounding;
@@ -3397,8 +3398,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
         const bool immediate_source_probe = immediate_source_only ||
             (reconnecting_moved_input && placed_grounding == PlacedGrounding::disconnected);
-        if ((!free_source_disconnected || immediate_source_probe) &&
-            (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled())))
+        if (!result.success && (!free_source_disconnected || immediate_source_probe) &&
+            (!sink_held_by_parent || !router.routeStageSearchCancelled()))
             result = trace(immediate_source_probe ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_probe);
         result_starts = &source_starts;
