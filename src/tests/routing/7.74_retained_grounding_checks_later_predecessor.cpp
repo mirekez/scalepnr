@@ -47,6 +47,8 @@ void case774()
             "the first direct predecessor exhausted the retained Grounding search");
     require(route.expansions_used == allowance - work_left && work_left > 0,
             "the retained Grounding exhausted or miscounted its shared allowance");
+    require(route.expansions_used < 20,
+            "the shorter physical approach took " + std::to_string(route.expansions_used) + " states");
     expectPath(route.fragments, expected);
     expectPath(mesh.route(trunk), trunk_path);
     mesh.audit();
