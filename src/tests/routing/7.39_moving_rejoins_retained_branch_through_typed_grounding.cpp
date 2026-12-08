@@ -122,6 +122,8 @@ static void checkNearBranchBeforeRemoteGrounding()
                    mesh.jump(approach, turn, landing_node),
                    mesh.jump(turn, sink, landing_node, finish)};
     mesh.ground(expected, sink, finish);
+    for (int lane = 1; lane <= 12; ++lane)
+        mesh.jump(near, approach, landing_node, 80 + lane, lane);
     mesh.finalize();
     mesh.store(seed, trunk);
     auto &router = mesh.router;
@@ -130,6 +132,14 @@ static void checkNearBranchBeforeRemoteGrounding()
             "the nearby retained branch could not complete the placed Fanout");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(seed), trunk);
+    const auto immediate = std::ranges::find_if(router.failure_decisions, [](const auto &decision)
+    {
+        return decision.contains("CONNECTION_END phase=retained_nearby");
+    });
+    // Find the one-JUMP pass before the multi-JUMP Forward suffix.
+    // Called once per recorded decision by find_if().
+    require(immediate != router.failure_decisions.end() && immediate->contains("expanded=4 "),
+            immediate == router.failure_decisions.end() ? "the one-JUMP pass was missing" : *immediate);
     const auto remote_search = std::ranges::find_if(router.failure_decisions, [](const auto &decision)
     {
         return decision.contains("CONNECTION_END phase=remote_retained_grounding");
@@ -142,6 +152,7 @@ static void checkNearBranchBeforeRemoteGrounding()
 }
 // Check that a nearby three-JUMP suffix wins before the remote Grounding probe runs.
 // Called by case739().
+// Each decoy lane must have its own resolved JUMP and arrival.
 
 void case739()
 {

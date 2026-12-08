@@ -2188,6 +2188,8 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         nearby.terminal_tiles = targets;
         nearby.sink_probe_runs_nested_work = true;
         nearby.allow_long_takeoff = short_trunk_takeoff || held_driver;
+        // One-JUMP retained probes can finish only on a mapped input Crossbar.
+        nearby.require_mapped_last_landing = !starts_at_driver_outputs && !nearby.allow_long_takeoff;
         // A retained landing may already have Grounding. Check all such
         // landings before any one of them starts consuming the search allowance.
         if (first_probe && (starts.size() > 1 || retained_landing_only))
