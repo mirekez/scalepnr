@@ -102,6 +102,8 @@ already reached by the first direction.
   the root allowance, up to 4,000 states, on that short placement scan.
   The short and deep passes share the same root timer and state allowance.
   The free and occupied scans each have their own placement scan allowance.
+  Limit each initial occupied Grounding trace to 2,000 states before
+  deepening. Both passes charge the same occupied scan allowance.
   Typed Grounding and physical JUMPs use the same remaining scan work, so
   the last entry can spend only the work that remains after earlier entries.
   For a distant sink, share a bounded placed probe across its first
