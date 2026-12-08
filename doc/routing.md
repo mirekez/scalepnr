@@ -119,6 +119,10 @@ already reached by the first direction.
   For an occupied Grounding, retry the retained DSTs within seven Tiles
   when the first reverse proof excluded a free JUMP at that limit.
   The retry uses the work left in the original Grounding allowance.
+  Before the long Forward search, a held trunk without a retained branch
+  can spend its reserved occupied Takeoff work on a free arrival through
+  an occupied Grounding JOINT. Lease the JOINT after proving the request
+  and all affected branches' replacements.
   After the immediate Grounding scan, give each start an initial allowance
   divided across its first landings before the full pass, both when selecting
   a sink placement and when retracing it.

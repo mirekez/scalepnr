@@ -1567,6 +1567,8 @@ static bool shortTakeoffCanReachGrounding(const RouteDesign &router,
 // Called by traceMovingConnection() before the held-sink detour pass.
 // Each driver and sink Crossbar pair has its own coordinate difference.
 
+static bool probeHeldTrunkGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
+
 // Finish a placed Moving connection from a retained branch or the mapped driver LOCAL.
 // Called by RouteDesign::routeNetTaskImpl(), RouteDesign::routeFanoutConnection() and sinkMoving().
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
@@ -3081,7 +3083,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         // Grounding approaches than the retained branches.
         if (task.fanout)
             docking_expansions = grounding_allowance;
-        const size_t occupied_takeoff_grounding = !immediate_source_only && !source_starts.empty() &&
+        size_t occupied_takeoff_grounding = !immediate_source_only && !source_starts.empty() &&
             router.route_preemption_enabled && router.canCutRoutes()
             ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
         docking_expansions -= occupied_takeoff_grounding;
@@ -3161,6 +3163,37 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (!joined && task.fanout)
                 result = trace("source_short_detour", source_starts, source_prefixes,
                                false, {}, short_takeoff_hops);
+        }
+        const auto has_occupied_joint_grounding = [&]
+        {
+            auto &tile = *targets.front();
+            const auto reserved = fpga::packedInputJointReservations(tile, task.to, task.to_port);
+            const auto incoming = incomingDstMaskForRouteTile(tile);
+            return pins_for(tile).for_each_set_bit([&](int pin)
+            {
+                return terminal_available(tile, pin) &&
+                    std::ranges::any_of(localSearchEntries(*tile.cb_type, pin), [&](const auto &entry)
+                    {
+                        return incoming.testBit(entry.dst) && !tile.cb.dst_busy.nodes.testBit(entry.dst) &&
+                            (tile.cb.joint_busy.nodes.testBit(entry.joint) ||
+                             tile.cb.joint_busy.nodes.testBit(entry.joint2)) &&
+                            terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2, reserved);
+                    });
+            });
+        };
+        // Check for a free arrival with an occupied JOINT at the held input LOCAL.
+        // Called before the long Forward Takeoff for a trunk without a retained anchor.
+        // Each available LOCAL has its own compact Grounding entries and packed reservations.
+        if (!result.success && protected_endpoint && anchors.empty() && single_remote_held_connection &&
+            allow_complete_victim && occupied_takeoff_grounding && !stop_trace() && has_occupied_joint_grounding())
+        {
+            const size_t before = occupied_takeoff_grounding;
+            const bool routed = probeHeldTrunkGrounding(router, task, occupied_takeoff_grounding);
+            connection_event(std::format(
+                "CONNECTION_END phase=source_occupied_grounding net=\"{}\" states_used={} success={}",
+                task.net_name, before - occupied_takeoff_grounding, routed));
+            if (routed)
+                return true;
         }
         if (!free_source_disconnected &&
             (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled())))
@@ -7997,6 +8030,21 @@ struct RouteDesign::TrunkSinkMove
     std::vector<RouteTask> displaced_outputs;
 };
 
+namespace pnr::route_detail
+{
+static bool probeHeldTrunkGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left)
+{
+    RouteDesign::ActiveRouteRequest request(router, task, true);
+    RouteDesign::TrunkSinkMove sink_move{.origin = task.to->tile->coord};
+    RouteDesign::MovedRouteConnections connections;
+    const bool routed = router.driverMoving(task, nullptr, nullptr, nullptr, nullptr, sink_move,
+        connections, {}, false, RouteDesign::DriverPlacementSearch::held_endpoints, &work_left);
+    return request.finish(routed);
+}
+// Prove occupied Grounding at held endpoints using the remaining occupied Takeoff allowance.
+// Called by traceMovingConnection() when the trunk has no retained branch.
+}
+
 // Place a sink with usable Grounding and retain its displaced outputs for the accepted placement.
 // Called by RouteDesign::routeWithDriverMoving() and RouteDesign::driverMoving().
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
@@ -8623,7 +8671,7 @@ bool RouteDesign::driverMoving(
     std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
     bool *candidate_retryable, TrunkSinkMove &sink_move,
     MovedRouteConnections &connections, const std::string &recursive_input_failure,
-    bool allow_sink_move, DriverPlacementSearch placement_search)
+    bool allow_sink_move, DriverPlacementSearch placement_search, size_t *occupied_grounding_probe_work)
 {
     const bool fixed_endpoints = placement_search != DriverPlacementSearch::relocation_allowed;
     if (route_stage_failed)
@@ -9042,7 +9090,10 @@ bool RouteDesign::driverMoving(
                 proved_placed_takeoff = false;
             }
             auto &scan = fixed_placement ? fixed_scan : placement_scan;
-            auto &[free_scan_work, occupied_scan_work] = scan;
+            auto &free_scan_work = scan.free;
+            auto &occupied_scan_work = occupied_grounding_probe_work ? *occupied_grounding_probe_work : scan.occupied;
+            if (occupied_grounding_probe_work)
+                free_scan_work = 0;
             trunk_scan_limit_reached = free_scan_work == 0 ||
                                       (route_preemption_enabled && occupied_scan_work == 0);
             Tile *driver_resource = fixed_placement ? selected_resource : old_tile;
@@ -10789,8 +10840,8 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Trace backward to a driver Takeoff and limit the initial Grounding probe when relocation is available.
-// Called by RouteDesign::routeWithDriverMoving().
+// Trace backward to a driver Takeoff using the available free or occupied Grounding work.
+// Called by RouteDesign::routeWithDriverMoving() and probeHeldTrunkGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
 // Called by RouteDesign::sinkMoving(), RouteDesign::routeMovingConnections() and
