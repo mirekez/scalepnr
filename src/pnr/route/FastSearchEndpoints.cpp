@@ -3403,7 +3403,8 @@ BackwardTerminalIngress RouteEndpoints::compactIngress(
 static std::array<NodeMask, fpga::CB_NODE_DST + 1>
 terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
                                   BackwardResolveIndex &index, const RouteEndpoints &endpoints,
-                                  const NodeMask &reserved_terminal_joints, NodeMask &physical_pins)
+                                  const NodeMask &reserved_terminal_joints, NodeMask &physical_pins,
+                                  std::array<NodeMask, fpga::CB_NODE_DST + 1> &physical_blockers)
 {
     using namespace fpga;
     auto &crossbar = *target.cb_type;
@@ -3418,11 +3419,18 @@ terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
     blocked[CB_NODE_SRC] = state.src_busy.nodes;
     blocked[CB_NODE_DST] = state.dst_busy.nodes;
     std::array<NodeMask, CB_NODE_DST + 1> reachable;
+    bool scanning_physical_entries = true;
     const auto mark = [&](auto &visit, CBNodeNameType type, int node) -> void
     {
         auto &nodes = reachable[type];
-        if (nodes.testBit(node) || blocked[type].testBit(node))
+        if (nodes.testBit(node))
             return;
+        if (blocked[type].testBit(node))
+        {
+            if (scanning_physical_entries)
+                physical_blockers[type].setBit(node);
+            return;
+        }
         nodes.setBit(node);
         CrossbarTraversal::visitSuccessors(crossbar, type, node,
             [&](CBNodeNameType next_type, int next_node)
@@ -3446,6 +3454,7 @@ terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
         return false;
     });
     physical_pins = pins & reachable[CB_NODE_LOCAL];
+    scanning_physical_entries = false;
     const auto &incoming = index.shared_cache ? index.shared_cache->local_incoming
                                               : index.local_incoming;
     if (!incoming.empty())
@@ -3486,8 +3495,72 @@ terminalNodesReachableFromIngress(fpga::Tile &target, const NodeMask &pins,
     }
     return reachable;
 }
-// Mark free target Crossbar nodes reachable from physical DSTs and resolved LOCAL ingress.
+// Mark free target Crossbar nodes and the first blockers reached from free physical DSTs.
 // Called by RouteEndpoints::visitBackwardTerminals() for noncompact ingress.
+
+static void retainBlockedPhysicalIngress(
+    const RouteEndpoints::TerminalSearch &search, fpga::Tile &target, NodeMask pins,
+    const std::array<NodeMask, fpga::CB_NODE_DST + 1> &physical_blockers,
+    BackwardTakeoffRoute &result)
+{
+    using namespace fpga;
+    if (pins == NodeMask{} ||
+        std::ranges::none_of(physical_blockers, [](const NodeMask &mask) { return mask != NodeMask{}; }))
+        return;
+    const auto stopped = [&] { return search.docking->searchStopped() || search.remaining_expansions == 0; };
+    visitSearchNodes(*target.cb_type, CB_NODE_LOCAL, pins, [&](int pin)
+    {
+        if (stopped())
+            return true;
+        if (!search.available({&target, CB_NODE_LOCAL, pin}, target, pin))
+            return false;
+
+        std::array<NodeMask, CB_NODE_DST + 1> inspected;
+        const auto enter = [&](const TypedGroundingPath &path)
+        {
+            if (path.parent && physical_blockers[path.node.type].testBit(path.node.node))
+            {
+                search.retainTypedDiagnostic(*path.parent, &path.node, target, pin, result);
+                return SearchStep::stop;
+            }
+            if (stopped())
+                return SearchStep::done;
+            auto &seen = inspected[path.node.type];
+            if (seen.testBit(path.node.node))
+                return SearchStep::stop;
+            seen.setBit(path.node.node);
+            --search.remaining_expansions;
+            countRouteSearchExpansion(RouteSearchEngine::backward_join);
+            return SearchStep::expand;
+        };
+        // Report reachable blockers without tracing any physical predecessor.
+        // Called by fastSearch() for each distinct node in the sink Crossbar.
+
+        const auto available = [&](const TypedGroundingPath &, const BackwardTerminalNode &node)
+        {
+            return physical_blockers[node.type].testBit(node.node) ||
+                ((node.type != CB_NODE_JOINT || !search.reserved_terminal_joints.testBit(node.node)) &&
+                 search.available(node, target, pin));
+        };
+        // Follow free predecessors up to the physical ingress blockers.
+        // Called by fastSearch() while reconstructing the diagnostic suffix.
+
+        const TypedGroundingSearch diagnostic{
+            .target = target.coord,
+            .radius = 0,
+            .incoming = nullptr,
+            .enter = enter,
+            .available = available,
+            .exhausted = [](const TypedGroundingPath &) {},
+            .stopped = stopped,
+            .check_joint_deadends = false,
+        };
+        fastSearch(diagnostic, {{&target, CB_NODE_LOCAL, pin}, nullptr});
+        return !result.diagnostic_fragments.empty();
+    });
+}
+// Reconstruct a diagnostic suffix to a blocker already reached by physical ingress.
+// Called by RouteEndpoints::visitBackwardTerminals() after free entries fail.
 
 static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &search,
     fpga::Tile &target, int pin, BackwardResolveIndex &index, fpga::Coord corridor_target,
@@ -3601,8 +3674,9 @@ void RouteEndpoints::visitBackwardTerminals(
         return;
 
     NodeMask physical_pins;
+    std::array<NodeMask, fpga::CB_NODE_DST + 1> physical_blockers;
     const auto reachable = terminalNodesReachableFromIngress(target, pins, index, *this,
-                                                              reserved_terminal_joints, physical_pins);
+        reserved_terminal_joints, physical_pins, physical_blockers);
     TerminalSearch typed_walk{this, visitor, remaining_expansions, reserved_terminal_joints, reachable};
     const fpga::Coord corridor_target = fixed_driver_position.value_or(source_hint);
     visitSearchNodes(*target.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
@@ -3612,6 +3686,9 @@ void RouteEndpoints::visitBackwardTerminals(
                                                                    corridor_target, overshoot)) &&
             typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target, overshoot);
     });
+    if (!result.success && !stopped && result.diagnostic_fragments.empty())
+        retainBlockedPhysicalIngress(typed_walk, target, pins & ~reachable[fpga::CB_NODE_LOCAL],
+                                     physical_blockers, result);
 }
 // Try live compact entries and typed ingress paths within the supplied trace corridor and packed reservations.
 // Called by TraceRouteBackward::run(), moveTrunkSink() and RouteDesign::routeFanoutConnection().
