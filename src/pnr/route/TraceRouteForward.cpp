@@ -324,8 +324,9 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     // Start a forward pass with the same root budget and active arrival.
     // Called at each hop limit for a Takeoff join, placement scan or fixed target searched forward.
     constexpr size_t short_takeoff_hops = 2;
+    // Give an adjacent exact DST the same distance guide as a farther anchor or return to this Tile.
     const bool short_takeoff = join_tile && limit > short_takeoff_hops &&
-        (hop_step > short_takeoff_hops || join_tile == tile);
+        (hop_step >= short_takeoff_hops || join_tile == tile);
     const bool short_placed_takeoff = takeoff_grounding && limit > short_takeoff_hops;
     const bool short_takeoff_pass = short_takeoff || short_placed_takeoff;
     constexpr size_t short_placement_hops = route_detail::initial_moving_placement_hops;
