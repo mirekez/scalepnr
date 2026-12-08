@@ -2991,7 +2991,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         disconnected,
     };
     const auto check_placed_grounding = [&](const Tile *held_source = nullptr,
-                                            bool free_only = false)
+                                            bool forward_only = false)
     {
         auto &device = fpga::Device::current();
         auto index = router.backwardResolveIndex(sink_aim,
@@ -3072,6 +3072,10 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                     if (reachable)
                         return;
                     const bool outside = !corridor.contains(at);
+                    // A Forward Grounding join bounds both ends of every
+                    // resolved connection, including dedicated LOCALs.
+                    if (forward_only && outside)
+                        return;
                     // Follow dedicated LOCALs outside the corridor. A JUMP
                     // behind those links may have different root bounds.
                     if (previous == CB_NODE_SRC && reached_by_remote_local)
@@ -3118,7 +3122,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         connection_event(std::format(
             "CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding net=\"{}\" anchors={} expanded={}",
             task.net_name, anchors.size(), visited.size()));
-        if (source_reachable || (!free_only && router.route_preemption_enabled))
+        if (source_reachable || (!forward_only && router.route_preemption_enabled))
             return PlacedGrounding::retained_disconnected;
         connection_event(std::format(
             "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding net=\"{}\"",
@@ -3228,7 +3232,11 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
         result = trace(retained_phase, anchors, prefixes,
                        probe_nearby_retained || retained_landing_only);
     else
-        try_occupied_retained_grounding(result);
+    {
+        result = trace(retained_phase, anchors, prefixes, true);
+        if (!result.success && !result.cancelled)
+            try_occupied_retained_grounding(result);
+    }
     if (retained_landing_only && !result.success)
         return false;
 
@@ -3411,9 +3419,7 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
     // A bounded placed probe can trace past the first JUMP using its reserved work.
     const bool immediate_source_only = retained_limit_reached && !driver_takeoff_allowance &&
                                        !sink_held_by_parent && !protected_endpoint;
-    const bool placed_cut_available = reconnecting_moved_input &&
-        router.route_preemption_enabled && router.canCutRoutes();
-    if (!result.success && (placed_grounding != PlacedGrounding::disconnected || placed_cut_available) &&
+    if (!result.success && (placed_grounding != PlacedGrounding::disconnected || reconnecting_moved_input) &&
         (!result.cancelled || retained_limit_reached || retained_grounding_exhausted) &&
         !result.timed_out &&
         !router.routeStageSearchCancelled() &&
@@ -3478,10 +3484,12 @@ bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
             if (routed)
                 return true;
         }
-        if (!free_source_disconnected &&
+        const bool immediate_source_probe = immediate_source_only ||
+            (reconnecting_moved_input && placed_grounding == PlacedGrounding::disconnected);
+        if ((!free_source_disconnected || immediate_source_probe) &&
             (!sink_held_by_parent || (!result.success && !router.routeStageSearchCancelled())))
-            result = trace(immediate_source_only ? "source_nearby" : "source_exit",
-                           source_starts, source_prefixes, immediate_source_only);
+            result = trace(immediate_source_probe ? "source_nearby" : "source_exit",
+                           source_starts, source_prefixes, immediate_source_probe);
         if (!result.success && !result.timed_out && !stop_trace() && moving_fanout && held_moved_input())
             try_mapped_takeoff(docking_expansions, MappedTakeoffProbe::wide_only);
         result_starts = &source_starts;

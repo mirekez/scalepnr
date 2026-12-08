@@ -3,11 +3,12 @@
 namespace routing_engines
 {
 
-static void checkDisconnectedPlacedDriver(pnr::route_detail::MovingForwardProbe probe)
+static void checkDisconnectedPlacedDriver(pnr::route_detail::MovingForwardProbe probe,
+                                          bool remote_local_decoy = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
-    Mesh mesh(10, 10);
+    Mesh mesh(remote_local_decoy ? 28 : 10, 10);
     constexpr Coord old_driver{1, 8}, branch{2, 8}, new_driver{9, 2}, sink{9, 1};
     constexpr int first_lane = 80, second_lane = 81;
     auto task = connection(mesh, old_driver, sink);
@@ -25,6 +26,19 @@ static void checkDisconnectedPlacedDriver(pnr::route_detail::MovingForwardProbe 
             mesh.jump(corridor[index - 1], corridor[index], arrival, second_lane, 1);
         }
     const auto expected = mesh.line({new_driver, sink});
+    if (remote_local_decoy)
+    {
+        constexpr Coord remote{25, 2};
+        constexpr int relay = 130;
+        CBType::ResolvedLocal link{};
+        link.delta = sink - remote;
+        link.target_node_type = CB_NODE_LOCAL;
+        link.target_cb_type_id = mesh.tile(sink).cb_type->type_id;
+        link.target_nodes.setBit(input_local);
+        mesh.tile(remote).cb_type->local_by_local[relay].push_back(link);
+        for (int joint = 100; joint < 2300; ++joint)
+            mesh.arc(remote, CB_NODE_JOINT, joint, CB_NODE_LOCAL, relay);
+    }
     mesh.finalize();
     mesh.store(task, prefix);
     mesh.tile(branch).cb.dst_busy.nodes.setBit(first_lane);
@@ -105,6 +119,7 @@ void case834()
     mesh.audit();
     checkDisconnectedPlacedDriver(MovingForwardProbe::before_endpoint_relocation);
     checkDisconnectedPlacedDriver(MovingForwardProbe::after_placed_driver_probe);
+    checkDisconnectedPlacedDriver(MovingForwardProbe::before_endpoint_relocation, true);
 }
 // Bound or skip the placed probe before reconnecting a held input by relocating its driver.
 // Called by runRoutingEngineRegression() for 8.34_moving_bounds_remote_nested_input_probe.
