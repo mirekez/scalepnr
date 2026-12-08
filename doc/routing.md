@@ -124,6 +124,8 @@ try other branches or call Moving destinations for the active connection.
   LOCAL relay can be checked before expanding a long direct corridor.
   For occupied Grounding with a movable driver, try up to two JUMPs and
   32 states at each eligible entry before the ordinary per-entry search.
+  When rechecking a selected driver position, the same first pass checks
+  exact one-JUMP Takeoffs across the eligible entries.
   Both passes use the same occupied placement allowance.
   When a movable driver retries its current placement within seven Tiles
   of overshoot, give each Grounding entry up to 500 of the 2,000 states

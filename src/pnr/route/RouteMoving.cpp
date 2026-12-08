@@ -10334,6 +10334,24 @@ bool RouteDesign::driverMoving(
                                                                    size_t hop_limit,
                                                                    bool &needs_deeper_scan)
                         {
+                            const bool direct_only = hop_limit == 1;
+                            bool direct_takeoff = false;
+                            if (fixed_placement && !fixed_takeoffs.empty())
+                            {
+                                const auto at = grounding.ingress.tile->coord;
+                                const auto *incoming = resolveBackwardSources(backward_index,
+                                    {at.x, at.y, grounding.ingress.dst}, true);
+                                direct_takeoff = incoming && std::ranges::any_of(*incoming,
+                                    [&](const auto &edge)
+                                    {
+                                        return std::ranges::any_of(fixed_takeoffs,
+                                            [&](const auto &driver) { return driver.tile == edge.tile; });
+                                    });
+                            }
+
+                            if (direct_only && !direct_takeoff)
+                                return false;
+
                             struct GroundingLeaseView
                             {
                                 Tile *tile;
@@ -10368,28 +10386,15 @@ bool RouteDesign::driverMoving(
                             projected_grounding = &grounding.ingress;
                             wider_landing_seen = false;
                             BackwardTakeoffRoute endpoint;
-                            if (fixed_placement && !fixed_takeoffs.empty())
-                            {
-                                const auto &ingress = *projected_grounding;
-                                const auto at = ingress.tile->coord;
-                                const auto *incoming = resolveBackwardSources(backward_index,
-                                    {at.x, at.y, ingress.dst}, true);
-                                const bool direct_takeoff = incoming && std::ranges::any_of(*incoming,
-                                    [&](const auto &edge)
-                                    {
-                                        return std::ranges::any_of(fixed_takeoffs,
-                                            [&](const auto &driver) { return driver.tile == edge.tile; });
-                                    });
-                                // Validate an exact direct Takeoff before a forward join tries detours.
-                                if (direct_takeoff)
-                                    endpoint = run_backward(blocked_takeoff, projected_grounding,
-                                        true, true, expansion_limit, false, 0, false, /*hop_limit=*/1);
-                            }
-                            if (!endpoint.success && occupied_scan_work && !stop_backward())
+                            if (direct_takeoff)
+                                endpoint = run_backward(blocked_takeoff, projected_grounding,
+                                    true, true, expansion_limit, false, 0, false, /*hop_limit=*/1);
+                            if (!direct_only && !endpoint.success && occupied_scan_work && !stop_backward())
                                 endpoint = run_backward(blocked_takeoff, projected_grounding, false, true,
                                     expansion_limit, false, 0, false, hop_limit);
                             needs_deeper_scan |= endpoint.expansion_limit_reached;
-                            if (fixed_placement && !endpoint.success && occupied_scan_work && !stop_backward())
+                            if (!direct_only && fixed_placement && !endpoint.success &&
+                                occupied_scan_work && !stop_backward())
                             {
                                 endpoint = run_backward(blocked_takeoff, projected_grounding, true, true,
                                                         expansion_limit);
@@ -10398,7 +10403,7 @@ bool RouteDesign::driverMoving(
                                     PNR_LOG1("ROUT", "Moving driver fixed route found with original search direction through occupied Grounding: net='{}'",
                                              task.net_name);
                             }
-                            if (!endpoint.success && held_placement && !fixed_takeoffs.empty() &&
+                            if (!direct_only && !endpoint.success && held_placement && !fixed_takeoffs.empty() &&
                                 wider_landing_seen && occupied_scan_work && !stop_backward())
                             {
                                 endpoint = run_backward(blocked_takeoff, projected_grounding, false, true,
@@ -10427,13 +10432,16 @@ bool RouteDesign::driverMoving(
                         const auto search_grounding = [&](bool retry_rejected)
                         {
                             constexpr size_t short_placement_work = 32;
+                            const bool check_short = fixed_placement ? !fixed_takeoffs.empty()
+                                                                     : fixed_takeoffs.empty();
+                            const size_t short_hops = fixed_placement ? 1 : 2;
                             for (const size_t limit : {short_placement_work, full_search_states_per_hop,
                                                        moving_trace_budget})
                             {
                                 const bool short_placement = limit == short_placement_work;
-                                if (short_placement && (fixed_placement || !fixed_takeoffs.empty()))
+                                if (short_placement && !check_short)
                                     continue;
-                                const size_t hop_limit = short_placement ? 2 : std::numeric_limits<size_t>::max();
+                                const size_t hop_limit = short_placement ? short_hops : std::numeric_limits<size_t>::max();
                                 bool needs_deeper_scan = false;
                                 const auto try_grounding = [&](TrunkGrounding &grounding)
                                 {
@@ -10453,7 +10461,7 @@ bool RouteDesign::driverMoving(
                                     break;
                             }
                         };
-                        // Check nearby driver placements across occupied Grounding entries before deepening one entry.
+                        // Check direct Takeoffs or nearby driver placements across all entries before deepening.
                         // Called by search_trunk() during the in-place occupied Grounding scan.
                         // The deeper passes follow the results of earlier traces through individual lease masks.
                         search_grounding(false);
