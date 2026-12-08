@@ -45,7 +45,8 @@ already reached by the first direction.
   search forward from its output LOCAL to the exact DST reached by the backward trace.
   Check a resolved JUMP from the mapped driver's Crossbar directly when its
   arrival DST lies beyond the direction-switch distance.
-  Try direct and two-JUMP paths to that DST before deeper Takeoff paths.
+  Try direct and two-JUMP paths to that DST before deeper Takeoff paths,
+  including when the driver and that DST are in adjacent Crossbars.
   Free Takeoff skips anchors whose physical ingress lies outside its overshoot bounds.
   After the short search fails, use the complete incoming JUMP index to count
   the minimum remaining JUMPs from possible arrivals. Use current Crossbar

@@ -324,7 +324,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     // Start a forward pass with the same root budget and active arrival.
     // Called at each hop limit for a Takeoff join, placement scan or fixed target searched forward.
     constexpr size_t short_takeoff_hops = 2;
-    const bool short_takeoff = join_tile && limit > short_takeoff_hops && hop_step > short_takeoff_hops;
+    const bool short_takeoff = join_tile && limit > short_takeoff_hops;
     const bool short_placed_takeoff = takeoff_grounding && limit > short_takeoff_hops;
     const bool short_takeoff_pass = short_takeoff || short_placed_takeoff;
     constexpr size_t short_placement_hops = route_detail::initial_moving_placement_hops;
@@ -395,8 +395,21 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     if (!success && !cancelled && (!short_takeoff_pass || cutoff))
     {
         if (join_tile || placement_bounds || (!docking->terminal_tiles.empty() && !docking->approach))
-            iterativeFastSearch(tile->coord, depth_target, limit, trace_root,
+        {
+            const auto trace_deeper = [&](size_t hops, bool &reached_limit)
+            {
+                if (short_takeoff && hops <= short_takeoff_hops)
+                {
+                    reached_limit = true;
+                    return false;
+                }
+                return trace_root(hops, reached_limit);
+            };
+            // Reuse the completed two-JUMP result before deepening the same exact Takeoff.
+            // Called by iterativeFastSearch() for each successive depth.
+            iterativeFastSearch(tile->coord, depth_target, limit, trace_deeper,
                 [&] { return cancelled || RouteSearchBudget::expired(&budget); });
+        }
         else
             trace_root(limit, cutoff);
     }
