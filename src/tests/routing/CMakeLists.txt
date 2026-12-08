@@ -47,6 +47,7 @@ set(routing_engine_cases
     4.6_fixed_takeoff_skips_disconnected_anchors
     4.7_backward_index_resolves_each_physical_source
     4.8_fixed_takeoff_follows_long_direct_jump
+    4.9_fixed_takeoff_keeps_backward_hop_limit
     5.1_prove_preemption_replacements
     5.2_preemption_bounds_replacement_path_depth
     5.3_preemption_preserves_typed_first_jump

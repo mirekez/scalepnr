@@ -348,7 +348,8 @@ hops. A branch cut off by that bound can be tried again under 2 × STEP,
 The root caps physical depth at ten times its STEP, subject to any smaller
 depth supplied by the caller. All passes share the root timer and state
 allowance. A backward root also charges each forward Takeoff join against
-that allowance. Endpoint checks and the active Tile visit limit also apply.
+that allowance. The Takeoff can use only the JUMPs left after counting the
+backward suffix. Endpoint checks and the active Tile visit limit also apply.
 
 `localSearch()` supplies compact endpoint connections. Reverse Grounding
 checks the short sink arrivals that the anchor can reach in at most two physical
