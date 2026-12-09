@@ -4494,6 +4494,30 @@ struct ReplacementProofWork
     size_t skipped_bridged_exits = 0;
 };
 
+using ReplacementTileVisits = absl::flat_hash_map<const Tile *, unsigned>;
+
+static bool countReplacementTileVisits(std::span<const Wire> route, const Tile *&previous,
+                                       ReplacementTileVisits &visits)
+{
+    const auto append = [&](Coord coord)
+    {
+        const auto *tile = Device::current().getTile(coord.x, coord.y);
+        if (!tile || tile == previous)
+            return true;
+        previous = tile;
+        return ++visits[tile] <= RouteTileVisit::limit;
+    };
+    // Count a new entrance beyond the current Crossbar.
+    // Called for both ends of each retained fragment.
+    return std::ranges::all_of(route, [&](const Wire &fragment)
+    {
+        return append(fragment.from) && append(fragment.to);
+    });
+}
+// Count consecutive physical entrances in a retained prefix or tail once.
+// Called by proveReplacementSuffix() for the prefix and proveTransitReturn() for the tail.
+// Counting a new entrance requires the preceding fragment's last Crossbar.
+
 constexpr size_t quick_replacement_hops = 2;
 
 static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint first, ReplacementEndpoint last,
@@ -4501,7 +4525,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     const RouteMasksByTile &reserved, ReplacementDistances &distances, std::vector<Wire> &path,
     size_t &work_left, absl::FunctionRef<bool()> cancelled,
     size_t max_hops = std::numeric_limits<size_t>::max(),
-    ReplacementDepth *retained_depth = nullptr, ReplacementProofWork *diagnostic_work = nullptr)
+    ReplacementDepth *retained_depth = nullptr, ReplacementProofWork *diagnostic_work = nullptr,
+    ReplacementTileVisits retained_visits = {})
 {
     ReplacementDepth initial_depth;
     auto &depth_progress = retained_depth ? *retained_depth : initial_depth;
@@ -4546,21 +4571,10 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         unsigned visits = 0;
         size_t reentries = 0;
     };
-    absl::flat_hash_map<const Tile *, unsigned> retained_visits;
+    const bool has_tail_visits = !retained_visits.empty();
     const Tile *last_retained_tile = nullptr;
-    const auto count_retained_visit = [&](Coord coord)
-    {
-        const Tile *tile = device.getTile(coord.x, coord.y);
-        if (!tile || tile == last_retained_tile)
-            return true;
-        last_retained_tile = tile;
-        return ++retained_visits[tile] <= RouteTileVisit::limit;
-    };
-    // Count each entrance in the already connected part of the victim's route.
-    // Called once for each end of each retained fragment in proveReplacementSuffix().
-    for (const auto &fragment : path)
-        if (!count_retained_visit(fragment.from) || !count_retained_visit(fragment.to))
-            return false;
+    if (!countReplacementTileVisits(path, last_retained_tile, retained_visits))
+        return false;
     // The first recursive frame counts the prefix's last entrance when the route continues there.
     if (last_retained_tile && last_retained_tile->coord == first.tile)
         --retained_visits[last_retained_tile];
@@ -4656,7 +4670,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         ++states;
         --work_left;
         countRouteSearchExpansion(RouteSearchEngine::preemption_replacement);
-        if (at == last)
+        if (at == last && !has_tail_visits)
             return combinatorialRouteVisitsValid(path);
         auto *tile = device.getTile(at.tile.x, at.tile.y);
         if (!tile || !tile->cb_type || at.node < 0)
@@ -4664,8 +4678,11 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         auto &visit = active[tile];
         const auto retained = retained_visits.find(tile);
         const unsigned prior_visits = retained != retained_visits.end() ? retained->second : 0;
-        if (prior_visits + visit.visits >= RouteTileVisit::limit ||
-            visit.nodes[at.type].testBit(at.node))
+        const bool can_enter = prior_visits + visit.visits < RouteTileVisit::limit;
+        if (at == last)
+            return (can_enter || (!path.empty() && path.back().from == at.tile)) &&
+                   combinatorialRouteVisitsValid(path);
+        if (!can_enter || visit.nodes[at.type].testBit(at.node))
             return false;
         if (visit.visits != 0)
             ++visit.reentries;
@@ -4864,7 +4881,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         return false;
     }, stopped);
 }
-// Check local Grounding and rule out blocked wider starts before measuring reverse reachability.
+// Prove a replacement under the retained route's Tile visits and the live lease projection.
 // Called by proveTransitReturn() and the retained-origin, sibling-origin and shared-suffix searches in replacePreemptionVictims().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,
@@ -5097,6 +5114,22 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
     if (start.type != CB_NODE_DST || end.type != CB_NODE_DST || start == end)
         return false;
 
+    ReplacementTileVisits tail_visits;
+    for (const auto &cut : cuts_by_binding)
+    {
+        // The detour counts the entrance to the rejoin Tile itself.
+        const Tile *previous = Device::current().getTile(end.tile.x, end.tile.y);
+        ReplacementTileVisits visits;
+        if (!countReplacementTileVisits(std::span(*cut.route).subspan(cut.last), previous, visits))
+            return false;
+        // Each binding gets the same detour and its own tail.
+        for (const auto &[tile, count] : visits)
+        {
+            auto &maximum = tail_visits[tile];
+            maximum = std::max(maximum, count);
+        }
+    }
+
     const auto released_nodes = fpga::previewNetRouteCuts(victims, cuts, true);
     if (!std::ranges::all_of(cuts, [&](const auto &cut)
     {
@@ -5127,7 +5160,7 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
     const auto stopped = [&] { return probe == 0 || interrupted(); };
     const size_t hop_limit = victims.size() == 1 ? std::numeric_limits<size_t>::max() : 8;
     const bool found = proveReplacementSuffix(router, start, end, binding, released, reserved,
-                                               distances, path, probe, stopped, hop_limit);
+        distances, path, probe, stopped, hop_limit, nullptr, nullptr, std::move(tail_visits));
     work_left -= before - probe;
     if (diagnose || found)
         PNR_LOG1("ROUT", "PREEMPTION_TRANSIT_RETURN owners={} from=({},{})/DST_{} to=({},{})/DST_{} "

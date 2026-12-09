@@ -82,6 +82,7 @@ void case518();
 void case519();
 void case520();
 void case521();
+void case522();
 void case70();
 void case71();
 void case72();
@@ -359,6 +360,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.19_preemption_preserves_shared_trunk_tail", case519},
         Test{"5.20_preemption_rejoins_single_transit_tail", case520},
         Test{"5.21_preemption_keeps_tail_through_longer_return", case521},
+        Test{"5.22_preemption_counts_retained_tail_visits", case522},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},

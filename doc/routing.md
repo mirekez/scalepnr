@@ -1496,6 +1496,9 @@ For one affected route, use the ordinary JUMP depth bound within the
 reserved return allowance.
 Keep the downstream leases and publish the detour after every affected route
 passes the visit checks.
+Count the retained tail's Tile entrances before tracing the detour. A JUMP
+that would exceed the visit limit for any affected route leaves the search
+free to try another return to the same downstream DST.
 The same shared-return proof can replace a transit segment when the requester
 uses one occupied Grounding JOINT. Reserve the full requester and reconnect
 all owners to the existing downstream DST before transferring the JOINT.

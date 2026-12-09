@@ -76,6 +76,7 @@ set(routing_engine_cases
     5.19_preemption_preserves_shared_trunk_tail
     5.20_preemption_rejoins_single_transit_tail
     5.21_preemption_keeps_tail_through_longer_return
+    5.22_preemption_counts_retained_tail_visits
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
