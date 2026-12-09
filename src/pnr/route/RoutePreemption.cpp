@@ -5021,7 +5021,7 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
     if (victims.empty() || requester.empty())
         return false;
 
-    const bool shared_grounding_joint = victims.size() > 1 && cuts.size() == 1 &&
+    const bool grounding_joint = cuts.size() == 1 &&
         cuts.front().type == CB_NODE_JOINT && requester.back().type == Wire::WIRE_TILE_PIN &&
         requester.back().from == cuts.front().tile && routeNodeCut(requester, cuts) < requester.size();
     const auto matches_paired_jump = [&]
@@ -5057,7 +5057,7 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
     };
     // Check that the two requested cuts are the exact SRC and DST of an eligible JUMP.
     // Called by proveTransitReturn() for SRC and DST cut pairs.
-    if (!shared_grounding_joint && !matches_paired_jump())
+    if (!grounding_joint && !matches_paired_jump())
         return false;
 
     struct Segment
@@ -5155,7 +5155,7 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
     return true;
 }
 // Keep the retained origin leased and prove a detour to the exact tail, using ordinary depth for a single route.
-// Called by replacePreemptionVictims() for paired JUMPs and shared transit JOINTs in Moving Trunks.
+// Called by replacePreemptionVictims() for paired JUMPs and transit Grounding JOINTs during Moving.
 
 static bool replacePreemptionVictims(RouteDesign &router,
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
@@ -6568,9 +6568,13 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 PNR_LOG1("ROUT", "PREEMPTION_GROUNDING_BEGIN route='{}' tile=({},{}) "
                          "dst={} local={} victims={} cuts={}", task.net_name, tile.coord.x,
                          tile.coord.y, path.dst, local, victims.size(), cuts.size());
-            const bool preserve_transit_tail = moving_trunks_stage &&
-                (incoming_cut || (!replaces_grounding_here && !requester.empty() &&
-                                  victims.size() > 1 && cuts.size() == 1 && cuts.front().type == CB_NODE_JOINT));
+            const bool cuts_transit_joint = !replaces_grounding_here && !requester.empty() &&
+                cuts.size() == 1 && cuts.front().type == CB_NODE_JOINT;
+            const bool preserve_transit_tail =
+                (moving_trunks_stage && (incoming_cut || (cuts_transit_joint && victims.size() > 1))) ||
+                (cuts_transit_joint && victims.size() == 1 &&
+                 route_progress_stage == route_detail::MOVING_DESTINATIONS_STAGE_INDEX &&
+                 moving_input_cells.contains(movingPlacementTarget(task.to)));
             if (!replacePreemptionVictims(*this, victims, cuts, requester_route,
                     [&] { return routeStageSearchCancelled(); }, debug_grounding,
                     /*publish_replacements=*/true, preserve_transit_tail))
@@ -6629,7 +6633,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             return true;
         });
 }
-// Preview occupied Grounding and prove complete replacements, preserving transit tails during nested Moving Trunks.
+// Preview occupied Grounding and prove complete replacements, preserving retained tails during Moving.
 // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
 // traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and partial_preemption.cpp.
 
