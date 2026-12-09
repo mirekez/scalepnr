@@ -365,6 +365,9 @@ Grounding probes share one expansion allowance across the candidate branch
 points in a Fanout attempt. Each fixed-endpoint approach can spend up to one
 hop's expansion allowance. The scheduled Fanouts stage tries up to 64
 branch and target pairs before calling Moving destinations for the active connection.
+When several pairs are eligible, the first pass shares half of the
+Grounding allowance and caps each pair at one hop's work. The remaining
+work is available to the pairs that reached their first-pass limit.
 A Moving connection with fixed endpoints shares the same allowance across its
 Grounding probes within its retained tree. Each forward start receives an
 equal share of the work left for the untried branches. Hitting that share

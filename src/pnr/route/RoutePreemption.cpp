@@ -4022,6 +4022,8 @@ namespace pnr
 RouteDesign::ActiveRouteRequest::ActiveRouteRequest(
     RouteDesign &router, const RouteTask &request, bool hard_failure)
     : router(router), request(request), previous(router.active_route_request),
+      connection_started(previous ? std::chrono::steady_clock::time_point{} : std::chrono::steady_clock::now()),
+      connection_cpu_started(previous ? std::clock_t(-1) : std::clock()),
       connection_deadline(failConnectionTimeout, this),
       route_visit_attempt(request.net),
       hard_failure(hard_failure)
@@ -4036,7 +4038,7 @@ RouteDesign::ActiveRouteRequest::ActiveRouteRequest(
 
     router.active_route_request = this;
 }
-// Track cuts and the connection deadline for the active routing request.
+// Track cuts and measure the outer routing request from the start of its deadline.
 // Called by the connection dispatch, relocation and preemption entry points.
 
 // Close the watchdog attempt after the requester and its cut repairs have finished.

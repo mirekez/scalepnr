@@ -4218,7 +4218,8 @@ TaskCongestionDiagnostic::TaskCongestionDiagnostic(RouteDesign &router,
     attempt = ++router.failure_attempt_sequence;
     router.active_failure_attempt = attempt;
     record_attempt = router.moving_stage || router.moving_trunks_stage ||
-                     router.moving_focus_inst;
+                     router.moving_focus_inst ||
+                     routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
     started = std::chrono::steady_clock::now();
     cpu_started = std::clock();
     searches_before = router.route_stats.route_searches;
@@ -4335,7 +4336,7 @@ bool TaskCongestionDiagnostic::tracingSourceInput() const
 }
 
 // Convert a task's process CPU clock readings to milliseconds.
-// Called by TaskCongestionDiagnostic::reportActiveTasks() and its destructor.
+// Called by TaskCongestionDiagnostic::reportActiveTasks(), its destructor and ActiveRouteRequest::failConnectionTimeout().
 static double attemptCpuMilliseconds(std::clock_t start, std::clock_t finish)
 {
     if (start == std::clock_t(-1) || finish == std::clock_t(-1))
@@ -4409,10 +4410,11 @@ void TaskCongestionDiagnostic::failSearchTimeout(std::string_view engine)
 TaskCongestionDiagnostic::~TaskCongestionDiagnostic()
 {
     if (record_attempt)
-        router.rememberFailureDecision(std::format(
-            "END parent={} operation=\"{}\" net=\"{}\" elapsed_ms={} "
+    {
+        auto summary = std::format(
+            "END parent={} operation=\"{}\" net=\"{}\" stage=\"{}\" elapsed_ms={} "
             "process_cpu_ms={:.1f} searches={} pops={} cuts={} stage_failed={}",
-            parent_attempt, operation, task.net_name,
+            parent_attempt, operation, task.net_name, router.route_progress_stage_name,
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - started)
                 .count(),
@@ -4420,7 +4422,17 @@ TaskCongestionDiagnostic::~TaskCongestionDiagnostic()
             router.route_stats.route_searches - searches_before,
             router.route_stats.search_pops - pops_before,
             router.route_stats.preempt_success - cuts_before,
-            router.route_stage_failed));
+            router.route_stage_failed);
+        if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+        {
+            const auto &expansions = routeSearchCounts();
+            for (size_t i = 0; i < expansions.size(); ++i)
+                summary += std::format(" {}_expanded={}", route_search_engine_names[i],
+                                       expansions[i] - engine_expansions_before[i]);
+            PNR_LOG1("ROUT", "{}\n", summary);
+        }
+        router.rememberFailureDecision(std::move(summary));
+    }
     router.active_failure_attempt = parent_attempt;
     if (trace)
         state("AFTER");
@@ -5883,6 +5895,13 @@ void RouteDesign::ActiveRouteRequest::failConnectionTimeout(void *request)
 {
     auto &outer = *static_cast<ActiveRouteRequest *>(request);
     auto *active = TaskCongestionDiagnostic::current;
+    const auto summary = std::format(
+        "ROUTE_CONNECTION_TIMEOUT_ROOT net=\"{}\" elapsed_ms={} process_cpu_ms={:.1f}",
+        outer.request.net_name, std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - outer.connection_started).count(),
+        attemptCpuMilliseconds(outer.connection_cpu_started, std::clock()));
+    PNR_LOG("ROUT", "{}\n", summary);
+    outer.router.rememberFailureDecision(summary);
     TaskCongestionDiagnostic::reportActiveTasks("ROUTE_CONNECTION_TIMEOUT");
     RouteTask failed = active && &active->router == &outer.router ? active->task : outer.request;
     outer.router.rememberRouteTaskFailure(failed);
@@ -5890,7 +5909,7 @@ void RouteDesign::ActiveRouteRequest::failConnectionTimeout(void *request)
         std::format("connection timeout after 1 second (outer connection '{}')", outer.request.net_name),
         fpga::CB_NODE_LOCAL, -1, true, false, true);
 }
-// Record the net using the CPU and the outer connection before aborting routing.
+// Record the outer deadline's wall and CPU time and the active calls before aborting routing.
 // Called when RouteSearchBudget::Connection expires.
 
 // Check connection and stage deadlines and report the active work in stalled Moving windows.

@@ -516,6 +516,7 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         routeDebugMatches("SCALEPNR_DEBUG_FANOUT_NET", task.net_name) ||
         (std::getenv("SCALEPNR_DEBUG_FANOUT_TASKS") &&
          fanout_debug_task_lines <= 8);
+    const bool profile_fanout = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
     // Coarse Moving progress must not turn every repair into a per-state
     // ownership dump. Explicit net/task tracing retains the detailed arena log.
     const bool debug_fanout_net =
@@ -1679,139 +1680,155 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         return true;
     };
 
-    // Each branch first searches for a free route. If the path needs
-    // preemption, only that branch's Takeoff or the sink's Grounding qualifies.
+    // Share the first Grounding pass and keep work for branches that reach their limit.
     int fanout_attempt_budget = fanout_attempt_limit;
     size_t fanout_docking_budget = route_detail::full_search_states_per_hop *
         searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
-    for (size_t branch_index = 0; branch_index < branches.size();
-         ++branch_index)
+    const bool share_grounding_work = inFanoutRoutingStage() && complete_routes_only &&
+                                     fanout_attempt_limit > 1;
+    size_t first_pass_work = share_grounding_work ? fanout_docking_budget / 2 : 0;
+    std::vector<std::pair<size_t, size_t>> deeper_branches;
+    const auto try_branch = [&](size_t branch_index, size_t target_index, bool deeper)
+        -> std::optional<bool>
     {
-        const BranchPoint &branch = branches[branch_index];
-        for (size_t target_index = 0; target_index < to_route_tiles.size();
-             ++target_index)
-        {
-            Tile *to_route_tile = to_route_tiles[target_index];
-            if (fanout_attempt_budget <= 0)
-            {
-                break;
-            }
-
-            if (routeStageSearchCancelled())
-            {
-                fanout_attempt_budget = 0;
-                break;
-            }
-
-            --fanout_attempt_budget;
-            if (!branch.tile || !to_route_tile)
-            {
-                continue;
-            }
-
-            if (!branch_prefix(branch))
-            {
-                continue;
-            }
-
+        const auto &branch = branches[branch_index];
+        auto *to_route_tile = to_route_tiles[target_index];
+        const auto *retained = branch_prefix(branch);
+        if (!branch.tile || !to_route_tile || !retained)
+            return std::nullopt;
+        if (!deeper)
             ++fanout_attempts_used;
-            std::vector<Wire> wire;
-            bool attempt_complete = false;
-            NodeMask pin_nodes =
-                to_route_tile ? routeTileInputNodes(*to_route_tile,
-                                                    *task.to, task.to_port)
-                              : NodeMask{};
+        const bool short_pass = !deeper && share_grounding_work;
+        const size_t pairs_left = static_cast<size_t>(fanout_attempt_budget) + 1;
+        const size_t first_pass_share = std::max(size_t{1}, first_pass_work / pairs_left);
+        const size_t branch_limit = short_pass
+            ? std::min({first_pass_work, route_detail::full_search_states_per_hop, first_pass_share})
+            : fanout_docking_budget;
+        std::vector<Wire> wire;
+        bool attempt_complete = false;
+        const auto pin_nodes = routeTileInputNodes(*to_route_tile, *task.to, task.to_port);
+        if (debug_fanout_net)
+        {
+            PNR_LOG1(
+                "ROUT",
+                "routeFanoutTask debug attempt: branch_tile=({},{}) "
+                "branch_local={} '{}' to_tile=({},{}) pin_nodes={} "
+                "iter_budget={}",
+                branch.tile ? branch.tile->coord.x : -1,
+                branch.tile ? branch.tile->coord.y : -1, branch.local,
+                branch.tile ? nodeDebugName(*branch.tile,
+                                            branch.start_from_dst
+                                                ? fpga::CB_NODE_DST
+                                                : fpga::CB_NODE_LOCAL,
+                                            branch.local)
+                            : std::string{},
+                to_route_tile ? to_route_tile->coord.x : -1,
+                to_route_tile ? to_route_tile->coord.y : -1,
+                pin_nodes.str(), fanout_attempt_budget);
+        }
+
+        int fanout_distance =
+            routeDistance(branch.tile->coord, to_route_tile->coord);
+        int fanout_depth_limit =
+            std::max(iteration_limit, fanout_distance + 4);
+        fanout_depth_limit =
+            std::max(fanout_depth_limit, fanout_distance * 2 + 8);
+        fanout_depth_limit = std::min(fanout_depth_limit, 64);
+        // A proven endpoint cut requires synchronous repair of its owners.
+        bool allow_preempt =
+            route_preemption_enabled && fanout_preemption_enabled &&
+            pnr::movingRouteMayPreempt(moving_stage,
+                                       moving_focus_inst != nullptr,
+                                       moving_trunks_stage);
+        const auto trace_started = profile_fanout ? std::chrono::steady_clock::now()
+                                                  : std::chrono::steady_clock::time_point{};
+        size_t branch_work = branch_limit;
+        const bool traced = route_detail::traceFixedConnection(
+                *branch.tile, *to_route_tile, branch.local, *task.to,
+                task.to_port, wire, fanout_depth_limit,
+                branch.start_from_dst, branch.dst_wire,
+                &attempt_complete, &route_stats, this, task.net, true,
+                task.from, task.from_port, task.net_name, pin_nodes,
+                debug_fanout_route, nullptr, allow_preempt,
+                allow_preempt && task.fanout, nullptr,
+                std::span<const Wire>(*retained).first(
+                    branch.prefix_size), &branch_work);
+        const size_t spent = branch_limit - branch_work;
+        fanout_docking_budget -= spent;
+        if (short_pass)
+            first_pass_work -= spent;
+        if (profile_fanout)
+            PNR_LOG1("ROUT", "FANOUT_BRANCH_TRACE net='{}' branch=({},{})/{}:{} sink=({},{}) "
+                     "elapsed_us={} grounding_states={} grounding_left={} traced={} complete={}",
+                     task.net_name, branch.tile->coord.x, branch.tile->coord.y,
+                     branch.start_from_dst ? "DST" : "LOCAL", branch.local,
+                     to_route_tile->coord.x, to_route_tile->coord.y,
+                     std::chrono::duration_cast<std::chrono::microseconds>(
+                         std::chrono::steady_clock::now() - trace_started).count(),
+                     spent, fanout_docking_budget,
+                     traced, attempt_complete);
+        if (!traced)
+        {
+            if (short_pass && !branch_work)
+                deeper_branches.emplace_back(branch_index, target_index);
             if (debug_fanout_net)
             {
-                PNR_LOG1(
-                    "ROUT",
-                    "routeFanoutTask debug attempt: branch_tile=({},{}) "
-                    "branch_local={} '{}' to_tile=({},{}) pin_nodes={} "
-                    "iter_budget={}",
-                    branch.tile ? branch.tile->coord.x : -1,
-                    branch.tile ? branch.tile->coord.y : -1, branch.local,
-                    branch.tile ? nodeDebugName(*branch.tile,
-                                                branch.start_from_dst
-                                                    ? fpga::CB_NODE_DST
-                                                    : fpga::CB_NODE_LOCAL,
-                                                branch.local)
-                                : std::string{},
-                    to_route_tile ? to_route_tile->coord.x : -1,
-                    to_route_tile ? to_route_tile->coord.y : -1,
-                    pin_nodes.str(), fanout_attempt_budget);
+                PNR_LOG1("ROUT",
+                         "routeFanoutTask debug attempt failed: "
+                         "branch_tile=({},{}) "
+                         "branch_local={} to_tile=({},{})",
+                         branch.tile ? branch.tile->coord.x : -1,
+                         branch.tile ? branch.tile->coord.y : -1,
+                         branch.local,
+                         to_route_tile ? to_route_tile->coord.x : -1,
+                         to_route_tile ? to_route_tile->coord.y : -1);
             }
 
-            int fanout_distance =
-                routeDistance(branch.tile->coord, to_route_tile->coord);
-            int fanout_depth_limit =
-                std::max(iteration_limit, fanout_distance + 4);
-            fanout_depth_limit =
-                std::max(fanout_depth_limit, fanout_distance * 2 + 8);
-            fanout_depth_limit = std::min(fanout_depth_limit, 64);
-            // A proven endpoint cut requires synchronous repair of its owners.
-            bool allow_preempt =
-                route_preemption_enabled && fanout_preemption_enabled &&
-                pnr::movingRouteMayPreempt(moving_stage,
-                                           moving_focus_inst != nullptr,
-                                           moving_trunks_stage);
-            const auto *retained = branch_prefix(branch);
-            if (!retained)
-                continue;
-            if (!route_detail::traceFixedConnection(
-                    *branch.tile, *to_route_tile, branch.local, *task.to,
-                    task.to_port, wire, fanout_depth_limit,
-                    branch.start_from_dst, branch.dst_wire,
-                    &attempt_complete, &route_stats, this, task.net, true,
-                    task.from, task.from_port, task.net_name, pin_nodes,
-                    debug_fanout_route, nullptr, allow_preempt,
-                    allow_preempt && task.fanout, nullptr,
-                    std::span<const Wire>(*retained).first(
-                        branch.prefix_size), &fanout_docking_budget))
-            {
-                if (debug_fanout_net)
-                {
-                    PNR_LOG1("ROUT",
-                             "routeFanoutTask debug attempt failed: "
-                             "branch_tile=({},{}) "
-                             "branch_local={} to_tile=({},{})",
-                             branch.tile ? branch.tile->coord.x : -1,
-                             branch.tile ? branch.tile->coord.y : -1,
-                             branch.local,
-                             to_route_tile ? to_route_tile->coord.x : -1,
-                             to_route_tile ? to_route_tile->coord.y : -1);
-                }
-
-                continue;
-            }
-
-            if (wire.empty())
-            {
-                if (debug_fanout_net)
-                {
-                    PNR_LOG1("ROUT", "routeFanoutTask debug attempt "
-                                     "produced empty wire");
-                }
-
-                continue;
-            }
-
-            if (!commit_fanout_route(branch, wire, attempt_complete))
-            {
-                releaseRouteFragments(wire);
-                continue;
-            }
-
-            --route_recursion_budget;
-            return attempt_complete;
+            return std::nullopt;
         }
 
-        if (fanout_attempt_budget <= 0)
+        if (wire.empty())
         {
-            break;
+            if (debug_fanout_net)
+            {
+                PNR_LOG1("ROUT", "routeFanoutTask debug attempt "
+                                 "produced empty wire");
+            }
+
+            return std::nullopt;
         }
 
-    }
+        if (!commit_fanout_route(branch, wire, attempt_complete))
+        {
+            releaseRouteFragments(wire);
+            return std::nullopt;
+        }
 
+        --route_recursion_budget;
+        return attempt_complete;
+    };
+    // Try one branch within its Grounding allowance and publish a completed or permitted partial route.
+    // Called for each candidate pair and the deeper searches in routeFanoutConnection().
+
+    for (size_t branch_index = 0; branch_index < branches.size() && fanout_attempt_budget > 0;
+         ++branch_index)
+        for (size_t target_index = 0;
+             target_index < to_route_tiles.size() && fanout_attempt_budget > 0; ++target_index)
+        {
+            if (routeStageSearchCancelled())
+                return false;
+            --fanout_attempt_budget;
+            if (const auto result = try_branch(branch_index, target_index, false))
+                return *result;
+        }
+
+    for (const auto &[branch_index, target_index] : deeper_branches)
+    {
+        if (!fanout_docking_budget || routeStageSearchCancelled())
+            break;
+        if (const auto result = try_branch(branch_index, target_index, true))
+            return *result;
+    }
 
     if (traceMovingConnection(*this, task, true, probe))
         return true;
