@@ -262,6 +262,7 @@ struct TraceRouteBackward
         size_t hop_limit;
         size_t nearby_takeoff_limit;
         BackwardTakeoffStateView *path_states;
+        bool prefer_shallow_placement;
         // RouteEndpoints leases terminal ingress; each visitor starts one Tile-hop trace.
         // Passed by TraceRouteBackward::run() to RouteEndpoints::visitBackwardTerminals().
         bool operator()(const BackwardTerminalIngress &ingress) const;
@@ -277,7 +278,8 @@ struct TraceRouteBackward
                              const NodeMask &reserved_terminal_joints,
                              size_t *takeoff_work_left,
                              size_t hop_limit = std::numeric_limits<size_t>::max(),
-                             size_t nearby_takeoff_limit = route_detail::full_search_states_per_hop);
+                             size_t nearby_takeoff_limit = route_detail::full_search_states_per_hop,
+                             bool prefer_shallow_placement = false);
 };
 
 // Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
@@ -304,6 +306,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     std::optional<fpga::Coord> fixed_driver_position = std::nullopt,
     RouteOvershoot overshoot = {},
     size_t nearby_takeoff_limit = route_detail::full_search_states_per_hop,
-    size_t hop_limit = std::numeric_limits<size_t>::max());
+    size_t hop_limit = std::numeric_limits<size_t>::max(),
+    bool prefer_shallow_placement = false);
 
 } // namespace pnr

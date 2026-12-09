@@ -10898,6 +10898,8 @@ bool RouteDesign::driverMoving(
                     continue;
                 auto backward_index = backwardResolveIndex(
                     task.to->tile->coord, reverse_radius);
+                const bool held_trunk_input = route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+                    !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
                 bool wider_landing_seen = false;
                 bool free_ingress_disconnected = false;
                 const auto can_trace_free = [&]
@@ -10949,6 +10951,8 @@ bool RouteDesign::driverMoving(
                     if (blocked && !takeoffs.empty())
                         fixed_preemption = [&](const Wire &first, bool traced_landing)
                         { return preview_takeoff(first, traced_landing, false); };
+                    const bool prefer_shallow_placement = held_trunk_input &&
+                        !fixed_driver && !fixed_placement && !placed_only && !occupied_phase;
                     auto route = traceBackwardToTakeoff(
                         *target_tile, pin_nodes, original_heading ? old_coord : source_hint, backward_index,
                         [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
@@ -10964,7 +10968,8 @@ bool RouteDesign::driverMoving(
                         std::move(fixed_preemption), grounding, reserved,
                         held_placement && !wider_held_route ? &held_takeoff_work_left : nullptr,
                         rejected_routes.empty() ? TakeoffPathAccept{} : accept_new_route,
-                        &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit, hop_limit);
+                        &work_left, fixed_driver_position, overshoot, nearby_takeoff_limit, hop_limit,
+                        prefer_shallow_placement);
                     free_ingress_disconnected |= !occupied_phase && route.free_terminal_ingress_disconnected;
                     scan_work -= work_limit - work_left;
                     trunk_scan_limit_reached |= scan_work == 0;
@@ -10993,7 +10998,7 @@ bool RouteDesign::driverMoving(
                                  route.expansion_limit_reached, route.success);
                     return route;
                 };
-                // Trace Grounding and Takeoff within the requested corridor, hop and work limits.
+                // Trace Grounding and Takeoff within the corridor, trying shallow sites for held Trunk inputs.
                 // Called for placed probes, heading refinements, held Takeoff retries and occupied Grounding alternatives.
 
                 const BackwardBlockedTakeoffProbe blocked_takeoff =

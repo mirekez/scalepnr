@@ -40,7 +40,8 @@ void case878()
             return tile.coord == relocated && src == expected[1].jump;
         }, {}, nullptr, nullptr, allowance,
         [&](Tile &tile) { return tile.coord == relocated; },
-        Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &remaining);
+        Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &remaining, {}, {},
+        full_search_states_per_hop, std::numeric_limits<size_t>::max(), true);
     require(route.success, "the angle-favored detour spent the allowance before the short driver placement");
     require(allowance - remaining == route.expansions_used && remaining != 0,
             "the relocation passes did not share the state allowance");

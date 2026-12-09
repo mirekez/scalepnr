@@ -1159,7 +1159,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         ? std::min(route_detail::fixed_trace_budget, ingress_limit / 2)
         : nearby_driver ? std::min(route_detail::initial_moving_placement_states, ingress_limit / 2)
                         : route_detail::initial_moving_placement_states;
-    const bool bounded_relocation = scan_placements && !nearby_driver &&
+    const bool bounded_relocation = prefer_shallow_placement && scan_placements && !nearby_driver &&
         ingress_limit != 0 && ingress_limit <= short_states &&
         hop_limit == std::numeric_limits<size_t>::max();
     const bool check_short = (scan_placements || remote_retained) && short_states &&
@@ -1249,7 +1249,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
                                              const BackwardTerminalIngress *grounding,
                                              const NodeMask &reserved_terminal_joints,
                                              size_t *takeoff_work_left, size_t hop_limit,
-                                             size_t nearby_takeoff_limit)
+                                             size_t nearby_takeoff_limit, bool prefer_shallow_placement)
 {
     BackwardTakeoffRoute result;
     bool stopped = false;
@@ -1274,7 +1274,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
     BackwardTakeoffStateView candidate_path_states;
     auto *path_states = accept_retained_candidate ? &candidate_path_states : nullptr;
     const IngressVisitor visit_ingress{*this, source_hint, index, decisions, result, stopped,
-                                       takeoff_work_left, hop_limit, nearby_takeoff_limit, path_states};
+        takeoff_work_left, hop_limit, nearby_takeoff_limit, path_states, prefer_shallow_placement};
     bool ingress_limit_reached = false;
     const auto visit = [&](const BackwardTerminalIngress &ingress)
     {
@@ -1317,7 +1317,7 @@ BackwardTakeoffRoute TraceRouteBackward::run(fpga::Tile &target, NodeMask pins,
             (moving_work_left && *moving_work_left == 0);
     return result;
 }
-// Trace under one Takeoff allowance and keep path marks private during live retained-candidate acceptance.
+// Trace under one Takeoff allowance and use the requested placement depth order.
 // Called by traceBackwardToTakeoff(), traceMovingConnection(), traceFixedConnection(), and the Backward engine fixtures.
 
 // Trace back from a sink while preserving the JOINTs reserved for other packed inputs.
@@ -1337,7 +1337,7 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     const NodeMask &reserved_terminal_joints,
     size_t *takeoff_work_left, const TakeoffPathAccept &accept_route, size_t *moving_work_left,
     std::optional<fpga::Coord> fixed_driver_position, RouteOvershoot overshoot,
-    size_t nearby_takeoff_limit, size_t hop_limit)
+    size_t nearby_takeoff_limit, size_t hop_limit, bool prefer_shallow_placement)
 {
     RouteEndpoints docking;
     docking.placement_allowed = placement_allowed;
@@ -1356,9 +1356,10 @@ BackwardTakeoffRoute traceBackwardToTakeoff(
     trace.engine = engine;
     trace.max_expansions = max_expansions;
     return trace.run(target, pins, source_hint, index, decisions, grounding,
-                     reserved_terminal_joints, takeoff_work_left, hop_limit, nearby_takeoff_limit);
+                     reserved_terminal_joints, takeoff_work_left, hop_limit,
+                     nearby_takeoff_limit, prefer_shallow_placement);
 }
-// Start the backward trace with the caller's Takeoff allowance, hop limit and mapped driver bounds.
-// Called by RouteDesign::driverMoving() and the routing fixtures listed at the definition.
+// Start the backward trace with the caller's Takeoff allowance, hop limit and placement depth order.
+// Called by RouteDesign::driverMoving() and direct backward routing tests, including 8.35 and 8.78.
 
 } // namespace pnr
