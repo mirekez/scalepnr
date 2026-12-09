@@ -4,16 +4,18 @@
 namespace routing_engines
 {
 
-static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_prefix)
+static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_prefix, bool cut_grounding_joint = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(20, 27);
     constexpr Coord source{14, 12}, departure{12, 12}, contested{12, 13}, rejoin{12, 14};
-    constexpr Coord first_end{16, 16}, second_end{17, 17};
-    constexpr int departure_dst = 72, contested_dst = 73, shared_dst = 74;
+    const Coord branch = cut_grounding_joint ? Coord{12, 24} : rejoin;
+    const Coord first_end = cut_grounding_joint ? Coord{16, 25} : Coord{16, 16};
+    const Coord second_end = cut_grounding_joint ? Coord{17, 26} : Coord{17, 17};
+    constexpr int departure_dst = 72, contested_dst = 73, shared_dst = 74, joint = 61;
     const Coord requester = use_requester_prefix ? Coord{13, 12} : departure;
-    auto request = connection(mesh, requester, contested);
+    auto request = connection(mesh, requester, cut_grounding_joint ? departure : contested);
     auto &driver = mesh.cell(source, "shared_driver", {{"O", true}});
     auto &first_sink = mesh.cell(first_end, "first_sink", {{"I0", false}});
     auto &second_sink = mesh.cell(second_end, "second_sink", {{"I0", false}});
@@ -24,13 +26,18 @@ static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_pre
 
     const Route prefix{mesh.pin(source, output_local, true),
         mesh.jump(source, departure, output_local, departure_dst, 0, true)};
-    const auto contested_jump = mesh.jump(departure, contested, departure_dst, contested_dst);
+    const auto contested_jump = mesh.jump(departure, contested, departure_dst, contested_dst,
+                                          0, false, cut_grounding_joint ? joint : -1);
     const auto original_return = mesh.jump(contested, rejoin, contested_dst, shared_dst);
-    const Route old_trunk{prefix[0], prefix[1], contested_jump, original_return};
+    Route intact_transit;
+    for (int y = rejoin.y; y < branch.y; ++y)
+        intact_transit.push_back(mesh.jump({branch.x, y}, {branch.x, y + 1}, shared_dst, shared_dst));
+    Route old_trunk{prefix[0], prefix[1], contested_jump, original_return};
+    old_trunk.insert(old_trunk.end(), intact_transit.begin(), intact_transit.end());
     auto original_first = old_trunk;
-    original_first.push_back(mesh.jump(rejoin, first_end, shared_dst));
+    original_first.push_back(mesh.jump(branch, first_end, shared_dst));
     mesh.ground(original_first, first_end, landing_node);
-    Route second_tail{mesh.jump(rejoin, second_end, shared_dst)};
+    Route second_tail{mesh.jump(branch, second_end, shared_dst)};
     second_tail.front().pos = ROUTE_POS_FORK;
     second_tail.front().owns_dst = false;
     mesh.ground(second_tail, second_end, landing_node);
@@ -38,10 +45,17 @@ static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_pre
     auto bypass = prefix;
     bypass.push_back(mesh.jump(departure, {5, 12}, departure_dst));
     bypass.push_back(mesh.jump({5, 12}, {5, 14}, landing_node));
-    bypass.push_back(mesh.jump({5, 14}, {5, 21}, landing_node));
-    bypass.push_back(mesh.jump({5, 21}, {5, 20}, landing_node));
+    const Coord far_turn{5, cut_grounding_joint ? 19 : 21};
+    bypass.push_back(mesh.jump({5, 14}, far_turn, landing_node));
+    bypass.push_back(mesh.jump(far_turn, {5, 20}, landing_node));
     bypass.push_back(mesh.jump({5, 20}, {5, 18}, landing_node));
-    if (detour_connected)
+    if (detour_connected && cut_grounding_joint)
+    {
+        bypass.push_back(mesh.jump({5, 18}, contested, landing_node, contested_dst));
+        bypass.push_back(original_return);
+        bypass.insert(bypass.end(), intact_transit.begin(), intact_transit.end());
+    }
+    else if (detour_connected)
     {
         constexpr int bypass_dst = 75;
         bypass.push_back(mesh.jump({5, 18}, contested, landing_node, bypass_dst));
@@ -52,7 +66,13 @@ static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_pre
     }
 
     Route requested{mesh.pin(requester, output_local, true)};
-    if (use_requester_prefix)
+    if (cut_grounding_joint)
+    {
+        constexpr int requester_dst = 76;
+        requested.push_back(mesh.jump(requester, departure, output_local, requester_dst, 0, true));
+        mesh.ground(requested, departure, requester_dst, input_local, joint);
+    }
+    else if (use_requester_prefix)
     {
         constexpr int requester_dst = 76;
         requested.push_back(mesh.jump(requester, departure, output_local, requester_dst, 0, true));
@@ -63,7 +83,8 @@ static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_pre
     }
     else
         requested.push_back(mesh.jump(departure, contested, output_local, contested_dst, 0, true));
-    mesh.ground(requested, contested, contested_dst);
+    if (!cut_grounding_joint)
+        mesh.ground(requested, contested, contested_dst);
     mesh.finalize();
     mesh.store(first, original_first);
     const auto &live_first = mesh.route(first);
@@ -85,8 +106,10 @@ static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_pre
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
-    const std::vector<RouteCutNode> cuts{{departure, CB_NODE_SRC, contested_jump.jump},
-                                        {contested, CB_NODE_DST, contested_dst}};
+    const auto cuts = cut_grounding_joint
+        ? std::vector<RouteCutNode>{{departure, CB_NODE_JOINT, joint}}
+        : std::vector<RouteCutNode>{{departure, CB_NODE_SRC, contested_jump.jump},
+                                    {contested, CB_NODE_DST, contested_dst}};
     const RouteReplacementBudget budget(240);
     const auto before = work(Engine::preemption_replacement);
     const bool replaced = router.replacePreemptedRoutes(request, cuts, requested);
@@ -95,8 +118,10 @@ static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_pre
         : "the incomplete detour displaced a completed branch");
     if (replaced)
     {
-        require(work(Engine::preemption_replacement) - before <= 24,
-                "the replacement continued past the shared downstream arrival");
+        const auto expanded = work(Engine::preemption_replacement) - before;
+        require(expanded <= 24,
+                std::format("the shared return expanded {} states after a {} cut",
+                            expanded, cut_grounding_joint ? "JOINT" : "paired JUMP"));
         auto expected_first = bypass;
         expected_first.insert(expected_first.end(), original_first.begin() + old_trunk.size(), original_first.end());
         auto expected_second = bypass;
@@ -113,7 +138,7 @@ static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_pre
     mesh.audit();
 }
 // Prove the same shared transit detour for two complete routes, or preserve both when it is disconnected.
-// Called by case519() for connected and disconnected paths with direct and multi-JUMP requesters.
+// Called by case519() for direct Takeoff, paired Grounding and single-JOINT cuts.
 
 void case519()
 {
@@ -121,6 +146,8 @@ void case519()
     checkSharedTrunkReturn(false, false);
     checkSharedTrunkReturn(true, true);
     checkSharedTrunkReturn(false, true);
+    checkSharedTrunkReturn(true, true, true);
+    checkSharedTrunkReturn(false, true, true);
 }
 // Exercise a timed trunk replacement from a common retained DST back to its two intact branches.
 // Called by runRoutingEngineRegression() for 5.19_preemption_preserves_shared_trunk_tail.
