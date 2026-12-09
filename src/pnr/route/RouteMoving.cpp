@@ -5005,7 +5005,7 @@ using PlacementGroundingNodes = std::array<NodeMask, CB_NODE_DST + 1>;
 
 static bool placementInputsCanGround(
     RouteDesign &router, Tile &resource, std::span<const fpga::ElementPackingChoice> placements,
-    Tile &selected_crossbar, const PlacementGroundingNodes &selected_nodes,
+    Tile &selected_crossbar, const PlacementGroundingNodes *selected_nodes,
     const RouteDesign::RouteTask *trigger = nullptr,
     std::span<const fpga::RouteCutNode> releases = {})
 {
@@ -5101,15 +5101,24 @@ static bool placementInputsCanGround(
     const auto &incoming = index.shared_cache->local_incoming;
     const NodeMask &incoming_dsts = tile->incoming_dst_nodes;
     size_t work_left = moving_trace_budget;
-    const auto stopped = [&] { return !work_left || router.routeStageSearchCancelled(); };
-    const auto ground_next = [&](const auto &self, size_t next,
+    bool independent_check_interrupted = false;
+    const auto stopped = [&]
+    {
+        return independent_check_interrupted || !work_left || router.routeStageSearchCancelled();
+    };
+    const auto ground_next = [&](const auto &self, size_t next, size_t end,
                                  const PlacementGroundingNodes &other_signals,
                                  const PlacementGroundingNodes &same_signal) -> bool
     {
-        if (next == inputs.size())
+        if (next == end)
             return true;
-        if (stopped() || !routeSearchHasStackRoom())
+        if (stopped())
             return false;
+        if (!routeSearchHasStackRoom())
+        {
+            independent_check_interrupted = selected_nodes == nullptr;
+            return false;
+        }
         const auto &input = inputs[next];
         PlacementGroundingNodes checked, usable;
         const auto available = [&](const BackwardTerminalNode &node)
@@ -5155,11 +5164,11 @@ static bool placementInputsCanGround(
         {
             for (const auto kind : grounding_node_types)
                 path[kind] |= same_signal[kind];
-            if (next + 1 < inputs.size() && inputs[next + 1].driver == input.driver)
-                return self(self, next + 1, other_signals, path);
+            if (next + 1 < end && inputs[next + 1].driver == input.driver)
+                return self(self, next + 1, end, other_signals, path);
             for (const auto kind : grounding_node_types)
                 path[kind] |= other_signals[kind];
-            return self(self, next + 1, path, {});
+            return self(self, next + 1, end, path, {});
         };
         // Hold a path's resources while checking the remaining inputs.
         // Called by the compact and typed searches for each complete local path.
@@ -5222,8 +5231,18 @@ static bool placementInputsCanGround(
             };
             // Apply the current input's lease check to a predecessor.
             // Called by fastSearch() for edges inside the candidate Crossbar.
-            const TypedGroundingSearch search{tile->coord, 0, nullptr, enter, available_predecessor,
-                +[](const TypedGroundingPath &) {}, false, false, stopped, nullptr, 0, false};
+            const TypedGroundingSearch search{
+                .target = tile->coord,
+                .radius = 0,
+                .incoming = nullptr,
+                .enter = enter,
+                .available = available_predecessor,
+                .exhausted = +[](const TypedGroundingPath &) {},
+                .count_root = false,
+                .stopped = stopped,
+                .check_joint_deadends = false,
+                .interrupted = selected_nodes ? nullptr : &independent_check_interrupted,
+            };
             fastSearch(search, {{tile, CB_NODE_LOCAL, pin}, nullptr});
             return assigned;
         });
@@ -5231,13 +5250,34 @@ static bool placementInputsCanGround(
     // Assign one compatible Grounding per input, backtracking across alternatives.
     // Called for the first input and after selecting each subsequent input path.
 
-    if (tile != &selected_crossbar)
-        return ground_next(ground_next, 0, {}, {});
-    if (inputs.front().driver == trigger_driver)
-        return ground_next(ground_next, 0, {}, selected_nodes);
-    return ground_next(ground_next, 0, selected_nodes, {});
+    if (!selected_nodes)
+    {
+        for (size_t next = 0; next < inputs.size() && !stopped(); ++next)
+        {
+            // An input of the trigger's signal may reuse the exact Grounding once it is selected.
+            if (inputs[next].driver == trigger_driver)
+                continue;
+            if (!ground_next(ground_next, next, next + 1, {}, {}) && !stopped())
+            {
+                if (trigger && routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", trigger->net_name))
+                    std::cout << "INDEPENDENT_GROUNDING_REJECT site=(" << resource.coord.x << ','
+                              << resource.coord.y << ")/" << trigger->to->pos << " pin="
+                              << inputs[next].pins.firstSetBit() << " work="
+                              << moving_trace_budget - work_left << '\n';
+                return false;
+            }
+        }
+        // If the check exhausted its work, continue with the exact compatibility test.
+        return true;
+    }
+
+    const PlacementGroundingNodes empty;
+    const bool applies = tile == &selected_crossbar;
+    const bool same = inputs.front().driver == trigger_driver;
+    return ground_next(ground_next, 0, inputs.size(),
+        applies && !same ? *selected_nodes : empty, applies && same ? *selected_nodes : empty);
 }
-// Prove that the candidate's mapped inputs have a simultaneous local Grounding assignment.
+// Check whether each input can Ground independently, or prove that their paths can coexist.
 // Called by sinkMoving(), moveTrunkSink() and driverMoving() during placement.
 // Actual routing can still fail if an input chooses a different path and blocks another input.
 
@@ -6784,7 +6824,7 @@ bool RouteDesign::sinkMoving(
                 const std::span<const fpga::RouteCutNode> released = takeoff
                     ? std::span<const fpga::RouteCutNode>{takeoff->released} : std::span<const fpga::RouteCutNode>{};
                 if (!placementInputsCanGround(*this, *inst->tile, placements, *reached_tile,
-                                               used, &route_task, released))
+                                               &used, &route_task, released))
                 {
                     placement_reject_reason = "candidate inputs cannot ground together";
                     ++move_reject_route;
@@ -10255,6 +10295,10 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                 if (!target || !target->cb_type || (local_grounding_only && target != driver_crossbar))
                     continue;
                 const NodeMask pins = routeTileInputNodes(*target, *task.to, task.to_port);
+                // Reject a disconnected input before trying combinations with the trigger's Grounding.
+                if (pins != NodeMask{} && !local_grounding_only &&
+                    !placementInputsCanGround(router, candidate, placements, *target, nullptr, &task))
+                    continue;
                 const auto compatible_ingress = [&](const BackwardTerminalIngress &ingress)
                 {
                     PlacementGroundingNodes used;
@@ -10262,7 +10306,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                     for (const auto &node : ingress.nodes)
                         if (node.tile == target)
                             used[node.type].setBit(node.node);
-                    return placementInputsCanGround(router, candidate, placements, *target, used, &task);
+                    return placementInputsCanGround(router, candidate, placements, *target, &used, &task);
                 };
                 // Account for the proposed trigger Grounding while checking the other inputs.
                 // Called for free and occupied Grounding entries of this placement.
@@ -10282,7 +10326,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                                 used[edge.to_node_type].setBit(edge.to_node);
                             }
                         has_grounding = placementInputsCanGround(router, candidate, placements,
-                                                                *target, used, &task);
+                                                                *target, &used, &task);
                     }
                 }
                 else if (pins != NodeMask{} && typed_grounding_budget && !router.routeStageSearchCancelled())
@@ -11422,7 +11466,7 @@ bool RouteDesign::driverMoving(
                             used[CB_NODE_JOINT] = takeoff_joints;
                             used[CB_NODE_SRC].setBit(src);
                             if (!placementInputsCanGround(*this, *candidate_pos.tile,
-                                                          candidate_pos.placements, route_tile, used))
+                                                          candidate_pos.placements, route_tile, &used))
                             {
                                 last_probe_failure = "candidate inputs cannot ground together";
                                 continue;
@@ -11504,7 +11548,7 @@ bool RouteDesign::driverMoving(
                                 used[edge.to_node_type].setBit(edge.to_node);
                             }
                             if (!placementInputsCanGround(*this, *resource, placements,
-                                                          *target_tile, used, &task))
+                                                          *target_tile, &used, &task))
                                 return false;
                         }
                         if (!fixed_placement)

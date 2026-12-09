@@ -268,6 +268,10 @@ for the active connection.
   When free Grounding exhausts without an ingress at a movable sink's
   only mapped Crossbar, check another legal position on the same resource
   Tile for free Grounding before starting occupied endpoint proofs.
+  For a packed trunk sink candidate, first check whether each other input
+  can Ground on its own. Reject a candidate with a disconnected input before
+  trying combinations with the triggering input. A check that reaches its
+  work limit leaves the simultaneous Grounding search available.
   With a nearby driver hint, start with four JUMPs and spend at most half
   the root allowance, up to 4,000 states, on that short placement scan.
   The short and deep passes share the same root timer and state allowance.

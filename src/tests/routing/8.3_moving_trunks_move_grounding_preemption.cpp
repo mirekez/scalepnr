@@ -1,5 +1,11 @@
 #include "Mesh.h"
 #include "RouteMoving.h"
+#include "on_return.h"
+
+#include <cstdlib>
+#include <iostream>
+#include <optional>
+#include <sstream>
 
 namespace routing_engines
 {
@@ -124,8 +130,6 @@ void checkSinkRelocation(bool free_old_ingress, bool previously_completed = fals
     mesh.audit();
 }
 
-// Retry the sink and restore its output at the placed or newly moved consumer.
-// Called by case83() with newly admitted and previously completed sinks.
 void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = false,
                                     bool move_receiver = false)
 {
@@ -146,6 +150,8 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
     auto &input = mesh.net(other, "O", sink, "I1", "other_input");
     auto input_task = mesh.task(input, other, sink, "I1");
     mesh.line({source, {5, 4}, first});
+    // Map I1 at the first position through a LOCAL with no driver or ingress.
+    mesh.arc(first, CB_NODE_LOCAL, 45, CB_NODE_LOCAL, secondary_local);
     const auto proposed = mesh.line({source, {5, 5}, selected});
     Route secondary{mesh.pin(control, output_local, true),
                     mesh.jump(control, {5, 6}, output_local, 59, 0, true),
@@ -161,8 +167,34 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
     mesh.store(output_task, original_output);
 
     std::string reason;
-    const bool complete = mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    std::ostringstream profile;
+    const bool check_independent = !feedback && !previously_completed && !move_receiver;
+    const auto run = [&]
+    {
+        if (!check_independent)
+            return mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+
+        const char *previous = std::getenv("SCALEPNR_PROFILE_TASK_NET");
+        const auto filter = previous ? std::optional<std::string>{previous} : std::nullopt;
+        auto *stream = std::cout.rdbuf(profile.rdbuf());
+        const on_return restore([&]
+        {
+            std::cout.rdbuf(stream);
+            if (filter)
+                setenv("SCALEPNR_PROFILE_TASK_NET", filter->c_str(), 1);
+            else
+                unsetenv("SCALEPNR_PROFILE_TASK_NET");
+        });
+        setenv("SCALEPNR_PROFILE_TASK_NET", task.net_name.c_str(), 1);
+        return mesh.router.moveUnfinishedTrunk(task, nullptr, &reason);
+    };
+    // Capture candidate Grounding decisions for the blocked input case.
+    // Called by checkSinkRetryAfterInputFailure() before auditing the selected paths.
+    const bool complete = run();
     require(complete, reason);
+    if (check_independent)
+        require(profile.str().contains("INDEPENDENT_GROUNDING_REJECT site=(8,4)/3 pin=21"),
+                "the sink must reject the disconnected input before enumerating trigger arrivals");
     require(sink.coord == selected, "the sink kept a placement with an unroutable second input");
     if (move_receiver)
         require(consumer.coord == receiver_new, "the displaced output did not move its downstream sink");
@@ -172,6 +204,8 @@ void checkSinkRetryAfterInputFailure(bool feedback, bool previously_completed = 
     require(mesh.router.pending_route_todo.empty(), "sink retry left unresolved work");
     mesh.audit();
 }
+// Retry the sink and restore its output at the placed or newly moved consumer.
+// Called by case83() with newly admitted and previously completed sinks.
 
 // Reopen Grounding in a later trunk request after moving a previously admitted driver.
 // Used by case83() to exercise placement eligibility after the first request returns.
