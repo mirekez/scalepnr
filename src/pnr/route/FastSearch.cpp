@@ -161,19 +161,19 @@ int fastSearch(const fpga::CBType &type, fpga::Coord angle,
     return nextSource(type, angle, cursor);
 }
 
-// Read one backward rank from the same physical angle ordering.
-// Called by fastSearch() and nextDestination().
-static uint16_t backwardDirection(fpga::Coord angle, uint16_t rank)
+// Read one backward rank from the direction order selected for this scan.
+// Called by fastSearch(BackwardIncomingCursor&, fpga::Coord) and nextDestination().
+static uint16_t backwardDirection(const std::array<fpga::CBType::AngleBucket, 224> &order,
+                                  bool zero_angle, uint16_t rank)
 {
     constexpr uint16_t zero_direction = 7 * 15 + 7;
-    if (angle.x == 0 && angle.y == 0)
+    if (zero_angle)
     {
         if (rank == 0)
             return zero_direction;
         --rank;
     }
 
-    const auto &order = fpga::CBType::angleOrder(angle);
     if (rank >= order.size())
         return zero_direction;
     const auto bucket = order[rank];
@@ -206,12 +206,14 @@ static int nextDestination(const DirectionMasks *directions, fpga::Coord angle,
         cursor.bucket = nullptr;
     }
 
-    if (directions)
+    if (directions && cursor.angle_rank < 225)
     {
+        const auto &order = fpga::CBType::angleOrder(angle);
+        const bool zero_angle = angle.x == 0 && angle.y == 0;
         const auto &entries = directions->values.read();
         while (cursor.angle_rank < 225)
         {
-            const auto direction = backwardDirection(angle, cursor.angle_rank++);
+            const auto direction = backwardDirection(order, zero_angle, cursor.angle_rank++);
             const auto entry = entries.find(direction);
             if (entry == entries.end())
                 continue;
@@ -259,15 +261,19 @@ const BackwardResolveSource *fastSearch(BackwardIncomingCursor &cursor,
 {
     if (!cursor.choices)
         return nullptr;
-    while (cursor.next == cursor.end && cursor.angle_rank < 225)
+    if (cursor.next == cursor.end && cursor.angle_rank < 225)
     {
-        const auto direction = backwardDirection(angle, cursor.angle_rank++);
-        if (const auto *range = cursor.choices->range(direction))
+        const auto &order = fpga::CBType::angleOrder(angle);
+        const bool zero_angle = angle.x == 0 && angle.y == 0;
+        do
         {
-            cursor.next = range->begin;
-            cursor.end = range->end;
-        }
-
+            const auto direction = backwardDirection(order, zero_angle, cursor.angle_rank++);
+            if (const auto *range = cursor.choices->range(direction))
+            {
+                cursor.next = range->begin;
+                cursor.end = range->end;
+            }
+        } while (cursor.next == cursor.end && cursor.angle_rank < 225);
     }
 
     return cursor.next == cursor.end ? nullptr :
