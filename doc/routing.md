@@ -48,6 +48,8 @@ When a tentative placement uses separate occupied resources at Takeoff
 and Grounding, its fixed retrace gives a bounded share to choices that
 can use a free Takeoff and reserves the rest for proofs covering both ends.
 The single-endpoint allowance is shared across retries at the same placement.
+After a refused Grounding, use the same allowance to check free Takeoffs
+that can reach an entry requiring only one route binding to be replaced.
 An occupied Grounding scan checks routes of up to two JUMPs across all
 eligible entries before deepening. For a fixed retrace, the short pass
 checks the placed Takeoff directly from the reverse search.
@@ -305,6 +307,12 @@ for the active connection.
   compact entries before spending work on two-JUMP approaches.
   If the placed sink's free component cannot reach a retained branch, skip
   its free trace and prove any occupied Grounding or Takeoff separately.
+  For a held Fanout input without a partial path, try short occupied Grounding
+  from the retained tree. Then try a short proof from the placed driver with
+  bounded approach and replacement work before searching the retained tree deeper.
+  When a retained DST on the sink Crossbar needs a return through other
+  Tiles, check short returns first. If the placed driver is remote, try
+  its free route before spending the remaining work on longer returns.
   For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
   spans cannot reach Grounding range from any mapped driver output. Continue
   with the ordinary Forward pass.

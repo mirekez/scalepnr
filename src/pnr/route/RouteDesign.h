@@ -1009,7 +1009,7 @@ struct RouteDesign
         held_endpoints
     };
     // Trace backward to the mapped driver or a legal replacement placement.
-    // Called by RouteDesign::routeWithDriverMoving() and probeHeldTrunkGrounding().
+    // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
     bool driverMoving(
         RouteTask &task,
         std::string *fail_reason, size_t *released_prefixes, bool *source_moved,
