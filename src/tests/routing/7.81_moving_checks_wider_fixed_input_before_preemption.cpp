@@ -1,6 +1,7 @@
 #include "Mesh.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace routing_engines
 {
@@ -123,6 +124,76 @@ void checkWiderFixedTrunkWithRetainedPrefix(bool exhaust_narrow)
 // Reconnect an unfinished held input beyond the ordinary overshoot allowance.
 // Called by case781() with enough narrow work to widen and with an exhausted narrow pass.
 
+void checkRetainedGroundingExhaustsBeforePlacedTakeoff()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{2, 9}, sink{2, 0}, prefix_tip{2, 1};
+    auto task = connection(mesh, driver, sink);
+    Route prefix{mesh.pin(driver, output_local, true),
+                 mesh.jump(driver, {2, 5}, output_local, landing_node, 4, true)};
+    for (int y = 5; y > 1; --y)
+        prefix.push_back(mesh.jump({2, y}, {2, y - 1}, landing_node, landing_node, 4));
+    const auto expected = mesh.line({driver, {3, 8}, {9, 8}, {9, 5}, {3, 5}, sink});
+
+    constexpr int first_decoy = 80, first_lane = 100, lanes = 12;
+    for (int y = 1; y <= 4; ++y)
+    {
+        auto entry = mesh.jump({3, y}, sink, first_lane, first_decoy + y, 12);
+        mesh.arc(sink, CB_NODE_DST, first_decoy + y, CB_NODE_LOCAL, input_local);
+        for (int lane = 1; lane < lanes; ++lane)
+            mesh.arc({3, y}, CB_NODE_DST, first_lane + lane, CB_NODE_SRC, entry.jump);
+        for (int x = 4; x <= 7; ++x)
+            for (int lane = 0; lane < lanes; ++lane)
+            {
+                auto edge = mesh.jump({x, y}, {x - 1, y}, first_lane, first_lane + lane, lane);
+                for (int from = 1; from < lanes; ++from)
+                    mesh.arc({x, y}, CB_NODE_DST, first_lane + from, CB_NODE_SRC, edge.jump);
+            }
+    }
+
+    mesh.arc(sink, CB_NODE_LOCAL, 59, CB_NODE_LOCAL, input_local);
+    for (int joint = 240; joint < 2440; ++joint)
+        mesh.arc(sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, 59);
+
+    mesh.finalize();
+    mesh.store(task, prefix);
+    mesh.tile(prefix_tip).cb.dst_busy.nodes.setBit(landing_node);
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    router.moving_input_cells.insert(task.to);
+    mesh.audit();
+    pnr::RouteDesign::ActiveRouteRequest request(router, task, true);
+    const bool connected = traceMovingConnection(router, task, true, MovingForwardProbe::before_endpoint_relocation);
+    require(connected, "the retained Grounding scan left no Takeoff work for the placed driver");
+    const auto exhausted_grounding = std::ranges::find_if(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_END phase=retained_tree ") && event.contains("docking_left=0");
+    });
+    // Identify a retained search that spent its Grounding allowance.
+    // Called by find_if() over the held input's search decisions.
+    require(exhausted_grounding != router.failure_decisions.end(),
+            "the retained search must exhaust Grounding before the wider Takeoff");
+    const auto wider_takeoff = [](const auto &event)
+    {
+        return event.contains("phase=source_backward") && event.contains("wide_takeoff=true") &&
+               event.contains("success=true");
+    };
+    // Identify a successful wider Takeoff from the mapped driver.
+    // Called by any_of() on decisions after the exhausted retained search.
+    require(std::any_of(std::next(exhausted_grounding), router.failure_decisions.end(), wider_takeoff),
+            "the mapped driver did not use remaining Forward work for the wider Takeoff");
+    require(request.finish(connected), "the placed search left work unfinished");
+    expectPath(mesh.route(task), expected);
+    require(router.route_stats.preempt_success == 0 && task.from->coord == driver && task.to->coord == sink,
+            "the free route needed a cut or a move");
+    mesh.audit();
+}
+// Reconnect a held trunk after dead-end branches consume its retained Grounding work.
+// Called by case781() while both mapped endpoints remain available.
+
 } // namespace
 
 void case781()
@@ -131,8 +202,9 @@ void case781()
     checkWiderFixedInput(false);
     checkWiderFixedTrunkWithRetainedPrefix(false);
     checkWiderFixedTrunkWithRetainedPrefix(true);
+    checkRetainedGroundingExhaustsBeforePlacedTakeoff();
 }
-// Exercise nearby Takeoff and both narrow-budget outcomes for a held trunk with a retained prefix.
+// Exercise nearby Takeoff and retained or narrow Grounding exhaustion for a held trunk.
 // Called by runRoutingEngineRegression() for 7.81_moving_checks_wider_fixed_input_before_preemption.
 
 } // namespace routing_engines

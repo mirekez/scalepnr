@@ -3966,7 +3966,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
 
     forward_expansions_left += driver_takeoff_allowance;
     const bool retained_limit_reached = task.fanout && result.budget_exhausted;
-    const bool retained_grounding_exhausted = task.fanout && grounding_budget_exhausted;
+    const bool remote_moved_input = reconnecting_moved_input && !anchors.empty() &&
+        mapped_driver_is_remote(mapped_driver_crossbar());
+    const bool retained_grounding_exhausted = (task.fanout || remote_moved_input) && grounding_budget_exhausted;
     // A displaced output can have no surviving trunk after its driver moves.
     // The enclosing move still holds its endpoint in that case.
     const bool sink_held_by_parent = !result.success &&
@@ -3998,8 +4000,6 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         grounding_budget_exhausted = false;
         const auto *source_crossbar = mapped_driver_crossbar();
         const bool single_remote_connection = mapped_driver_is_remote(source_crossbar);
-        const bool remote_moved_input = reconnecting_moved_input && !anchors.empty() &&
-                                        single_remote_connection;
         const bool nearby_held_takeoff = source_crossbar && targets.size() == 1 &&
             !single_remote_connection && (immediate_moved_input || (protected_endpoint && anchors.empty()));
         // Reaching a retained DST gives a branch a chance to route. A separate
@@ -4035,8 +4035,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 takeoff_probe = MappedTakeoffProbe::allow_nearby;
             else if (wider_takeoff_untried)
                 takeoff_probe = MappedTakeoffProbe::wider_after_probe;
+            // A held input can use Forward work for its separate Takeoff after retained Grounding stops.
+            auto &takeoff_work = remote_moved_input && retained_grounding_exhausted
+                ? forward_expansions_left : docking_expansions;
             const bool joined = (!placed_takeoff_tried || wider_takeoff_untried) &&
-                try_mapped_takeoff(docking_expansions, takeoff_probe);
+                try_mapped_takeoff(takeoff_work, takeoff_probe);
             if (!joined && sink_held_by_parent && task.fanout)
                 result = trace("source_short_detour", source_starts, source_prefixes,
                                false, {}, short_takeoff_hops);
@@ -4180,7 +4183,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Share free Grounding work between retained branches and the driver's Takeoff before sink movement.
+// Complete a placed Moving connection through retained Grounding or the mapped driver's Takeoff.
 // Called by traceMovingConnection() and traceMovingInputBeforeContinuation().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,

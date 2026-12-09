@@ -48,7 +48,9 @@ input reaches an occupied path, check for a free backward Takeoff. Try up
 to four JUMPs in the five-Tile corridor, then retry within seven Tiles if
 the first check excluded an eligible landing. Share the Grounding allowance.
 A moved input trunk with a retained prefix can use remaining Forward work
-when the narrow placed Takeoff saw a wider JUMP but spent its Grounding work.
+for the mapped Takeoff when retained Grounding reaches its limit. The same
+Forward allowance can try wider bounds after a narrow Takeoff sees a wider
+JUMP and uses up its own Grounding work.
 Backward driver routing has its own search allowance. When Moving retraces
 a free placement proof, it tries free approaches before occupied Takeoffs.
 When the initial probe exhausts its work and the driver has a free first JUMP
