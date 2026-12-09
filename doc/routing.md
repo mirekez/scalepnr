@@ -67,6 +67,10 @@ that can reach an entry requiring only one route binding to be replaced.
 An occupied Grounding scan checks routes of up to two JUMPs across all
 eligible entries before deepening. For a fixed retrace, the short pass
 checks the placed Takeoff directly from the reverse search.
+When retracing a fixed driver to a held sink, different Grounding attempts
+can reach the same occupied Takeoff. Moving reuses a declined preview
+while the Takeoff's typed cut and live route ownership match.
+JOINT-only cuts retain their local Const proof.
 If the proof runs out of states, the leases stay with
 their owners and Fanouts can try other branches or call Moving destinations
 for the active connection.
