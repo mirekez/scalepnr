@@ -152,6 +152,7 @@ set(routing_engine_cases
     7.82_moving_checks_nearby_driver_wider_takeoff_before_retained_scan
     7.83_moving_skips_register_positions_without_grounding
     7.84_moving_joins_retained_paired_grounding_past_two_jumps
+    7.85_moving_checks_mapped_arrivals_before_deep_partial_fanout
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption

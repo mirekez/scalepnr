@@ -824,6 +824,10 @@ If the placed Basic search exhausts, try Moving Trunks from the same call.
 If the placed Fanout search exhausts or its trunk is missing, try Moving
 destinations from the same call. Both fallbacks retain the original
 connection deadline and keep the existing prefix available to the search.
+For a remote held Fanout with an incomplete prefix, check the placed
+driver's free first arrivals within the ordinary corridor before deepening
+the retained search. A complete path replaces the partial binding and
+keeps the driver's other branches connected.
 Moving retains its own cumulative time budget and reports a subtotal of the
 enclosing stage's work. The scheduler releases unattempted Fanouts after all trunks complete.
 A displaced binding also tries Moving within its owning request when its

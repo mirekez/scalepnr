@@ -1606,13 +1606,13 @@ static bool placedTakeoffHasSevenTileExit(const FixedDriverTakeoff &driver, Coor
 // The mapped LOCALs and SRCs can lead to different Tile coordinates and independently leased DSTs.
 
 
-enum class PlacedTakeoffArrivalPass { short_in_corridor, wider_first_jump, wider_corridor };
+enum class PlacedTakeoffArrivalPass { short_in_corridor, in_corridor, wider_first_jump, wider_corridor };
 
 static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const RouteStartNodes &starts, Tile &target, const NodeMask &available_pins,
     const NodeMask &reserved, BackwardResolveIndex &index, size_t &remaining,
     const BackwardTakeoffCancel &stop, PlacedTakeoffArrivalPass pass,
-    size_t wider_suffix_hops = initial_moving_placement_hops - 1)
+    size_t full_suffix_hops = initial_moving_placement_hops - 1)
 {
     if (!remaining)
         return {};
@@ -1626,9 +1626,10 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const bool wider_first_jump = pass == PlacedTakeoffArrivalPass::wider_first_jump;
     const bool wider_corridor = pass == PlacedTakeoffArrivalPass::wider_corridor;
     const bool wider_pass = wider_first_jump || wider_corridor;
+    const bool full_corridor = pass == PlacedTakeoffArrivalPass::in_corridor || wider_corridor;
     const RouteOvershoot corridor{
         .tiles = wider_pass ? held_route_overshoot_tiles : route_overshoot_tiles,
-        .bound_local_grounding = wider_corridor};
+        .bound_local_grounding = full_corridor};
     auto &device = Device::current();
     for (size_t source_index = 0; source_index < starts.size() && !stop(); ++source_index)
     {
@@ -1645,7 +1646,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
             {
                 if (!arrival.tile || !arrival.tile->cb_type ||
                     arrival.tile->cb.dst_busy.nodes.testBit(arrival.dst_node) ||
-                    (!wider_corridor &&
+                    (!full_corridor &&
                      jumpOvershootsTarget(source->coord, arrival.tile->coord, target.coord) != wider_first_jump) ||
                     corridor.rejects(source->coord, source->coord, arrival.tile->coord, target.coord))
                     continue;
@@ -1702,12 +1703,13 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     // Called by TraceRouteBackward::next() when a suffix reaches a first Takeoff arrival.
     // Each physical JUMP has its own corridor bounds and can add a visit to the driver Tile.
     backward.accept_route = &accept_suffix;
-    const size_t phase_limit = wider_pass ? full_search_states_per_hop / 2 : full_search_states_per_hop;
+    const bool short_in_corridor = pass == PlacedTakeoffArrivalPass::short_in_corridor;
+    const size_t phase_limit = short_in_corridor ? full_search_states_per_hop : full_search_states_per_hop / 2;
     const size_t work_limit = std::min(remaining, phase_limit);
-    const size_t suffix_hops = wider_pass ? wider_suffix_hops : 3;
+    const size_t suffix_hops = short_in_corridor ? 3 : full_suffix_hops;
     size_t work_left = work_limit;
     backward.moving_work_left = &work_left;
-    backward.max_expansions = wider_corridor ? work_limit : std::min(work_limit, fixed_trace_budget / 4);
+    backward.max_expansions = full_corridor ? work_limit : std::min(work_limit, fixed_trace_budget / 4);
     auto route = backward.run(target, available_pins, closest->first.first->coord, index,
         nullptr, nullptr, reserved, nullptr, suffix_hops);
     remaining -= work_limit - work_left;
@@ -1734,7 +1736,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     return route;
 }
 // Prove a free placed path from Grounding to a first arrival inside the mapped driver's corridor.
-// Called by try_placed_takeoff_backward() in traceMovingConnectionImpl() and search_trunk() in driverMoving().
+// Called by the placed source probes in traceMovingConnectionImpl() and search_trunk() in driverMoving().
 
 static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
 
@@ -3847,6 +3849,47 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     }
     if (retained_landing_only && !result.success)
         return false;
+
+    const auto try_held_partial_takeoff = [&]
+    {
+        if (!moving_fanout || targets.size() != 1 || anchors.empty() || !docking_expansions ||
+            !router.moving_input_cells.contains(movingPlacementTarget(task.to)))
+            return false;
+        const auto *partial = findBoundRoute(task.net, task.from, task.to, task.from_port,
+                                            task.to_port, task.net_name);
+        if (!partial || partial->empty() || routeIsComplete(*partial))
+            return false;
+        if (!source_gathered)
+        {
+            gather_source_starts();
+            source_gathered = true;
+        }
+        if (source_starts.empty() || std::ranges::any_of(source_starts, [&](const auto &start)
+            {
+                return withinSearchWindow(std::get<0>(start)->coord, sink_aim,
+                                          fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+            }))
+            return false;
+
+        auto &target = *targets.front();
+        auto index = router.backwardResolveIndex(target.coord, radius);
+        const auto pins = placed_input_pins(target);
+        const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
+        const size_t before = docking_expansions;
+        auto route = tracePlacedTakeoffArrivals(source_starts, target, pins, reserved, index,
+            docking_expansions, stop_trace, PlacedTakeoffArrivalPass::in_corridor, initial_moving_placement_hops);
+        connection_event(std::format(
+            "CONNECTION_END phase=source_held_arrivals net=\"{}\" states_used={} success={}",
+            task.net_name, before - docking_expansions, route.success));
+        return finish_placed_takeoff(result, target, route);
+    };
+    // Try the remote placed driver's exact first arrivals before deepening an incomplete held Fanout.
+    // Called after the shallow retained passes in traceMovingConnectionImpl().
+    if (!result.success && !result.cancelled && !result.timed_out && try_held_partial_takeoff())
+    {
+        result_starts = &source_starts;
+        result_prefixes = &source_prefixes;
+    }
 
     bool source_nearby_tried = false;
     size_t remote_grounding_work = 0;
