@@ -1839,9 +1839,18 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 work.queries, work.tile_builds, work.binding_resolutions, work.fragment_visits);
         }
     }
+    const bool held_input_placement =
+        (forward_probe == MovingForwardProbe::before_endpoint_relocation ||
+         forward_probe == MovingForwardProbe::after_placed_driver_probe) &&
+        router.moving_input_cells.contains(movingPlacementTarget(task.to));
+    const bool probe_held_input_trunk = !task.fanout && held_input_placement && anchors.empty() &&
+        router.moving_trunks_stage && allow_complete_victim &&
+        router.route_preemption_enabled && router.canCutRoutes();
+    const bool placed_driver_already_tried =
+        forward_probe == MovingForwardProbe::after_placed_driver_probe && anchors.empty();
     // The fixed-position trace has already searched from the driver LOCAL.
-    // Only a source-connected branch supplies a different start before Moving.
-    if (forward_probe == MovingForwardProbe::after_placed_driver_probe && anchors.empty())
+    // A held input may still need a separate proof through occupied Grounding.
+    if (placed_driver_already_tried && !probe_held_input_trunk)
         return false;
 
     const bool held_fanout = task.fanout &&
@@ -3765,10 +3774,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         routing_trunk &&
         !anchors.empty() && task.net->findRouteBinding(task.from, task.to, task.from_port,
                                                        task.to_port, task.net_name).index < task.net->routes.size();
-    const bool reconnecting_moved_input = !task.fanout &&
-        (forward_probe == MovingForwardProbe::before_endpoint_relocation ||
-         forward_probe == MovingForwardProbe::after_placed_driver_probe) &&
-        router.moving_input_cells.contains(movingPlacementTarget(task.to));
+    const bool reconnecting_moved_input = !task.fanout && held_input_placement;
     bool source_gathered = false;
     auto placed_grounding = PlacedGrounding::may_reach_start;
     if (reconnecting_moved_input)
@@ -3777,6 +3783,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         source_gathered = true;
         placed_grounding = check_placed_grounding(nullptr, true);
     }
+    if (placed_driver_already_tried && placed_grounding != PlacedGrounding::disconnected)
+        return false;
     if (disconnected_placement)
     {
         *disconnected_placement = placed_grounding == PlacedGrounding::disconnected;
@@ -4170,10 +4178,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             router.fanout_preemption_enabled && free_forward_disconnected &&
             (router.moving_input_cells.contains(movingSourcePlacementOwner(task.from)) ||
              router.moving_input_cells.contains(movingPlacementTarget(task.to)));
+        const bool held_trunk_without_free_ingress = probe_held_input_trunk && free_forward_disconnected;
         const bool held_trunk = anchors.empty() && (protected_endpoint || distant_placed_trunk);
         if (!result.success && single_remote_connection && allow_complete_victim &&
             occupied_takeoff_grounding && !stop_trace() &&
-            ((held_fanout_without_free_ingress && has_occupied_grounding(true)) ||
+            (((held_fanout_without_free_ingress || held_trunk_without_free_ingress) &&
+              has_occupied_grounding(true)) ||
              (held_trunk && has_occupied_grounding(false))))
         {
             const size_t before = occupied_takeoff_grounding;
@@ -4250,7 +4260,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection, including occupied Grounding for held Fanouts during nested Moving Trunks.
+// Finish a placed Moving connection, including occupied Grounding for held inputs during Moving Trunks.
 // Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,

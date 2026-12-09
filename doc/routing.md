@@ -1353,6 +1353,9 @@ ingress check rules out its forward trace, the placed driver can still try
 the occupied final JUMP using its reserved Grounding work. This search
 keeps both resource positions and proves every incumbent replacement
 before the Fanout takes the paired leases.
+For a held input trunk without a retained route, a failed placed Takeoff
+can also check paired Grounding. First verify that the free input component
+is disconnected, then run the bounded proof at the existing endpoints.
 
 For a held Fanout input in Moving Trunks, the retained reverse search can
 start before an eligible occupied final JUMP after the short approaches
