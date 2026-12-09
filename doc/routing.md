@@ -230,6 +230,9 @@ for the active connection.
   Continue the active trace if that suffix cannot be joined to the driver.
   This probe uses the ordinary five-Tile corridor and up to 2,000 states
   from the free placement scan's allowance.
+  If the short probe fails and the held sink lies within ten Tiles on each
+  axis, check up to eight suffix JUMPs in the same five-Tile corridor
+  before trying to move the driver. Use the remaining free placement work.
   When Moving destinations holds a sink whose input needs a relocated
   driver, try up to eight JUMPs within seven Tiles of overshoot after
   the initial free placement scan.
@@ -409,6 +412,9 @@ for the active connection.
   small share of the work first. Deepen the entries that reached a
   search limit or exposed a wider approach. Keep the already refused
   suffixes for those entries so the deeper trace can skip them.
+  When Moving Trunks proves an occupied Grounding from the placed driver
+  in the seven-Tile corridor, it tries each eligible DST with the short
+  allowance first. Deeper proofs share the remaining work.
   During Moving Trunks, a held Fanout with a retained arrival on its
   sink Crossbar tries the bounded paired cut after the shallow free
   checks. This gives the replacement proof time before the deep free

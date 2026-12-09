@@ -11777,6 +11777,20 @@ bool RouteDesign::driverMoving(
                         std::cout << std::format(
                             "MOVING_TRUNK_PLACED_ARRIVALS net=\"{}\" states_used={} success={}\n",
                             task.net_name, before - free_scan_work, backward_route.success);
+                    if (!backward_route.success && can_trace_free() &&
+                        withinSearchWindow(placed_takeoffs.front().tile->coord, target_tile->coord,
+                                           2 * ROUTE_DIRECTION_SWITCH_DISTANCE))
+                    {
+                        const size_t wider_work_before = free_scan_work;
+                        backward_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
+                            backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::in_corridor,
+                            initial_moving_placement_hops);
+                        proved_placed_takeoff = backward_route.success;
+                        trunk_scan_limit_reached |= free_scan_work == 0;
+                        rememberFailureDecision(std::format(
+                            "CONNECTION_END phase=source_ordinary_held_arrivals net=\"{}\" states_used={} success={}",
+                            task.net_name, wider_work_before - free_scan_work, backward_route.success));
+                    }
                 }
                 if (fixed_placement && !retracing_free_placement && !can_move_sink &&
                     (driver_resource != old_tile || selected_pos != old_pos) &&
@@ -12097,21 +12111,30 @@ bool RouteDesign::driverMoving(
                         // The released resources belong to distinct Tiles and node masks.
                         if (check_placed_grounding)
                         {
-                            const auto try_placed_grounding = [&](TrunkGrounding &grounding)
+                            const auto scan_placed_groundings = [&](size_t per_entry_work)
                             {
-                                if (target_tile->cb.dst_busy.nodes.testBit(grounding.path.dst))
-                                    return false;
-                                const size_t before = occupied_scan_work;
                                 bool needs_deeper_scan = false;
-                                const bool done = trace_occupied_grounding(grounding,
-                                    wider_placed_grounding_work, initial_moving_placement_hops,
-                                    needs_deeper_scan, {}, wider_placed_grounding_work);
-                                wider_placed_grounding_work -= before - occupied_scan_work;
-                                return done || !wider_placed_grounding_work;
+                                const auto try_placed_grounding = [&](TrunkGrounding &grounding)
+                                {
+                                    if (target_tile->cb.dst_busy.nodes.testBit(grounding.path.dst))
+                                        return false;
+                                    const size_t allowance = std::min(per_entry_work, wider_placed_grounding_work);
+                                    const size_t before = occupied_scan_work;
+                                    const bool done = trace_occupied_grounding(grounding, allowance,
+                                        initial_moving_placement_hops, needs_deeper_scan, {}, allowance);
+                                    wider_placed_grounding_work -= before - occupied_scan_work;
+                                    return done || !wider_placed_grounding_work;
+                                };
+                                // Check one free arrival with occupied Grounding JOINTs in the wider corridor.
+                                // Called by visitTrunkGrounding() for each eligible entry at the placed driver.
+                                visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, try_placed_grounding);
+                                return needs_deeper_scan;
                             };
-                            // Prove a free arrival through an occupied Grounding JOINT at the placed driver.
-                            // Called by visitTrunkGrounding() for the bounded seven-Tile probe.
-                            visitTrunkGrounding(*this, task, *target_tile, pin_nodes, true, try_placed_grounding);
+                            // Try the short paths first and spend the same allowance on deeper proofs if needed.
+                            // Called by search_trunk() before it tries a different driver placement.
+                            if (scan_placed_groundings(fixed_trace_budget) && !backward_route.success &&
+                                wider_placed_grounding_work && occupied_scan_work && !stop_backward())
+                                scan_placed_groundings(wider_placed_grounding_work);
                             proved_placed_takeoff = backward_route.success && backward_route.used_fixed_takeoff;
                             if (!backward_route.success)
                                 trace_free_placement();

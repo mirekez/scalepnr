@@ -1,12 +1,13 @@
 #include "Mesh.h"
 
+#include <algorithm>
 #include <array>
 #include <format>
 
 namespace routing_engines
 {
 
-void case871()
+static void checkShortPlacedArrival()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -58,6 +59,52 @@ void case871()
     mesh.audit();
 }
 // Check that a held input finds the short route to its existing driver within one bounded pass.
+// Called by case871() with a three-JUMP route.
+
+static void checkLongerPlacedArrival()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh;
+    constexpr Coord driver{8, 1}, sink{3, 8}, relay{6, 6};
+    constexpr int relay_local = 43;
+    auto request = connection(mesh, driver, sink);
+    const auto expected = mesh.line({driver, {8, 2}, {7, 3}, {6, 4}, relay, {4, 7}, sink});
+    const auto &departure = expected[5];
+    mesh.tile(relay).cb_type->dst_src[departure.local].nodes.clearBit(departure.jump);
+    mesh.arc(relay, CB_NODE_DST, departure.local, CB_NODE_LOCAL, relay_local);
+    mesh.arc(relay, CB_NODE_LOCAL, relay_local, CB_NODE_SRC, departure.jump);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    router.moving_input_cells.insert(request.to);
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
+    pnr::RouteDesign::MovingConnectionFailure failure;
+    std::string reason;
+    const bool connected = router.routeWithDriverMoving(request, nullptr, &reason, nullptr,
+                                                         nullptr, nullptr, &failure);
+    require(active.finish(connected), reason);
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("phase=source_ordinary_held_arrivals") &&
+               event.contains("success=true");
+    }), "the nearby held input skipped its longer fixed-driver arrival proof");
+    require(request.from->coord == driver && request.to->coord == sink,
+            "the longer placed proof moved an endpoint");
+    expectPath(mesh.route(request), expected);
+    mesh.audit();
+}
+// Connect a held input through a LOCAL relay after its shallow first-arrival proof exhausts.
+// Called by case871() with a six-JUMP route.
+
+void case871()
+{
+    checkShortPlacedArrival();
+    checkLongerPlacedArrival();
+}
+// Check short and longer routes from a placed driver's first arrivals.
 // Called by runRoutingEngineRegression() for 8.71_moving_joins_short_placed_takeoff_arrivals.
 
 } // namespace routing_engines

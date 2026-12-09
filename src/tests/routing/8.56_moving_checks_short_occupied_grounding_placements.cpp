@@ -250,8 +250,75 @@ static void checkHeldFanoutOccupiedGroundingDepth()
 // Find the eight-JUMP Takeoff through a second occupied Grounding before opening the deep dead corridor.
 // Called by case856().
 
+
+static void checkLaterOccupiedGroundingFromPlacedDriver()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh;
+    constexpr Coord driver{1, 1}, sink{8, 1}, victim_driver{9, 1};
+    constexpr int first_dst = 27, usable_dst = 68, joint = 63;
+    constexpr int victim_dst = 69, bypass_dst = 71;
+    constexpr int lanes = 8, lane_dst = 80;
+    const std::array decoys{Coord{7, 5}, Coord{8, 5}, Coord{8, 4},
+                            Coord{7, 4}, Coord{7, 3}, Coord{8, 3}, Coord{8, 2}};
+    auto task = connection(mesh, driver, sink);
+
+    // Make the placed-driver proof use its existing wider corridor.
+    mesh.jump(driver, {2, 7}, output_local, landing_node, 0, true);
+    mesh.jump({2, 7}, {2, 8}, landing_node, 51);
+    mesh.arc({2, 8}, CB_NODE_DST, 51, CB_NODE_LOCAL, 45);
+    for (size_t i = 1; i < decoys.size(); ++i)
+        for (int previous = 0; previous < lanes; ++previous)
+            for (int lane = 0; lane < lanes; ++lane)
+                mesh.jump(decoys[i - 1], decoys[i], lane_dst + previous, lane_dst + lane, lane);
+    for (int lane = 0; lane < lanes; ++lane)
+        mesh.jump(decoys.back(), sink, lane_dst + lane, first_dst);
+    mesh.arc(sink, CB_NODE_DST, first_dst, CB_NODE_JOINT, joint);
+
+    Route expected{mesh.pin(driver, output_local, true),
+                   mesh.jump(driver, {2, 2}, output_local, landing_node, 0, true),
+                   mesh.jump({2, 2}, {4, 2}, landing_node),
+                   mesh.jump({4, 2}, {6, 2}, landing_node),
+                   mesh.jump({6, 2}, sink, landing_node, usable_dst)};
+    mesh.ground(expected, sink, usable_dst, input_local, joint);
+
+    auto &occupant = mesh.cell(victim_driver, "occupied_driver", {{"O", true}});
+    auto &load = mesh.cell(sink, "occupied_receiver", {{"I1", false}});
+    auto &net = mesh.net(occupant, "O", load, "I1", "occupied_input");
+    const auto owner = mesh.task(net, occupant, load, "I1");
+    Route original{mesh.pin(victim_driver, output_local, true),
+                   mesh.jump(victim_driver, sink, output_local, victim_dst, 0, true)};
+    mesh.ground(original, sink, victim_dst, secondary_local, joint);
+    Route bypass{original.front(), mesh.jump(victim_driver, sink, output_local, bypass_dst, 1, true)};
+    mesh.ground(bypass, sink, bypass_dst, secondary_local);
+    mesh.store(owner, original);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    router.moving_input_cells.insert(task.to);
+    pnr::RouteDesign::MovingConnectionFailure parent;
+    std::string reason;
+    const auto before = work(Engine::moving_trunk);
+    require(router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr, &parent), reason);
+    const auto expanded = work(Engine::moving_trunk) - before;
+    require(expanded <= full_search_states_per_hop,
+            "the disconnected first Grounding consumed the placed driver's work: " + std::to_string(expanded));
+    require(task.from->coord == driver && router.route_stats.preempt_success == 1,
+            "the placed driver did not prove and preempt the occupied Grounding");
+    expectPath(mesh.route(task), expected);
+    expectPath(mesh.route(owner), bypass);
+    mesh.audit();
+}
+// Try a later occupied Grounding before deepening a disconnected entry at the placed driver.
+// Called by case856() for the wider placed-driver proof.
+
+
 void case856()
 {
+    checkLaterOccupiedGroundingFromPlacedDriver();
     checkOccupiedGroundingPlacements(false);
     checkOccupiedGroundingPlacements(true);
     checkFreeTakeoffToOccupiedGrounding();
