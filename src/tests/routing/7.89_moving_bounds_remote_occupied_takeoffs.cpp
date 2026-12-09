@@ -4,8 +4,10 @@
 
 namespace routing_engines
 {
+namespace
+{
 
-void case789()
+void checkRemoteOccupiedTakeoffWork(bool reconnecting_moved_output)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -65,13 +67,19 @@ void case789()
     auto &router = mesh.router;
     router.moving_stage = router.route_preemption_enabled = true;
     router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    if (reconnecting_moved_output)
+        router.moving_input_cells.insert(request.from);
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
     const auto before = work(Engine::moving_destination);
     require(!traceMovingConnection(router, request, true, MovingForwardProbe::before_endpoint_relocation),
             "an occupied exit reached the disconnected placed sink");
     const auto expanded = work(Engine::moving_destination) - before;
-    require(expanded >= initial_moving_placement_states && expanded <= initial_moving_placement_states + 100,
-            std::format("placed occupied Takeoffs consumed {} Forward states", expanded));
+    if (reconnecting_moved_output)
+        require(expanded >= initial_moving_placement_states && expanded <= initial_moving_placement_states + 100,
+                std::format("moved output consumed {} Forward states in occupied Takeoff", expanded));
+    else
+        require(expanded > initial_moving_placement_states + 100,
+                std::format("ordinary placed Fanout lost its occupied work after {} Forward states", expanded));
 
     std::string reason;
     require(active.finish(router.routeWithSinkMoving(request, nullptr, &reason, false)), reason);
@@ -81,7 +89,17 @@ void case789()
         expectPath(mesh.route(task), original);
     mesh.audit();
 }
-// Bound the aggregate work of remote occupied Takeoffs before a legal sink relocation.
+// Compare remote occupied Takeoff work with and without an enclosing move and verify sink relocation.
+// Called by case789() for both kinds of Fanout.
+
+} // namespace
+
+void case789()
+{
+    checkRemoteOccupiedTakeoffWork(true);
+    checkRemoteOccupiedTakeoffWork(false);
+}
+// Bound occupied Takeoff work for a moved driver and preserve the ordinary placed Fanout allowance.
 // Called by runRoutingEngineRegression() for 7.89_moving_bounds_remote_occupied_takeoffs.
 
 } // namespace routing_engines

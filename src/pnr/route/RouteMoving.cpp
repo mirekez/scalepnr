@@ -47,6 +47,19 @@ using namespace pnr;
 using namespace pnr::route_detail;
 using technology::Tech;
 
+static rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver)
+{
+    return pnr::movingSourcePlacementTarget(driver, [](rtl::Inst *endpoint) -> rtl::Inst *
+    {
+        rtl::Inst *owner = nullptr;
+        std::string owner_port;
+        return passthroughInputSourceEndpoint(*endpoint, owner, owner_port) ? owner : nullptr;
+    });
+}
+// Resolve the placement owner of a physical driver, including a generated passthrough.
+// Called by traceMovingConnectionImpl(), movingSourceNeedsRelocation(), moveInputSources(),
+// collectMovedConnections(), routeWithDriverMoving() and driverMoving().
+
 namespace pnr::route_detail
 {
 
@@ -2192,6 +2205,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     const bool moving_fanout = task.fanout &&
         router.route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX;
     const bool relocating_fanout = moving_fanout && has_relocation_fallback && !protected_endpoint;
+    const bool reconnecting_moved_output = relocating_fanout &&
+        router.moving_input_cells.contains(movingSourcePlacementOwner(task.from));
     const size_t forward_expansion_limit = has_relocation_fallback || protected_endpoint
         ? moving_trace_budget : 0;
     size_t forward_expansions_left = forward_expansion_limit;
@@ -2519,7 +2534,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         suffix.engine = RouteSearchEngine::moving_destination;
         suffix.max_hops = fixed_trace_budget;
         size_t work_limit = forward_expansion_limit ? forward_expansions_left : suffix.max_expansions;
-        if (relocating_fanout && !direct_grounding_only && all_starts_remote(starts))
+        if (reconnecting_moved_output && !direct_grounding_only && all_starts_remote(starts))
             work_limit = std::min(work_limit, initial_moving_placement_states);
         size_t work_used = 0;
         for (bool short_probe : {true, false})
@@ -2602,7 +2617,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             result.cancelled = true;
         return false;
     };
-    // Prove occupied Takeoffs and bound remote suffix work when the Fanout sink can move.
+    // Prove occupied Takeoffs and bound remote suffix work while reconnecting a moved output.
     // Called for retained branches and mapped driver outputs in traceMovingConnection().
 
     enum class GroundingCutPass { all, short_routes, reverse_routes };
