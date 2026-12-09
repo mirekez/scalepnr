@@ -8,6 +8,7 @@ namespace routing_engines
 
 void case877()
 {
+    using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(18, 44);
     constexpr Coord driver{10, 3}, sink{10, 40};
@@ -19,6 +20,27 @@ void case877()
     for (size_t hop = 1; hop < detour.size(); ++hop)
         expected.push_back(mesh.jump(detour[hop - 1], detour[hop], landing_node));
     mesh.ground(expected, sink, landing_node);
+
+    constexpr Coord decoy_end{10, 39};
+    constexpr int first_lane_dst = 80, lanes = 12;
+    const auto first_decoy = mesh.jump(decoy_end, sink, first_lane_dst, 12);
+    const auto second_decoy = mesh.jump(decoy_end, sink, first_lane_dst, 13, 1);
+    for (int lane = 1; lane < lanes; ++lane)
+    {
+        mesh.arc(decoy_end, CB_NODE_DST, first_lane_dst + lane, CB_NODE_SRC, first_decoy.jump);
+        mesh.arc(decoy_end, CB_NODE_DST, first_lane_dst + lane, CB_NODE_SRC, second_decoy.jump);
+    }
+    for (int y = 25; y < decoy_end.y; ++y)
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            const Coord from{decoy_end.x, y};
+            const auto edge = mesh.jump(from, {from.x, y + 1}, first_lane_dst, first_lane_dst + lane, lane);
+            for (int input = 1; input < lanes; ++input)
+                mesh.arc(from, CB_NODE_DST, first_lane_dst + input, CB_NODE_SRC, edge.jump);
+        }
+    Route decoy;
+    mesh.ground(decoy, sink, first_decoy.dst);
+    mesh.ground(decoy, sink, second_decoy.dst);
     mesh.finalize();
 
     auto &router = mesh.router;
@@ -37,8 +59,7 @@ void case877()
     expectPath(mesh.route(request), expected);
     mesh.audit();
 }
-// Complete a remote placed trunk through a free route beyond the shallow JUMP and overshoot limits.
+// Complete a remote placed trunk beyond shallow JUMP limits while sharing work across ingress alternatives.
 // Called by runRoutingEngineRegression() for 8.77_moving_checks_wider_remote_trunk_after_forward_trace.
-// Build each physical hop because its Crossbar and numeric arrival are distinct.
 
 } // namespace routing_engines
