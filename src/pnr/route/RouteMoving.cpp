@@ -10431,7 +10431,8 @@ bool RouteDesign::driverMoving(
                         // Called by visitTrunkGrounding() for each eligible occupied entry.
                         // The released resources belong to distinct Tiles and node masks.
                         const auto search_grounding = [&](bool retry_rejected,
-                                                          const BackwardBlockedTakeoffProbe &takeoff_probe)
+                                                          const BackwardBlockedTakeoffProbe &takeoff_probe,
+                                                          bool single_replacement_only = false)
                         {
                             constexpr size_t short_placement_work = 32;
                             for (const size_t limit : {short_placement_work, full_search_states_per_hop,
@@ -10444,9 +10445,14 @@ bool RouteDesign::driverMoving(
                                 bool needs_deeper_scan = false;
                                 const auto try_grounding = [&](TrunkGrounding &grounding)
                                 {
-                                    if (!rejected_grounding_cuts.empty() && retry_rejected !=
-                                            grounding_cut_was_rejected(trunkGroundingCuts(grounding)))
-                                        return false;
+                                    if (single_replacement_only || !rejected_grounding_cuts.empty())
+                                    {
+                                        const auto cuts = trunkGroundingCuts(grounding);
+                                        if ((!rejected_grounding_cuts.empty() &&
+                                             retry_rejected != grounding_cut_was_rejected(cuts)) ||
+                                            (single_replacement_only && fpga::findNetRouteCutVictims(cuts).size() != 1))
+                                            return false;
+                                    }
                                     return trace_occupied_grounding(grounding, limit, hop_limit,
                                                                     needs_deeper_scan, takeoff_probe);
                                 };
@@ -10464,7 +10470,9 @@ bool RouteDesign::driverMoving(
                         // Share the occupied Grounding work across entries with the selected Takeoff policy.
                         // Called by search_trunk() during the in-place occupied Grounding scan.
                         // The deeper passes follow the results of earlier traces through individual lease masks.
-                        if (prefer_free_takeoff_to_occupied_grounding && single_endpoint_work_left)
+                        const bool retrying_refused_grounding = fixed_placement && !rejected_grounding_cuts.empty();
+                        if ((prefer_free_takeoff_to_occupied_grounding || retrying_refused_grounding) &&
+                            single_endpoint_work_left)
                         {
                             const size_t single_endpoint_work =
                                 std::min(occupied_scan_work / 2, single_endpoint_work_left);
@@ -10472,7 +10480,7 @@ bool RouteDesign::driverMoving(
                             const size_t combined_takeoff_work = held_placement ? held_takeoff_work_left / 2 : 0;
                             occupied_scan_work -= combined_work;
                             held_takeoff_work_left -= combined_takeoff_work;
-                            search_grounding(false, {});
+                            search_grounding(false, {}, /*single_replacement_only=*/retrying_refused_grounding);
                             single_endpoint_work_left -= single_endpoint_work - occupied_scan_work;
                             held_takeoff_work_left += combined_takeoff_work;
                             occupied_scan_work += combined_work;

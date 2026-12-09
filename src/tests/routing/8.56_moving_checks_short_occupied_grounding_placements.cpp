@@ -11,9 +11,10 @@ static void checkFreeTakeoffToOccupiedGrounding()
     using namespace fpga;
     Mesh mesh(10, 10);
     constexpr Coord old_driver{8, 3}, driver{2, 3}, occupied_approach{7, 3}, free_approach{7, 4}, sink{9, 3};
-    constexpr Coord grounding_driver{8, 2}, blocked_driver{9, 2};
+    constexpr Coord grounding_driver{8, 2}, blocked_driver{9, 2}, extra_driver{9, 4};
     constexpr int occupied_dst = 16, alternate_dst = 48, shared_joint = 63;
     constexpr int refused_dst = 35, refused_joint = 64, blocked_local = 22;
+    constexpr int combined_dst = 42, extra_joint = 65, extra_local = 23;
     auto request = connection(mesh, old_driver, sink);
     request.to->outline.fixed = true;
     mesh.packable(driver);
@@ -41,6 +42,18 @@ static void checkFreeTakeoffToOccupiedGrounding()
     mesh.ground(blocked, sink, 77, blocked_local, refused_joint);
     mesh.store(blocked_owner, blocked);
 
+    auto &extra_sender = mesh.cell(extra_driver, "extra_grounding_owner", {{"O", true}});
+    auto &extra_receiver = mesh.cell(sink, "extra_grounding_sink", {{"I2", false}});
+    mesh.tile(sink).tile_type->pin_map.nodes[{"LUT6", "I2", 3}].setBit(extra_local);
+    auto &extra_net = mesh.net(extra_sender, "O", extra_receiver, "I2", "extra_grounding_owner");
+    const auto extra_owner = mesh.task(extra_net, extra_sender, extra_receiver, "I2");
+    Route extra{mesh.pin(extra_driver, output_local, true),
+                mesh.jump(extra_driver, sink, output_local, 78, 0, true)};
+    mesh.ground(extra, sink, 78, extra_local, extra_joint);
+    Route extra_bypass{extra.front(), mesh.jump(extra_driver, sink, output_local, 79, 1, true)};
+    mesh.ground(extra_bypass, sink, 79, extra_local);
+    mesh.store(extra_owner, extra);
+
     mesh.jump(occupied_approach, sink, landing_node, occupied_dst);
     mesh.arc(sink, CB_NODE_DST, occupied_dst, CB_NODE_JOINT, shared_joint);
     Route expected{mesh.pin(driver, output_local, true),
@@ -53,6 +66,9 @@ static void checkFreeTakeoffToOccupiedGrounding()
     mesh.arc(sink, CB_NODE_DST, refused_dst, CB_NODE_JOINT, refused_joint);
     mesh.arc(sink, CB_NODE_JOINT, refused_joint, CB_NODE_LOCAL, input_local);
     mesh.arc(sink, CB_NODE_DST, refused_dst, CB_NODE_LOCAL, blocked_local);
+    mesh.jump(free_approach, sink, landing_node, combined_dst, 2);
+    mesh.arc(sink, CB_NODE_DST, combined_dst, CB_NODE_JOINT, extra_joint);
+    mesh.arc(sink, CB_NODE_JOINT, extra_joint, CB_NODE_JOINT, shared_joint);
     mesh.finalize();
 
     auto &router = mesh.router;
@@ -73,11 +89,12 @@ static void checkFreeTakeoffToOccupiedGrounding()
     require(request.from->coord == driver && request.to->coord == sink,
             "the driver or sink moved away from the intended route");
     require(router.route_stats.preempt_success == 1,
-            "the fixed retrace displaced both endpoint owners before checking a free Takeoff");
+            "the fixed retrace displaced multiple owners before checking the single-owner path");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(first_owner.task), first_owner.original);
     expectPath(mesh.route(grounding_owner), bypass);
     expectPath(mesh.route(blocked_owner), blocked);
+    expectPath(mesh.route(extra_owner), extra);
     mesh.audit();
 }
 // Check that a fixed retrace tries another single occupied Grounding after a refused replacement.

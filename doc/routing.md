@@ -46,6 +46,8 @@ When a tentative placement uses separate occupied resources at Takeoff
 and Grounding, its fixed retrace gives a bounded share to choices that
 can use a free Takeoff and reserves the rest for proofs covering both ends.
 The single-endpoint allowance is shared across retries at the same placement.
+After a refused Grounding, use the same allowance to check free Takeoffs
+that can reach an entry requiring only one route binding to be replaced.
 An occupied Grounding scan checks routes of up to two JUMPs across all
 eligible entries before deepening. For a fixed retrace, the short pass
 checks the placed Takeoff directly from the reverse search.
