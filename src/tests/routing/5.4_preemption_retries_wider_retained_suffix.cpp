@@ -1,11 +1,30 @@
 #include "Mesh.h"
+#include "RouteReplacementBudget.h"
 
 namespace routing_engines
 {
 namespace
 {
 
-void checkReplacementOvershoot(int overshoot, bool expected, bool dense_guide = false)
+void addEarlierPrefixAlternatives(Mesh &mesh, Coord driver)
+{
+    const std::array tiles{driver, Coord{9, 6}, Coord{9, 5}, Coord{10, 5},
+                           Coord{10, 4}, Coord{11, 4}, Coord{11, 3}, Coord{12, 3}};
+    constexpr int lanes = 8, first_dst = 85;
+    for (int lane = 0; lane < lanes; ++lane)
+    {
+        mesh.jump(tiles[0], tiles[1], output_local, first_dst + lane, lane, true);
+        for (size_t i = 2; i < tiles.size(); ++i)
+            for (int previous = 0; previous < lanes; ++previous)
+                mesh.jump(tiles[i - 1], tiles[i], first_dst + previous, first_dst + lane, lane);
+    }
+}
+// Add free, unrelated JUMP paths reachable only from the earlier driver LOCAL.
+// Called by checkReplacementOvershoot() for the retained-origin priority case.
+// Each Tile and lane needs its own typed JUMP arc and physical landing.
+
+void checkReplacementOvershoot(int overshoot, bool expected, bool dense_guide = false,
+                               bool earlier_prefix_paths = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -40,12 +59,16 @@ void checkReplacementOvershoot(int overshoot, bool expected, bool dense_guide = 
             mesh.arc(decoy, CB_NODE_JOINT, joint, CB_NODE_SRC, dead.jump);
     }
 
+    if (earlier_prefix_paths)
+        addEarlierPrefixAlternatives(mesh, driver);
+
     mesh.finalize();
     mesh.store(incumbent, original);
     auto &router = mesh.router;
     router.route_preemption_enabled = router.moving_stage = router.moving_trunks_stage = true;
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     std::string reason;
+    const RouteReplacementBudget replacement_budget(2 * full_search_states_per_hop);
     const bool complete = router.routeWithDriverMoving(requester, nullptr, &reason, nullptr, nullptr,
                                                        nullptr, nullptr, /*fixed_endpoints=*/true);
     require(complete == expected && router.routeTaskIsComplete(requester) == expected,
@@ -58,7 +81,7 @@ void checkReplacementOvershoot(int overshoot, bool expected, bool dense_guide = 
     mesh.audit();
 }
 // Check the requester and incumbent routes at one replacement overshoot distance.
-// Called by case54() for both widths and a dense reverse guide at the allowed width.
+// Called by case54() for both widths, a dense guide, and earlier prefix alternatives.
 
 } // namespace
 
@@ -67,6 +90,7 @@ void case54()
     checkReplacementOvershoot(7, true);
     checkReplacementOvershoot(8, false);
     checkReplacementOvershoot(7, true, true);
+    checkReplacementOvershoot(7, true, true, true);
 }
 // Verify the seven-Tile retry for a retained preemption replacement.
 // Called by runRoutingEngineRegression() for 5.4_preemption_retries_wider_retained_suffix.

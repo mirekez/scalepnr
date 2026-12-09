@@ -5069,10 +5069,51 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 // Called while proving another victim after a shared transit cut.
                 size_t tried_prefixes = 0;
                 std::vector<ReplacementDepth> retained_depths(keep);
+                ReplacementDepth wider_first_depth;
+                constexpr size_t short_replacement_hops = 8;
+                constexpr size_t full_replacement_hops = std::numeric_limits<size_t>::max();
+                const auto try_retained_origin = [&](size_t kept, ReplacementEndpoint start, size_t max_hops,
+                                                     ReplacementDistances &bounds, ReplacementDepth *depth_progress)
+                {
+                    proof.route.assign(original.begin(), original.begin() + kept);
+                    if (diagnose)
+                        PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_BEGIN route='{}' prefix={} "
+                                 "from=({},{})/{}:{} max_hops={} first_unsearched={} overshoot={}",
+                                 binding.route_name, kept, start.tile.x, start.tile.y,
+                                 static_cast<int>(start.type), start.node, max_hops,
+                                 depth_progress ? depth_progress->next_hops : 0, bounds.overshoot_tiles);
+                    const auto begin = diagnose ? std::chrono::steady_clock::now()
+                                                : std::chrono::steady_clock::time_point{};
+                    constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
+                    const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
+                    ReplacementProofWork diagnostic_work;
+                    const bool found = proveReplacementSuffix(router, start, last, binding, released, reserved,
+                        bounds, proof.route, work_left, stopped, max_hops, depth_progress,
+                        diagnose ? &diagnostic_work : nullptr);
+                    if (diagnose)
+                        PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_END prefix={} success={} states={} "
+                                 "guide_states={} guide_depth={} guide_exhausted={} elapsed_us={} "
+                                 "transit_checks={} jump_targets={} grounding_arcs={} skipped_bridged_exits={}",
+                                 kept, found, routeSearchCounts()[replacement_engine] - states_before,
+                                 bounds.explored, bounds.complete_layers, bounds.exhausted,
+                                 std::chrono::duration_cast<std::chrono::microseconds>(
+                                     std::chrono::steady_clock::now() - begin).count(),
+                                 diagnostic_work.transit_checks, diagnostic_work.jump_targets,
+                                 diagnostic_work.grounding_arcs, diagnostic_work.skipped_bridged_exits);
+                    if (!found)
+                        return false;
+                    proof.first = start;
+                    proof.replacement_start = kept;
+                    return true;
+                };
+                // Prove and record a replacement from one exact retained node.
+                // Called by the retained-origin scan and the early seven-Tile proof.
+
                 const auto try_retained_origins = [&](size_t max_hops)
                 {
                     size_t tried = 0;
                     auto previous_start = first;
+                    const bool narrow = distances.overshoot_tiles == route_overshoot_tiles;
                     for (size_t kept = keep; kept > 0 && !stopped(); --kept)
                     {
                         const auto start = replacementStart(original[kept - 1]);
@@ -5080,50 +5121,34 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             (start.type != CB_NODE_DST && start.type != CB_NODE_LOCAL)))
                             continue;
                         previous_start = start;
-                        auto *depth_progress = distances.overshoot_tiles == route_overshoot_tiles
-                            ? &retained_depths[kept - 1] : nullptr;
+                        auto *depth_progress = narrow ? &retained_depths[kept - 1]
+                                                      : kept == keep ? &wider_first_depth : nullptr;
                         if (depth_progress && (depth_progress->exhausted || depth_progress->next_hops > max_hops))
                             continue;
                         if (distances.excludesOrigin(start))
                             continue;
                         ++tried;
-                        proof.route.assign(original.begin(), original.begin() + kept);
-                        if (diagnose)
-                            PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_BEGIN route='{}' prefix={} "
-                                     "from=({},{})/{}:{} max_hops={} first_unsearched={} overshoot={}",
-                                     binding.route_name, kept, start.tile.x, start.tile.y,
-                                     static_cast<int>(start.type), start.node, max_hops,
-                                     depth_progress ? depth_progress->next_hops : 0, distances.overshoot_tiles);
-                        const auto begin = diagnose ? std::chrono::steady_clock::now()
-                                                    : std::chrono::steady_clock::time_point{};
-                        constexpr auto replacement_engine = static_cast<size_t>(RouteSearchEngine::preemption_replacement);
-                        const auto states_before = diagnose ? routeSearchCounts()[replacement_engine] : 0;
-                        ReplacementProofWork diagnostic_work;
-                        const bool found = proveReplacementSuffix(router, start, last, binding, released, reserved,
-                            distances, proof.route, work_left, stopped, max_hops, depth_progress,
-                            diagnose ? &diagnostic_work : nullptr);
-                        if (diagnose)
-                            PNR_LOG1("ROUT", "PREEMPTION_SUFFIX_END prefix={} success={} states={} "
-                                     "guide_states={} guide_depth={} guide_exhausted={} elapsed_us={} "
-                                     "transit_checks={} jump_targets={} grounding_arcs={} skipped_bridged_exits={}",
-                                     kept, found, routeSearchCounts()[replacement_engine] - states_before,
-                                     distances.explored, distances.complete_layers, distances.exhausted,
-                                     std::chrono::duration_cast<std::chrono::microseconds>(
-                                         std::chrono::steady_clock::now() - begin).count(),
-                                     diagnostic_work.transit_checks, diagnostic_work.jump_targets,
-                                     diagnostic_work.grounding_arcs, diagnostic_work.skipped_bridged_exits);
-                        if (!found)
-                            continue;
-                        proof.first = start;
-                        proof.replacement_start = kept;
-                        return true;
+                        if (try_retained_origin(kept, start, max_hops, distances, depth_progress))
+                            return true;
+
+                        // Give the retained DST its observed wider JUMP before tracing earlier prefixes.
+                        if (narrow && kept == keep && max_hops == short_replacement_hops &&
+                            depth_progress->exhausted && distances.wider_landing_seen &&
+                            first.type == CB_NODE_DST && first.tile != last.tile && !stopped())
+                        {
+                            ReplacementDistances wider(last.tile, use_origin_corridor);
+                            wider.includeOrigin(first.tile);
+                            wider.overshoot_tiles = held_route_overshoot_tiles;
+                            if (try_retained_origin(keep, first, max_hops, wider, &wider_first_depth))
+                                return true;
+                        }
                     }
                     tried_prefixes = std::max(tried_prefixes, tried);
                     return false;
                 };
-                // Try each retained origin at the given depth and keep its complete replacement.
-                // Called by the short and normal replacement passes in replacePreemptionVictims().
-                // Each retained origin must preserve its own exact prefix.
+                // Trace retained prefixes at the current depth, prioritizing a known wider JUMP at the cut.
+                // Called by the short, normal, and wider replacement passes in replacePreemptionVictims().
+                // Each retained origin has its own exact node and remaining depths.
                 bool sibling_wider_landing_seen = false;
                 struct SiblingPrefixProof
                 {
@@ -5213,8 +5238,6 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 };
                 // Prove a replacement from a surviving sibling and resume exact prefixes at their next depth.
                 // Called at both depths and when retrying with seven Tiles of overshoot.
-                constexpr size_t short_replacement_hops = 8;
-                constexpr size_t full_replacement_hops = std::numeric_limits<size_t>::max();
                 const auto try_wider_corridor = [&]
                 {
                     if (stopped())
