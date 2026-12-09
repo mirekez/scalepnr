@@ -141,6 +141,7 @@ void case772();
 void case773();
 void case774();
 void case775();
+void case776();
 void case81();
 void case82();
 void case83();
@@ -358,6 +359,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.73_moving_tries_driver_before_single_remote_reverse", case773},
         Test{"7.74_retained_grounding_checks_later_predecessor", case774},
         Test{"7.75_retained_grounding_checks_shallow_path_first", case775},
+        Test{"7.76_retained_grounding_skips_unrelated_final_arrivals", case776},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},

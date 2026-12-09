@@ -879,6 +879,14 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     }
                 }
 
+                if (retained_anchors && fixed_driver_tiles.empty() && depth + 1 == limit &&
+                    !occupied_dst && !retained_dst)
+                {
+                    // This arrival can continue at a greater depth. Only a retained DST fits this pass.
+                    pass_cutoff = true;
+                    return false;
+                }
+
                 // At the hop limit only an endpoint check can use a different bridge.
                 tried_continuation = depth + 1 < limit || occupied_dst || retained_dst ||
                     nearFixedDriver(tile);
