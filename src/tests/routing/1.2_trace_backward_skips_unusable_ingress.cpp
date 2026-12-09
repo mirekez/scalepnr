@@ -131,6 +131,40 @@ void checkDedicatedLocalIngress(bool incoming)
 // Check a resolved LOCAL arriving from a Crossbar whose shared typed paths may lack a physical ingress.
 // Called by case12UnusableIngress() with and without a physical JUMP, including Moving on disconnection.
 
+void checkLargeDisconnectedLocalIngress()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{3, 4}, sink{7, 4};
+    constexpr int output = 131, first = 240, lanes = 680;
+    auto task = connection(mesh, source, sink);
+    for (const Coord relay : {Coord{6, 4}, Coord{7, 5}})
+    {
+        for (int local = first; local < first + lanes; ++local)
+            mesh.arc(relay, CB_NODE_LOCAL, local, CB_NODE_LOCAL, output);
+        CBType::ResolvedLocal link;
+        link.delta = sink - relay;
+        link.target_cb_type_id = mesh.tile(sink).cb_type->type_id;
+        link.target_node_type = CB_NODE_LOCAL;
+        link.target_nodes.setBit(input_local);
+        mesh.tile(relay).cb_type->local_by_local[output].push_back(link);
+    }
+    mesh.finalize();
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    const auto trace = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+        source, index, [](Tile &, int, pnr::BackwardTakeoffChoice &) { return false; },
+        {}, nullptr, nullptr, 2000);
+    require(!trace.success && trace.free_terminal_ingress_disconnected && trace.expanded == 0,
+            "the dedicated LOCAL scan left a disconnected component unresolved after " +
+                std::to_string(trace.expansions_used) + " states");
+    require(trace.expansions_used <= 2 * (lanes + 1) + 1,
+            "the dedicated LOCAL scan walked the same isolated nodes twice");
+    require(task.net->routes.empty(), "the disconnected scan published a route");
+    mesh.audit();
+}
+// Check that one bounded scan can classify a large disconnected dedicated LOCAL component.
+// Called by case12UnusableIngress().
+
 } // namespace
 
 void case12UnusableIngress()
@@ -140,6 +174,7 @@ void case12UnusableIngress()
     checkIngress(true, false);
     checkDedicatedLocalIngress(false);
     checkDedicatedLocalIngress(true);
+    checkLargeDisconnectedLocalIngress();
 }
 // Check that the terminal filter saves work and keeps a reachable typed route.
 // Called by runRoutingEngineRegression() for 1.2_trace_backward_skips_unusable_ingress.

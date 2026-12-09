@@ -1398,6 +1398,7 @@ static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
     const Wire *previous = nullptr;
     for (size_t i = 0; i < route->size(); ++i)
     {
+        RouteSearchBudget::expired(nullptr);
         const auto &wire = (*route)[i];
         const size_t following = i + 1;
         const bool ends_at_boundary = following == route->size();
@@ -1490,7 +1491,7 @@ static size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding,
 
     return keep;
 }
-// Verify the contiguous fabric against live leases and same-source owners.
+// Verify the contiguous fabric against live leases and same-source owners within the connection deadline.
 // Called by the single-binding prefix checks and retained anchor gathering in traceMovingConnection().
 
 size_t movingConnectedPrefixSize(rtl::NetRouteBinding &binding)
@@ -1778,6 +1779,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         MovingPrefixOwnerProofs owner_proofs;
         auto append_route = [&](rtl::NetRouteBinding &binding)
         {
+            RouteSearchBudget::expired(nullptr);
             if (!samePhysicalSource(binding.from, binding.from_port, task.from,
                                     task.from_port))
                 return;
@@ -1804,7 +1806,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 prefixes.emplace_back(route, count);
             }
         };
-        // Add each usable branch point from one physically connected source binding.
+        // Add each usable branch point from one physically connected source binding before the deadline.
         // Called for the task Net and indexed sibling Nets by traceMovingConnection().
         // A loop is needed because each fragment names a separate Tile and typed landing lease.
 
