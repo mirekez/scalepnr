@@ -3,7 +3,7 @@
 namespace routing_engines
 {
 
-void case727()
+static void checkPlacedOutputRecovery()
 {
     Mesh mesh;
     const Coord source{1, 4}, landing{3, 4}, relay{6, 4}, sink{8, 4}, stable{1, 6};
@@ -38,6 +38,45 @@ void case727()
     mesh.audit();
 }
 // Reconnect a relocated driver's output once the downstream Moving search runs out of placements.
+// Called by case727().
+
+static void checkNearbyOutputSeedsTree()
+{
+    Mesh mesh;
+    constexpr Coord source{1, 4}, nearby{3, 4}, relay{6, 4}, distant{8, 4};
+    auto request = connection(mesh, source, distant);
+    auto &nearby_load = mesh.cell(nearby, "nearby_load", {{"I0", false}});
+    mesh.net(*request.from, "O", nearby_load, "I0", "request");
+    const auto nearby_task = mesh.task(*request.net, *request.from, nearby_load);
+    const auto nearby_path = mesh.line({source, nearby});
+    Route distant_path{nearby_path[0], nearby_path[1], mesh.jump(nearby, relay, landing_node),
+                       mesh.jump(relay, distant, landing_node)};
+    mesh.ground(distant_path, distant, landing_node);
+    mesh.finalize();
+
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    std::vector<Task> outputs{request, nearby_task};
+    pnr::RouteDesign::MovingConnectionFailure failure;
+    std::string reason;
+    require(router.rerouteMovedOutputs(outputs, &reason, failure), reason);
+    expectPath(mesh.route(nearby_task), nearby_path);
+    expectPath(mesh.route(request), distant_path);
+    require(mesh.route(request).front().shared && !mesh.route(nearby_task).front().shared,
+            "the distant output established the trunk before the nearby output");
+    require(!failure.task && router.pending_route_todo.empty(),
+            "moving outputs did not finish in the active call");
+    mesh.audit();
+}
+// Establish the moved driver's route at its nearest sink before tracing farther outputs.
+// Called by case727() with the distant sink first in the input vector.
+
+void case727()
+{
+    checkPlacedOutputRecovery();
+    checkNearbyOutputSeedsTree();
+}
+// Verify placed recovery and the order of reconnecting outputs on a moved driver.
 // Called by runRoutingEngineRegression() for 7.27_moving_recovers_displaced_output_in_place.
 
 } // namespace routing_engines

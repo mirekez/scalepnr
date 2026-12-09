@@ -8609,6 +8609,16 @@ bool RouteDesign::moveInputSources(std::vector<RouteTask> &inputs,
 bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::string *reason,
                                       MovingConnectionFailure &failure)
 {
+    const auto placed_distance = [](const RouteTask &output)
+    {
+        if (!output.from || !output.to || !output.from->tile.peer || !output.to->tile.peer)
+            return std::numeric_limits<int>::max();
+        return routeDistance(output.from->tile->coord, output.to->tile->coord);
+    };
+    // Prefer nearby placed sinks when selecting a new root for the driver's outputs.
+    // Used by the in-place output scan before it can relocate a sink.
+    std::ranges::stable_sort(outputs, std::ranges::less{}, placed_distance);
+
     for (size_t index = 0; index < outputs.size();)
     {
         auto &output = outputs[index];
@@ -8715,7 +8725,7 @@ bool RouteDesign::rerouteMovedOutputs(std::vector<RouteTask> &outputs, std::stri
 
     return true;
 }
-// Reconnect displaced outputs and retain the unfinished connections of a rejected downstream move.
+// Reconnect displaced outputs by distance and retain failures for the enclosing move.
 // Called by RouteDesign::routeWithDriverMoving(), RouteDesign::moveUnfinishedCell(),
 // RouteDesign::routeNetTask() and finishUnfinishedMovedConnections(), with calls in
 // 7.27_moving_recovers_displaced_output_in_place.cpp, 7.34_moving_checks_short_held_sink_detours.cpp,
