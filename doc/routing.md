@@ -300,6 +300,8 @@ for the active connection.
   Before relocating the driver, keep the deeper placed probe within the
   initial placement allowance. Its two-JUMP Forward pass can reach a
   Grounding approach through a LOCAL relay before trying longer detours.
+  After the driver is fixed, the two-JUMP occupied Grounding scan only checks
+  entries whose incoming SRC Tile is the driver Tile or one JUMP from it.
   For a distant placed Trunk with no retained branch, check a free backward
   route of at most four JUMPs before the long Forward pass. Limit the work on
   each ingress and charge it to the shared Grounding allowance.
@@ -354,6 +356,8 @@ for the active connection.
   terminates routing.
   Endpoint retargeting reconnects affected bindings in the requesting call.
   A moved endpoint's inputs and affected outputs finish in that same call.
+  When reconnecting a single moved driver's outputs with no surviving route,
+  start at nearby sinks so they can supply branches for later outputs.
   The call can try another placement and finish those connections before
   returning. If it runs out of alternatives, report the connection that failed.
   At stage completion, an unfinished physical binding is a hard failure
