@@ -11221,6 +11221,10 @@ bool RouteDesign::driverMoving(
                     task.to->tile->coord, reverse_radius);
                 const bool held_trunk_input = route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
                     !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
+                const bool held_fanout_input = route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX &&
+                    !can_move_sink && moving_input_cells.contains(movingPlacementTarget(task.to));
+                const bool probe_wider_fanout_grounding = held_fanout_input && !fixed_driver &&
+                    !fixed_placement && !placed_takeoffs.empty();
                 bool wider_landing_seen = false;
                 bool free_ingress_disconnected = false;
                 const auto can_trace_free = [&]
@@ -11254,7 +11258,8 @@ bool RouteDesign::driverMoving(
                     };
                     const RouteOvershoot overshoot{
                         .tiles = wider_held_route ? held_route_overshoot_tiles : route_overshoot_tiles,
-                        .wider_landing_seen = (held_placement || placed_only) && !wider_held_route
+                        .wider_landing_seen = (held_placement || placed_only || probe_wider_fanout_grounding) &&
+                            !wider_held_route
                             ? &wider_landing_seen : nullptr,
                         .held_sink = wider_held_route ? std::optional{target_tile->coord} : std::nullopt,
                         .bound_local_grounding = bound_local_grounding};
@@ -11484,9 +11489,6 @@ bool RouteDesign::driverMoving(
                 }
                 const auto trace_free_placement = [&]
                 {
-                    const bool held_fanout_input = route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX &&
-                        !can_move_sink &&
-                        moving_input_cells.contains(movingPlacementTarget(task.to));
                     constexpr size_t wider_placement_work = 2 * full_search_states_per_hop;
                     if (retracing_free_placement && placement_used_wider_corridor &&
                         placement_hops && can_trace_free())
@@ -11660,6 +11662,19 @@ bool RouteDesign::driverMoving(
                                 endpoint = run_backward(takeoff_probe, projected_grounding, false, true,
                                                         expansion_limit, /*wider_held_route=*/true);
                                 needs_deeper_scan |= endpoint.expansion_limit_reached;
+                            }
+                            // Check the mapped Takeoff in the wider corridor before deep relocation.
+                            if (!endpoint.success && probe_wider_fanout_grounding &&
+                                expansion_limit == full_search_states_per_hop &&
+                                (wider_landing_seen || endpoint.expansion_limit_reached) &&
+                                wider_placed_grounding_work && occupied_scan_work && !stop_backward())
+                            {
+                                const size_t allowance = std::min(wider_placed_grounding_work, expansion_limit);
+                                const size_t before = occupied_scan_work;
+                                endpoint = run_backward({}, projected_grounding, false, true,
+                                    allowance, true, allowance, true, initial_moving_placement_hops);
+                                wider_placed_grounding_work -= before - occupied_scan_work;
+                                proved_placed_takeoff = endpoint.success && endpoint.used_fixed_takeoff;
                             }
                             projected_grounding = nullptr;
                             while (changed_count)

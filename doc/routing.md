@@ -281,6 +281,11 @@ for the active connection.
   deepening. Both passes charge the same occupied scan allowance.
   If a narrow occupied Grounding trace excluded a JUMP that fits within seven
   Tiles, a held driver may retry that entry using the same scan allowance.
+  For an input of a held Moving destinations cell, also check the mapped
+  driver when a narrow occupied Grounding trace excludes a wider JUMP or
+  reaches 2,000 states before finding a Takeoff. Use the seven-Tile corridor
+  and at most eight JUMPs from the same occupied scan allowance before
+  deepening the driver placement search.
   Typed Grounding and physical JUMPs use the same remaining scan work, so
   the last entry can spend only the work that remains after earlier entries.
   For a distant sink, share a bounded placed probe across its first
