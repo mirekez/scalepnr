@@ -26,9 +26,11 @@ It tries five Tiles of overshoot and retries
 within seven if the first pass encountered an eligible JUMP there. Both
 passes share up to 8,000 states from the existing Grounding allowance.
 Before spending the ordinary Fanout allowance, check free predecessors
-inside the bounds of the retained starts. Allow the wider bounds for a
-return to the sink Crossbar. A dedicated LOCAL that can shift the reverse
-start to another Crossbar leaves the proof inconclusive.
+inside the bounds of the retained starts. A chain of JUMPs can use up to
+seven Tiles of overshoot from the range of eligible starts and the sink.
+The Grounding check applies those bounds even when each individual JUMP
+would fit. A dedicated LOCAL that can shift the reverse start to another
+Crossbar leaves the proof inconclusive.
 An ordinary Fanout shares 4,000 replacement states across its cut candidates,
 their owners' retained prefixes, and reverse reachability checks.
 The placed Forward checks in Basic and Moving Trunks use the same allowance.

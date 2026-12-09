@@ -3560,6 +3560,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             for (const auto &start : source_starts)
                 include_in_corridor(std::get<0>(start)->coord);
         }
+        const Coord jump_margin{held_route_overshoot_tiles, held_route_overshoot_tiles};
+        const RoutePlacementBounds jump_corridor{corridor.minimum - jump_margin,
+                                                 corridor.maximum + jump_margin};
         corridor.minimum = corridor.minimum - Coord{margin, margin};
         corridor.maximum = corridor.maximum + Coord{margin, margin};
         RouteSearchBudget budget{"placedGroundingComponent"};
@@ -3639,10 +3642,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                             reachable = record_component_end("jump_behind_remote_local", tile, node);
                             return;
                         }
-                        // Check a pure JUMP approach against the widest applicable
-                        // per-hop limit as well as the combined endpoint corridor.
-                        if (outside || (links == GroundingLinks::jumps && jumpOvershootsTarget(
-                            at, tile.coord, input_tile.coord, held_route_overshoot_tiles)))
+                        // A pure JUMP cannot leave the widest corridor of every eligible start.
+                        // A dedicated LOCAL may move the Crossbar where the JUMP corridor begins.
+                        if (outside || (links == GroundingLinks::jumps &&
+                            ((!held_source && !jump_corridor.contains(at)) ||
+                             jumpOvershootsTarget(at, tile.coord, input_tile.coord, held_route_overshoot_tiles))))
                             return;
                     }
                     else if (outside)
