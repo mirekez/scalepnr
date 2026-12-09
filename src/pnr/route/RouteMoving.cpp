@@ -1741,7 +1741,8 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
 static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
 
 static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTask &task,
-    bool allow_complete_victim, MovingForwardProbe forward_probe, bool *disconnected_placement)
+    bool allow_complete_victim, MovingForwardProbe forward_probe, bool *disconnected_placement,
+    bool nearby_wider_only = false)
 {
     if (!(router.moving_stage || router.moving_trunks_stage ||
           !router.moving_input_cells.empty()) ||
@@ -3749,7 +3750,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         return finish_placed_takeoff(result, target, route);
     };
     // Check a nearby driver's free seven-Tile exit before a deep retained Fanout trace.
-    // Called after the shallow retained Grounding passes for a Fanout that can relocate its sink.
+    // Called before a nested destination placement and after the shallow retained Fanout passes.
     // The mapped LOCALs must all belong to the same driver Crossbar.
 
     const RouteStartNodes *result_starts = &anchors;
@@ -3831,7 +3832,16 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     docking_expansions -= driver_grounding_reserve;
     TraceRouteForward result;
     bool placed_takeoff_tried = false;
-    if (placed_grounding == PlacedGrounding::may_reach_start)
+    if (nearby_wider_only)
+    {
+        gather_source_starts();
+        size_t work = full_search_states_per_hop / 4;
+        if (!try_nearby_wider_takeoff(result, work))
+            return false;
+        result_starts = &source_starts;
+        result_prefixes = &source_prefixes;
+    }
+    if (!result.success && placed_grounding == PlacedGrounding::may_reach_start)
     {
         result = trace(moved_input_driver ? "retained_nearby" : retained_phase, anchors, prefixes,
                        moved_input_driver || probe_nearby_retained || retained_landing_only);
@@ -3847,7 +3857,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 result = trace(retained_phase, anchors, prefixes, false, std::move(result));
         }
     }
-    else
+    else if (!result.success)
     {
         result = trace(retained_phase, anchors, prefixes, true);
         if (!result.success && !result.cancelled)
@@ -4233,7 +4243,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     return true;
 }
 // Finish a placed Moving connection, including occupied Grounding for held Fanouts during nested Moving Trunks.
-// Called by traceMovingConnection() and traceMovingInputBeforeContinuation().
+// Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
                            bool allow_complete_victim, MovingForwardProbe probe)
@@ -4758,6 +4768,19 @@ bool RouteDesign::sinkMoving(
         if (already_complete)
             *already_complete = true;
         ++route_stats.already_complete;
+        return true;
+    }
+
+    const bool nearby_nested_input = active_route_request && active_route_request->previous &&
+        route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX && !route_task.fanout &&
+        recursive_connection_failure.empty() &&
+        route_task.from && route_task.to && route_task.from->tile.peer && route_task.to->tile.peer &&
+        withinSearchWindow(route_task.from->coord, route_task.to->coord, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+    if (nearby_nested_input && route_detail::traceMovingConnectionImpl(*this, route_task,
+            /*allow_complete_victim=*/false, MovingForwardProbe::normal, nullptr, /*nearby_wider_only=*/true))
+    {
+        if (fail_reason)
+            fail_reason->clear();
         return true;
     }
 
@@ -8033,8 +8056,8 @@ bool RouteDesign::sinkMoving(
     }
 
 }
-// Relocate a destination through proved Takeoff and Grounding, then collect its incident connections.
-// Called by RouteDesign::moveUnfinishedDestinationImpl() and RouteDesign::routeMovingConnections(), with the regression callers listed at its definition.
+// Check the nearby placed input's wider Takeoff, then relocate through proved Grounding if needed.
+// Called by RouteDesign::moveUnfinishedCell().
 
 // Try a physical Takeoff from the input driver's placed output.
 // Used in moving_test.cpp, source_boundary_restarts.cpp and source_candidate_inputs.cpp.
