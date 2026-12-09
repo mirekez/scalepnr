@@ -3521,6 +3521,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         disconnected,
     };
     enum class GroundingLinks { jumps, dedicated_local, remote_local };
+    const bool bound_held_trunk_fanout = task.fanout && held_input_placement &&
+        router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX;
     const auto check_placed_grounding = [&](const Tile *held_source = nullptr,
                                             bool forward_only = false)
     {
@@ -3645,7 +3647,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         // A pure JUMP cannot leave the widest corridor of every eligible start.
                         // A dedicated LOCAL may move the Crossbar where the JUMP corridor begins.
                         if (outside || (links == GroundingLinks::jumps &&
-                            ((!held_source && !jump_corridor.contains(at)) ||
+                            ((bound_held_trunk_fanout && !held_source && !jump_corridor.contains(at)) ||
                              jumpOvershootsTarget(at, tile.coord, input_tile.coord, held_route_overshoot_tiles))))
                             return;
                     }
