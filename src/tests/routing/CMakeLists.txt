@@ -51,6 +51,7 @@ set(routing_engine_cases
     4.10_same_crossbar_takeoff_uses_distance_guide
     4.11_adjacent_takeoff_uses_distance_guide
     4.12_exact_takeoff_skips_unrelated_final_arrivals
+    4.13_takeoff_stops_distance_guide_at_driver
     5.1_prove_preemption_replacements
     5.2_preemption_bounds_replacement_path_depth
     5.3_preemption_preserves_typed_first_jump

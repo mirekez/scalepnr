@@ -2,7 +2,7 @@
 
 namespace routing_engines
 {
-void case411()
+static void checkAdjacentTakeoff(pnr::RouteOvershoot overshoot)
 {
     using namespace fpga;
     Mesh mesh(12, 12);
@@ -35,7 +35,7 @@ void case411()
     const auto route = pnr::traceBackwardToTakeoff(
         mesh.tile(sink), NodeMask{0, 1} << input_local, endpoint, index, {}, {},
         nullptr, nullptr, takeoff_allowance, {}, Engine::moving_trunk, {}, {&fixed, 1}, {},
-        nullptr, {}, nullptr, {}, &work_left, endpoint, {.held_sink = sink}, takeoff_allowance, 5);
+        nullptr, {}, nullptr, {}, &work_left, endpoint, overshoot, takeoff_allowance, 5);
     require(route.success && route.used_fixed_takeoff,
             "the adjacent Takeoff exhausted its allowance on the disconnected exits");
     require(route.expansions_used == takeoff_allowance - work_left &&
@@ -45,6 +45,14 @@ void case411()
     mesh.audit();
 }
 // Join an adjacent exact DST through a five-JUMP detour within the existing allowance.
-// Called by runRoutingEngineRegression() for 4.11_adjacent_takeoff_uses_distance_guide.
+// Called by case411() for a final DST and for a DST with a remaining held suffix.
 // Each lane adds physical JUMPs between distinct Tiles, beyond one Crossbar mask.
+
+void case411()
+{
+    checkAdjacentTakeoff({.held_sink = Coord{4, 6}});
+    checkAdjacentTakeoff({.tiles = pnr::held_route_overshoot_tiles, .held_sink = Coord{4, 8}});
+}
+// Check the adjacent Takeoff guide when reverse tracing ends at the sink or at a suffix DST.
+// Called by runRoutingEngineRegression() for 4.11_adjacent_takeoff_uses_distance_guide.
 }

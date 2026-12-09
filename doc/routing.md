@@ -378,8 +378,10 @@ the driver Crossbar or an adjacent Crossbar. At the hop limit, expand only
 the exact DST. Leave other arrivals eligible when the search deepens.
 If the short attempt fails,
 the reverse distance guide rules out arrivals that cannot reach the exact
-DST within the remaining JUMPs. On a wider held route, apply this adjacent
-guide when the direction switch is at the held sink.
+DST within the remaining JUMPs. This applies when a wider held route
+switches direction before the held sink. Stop measuring when the reverse
+guide reaches the mapped output. The forward trace uses the completed
+distance layers to check the path within the same allowance.
 
 `localSearch()` supplies compact endpoint connections. Reverse Grounding
 checks the short sink arrivals that the anchor can reach in at most two physical
