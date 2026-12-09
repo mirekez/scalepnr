@@ -386,6 +386,11 @@ for the active connection.
   Omit JOINTs reserved by other packed inputs from the placed sink's free
   component. If it cannot reach a retained branch, skip the free trace and
   prove any occupied Grounding or Takeoff separately.
+  For a separate fixed driver and sink, use the Forward corridor for the
+  Forward check. Keep the backward Takeoff eligible where wider JUMPs or
+  dedicated LOCAL links can extend its reach. When the check exhausts the
+  component, use its DSTs to screen occupied first JUMPs before tracing
+  their free suffixes.
   If the exhausted component has no resolved incoming arcs, an occupied
   Takeoff must jump directly into a mapped sink Crossbar. Try those Takeoffs
   with the local Grounding check while the checked leases remain current.
