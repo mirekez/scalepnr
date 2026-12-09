@@ -584,6 +584,9 @@ allowance between the retained branches and the independent driver Takeoff.
 Reserve two hops' Grounding work for the driver component check and trace.
 After a wider nearby Grounding return fails, check a nearby mapped driver
 with its reserved work before tracing deeper from retained branches.
+When the free Grounding component reaches its work limit, a distant mapped
+driver with a free seven-Tile Takeoff can use its reserved work before the
+deep retained trace.
 When the retained search finishes, its unused share stays available to the
 driver. This leaves more of the connection deadline for the sink move and
 for routing its affected inputs and outputs in the same recursive call.

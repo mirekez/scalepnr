@@ -4110,8 +4110,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             !join_retained_grounding(result, RetainedGroundingProbe::short_detour) &&
             !join_same_crossbar())
         {
+            bool grounding_component_spent = false;
             if (probe_nearby_source && !anchors.empty() && docking_expansions)
+            {
+                const size_t before = docking_expansions;
                 placed_grounding = check_placed_grounding();
+                grounding_component_spent = before - docking_expansions >= full_search_states_per_hop;
+            }
+
             bool joined_placed_takeoff = false;
             if (placed_grounding != PlacedGrounding::disconnected && task.fanout && held_moved_input())
             {
@@ -4129,6 +4135,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             auto *placed_driver = mapped_driver_crossbar();
             const bool free_top_level_probe = router.active_route_request &&
                 !router.active_route_request->previous && !router.route_preemption_enabled;
+            if (!joined_placed_takeoff && relocating_fanout && free_top_level_probe &&
+                grounding_component_spent && placed_grounding == PlacedGrounding::may_reach_start &&
+                !placed_takeoff_tried && mapped_driver_is_remote(placed_driver))
+            {
+                // Check the remote driver's free wider exit with its reserved Grounding work.
+                joined_placed_takeoff = try_mapped_takeoff(driver_grounding_reserve,
+                                                         MappedTakeoffProbe::wide_only);
+            }
+
             auto *placed_takeoff_work = moving_fanout && protected_endpoint ? &driver_takeoff_allowance
                 : free_top_level_probe ? &driver_grounding_reserve : nullptr;
             if (!joined_placed_takeoff && nearby_grounding_retried_wider &&
