@@ -87,6 +87,60 @@ void checkPairedGrounding(bool protected_owner)
 // Prove a two-JUMP retained approach and check a protected final SRC once across both approaches.
 // Called by case743() with an eligible transit and with a protected owner.
 
+void checkHeldPairedGroundingBeyondShortApproaches()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord source{9, 0}, retained{8, 1}, sibling_at{8, 2};
+    constexpr Coord west{2, 3}, turn{7, 6}, approach{2, 7}, sink{8, 7};
+    constexpr int west_dst = 37, turn_dst = 38, approach_dst = 39, sink_dst = 41;
+    auto branch = connection(mesh, source, sink);
+    branch.fanout = true;
+    auto &sibling = mesh.cell(sibling_at, "held_fanout_sibling", {{"I0", false}});
+    mesh.net(*branch.from, "O", sibling, "I0", "held_fanout");
+    const auto seed = mesh.task(*branch.net, *branch.from, sibling);
+    const auto trunk = mesh.line({source, retained, sibling_at});
+    const auto final_jump = mesh.jump(approach, sink, approach_dst, sink_dst);
+    Route expected{trunk[0], trunk[1], mesh.jump(retained, west, landing_node, west_dst),
+        mesh.jump(west, turn, west_dst, turn_dst, 1),
+        mesh.jump(turn, approach, turn_dst, approach_dst), final_jump};
+    mesh.ground(expected, sink, sink_dst);
+    constexpr Coord owner_source{2, 5}, bypass_tile{6, 8}, onward{9, 8}, owner_sink{9, 9};
+    constexpr int owner_dst = 71, bypass_dst = 72, onward_dst = 73, owner_sink_dst = 74;
+    const auto owner = connection(mesh, owner_source, owner_sink);
+    Route occupied{mesh.pin(owner_source, output_local, true),
+        mesh.jump(owner_source, approach, output_local, owner_dst, 1, true),
+        mesh.jump(approach, sink, owner_dst, sink_dst),
+        mesh.jump(sink, onward, sink_dst, onward_dst),
+        mesh.jump(onward, owner_sink, onward_dst, owner_sink_dst)};
+    mesh.ground(occupied, owner_sink, owner_sink_dst);
+    Route bypass{occupied[0], occupied[1], mesh.jump(approach, bypass_tile, owner_dst, bypass_dst),
+        mesh.jump(bypass_tile, onward, bypass_dst, onward_dst)};
+    bypass.insert(bypass.end(), occupied.end() - 3, occupied.end());
+    mesh.finalize();
+    mesh.store(seed, trunk);
+    mesh.store(owner, occupied);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    router.route_preemption_enabled = router.fanout_preemption_enabled = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    router.moving_input_cells.insert(branch.to);
+    pnr::RouteDesign::ActiveRouteRequest request(router, branch, true);
+    const bool completed = traceMovingConnection(router, branch, true,
+                                                  MovingForwardProbe::before_endpoint_relocation);
+    require(completed, "the held fanout missed its wider approach to the occupied incoming JUMP");
+    require(request.finish(completed), "the held fanout and transit owner must finish together");
+    expectPath(mesh.route(branch), expected);
+    expectPath(mesh.route(seed), trunk);
+    expectPath(mesh.route(owner), bypass);
+    require(router.route_stats.preempt_success == 1, "the held fanout must replace only the transit owner");
+    mesh.audit();
+}
+// Verify a held Fanout's wider approach to a contested incoming JUMP and the incumbent's bypass.
+// Called by case743() during the Moving Destinations regression.
+
 void checkReservedGroundingAfterFreeTrace(bool crowded_terminal)
 {
     using namespace fpga;
@@ -337,6 +391,7 @@ void case743()
 {
     checkPairedGrounding(false);
     checkPairedGrounding(true);
+    checkHeldPairedGroundingBeyondShortApproaches();
     checkReservedGroundingAfterFreeTrace(false);
     checkReservedGroundingAfterFreeTrace(true);
     checkRetainedGroundingWithOccupiedJoint(false);

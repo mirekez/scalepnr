@@ -419,6 +419,10 @@ for the active connection.
   sink Crossbar tries the bounded paired cut after the shallow free
   checks. This gives the replacement proof time before the deep free
   trace explores paths through other Crossbars.
+  A held Fanout in Moving Destinations can also trace back from an
+  occupied incoming JUMP to its retained tree. The existing paired scan
+  allowance covers both the five-Tile and seven-Tile attempts. The
+  incumbent must have a complete replacement before the leases change.
   During Moving Destinations with preemption enabled, a moved output with
   a nearby sink and a free wider Takeoff tries its mapped arrivals after
   the shallow retained checks. This pass bounds the suffix to seven JUMPs

@@ -2649,6 +2649,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     enum class GroundingCutPass { all, short_routes, reverse_routes, paired_routes };
     const bool held_trunk_input = router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
         allow_complete_victim && router.moving_input_cells.contains(movingPlacementTarget(task.to));
+    const bool held_paired_grounding = held_trunk_input || (moving_fanout && held_fanout);
     bool paired_grounding_checked = false;
     const auto try_retained_grounding_cut = [&](TraceRouteForward &result, size_t &grounding_work,
                                                 GroundingCutPass pass = GroundingCutPass::all)
@@ -2696,7 +2697,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Called for each transit arc and physical jump after a retained anchor is found.
 
         RouteSearchBudget budget{"fastSearchRetainedPairedGrounding"};
-        size_t paired_work_left = held_trunk_input && !paired_grounding_checked
+        // A Fanout held by Moving Destinations may reach the occupied JUMP only from its retained tree.
+        size_t paired_work_left = held_paired_grounding && !paired_grounding_checked
             ? full_search_states_per_hop / 2 : 0;
         for (auto *target : targets)
         {
