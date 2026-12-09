@@ -521,6 +521,11 @@ allowance applies to each first JUMP from a retained branch during a bounded
 Moving probe, including inputs whose sink is held by an enclosing move.
 For a placed Takeoff, a short Forward pass spends only part of each landing's
 allowance before the deeper trace. Both passes use the same root timer.
+When a Fanout can move its sink and every start lies beyond the short
+placement corridor, its short and deep occupied Takeoff passes share 4,000
+states for each search from the retained tree or the driver. The free placed
+probe has its own 4,000-state limit. Moving can then search for a new sink
+placement.
 Direct terminal connections are checked
 before a reverse probe. For a Fanout whose driver is
 more than ten Tiles from the mapped sink, the placed probe shares two hops'
