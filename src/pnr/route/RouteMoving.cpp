@@ -2433,14 +2433,26 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Called for the retained tree, the driver Takeoff and post-cut retries in traceMovingConnection().
 
     bool suffix_leased = false;
+    std::optional<std::uint64_t> local_grounding_revision;
+    const auto needs_direct_takeoff = [&]
+    {
+        return local_grounding_revision == fpga::routeMutationRevision();
+    };
+    // Use the exhausted Grounding component while its leases are current.
+    // Called before scanning occupied Takeoffs from retained branches or driver LOCALs.
+
     // Prove a suffix from the exact landing before cutting an occupied Takeoff.
     // Called for retained branches and mapped driver LOCALs in traceMovingConnection().
-    auto try_takeoff = [&](const RouteStartNodes &starts, TraceRouteForward &result,
-                           bool direct_grounding_only)
+    auto try_takeoff = [&](const RouteStartNodes &starts, TraceRouteForward &result, bool direct_probe)
     {
         if (!router.route_preemption_enabled || !router.canCutRoutes() ||
             (forward_expansion_limit && !forward_expansions_left))
             return false;
+        const bool direct_grounding_only = direct_probe || needs_direct_takeoff();
+        if (!direct_probe && direct_grounding_only && !starts.empty())
+            connection_event(std::format(
+                "CONNECTION_LIMIT phase=occupied_takeoff reason=local_grounding_component net=\"{}\"",
+                task.net_name));
         RouteEndpoints docking{probe, local_probe};
         docking.search_cancel = &stop_trace;
         docking.terminal_tiles = targets;
@@ -3232,6 +3244,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         corridor.maximum = corridor.maximum + Coord{margin, margin};
         RouteSearchBudget budget{"placedGroundingComponent"};
         bool source_reachable = false;
+        bool has_physical_predecessor = false;
         std::string_view component_end = "exhausted";
         Coord component_tile{-1, -1};
         int component_node = -1;
@@ -3277,6 +3290,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             visitBackwardPhysicalSources(index, tile.coord, type, node,
                 [&](Coord at, CBNodeNameType previous, int from)
                 {
+                    has_physical_predecessor = true;
                     if (reachable)
                         return;
                     const bool outside = !corridor.contains(at);
@@ -3330,6 +3344,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 corridor.minimum.x, corridor.minimum.y, corridor.maximum.x, corridor.maximum.y);
         if (reachable_or_incomplete || stop_trace() || RouteSearchBudget::expired(&budget))
             return PlacedGrounding::may_reach_start;
+        const auto &topology = index.shared_cache ? index.shared_cache->trace : index.trace;
+        if (!held_source && !has_physical_predecessor && topology.complete_local_topology)
+            local_grounding_revision = fpga::routeMutationRevision();
         if (held_source)
         {
             connection_event(std::format(
@@ -3347,7 +3364,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             task.net_name));
         return PlacedGrounding::disconnected;
     };
-    // Check the sink's Grounding component using bounded JUMPs and resolved LOCAL links.
+    // Check the sink's Grounding component and detect when a Takeoff must enter it directly.
     // Called before the retained Fanout trace and before a separate Takeoff from a mapped output.
 
     const auto gather_source_starts = [&]
@@ -3813,7 +3830,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         {
             // A physical exit into the sink Crossbar can Ground without
             // spending the forward work needed for a remote suffix.
-            if (!try_takeoff(source_starts, result, true))
+            if (!try_takeoff(source_starts, result, true) && !needs_direct_takeoff())
                 try_takeoff(source_starts, result, false);
         }
     }

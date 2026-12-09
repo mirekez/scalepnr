@@ -386,6 +386,55 @@ void checkLaterOccupiedGrounding(bool protected_first)
 
 } // namespace
 
+void checkOccupiedTakeoffGroundingComponent(bool direct_grounding_required)
+{
+    using namespace fpga;
+    using pnr::route_detail::MovingForwardProbe;
+    Mesh mesh(10, 10);
+    constexpr Coord driver{1, 4}, branch{2, 4}, sibling{2, 3}, approach{5, 4}, sink{8, 4};
+    auto request = connection(mesh, driver, sink);
+    request.fanout = true;
+    auto &load = mesh.cell(sibling, "retained_sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", load, "I0", "request");
+    const auto sibling_task = mesh.task(*request.net, *request.from, load);
+    const auto trunk = mesh.line({driver, branch, sibling});
+    Route expected{trunk[0], trunk[1], mesh.jump(branch, approach, landing_node)};
+    const auto takeoff_owner = occupyJump(mesh, expected.back());
+    if (direct_grounding_required)
+    {
+        const auto sink_owner = connection(mesh, {7, 1}, {9, 4});
+        const auto occupied = mesh.line({{7, 1}, {8, 3}, sink, {9, 4}});
+        mesh.store(sink_owner, occupied);
+        mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+    }
+    else
+    {
+        expected.push_back(mesh.jump(approach, sink, landing_node));
+        mesh.ground(expected, sink, landing_node);
+    }
+    mesh.finalize();
+    mesh.store(sibling_task, trunk);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
+    const bool routed = active.finish(pnr::route_detail::traceMovingConnection(
+        router, request, true, MovingForwardProbe::before_endpoint_relocation));
+    const bool direct_scan = std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("phase=occupied_takeoff reason=local_grounding_component");
+    });
+    require(routed != direct_grounding_required && direct_scan == direct_grounding_required,
+            "Moving did not use the free Grounding component to choose the occupied Takeoff search");
+    if (routed)
+        expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(takeoff_owner.task), routed ? takeoff_owner.bypass : takeoff_owner.original);
+    expectPath(mesh.route(sibling_task), trunk);
+    mesh.audit();
+}
+// Limit occupied Takeoffs to the sink Crossbar when all its free Grounding stays local.
+// Called by case741() with a blocked final DST and with a free JUMP from the occupied approach.
+
 void case741()
 {
     checkRetainedGrounding(false);
@@ -401,6 +450,8 @@ void case741()
     checkWiderOccupiedGrounding(true);
     checkLaterOccupiedGrounding(false);
     checkLaterOccupiedGrounding(true);
+    checkOccupiedTakeoffGroundingComponent(true);
+    checkOccupiedTakeoffGroundingComponent(false);
 }
 // Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.
 // Called by runRoutingEngineRegression() for 7.41_moving_skips_disconnected_retained_grounding.
