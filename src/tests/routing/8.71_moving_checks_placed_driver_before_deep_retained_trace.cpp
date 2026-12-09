@@ -36,14 +36,14 @@ static void checkPlacedDriverBeforeDeepTrace(bool free_takeoff)
     mesh.audit();
 }
 // Prefer the short fixed-driver route when a held input's partial prefix needs a longer detour.
-// Called by case870() for a free Takeoff and an occupied Takeoff.
+// Called by case871() for a free Takeoff and an occupied Takeoff.
 
-void case870()
+void case871()
 {
     checkPlacedDriverBeforeDeepTrace(true);
     checkPlacedDriverBeforeDeepTrace(false);
 }
 // Check the placed Takeoff first and preserve the retained route when the Takeoff is occupied.
-// Called by runRoutingEngineRegression() for 8.70_moving_checks_placed_driver_before_deep_retained_trace.
+// Called by runRoutingEngineRegression() for 8.71_moving_checks_placed_driver_before_deep_retained_trace.
 
 } // namespace routing_engines

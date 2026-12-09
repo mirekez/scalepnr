@@ -1597,7 +1597,8 @@ enum class PlacedTakeoffArrivalPass { short_in_corridor, wider_first_jump };
 static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const RouteStartNodes &starts, Tile &target, const NodeMask &available_pins,
     const NodeMask &reserved, BackwardResolveIndex &index, size_t &remaining,
-    const BackwardTakeoffCancel &stop, PlacedTakeoffArrivalPass pass)
+    const BackwardTakeoffCancel &stop, PlacedTakeoffArrivalPass pass,
+    size_t wider_suffix_hops = initial_moving_placement_hops - 1)
 {
     if (!remaining)
         return {};
@@ -1684,7 +1685,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     backward.accept_route = &accept_suffix;
     const size_t phase_limit = wider_first_jump ? full_search_states_per_hop / 2 : full_search_states_per_hop;
     const size_t work_limit = std::min(remaining, phase_limit);
-    const size_t suffix_hops = wider_first_jump ? initial_moving_placement_hops - 1 : 3;
+    const size_t suffix_hops = wider_first_jump ? wider_suffix_hops : 3;
     size_t work_left = work_limit;
     backward.moving_work_left = &work_left;
     backward.max_expansions = std::min(work_limit, route_detail::fixed_trace_budget / 4);
@@ -3506,14 +3507,29 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         auto route = backward.run(target, available_pins, source.coord, index, nullptr, nullptr,
                                   reserved, nullptr, hop_limit, ingress_limit);
         remaining += wider_work;
-        if (!route.success && wider_work && !stop_trace())
+        if (!route.success && !stop_trace())
         {
-            const size_t before = remaining;
-            route = tracePlacedTakeoffArrivals(source_starts, target, available_pins, reserved,
-                index, remaining, stop_trace, PlacedTakeoffArrivalPass::wider_first_jump);
-            connection_event(std::format(
-                "CONNECTION_END phase=source_wider_arrivals net=\"{}\" states_used={} success={}",
-                task.net_name, before - remaining, route.success));
+            const bool wider_short_trunk = short_trunk_probe &&
+                placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
+            const size_t available = wider_short_trunk
+                ? docking_expansions - (allowance - remaining) : remaining;
+            if ((wider_work || wider_short_trunk) && available)
+            {
+                size_t wider_remaining = available;
+                const size_t suffix_hops = wider_short_trunk ? initial_moving_placement_hops
+                    : initial_moving_placement_hops - 1;
+                route = tracePlacedTakeoffArrivals(source_starts, target, available_pins, reserved,
+                    index, wider_remaining, stop_trace, PlacedTakeoffArrivalPass::wider_first_jump,
+                    suffix_hops);
+                const size_t used = available - wider_remaining;
+                if (wider_short_trunk)
+                    docking_expansions -= used;
+                else
+                    remaining = wider_remaining;
+                connection_event(std::format(
+                    "CONNECTION_END phase=source_wider_arrivals net=\"{}\" states_used={} success={}",
+                    task.net_name, used, route.success));
+            }
         }
         const bool retry_with_overshoot = !route.success && wider_landing_seen && remaining && !stop_trace();
         if (retry_with_overshoot)
@@ -3535,7 +3551,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         result.success = true;
         return true;
     };
-    // Join a placed connection from its exact input to a mapped output LOCAL or its free first arrival.
+    // Join a placed connection from its input to the driver, including a short wider Takeoff.
     // Called before deep retained Grounding and by the placed Trunk and held-sink passes.
     // Check each mapped input lease because it affects which output LOCALs the reverse search can reach.
 
