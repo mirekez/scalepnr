@@ -2507,6 +2507,21 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (!router.route_preemption_enabled || !router.canCutRoutes() ||
             (forward_expansion_limit && !forward_expansions_left))
             return false;
+        const auto replacement_unavailable = [&]
+        {
+            return RouteReplacementBudget::exhausted() &&
+                   !(router.moving_trunks_stage && allow_complete_victim);
+        };
+        // Detect a spent transit allowance while keeping Moving Trunks' local Const proof available.
+        // Called before the occupied Takeoff scan and before trying each exact landing.
+        if (replacement_unavailable())
+        {
+            if (!starts.empty())
+                connection_event(std::format(
+                    "CONNECTION_LIMIT phase=occupied_takeoff reason=replacement_exhausted net=\"{}\"",
+                    task.net_name));
+            return false;
+        }
         const bool direct_grounding_only = direct_probe || needs_direct_takeoff();
         if (!direct_probe && direct_grounding_only && !starts.empty())
             connection_event(std::format(
@@ -2530,7 +2545,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 continue;
             for (size_t anchor = 0; anchor < starts.size(); ++anchor)
             {
-                if (work_used >= work_limit ||
+                if (work_used >= work_limit || replacement_unavailable() ||
                     (suffix.cancelled && !suffix.budget_exhausted))
                     break;
                 const auto [tile, node, type] = starts[anchor];
@@ -2548,7 +2563,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         {
                             const bool needs_terminal_landing = direct_grounding_only ||
                                 tile->cb.src_deadend.nodes.testBit(takeoff.jump);
-                            if (work_used >= work_limit ||
+                            if (work_used >= work_limit || replacement_unavailable() ||
                                 (suffix.cancelled && !suffix.budget_exhausted) ||
                                 (needs_terminal_landing &&
                                  std::ranges::find(targets, &landing) == targets.end()))
@@ -2604,7 +2619,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             result.cancelled = true;
         return false;
     };
-    // Prove occupied Takeoffs and bound remote suffix work while reconnecting a moved output.
+    // Prove occupied Takeoffs while replacement remains possible and bound moved-output suffix work.
     // Called for retained branches and mapped driver outputs in traceMovingConnection().
 
     enum class GroundingCutPass { all, short_routes, reverse_routes };

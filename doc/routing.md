@@ -79,8 +79,9 @@ An occupied Grounding scan checks routes of up to two JUMPs across all
 eligible entries before deepening. For a fixed retrace, the short pass
 checks the placed Takeoff directly from the reverse search.
 When transit replacement spends its allowance, stop reverse approaches to
-occupied Grounding entries that need that work. Entries eligible for local
-Const replacement can still use their separate proof.
+occupied Grounding entries and occupied Takeoff approaches that need that
+work. Endpoints eligible for local Const replacement can still use their
+separate proof.
 If the proof runs out of states, the leases stay with
 their owners and Fanouts can try other branches or call Moving destinations
 for the active connection.

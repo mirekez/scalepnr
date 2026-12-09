@@ -158,6 +158,7 @@ set(routing_engine_cases
     7.89_moving_bounds_remote_occupied_takeoffs
     7.90_retained_grounding_stops_without_replacement_work
     7.91_moving_checks_nearby_driver_wider_takeoff_before_retained_scan
+    7.92_moving_skips_occupied_takeoff_without_replacement_work
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
