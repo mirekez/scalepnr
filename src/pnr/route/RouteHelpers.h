@@ -585,6 +585,11 @@ void releaseRouteFragments(std::vector<fpga::Wire> &route);
 // Called by RouteDesign::performMovingRelocation() and RouteDesign::routeDesign().
 // Completion depends on the actual fragment storage of each binding in each net.
 size_t countIncompleteRouteBindings(const rtl::Design &design);
+// Resolve a port at a candidate resource position without placing the cell.
+// Called by routeTileEndpointNodes() and RouteDesign::sinkMoving().
+NodeMask routeTileEndpointNodesAt(const fpga::Tile &route_tile, const fpga::Tile &resource,
+                                 rtl::Inst &inst, int pos, const std::string &port, bool output);
+
 // Map a placed port to its candidate endpoint nodes in a routing Tile.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
 // RouteDesign::driverMoving(), RouteDesign::preemptTakeoff(), RouteDesign::routeInputSourceTry(),

@@ -5470,10 +5470,14 @@ bool RouteDesign::sinkMoving(
 
         const auto placement_orders = clusterPlacementOrders(move_cluster);
         std::function<bool(const LandingTakeoff *)> accept_move_placement;
+        const bool single_register = move_cluster.size() == 1 && move_cluster.front() == route_task.to &&
+                                     fpga::elementTypeForInst(*route_task.to) == fpga::ELEMENT_FD;
+        size_t unreachable_grounding_positions = 0;
         auto place_move_cluster = [&](Tile &tile,
                                       std::vector<rtl::Inst *> *placed,
                                       bool require_endpoint_rehome,
-                                      const LandingTakeoff *takeoff)
+                                      const LandingTakeoff *takeoff,
+                                      const Tile &crossbar, const NodeMask *reachable_inputs)
         {
             if (placed)
             {
@@ -5583,6 +5587,16 @@ bool RouteDesign::sinkMoving(
                         if (move_search_cancelled())
                             return false;
                         ++attempted_positions;
+                        if (reachable_inputs && Device::current().routeTile(tile) == &crossbar)
+                        {
+                            const auto pins = routeTileEndpointNodesAt(crossbar, tile, *member, pos,
+                                                                      route_task.to_port, false);
+                            if (pins != NodeMask{} && (pins & *reachable_inputs) == NodeMask{})
+                            {
+                                ++unreachable_grounding_positions;
+                                continue;
+                            }
+                        }
                         packing_note(
                             [&]
                             {
@@ -5660,6 +5674,8 @@ bool RouteDesign::sinkMoving(
                         });
                     return false;
                 };
+                // Try the legal positions for this member and complete the cluster at the next depth.
+                // Called by try_order() and recursively for each eligible position.
 
                 bool ok = place_member(place_member, 0);
                 if (!ok)
@@ -5681,6 +5697,8 @@ bool RouteDesign::sinkMoving(
 
             return false;
         };
+        // Pack the cluster at the candidate resource and check Grounding before accepting it.
+        // Called by the Forward placement probe in scan_move_candidate().
 
         unplace_detached_passthroughs("begin-moving-endpoint-rehome");
         unplace_move_cluster("begin-moving-candidate-scan");
@@ -6277,6 +6295,26 @@ bool RouteDesign::sinkMoving(
                     return true;
                 }
 
+                std::optional<NodeMask> reachable_inputs;
+                if (single_register && !replaying && !packing_audit && tile.cb_type && dst >= 0)
+                {
+                    std::array<NodeMask, CB_NODE_DST + 1> seen;
+                    const auto visit = [&](const auto &walk, CBNodeNameType type, int node) -> bool
+                    {
+                        if (!routeSearchHasStackRoom() || move_search_cancelled())
+                            return true;
+                        if (seen[type].testBit(node))
+                            return false;
+                        seen[type].setBit(node);
+                        return CrossbarTraversal::visitSuccessors(*tile.cb_type, type, node,
+                            [&](CBNodeNameType successor, int next) { return walk(walk, successor, next); });
+                    };
+                    // Follow every local arc reachable from this arrival, regardless of the current leases.
+                    // Called by the Moving placement probe for an individual register.
+                    if (!visit(visit, CB_NODE_DST, dst))
+                        reachable_inputs = seen[CB_NODE_LOCAL];
+                }
+
                 if (packing_trace_enabled())
                 {
                     std::ostringstream details;
@@ -6566,7 +6604,8 @@ bool RouteDesign::sinkMoving(
 
                     std::vector<rtl::Inst *> placed;
                     const auto begin = std::chrono::steady_clock::now();
-                    bool packed = place_move_cluster(*resource, &placed, true, takeoff);
+                    const bool packed = place_move_cluster(*resource, &placed, true, takeoff, tile,
+                        reachable_inputs ? &*reachable_inputs : nullptr);
                     move_scan_place_ns +=
                         std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::steady_clock::now() - begin)
@@ -6589,6 +6628,8 @@ bool RouteDesign::sinkMoving(
 
                 return false;
             };
+            // Check Grounding at a fixed sink or try packing at the reached Crossbar and its resources.
+            // Called by the Forward trace and occupied Takeoff probes in scan_move_candidate().
 
             auto observe = [&](const auto &saved)
             {
@@ -6648,10 +6689,11 @@ bool RouteDesign::sinkMoving(
                     "SCAN phase={} net=\"{}\" expanded_total={} probes={} "
                     "success={} cancelled={} "
                     "reject_packing={} reject_no_tile={} packing_previews={} "
-                    "recursive_connection_failure=\"{}\"",
+                    "unreachable_grounding_positions={} recursive_connection_failure=\"{}\"",
                     phase, route_task.net_name, forward.expanded,
                     move_candidates, forward.success, forward.cancelled,
-                    move_reject_place, move_reject_no_tile, packing_previews, recursive_connection_failure));
+                    move_reject_place, move_reject_no_tile, packing_previews, unreachable_grounding_positions,
+                    recursive_connection_failure));
             };
             // Record the search and packing work for each completed placement phase.
             // Called after the retained, source, and alternate traces in scan_move_candidate().
@@ -10942,6 +10984,33 @@ bool RouteDesign::driverMoving(
                         std::cout << std::format(
                             "MOVING_TRUNK_PLACED_ARRIVALS net=\"{}\" states_used={} success={}\n",
                             task.net_name, before - free_scan_work, backward_route.success);
+                }
+                if (fixed_placement && !retracing_free_placement && !can_move_sink &&
+                    (driver_resource != old_tile || selected_pos != old_pos) &&
+                    !backward_route.success && placed_takeoffs.size() == 1 && placement_hops != 0 &&
+                    rejected_routes.empty() && can_trace_free() &&
+                    moving_input_cells.contains(movingPlacementTarget(task.to)))
+                {
+                    const auto &driver = placed_takeoffs.front();
+                    RouteStartNodes starts;
+                    driver.output_locals.for_each_set_bit([&](int local)
+                    {
+                        starts.emplace_back(driver.tile, local, CB_NODE_LOCAL);
+                        return false;
+                    });
+                    // Enumerate the actual mapped output LOCALs of the relocated driver.
+                    // Called by the held fixed retrace before following any occupied route.
+                    const size_t before = free_scan_work;
+                    // A free fixed retrace can use two more JUMPs than the placement proof.
+                    const size_t suffix_hops = std::min(initial_moving_placement_hops, placement_hops + 1);
+                    backward_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
+                        backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::wider_corridor,
+                        suffix_hops);
+                    trunk_scan_limit_reached |= free_scan_work == 0;
+                    rememberFailureDecision(std::format(
+                        "CONNECTION_END phase=held_fixed_wider_takeoff net=\"{}\" states_used={} "
+                        "placement_hops={} success={}",
+                        task.net_name, before - free_scan_work, placement_hops, backward_route.success));
                 }
                 const bool direct_wider_takeoff = can_probe_mapped_driver &&
                     !backward_route.success &&

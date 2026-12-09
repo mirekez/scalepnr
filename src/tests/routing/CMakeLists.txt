@@ -161,6 +161,7 @@ set(routing_engine_cases
     7.91_moving_checks_nearby_driver_wider_takeoff_before_retained_scan
     7.92_moving_skips_occupied_takeoff_without_replacement_work
     7.93_moving_reconnects_nested_output_in_wider_corridor
+    7.94_moving_skips_register_positions_without_grounding
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -235,6 +236,7 @@ set(routing_engine_cases
     8.73_moving_checks_wider_first_arrival_for_placed_trunk
     8.74_moving_checks_placed_driver_before_deep_retained_trace
     8.75_moving_checks_wider_suffix_after_ordinary_takeoff
+    8.76_moving_retraces_relocated_driver_before_preemption
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

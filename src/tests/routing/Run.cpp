@@ -167,6 +167,7 @@ void case790();
 void case791();
 void case792();
 void case793();
+void case794();
 void case81();
 void case82();
 void case83();
@@ -241,6 +242,7 @@ void case872();
 void case873();
 void case874();
 void case875();
+void case876();
 void case91();
 void case92();
 void case101();
@@ -422,6 +424,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.91_moving_checks_nearby_driver_wider_takeoff_before_retained_scan", case791},
         Test{"7.92_moving_skips_occupied_takeoff_without_replacement_work", case792},
         Test{"7.93_moving_reconnects_nested_output_in_wider_corridor", case793},
+        Test{"7.94_moving_skips_register_positions_without_grounding", case794},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
@@ -496,6 +499,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.73_moving_checks_wider_first_arrival_for_placed_trunk", case873},
         Test{"8.74_moving_checks_placed_driver_before_deep_retained_trace", case874},
         Test{"8.75_moving_checks_wider_suffix_after_ordinary_takeoff", case875},
+        Test{"8.76_moving_retraces_relocated_driver_before_preemption", case876},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
