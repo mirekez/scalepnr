@@ -90,6 +90,10 @@ for the active connection.
   window after the reversal. A placed Moving trace can still try a direct JUMP
   from the reached DST into the mapped sink after a failed reverse probe.
   The search then returns to the parent frame's next exit if it has work left.
+  When a fixed Grounding search finishes without inspecting the previous
+  Crossbar, trying a different internal chain to the same SRC cannot change
+  that result. Keep alternate chains when Grounding can return to that
+  Crossbar or the search reached its limit.
   A mapped driver within five Tiles can try its Takeoff exits after a failed
   reverse probe. Choose branch points by distance to the mapped sink before
   applying attempt limits.

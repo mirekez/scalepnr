@@ -2493,15 +2493,20 @@ bool traceFixedConnection(
         const bool check_takeoff = !use_io_docking && can_preempt && allow_takeoff_preempt && takeoff;
         const size_t approach_limit = std::min(docking_expansions, full_search_states_per_hop);
         size_t approach_remaining = approach_limit;
+        const bool bridged_departure = !prefix.empty() &&
+            (prefix.back().type == Wire::WIRE_ROUTE_EDGE || prefix.back().joint >= 0);
+        GroundingDepartureCheck departure{bridged_departure ? prefix.back().from : arrival.coord};
         ReverseJoinResult path = fastSearchToGroundingAnchor(arrival, node, arrival_wire, to, pins,
             -1, radius,
             debug_attempt, reserved_joints, router ? &index : nullptr,
-            source_local, check_takeoff, &approach_remaining, false, &from.coord);
+            source_local, check_takeoff, &approach_remaining, false, &from.coord,
+            bridged_departure ? &departure : nullptr);
         docking_expansions -= approach_limit - approach_remaining;
         grounding_limit_reached |= approach_remaining == 0;
         if (congestion)
             congestion->stream() << "FIXED_DOCKING_END connected=" << path.success
-                << " states_left=" << docking_expansions << '\n';
+                << " states_left=" << docking_expansions
+                << " departure_inspected=" << departure.inspected << '\n';
         if (!path.success)
         {
             if (check_takeoff)
@@ -2519,8 +2524,14 @@ bool traceFixedConnection(
                                       false, path.blocked_pin,
                                       {path.blocked_dst, path.blocked_joint,
                                        path.blocked_joint2});
-            return source_local ? Result::continue_trace :
-                (docking_expansions ? Result::failed : Result::budget_exhausted);
+            if (source_local)
+                return Result::continue_trace;
+            if (!docking_expansions)
+                return Result::budget_exhausted;
+            if (bridged_departure && !departure.interrupted && !departure.inspected &&
+                path.blocked_bridges.empty() && !path.blocked_terminal_reachable)
+                return Result::failed_without_departure;
+            return Result::failed;
         }
 
         if (path.fragments.empty())

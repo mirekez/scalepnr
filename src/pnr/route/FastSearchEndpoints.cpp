@@ -88,6 +88,15 @@ struct ReverseJoinOptions
     RouteSearchBudget *net_budget = nullptr;
     bool compact_pass = false;
     const fpga::Coord *forward_origin = nullptr;
+    GroundingDepartureCheck *departure_check = nullptr;
+
+    // Record when Grounding can observe leases from the previous Forward hop.
+    // Called by visitTypedGroundingEntries() and reverseFastSearchToAnchor().
+    void inspect(fpga::Coord tile) const
+    {
+        if (departure_check && departure_check->coord == tile)
+            departure_check->inspected = true;
+    }
 
     bool respectsForwardBounds(fpga::Coord from, fpga::Coord to, fpga::Coord sink) const
     {
@@ -535,6 +544,7 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
         auto &owner = *node.tile;
         if (!options.respectsForwardBounds(owner.coord, path.node.tile->coord, tile.coord))
             return false;
+        options.inspect(owner.coord);
         if (node.type == CB_NODE_DST)
             return true;
         if (RouteEndpoints::terminalMask(owner, node.type).testBit(node.node))
@@ -550,7 +560,8 @@ bool visitTypedGroundingEntries(fpga::Tile &tile, int pin,
     const TypedGroundingSearch search{tile.coord, exact_arrivals ? 0 : options.radius,
         options.prebuilt_backward_index,
         enter, available, [](const TypedGroundingPath &) {}, false, false, stopped,
-        &options.reserved_terminal_joints, unleased_target_visits, exact_arrivals == nullptr};
+        &options.reserved_terminal_joints, unleased_target_visits, exact_arrivals == nullptr,
+        false, options.departure_check ? &options.departure_check->interrupted : nullptr};
     const TypedGroundingPath root{{&tile, CB_NODE_LOCAL, pin}, nullptr};
     return fastSearch(search, root);
 }
@@ -567,6 +578,8 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         pin_nodes == NodeMask{})
         return result;
 
+    options.inspect(anchor_tile.coord);
+    options.inspect(target_tile.coord);
     const bool can_depart_by_src = options.source_local || options.allow_takeoff_preemption ||
                                    hasFreeDstDepartureSrc(anchor_tile, anchor_node);
     const bool can_ground_through_locals = &anchor_tile == &target_tile ||
@@ -681,11 +694,14 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
         const auto from = node.tile->coord;
         const auto to = source.tile->coord;
         const auto anchor = anchor_tile.coord;
-        if (!overshoots_axis(from.x, to.x, anchor.x) && !overshoots_axis(from.y, to.y, anchor.y))
-            return true;
-        return anchor_in_sink_window &&
-               withinSearchWindow(from, target_tile.coord, switch_distance) &&
-               withinSearchWindow(to, target_tile.coord, switch_distance);
+        const bool within_anchor = !overshoots_axis(from.x, to.x, anchor.x) &&
+                                   !overshoots_axis(from.y, to.y, anchor.y);
+        if (!within_anchor && !(anchor_in_sink_window &&
+            withinSearchWindow(from, target_tile.coord, switch_distance) &&
+            withinSearchWindow(to, target_tile.coord, switch_distance)))
+            return false;
+        options.inspect(to);
+        return true;
     };
     // Keep reverse Grounding JUMPs inside the sink window or within the anchor's overshoot allowance.
     // Called by try_anchor() and the recursive Grounding walk.
@@ -1042,8 +1058,10 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             fpga::TileJumpTarget landing;
             while (fpga::Device::current().nextJumpTarget(tile, src, cursor, landing))
             {
-                if (!options.respectsForwardBounds(tile.coord, landing.tile->coord, target_tile.coord) ||
-                    landing.tile->cb.dst_busy.nodes.testBit(landing.dst_node))
+                if (!options.respectsForwardBounds(tile.coord, landing.tile->coord, target_tile.coord))
+                    continue;
+                options.inspect(landing.tile->coord);
+                if (landing.tile->cb.dst_busy.nodes.testBit(landing.dst_node))
                     continue;
                 if (landing.tile == &target_tile)
                     arrivals.setBit(landing.dst_node);
@@ -2130,7 +2148,8 @@ ReverseJoinResult fastSearchToGroundingAnchor(fpga::Tile &anchor_tile, int ancho
                             bool trace_backward_attempts, NodeMask reserved_terminal_joints,
                             BackwardResolveIndex *backward_index, bool source_local,
                             bool allow_takeoff_preemption, size_t *expansions_left,
-                            bool compact_pass, const fpga::Coord *forward_origin)
+                            bool compact_pass, const fpga::Coord *forward_origin,
+                            GroundingDepartureCheck *departure_check)
 {
     if (max_depth < 0)
         max_depth = 10 * fastSearchStep(anchor_tile.coord, target_tile.coord);
@@ -2147,11 +2166,13 @@ ReverseJoinResult fastSearchToGroundingAnchor(fpga::Tile &anchor_tile, int ancho
     RouteEndpoints::prepareBackwardTrace(*backward_index);
     RouteSearchBudget budget{"fastSearchGrounding"};
     RouteSearchBudget::enterSearch(&budget);
+    const ReverseJoinOptions options{max_depth, radius, trace_backward_attempts,
+        reserved_terminal_joints, backward_index, source_local, allow_takeoff_preemption,
+        expansions_left, &budget, compact_pass, forward_origin, departure_check};
     auto result = reverseFastSearchToAnchor(
-        anchor_tile, anchor_node, anchor_wire, target_tile, pin_nodes,
-        ReverseJoinOptions{max_depth, radius, trace_backward_attempts,
-                       reserved_terminal_joints, backward_index, source_local,
-                       allow_takeoff_preemption, expansions_left, &budget, compact_pass, forward_origin});
+        anchor_tile, anchor_node, anchor_wire, target_tile, pin_nodes, options);
+    if (departure_check)
+        departure_check->interrupted |= options.stopped();
     if (RouteSearchBudget::expired(&budget))
     {
         result.success = false;

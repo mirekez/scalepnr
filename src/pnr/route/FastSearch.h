@@ -174,6 +174,7 @@ struct TypedGroundingSearch
     uint8_t unleased_target_visits = 0;
     bool check_joint_deadends = true;
     bool dst_callback_runs_nested_search = false;
+    bool *interrupted = nullptr;
 };
 
 // Numeric connectivity helpers used by transit, RouteEndpoints and Repair.

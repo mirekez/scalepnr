@@ -781,7 +781,11 @@ static bool visitTypedGroundingPath(const TypedGroundingSearch &search,
                                     const TypedSearchNodes::Banks &banks)
 {
     if (!routeSearchHasStackRoom() || RouteSearchBudget::expired(&budget))
+    {
+        if (search.interrupted)
+            *search.interrupted = true;
         return false;
+    }
     const auto &current = path.node;
     const RouteTileVisit entrance{
         (path.parent ? current.tile != path.parent->node.tile : search.count_root)
@@ -892,7 +896,10 @@ bool fastSearch(const TypedGroundingSearch &search, const TypedGroundingPath &pa
         });
     };
     const bool joined = path.parent ? with_prefix(with_prefix, *path.parent, start) : start();
-    return !RouteSearchBudget::expired(&budget) && joined;
+    const bool expired = RouteSearchBudget::expired(&budget);
+    if (expired && search.interrupted)
+        *search.interrupted = true;
+    return !expired && joined;
 }
 
 // Enumerate direct and bridged departures, with an optional already-owned exact SRC.
