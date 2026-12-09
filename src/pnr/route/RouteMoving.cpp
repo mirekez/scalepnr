@@ -4335,14 +4335,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Check a paired arrival or an occupied JOINT at the placed input LOCAL.
         // Called before a remote placed driver probes occupied Grounding.
         // Each available LOCAL has its own compact Grounding entries and packed reservations.
-        const bool moved_output_without_free_ingress = task.fanout &&
-            router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+        const bool held_fanout_without_free_ingress = task.fanout &&
+            router.moving_trunks_stage &&
             router.fanout_preemption_enabled && free_forward_disconnected &&
-            router.moving_input_cells.contains(movingSourcePlacementOwner(task.from));
+            (router.moving_input_cells.contains(movingSourcePlacementOwner(task.from)) ||
+             router.moving_input_cells.contains(movingPlacementTarget(task.to)));
         const bool held_trunk = anchors.empty() && (protected_endpoint || distant_placed_trunk);
         if (!result.success && single_remote_connection && allow_complete_victim &&
             occupied_takeoff_grounding && !stop_trace() &&
-            ((moved_output_without_free_ingress && has_occupied_grounding(true)) ||
+            ((held_fanout_without_free_ingress && has_occupied_grounding(true)) ||
              (held_trunk && has_occupied_grounding(false))))
         {
             const size_t before = occupied_takeoff_grounding;
@@ -4455,7 +4456,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Complete placed Moving connections through retained branches or the mapped driver's Takeoff and Grounding.
+// Complete placed Moving connections from retained branches or the mapped driver, including paired Grounding for held Fanouts.
 // Called by traceMovingConnection() and traceMovingInputBeforeContinuation().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
@@ -9386,7 +9387,7 @@ static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTa
     return request.finish(routed);
 }
 // Prove Grounding and any required cuts at the existing driver and sink positions.
-// Called by traceMovingConnectionImpl() for a held Fanout input, a moved output, or a held or distant placed Trunk.
+// Called by traceMovingConnectionImpl() for a held Fanout endpoint or a held or distant placed Trunk.
 }
 
 // Prove a free local trunk and leave enough resources for the packing candidate's Const inputs.

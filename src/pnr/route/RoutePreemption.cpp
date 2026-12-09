@@ -5628,7 +5628,7 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
         2 * route_detail::full_search_states_per_hop);
     if (victims.empty() || !replacePreemptionVictims(*this, victims, cuts, requester,
             [&] { return routeStageSearchCancelled(); }, diagnose, /*publish_replacements=*/true,
-            /*preserve_transit_tail=*/route_progress_stage == route_detail::MOVING_TRUNKS_STAGE_INDEX))
+            /*preserve_transit_tail=*/moving_trunks_stage))
         return false;
     for (const auto &victim : victims)
     {
@@ -5641,7 +5641,7 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     route_changed = true;
     return true;
 }
-// Prove all endpoint replacements within one candidate's work allowance, then apply them together.
+// Prove all endpoint replacements within one candidate's allowance, preserving transit tails during nested Moving Trunks.
 // Called by driverMoving() after validating the complete requester.
 
 // Verify every directed Crossbar arc and the resolved physical jump of a compact Takeoff.
@@ -6499,8 +6499,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 PNR_LOG1("ROUT", "PREEMPTION_GROUNDING_BEGIN route='{}' tile=({},{}) "
                          "dst={} local={} victims={} cuts={}", task.net_name, tile.coord.x,
                          tile.coord.y, path.dst, local, victims.size(), cuts.size());
-            const bool preserve_transit_tail = incoming_cut &&
-                route_progress_stage == route_detail::MOVING_TRUNKS_STAGE_INDEX;
+            const bool preserve_transit_tail = incoming_cut && moving_trunks_stage;
             if (!replacePreemptionVictims(*this, victims, cuts, requester_route,
                     [&] { return routeStageSearchCancelled(); }, debug_grounding,
                     /*publish_replacements=*/true, preserve_transit_tail))
@@ -6559,7 +6558,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             return true;
         });
 }
-// Preview occupied Grounding, reject disconnected victim inputs and prove complete replacements.
+// Preview occupied Grounding and prove complete replacements, preserving transit tails during nested Moving Trunks.
 // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
 // traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and partial_preemption.cpp.
 

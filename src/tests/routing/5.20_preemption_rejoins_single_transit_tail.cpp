@@ -4,7 +4,8 @@
 namespace routing_engines
 {
 
-static void checkTransitReturn(bool has_return, bool typed_grounding)
+static void checkTransitReturn(bool has_return, bool typed_grounding,
+                               bool nested_in_destination_move = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -75,7 +76,8 @@ static void checkTransitReturn(bool has_return, bool typed_grounding)
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
-    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    router.fanout_stage = nested_in_destination_move;
+    router.route_progress_stage = nested_in_destination_move ? FANOUT_STAGE_INDEX : MOVING_TRUNKS_STAGE_INDEX;
     const std::vector<RouteCutNode> cuts{{departure, CB_NODE_SRC, paired_jump.jump},
                                         {contested, CB_NODE_DST, paired_jump.dst}};
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
@@ -116,7 +118,7 @@ static void checkTransitReturn(bool has_return, bool typed_grounding)
     active.finish(replaced);
 }
 // Validate a paired Grounding cut and its atomic return to a single incumbent's retained DST.
-// Called by case520() for connected and disconnected return paths through both Grounding entry points.
+// Called by case520() for both Grounding entry points in Moving Trunks and nested under Fanouts.
 
 void case520()
 {
@@ -124,8 +126,10 @@ void case520()
     checkTransitReturn(false, false);
     checkTransitReturn(true, true);
     checkTransitReturn(false, true);
+    checkTransitReturn(true, false, true);
+    checkTransitReturn(true, true, true);
 }
-// Exercise the Moving Trunks replacement and preserve the incumbent when its return cannot be proved.
+// Exercise the Moving Trunks replacement in either outer stage and preserve unproved incumbents.
 // Called by runRoutingEngineRegression() for 5.20_preemption_rejoins_single_transit_tail.
 
 } // namespace routing_engines
