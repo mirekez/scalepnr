@@ -109,6 +109,7 @@ for the active connection.
   final-departure DST once. A complete physical JUMP index screens departures
   that cannot reach the sink. When one JUMP remains, match each SRC's
   physical mapping before checking its free JOINT or LOCAL relay.
+  Earlier JUMPs iterate the reachable SRCs in external numeric order.
   Validate the collected sink entries in their
   existing order. A placed Moving trace can still try a direct JUMP
   from the reached DST into the mapped sink after a failed reverse probe.

@@ -432,21 +432,24 @@ static NodeMask shortGroundingSources(const fpga::Tile &tile, const ForwardSearc
                                       const NodeMask &local_relays)
 {
     const auto &crossbar = *tile.cb_type;
-    const auto free_joints = ~tile.cb.joint_busy.nodes;
-    const NodeMask first_joints = links.joints & free_joints;
-    NodeMask last_joints = first_joints;
-    forEachSearchNode(crossbar, fpga::CB_NODE_JOINT, first_joints, [&](int joint)
-    {
-        last_joints |= crossbar.joint_joint.get(joint).nodes;
-        return false;
-    });
     NodeMask sources = links.sources;
-    forEachSearchNode(crossbar, fpga::CB_NODE_JOINT, last_joints & free_joints, [&](int joint)
+    if (links.joints != NodeMask{})
     {
-        sources |= crossbar.joint_src.get(joint).nodes;
-        return false;
-    });
-    forEachSearchNode(crossbar, fpga::CB_NODE_LOCAL, local_relays, [&](int local)
+        const auto free_joints = ~tile.cb.joint_busy.nodes;
+        const NodeMask first_joints = links.joints & free_joints;
+        NodeMask last_joints = first_joints;
+        first_joints.for_each_set_bit([&](int joint)
+        {
+            last_joints |= crossbar.joint_joint.get(joint).nodes;
+            return false;
+        });
+        (last_joints & free_joints).for_each_set_bit([&](int joint)
+        {
+            sources |= crossbar.joint_src.get(joint).nodes;
+            return false;
+        });
+    }
+    local_relays.for_each_set_bit([&](int local)
     {
         sources |= crossbar.local_src.get(local).nodes;
         return false;
@@ -455,7 +458,7 @@ static NodeMask shortGroundingSources(const fpga::Tile &tile, const ForwardSearc
 }
 // Collect direct SRCs and exits within the compact two-JOINT or one-LOCAL Grounding path.
 // Called by hasFreeDstDepartureSrc() and mark_short_arrivals().
-// Each connected LOCAL or JOINT supplies a separate adjacency mask.
+// Each numeric LOCAL or JOINT supplies a separate adjacency mask in the same node space.
 
 bool hasFreeDstDepartureSrc(fpga::Tile &tile, int dst)
 {
@@ -466,7 +469,7 @@ bool hasFreeDstDepartureSrc(fpga::Tile &tile, int dst)
     const auto available_locals = links.locals == NodeMask{}
         ? NodeMask{} : links.locals & ~blockedTransitLocals(tile);
     const auto sources = shortGroundingSources(tile, links, available_locals);
-    return forEachSearchNode(crossbar, fpga::CB_NODE_SRC, sources, [&](int src)
+    return sources.for_each_set_bit([&](int src)
     {
         return !crossbar.dst_by_src.get(src).empty();
     });
@@ -1144,7 +1147,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             return;
         }
         const auto sources = shortGroundingSources(tile, links, available_locals);
-        forEachSearchNode(crossbar, fpga::CB_NODE_SRC, sources, [&](int src)
+        sources.for_each_set_bit([&](int src)
         {
             if (options.stopped())
                 return true;
