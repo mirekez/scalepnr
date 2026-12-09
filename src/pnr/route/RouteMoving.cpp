@@ -1566,7 +1566,7 @@ static bool shortTakeoffCanReachGrounding(const RouteDesign &router,
     });
 }
 // Check whether any placed Takeoff can reach a Grounding approach within the short JUMP limit.
-// Called by traceMovingConnection() before the held-sink detour pass.
+// Called by traceMovingConnection() and driverMoving() before bounded held-sink proofs.
 // Each driver and sink Crossbar pair has its own coordinate difference.
 
 static bool placedTakeoffHasSevenTileExit(const FixedDriverTakeoff &driver, Coord sink)
@@ -1600,7 +1600,8 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const BackwardTakeoffCancel &stop, PlacedTakeoffArrivalPass pass,
     size_t full_suffix_hops = initial_moving_placement_hops - 1,
     size_t full_suffix_states = full_search_states_per_hop / 2,
-    size_t ingress_states = full_search_states_per_hop)
+    size_t ingress_states = full_search_states_per_hop,
+    bool *wider_landing_seen = nullptr)
 {
     if (!remaining)
         return {};
@@ -1617,6 +1618,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const bool full_corridor = pass == PlacedTakeoffArrivalPass::in_corridor || wider_corridor;
     const RouteOvershoot corridor{
         .tiles = wider_pass ? held_route_overshoot_tiles : route_overshoot_tiles,
+        .wider_landing_seen = wider_landing_seen,
         .bound_local_grounding = full_corridor};
     auto &device = Device::current();
     for (size_t source_index = 0; source_index < starts.size() && !stop(); ++source_index)
@@ -1634,9 +1636,9 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
             {
                 if (!arrival.tile || !arrival.tile->cb_type ||
                     arrival.tile->cb.dst_busy.nodes.testBit(arrival.dst_node) ||
+                    corridor.rejects(source->coord, source->coord, arrival.tile->coord, target.coord) ||
                     (!full_corridor &&
-                     jumpOvershootsTarget(source->coord, arrival.tile->coord, target.coord) != wider_first_jump) ||
-                    corridor.rejects(source->coord, source->coord, arrival.tile->coord, target.coord))
+                     jumpOvershootsTarget(source->coord, arrival.tile->coord, target.coord) != wider_first_jump))
                     continue;
                 if (!arrivals.emplace(std::pair{arrival.tile, arrival.dst_node}, takeoffs.size()).second)
                     continue;
@@ -9879,11 +9881,22 @@ static std::vector<Wire> groundLocalTrunk(Tile &crossbar, Tile &resource,
 
 enum class TrunkSinkSearch { nearby, driver_crossbar, free_current_tile };
 
+// Carry the existing Takeoff search into a nearby sink packing check.
+// Used by moveTrunkSink() during the shallow driver-placement pass.
+struct PlacedDriverTrunkProof
+{
+    const RouteStartNodes &starts;
+    BackwardResolveIndex &index;
+    size_t &work_left;
+    BackwardTakeoffRoute &route;
+};
+
 // Place a sink with usable Grounding and retain its displaced outputs for the accepted placement.
 // Called by RouteDesign::routeWithDriverMoving() and RouteDesign::driverMoving().
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                          RouteDesign::TrunkSinkMove &sink_move,
-                         TrunkSinkSearch search = TrunkSinkSearch::nearby);
+                         TrunkSinkSearch search = TrunkSinkSearch::nearby,
+                         const PlacedDriverTrunkProof *proof = nullptr);
 
 // Route an unfinished trunk with Moving enabled and finish its displaced routes.
 // Called by RouteDesign::moveUnfinishedDestinationImpl(),
@@ -10218,11 +10231,9 @@ static bool visitTrunkGrounding(
 // Called by RouteDesign::driverMoving() and moveTrunkSink().
 // Entries with the same DST can use different JOINTs and owners.
 
-// Visit nearby resource Tiles in square spiral order, starting at the old sink.
-// Called by moveTrunkSink().
-// Successive rings must visit distinct Tiles in the intended placement search order.
 static bool visitTrunkSinkTiles(
-    fpga::Device &device, Coord center, const std::function<bool(Tile &)> &visit)
+    fpga::Device &device, Coord center, const std::function<bool(Tile &)> &visit,
+    int max_radius)
 {
     const auto at = [&](Coord coord)
     {
@@ -10231,8 +10242,8 @@ static bool visitTrunkSinkTiles(
     };
     if (at(center))
         return true;
-    const int radius = std::max({center.x, center.y, device.size_width - 1 - center.x,
-                                device.size_height - 1 - center.y});
+    const int radius = std::min(max_radius, std::max({center.x, center.y,
+        device.size_width - 1 - center.x, device.size_height - 1 - center.y}));
     for (int ring = 1; ring <= radius; ++ring)
     {
         for (int y = -ring + 1; y <= ring; ++y)
@@ -10251,9 +10262,46 @@ static bool visitTrunkSinkTiles(
 
     return false;
 }
+// Visit resource Tiles in square spiral order up to the caller's distance limit.
+// Called by moveTrunkSink() for nearby sink packing.
+// Each side of a ring visits a distinct set of candidate resource Tiles.
+
+static PlacementGroundingNodes trunkRouteNodesOnTile(std::span<const Wire> route, Coord tile)
+{
+    PlacementGroundingNodes nodes;
+    for (const auto &wire : route)
+    {
+        if (wire.type == Wire::WIRE_ROUTE_EDGE)
+        {
+            if (wire.from == tile && wire.from_node_type >= CB_NODE_LOCAL && wire.from_node_type <= CB_NODE_DST)
+                nodes[wire.from_node_type].setBit(wire.from_node);
+            if (wire.to == tile && wire.to_node_type >= CB_NODE_LOCAL && wire.to_node_type <= CB_NODE_DST)
+                nodes[wire.to_node_type].setBit(wire.to_node);
+        }
+        else if (wire.type == Wire::WIRE_CROSSBAR)
+        {
+            if (wire.from == tile)
+            {
+                nodes[wire.pos == ROUTE_POS_SOURCE ? CB_NODE_LOCAL : CB_NODE_DST].setBit(wire.local);
+                nodes[CB_NODE_JOINT].setBit(wire.joint);
+                nodes[CB_NODE_JOINT].setBit(wire.joint2);
+                nodes[CB_NODE_SRC].setBit(wire.jump);
+            }
+            if (wire.to == tile)
+                nodes[CB_NODE_DST].setBit(wire.dst);
+        }
+        else if (wire.type == Wire::WIRE_TILE_PIN && wire.from == tile)
+            nodes[CB_NODE_LOCAL].setBit(wire.local);
+    }
+    return nodes;
+}
+// Collect the nodes a proved trunk uses on the candidate sink Crossbar.
+// Called by moveTrunkSink() to check the rest of the candidate's inputs.
+// Compact JUMPs and typed edges encode their node use on different Tiles.
 
 static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
-                         RouteDesign::TrunkSinkMove &sink_move, TrunkSinkSearch search)
+                         RouteDesign::TrunkSinkMove &sink_move, TrunkSinkSearch search,
+                         const PlacedDriverTrunkProof *proof)
 {
     auto *old = task.to->tile.peer;
     auto cluster = strictMoveCluster(task.to);
@@ -10289,9 +10337,15 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
     }
 
     size_t typed_grounding_budget = moving_trace_budget;
+    const BackwardTakeoffCancel stop_proof = [&]
+    {
+        return router.routeStageSearchCancelled() || (proof && !proof->work_left);
+    };
+    // Stop the early sink check when its shared proof allowance runs out.
+    // Called by the spiral, packing check and backward Takeoff proof.
     const auto probe_sink_tile = [&](Tile &candidate)
     {
-        if (router.routeStageSearchCancelled())
+        if (stop_proof())
             return true;
         if (!candidate.tile_type || candidate.tile_type->elements.empty())
             return false;
@@ -10307,6 +10361,8 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
 
             for (Tile *target : routeTileCandidates(*task.to, task.to_port, false))
             {
+                if (stop_proof())
+                    return false;
                 if (!target || !target->cb_type || (local_grounding_only && target != driver_crossbar))
                     continue;
                 const NodeMask pins = routeTileInputNodes(*target, *task.to, task.to_port);
@@ -10314,6 +10370,24 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
                 if (pins != NodeMask{} && !local_grounding_only &&
                     !placementInputsCanGround(router, candidate, placements, *target, nullptr, &task))
                     continue;
+                if (proof)
+                {
+                    if (pins == NodeMask{})
+                        continue;
+                    const NodeMask reserved = fpga::packedInputJointReservations(*target, task.to, task.to_port);
+                    auto route = tracePlacedTakeoffArrivals(proof->starts, *target, pins, reserved,
+                        proof->index, proof->work_left, stop_proof, PlacedTakeoffArrivalPass::in_corridor,
+                        2 * initial_moving_placement_hops);
+                    if (!route.success)
+                        continue;
+                    const auto used = trunkRouteNodesOnTile(route.fragments, target->coord);
+                    if (!placementInputsCanGround(router, candidate, placements, *target, &used, &task))
+                        continue;
+                    proof->route = std::move(route);
+                    selected = &candidate;
+                    return true;
+                }
+
                 const auto compatible_ingress = [&](const BackwardTerminalIngress &ingress)
                 {
                     PlacementGroundingNodes used;
@@ -10383,7 +10457,8 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
     // Preview legal sink positions and require local or inter-Tile Grounding according to the pass.
     // Called by moveTrunkSink() for the current resource Tile or by visitTrunkSinkTiles().
     if (search == TrunkSinkSearch::nearby)
-        visitTrunkSinkTiles(device, sink_move.origin, probe_sink_tile);
+        visitTrunkSinkTiles(device, sink_move.origin, probe_sink_tile,
+            proof ? ROUTE_DIRECTION_SWITCH_DISTANCE : std::numeric_limits<int>::max());
     else
         probe_sink_tile(*old);
     for (const auto &placement : original)
@@ -10456,7 +10531,7 @@ static bool moveTrunkSink(RouteDesign &router, RouteDesign::RouteTask &task,
              selected->coord.x, selected->coord.y, task.to->pos);
     return true;
 }
-// Place a sink with usable Grounding and preserve the displaced routes for reconnection.
+// Place a sink with usable Grounding or a proved trunk and preserve the displaced routes for reconnection.
 // Called by RouteDesign::routeWithDriverMoving() and RouteDesign::driverMoving().
 
 static std::vector<Wire> groundLocalTrunk(Tile &crossbar, Tile &resource,
@@ -10689,6 +10764,8 @@ bool RouteDesign::driverMoving(
     const bool retrying_parent_placement = !recursive_input_failure.empty();
     const bool can_move_sink = allow_sink_move && !active_driver && !retrying_parent_placement;
     bool rejected_grounding_scan_exhausted = false;
+    bool nearby_trunk_proof_tried = false;
+    BackwardTakeoffRoute nearby_trunk;
     const size_t occupied_takeoff_allowance = route_preemption_enabled
         ? moving_trace_budget : 0;
     size_t held_takeoff_work_left = moving_trace_budget + occupied_takeoff_allowance;
@@ -11760,8 +11837,9 @@ bool RouteDesign::driverMoving(
                     return starts;
                 };
                 // Collect the mapped driver LOCALs for reverse traces to exact first arrivals.
-                // Called by both placed first-arrival probes in search_trunk().
+                // Called by the fixed-driver and nearby-sink proofs in search_trunk().
                 // Each mapped Crossbar can contribute a different set of outputs.
+                bool retry_remote_held_arrivals = false;
                 // A held input can reach its existing driver through an exact first
                 // arrival even when other nearby joins obscure this short path.
                 if (can_probe_mapped_driver && !can_move_sink && placed_takeoffs.size() == 1 &&
@@ -11771,19 +11849,26 @@ bool RouteDesign::driverMoving(
                 {
                     const auto starts = mapped_output_starts();
                     const size_t before = free_scan_work;
+                    bool wider_held_landing_seen = false;
                     backward_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
-                        backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::short_in_corridor);
+                        backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::short_in_corridor,
+                        initial_moving_placement_hops - 1, full_search_states_per_hop / 2,
+                        full_search_states_per_hop, &wider_held_landing_seen);
                     proved_placed_takeoff = backward_route.success;
                     trunk_scan_limit_reached |= free_scan_work == 0;
                     if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
                         std::cout << std::format(
-                            "MOVING_TRUNK_PLACED_ARRIVALS net=\"{}\" states_used={} success={}\n",
-                            task.net_name, before - free_scan_work, backward_route.success);
-                    if (!backward_route.success && can_trace_free() &&
-                        withinSearchWindow(placed_takeoffs.front().tile->coord, target_tile->coord,
-                                           2 * ROUTE_DIRECTION_SWITCH_DISTANCE))
+                            "MOVING_TRUNK_PLACED_ARRIVALS net=\"{}\" states_used={} success={} wider_landing={}\n",
+                            task.net_name, before - free_scan_work, backward_route.success, wider_held_landing_seen);
+                    const bool nearby_held_driver = withinSearchWindow(placed_takeoffs.front().tile->coord,
+                        target_tile->coord, 2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
+                    const std::array target_crossbars{target_tile};
+                    retry_remote_held_arrivals = !nearby_held_driver && held_trunk_input &&
+                        wider_held_landing_seen && shortTakeoffCanReachGrounding(*this, starts, target_crossbars,
+                            initial_moving_placement_hops + 1);
+                    if (!backward_route.success && can_trace_free() && nearby_held_driver)
                     {
-                        const size_t wider_work_before = free_scan_work;
+                        const size_t later_work_before = free_scan_work;
                         backward_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
                             backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::in_corridor,
                             initial_moving_placement_hops);
@@ -11791,7 +11876,7 @@ bool RouteDesign::driverMoving(
                         trunk_scan_limit_reached |= free_scan_work == 0;
                         rememberFailureDecision(std::format(
                             "CONNECTION_END phase=source_ordinary_held_arrivals net=\"{}\" states_used={} success={}",
-                            task.net_name, wider_work_before - free_scan_work, backward_route.success));
+                            task.net_name, later_work_before - free_scan_work, backward_route.success));
                     }
                 }
                 if (fixed_placement && !retracing_free_placement && !can_move_sink &&
@@ -11914,6 +11999,49 @@ bool RouteDesign::driverMoving(
                         (!fixed_driver || fixed_placement))
                         backward_route = run_backward(blocked_current, nullptr, false, false,
                             full_search_states_per_hop);
+                    if (retry_remote_held_arrivals && !backward_route.success && can_trace_free())
+                    {
+                        retry_remote_held_arrivals = false;
+                        const auto starts = mapped_output_starts();
+                        const size_t before = free_scan_work;
+                        auto wider_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
+                            backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::wider_corridor,
+                            initial_moving_placement_hops);
+                        proved_placed_takeoff = wider_route.success;
+                        if (wider_route.success)
+                            backward_route = std::move(wider_route);
+                        trunk_scan_limit_reached |= free_scan_work == 0;
+                        rememberFailureDecision(std::format(
+                            "CONNECTION_END phase=source_wider_held_arrivals net=\"{}\" states_used={} success={}",
+                            task.net_name, before - free_scan_work, proved_placed_takeoff));
+                    }
+
+                    if (!backward_route.success && check_free_sink_lane &&
+                        !fixed_placement && !fixed_driver && !nearby_trunk_proof_tried &&
+                        can_probe_mapped_driver && can_trace_free() &&
+                        backward_route.free_terminal_ingress && backward_route.expansion_limit_reached &&
+                        !backward_route.probe_calls)
+                    {
+                        nearby_trunk_proof_tried = true;
+                        const auto starts = mapped_output_starts();
+                        constexpr size_t nearby_proof_states =
+                            2 * initial_moving_placement_states + full_search_states_per_hop;
+                        const size_t allowance = std::min(free_scan_work, nearby_proof_states);
+                        size_t remaining = allowance;
+                        const PlacedDriverTrunkProof proof{starts, backward_index, remaining, nearby_trunk};
+                        const bool moved = moveTrunkSink(*this, task, sink_move, TrunkSinkSearch::nearby, &proof);
+                        free_scan_work -= allowance - remaining;
+                        rememberFailureDecision(std::format(
+                            "CONNECTION_END phase=source_nearby_sink_proof net=\"{}\" states_used={} success={}",
+                            task.net_name, allowance - remaining, moved));
+                        if (profile_source)
+                            PNR_LOG1("ROUT", "Moving Trunks nearby sink proof: net='{}' states={} success={}",
+                                     task.net_name, allowance - remaining, moved);
+                        if (moved)
+                            return true;
+                        nearby_trunk = {};
+                    }
+
                     // Reconnect a held sink from a nearby legal driver placement when a
                     // short route needs the wider corridor.
                     if (held_fanout_input && !fixed_placement && !fixed_driver &&
@@ -11948,15 +12076,16 @@ bool RouteDesign::driverMoving(
                         backward_route = run_backward(blocked_current);
                         backward_route.free_terminal_ingress |= short_free_ingress;
                     }
+                    return false;
                 };
-                // Check free driver placements and retrace the selected route inside its proved corridor.
+                // Check free driver placements or report a proved move to a nearby sink.
                 // Called before the general occupied scan or after a failed placed Grounding probe.
                 const bool check_placed_grounding = !fixed_placement && !held_placement &&
                     direct_wider_takeoff && route_preemption_enabled && occupied_scan_work &&
                     wider_placed_grounding_work && rejected_grounding_cuts.empty() &&
                     !backward_route.success && !stop_backward();
-                if (!check_placed_grounding)
-                    trace_free_placement();
+                if (!check_placed_grounding && trace_free_placement())
+                    return false;
                 held_takeoff_work_left += occupied_takeoff_reserve;
                 // Bound route refinement after the fixed driver already has a complete path.
                 if (fixed_placement &&
@@ -12138,8 +12267,8 @@ bool RouteDesign::driverMoving(
                                 wider_placed_grounding_work && occupied_scan_work && !stop_backward())
                                 scan_placed_groundings(wider_placed_grounding_work);
                             proved_placed_takeoff = backward_route.success && backward_route.used_fixed_takeoff;
-                            if (!backward_route.success)
-                                trace_free_placement();
+                            if (!backward_route.success && trace_free_placement())
+                                return false;
                         }
 
                         if (!backward_route.success && check_free_sink_lane &&
@@ -12355,11 +12484,25 @@ bool RouteDesign::driverMoving(
         // Called by driverMoving() before installing a candidate and again at its fixed position.
         const bool probe_same_tile_sink = fixed_cluster_member && can_move_sink &&
                                           old_tile == task.to->tile.peer;
-        if (probe_same_tile_sink && !search_trunk(false, {}, true) &&
-            moveTrunkSink(*this, task, sink_move, TrunkSinkSearch::driver_crossbar))
-            continue;
-        if (!backward_route.success)
-            search_trunk(false);
+        if (nearby_trunk.success)
+        {
+            backward_route = std::exchange(nearby_trunk, {});
+            selected_resource = old_tile;
+            selected_pos = old_pos;
+            for (rtl::Inst *member : cluster)
+                selected_placements.push_back({member, member->pos});
+            proved_placed_takeoff = true;
+        }
+        else
+        {
+            if (probe_same_tile_sink && !search_trunk(false, {}, true) &&
+                moveTrunkSink(*this, task, sink_move, TrunkSinkSearch::driver_crossbar))
+                continue;
+            if (!backward_route.success)
+                search_trunk(false);
+            if (sink_placement != std::pair{task.to->tile.peer, task.to->pos})
+                continue;
+        }
         if (!backward_route.success && skipped_occupied_grounding && !routeStageSearchCancelled())
         {
             if (moveTrunkSink(*this, task, sink_move, TrunkSinkSearch::free_current_tile))
@@ -13294,7 +13437,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Prove routes from placed and relocated drivers within the connection deadline.
+// Prove routes from placed and relocated drivers, including a reachable nearby sink.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

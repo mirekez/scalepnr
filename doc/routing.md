@@ -61,6 +61,11 @@ Takeoff arrivals within seven Tiles of the driver-to-sink corridor. A later
 JUMP may need the wider bounds even when the first arrival fits within five
 Tiles. Allow up to eight suffix JUMPs and 1,000 states from the same Grounding
 allowance before tracing forward or moving the driver.
+For a remote input held by Moving Trunks, check longer first arrivals
+after the shallow driver placement scan fails and the earlier narrow
+proof saw a free predecessor outside its five-Tile corridor. Use the
+same free state allowance for the seven-Tile proof. Check whether the
+physical JUMP spans can cover the distance before retrying.
 A moved input trunk with a retained prefix can use remaining Forward work
 for the mapped Takeoff when retained Grounding reaches its limit. The same
 Forward allowance can try wider bounds after a narrow Takeoff sees a wider
@@ -1245,6 +1250,13 @@ starts.
    the first position with a legal packing and Grounding entry.
    Resume that sink scan if the placed driver's chosen Grounding needs a
    preemption whose replacement proof fails.
+   If the shallow reverse scan reaches its allowance without probing a
+   driver candidate, check nearby sink positions within five Tiles. Use
+   the placed driver's first Takeoff arrivals to prove the complete trunk
+   and check compatible Grounding for the other packed inputs. Share up
+   to 10,000 states across the positions. Place a sink only after that
+   proof succeeds, then use the proved route. If the search finds no such
+   position, continue the driver trace from the original sink.
    Trace backward from the mapped input through the numeric incoming index. Prioritize the angle toward the old source, then shorter hops within
    the same direction. Use existing numeric mappings, not wire-name lookups.
    A rejected packing location does not reject the routing node: continue

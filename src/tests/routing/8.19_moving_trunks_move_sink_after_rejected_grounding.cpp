@@ -5,7 +5,7 @@
 namespace routing_engines
 {
 
-void case819()
+static void checkRejectedGrounding()
 {
     using namespace fpga;
     Mesh mesh;
@@ -49,6 +49,65 @@ void case819()
     mesh.audit();
 }
 // Move a trunk sink past a rejected replacement proof at the placed driver's first Grounding.
+// Called by case819().
+
+static void checkNearbySinkBeforeDeepDriverSearch()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh;
+    constexpr Coord source{1, 1}, old_sink{8, 8}, next_sink{8, 9}, unconnected_sink{9, 8};
+    constexpr int lane_base = 80, lanes = 12;
+    auto &driver = mesh.cell(source, "driver", {{"O", true}}, true);
+    auto &sink = mesh.cell(old_sink, "sink", {{"I0", false}}, true);
+    mesh.packable(next_sink);
+    auto &net = mesh.net(driver, "O", sink, "I0", "nearby_sink");
+    auto task = mesh.task(net, driver, sink);
+    const auto expected = mesh.line({source, {2, 2}, {3, 3}, {4, 4}, {5, 5},
+                                     {6, 6}, {7, 7}, {7, 8}, next_sink});
+    mesh.packable(unconnected_sink);
+    const auto unconnected = mesh.jump({9, 7}, unconnected_sink, lane_base, landing_node);
+    mesh.arc(unconnected_sink, CB_NODE_DST, unconnected.dst, CB_NODE_LOCAL, input_local);
+
+    const auto final_jump = mesh.jump({8, 7}, old_sink, lane_base, landing_node);
+    mesh.arc(old_sink, CB_NODE_DST, landing_node, CB_NODE_LOCAL, input_local);
+    for (int lane = 0; lane < lanes; ++lane)
+    {
+        mesh.arc({8, 7}, CB_NODE_DST, lane_base + lane, CB_NODE_SRC, final_jump.jump);
+        for (int y = 1; y < 7; ++y)
+        {
+            const auto edge = mesh.jump({8, y}, {8, y + 1}, lane_base, lane_base + lane, lane);
+            for (int predecessor = 1; predecessor < lanes; ++predecessor)
+                mesh.arc({8, y}, CB_NODE_DST, lane_base + predecessor, CB_NODE_SRC, edge.jump);
+        }
+    }
+    mesh.finalize();
+
+    const auto before = work(Engine::moving_trunk);
+    std::string reason;
+    require(mesh.router.moveUnfinishedTrunk(task, nullptr, &reason), reason);
+    const auto states = work(Engine::moving_trunk) - before;
+    require(driver.coord == source && sink.coord == next_sink, "Moving did not use the reachable sink");
+    require(states < 2 * initial_moving_placement_states,
+            "Moving used its deep driver scan before trying the nearby sink: " + std::to_string(states));
+    require(std::ranges::any_of(mesh.router.failure_decisions, [](const auto &decision)
+    {
+        return decision.contains("phase=source_nearby_sink_proof") &&
+               decision.contains("success=true");
+    }), "Moving did not trace the new Grounding back to a mapped driver's first arrival");
+    expectPath(mesh.route(task), expected);
+    require(mesh.router.pending_route_todo.empty(), "Moving left unfinished routing");
+    mesh.audit();
+}
+// Prove the reachable nearby sink before expending the deep driver search.
+// Called by case819() with a dense reverse component and an unconnected sink candidate.
+
+void case819()
+{
+    checkRejectedGrounding();
+    checkNearbySinkBeforeDeepDriverSearch();
+}
+// Check the two reasons Moving Trunks can use a nearby sink.
 // Called by runRoutingEngineRegression() for 8.19_moving_trunks_move_sink_after_rejected_grounding.
 
 } // namespace routing_engines
