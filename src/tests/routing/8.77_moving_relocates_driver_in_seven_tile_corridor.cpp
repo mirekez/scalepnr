@@ -18,7 +18,7 @@ void case877()
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = true;
-    router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
     router.moving_input_cells.insert(request.to);
     pnr::RouteDesign::MovingConnectionFailure enclosing_move;
     std::string reason;
@@ -32,7 +32,7 @@ void case877()
     require(router.route_stats.preempt_success == 0, "the free route displaced another connection");
     mesh.audit();
 }
-// Prove and retrace a four-JUMP held input whose only driver site needs seven Tiles of overshoot.
+// Reconnect a held Moving destinations input by retracing a driver placement within seven Tiles.
 // Called by runRoutingEngineRegression() for 8.77_moving_relocates_driver_in_seven_tile_corridor.
 
 } // namespace routing_engines

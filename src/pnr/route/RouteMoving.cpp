@@ -11106,7 +11106,8 @@ bool RouteDesign::driverMoving(
                 }
                 const auto trace_free_placement = [&]
                 {
-                    const bool held_sink = !can_move_sink &&
+                    const bool held_fanout_input = route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX &&
+                        !can_move_sink &&
                         moving_input_cells.contains(movingPlacementTarget(task.to));
                     constexpr size_t wider_placement_work = 2 * full_search_states_per_hop;
                     if (retracing_free_placement && placement_used_wider_corridor &&
@@ -11119,7 +11120,7 @@ bool RouteDesign::driverMoving(
                             full_search_states_per_hop);
                     // Reconnect a held sink from a nearby legal driver placement when a
                     // short route needs the wider corridor.
-                    if (held_sink && !fixed_placement && !fixed_driver &&
+                    if (held_fanout_input && !fixed_placement && !fixed_driver &&
                         !backward_route.success && can_trace_free())
                     {
                         const bool found_ingress = backward_route.free_terminal_ingress;

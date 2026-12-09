@@ -201,8 +201,9 @@ for the active connection.
   Continue the active trace if that suffix cannot be joined to the driver.
   This probe uses the ordinary five-Tile corridor and up to 2,000 states
   from the free placement scan's allowance.
-  When a held sink needs its driver relocated, try up to eight JUMPs
-  within seven Tiles of overshoot after the initial free placement scan.
+  When Moving destinations holds a sink whose input needs a relocated
+  driver, try up to eight JUMPs within seven Tiles of overshoot after
+  the initial free placement scan.
   Use up to 4,000 states from the same scan allowance.
   Limit candidate placements with those bounds and retrace the selected
   free route within the same corridor and the proved JUMP count.
