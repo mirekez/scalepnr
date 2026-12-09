@@ -24,6 +24,8 @@ Then for both Win&Lin:
  - conda create -p ./.conda; source activate base; conda activate ./.conda; conda env update --file requirements.yaml
  - mkdir build; cd build; cmake -DCMAKE_BUILD_TYPE=Debug -G "Unix Makefiles" ..; make
 
+All CMake build configurations compile the router, tests, and bundled libraries with `-O2`. The Debug configuration also includes debug symbols.
+
 ## License
 
 This software is distributed under GPLv3, except libraries in the folder libs/ which have their own Open-source licenses.

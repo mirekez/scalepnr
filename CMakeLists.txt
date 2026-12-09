@@ -38,24 +38,26 @@ project(
   VERSION 1.0
   LANGUAGES C CXX)
 
-# Keep the compiler's configuration defaults and older build caches from
-# selecting a different optimization level for any target in this build.
-set(scalepnr_build_configurations
-    Debug Release RelWithDebInfo MinSizeRel ${CMAKE_BUILD_TYPE} ${CMAKE_CONFIGURATION_TYPES})
-list(REMOVE_DUPLICATES scalepnr_build_configurations)
+# Use the same optimization level for the router, tests, and bundled libraries.
+# Compiler defaults and existing build caches can supply competing configuration flags.
+set(optimization_configurations Debug Release RelWithDebInfo MinSizeRel
+    ${CMAKE_BUILD_TYPE} ${CMAKE_CONFIGURATION_TYPES})
+list(REMOVE_DUPLICATES optimization_configurations)
+set(optimization_flag "(^|[ \t])-O([0-9]+|fast|g|s|z)?([ \t]|$)")
 foreach(language IN ITEMS C CXX)
     set(flag_variables CMAKE_${language}_FLAGS)
-    foreach(configuration IN LISTS scalepnr_build_configurations)
+    foreach(configuration IN LISTS optimization_configurations)
         string(TOUPPER "${configuration}" configuration_upper)
         list(APPEND flag_variables CMAKE_${language}_FLAGS_${configuration_upper})
     endforeach()
-    foreach(flags IN LISTS flag_variables)
-        string(REGEX REPLACE "(^|[ \t])(-O([0-9]+|fast|g|s|z)?[ \t]+)+" "\\1"
-            ${flags} "${${flags}} ")
-        string(STRIP "${${flags}}" ${flags})
+    foreach(flag_variable IN LISTS flag_variables)
+        while("${${flag_variable}}" MATCHES "${optimization_flag}")
+            string(REGEX REPLACE "${optimization_flag}" " " ${flag_variable} "${${flag_variable}}")
+        endwhile()
+        string(STRIP "${${flag_variable}}" ${flag_variable})
     endforeach()
+    string(APPEND CMAKE_${language}_FLAGS " -O2")
 endforeach()
-add_compile_options(-O2)
 
 set(SCALEPNR_PNR_RUN_CELLS 1000 CACHE STRING "Target newly admitted cells per complete PnR run")
 if(NOT SCALEPNR_PNR_RUN_CELLS MATCHES "^[1-9][0-9]*$")
