@@ -10630,6 +10630,20 @@ bool RouteDesign::driverMoving(
                 held_takeoff_work_left -= occupied_takeoff_reserve;
                 const bool can_probe_mapped_driver = !fixed_placement &&
                     !placed_takeoffs.empty() && can_trace_free();
+                const auto mapped_output_starts = [&]
+                {
+                    RouteStartNodes starts;
+                    for (const auto &driver : placed_takeoffs)
+                        driver.output_locals.for_each_set_bit([&](int local)
+                        {
+                            starts.emplace_back(driver.tile, local, CB_NODE_LOCAL);
+                            return false;
+                        });
+                    return starts;
+                };
+                // Collect the mapped driver LOCALs for reverse traces to exact first arrivals.
+                // Called by both placed first-arrival probes in search_trunk().
+                // Each mapped Crossbar can contribute a different set of outputs.
                 // A held input can reach its existing driver through an exact first
                 // arrival even when other nearby joins obscure this short path.
                 if (can_probe_mapped_driver && !can_move_sink && placed_takeoffs.size() == 1 &&
@@ -10637,13 +10651,7 @@ bool RouteDesign::driverMoving(
                     !withinSearchWindow(placed_takeoffs.front().tile->coord, target_tile->coord,
                                         ROUTE_DIRECTION_SWITCH_DISTANCE))
                 {
-                    const auto &driver = placed_takeoffs.front();
-                    RouteStartNodes starts;
-                    driver.output_locals.for_each_set_bit([&](int local)
-                    {
-                        starts.emplace_back(driver.tile, local, CB_NODE_LOCAL);
-                        return false;
-                    });
+                    const auto starts = mapped_output_starts();
                     const size_t before = free_scan_work;
                     backward_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
                         backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::short_in_corridor);
@@ -10697,6 +10705,25 @@ bool RouteDesign::driverMoving(
                             backward_route = run_backward({}, nullptr, false, false,
                                                           ingress_limit, true, wider_work_left, true);
                             backward_route.free_terminal_ingress |= free_ingress;
+                            wider_work_left -= backward_route.expansions_used;
+                        }
+                        if (backward_route.success && direct_wider_takeoff && wider_work_left &&
+                            can_trace_free() &&
+                            std::ranges::count_if(backward_route.fragments, [](const Wire &wire)
+                            {
+                                return (wire.type == Wire::WIRE_CROSSBAR && wire.jump >= 0) ||
+                                    (wire.type == Wire::WIRE_ROUTE_EDGE && wire.from_node_type == CB_NODE_SRC &&
+                                     wire.to_node_type == CB_NODE_DST);
+                            }) > static_cast<std::ptrdiff_t>(initial_moving_placement_hops))
+                        {
+                            const auto starts = mapped_output_starts();
+                            const size_t allowance = std::min(wider_work_left, free_scan_work);
+                            size_t remaining = allowance;
+                            auto direct = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
+                                backward_index, remaining, stop_backward, PlacedTakeoffArrivalPass::wider_first_jump);
+                            free_scan_work -= allowance - remaining;
+                            if (direct.success)
+                                backward_route = std::move(direct);
                         }
                         // Check a one-JUMP relocation before deepening a known free placed Takeoff.
                         if (!fixed_driver && direct_wider_takeoff && !backward_route.success &&
@@ -11967,7 +11994,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Route a placed or relocated driver and check the connection deadline through placement changes.
+// Prove routes from placed and relocated drivers within the connection deadline.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.

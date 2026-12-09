@@ -4830,7 +4830,8 @@ static ReplacementEndpoint replacementStart(const Wire &previous)
 
 static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
                                     std::span<const RouteCutNode> cuts,
-                                    std::span<const RouteCutNode> released)
+                                    std::span<const RouteCutNode> released,
+                                    const RouteNodeMasks *reserved = nullptr)
 {
     auto &binding = victim.net->routes[victim.binding_index];
     const auto *original = fpga::routeBindingStorage(binding);
@@ -4845,6 +4846,9 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
     for (const auto &node : released)
         if (node.tile == tile.coord)
             occupied[node.type].clearBit(node.node);
+    if (reserved)
+        for (const auto kind : {CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST})
+            occupied[kind] |= (*reserved)[kind];
     for (const auto &node : cuts)
         if (node.tile == tile.coord)
             cut_nodes[node.type].setBit(node.node);
@@ -4892,8 +4896,8 @@ static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
     seen[CB_NODE_LOCAL].setBit(pin);
     return visit(visit, CB_NODE_LOCAL, pin);
 }
-// Reject a single victim's disconnected terminal before considering the requester's transit path.
-// Called by preemptGroundingTerminal() for an occupied Grounding preview at the victim's input Crossbar.
+// Reject a disconnected victim input using the proposed releases and any proved requester leases.
+// Called by preemptGroundingTerminal() and replacePreemptionVictims() for a cut at the victim's input Crossbar.
 
 static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
 {
@@ -5042,9 +5046,20 @@ static bool replacePreemptionVictims(RouteDesign &router,
 
         const size_t keep = retained_sizes[index];
         const auto first = replacementStart(original[keep - 1]);
+        const bool has_original_sink = fpga::isRouteComplete(original);
         const auto prove_pin = [&](const Wire &pin) -> bool
         {
             const ReplacementEndpoint last{pin.from, CB_NODE_LOCAL, pin.local};
+            if (victims.size() == 1 && has_original_sink &&
+                std::ranges::any_of(cuts, [&](const auto &cut) { return cut.tile == last.tile; }))
+            {
+                auto *terminal = Device::current().getTile(last.tile.x, last.tile.y);
+                const auto taken = reserved.find(last.tile);
+                if (terminal && terminal->cb_type &&
+                    !replacementMayEnterSink(*terminal, victim, cuts, released_nodes,
+                        taken == reserved.end() ? nullptr : &taken->second))
+                    return false;
+            }
             if (diagnose)
             {
                 PNR_LOG1("ROUT", "PREEMPTION_VICTIM_BEGIN route='{}' retained={} "
@@ -5341,9 +5356,9 @@ static bool replacePreemptionVictims(RouteDesign &router,
             proved.push_back(std::move(proof));
             return true;
         };
-        // Prove a complete path to one valid endpoint pin while keeping the original leases.
+        // Check local Grounding and prove a complete path while keeping the original leases.
         // Called for the old endpoint of a complete route and each pin of a relocated sink.
-        if (fpga::isRouteComplete(original))
+        if (has_original_sink)
         {
             if (!prove_pin(original.back()))
                 return false;

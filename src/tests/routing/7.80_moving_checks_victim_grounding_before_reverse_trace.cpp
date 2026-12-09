@@ -60,7 +60,13 @@ void checkVictimGrounding(bool alternative)
     router.fanout_preemption_enabled = router.route_preemption_enabled = true;
     router.route_progress_stage = pnr::route_detail::MOVING_DESTINATIONS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
+    const std::vector<fpga::RouteCutNode> cuts{{sink, CB_NODE_JOINT, contested}};
     const auto before = work(Engine::preemption_replacement);
+    require(pnr::provePreemptionReplacements(router, cuts, requester, false) == alternative,
+            "the complete requester proof made the wrong decision for the owner input");
+    if (!alternative)
+        require(work(Engine::preemption_replacement) == before,
+                "the complete requester proof traced to a disconnected victim input");
     const bool connected = pnr::route_detail::traceMovingConnection(router, request, true,
         pnr::route_detail::MovingForwardProbe::protected_endpoint);
     require(connected == alternative, "Grounding preview made the wrong decision for the owner input");
