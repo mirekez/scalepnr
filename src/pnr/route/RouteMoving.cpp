@@ -1609,7 +1609,8 @@ enum class PlacedTakeoffArrivalPass { short_in_corridor, wider_first_jump };
 static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const RouteStartNodes &starts, Tile &target, const NodeMask &available_pins,
     const NodeMask &reserved, BackwardResolveIndex &index, size_t &remaining,
-    const BackwardTakeoffCancel &stop, PlacedTakeoffArrivalPass pass)
+    const BackwardTakeoffCancel &stop, PlacedTakeoffArrivalPass pass,
+    size_t wider_suffix_hops = initial_moving_placement_hops - 1)
 {
     if (!remaining)
         return {};
@@ -1696,7 +1697,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     backward.accept_route = &accept_suffix;
     const size_t phase_limit = wider_first_jump ? full_search_states_per_hop / 2 : full_search_states_per_hop;
     const size_t work_limit = std::min(remaining, phase_limit);
-    const size_t suffix_hops = wider_first_jump ? initial_moving_placement_hops - 1 : 3;
+    const size_t suffix_hops = wider_first_jump ? wider_suffix_hops : 3;
     size_t work_left = work_limit;
     backward.moving_work_left = &work_left;
     backward.max_expansions = std::min(work_limit, route_detail::fixed_trace_budget / 4);
@@ -3330,6 +3331,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     {
         may_reach_start,
         retained_disconnected,
+        forward_disconnected,
         disconnected,
     };
     enum class GroundingLinks { jumps, dedicated_local, remote_local };
@@ -3370,6 +3372,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         RouteSearchBudget budget{"placedGroundingComponent"};
         bool source_reachable = false;
         bool has_physical_predecessor = false;
+        bool has_external_local = false;
         std::string_view component_end = "exhausted";
         Coord component_tile{-1, -1};
         int component_node = -1;
@@ -3423,8 +3426,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     const bool outside = !corridor.contains(at);
                     // A Forward Grounding join bounds both ends of every
                     // resolved connection, including dedicated LOCALs.
-                    if (forward_only && outside)
+                    if (outside && (forward_only || held_source))
+                    {
+                        has_external_local |= !forward_only && previous != CB_NODE_SRC;
                         return;
+                    }
                     auto previous_links = links;
                     if (previous == CB_NODE_SRC)
                     {
@@ -3450,7 +3456,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 });
             return reachable;
         };
-        // Check free predecessors around the sink's packed JOINT reservations and stop at a start or a limit.
+        // Check free predecessors and remember remote LOCALs that only the backward search can try.
         // Called recursively and for each input LOCAL below.
 
         const bool reachable_or_incomplete = std::ranges::any_of(targets, [&](Tile *tile)
@@ -3483,7 +3489,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             connection_event(std::format(
                 "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding net=\"{}\" expanded={}",
                 task.net_name, visited.size()));
-            return PlacedGrounding::disconnected;
+            return has_external_local ? PlacedGrounding::forward_disconnected : PlacedGrounding::disconnected;
         }
         connection_event(std::format(
             "CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding net=\"{}\" anchors={} expanded={}",
@@ -3495,7 +3501,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             task.net_name));
         return PlacedGrounding::disconnected;
     };
-    // Check the sink's Grounding component and detect when a Takeoff must enter it directly.
+    // Check free reachability, distinguishing a disconnected Forward Takeoff from a possible backward route.
     // Called before the retained Fanout trace and before a separate Takeoff from a mapped output.
 
     const auto gather_source_starts = [&]
@@ -3538,6 +3544,28 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     };
     // Find live driver LOCALs for a legal in-place Takeoff once for this connection.
     // Called by the immediate Fanout probe and the later driver trace in traceMovingConnection().
+
+    const auto mapped_driver_crossbar = [&]() -> Tile *
+    {
+        if (source_starts.empty())
+            return nullptr;
+        auto *tile = std::get<0>(source_starts.front());
+        return std::ranges::all_of(source_starts, [&](const auto &start)
+        {
+            return std::get<0>(start) == tile;
+        }) ? tile : nullptr;
+    };
+    // Find the unique mapped driver Crossbar even when it offers several output LOCALs.
+    // Called by the placed and held Takeoff proofs and the source component check.
+
+    const auto mapped_driver_is_remote = [&](const Tile *source)
+    {
+        return source && targets.size() == 1 &&
+               !withinSearchWindow(source->coord,
+                                   targets.front()->coord, ROUTE_DIRECTION_SWITCH_DISTANCE);
+    };
+    // Check whether the mapped driver and sink admit a bounded remote Backward proof.
+    // Called before trying the driver Takeoff and the held component check.
 
     const RouteStartNodes *result_starts = &anchors;
     const auto *result_prefixes = &prefixes;
@@ -3592,6 +3620,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Each output SRC can resolve to different Tiles and incoming DSTs.
     const bool immediate_moved_input = reconnecting_moved_input && !anchors.empty() &&
         std::ranges::any_of(source_starts, can_try_immediate_moved_input);
+    const bool try_driver_before_deep_retained = reconnecting_moved_input && !immediate_moved_input &&
+        !anchors.empty() && mapped_driver_is_remote(mapped_driver_crossbar());
     const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix || immediate_moved_input;
     const auto retained_phase = retained_landing_only ? "retained_landing" :
         probe_nearby_retained ? "retained_nearby" : "retained_tree";
@@ -3629,40 +3659,6 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Called when the retained free search fails in traceMovingConnection().
 
     TraceRouteForward result;
-    if (placed_grounding == PlacedGrounding::may_reach_start)
-        result = trace(retained_phase, anchors, prefixes,
-                       probe_nearby_retained || retained_landing_only);
-    else
-    {
-        result = trace(retained_phase, anchors, prefixes, true);
-        if (!result.success && !result.cancelled)
-            try_occupied_retained_grounding(result);
-    }
-    if (retained_landing_only && !result.success)
-        return false;
-
-    const auto mapped_driver_crossbar = [&]() -> Tile *
-    {
-        if (source_starts.empty())
-            return nullptr;
-        auto *tile = std::get<0>(source_starts.front());
-        return std::ranges::all_of(source_starts, [&](const auto &start)
-        {
-            return std::get<0>(start) == tile;
-        }) ? tile : nullptr;
-    };
-    // Find the unique mapped driver Crossbar even when it offers several output LOCALs.
-    // Called by the placed and held Takeoff proofs and the source component check.
-
-    const auto mapped_driver_is_remote = [&](const Tile *source)
-    {
-        return source && targets.size() == 1 &&
-               !withinSearchWindow(source->coord,
-                                   targets.front()->coord, ROUTE_DIRECTION_SWITCH_DISTANCE);
-    };
-    // Check whether the mapped driver and sink admit a bounded remote Backward proof.
-    // Called before trying the driver Takeoff and the held component check.
-
     enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only, allow_nearby, wider_after_probe };
     bool wider_takeoff_untried = false;
     bool full_wider_fanout_takeoff_tried = false;
@@ -3728,14 +3724,29 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         auto route = backward.run(target, available_pins, source->coord, index, nullptr, nullptr,
                                   reserved, nullptr, hop_limit, ingress_limit);
         remaining += wider_work;
-        if (!route.success && wider_work && !stop_trace())
+        if (!route.success && !stop_trace())
         {
-            const size_t before = remaining;
-            route = tracePlacedTakeoffArrivals(source_starts, target, available_pins, reserved,
-                index, remaining, stop_trace, PlacedTakeoffArrivalPass::wider_first_jump);
-            connection_event(std::format(
-                "CONNECTION_END phase=source_wider_arrivals net=\"{}\" states_used={} success={}",
-                task.net_name, before - remaining, route.success));
+            const bool wider_short_trunk = short_trunk_probe &&
+                placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
+            const size_t available = wider_short_trunk
+                ? search_work - (allowance - remaining) : remaining;
+            if ((wider_work || wider_short_trunk) && available)
+            {
+                size_t wider_remaining = available;
+                const size_t suffix_hops = wider_short_trunk ? initial_moving_placement_hops
+                    : initial_moving_placement_hops - 1;
+                route = tracePlacedTakeoffArrivals(source_starts, target, available_pins, reserved,
+                    index, wider_remaining, stop_trace, PlacedTakeoffArrivalPass::wider_first_jump,
+                    suffix_hops);
+                const size_t used = available - wider_remaining;
+                if (wider_short_trunk)
+                    search_work -= used;
+                else
+                    remaining = wider_remaining;
+                connection_event(std::format(
+                    "CONNECTION_END phase=source_wider_arrivals net=\"{}\" states_used={} success={}",
+                    task.net_name, used, route.success));
+            }
         }
         const size_t wider_retry_allowance = remaining;
         const bool retry_with_overshoot = !short_trunk_probe && !route.success && wider_landing_seen &&
@@ -3767,10 +3778,35 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Called for held sinks, moved inputs, distant placed Trunks and before occupied Takeoff in traceMovingConnection().
     // Each mapped input LOCAL must be checked against its driver-specific packing reservation.
 
+    bool placed_takeoff_tried = false;
+    if (placed_grounding == PlacedGrounding::may_reach_start)
+    {
+        result = trace(try_driver_before_deep_retained ? "retained_nearby" : retained_phase, anchors, prefixes,
+                       try_driver_before_deep_retained || probe_nearby_retained || retained_landing_only);
+        if (try_driver_before_deep_retained && !result.success && !result.cancelled)
+        {
+            placed_takeoff_tried = true;
+            if (try_mapped_takeoff(docking_expansions))
+            {
+                result_starts = &source_starts;
+                result_prefixes = &source_prefixes;
+            }
+            else if (!probe_nearby_retained)
+                result = trace(retained_phase, anchors, prefixes, false, std::move(result));
+        }
+    }
+    else
+    {
+        result = trace(retained_phase, anchors, prefixes, true);
+        if (!result.success && !result.cancelled)
+            try_occupied_retained_grounding(result);
+    }
+    if (retained_landing_only && !result.success)
+        return false;
+
     bool source_nearby_tried = false;
     bool tried_held_remote_takeoff = false;
     size_t remote_grounding_work = 0;
-    bool placed_takeoff_tried = false;
     if (probe_nearby_retained && placed_grounding == PlacedGrounding::may_reach_start &&
         !result.success && !result.cancelled)
     {
@@ -4005,12 +4041,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Reaching a retained DST gives a branch a chance to route. A separate
         // free Takeoff from the driver cannot cross that DST's existing lease.
         const bool check_fanout_takeoff = probe_nearby_source && source_crossbar && !sink_held_by_parent;
-        const bool free_source_disconnected = placed_grounding == PlacedGrounding::disconnected ||
-            (((sink_held_by_parent && single_remote_connection) || check_fanout_takeoff) && docking_expansions &&
-             check_placed_grounding(source_crossbar, !single_remote_connection) ==
-                PlacedGrounding::disconnected);
+        const auto source_grounding = placed_grounding != PlacedGrounding::disconnected &&
+            ((sink_held_by_parent && single_remote_connection) || check_fanout_takeoff) && docking_expansions
+            ? check_placed_grounding(source_crossbar, !single_remote_connection) : placed_grounding;
+        const bool free_source_disconnected = source_grounding == PlacedGrounding::disconnected;
+        const bool free_forward_disconnected = free_source_disconnected ||
+            source_grounding == PlacedGrounding::forward_disconnected;
         // A spent retained search cannot cancel the driver's reserved occupied Takeoff.
-        if (free_source_disconnected)
+        if (free_forward_disconnected)
             result = {};
         // Check short detours only when the sink's Grounding range is within reach.
         constexpr int short_trunk_hops = 4;
@@ -4083,7 +4121,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
         const bool immediate_source_probe = immediate_source_only ||
             (reconnecting_moved_input && placed_grounding == PlacedGrounding::disconnected);
-        if (!result.success && (!free_source_disconnected || immediate_source_probe) &&
+        if (!result.success && (!free_forward_disconnected || immediate_source_probe) &&
             (!sink_held_by_parent || !router.routeStageSearchCancelled()))
             result = trace(immediate_source_probe ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_probe);
@@ -4183,7 +4221,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Complete a placed Moving connection through retained Grounding or the mapped driver's Takeoff.
+// Complete a placed Moving connection and check the mapped driver before deepening a moved input trace.
 // Called by traceMovingConnection() and traceMovingInputBeforeContinuation().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,

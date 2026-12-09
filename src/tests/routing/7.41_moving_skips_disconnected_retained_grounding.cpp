@@ -118,7 +118,17 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
     if (occupied_approach)
         require(routed && skipped, "Moving did not skip free tracing before proving the occupied Grounding");
     else if (remote == RemoteApproach::local_with_jump)
+    {
         require(!routed && !skipped, "the precheck discarded a physical arrival behind a remote LOCAL");
+        require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("CONNECTION_BEGIN phase=source_exit");
+        }), "the Forward Takeoff traced after its in-bounds component was exhausted");
+        require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("CONNECTION_END phase=source_backward");
+        }), "the Forward disconnection also suppressed the backward Takeoff");
+    }
     else
         require(!routed && skipped, compact_component ?
             "the retained trace did not skip the disconnected compact Grounding component" :
@@ -148,7 +158,7 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
             "Moving did not preserve the expected Grounding and Repair ownership");
     mesh.audit();
 }
-// Check disconnected Grounding with or without remote LOCAL or JUMP approaches, and a reachable occupied entry.
+// Check disconnected Grounding and keep remote LOCAL ingress available to the backward search.
 // Called by case741() for typed and compact disconnections and a Grounding preemption.
 
 void checkPackedGroundingReservation(bool reserve_joint)

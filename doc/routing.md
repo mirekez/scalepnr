@@ -47,6 +47,9 @@ When the placed Forward trace of a nearby moved input fails, or a moved
 input reaches an occupied path, check for a free backward Takeoff. Try up
 to four JUMPs in the five-Tile corridor, then retry within seven Tiles if
 the first check excluded an eligible landing. Share the Grounding allowance.
+A distant placed trunk can check wider first Takeoff arrivals after its
+short backward check. Allow up to eight suffix JUMPs and 1,000 states
+from the same Grounding allowance before tracing forward or moving the driver.
 A moved input trunk with a retained prefix can use remaining Forward work
 for the mapped Takeoff when retained Grounding reaches its limit. The same
 Forward allowance can try wider bounds after a narrow Takeoff sees a wider
@@ -528,6 +531,10 @@ with its reserved work before tracing deeper from retained branches.
 When the retained search finishes, its unused share stays available to the
 driver. This leaves more of the connection deadline for the sink move and
 for routing its affected inputs and outputs in the same recursive call.
+A moved input with one mapped Crossbar and a retained prefix first checks
+an immediate continuation. When its distant driver also maps to one
+Crossbar, a bounded backward search tries the placed Takeoff before
+deepening the retained trace. Both approaches share the Grounding allowance.
 A recursive input with a protected driver and a displaced output with a
 protected sink use the bounded
 placed forward allowance so the parent can try another placement. A bounded
@@ -1221,6 +1228,9 @@ available endpoints. A path made of JUMPs must also fit the widest allowed
 overshoot on each JUMP toward its mapped sink. A dedicated LOCAL can move
 the Crossbar where the reverse JUMP search starts. A JUMP behind a dedicated
 LOCAL outside the combined bounds can leave the precheck inconclusive.
+For a separate Takeoff from the placed driver, measure the component
+inside its corridor. A resolved LOCAL outside that corridor can keep the
+backward Takeoff eligible after the Forward Takeoff has been ruled out.
 After a retained branch fails,
 check a separate free Forward Takeoff within the mapped driver's corridor.
 Its search must reach the output LOCAL through free resources. Reaching a
