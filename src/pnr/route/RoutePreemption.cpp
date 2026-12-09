@@ -4498,22 +4498,28 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         distances.restrictToOrigin(first.tile, last.tile);
     auto &device = fpga::Device::current();
     const auto &index = router.docking_resolved_arcs;
-    if (max_hops != std::numeric_limits<size_t>::max() &&
-        router.docking_resolved_arcs_complete && index.jumps_stay_on_indexed_tiles &&
-        index.processed_tiles.contains(device.getTile(first.tile.x, first.tile.y)))
+    const bool use_jump_span = router.docking_resolved_arcs_complete &&
+        index.jumps_stay_on_indexed_tiles &&
+        index.processed_tiles.contains(device.getTile(first.tile.x, first.tile.y));
+    const auto can_cover_distance = [&](Coord from, size_t hops)
     {
-        const auto within_hops = [max_hops](int delta, int span)
+        if (!use_jump_span)
+            return true;
+        const auto within_hops = [hops](int delta, int span)
         {
             const size_t distance = std::abs(delta);
-            return distance == 0 || (span > 0 && (distance - 1) / size_t(span) < max_hops);
+            return distance == 0 || (span > 0 && (distance - 1) / size_t(span) < hops);
         };
-        // Check that the required displacement fits within the maximum span of the allowed JUMPs.
-        // Called for both axes by a depth-limited replacement proof.
-        const Coord delta = last.tile - first.tile;
-        if (!within_hops(delta.x, index.maximum_jump_span.x) ||
-            !within_hops(delta.y, index.maximum_jump_span.y))
-            return false;
-    }
+        // Determine whether the remaining JUMPs can cover one axis.
+        // Called for both axes by can_cover_distance().
+        const Coord delta = last.tile - from;
+        return within_hops(delta.x, index.maximum_jump_span.x) &&
+               within_hops(delta.y, index.maximum_jump_span.y);
+    };
+    // Reject a physical displacement that exceeds the indexed span of the remaining JUMPs.
+    // Called at the retained origin and for each proposed landing in proveReplacementSuffix().
+    if (!can_cover_distance(first.tile, max_hops))
+        return false;
 
     const auto finish = device.getTile(last.tile.x, last.tile.y);
     if (!finish || !finish->cb_type)
@@ -4685,7 +4691,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
                 overshoot.rejects(first.tile, at.tile, arrived.tile, last.tile))
                 return false;
             const size_t remaining_jumps = distances.minimum(arrived);
-            if (remaining_jumps < depth)
+            if (remaining_jumps < depth && can_cover_distance(arrived.tile, depth - 1))
                 return true;
             cutoff |= remaining_jumps != std::numeric_limits<size_t>::max();
             return false;
@@ -4805,7 +4811,7 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         return false;
     }, stopped);
 }
-// Prove a suffix at unsearched depths and build the reverse guide when the pass has work for it.
+// Prove a replacement suffix within the physical JUMP limits and the available reverse guide.
 // Called by the retained-origin, sibling-origin and shared-suffix searches in replacePreemptionVictims().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,

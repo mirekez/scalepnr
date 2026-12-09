@@ -1398,6 +1398,8 @@ reuse that disconnection result for earlier origins. A predecessor outside the
 corridor keeps those origins eligible for their own search.
 For a wider retry, build the reverse guide inside the widened bounds of
 the origin being tested and use it before tracing further JUMPs.
+When the physical JUMP spans are known, skip each replacement arrival
+that cannot cover the remaining distance within the current hop limit.
 The final retained DST can be on the sink Crossbar while an earlier
 retained DST still needs the wider corridor.
 A replacement that uses a surviving branch shares its source-connected
