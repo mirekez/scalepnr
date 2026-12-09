@@ -3293,13 +3293,19 @@ void moving_placement_observer_work() {
             else unsetenv("SCALEPNR_ROUTE_PACKING_TRACE");
         }
     } trace_setting;
-    for (int enabled : {0, 1}) {
-        setenv("SCALEPNR_ROUTE_PACKING_TRACE", enabled ? "1" : "0", 1);
+    for (const char *mode : {static_cast<const char *>(nullptr), "0", "1"}) {
+        if (mode)
+            setenv("SCALEPNR_ROUTE_PACKING_TRACE", mode, 1);
+        else
+            unsetenv("SCALEPNR_ROUTE_PACKING_TRACE");
         moving_destination_commits_forward_grounding(
             false, true, false, false, false, false, false, false,
-            false, false, 0, enabled);
+            false, false, 0, mode && *mode == '1');
     }
 }
+// Check placement and diagnostic snapshot copies in default, disabled, and detailed modes.
+// Called by fpga.moving_placement_observer_work and the complete Moving test suite.
+// Each mode needs a fresh routed fixture because a successful move changes the live placement.
 
 
 

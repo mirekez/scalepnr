@@ -541,6 +541,8 @@ target_include_directories(moving_test
 )
 
 add_test(NAME fpga.moving COMMAND moving_test)
+add_test(NAME fpga.moving_placement_observer_work COMMAND moving_test moving_placement_observer_work)
+set_tests_properties(fpga.moving_placement_observer_work PROPERTIES TIMEOUT 60)
 add_executable(task_timing_test src/tests/fpga/task_timing.cpp)
 target_include_directories(task_timing_test PRIVATE src/pnr/route)
 add_test(NAME fpga.task_timing COMMAND task_timing_test)
