@@ -11281,12 +11281,15 @@ bool RouteDesign::driverMoving(
                         return work_left == 0 ||
                             (wider_held_route ? routeStageSearchCancelled() : stop_backward());
                     };
+                    const bool held_relocation = held_fanout_input && !fixed_driver &&
+                        !fixed_placement && !placed_only;
                     const RouteOvershoot overshoot{
                         .tiles = wider_held_route ? held_route_overshoot_tiles : route_overshoot_tiles,
                         .wider_landing_seen = (held_placement || placed_only || probe_wider_fanout_grounding) &&
                             !wider_held_route
                             ? &wider_landing_seen : nullptr,
-                        .held_sink = wider_held_route ? std::optional{target_tile->coord} : std::nullopt,
+                        .held_sink = (wider_held_route || held_relocation)
+                            ? std::optional{target_tile->coord} : std::nullopt,
                         .bound_local_grounding = bound_local_grounding};
                     const auto mapped_takeoffs = placed_only
                         ? std::span<const FixedDriverTakeoff>{placed_takeoffs} : fixed_takeoffs;

@@ -3,6 +3,45 @@
 namespace routing_engines
 {
 
+static void checkHeldPlacementCorridor(fpga::Coord relocated, std::optional<fpga::Coord> relay,
+                                       int overshoot_tiles, bool bounded, bool should_connect)
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh(10, 10);
+    constexpr Coord original{8, 6}, sink{8, 4};
+    auto request = connection(mesh, relocated, sink);
+    const auto expected = relay ? mesh.line({relocated, *relay, sink}) : mesh.line({relocated, sink});
+    mesh.finalize();
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    size_t work_left = full_search_states_per_hop;
+    size_t probes = 0;
+    const pnr::RouteOvershoot overshoot{
+        .tiles = overshoot_tiles,
+        .held_sink = bounded ? std::optional{sink} : std::nullopt};
+    const auto route = pnr::traceBackwardToTakeoff(
+        mesh.tile(sink), NodeMask{0, 1} << input_local, original, index,
+        [&](Tile &, int, pnr::BackwardTakeoffChoice &choice)
+        {
+            ++probes;
+            choice.local = output_local;
+            return true;
+        }, {}, nullptr, nullptr, work_left,
+        [&](Tile &tile) { return tile.coord == relocated; },
+        Engine::moving_trunk, {}, {}, {}, nullptr, {}, nullptr, {}, &work_left, {}, overshoot);
+    require(route.success == should_connect, "the held relocation used the wrong search corridor");
+    require(probes == (should_connect ? 1u : 0u), "the relocation probe ran outside its corridor");
+    if (should_connect)
+    {
+        expectPath(route.fragments, expected);
+        mesh.store(request, route.fragments);
+        mesh.audit();
+    }
+}
+// Check the held driver's site bound and the additional relay space in the wider pass.
+// Called by case878() for narrow, wide, and unrestricted relocation.
+
 void case878()
 {
     using namespace fpga;
@@ -48,8 +87,14 @@ void case878()
     expectPath(route.fragments, expected);
     mesh.store(request, route.fragments);
     mesh.audit();
+
+    checkHeldPlacementCorridor({1, 4}, std::nullopt, pnr::held_route_overshoot_tiles, true, true);
+    checkHeldPlacementCorridor({0, 4}, std::nullopt, pnr::held_route_overshoot_tiles, false, true);
+    checkHeldPlacementCorridor({0, 4}, std::nullopt, pnr::held_route_overshoot_tiles, true, false);
+    checkHeldPlacementCorridor({1, 4}, Coord{0, 4}, pnr::route_overshoot_tiles, true, false);
+    checkHeldPlacementCorridor({1, 4}, Coord{0, 4}, pnr::held_route_overshoot_tiles, true, true);
 }
-// Find a distant driver placement whose short route begins away from the old driver's heading.
+// Find shallow driver placements and enforce the original corridor when the sink is held.
 // Called by runRoutingEngineRegression() for 8.78_moving_checks_shallow_driver_placements_at_each_depth.
 // Each decoy arrival leads to multiple distinct physical SRCs and needs directed Crossbar arcs.
 

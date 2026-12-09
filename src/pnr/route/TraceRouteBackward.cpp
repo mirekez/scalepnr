@@ -279,6 +279,16 @@ void TraceRouteBackward::prependTakeoff(std::vector<fpga::Wire> &path, const Edg
     markGraphArrivals(path);
 }
 
+static bool outsideNarrowHeldCorridor(const RouteOvershoot &overshoot,
+                                      const RoutePlacementBounds *placement_bounds,
+                                      fpga::Coord source_hint, fpga::Coord tile)
+{
+    return placement_bounds && overshoot.held_sink && overshoot.tiles < held_route_overshoot_tiles &&
+        jumpOvershootsTarget(*overshoot.held_sink, tile, source_hint, held_route_overshoot_tiles);
+}
+// Keep the ordinary held relocation pass in the original driver-to-sink corridor.
+// Called by TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
+
 bool TraceRouteBackward::tryBlockedTakeoff(
     fpga::Tile &arrival_tile, int arrival_dst, fpga::Coord source_hint,
     BackwardResolveIndex &index, BackwardTakeoffRoute &result,
@@ -295,6 +305,8 @@ bool TraceRouteBackward::tryBlockedTakeoff(
          source = known_source ? nullptr : fastSearch(incoming, source_hint - arrival_tile.coord))
     {
         auto &tile = *source->tile;
+        if (outsideNarrowHeldCorridor(overshoot, placement_bounds, source_hint, tile.coord))
+            continue;
         if (fixed_driver_position &&
             overshoot.rejects(ingress.tile->coord, arrival_tile.coord, tile.coord,
                               *fixed_driver_position))
@@ -707,6 +719,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             if (transit == CrossbarTransit::direct)
                 ++result.incoming_edges;
             auto &tile = *source->tile;
+            if (outsideNarrowHeldCorridor(overshoot, placement_bounds, source_hint, tile.coord))
+                continue;
             auto &state = path_states ? path_states->try_emplace(&tile, tile.cb).first->second : tile.cb;
             if (retained_anchors && decisions)
                 *decisions << "RETAINED_BACKWARD_SRC tile=(" << tile.coord.x << ',' << tile.coord.y
@@ -1100,7 +1114,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs with the active corridor and continue after a refused retained candidate.
+// Trace incoming JUMPs within the held or retained corridor and continue after a refused candidate.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(
@@ -1123,10 +1137,21 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         trace.fixed_driver_position.value_or(source_hint));
     const size_t depth_limit = std::min(10 * step, hop_limit);
     const auto &device = fpga::Device::current();
-    const RoutePlacementBounds all_placements{{0, 0}, {device.size_width - 1, device.size_height - 1}};
     const bool scan_placements = trace.engine == RouteSearchEngine::moving_trunk &&
         trace.docking->placement_allowed && !trace.retained_anchors &&
         trace.fixed_driver_tiles.empty() && !trace.fixed_driver_position;
+    RoutePlacementBounds all_placements{{0, 0}, {device.size_width - 1, device.size_height - 1}};
+    if (scan_placements && trace.overshoot.held_sink)
+    {
+        const auto sink = *trace.overshoot.held_sink;
+        const int margin = held_route_overshoot_tiles;
+        all_placements.minimum.x = std::max(0, std::min(source_hint.x, sink.x) - margin);
+        all_placements.minimum.y = std::max(0, std::min(source_hint.y, sink.y) - margin);
+        all_placements.maximum.x = std::min(device.size_width - 1, std::max(source_hint.x, sink.x) + margin);
+        all_placements.maximum.y = std::min(device.size_height - 1, std::max(source_hint.y, sink.y) + margin);
+        // Each JUMP narrows these possible driver sites. A relay may leave this rectangle
+        // if its complete path can still fit the corridor of an eligible new driver.
+    }
     RetainedBounds retained_bounds{source_hint, source_hint};
     if (trace.retained_anchors)
         for (const auto &[anchor, route] : *trace.retained_anchors)
@@ -1237,7 +1262,7 @@ bool TraceRouteBackward::IngressVisitor::operator()(
     stopped = (moving_work && *moving_work == 0) || trace.docking->searchStopped();
     return stopped;
 }
-// Check alternate placement depths within the same ingress timer and state allowance.
+// Check alternate placement depths and narrow eligible driver sites within the same ingress allowance.
 // Passed by TraceRouteBackward::run() to RouteEndpoints::visitLeasedIngress() and RouteEndpoints::visitBackwardTerminals().
 
 // Establish one driver or retained-branch trace with the sink's packing reservations.

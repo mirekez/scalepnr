@@ -71,6 +71,10 @@ When the initial probe exhausts its work and the driver has a free first JUMP
 within seven Tiles, check for a one-JUMP relocation. If that check fails,
 retry the placed driver in that corridor with at most eight JUMPs and 8,000
 states from the placement scan allowance.
+When Fanout Moving holds the sink while reconnecting an input, eligible new
+driver sites lie within seven Tiles of the original driver-to-sink corridor.
+The ordinary pass keeps JUMPs in that corridor. The wider retry can leave
+it when a candidate's own seven-Tile corridor can contain the traced path.
 If those placed attempts fail, check free arrivals through occupied Grounding
 JOINTs within the same seven-Tile corridor before the deep relocation scan.
 These proofs share up to 8,000 occupied states and keep the mapped driver held.
