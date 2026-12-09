@@ -39,11 +39,6 @@ void checkBranchSelection(BranchSelection selection)
     Route old_branch{trunk_path[0], trunk_path[1],
                      m.jump(indexed, sibling_sink, landing_node)};
     m.ground(old_branch, sibling_sink, landing_node);
-    m.finalize();
-    m.router.fanout_stage = true;
-    require(m.router.routeFanoutTask(old_fanout), "could not establish the existing Fanout fork");
-    m.router.fanout_stage = false;
-    expectPath(m.route(old_fanout), old_branch);
 
     Coord branch = indexed;
     Route proposed{trunk_path[0], trunk_path[1]};
@@ -75,6 +70,11 @@ void checkBranchSelection(BranchSelection selection)
         owner = occupyJump(m, proposed[2]);
 
     m.finalize();
+    m.router.fanout_stage = true;
+    require(m.router.routeFanoutTask(old_fanout), "could not establish the existing Fanout fork");
+    m.router.fanout_stage = false;
+    expectPath(m.route(old_fanout), old_branch);
+
     m.router.moving_stage = true;
     m.router.route_preemption_enabled = blocked;
     std::string reason;
