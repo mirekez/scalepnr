@@ -1375,6 +1375,11 @@ passes the visit checks.
 The same shared-return proof can replace a transit segment when the requester
 uses one occupied Grounding JOINT. Reserve the full requester and reconnect
 all owners to the existing downstream DST before transferring the JOINT.
+When a destination move holds the requesting input, this proof can also
+reconnect a single transit owner to its existing downstream DST. The route
+keeps its original tail if the detour succeeds within the replacement budget.
+If a held Fanout's free ingress is disconnected, Moving Destinations can
+check a free arrival through an occupied Grounding JOINT at the placed driver.
 
 When an enclosing trunk move holds either Fanout endpoint and the free
 ingress check rules out its forward trace, the placed driver can still try

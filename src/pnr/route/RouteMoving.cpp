@@ -4252,12 +4252,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             (router.moving_input_cells.contains(movingSourcePlacementOwner(task.from)) ||
              router.moving_input_cells.contains(movingPlacementTarget(task.to)));
         const bool held_trunk_without_free_ingress = probe_held_input_trunk && free_forward_disconnected;
+        const bool held_destination_without_free_ingress = task.fanout &&
+            router.route_progress_stage == MOVING_DESTINATIONS_STAGE_INDEX &&
+            router.fanout_preemption_enabled && held_fanout && free_forward_disconnected;
         const bool held_trunk = anchors.empty() && (protected_endpoint || distant_placed_trunk);
         if (!result.success && single_remote_connection && allow_complete_victim &&
             occupied_takeoff_grounding && !stop_trace() &&
             (((held_fanout_without_free_ingress || held_trunk_without_free_ingress) &&
               has_occupied_grounding(true)) ||
-             (held_trunk && has_occupied_grounding(false))))
+             ((held_trunk || held_destination_without_free_ingress) && has_occupied_grounding(false))))
         {
             const size_t before = occupied_takeoff_grounding;
             const bool routed = probePlacedDriverGrounding(router, task, occupied_takeoff_grounding);
