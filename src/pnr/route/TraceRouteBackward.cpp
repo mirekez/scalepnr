@@ -1159,7 +1159,9 @@ bool TraceRouteBackward::IngressVisitor::operator()(
         ? std::min(route_detail::fixed_trace_budget, ingress_limit / 2)
         : nearby_driver ? std::min(route_detail::initial_moving_placement_states, ingress_limit / 2)
                         : route_detail::initial_moving_placement_states;
-    const bool bounded_relocation = scan_placements && !nearby_driver && ingress_limit <= short_states;
+    const bool bounded_relocation = scan_placements && !nearby_driver &&
+        ingress_limit != 0 && ingress_limit <= short_states &&
+        hop_limit == std::numeric_limits<size_t>::max();
     const bool check_short = (scan_placements || remote_retained) && short_states &&
         (bounded_relocation || ingress_limit > short_states);
     bool joined = false;
