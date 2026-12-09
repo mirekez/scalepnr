@@ -1651,6 +1651,37 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     backward.retained_anchors = &arrivals;
     backward.engine = wider_first_jump ? RouteSearchEngine::backward_join : RouteSearchEngine::moving_trunk;
     backward.overshoot = corridor;
+    const TakeoffPathAccept accept_suffix = [&](std::span<const Wire> suffix)
+    {
+        if (suffix.empty())
+            return false;
+        const auto &first = suffix.front();
+        const int dst = first.type == Wire::WIRE_ROUTE_EDGE ? first.from_node : first.local;
+        const auto arrival = arrivals.find({device.getTile(first.from.x, first.from.y), dst});
+        if (arrival == arrivals.end())
+            return false;
+        const auto &takeoff = takeoffs[arrival->second];
+        const auto [source, local, type] = starts[takeoff.start_index];
+        if (routeUsesNode(suffix, *source, CB_NODE_SRC, takeoff.jump.jump, false, false) ||
+            routeUsesNode(suffix, *source, type, local, false, false))
+            return false;
+
+        unsigned source_visits = 1;
+        for (const auto &wire : suffix)
+        {
+            if (wire.from == wire.to)
+                continue;
+            if (corridor.rejects(source->coord, wire.from, wire.to, target.coord))
+                return false;
+            if (wire.to == source->coord && ++source_visits > COMBINATORIAL_TILE_VISIT_LIMIT)
+                return false;
+        }
+        return true;
+    };
+    // Check the suffix against the mapped driver before completing the retained search.
+    // Called by TraceRouteBackward::next() when a suffix reaches a first Takeoff arrival.
+    // Each physical JUMP has its own corridor bounds and can add a visit to the driver Tile.
+    backward.accept_route = &accept_suffix;
     const size_t phase_limit = wider_first_jump ? full_search_states_per_hop / 2 : full_search_states_per_hop;
     const size_t work_limit = std::min(remaining, phase_limit);
     const size_t suffix_hops = wider_first_jump ? initial_moving_placement_hops - 1 : 3;
@@ -1664,14 +1695,6 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
         return {};
     const auto &chosen = takeoffs[route.anchor_id];
     const auto [source, local, type] = starts[chosen.start_index];
-    if (routeUsesNode(route.fragments, *source, CB_NODE_SRC, chosen.jump.jump, false, false) ||
-        routeUsesNode(route.fragments, *source, type, local, false, false) ||
-        std::ranges::any_of(route.fragments, [&](const Wire &fragment)
-        {
-            return fragment.from != fragment.to &&
-                corridor.rejects(source->coord, fragment.from, fragment.to, target.coord);
-        }))
-        return {};
     // The arrival belongs to this route when the Takeoff starts at a free driver LOCAL.
     auto &first = route.fragments.front();
     if (first.type == Wire::WIRE_CROSSBAR)
@@ -1690,7 +1713,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     route.used_fixed_takeoff = true;
     return route;
 }
-// Prove a free placed path by tracing Grounding back to an exact first Takeoff arrival.
+// Prove a free placed path from Grounding to a first arrival inside the mapped driver's corridor.
 // Called by try_placed_takeoff_backward() in traceMovingConnectionImpl() and search_trunk() in driverMoving().
 
 static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);

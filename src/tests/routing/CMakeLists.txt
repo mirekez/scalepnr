@@ -210,6 +210,7 @@ set(routing_engine_cases
     8.66_moving_bounds_wider_trunk_retry
     8.67_moving_checks_wider_occupied_grounding_at_placed_driver
     8.68_moving_joins_short_placed_takeoff_arrivals
+    8.69_moving_retries_suffix_outside_driver_corridor
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
