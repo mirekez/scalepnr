@@ -30,6 +30,8 @@ their owners' retained prefixes, and reverse reachability checks.
 The placed Forward checks in Basic and Moving Trunks use the same allowance.
 Before Moving destinations relocates a Fanout sink, a mapped driver Takeoff
 can use the remaining Forward allowance to try a wider JUMP it already saw.
+When the nearby checks spend the initial Grounding work, let the selected
+remote Grounding use the remaining work before reserving it for Forward.
 Basic leaves its remaining connection time for Moving Trunks when the
 replacement proof uses up the placed search's states.
 Fanout inputs of a held Moving cell share one placed allowance across the

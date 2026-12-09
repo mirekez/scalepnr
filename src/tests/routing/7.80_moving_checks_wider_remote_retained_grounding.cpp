@@ -6,7 +6,7 @@
 namespace routing_engines
 {
 
-static void checkRemoteRetainedGrounding(bool wide, bool nested = false)
+static void checkRemoteRetainedGrounding(bool wide, bool nested = false, bool exhaust_component = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -18,8 +18,21 @@ static void checkRemoteRetainedGrounding(bool wide, bool nested = false)
     mesh.net(*request.from, "O", other, "I0", "request");
     const auto retained = mesh.task(*request.net, *request.from, other);
     const auto trunk = mesh.line({driver, remote_branch, {9, 8}, {9, 4}, sibling});
-    const auto expected = wide ? mesh.line({driver, remote_branch, {1, 14}, {0, 8}, {0, 2}, sink})
-                               : mesh.line({driver, remote_branch, {4, 14}, {4, 8}, {4, 2}, sink});
+    Route expected;
+    if (exhaust_component)
+    {
+        expected = {trunk[0], trunk[1], mesh.jump(remote_branch, {4, 14}, landing_node),
+            mesh.jump({4, 14}, {4, 8}, landing_node),
+            mesh.jump({4, 8}, {4, 2}, landing_node), mesh.jump({4, 2}, sink, landing_node)};
+        mesh.ground(expected, sink, landing_node, input_local, 215);
+        for (int dst = 400; dst < 2500; ++dst)
+            mesh.arc(sink, CB_NODE_DST, dst, CB_NODE_LOCAL, input_local);
+    }
+
+    else if (wide)
+        expected = mesh.line({driver, remote_branch, {1, 14}, {0, 8}, {0, 2}, sink});
+    else
+        expected = mesh.line({driver, remote_branch, {4, 14}, {4, 8}, {4, 2}, sink});
     if (!wide)
     {
         constexpr int unreachable_dst = 90, entry_joint = 220, relay_joint = 230;
@@ -133,6 +146,7 @@ void case780()
     checkRemoteRetainedGrounding(true);
     checkRemoteRetainedGrounding(false);
     checkRemoteRetainedGrounding(false, true);
+    checkRemoteRetainedGrounding(false, false, true);
     checkRetainedHeadingAfterLongJump();
 }
 // Exercise early remote Grounding after a wider retry and after nearby state exhaustion.

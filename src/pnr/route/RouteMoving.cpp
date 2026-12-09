@@ -3892,12 +3892,17 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                                               retained_grounding_radius);
                         });
                     });
-                // Keep work for the Forward suffix when the initial reverse probes run first.
+                // Give the selected remote Grounding its turn if Forward would reserve all remaining work.
+                const bool remote_before_reserve = remote_grounding_first && !remote_branches_only &&
+                    docking_expansions && docking_expansions <= full_search_states_per_hop;
+                const bool joined_remote = remote_before_reserve &&
+                    join_retained_grounding(result, RetainedGroundingProbe::remote);
+                // Keep the remaining work for the Forward suffix after the selected reverse probe.
                 const size_t forward_grounding = std::min(docking_expansions, full_search_states_per_hop);
                 docking_expansions -= forward_grounding;
-                const bool joined = join_retained_grounding(result, resume_retained_prefix
+                const bool joined = joined_remote || join_retained_grounding(result, resume_retained_prefix
                     ? RetainedGroundingProbe::partial_trunk : RetainedGroundingProbe::typed) ||
-                    (!nearby_first && !remote_branches_only &&
+                    (!remote_before_reserve && !nearby_first && !remote_branches_only &&
                      join_retained_grounding(result, RetainedGroundingProbe::remote));
                 docking_expansions += forward_grounding;
                 if (!joined)
