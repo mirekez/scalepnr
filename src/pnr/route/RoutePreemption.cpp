@@ -5266,7 +5266,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 {
                     if (stopped())
                         return false;
-                    if (first.type == CB_NODE_DST && first.tile != last.tile && distances.wider_landing_seen)
+                    if (first.type == CB_NODE_DST && distances.wider_landing_seen)
                     {
                         distances.overshoot_tiles = held_route_overshoot_tiles;
                         if (try_retained_origins(full_replacement_hops))
@@ -5275,7 +5275,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                     return sibling_wider_landing_seen && !stopped() &&
                         try_sibling_origins(full_replacement_hops, held_route_overshoot_tiles);
                 };
-                // Retry the retained or sibling route when its narrow proof excluded an eligible JUMP.
+                // Retry wider JUMPs from eligible prefixes, including earlier starts before a same-Crossbar arrival.
                 // Called after the ordinary replacement paths in replacePreemptionVictims().
                 const bool proved_short_retained_route =
                     !proved.empty() && try_retained_origins(quick_replacement_hops);

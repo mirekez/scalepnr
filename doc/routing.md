@@ -1369,6 +1369,8 @@ reuse that disconnection result for earlier origins. A predecessor outside the
 corridor keeps those origins eligible for their own search.
 For a wider retry, build the reverse guide inside the widened bounds of
 the origin being tested and use it before tracing further JUMPs.
+The final retained DST can be on the sink Crossbar while an earlier
+retained DST still needs the wider corridor.
 A replacement that uses a surviving branch shares its source-connected
 prefix and owns its new suffix.
 A proved replacement from an earlier retained prefix can feed both logical
