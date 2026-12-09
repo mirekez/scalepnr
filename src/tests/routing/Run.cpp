@@ -222,6 +222,8 @@ void case865();
 void case866();
 void case867();
 void case868();
+void case869();
+void case870();
 void case91();
 void case92();
 void case101();
@@ -458,6 +460,8 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.66_moving_recognizes_rejected_typed_takeoff", case866},
         Test{"8.67_moving_input_checks_long_direct_takeoff", case867},
         Test{"8.68_moving_bounds_fixed_driver_route_refinement", case868},
+        Test{"8.69_moving_bounds_wider_trunk_retry", case869},
+        Test{"8.70_moving_checks_wider_occupied_grounding_at_placed_driver", case870},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
