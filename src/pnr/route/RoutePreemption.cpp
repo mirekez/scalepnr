@@ -6131,7 +6131,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                     return false;
                 cuts.push_back(*incoming_cut);
             }
-            if (!requester.empty() && allow_complete_victim && active_route_request &&
+            if (!incoming_cut && !requester.empty() && allow_complete_victim && active_route_request &&
                 preemptLocalConstBranch(tile, cuts, requester, preview_releases, planned_cuts))
                 return true;
 
@@ -6304,7 +6304,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             return true;
         });
 }
-// Prove replacement routes for occupied Grounding JOINTs or a transit owner's incoming JUMP.
+// Preview and prove replacement routes for occupied JOINTs or an incoming JUMP, with Const proof for local cuts.
 // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
 // traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and partial_preemption.cpp.
 

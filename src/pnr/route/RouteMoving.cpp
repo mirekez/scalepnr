@@ -2685,6 +2685,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     bool owners_checked = false;
                     std::vector<std::vector<Wire>> refused;
                 };
+                absl::flat_hash_set<std::tuple<int, int, int, int, int, int>> rejected_incoming_cuts;
                 const auto &entries = localSearchEntries(*target->cb_type, pin);
                 const auto reverse_candidate_count = pass == GroundingCutPass::short_routes ? 0 :
                     std::ranges::count_if(entries, [&](const auto &entry)
@@ -2715,6 +2716,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         return false;
 
                     const GroundingTerminalPath grounding{entry.dst, entry.joint, entry.joint2};
+                    const auto incoming_cut_key = [&](Coord from, int src)
+                    {
+                        return std::tuple{from.x, from.y, src, entry.dst, entry.joint, entry.joint2};
+                    };
+                    // Identify the exact occupied final JUMP and terminal path for this sink pin.
+                    // Called by claim_grounding(), try_anchor() and approach().
                     const auto claim_grounding = [&](size_t anchor, std::vector<Wire> &&fragments,
                                                      const fpga::RouteCutNode &incoming_cut,
                                                      bool incoming_busy)
@@ -2735,6 +2742,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         std::vector<fpga::RouteCutNode> releases;
                         if (!release_grounding(&releases))
                         {
+                            // With an occupied final SRC, ownership eligibility depends only on the cut.
+                            if (incoming_busy)
+                                rejected_incoming_cuts.insert(incoming_cut_key(incoming_cut.tile, incoming_cut.node));
                             connection_event(std::format(
                                 "RETAINED_GROUNDING_REJECT net=\"{}\" anchor={} incoming=({},{})/{} occupied_src={} landing=({},{})/{}",
                                 task.net_name, anchor, incoming_cut.tile.x, incoming_cut.tile.y, incoming_cut.node,
@@ -2779,7 +2789,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                             target->coord.x, target->coord.y, entry.dst);
                         return true;
                     };
-                    // Validate the full requester and its victims before publishing the retained suffix.
+                    // Preview the final cut once on refusal and prove replacements for each eligible suffix.
                     // Called for a shared arrival, a short paired proof, or an occupied JOINT trace.
 
                     if (approach_kind == GroundingApproach::shared_arrival)
@@ -2799,7 +2809,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     const auto try_anchor = [&](size_t anchor, const GroundingHop &path)
                     {
                         const GroundingHop &last = path.next ? *path.next : path;
-                        if (jumpOvershootsTarget(last.landing.coord, last.from.coord, path.from.coord))
+                        const auto incoming = incoming_cut_key(last.from.coord, last.src);
+                        if (rejected_incoming_cuts.contains(incoming) ||
+                            jumpOvershootsTarget(last.landing.coord, last.from.coord, path.from.coord))
                             return false;
                         std::vector<Wire> fragments;
                         for (auto *hop = &path; hop; hop = hop->next)
@@ -2830,7 +2842,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     const auto approach = [&](const auto &self, Tile &landing, int dst,
                                               const GroundingHop *toward_terminal) -> bool
                     {
-                        if (!grounding_work || stop_trace() || !RouteSearchBudget::enterSearch(&budget))
+                        if ((toward_terminal && rejected_incoming_cuts.contains(
+                                incoming_cut_key(toward_terminal->from.coord, toward_terminal->src))) ||
+                            !grounding_work || stop_trace() || !RouteSearchBudget::enterSearch(&budget))
                             return false;
                         --grounding_work;
                         countRouteSearchExpansion(RouteSearchEngine::backward_join);
@@ -2843,7 +2857,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                             auto *from = source.tile;
                             if (!from || !from->cb_type || from == &landing ||
                                 (toward_terminal && (from == &toward_terminal->landing ||
-                                    from->cb.src_busy.nodes.testBit(source.src))))
+                                    from->cb.src_busy.nodes.testBit(source.src))) ||
+                                (!toward_terminal && rejected_incoming_cuts.contains(
+                                    incoming_cut_key(from->coord, source.src))))
                                 continue;
                             if (direct_jump)
                             {
@@ -2861,6 +2877,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                     if (try_anchor(anchor->second,
                                             GroundingHop{*from, predecessor, source.src, landing, dst, nullptr}))
                                         return true;
+                                    if (rejected_incoming_cuts.contains(incoming_cut_key(from->coord, source.src)))
+                                        break;
                                 }
                                 continue;
                             }
@@ -2884,7 +2902,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                         }
                         return false;
                     };
-                    // Join the occupied terminal to a retained DST in the selected direct or relay pass.
+                    // Join the occupied terminal to a retained DST while skipping refused incoming cuts.
                     // Called by the compact terminal probe and recursively for the free predecessor jump.
                     // Each resolved SRC has its own predecessor DSTs and live leases.
                     if (short_jumps)
@@ -2993,7 +3011,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     }
                     return false;
                 };
-                // Check terminal owner eligibility before proving a reverse path to the occupied entry.
+                // Validate owners before a reverse approach and share final SRC refusals across short approaches.
                 // Called for each eligible entry in the occupied Grounding passes.
                 for (const auto approach_kind : {GroundingApproach::shared_arrival,
                                                 GroundingApproach::direct_jump,
@@ -3031,7 +3049,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
         return false;
     };
-    // Prove a short retained suffix before releasing only its occupied Grounding resources.
+    // Prove retained routes through occupied Grounding and reuse ineligible final-cut decisions.
     // Called by traceMovingConnection() after the retained component check or the deep trace fails.
 
     constexpr int retained_grounding_radius = 12;
