@@ -29,21 +29,22 @@ struct RoutePlacementBounds
     fpga::Coord minimum;
     fpga::Coord maximum;
 
-    bool narrow(fpga::Coord start, fpga::Coord from, fpga::Coord to)
+    bool narrow(fpga::Coord start, fpga::Coord from, fpga::Coord to,
+                int overshoot = route_overshoot_tiles)
     {
-        const auto narrow_axis = [](int root, int departure, int landing,
-                                    int &lower, int &upper)
+        const auto narrow_axis = [overshoot](int root, int departure, int landing,
+                                                 int &lower, int &upper)
         {
-            if (landing > std::min(root, departure) + route_overshoot_tiles)
-                lower = std::max(lower, landing - route_overshoot_tiles);
-            if (landing < std::max(root, departure) - route_overshoot_tiles)
-                upper = std::min(upper, landing + route_overshoot_tiles);
+            if (landing > std::min(root, departure) + overshoot)
+                lower = std::max(lower, landing - overshoot);
+            if (landing < std::max(root, departure) - overshoot)
+                upper = std::min(upper, landing + overshoot);
             return lower <= upper;
         };
         return narrow_axis(start.x, from.x, to.x, minimum.x, maximum.x) &&
                narrow_axis(start.y, from.y, to.y, minimum.y, maximum.y);
     }
-    // Restrict endpoint placement coordinates to those within the traced JUMP's bounds.
+    // Restrict endpoint placement coordinates to the corridor of the traced JUMP.
     // Called by TraceRouteForward::run(), TraceRouteForward::next(), TraceRouteBackward::next() and TraceRouteBackward::tryBlockedTakeoff().
 
     bool contains(fpga::Coord tile) const

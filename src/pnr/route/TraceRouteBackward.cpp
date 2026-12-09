@@ -302,7 +302,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
         if (placement_bounds)
         {
             auto bounds = *placement_bounds;
-            if (!bounds.narrow(ingress.tile->coord, arrival_tile.coord, tile.coord) ||
+            if (!bounds.narrow(ingress.tile->coord, arrival_tile.coord, tile.coord, overshoot.tiles) ||
                 !bounds.contains(tile.coord))
                 continue;
         }
@@ -335,7 +335,7 @@ bool TraceRouteBackward::tryBlockedTakeoff(
 
     return false;
 }
-// Complete the suffix at a packable driver, reusing an incoming SRC's eligibility check when supplied.
+// Check an occupied Takeoff at a packable driver within the active relocation corridor.
 // Called by TraceRouteBackward::next().
 // Each occupied Takeoff needs a separate physical path and lease proof.
 
@@ -780,7 +780,8 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             if (placement_bounds)
             {
                 predecessor_placement = *placement_bounds;
-                if (!predecessor_placement.narrow(ingress.tile->coord, arrival_tile.coord, tile.coord))
+                if (!predecessor_placement.narrow(ingress.tile->coord, arrival_tile.coord,
+                                                  tile.coord, transit_overshoot.tiles))
                     continue;
             }
 
@@ -1099,7 +1100,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
     retain_failure(result, arrival_tile, arrival_dst, reverse_edges, ingress);
     return false;
 }
-// Trace incoming JUMPs and continue from the active path after a retained candidate is refused.
+// Trace incoming JUMPs with the active corridor and continue after a refused retained candidate.
 // Called by TraceRouteBackward::IngressVisitor::operator() and TraceRouteBackward::next().
 
 bool TraceRouteBackward::IngressVisitor::operator()(

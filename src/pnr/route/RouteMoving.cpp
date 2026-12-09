@@ -10244,6 +10244,7 @@ bool RouteDesign::driverMoving(
         bool proved_placed_takeoff = false;
         size_t placement_fragments = 0;
         size_t placement_hops = 0;
+        bool placement_used_wider_corridor = false;
         size_t reverse_expanded = 0;
         size_t reverse_incoming_edges = 0;
         size_t reverse_near_source_edges = 0;
@@ -10300,6 +10301,7 @@ bool RouteDesign::driverMoving(
             {
                 selected_local_path = false;
                 proved_placed_takeoff = false;
+                placement_used_wider_corridor = false;
             }
             auto &scan = fixed_placement ? fixed_scan : placement_scan;
             auto &free_scan_work = scan.free;
@@ -11104,10 +11106,29 @@ bool RouteDesign::driverMoving(
                 }
                 const auto trace_free_placement = [&]
                 {
+                    const bool held_sink = !can_move_sink &&
+                        moving_input_cells.contains(movingPlacementTarget(task.to));
+                    constexpr size_t wider_placement_work = 2 * full_search_states_per_hop;
+                    if (retracing_free_placement && placement_used_wider_corridor &&
+                        placement_hops && can_trace_free())
+                        backward_route = run_backward({}, nullptr, false, false,
+                            full_search_states_per_hop, true, 0, true, placement_hops, wider_placement_work);
                     if (!backward_route.success && can_trace_free() &&
                         (!fixed_driver || fixed_placement))
                         backward_route = run_backward(blocked_current, nullptr, false, false,
                             full_search_states_per_hop);
+                    // Reconnect a held sink from a nearby legal driver placement when a
+                    // short route needs the wider corridor.
+                    if (held_sink && !fixed_placement && !fixed_driver &&
+                        !backward_route.success && can_trace_free())
+                    {
+                        const bool found_ingress = backward_route.free_terminal_ingress;
+                        backward_route = run_backward({}, nullptr, false, false,
+                            full_search_states_per_hop, true, 0, true,
+                            initial_moving_placement_hops, wider_placement_work);
+                        placement_used_wider_corridor = backward_route.success;
+                        backward_route.free_terminal_ingress |= found_ingress;
+                    }
                     // Let the original heading reach this same driver before the deeper
                     // direction-switch scan can spend the free Grounding allowance.
                     if (fixed_placement && !backward_route.success && can_trace_free())
@@ -11131,7 +11152,7 @@ bool RouteDesign::driverMoving(
                         backward_route.free_terminal_ingress |= short_free_ingress;
                     }
                 };
-                // Check the free placements and preserve the short proof's available ingress.
+                // Check free driver placements and retrace the selected route inside its proved corridor.
                 // Called before the general occupied scan or after a failed placed Grounding probe.
                 const bool check_placed_grounding = !fixed_placement && !held_placement &&
                     direct_wider_takeoff && route_preemption_enabled && occupied_scan_work &&
