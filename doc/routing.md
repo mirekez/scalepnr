@@ -1385,6 +1385,9 @@ reuse that disconnection result for earlier origins. A predecessor outside the
 corridor keeps those origins eligible for their own search.
 For a wider retry, build the reverse guide inside the widened bounds of
 the origin being tested and use it before tracing further JUMPs.
+When a single complete route owns the cut Grounding JOINT, a retained DST on
+its input Crossbar can retry within seven Tiles if its prefix already left
+and returned to that Crossbar. The input LOCAL and Tile visit cap still apply.
 A replacement that uses a surviving branch shares its source-connected
 prefix and owns its new suffix.
 A proved replacement from an earlier retained prefix can feed both logical

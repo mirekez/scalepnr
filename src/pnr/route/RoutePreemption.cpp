@@ -5467,16 +5467,28 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 {
                     if (stopped())
                         return false;
-                    if (first.type == CB_NODE_DST && first.tile != last.tile && distances.wider_landing_seen)
+                    if (first.type == CB_NODE_DST && distances.wider_landing_seen)
                     {
-                        distances.overshoot_tiles = held_route_overshoot_tiles;
-                        if (try_retained_origins(full_replacement_hops))
-                            return true;
+                        const bool return_to_cut_grounding = victims.size() == 1 && has_original_sink &&
+                            std::ranges::any_of(cuts, [&](const auto &cut)
+                            {
+                                return cut.tile == last.tile && cut.type == CB_NODE_JOINT;
+                            }) &&
+                            std::ranges::any_of(std::span(original).first(keep), [&](const Wire &wire)
+                            {
+                                return wire.from == last.tile && wire.to != last.tile;
+                            });
+                        if (first.tile != last.tile || return_to_cut_grounding)
+                        {
+                            distances.overshoot_tiles = held_route_overshoot_tiles;
+                            if (try_retained_origins(full_replacement_hops))
+                                return true;
+                        }
                     }
                     return sibling_wider_landing_seen && !stopped() &&
                         try_sibling_origins(full_replacement_hops, held_route_overshoot_tiles);
                 };
-                // Retry the retained or sibling route when its narrow proof excluded an eligible JUMP.
+                // Retry an excluded JUMP for a retained or sibling route, including a return to a cut Grounding.
                 // Called after the ordinary replacement paths in replacePreemptionVictims().
                 const bool proved_short_retained_route =
                     !proved.empty() && try_retained_origins(quick_replacement_hops);
@@ -5551,7 +5563,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
         publishVictimRoutes(proved);
     return true;
 }
-// Prove each victim's complete replacement, checking its short retained paths before searching proved branches.
+// Prove each victim's complete replacement, including bounded returns for a cut Grounding JOINT.
 // Called by endpoint preemption, replacePreemptedRoutes() and provePreemptionReplacements().
 
 } // namespace
