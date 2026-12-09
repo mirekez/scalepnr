@@ -808,9 +808,17 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             return false;
         if (static_cast<size_t>(node.depth + 1) == hop_limit)
         {
-            // The final JUMP must depart from the exact anchor tested above.
-            // Keep deeper passes eligible if another predecessor can be tried.
-            depth_cutoff = true;
+            // The exact anchor was tested above. Deepen only if a transit DST can feed an incoming SRC.
+            depth_cutoff = depth_cutoff || std::ranges::any_of(*sources, [&](const auto &source)
+            {
+                if (!admit_from(node, source) || source.tile->cb.src_busy.nodes.testBit(source.src))
+                    return false;
+                source.tile->cb_type->ensureDerivedMasks();
+                auto predecessors = source.tile->cb_type->dsts_reaching_src.get(source.src).nodes;
+                if (!options.allow_takeoff_preemption || blocked_terminal)
+                    predecessors &= ~source.tile->cb.dst_busy.nodes;
+                return predecessors != NodeMask{};
+            });
             return false;
         }
         return visitSearchRange(0, sources->size(), [&](size_t source_index)
@@ -906,7 +914,7 @@ ReverseJoinResult reverseFastSearchToAnchor(fpga::Tile &anchor_tile, int anchor_
             return false;
         });
     };
-    // Search from a sink entry toward the exact anchor with live lease and visit checks.
+    // Search toward the exact anchor and deepen only while a transit predecessor can extend the trace.
     // Called by terminals(), long_entries() and recursively by the Grounding walk.
 
     // Try each sink arrival through the same recursive reverse trace.
