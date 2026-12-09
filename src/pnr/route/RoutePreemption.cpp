@@ -2075,6 +2075,22 @@ fpga::RouteHistoryScope::~RouteHistoryScope()
         route_history_actor = previous_actor;
 }
 
+namespace
+{
+std::span<const Wire> registeredTileFragments(std::span<const Wire> route,
+                                             const Tile::RoutedBinding *registration)
+{
+    if (!registration || registration->first_fragment >= registration->past_last_fragment ||
+        registration->past_last_fragment == std::numeric_limits<uint32_t>::max() ||
+        registration->past_last_fragment > route.size())
+        return route;
+    return route.subspan(registration->first_fragment,
+                         registration->past_last_fragment - registration->first_fragment);
+}
+// Select the published range for a Tile or use the whole route when its range is unavailable.
+// Called by findNetRoutesByNode(), visitNodeRoutes() and RouteOwnerQueries::allMatch().
+} // namespace
+
 // Return every route binding using a physical node so shared/stale ownership is handled atomically.
 // Called by RouteDesign::preemptTakeoff(), findNetByNode(), fixedInputHasUsablePredecessor() and
 // proveConstCanUseOtherWay(), with calls in basic_grounding_detour.cpp, fanout_shared_input_repair.cpp,
@@ -2085,12 +2101,13 @@ std::vector<NetRouteRef> fpga::findNetRoutesByNode(Tile &tile,
                                                    int node, bool transit_only)
 {
     std::vector<NetRouteRef> result;
-    visitTileBindings(tile, nullptr, [&](rtl::Net &net, size_t index, const Tile::RoutedBinding *)
+    visitTileBindings(tile, nullptr, [&](rtl::Net &net, size_t index,
+                                         const Tile::RoutedBinding *registration)
     {
         if (index < net.routes.size())
             if (const auto *route = routeBindingStorage(net.routes[index]);
-                route && routeUsesNode(*route, tile, node_type, node,
-                                       transit_only, false))
+                route && routeUsesNode(registeredTileFragments(*route, registration),
+                                       tile, node_type, node, transit_only, false))
                 result.push_back({&net, index});
         return false;
     });
@@ -2114,22 +2131,26 @@ bool visitNodeRoutes(Tile &tile, CBNodeNameType node_type, int node,
         ++work->queries;
     bool found_owner = false;
     const bool rejected = visitTileBindings(tile, work, [&](rtl::Net &net, size_t index,
-                                                           const Tile::RoutedBinding *)
+                                                           const Tile::RoutedBinding *registration)
     {
         if (index >= net.routes.size())
             return false;
         const auto *route = routeBindingStorage(net.routes[index]);
-        if (!route || !routeUsesNode(*route, tile, node_type, node, transit_only,
-                                     OwnersOnly, work))
+        if (!route)
+            return false;
+        const auto fragments = registeredTileFragments(*route, registration);
+        if (!routeUsesNode(fragments, tile, node_type, node, transit_only, OwnersOnly, work))
             return false;
         found_owner = found_owner || OwnersOnly ||
-            routeUsesNode(*route, tile, node_type, node, transit_only, true, work);
+            routeUsesNode(fragments, tile, node_type, node, transit_only, true, work);
         return !accept({&net, index});
     });
     return found_owner && !rejected;
 }
 
 
+// Look for each registered binding's use of the node within the Tile's fragment range.
+// Called by allNetOwnersMatch(), allNetRouteUsersMatch() and findNetOwnersByNode().
 } // namespace
 
 bool fpga::RouteOwnerQueries::allMatch(
@@ -2168,14 +2189,7 @@ bool fpga::RouteOwnerQueries::allMatch(
             const auto *route = routeBindingStorage(net.routes[index]);
             if (!route)
                 return false;
-            std::span<const Wire> fragments = *route;
-            if (registration &&
-                registration->first_fragment < registration->past_last_fragment &&
-                registration->past_last_fragment != std::numeric_limits<uint32_t>::max() &&
-                registration->past_last_fragment <= fragments.size())
-                fragments = fragments.subspan(registration->first_fragment,
-                    registration->past_last_fragment - registration->first_fragment);
-            for (const Wire &w : fragments)
+            for (const Wire &w : registeredTileFragments(*route, registration))
             {
                 ++counts.fragment_visits;
                 const bool from = sameCoord(w.from, tile.coord);

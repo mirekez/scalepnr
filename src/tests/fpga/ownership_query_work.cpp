@@ -138,6 +138,14 @@ void ownership_query_work_regression() {
                     work.tile_builds == 1;
   }
   require(bounded_work, "per-node queries repeatedly resolved bindings and scanned route fragments");
+  auto &sparse_tile = f.device.tile_grid[32];
+  fpga::OwnershipQueryWork direct_work;
+  const auto direct = fpga::findNetOwnersByNode(sparse_tile, fpga::CB_NODE_SRC, 2, true,
+                                               &direct_work);
+  require(direct.size() == 1 && direct.front().net == &f.net && direct.front().binding_index == 2,
+          "direct owner lookup missed the registered SRC");
+  require(direct_work.fragment_visits <= 2 * Fixture::branches,
+          "direct owner lookup scanned fragments outside the registered Tile range");
   tile.routed_bindings_authoritative = true;
   fpga::RouteOwnerQueries queries;
   auto accept = [](const auto &) { return true; };
