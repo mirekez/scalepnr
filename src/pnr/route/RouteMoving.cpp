@@ -3595,7 +3595,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         probe_nearby_retained ? "retained_nearby" : "retained_tree";
     // Leave enough work to trace the driver Takeoff after the retained scan.
     const size_t takeoff_limit = protected_endpoint ? forward_expansion_limit : initial_moving_placement_states;
-    const size_t driver_takeoff_allowance = task.fanout && !retained_landing_only && !anchors.empty()
+    size_t driver_takeoff_allowance = task.fanout && !retained_landing_only && !anchors.empty()
         ? std::min(forward_expansion_limit / 2, takeoff_limit) : 0;
     forward_expansions_left -= driver_takeoff_allowance;
     // Reserve part of the shared Grounding allowance for the independent driver Takeoff.
@@ -3846,13 +3846,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             auto *placed_driver = mapped_driver_crossbar();
             const bool free_top_level_probe = router.active_route_request &&
                 !router.active_route_request->previous && !router.route_preemption_enabled;
-            if (!joined_placed_takeoff && free_top_level_probe && nearby_grounding_retried_wider &&
+            auto *placed_takeoff_work = moving_fanout && protected_endpoint ? &driver_takeoff_allowance
+                : free_top_level_probe ? &driver_grounding_reserve : nullptr;
+            if (!joined_placed_takeoff && nearby_grounding_retried_wider &&
                 placed_grounding != PlacedGrounding::disconnected && !placed_takeoff_tried &&
-                driver_grounding_reserve && placed_driver && !mapped_driver_is_remote(placed_driver))
+                placed_takeoff_work && *placed_takeoff_work && placed_driver && !mapped_driver_is_remote(placed_driver))
             {
                 // Check the mapped driver with its reserved work before a deep scan of the retained branches.
                 placed_takeoff_tried = true;
-                joined_placed_takeoff = try_mapped_takeoff(driver_grounding_reserve, MappedTakeoffProbe::allow_nearby);
+                joined_placed_takeoff = try_mapped_takeoff(*placed_takeoff_work, MappedTakeoffProbe::allow_nearby);
             }
             if (joined_placed_takeoff)
             {

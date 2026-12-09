@@ -30,6 +30,9 @@ their owners' retained prefixes, and reverse reachability checks.
 The placed Forward checks in Basic and Moving Trunks use the same allowance.
 Before Moving destinations relocates a Fanout sink, a mapped driver Takeoff
 can use the remaining Forward allowance to try a wider JUMP it already saw.
+For a held Fanout input, use the mapped driver's reserved Forward work
+before the deep retained scan when nearby Grounding needed wider bounds
+and the driver is within five Tiles of the sink.
 When the nearby checks spend the initial Grounding work, let the selected
 remote Grounding use the remaining work before reserving it for Forward.
 Basic leaves its remaining connection time for Moving Trunks when the
