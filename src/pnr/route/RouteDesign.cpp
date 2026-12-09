@@ -1471,6 +1471,13 @@ std::vector<Tile *> routeTileCandidates(rtl::Inst &inst,
         add_candidate(&tile);
     };
 
+    // Ordinary endpoints resolve only on their canonical Crossbar. Once it
+    // is found, nearby resource Tiles can only repeat that same candidate.
+    try_offset(0, 0);
+    if (!debug_candidates && !candidates.empty() &&
+        !isIoBuffer(inst, Tech::current().buffers_ports))
+        return candidates;
+
     constexpr int direction_order_offsets[8] = {0, -1, 1, -2, 2, -3, 3, 4};
     int base_direction = -1;
     if (preferred_target)
@@ -1479,9 +1486,6 @@ std::vector<Tile *> routeTileCandidates(rtl::Inst &inst,
         base_direction = directionIndexForDelta(delta.x, delta.y);
     }
 
-    // A resource tile may own its crossbar endpoint directly. Directional
-    // ordering applies only to the remaining nearby candidates.
-    try_offset(0, 0);
     if (base_direction >= 0)
     {
         for (int order_offset : direction_order_offsets)
