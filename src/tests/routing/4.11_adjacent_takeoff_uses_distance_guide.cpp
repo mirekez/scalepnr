@@ -42,9 +42,24 @@ void case411()
                 route.expansions_used < takeoff_allowance,
             "the adjacent Takeoff exceeded its shared work allowance");
     expectPath(route.fragments, expected);
+
+    constexpr Coord held_sink{4, 7};
+    work_left = takeoff_allowance;
+    Route wider_prefix;
+    require(pnr::fastSearchToTakeoffAnchor(*fixed.tile, fixed.output_locals, mesh.tile(sink), landing_node,
+                wider_prefix, work_left, nullptr, {}, {}, &index,
+                {.tiles = pnr::held_route_overshoot_tiles, .held_sink = held_sink}, 5),
+            "the wider Takeoff exhausted its allowance when the held sink was beyond the exact DST");
+    require(work_left > 0 && work_left < takeoff_allowance,
+            "the wider Takeoff exceeded its shared work allowance");
+    require(!wider_prefix.empty() && wider_prefix.back().to == sink &&
+                routeLandingDst(wider_prefix.back()) == landing_node,
+            "the wider Takeoff reached a different arrival");
+    wider_prefix.insert(wider_prefix.end(), expected.end() - 2, expected.end());
+    expectPath(wider_prefix, expected);
     mesh.audit();
 }
-// Join an adjacent exact DST through a five-JUMP detour within the existing allowance.
+// Join an adjacent exact DST through a five-JUMP detour under ordinary and wider held-sink bounds.
 // Called by runRoutingEngineRegression() for 4.11_adjacent_takeoff_uses_distance_guide.
 // Each lane adds physical JUMPs between distinct Tiles, beyond one Crossbar mask.
 }

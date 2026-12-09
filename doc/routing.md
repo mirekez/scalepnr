@@ -93,6 +93,7 @@ for the active connection.
   leases and the same overshoot bounds in both directions. Skip an arrival when its
   remaining JUMPs exceed the current depth limit. Charge this work to the
   same Takeoff allowance and keep enough states for the forward search.
+  A wider held-sink proof can use the guide at an adjacent exact arrival.
   When the next depth exceeds three JUMPs, give a three-JUMP Takeoff a
   bounded pass before the deeper trace. The pass shares the root allowance.
   Occupied Takeoff keeps every reached Tile inside the same driver-to-anchor bounds.

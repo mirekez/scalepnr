@@ -324,10 +324,11 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
     // Start a forward pass with the same root budget and active arrival.
     // Called at each hop limit for a Takeoff join, placement scan or fixed target searched forward.
     constexpr size_t short_takeoff_hops = 2;
-    // Use the distance guide for short joins to the endpoint or returns to the starting Crossbar.
+    // Keep the held-sink bounds when guiding adjacent exact joins in the wider corridor.
     const bool short_takeoff = join_tile && limit > short_takeoff_hops &&
         (hop_step > short_takeoff_hops || join_tile == tile ||
-         !overshoot.held_sink || *overshoot.held_sink == join_tile->coord);
+         !overshoot.held_sink || *overshoot.held_sink == join_tile->coord ||
+         overshoot.tiles == held_route_overshoot_tiles);
     const bool short_placed_takeoff = takeoff_grounding && limit > short_takeoff_hops;
     const bool short_takeoff_pass = short_takeoff || short_placed_takeoff;
     constexpr size_t short_placement_hops = route_detail::initial_moving_placement_hops;
