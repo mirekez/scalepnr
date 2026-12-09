@@ -9924,6 +9924,7 @@ bool RouteDesign::driverMoving(
         bool selected_local_path = false;
         bool proved_placed_takeoff = false;
         size_t placement_fragments = 0;
+        size_t placement_hops = 0;
         size_t reverse_expanded = 0;
         size_t reverse_incoming_edges = 0;
         size_t reverse_near_source_edges = 0;
@@ -10539,12 +10540,13 @@ bool RouteDesign::driverMoving(
                                               bool wider_held_route = false,
                                               size_t placed_probe_limit = 0,
                                               bool bound_local_grounding = false,
-                                              size_t hop_limit = std::numeric_limits<size_t>::max())
+                                              size_t hop_limit = std::numeric_limits<size_t>::max(),
+                                              size_t trace_work_limit = std::numeric_limits<size_t>::max())
                 {
                     auto &scan_work = occupied_phase ? occupied_scan_work : free_scan_work;
                     const bool placed_only = placed_probe_limit != 0;
-                    const size_t work_limit = placed_only
-                        ? std::min(scan_work, placed_probe_limit) : scan_work;
+                    const size_t work_limit = std::min(placed_only ? placed_probe_limit : trace_work_limit,
+                                                       scan_work);
                     size_t work_left = work_limit;
                     const auto stop_scan = [&]
                     {
@@ -10621,8 +10623,8 @@ bool RouteDesign::driverMoving(
                                  route.expansion_limit_reached, route.success);
                     return route;
                 };
-                // Trace Grounding and Takeoff within the requested corridor and hop limit.
-                // Called for placed probes, held Takeoff retries and occupied Grounding alternatives.
+                // Trace Grounding and Takeoff within the requested corridor, hop and work limits.
+                // Called for placed probes, heading refinements, held Takeoff retries and occupied Grounding alternatives.
 
                 const BackwardBlockedTakeoffProbe blocked_takeoff =
                     [&](Tile &tile, int src, Tile &landing, int dst, BackwardTakeoffChoice &choice)
@@ -10711,13 +10713,16 @@ bool RouteDesign::driverMoving(
                     backward_route.free_terminal_ingress |= short_free_ingress;
                 }
                 held_takeoff_work_left += occupied_takeoff_reserve;
-                // The fixed heading can send the trace through a longer corridor.
-                // Try the placement search's ordering with the same fixed endpoint.
+                // Bound route refinement after the fixed driver already has a complete path.
                 if (fixed_placement &&
                     (!backward_route.success || backward_route.fragments.size() > placement_fragments) &&
                     can_trace_free())
                 {
-                    auto alternate = run_backward(std::move(blocked_current), nullptr, true);
+                    const bool refining = backward_route.success;
+                    auto alternate = refining
+                        ? run_backward(std::move(blocked_current), nullptr, true, false,
+                            full_search_states_per_hop, false, 0, false, placement_hops, full_search_states_per_hop)
+                        : run_backward(std::move(blocked_current), nullptr, true);
                     if (alternate.success &&
                         (!backward_route.success || alternate.fragments.size() < backward_route.fragments.size()))
                     {
@@ -11019,6 +11024,12 @@ bool RouteDesign::driverMoving(
             search_trunk(false);
         }
         placement_fragments = backward_route.fragments.size();
+        placement_hops = std::ranges::count_if(backward_route.fragments, [](const Wire &wire)
+        {
+            return wire.from != wire.to;
+        });
+        // Count the transitions between Crossbars in the placement proof.
+        // Called before fixing the selected driver to bound any shorter-route probe.
         if (can_move_sink && !rejected_grounding_scan_exhausted && !backward_route.success &&
             !routeStageSearchCancelled() &&
             moveTrunkSink(*this, task, sink_move))

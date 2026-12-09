@@ -214,6 +214,7 @@ set(routing_engine_cases
     8.65_moving_trunks_reconnects_held_input_in_wider_corridor
     8.66_moving_recognizes_rejected_typed_takeoff
     8.67_moving_input_checks_long_direct_takeoff
+    8.68_moving_bounds_fixed_driver_route_refinement
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
