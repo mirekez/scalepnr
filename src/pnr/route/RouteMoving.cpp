@@ -3946,7 +3946,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             {
                 // Check the mapped driver with its reserved work before a deep scan of the retained branches.
                 placed_takeoff_tried = true;
-                joined_placed_takeoff = try_mapped_takeoff(*placed_takeoff_work, MappedTakeoffProbe::allow_nearby);
+                joined_placed_takeoff = (placed_takeoff_work == &driver_grounding_reserve &&
+                    try_mapped_takeoff(*placed_takeoff_work, MappedTakeoffProbe::nearby_wider_arrivals)) ||
+                    try_mapped_takeoff(*placed_takeoff_work, MappedTakeoffProbe::allow_nearby);
             }
             if (joined_placed_takeoff)
             {
@@ -4022,7 +4024,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     (!remote_before_reserve && !nearby_first && !remote_branches_only &&
                      join_retained_grounding(result, RetainedGroundingProbe::remote));
                 docking_expansions += forward_grounding;
-                if (!joined && try_mapped_takeoff(driver_grounding_reserve, MappedTakeoffProbe::nearby_wider_arrivals))
+                if (!joined && !placed_takeoff_tried &&
+                    try_mapped_takeoff(driver_grounding_reserve, MappedTakeoffProbe::nearby_wider_arrivals))
                 {
                     result_starts = &source_starts;
                     result_prefixes = &source_prefixes;
