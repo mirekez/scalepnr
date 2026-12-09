@@ -1202,6 +1202,11 @@ starts.
    the free Grounding component is disconnected. Give the distinct-node
    check most of the Grounding allowance before enumerating paths, with a
    short allowance left for tracing a usable ingress.
+   A physical DST on the sink Crossbar does not establish an arrival behind
+   its external LOCAL links. On first reaching such a link, check distinct
+   predecessors for an arrival reached through an external link. Skip those
+   paths if the check completes without an arrival. Charge the check to the
+   same Grounding allowance and keep the paths eligible if it reaches its cap.
    When testing occupied Grounding after placing the driver, first check a
    resolved one-JUMP predecessor on its mapped Crossbar. This check uses the
    exact Takeoff and the existing owner proof rules. Continue with the other

@@ -3295,7 +3295,8 @@ SearchStep RouteEndpoints::TerminalSearch::enter(
 bool RouteEndpoints::TerminalSearch::run(
     fpga::Tile &target, BackwardResolveIndex &index, std::ostream *decisions,
     BackwardTakeoffRoute &result, bool &stopped, int pin, fpga::Coord corridor_target,
-    const RouteOvershoot *overshoot, const NodeMask &physical_joints) const
+    const RouteOvershoot *overshoot, const NodeMask &physical_joints,
+    absl::FunctionRef<bool()> external_ingress_possible) const
 {
     if (target.isPinNodeLeased(pin))
         return false;
@@ -3309,6 +3310,7 @@ bool RouteEndpoints::TerminalSearch::run(
         --remaining_ingress_expansions;
         return enter(path, target, index, decisions, result, stopped, pin);
     };
+    std::optional<bool> has_external_ingress;
     const auto can_follow = [&](const TypedGroundingPath &path, const BackwardTerminalNode &node)
     {
         if (node.tile == &target && !reachable_from_ingress[node.type].testBit(node.node))
@@ -3320,12 +3322,26 @@ bool RouteEndpoints::TerminalSearch::run(
         if (node.type == fpga::CB_NODE_DST && node.tile == &target &&
             triedCompactPath(node.node, path, target, pin))
             return false;
-        if (available(node, target, pin))
-            return !overshoot || node.tile == path.node.tile ||
-                !overshoot->rejects(target.coord, path.node.tile->coord, node.tile->coord, corridor_target);
-        retainTypedDiagnostic(path, &node, target, pin, result);
-        return false;
+        if (!available(node, target, pin))
+        {
+            retainTypedDiagnostic(path, &node, target, pin, result);
+            return false;
+        }
+
+        if (overshoot && node.tile != path.node.tile &&
+            overshoot->rejects(target.coord, path.node.tile->coord, node.tile->coord, corridor_target))
+            return false;
+        if (path.node.tile == &target && node.tile != &target)
+        {
+            if (!has_external_ingress)
+                has_external_ingress = external_ingress_possible();
+            return *has_external_ingress;
+        }
+
+        return true;
     };
+    // Follow free predecessors and rule out disconnected external LOCAL chains.
+    // Called by fastSearch() for each typed Grounding edge.
     const auto exhausted = [&](const TypedGroundingPath &path)
     {
         retainTypedDiagnostic(path, nullptr, target, pin, result);
@@ -3357,7 +3373,7 @@ bool RouteEndpoints::TerminalSearch::run(
     }
     return joined;
 }
-// Trace alternate Grounding paths through Crossbar arcs and resolved LOCAL links within the active corridor.
+// Trace typed Grounding and use external LOCAL links if a physical arrival may be reachable.
 // Called by RouteEndpoints::visitBackwardTerminals() after the compact entries.
 
 // Present the caller's explicit driver view only at the RouteEndpoints boundary.
@@ -3632,7 +3648,8 @@ static void retainBlockedPhysicalIngress(
 
 static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &search,
     fpga::Tile &target, int pin, BackwardResolveIndex &index, fpga::Coord corridor_target,
-    const RouteOvershoot *overshoot, bool &excluded_local_predecessor)
+    const RouteOvershoot *overshoot, bool &excluded_local_predecessor,
+    bool require_external_link = false)
 {
     using namespace fpga;
     // Use the allowance on distinct nodes before enumerating paths through them.
@@ -3641,22 +3658,23 @@ static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &searc
                                          search.remaining_expansions / 2);
     size_t work_left = std::min(route_detail::full_search_states_per_hop,
                                 search.remaining_expansions - trace_reserve);
-    absl::flat_hash_set<BackwardLocalKey, BackwardLocalKeyHash> visited;
+    std::array<absl::flat_hash_set<BackwardLocalKey, BackwardLocalKeyHash>, 2> visited;
     const auto &incoming = index.shared_cache ? index.shared_cache->local_incoming : index.local_incoming;
-    const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type, int node) -> bool
+    const auto walk = [&](const auto &self, Tile &tile, CBNodeNameType type, int node,
+                          bool used_external_link) -> bool
     {
         if ((&tile == &target && !search.reachable_from_ingress[type].testBit(node)) ||
             (type == CB_NODE_JOINT && (&tile == &target ? search.reserved_terminal_joints.testBit(node)
                 : fpga::packedInputJointReservations(tile).testBit(node))) ||
             !search.available({&tile, type, node}, target, pin) ||
-            !visited.insert({tile.coord.x, tile.coord.y, type, node}).second)
+            !visited[used_external_link].insert({tile.coord.x, tile.coord.y, type, node}).second)
             return false;
         if (!work_left || !routeSearchHasStackRoom() || search.docking->searchStopped())
             return true;
         --work_left;
         --search.remaining_expansions;
         countRouteSearchExpansion(RouteSearchEngine::backward_join);
-        if (type == CB_NODE_DST)
+        if (type == CB_NODE_DST && (used_external_link || !require_external_link))
         {
             if (tile.incoming_dst_nodes.testBit(node))
                 return true;
@@ -3666,7 +3684,8 @@ static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &searc
                     return true;
         }
         if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
-                [&](CBNodeNameType previous, int number) { return self(self, tile, previous, number); }))
+                [&](CBNodeNameType previous, int number)
+                { return self(self, tile, previous, number, used_external_link); }))
             return true;
         const auto sources = incoming.find({tile.coord.x, tile.coord.y, type, node});
         return sources != incoming.end() && std::ranges::any_of(sources->second, [&](const auto &source)
@@ -3680,15 +3699,16 @@ static bool localIngressMayReachJump(const RouteEndpoints::TerminalSearch &searc
                 excluded_local_predecessor = true;
                 return false;
             }
-            return self(self, *source.tile, CB_NODE_LOCAL, source.local);
+            return self(self, *source.tile, CB_NODE_LOCAL, source.local,
+                        used_external_link || (require_external_link && source.tile != &tile));
         });
     };
     // Visit distinct available nodes and check for a physical DST beyond the dedicated links.
     // Called for the mapped input and recursively for typed predecessors of the current node.
-    return walk(walk, target, CB_NODE_LOCAL, pin);
+    return walk(walk, target, CB_NODE_LOCAL, pin, false);
 }
-// Look for a physical arrival behind the LOCAL component and report any predecessor excluded by the corridor.
-// Called by RouteEndpoints::visitBackwardTerminals() for pins reached only through dedicated LOCAL links.
+// Check typed predecessors for a physical arrival, optionally requiring an external LOCAL link.
+// Called by RouteEndpoints::visitBackwardTerminals() before enumerating dedicated LOCAL Grounding paths.
 
 void RouteEndpoints::visitBackwardTerminals(
     fpga::Tile &target, NodeMask pins, fpga::Coord source_hint,
@@ -3768,14 +3788,21 @@ void RouteEndpoints::visitBackwardTerminals(
     const fpga::Coord corridor_target = fixed_driver_position.value_or(source_hint);
     visitSearchNodes(*target.cb_type, fpga::CB_NODE_LOCAL, pins, [&](int pin)
     {
+        const bool same_tile_ingress = physical_pins.testBit(pin);
         if (!reachable[fpga::CB_NODE_LOCAL].testBit(pin) ||
-            (!physical_pins.testBit(pin) &&
-             !localIngressMayReachJump(typed_walk, target, pin, index, corridor_target, overshoot,
-                                       excluded_local_predecessor)))
+            (!same_tile_ingress && !localIngressMayReachJump(typed_walk, target, pin, index,
+                corridor_target, overshoot, excluded_local_predecessor)))
             return false;
+        const auto external_ingress_possible = [&]
+        {
+            return !same_tile_ingress || localIngressMayReachJump(typed_walk, target, pin, index,
+                corridor_target, overshoot, excluded_local_predecessor, true);
+        };
+        // Check external Grounding when a same-Tile arrival can coexist with disconnected LOCAL links.
+        // Called by TerminalSearch::run() at the first eligible external predecessor.
         may_have_ingress = true;
         return typed_walk.run(target, index, decisions, result, stopped, pin, corridor_target,
-                              overshoot, physical_joints);
+                              overshoot, physical_joints, external_ingress_possible);
     });
     result.free_terminal_ingress_disconnected =
         !excluded_local_predecessor && !may_have_ingress && !searchStopped();

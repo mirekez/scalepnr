@@ -165,6 +165,63 @@ void checkLargeDisconnectedLocalIngress()
 // Check that one bounded scan can classify a large disconnected dedicated LOCAL component.
 // Called by case12UnusableIngress().
 
+void checkMixedPhysicalAndDedicatedIngress(bool dedicated_arrival)
+{
+    using namespace fpga;
+    Mesh mesh(10, 10);
+    constexpr Coord source{3, 4}, relay{6, 5}, sink{7, 4};
+    constexpr int sink_dst = 80, relay_dst = 81, relay_local = 131;
+    constexpr int first_joint = 100, lanes = 5, layers = 6;
+    const auto task = connection(mesh, source, sink);
+    mesh.jump({8, 4}, sink, 190, sink_dst, 0, true);
+    mesh.arc(sink, CB_NODE_DST, sink_dst, CB_NODE_LOCAL, input_local);
+    std::optional<Wire> takeoff;
+    if (dedicated_arrival)
+        takeoff = mesh.jump(source, relay, output_local, relay_dst, 0, true);
+
+    for (int lane = 0; lane < lanes; ++lane)
+    {
+        mesh.arc(relay, CB_NODE_DST, relay_dst, CB_NODE_JOINT, first_joint + lane);
+        for (int layer = 1; layer < layers; ++layer)
+            for (int previous = 0; previous < lanes; ++previous)
+                mesh.arc(relay, CB_NODE_JOINT, first_joint + (layer - 1) * lanes + previous,
+                         CB_NODE_JOINT, first_joint + layer * lanes + lane);
+        mesh.arc(relay, CB_NODE_JOINT, first_joint + (layers - 1) * lanes + lane,
+                 CB_NODE_LOCAL, relay_local);
+    }
+
+    CBType::ResolvedLocal link;
+    link.delta = sink - relay;
+    link.target_cb_type_id = mesh.tile(sink).cb_type->type_id;
+    link.target_node_type = CB_NODE_LOCAL;
+    link.target_nodes.setBit(input_local);
+    mesh.tile(relay).cb_type->local_by_local[relay_local].push_back(link);
+    mesh.finalize();
+
+    auto index = pnr::buildBackwardResolveIndex(mesh.device, sink, 10);
+    const auto trace = pnr::traceBackwardToTakeoff(mesh.tile(sink), NodeMask{0, 1} << input_local,
+        source, index, [&](Tile &tile, int src, pnr::BackwardTakeoffChoice &choice)
+        {
+            choice.local = output_local;
+            return takeoff && tile.coord == source && src == takeoff->jump;
+        }, {}, nullptr, nullptr, 256);
+    require(trace.success == dedicated_arrival, "the trace used the wrong mixed Grounding ingress");
+    require(!trace.free_terminal_ingress_disconnected,
+            "the sink's same-Tile physical arrival was lost");
+    require(trace.expansions_used < 100,
+            "mixed ingress spent " + std::to_string(trace.expansions_used) + " states");
+    if (takeoff)
+    {
+        Route routed{mesh.pin(source, output_local, true)};
+        routed.insert(routed.end(), trace.fragments.begin(), trace.fragments.end());
+        mesh.store(task, std::move(routed));
+        expectPath(mesh.route(task), {*takeoff, mesh.pin(sink, input_local, false)});
+        mesh.audit();
+    }
+}
+// Bound the external LOCAL check when another arrival exists on the sink Crossbar.
+// Called by case12UnusableIngress() with and without a physical arrival behind the LOCAL link.
+
 } // namespace
 
 void case12UnusableIngress()
@@ -175,6 +232,8 @@ void case12UnusableIngress()
     checkDedicatedLocalIngress(false);
     checkDedicatedLocalIngress(true);
     checkLargeDisconnectedLocalIngress();
+    checkMixedPhysicalAndDedicatedIngress(false);
+    checkMixedPhysicalAndDedicatedIngress(true);
 }
 // Check that the terminal filter saves work and keeps a reachable typed route.
 // Called by runRoutingEngineRegression() for 1.2_trace_backward_skips_unusable_ingress.
