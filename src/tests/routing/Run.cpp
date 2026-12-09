@@ -479,7 +479,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.72_moving_checks_wider_suffix_after_ordinary_takeoff", case872},
         Test{"8.73_moving_retraces_relocated_driver_before_preemption", case873},
         Test{"8.74_moving_reuses_declined_takeoff_previews", case874},
-        Test{"8.75_moving_reconnects_moved_output_through_paired_grounding", case875},
+        Test{"8.75_moving_reconnects_held_fanout_through_paired_grounding", case875},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
