@@ -618,7 +618,18 @@ bool TraceRouteForward::next(fpga::Coord start, fpga::Coord aim, fpga::Coord des
             root_tried.setBit(src);
         ++edge_checks;
         if (diagnostic)
+        {
             diagnostic->edge(cursor, tile, src, joint, joint2, true);
+            if (diagnostic->decisions)
+            {
+                auto &log = *diagnostic->decisions;
+                log << "FORWARD_DEPARTURE_CHAIN state=" << cursor << " src=" << src
+                    << " limit=" << limit << " reverse_chain=";
+                for (auto *bridge = path; bridge; bridge = bridge->previous)
+                    log << ' ' << int(bridge->bridge.type) << ':' << bridge->bridge.node;
+                log << '\n';
+            }
+        }
 
         fpga::Device::JumpTargetCursor landings;
         fpga::TileJumpTarget target;
