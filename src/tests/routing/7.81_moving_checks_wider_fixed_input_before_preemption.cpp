@@ -51,8 +51,9 @@ void checkWiderFixedInput(bool free_route)
 // Called by case781() with and without the free route.
 
 
-void checkWiderFixedTrunkWithRetainedPrefix()
+void checkWiderFixedTrunkWithRetainedPrefix(bool exhaust_narrow)
 {
+    using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(10, 10);
     constexpr Coord driver_tile{2, 9}, held_sink{2, 0}, prefix_tip{2, 2};
@@ -61,6 +62,19 @@ void checkWiderFixedTrunkWithRetainedPrefix()
                        mesh.jump(driver_tile, {2, 3}, output_local, landing_node, 0, true),
                        mesh.jump({2, 3}, prefix_tip, landing_node)};
     const auto expected = mesh.line({driver_tile, {3, 8}, {9, 8}, {9, 2}, {3, 1}, held_sink});
+    if (exhaust_narrow)
+    {
+        constexpr int unrelated_dst = 90, entry_joint = 220, relay_joint = 230;
+        mesh.jump({1, 1}, held_sink, 190, unrelated_dst, 6, true);
+        mesh.arc(held_sink, CB_NODE_DST, unrelated_dst, CB_NODE_JOINT, entry_joint);
+        mesh.arc(held_sink, CB_NODE_JOINT, entry_joint, CB_NODE_JOINT, relay_joint);
+        for (int joint = 240; joint < 2600; ++joint)
+        {
+            mesh.arc(held_sink, CB_NODE_JOINT, relay_joint, CB_NODE_JOINT, joint);
+            mesh.arc(held_sink, CB_NODE_JOINT, joint, CB_NODE_LOCAL, input_local);
+        }
+    }
+
     mesh.finalize();
     mesh.store(task, prefix);
     mesh.tile(prefix_tip).cb.dst_busy.nodes.setBit(landing_node);
@@ -76,15 +90,28 @@ void checkWiderFixedTrunkWithRetainedPrefix()
     const bool connected = traceMovingConnection(router, task, true,
                                                   MovingForwardProbe::before_endpoint_relocation);
     require(connected, "the held trunk skipped its free wider Takeoff at the current driver");
-    const auto used_wider_takeoff = [](const auto &event)
+    const auto used_wider_takeoff = [&](const auto &event)
     {
         return event.contains("phase=source_backward") &&
-               event.contains("wider_retry=true") && event.contains("success=true");
+               event.contains(exhaust_narrow ? "wide_takeoff=true" : "wider_retry=true") &&
+               event.contains("success=true");
     };
     // Identify the placed Backward proof that widened after seeing a later JUMP.
     // Called by any_of() over the held connection's search decisions.
     require(std::ranges::any_of(router.failure_decisions, used_wider_takeoff),
             "the free path did not use the placed driver's seven-Tile retry");
+    if (exhaust_narrow)
+    {
+        const auto left_wider_untried = [](const auto &event)
+        {
+            return event.contains("phase=source_backward") && event.contains("wider_untried=true");
+        };
+        // Find the narrow pass that spent its work after seeing an eligible wider JUMP.
+        // Called by any_of() over the held connection's search decisions.
+        require(std::ranges::any_of(router.failure_decisions, left_wider_untried),
+                "the narrow proof did not spend its work before the wider attempt");
+    }
+
     require(request.finish(connected) && router.route_stats.preempt_success == 0,
             "the free placed proof displaced another route");
     expectPath(mesh.route(task), expected);
@@ -94,7 +121,7 @@ void checkWiderFixedTrunkWithRetainedPrefix()
     mesh.audit();
 }
 // Reconnect an unfinished held input beyond the ordinary overshoot allowance.
-// Called by case781() using a retained prefix that cannot reach the new sink.
+// Called by case781() with enough narrow work to widen and with an exhausted narrow pass.
 
 } // namespace
 
@@ -102,9 +129,10 @@ void case781()
 {
     checkWiderFixedInput(true);
     checkWiderFixedInput(false);
-    checkWiderFixedTrunkWithRetainedPrefix();
+    checkWiderFixedTrunkWithRetainedPrefix(false);
+    checkWiderFixedTrunkWithRetainedPrefix(true);
 }
-// Exercise free and occupied nearby Takeoffs and a remote held trunk with a retained prefix.
+// Exercise nearby Takeoff and both narrow-budget outcomes for a held trunk with a retained prefix.
 // Called by runRoutingEngineRegression() for 7.81_moving_checks_wider_fixed_input_before_preemption.
 
 } // namespace routing_engines

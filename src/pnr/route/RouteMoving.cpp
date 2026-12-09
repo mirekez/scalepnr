@@ -4014,6 +4014,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 result = trace("source_short_detour", source_starts, source_prefixes,
                                false, {}, short_takeoff_hops);
         }
+        // Use the held input's remaining Forward work for a wider Takeoff the narrow proof could not try.
+        if (remote_moved_input && wider_takeoff_untried && !free_source_disconnected &&
+            !result.success && !stop_trace())
+            try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::wider_after_probe);
+
         const auto has_occupied_joint_grounding = [&]
         {
             auto &tile = *targets.front();
