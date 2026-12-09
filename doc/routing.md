@@ -201,8 +201,8 @@ for the active connection.
   Both passes share up to 8,000 states from the existing Grounding allowance.
   If nearby branches fail, the bounded retry can trace to a retained DST
   outside the nearby Grounding radius before a deep Forward attempt.
-  With just one remote retained branch, try its Forward trace and the free
-  driver Takeoff before spending the reserved reverse Grounding work.
+  When every retained branch is remote, try a bounded Forward trace and
+  the free driver Takeoff before spending the reserved reverse Grounding work.
   The typed and remote reverse probes leave up to 2,000 states of the
   shared Grounding allowance for the subsequent retained Forward trace.
   Before the long Forward search, a held trunk without a retained branch

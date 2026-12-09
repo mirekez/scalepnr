@@ -54,7 +54,7 @@ static void checkPlacedDriverToOccupiedGrounding()
 // Verify that the placed driver can reach occupied Grounding while preserving its separate sibling route.
 // Called by case773().
 
-void case773()
+static void checkRemoteBranches(bool two_branches)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -66,7 +66,8 @@ void case773()
     auto &other = mesh.cell(sibling, "sibling", {{"I0", false}});
     mesh.net(*request.from, "O", other, "I0", "request");
     const auto stable = mesh.task(*request.net, *request.from, other);
-    const auto trunk = mesh.line({driver, sibling});
+    const auto trunk = two_branches ? mesh.line({driver, {5, 8}, sibling})
+                                    : mesh.line({driver, sibling});
     const auto expected = mesh.line({driver, {9, 9}, {15, 9}, {21, 9}, sink});
 
     constexpr std::array dead_corridor{Coord{14, 6}, Coord{15, 6}, Coord{16, 6}, Coord{17, 6},
@@ -94,14 +95,21 @@ void case773()
     require(std::ranges::none_of(router.failure_decisions, [](const auto &event)
     {
         return event.contains("phase=remote_retained_grounding");
-    }), "Moving spent the reverse search allowance on a single remote branch before trying the driver's route");
+    }), "Moving spent the reverse search allowance on remote branches before trying the driver's route");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(stable), trunk);
     mesh.audit();
+}
+// Route a placed Fanout from the driver before deeply searching backward toward distant branches.
+// Called by case773() with one retained arrival and again with two.
+
+void case773()
+{
+    checkRemoteBranches(false);
+    checkRemoteBranches(true);
     checkPlacedDriverToOccupiedGrounding();
 }
-// Route a placed Fanout from the driver before deeply searching backward toward one remote branch.
+// Check the placed driver's priority across remote free and occupied Grounding choices.
 // Called by runRoutingEngineRegression() for 7.73_moving_tries_driver_before_single_remote_reverse.
-// The loops build distinct predecessor lanes and Grounding arcs that are unrelated to the retained branch.
 
 } // namespace routing_engines
