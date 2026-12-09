@@ -3305,7 +3305,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     size_t driver_work = allowance;
                     if (driver_work)
                     {
-                        const RouteReplacementBudget replacement_budget(allowance);
+                        const RouteReplacementBudget replacement_budget(allowance, RouteReplacementBudget::Limit::cap);
                         const bool routed = probePlacedDriverGrounding(router, task, driver_work);
                         docking_expansions -= allowance - driver_work;
                         connection_event(std::format(

@@ -8,21 +8,30 @@ namespace pnr::route_detail
 class RouteReplacementBudget
 {
 public:
-    explicit RouteReplacementBudget(size_t work)
+    enum class Limit { inherit, cap };
+
+    explicit RouteReplacementBudget(size_t work, Limit limit = Limit::inherit)
         : parent(current), remaining(work)
     {
         if (work != 0 && !parent)
             current = &remaining;
+        if (parent && limit == Limit::cap && work < *parent)
+        {
+            reserved = *parent - work;
+            *parent = work;
+        }
     }
-    // Share the active allowance or start a new one for the current proof scope.
+    // Use the current replacement allowance, cap its use for a nested probe, or start a new one.
     // Called by RouteDesign::routeTaskOrFail(), RouteDesign::replacePreemptedRoutes(),
     // traceMovingConnectionImpl() and checkPlacedReplacementBudget().
 
     ~RouteReplacementBudget()
     {
+        if (reserved)
+            *parent += reserved;
         current = parent;
     }
-    // Restore the enclosing proof allowance when the connection returns.
+    // Return the reserved work after charging the work consumed in a capped probe.
     // Called on scope exit in RouteDesign::routeTaskOrFail(), RouteDesign::replacePreemptedRoutes(),
     // traceMovingConnectionImpl() and checkPlacedReplacementBudget().
 
@@ -40,6 +49,7 @@ private:
     inline static thread_local size_t *current = nullptr;
     size_t *parent;
     size_t remaining;
+    size_t reserved = 0;
 };
 
 } // namespace pnr::route_detail

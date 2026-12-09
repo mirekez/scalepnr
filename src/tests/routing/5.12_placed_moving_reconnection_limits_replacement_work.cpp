@@ -1,7 +1,25 @@
 #include "Mesh.h"
+#include "RouteReplacementBudget.h"
 
 namespace routing_engines
 {
+
+static void checkNestedReplacementLimit()
+{
+    using Budget = pnr::route_detail::RouteReplacementBudget;
+    size_t unscoped = 100;
+    const Budget parent(4000);
+    {
+        const Budget early(500, Budget::Limit::cap);
+        const Budget candidate(4000);
+        auto &remaining = Budget::workLeft(unscoped);
+        require(remaining == 500, "the early proof inherited the full parent allowance");
+        remaining -= 42;
+    }
+    require(Budget::workLeft(unscoped) == 3958, "the parent lost unused work or missed the early proof's charge");
+}
+// Verify a short replacement proof caps and charges an active parent allowance.
+// Called by case512().
 
 static void addReplacementDeadEnds(Mesh &mesh, fpga::Coord retained_origin,
                                    int retained_dst, fpga::Coord incumbent_sink)
@@ -35,6 +53,7 @@ void case512()
 {
     using namespace fpga;
     using namespace pnr::route_detail;
+    checkNestedReplacementLimit();
     Mesh mesh(16, 10);
     constexpr Coord incumbent_driver{3, 3}, retained{7, 3}, original_driver{12, 4};
     constexpr Coord contested_arrival{13, 4}, sink{13, 6}, incumbent_sink{12, 8};
