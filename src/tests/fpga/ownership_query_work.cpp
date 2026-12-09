@@ -132,7 +132,7 @@ void ownership_query_work_regression() {
     require(work.queries == query_count, "ownership query counter lost work");
     // The legacy index visits each full route for this Tile. Authoritative
     // registrations bound those visits even when the Tile is revisited later.
-    const size_t fragment_limit = authoritative ? 2450 : 4466;
+    const size_t fragment_limit = authoritative ? 2300 : 4300;
     bounded_work &= work.binding_resolutions <= Fixture::branches &&
                     work.fragment_visits <= fragment_limit &&
                     work.tile_builds == 1;
@@ -202,6 +202,14 @@ void ownership_query_work_regression() {
   transit.to = f.device.tile_grid[65].coord;
   transit.jump = 117; transit.dst = 118;
   route.push_back(transit);
+  fpga::Wire released_arrival;
+  released_arrival.type = fpga::Wire::WIRE_ROUTE_EDGE;
+  released_arrival.from = released_arrival.to = tile.coord;
+  released_arrival.from_node_type = released_arrival.to_node_type = fpga::CB_NODE_LOCAL;
+  released_arrival.from_node = 121; released_arrival.to_node = 122;
+  released_arrival.owns_from = released_arrival.owns_dst = true;
+  released_arrival.landing_unrouted = true;
+  route.push_back(released_arrival);
   tile.cb.dst_busy.nodes.setBit(110); tile.cb.dst_busy.nodes.setBit(116);
   tile.cb.joint_busy.nodes.setBit(111); tile.cb.joint_busy.nodes.setBit(114);
   tile.cb.local_busy.nodes.setBit(112); tile.cb.local_busy.nodes.setBit(113);
@@ -214,7 +222,7 @@ void ownership_query_work_regression() {
   for (bool transit : {false, true})
     for (auto kind : {fpga::CB_NODE_SRC, fpga::CB_NODE_DST,
                       fpga::CB_NODE_JOINT, fpga::CB_NODE_LOCAL})
-      for (int node = 110; node <= 116; ++node) {
+      for (int node = 110; node <= 122; ++node) {
         const auto expected = fpga::findNetOwnersByNode(tile, kind, node, transit);
         size_t seen = 0;
         const bool found = queries.allMatch(tile, kind, node, [&](const auto &owner) {
