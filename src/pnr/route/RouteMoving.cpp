@@ -3548,6 +3548,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     const size_t driver_takeoff_allowance = task.fanout && !retained_landing_only && !anchors.empty()
         ? std::min(forward_expansion_limit / 2, takeoff_limit) : 0;
     forward_expansions_left -= driver_takeoff_allowance;
+    // The free placed probe precedes sink movement. Give its retained branches
+    // and independent Takeoff one Grounding allowance, reserving a component
+    // check and a trace for the driver.
+    const bool share_placed_grounding = relocating_fanout && !router.moving_trunks_stage &&
+        !router.route_preemption_enabled && !anchors.empty();
+    const size_t driver_grounding_reserve = share_placed_grounding ? 2 * full_search_states_per_hop : 0;
+    docking_expansions -= driver_grounding_reserve;
     TraceRouteForward result;
     if (placed_grounding == PlacedGrounding::may_reach_start)
         result = trace(retained_phase, anchors, prefixes,
@@ -3738,7 +3745,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // A second Takeoff starts at the output LOCAL and reaches different
         // Grounding approaches than the retained branches.
         if (task.fanout)
-            docking_expansions = grounding_allowance;
+            docking_expansions = share_placed_grounding
+                ? docking_expansions + driver_grounding_reserve : grounding_allowance;
         size_t occupied_takeoff_grounding = !immediate_source_only && !source_starts.empty() &&
             router.route_preemption_enabled && router.canCutRoutes()
             ? std::min(docking_expansions, full_search_states_per_hop / 4) : 0;
@@ -3880,7 +3888,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection from a retained branch or the mapped driver LOCAL.
+// Finish a placed Moving connection and share free Grounding work before sink movement.
 // Called by traceMovingConnection() and traceMovingInputBeforeContinuation().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
