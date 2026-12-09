@@ -1592,10 +1592,12 @@ static bool placedTakeoffHasSevenTileExit(const FixedDriverTakeoff &driver, Coor
 // The mapped LOCALs and SRCs can lead to different Tile coordinates and independently leased DSTs.
 
 
-static BackwardTakeoffRoute traceWiderTakeoffArrivals(
+enum class PlacedTakeoffArrivalPass { short_in_corridor, wider_first_jump };
+
+static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const RouteStartNodes &starts, Tile &target, const NodeMask &available_pins,
     const NodeMask &reserved, BackwardResolveIndex &index, size_t &remaining,
-    const BackwardTakeoffCancel &stop)
+    const BackwardTakeoffCancel &stop, PlacedTakeoffArrivalPass pass)
 {
     if (!remaining)
         return {};
@@ -1606,7 +1608,8 @@ static BackwardTakeoffRoute traceWiderTakeoffArrivals(
     };
     RouteLandingOffsets arrivals;
     std::vector<DirectTakeoff> takeoffs;
-    const RouteOvershoot wider{.tiles = held_route_overshoot_tiles};
+    const bool wider_first_jump = pass == PlacedTakeoffArrivalPass::wider_first_jump;
+    const RouteOvershoot corridor{.tiles = wider_first_jump ? held_route_overshoot_tiles : route_overshoot_tiles};
     auto &device = Device::current();
     for (size_t source_index = 0; source_index < starts.size() && !stop(); ++source_index)
     {
@@ -1623,8 +1626,8 @@ static BackwardTakeoffRoute traceWiderTakeoffArrivals(
             {
                 if (!arrival.tile || !arrival.tile->cb_type ||
                     arrival.tile->cb.dst_busy.nodes.testBit(arrival.dst_node) ||
-                    !jumpOvershootsTarget(source->coord, arrival.tile->coord, target.coord) ||
-                    wider.rejects(source->coord, source->coord, arrival.tile->coord, target.coord))
+                    jumpOvershootsTarget(source->coord, arrival.tile->coord, target.coord) != wider_first_jump ||
+                    corridor.rejects(source->coord, source->coord, arrival.tile->coord, target.coord))
                     continue;
                 if (!arrivals.emplace(std::pair{arrival.tile, arrival.dst_node}, takeoffs.size()).second)
                     continue;
@@ -1646,14 +1649,16 @@ static BackwardTakeoffRoute traceWiderTakeoffArrivals(
     TraceRouteBackward backward;
     backward.docking = &endpoints;
     backward.retained_anchors = &arrivals;
-    backward.engine = RouteSearchEngine::backward_join;
-    backward.overshoot = wider;
-    const size_t work_limit = std::min(remaining, route_detail::full_search_states_per_hop / 2);
+    backward.engine = wider_first_jump ? RouteSearchEngine::backward_join : RouteSearchEngine::moving_trunk;
+    backward.overshoot = corridor;
+    const size_t phase_limit = wider_first_jump ? full_search_states_per_hop / 2 : full_search_states_per_hop;
+    const size_t work_limit = std::min(remaining, phase_limit);
+    const size_t suffix_hops = wider_first_jump ? initial_moving_placement_hops - 1 : 3;
     size_t work_left = work_limit;
     backward.moving_work_left = &work_left;
     backward.max_expansions = std::min(work_limit, route_detail::fixed_trace_budget / 4);
     auto route = backward.run(target, available_pins, closest->first.first->coord, index,
-        nullptr, nullptr, reserved, nullptr, route_detail::initial_moving_placement_hops - 1);
+        nullptr, nullptr, reserved, nullptr, suffix_hops);
     remaining -= work_limit - work_left;
     if (!route.success || !route.completed_from_anchor || route.fragments.empty() || route.anchor_id >= takeoffs.size())
         return {};
@@ -1664,7 +1669,7 @@ static BackwardTakeoffRoute traceWiderTakeoffArrivals(
         std::ranges::any_of(route.fragments, [&](const Wire &fragment)
         {
             return fragment.from != fragment.to &&
-                wider.rejects(source->coord, fragment.from, fragment.to, target.coord);
+                corridor.rejects(source->coord, fragment.from, fragment.to, target.coord);
         }))
         return {};
     // The arrival belongs to this route when the Takeoff starts at a free driver LOCAL.
@@ -1679,10 +1684,14 @@ static BackwardTakeoffRoute traceWiderTakeoffArrivals(
     if (!combinatorialRouteVisitsValid(route.fragments))
         return {};
     route.anchor_id = chosen.start_index;
+    route.source_tile = source;
+    route.source_src = chosen.jump.jump;
+    route.takeoff.local = local;
+    route.used_fixed_takeoff = true;
     return route;
 }
-// Prove a free placed Fanout suffix to a direct Takeoff arrival inside the wider corridor.
-// Called by try_placed_takeoff_backward in traceMovingConnectionImpl().
+// Prove a free placed path by tracing Grounding back to an exact first Takeoff arrival.
+// Called by try_placed_takeoff_backward() in traceMovingConnectionImpl() and search_trunk() in driverMoving().
 
 static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
 
@@ -3457,8 +3466,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (!route.success && wider_work && !stop_trace())
         {
             const size_t before = remaining;
-            route = traceWiderTakeoffArrivals(source_starts, target, available_pins, reserved,
-                                              index, remaining, stop_trace);
+            route = tracePlacedTakeoffArrivals(source_starts, target, available_pins, reserved,
+                index, remaining, stop_trace, PlacedTakeoffArrivalPass::wider_first_jump);
             connection_event(std::format(
                 "CONNECTION_END phase=source_wider_arrivals net=\"{}\" states_used={} success={}",
                 task.net_name, before - remaining, route.success));
@@ -10489,11 +10498,37 @@ bool RouteDesign::driverMoving(
                 held_takeoff_work_left -= occupied_takeoff_reserve;
                 const bool can_probe_mapped_driver = !fixed_placement &&
                     !placed_takeoffs.empty() && can_trace_free();
+                // A held input can reach its existing driver through an exact first
+                // arrival even when other nearby joins obscure this short path.
+                if (can_probe_mapped_driver && !can_move_sink && placed_takeoffs.size() == 1 &&
+                    moving_input_cells.contains(movingPlacementTarget(task.to)) &&
+                    !withinSearchWindow(placed_takeoffs.front().tile->coord, target_tile->coord,
+                                        ROUTE_DIRECTION_SWITCH_DISTANCE))
+                {
+                    const auto &driver = placed_takeoffs.front();
+                    RouteStartNodes starts;
+                    driver.output_locals.for_each_set_bit([&](int local)
+                    {
+                        starts.emplace_back(driver.tile, local, CB_NODE_LOCAL);
+                        return false;
+                    });
+                    const size_t before = free_scan_work;
+                    backward_route = tracePlacedTakeoffArrivals(starts, *target_tile, pin_nodes, reserved,
+                        backward_index, free_scan_work, stop_backward, PlacedTakeoffArrivalPass::short_in_corridor);
+                    proved_placed_takeoff = backward_route.success;
+                    trunk_scan_limit_reached |= free_scan_work == 0;
+                    if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+                        std::cout << std::format(
+                            "MOVING_TRUNK_PLACED_ARRIVALS net=\"{}\" states_used={} success={}\n",
+                            task.net_name, before - free_scan_work, backward_route.success);
+                }
                 const bool direct_wider_takeoff = can_probe_mapped_driver &&
+                    !backward_route.success &&
                     std::ranges::any_of(placed_takeoffs, [&](const FixedDriverTakeoff &driver)
                     { return placedTakeoffHasSevenTileExit(driver, target_tile->coord); });
                 // The placed path may need seven Tiles after its first JUMP.
-                if (can_probe_mapped_driver && (fixed_driver || task.to->outline.fixed || direct_wider_takeoff))
+                if (can_probe_mapped_driver && !backward_route.success &&
+                    (fixed_driver || task.to->outline.fixed || direct_wider_takeoff))
                 {
                     constexpr size_t default_narrow_limit = initial_moving_placement_states / 2;
                     const bool sink_repacked_in_place = !fixed_driver && task.to->outline.fixed &&
