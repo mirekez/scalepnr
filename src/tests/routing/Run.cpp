@@ -74,6 +74,7 @@ void case513();
 void case514();
 void case515();
 void case516();
+void case517();
 void case70();
 void case71();
 void case72();
@@ -151,6 +152,9 @@ void case777();
 void case778();
 void case779();
 void case780();
+void case781();
+void case782();
+void case783();
 void case81();
 void case82();
 void case83();
@@ -222,6 +226,7 @@ void case869();
 void case870();
 void case871();
 void case872();
+void case873();
 void case91();
 void case92();
 void case101();
@@ -310,6 +315,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"5.14_replacement_shares_earlier_retained_prefix", case514},
         Test{"5.15_fanout_shares_grounding_work_between_branches", case515},
         Test{"5.16_fanout_bounds_work_at_disconnected_sink", case516},
+        Test{"5.17_preemption_preserves_shared_trunk_tail", case517},
         Test{"7.0_moving_destination_find_branch", case70},
         Test{"7.1_moving_destination_find_place", case71},
         Test{"7.2_moving_destination_preempt_place", case72},
@@ -387,6 +393,9 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"7.78_moving_tries_driver_before_deep_crossbar_return", case778},
         Test{"7.79_moving_shares_placed_fanout_grounding", case779},
         Test{"7.80_moving_checks_victim_grounding_before_reverse_trace", case780},
+        Test{"7.81_moving_bounds_remote_occupied_takeoffs", case781},
+        Test{"7.82_moving_checks_nearby_driver_wider_takeoff_before_retained_scan", case782},
+        Test{"7.83_moving_skips_register_positions_without_grounding", case783},
         Test{"8.1_moving_source_find_place_preemption", case81},
         Test{"8.2_moving_source_fix_inputs", case82},
         Test{"8.3_moving_trunks_move_grounding_preemption", case83},
@@ -458,6 +467,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.70_moving_checks_wider_first_arrival_for_placed_trunk", case870},
         Test{"8.71_moving_checks_placed_driver_before_deep_retained_trace", case871},
         Test{"8.72_moving_checks_wider_suffix_after_ordinary_takeoff", case872},
+        Test{"8.73_moving_retraces_relocated_driver_before_preemption", case873},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},

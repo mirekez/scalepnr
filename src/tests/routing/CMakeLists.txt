@@ -68,6 +68,7 @@ set(routing_engine_cases
     5.14_replacement_shares_earlier_retained_prefix
     5.15_fanout_shares_grounding_work_between_branches
     5.16_fanout_bounds_work_at_disconnected_sink
+    5.17_preemption_preserves_shared_trunk_tail
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
@@ -145,6 +146,9 @@ set(routing_engine_cases
     7.78_moving_tries_driver_before_deep_crossbar_return
     7.79_moving_shares_placed_fanout_grounding
     7.80_moving_checks_victim_grounding_before_reverse_trace
+    7.81_moving_bounds_remote_occupied_takeoffs
+    7.82_moving_checks_nearby_driver_wider_takeoff_before_retained_scan
+    7.83_moving_skips_register_positions_without_grounding
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
@@ -216,6 +220,7 @@ set(routing_engine_cases
     8.70_moving_checks_wider_first_arrival_for_placed_trunk
     8.71_moving_checks_placed_driver_before_deep_retained_trace
     8.72_moving_checks_wider_suffix_after_ordinary_takeoff
+    8.73_moving_retraces_relocated_driver_before_preemption
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

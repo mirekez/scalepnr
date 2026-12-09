@@ -150,6 +150,10 @@ for the active connection.
   seven-Tile corridor, reserve part of the placed Grounding allowance
   to trace back to its exact first arrival. Publish the complete path
   with the mapped Takeoff and Grounding leases.
+  For a held input after driver relocation, check the new mapped site for
+  a free Takeoff and Grounding before repeating an occupied placement route.
+  The bounded retrace can use up to two extra JUMPs within the existing
+  seven-Tile corridor.
   When an enclosing move holds a sink within five Tiles of its mapped driver,
   a free first JUMP can land one Tile beyond the overshoot limit if one free
   return JUMP reaches the sink Crossbar and Grounding completes there.
@@ -451,8 +455,16 @@ from the mapped driver has one hop's expansion allowance during Moving
 Trunks and for Moving Fanouts, including inside a parent move. The same
 allowance applies to each first JUMP from a retained branch during a bounded
 Moving probe, including inputs whose sink is held by an enclosing move.
+When preemption is disabled and the nearby driver has a free seven-Tile exit,
+give its first arrivals up to 1,000 states from the reserved driver work
+before the deep retained scan. The shallow retained checks run first.
 For a placed Takeoff, a short Forward pass spends only part of each landing's
 allowance before the deeper trace. Both passes use the same root timer.
+When reconnecting a Fanout from a moved driver, its short and deep occupied
+Takeoff passes share 4,000 states for each search from the retained tree or
+the driver if the sink can move and every start is outside the short placement
+corridor. The free placed probe has its own 4,000-state limit. Moving can
+then search for a new sink placement.
 Direct terminal connections are checked
 before a reverse probe. For a Fanout whose driver is
 more than ten Tiles from the mapped sink, the placed probe shares two hops'
@@ -463,6 +475,10 @@ Reserve two hops' Grounding work for the driver component check and trace.
 When the retained search finishes, its unused share stays available to the
 driver. This leaves more of the connection deadline for the sink move and
 for routing its affected inputs and outputs in the same recursive call.
+For a single moved register, check which LOCALs the current arrival can
+reach before packing any position in its mapped Crossbar. Skip positions
+whose input has no path from that arrival. A reachable position still
+needs legal packing and Grounding under the live leases.
 A moved input with one mapped Crossbar and a retained prefix first checks
 an immediate continuation. When its distant driver also maps to one
 Crossbar, a bounded backward search tries the placed Takeoff before
@@ -635,6 +651,11 @@ Backward Moving gives each complete endpoint candidate up to 4,000
 replacement states, shared across every affected binding. A refused
 candidate leaves its owners in place and the next candidate starts with a
 fresh allowance under the enclosing connection deadline.
+When a direct JUMP cuts a completed shared trunk at Takeoff and Grounding,
+first check for one bounded replacement between the existing prefix and
+the shared downstream DST. This check uses part of the candidate's
+replacement allowance. Keep each downstream branch leased and verify
+every complete path before publishing the new transit.
 After the one- and two-JUMP attempts, a bounded backward walk measures the
 minimum remaining JUMPs under the projected leases. The forward trace skips
 continuations that cannot fit its current depth. Earlier retained branch
