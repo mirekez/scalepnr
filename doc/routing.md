@@ -47,9 +47,11 @@ When the placed Forward trace of a nearby moved input fails, or a moved
 input reaches an occupied path, check for a free backward Takeoff. Try up
 to four JUMPs in the five-Tile corridor, then retry within seven Tiles if
 the first check excluded an eligible landing. Share the Grounding allowance.
-A distant placed trunk can check wider first Takeoff arrivals after its
-short backward check. Allow up to eight suffix JUMPs and 1,000 states
-from the same Grounding allowance before tracing forward or moving the driver.
+After the short backward check, a distant placed trunk can try free first
+Takeoff arrivals within seven Tiles of the driver-to-sink corridor. A later
+JUMP may need the wider bounds even when the first arrival fits within five
+Tiles. Allow up to eight suffix JUMPs and 1,000 states from the same Grounding
+allowance before tracing forward or moving the driver.
 A moved input trunk with a retained prefix can use remaining Forward work
 for the mapped Takeoff when retained Grounding reaches its limit. The same
 Forward allowance can try wider bounds after a narrow Takeoff sees a wider
