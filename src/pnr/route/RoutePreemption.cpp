@@ -5136,6 +5136,8 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
     if (!found || interrupted())
         return false;
 
+    // The removed compact departure may own the retained prefix's last DST.
+    path[segment.first].owns_from = true;
     std::vector<ProvedVictimRoute> proofs;
     for (size_t i = 0; i < victims.size(); ++i)
     {
@@ -5152,7 +5154,7 @@ static bool proveTransitReturn(RouteDesign &router, const std::vector<NetRouteRe
         publishVictimRoutes(proofs);
     return true;
 }
-// Prove a detour to the exact retained arrival, using the ordinary path depth for a single affected route.
+// Keep the retained origin leased and prove a detour to the exact tail, using ordinary depth for a single route.
 // Called by replacePreemptionVictims() for paired JUMPs and shared transit JOINTs in Moving Trunks.
 
 static bool replacePreemptionVictims(RouteDesign &router,
