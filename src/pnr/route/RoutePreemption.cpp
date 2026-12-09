@@ -4826,7 +4826,74 @@ static ReplacementEndpoint replacementStart(const Wire &previous)
     return {previous.from, CB_NODE_LOCAL, previous.local};
 }
 // Read the physical node at the end of a retained prefix.
-// Called by replacePreemptionVictims() when choosing the start for a victim's replacement.
+// Called by replacementMayEnterSink() and replacePreemptionVictims() to locate a victim's origins.
+
+static bool replacementMayEnterSink(Tile &tile, const NetRouteRef &victim,
+                                    std::span<const RouteCutNode> cuts,
+                                    std::span<const RouteCutNode> released)
+{
+    auto &binding = victim.net->routes[victim.binding_index];
+    const auto *original = fpga::routeBindingStorage(binding);
+    if (!original || !fpga::isRouteComplete(*original) || original->back().from != tile.coord)
+        return true;
+    const int pin = original->back().local;
+
+    RouteNodeMasks occupied, cut_nodes, origins, seen;
+    for (const auto kind : {CB_NODE_LOCAL, CB_NODE_JOINT, CB_NODE_SRC, CB_NODE_DST})
+        occupied[kind] = fpga::congestionNodeMask(tile.cb, kind);
+    occupied[CB_NODE_LOCAL] |= tile.pin_state.leased_nodes;
+    for (const auto &node : released)
+        if (node.tile == tile.coord)
+            occupied[node.type].clearBit(node.node);
+    for (const auto &node : cuts)
+        if (node.tile == tile.coord)
+            cut_nodes[node.type].setBit(node.node);
+
+    for (auto &candidate : victim.net->routes)
+    {
+        RouteSearchBudget::expired(nullptr);
+        if (!rtl::sameRouteSource(binding.from, binding.from_port, candidate.from, candidate.from_port))
+            continue;
+        const auto *path = fpga::routeBindingStorage(candidate);
+        if (!path || path->empty())
+            continue;
+        for (const Wire &wire : *path)
+        {
+            RouteSearchBudget::expired(nullptr);
+            const auto start = replacementStart(wire);
+            if (start.tile == tile.coord && start.node >= 0 &&
+                (start.type != CB_NODE_LOCAL || start.node != pin))
+                origins[start.type].setBit(start.node);
+        }
+    }
+
+    size_t work_left = 64;
+    const auto visit = [&](const auto &walk, CBNodeNameType downstream, int node) -> bool
+    {
+        return CrossbarTraversal::predecessors(*tile.cb_type, downstream, node,
+            [&](CBNodeNameType type, int predecessor)
+            {
+                RouteSearchBudget::expired(nullptr);
+                if (seen[type].testBit(predecessor) || cut_nodes[type].testBit(predecessor))
+                    return false;
+                seen[type].setBit(predecessor);
+                if (origins[type].testBit(predecessor))
+                    return true;
+                if (occupied[type].testBit(predecessor))
+                    return false;
+                if (!work_left || !routeSearchHasStackRoom() || type == CB_NODE_DST)
+                    return true;
+                --work_left;
+                return walk(walk, type, predecessor);
+            });
+    };
+    // Look for a retained origin or a free arrival using only the leases that the cut would change.
+    // Called at the incumbent's LOCAL and recursively for its Crossbar predecessors.
+    seen[CB_NODE_LOCAL].setBit(pin);
+    return visit(visit, CB_NODE_LOCAL, pin);
+}
+// Reject a single victim's disconnected terminal before considering the requester's transit path.
+// Called by preemptGroundingTerminal() for an occupied Grounding preview at the victim's input Crossbar.
 
 static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
 {
@@ -6191,6 +6258,9 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
                 return false;
             if (preview_releases)
             {
+                if (requester.empty() && !incoming_cut && replaces_grounding_here && victims.size() == 1 &&
+                    !replacementMayEnterSink(tile, victims.front(), cuts, released))
+                    return false;
                 *preview_releases = released;
                 if (planned_cuts)
                     planned_cuts->insert(planned_cuts->end(), cuts.begin(), cuts.end());
@@ -6278,7 +6348,7 @@ GroundingTerminalPath RouteDesign::preemptGroundingTerminal(
             return true;
         });
 }
-// Preview and prove replacement routes for occupied JOINTs or an incoming JUMP, with Const proof for local cuts.
+// Preview occupied Grounding, reject disconnected victim inputs and prove complete replacements.
 // Called by RouteDesign::driverMoving(), RouteDesign::repairTaskGapsImpl(), traceFixedConnection(),
 // traceMovingConnection() and visitTrunkGrounding(), with calls in grounding_preemption.cpp and partial_preemption.cpp.
 
