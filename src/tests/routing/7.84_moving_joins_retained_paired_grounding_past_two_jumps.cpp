@@ -1,14 +1,17 @@
 #include "Mesh.h"
 
+#include <algorithm>
+
 namespace routing_engines
 {
 
-static void checkPairedReverseGrounding(bool protect_owner)
+static void checkPairedReverseGrounding(bool protect_owner, bool retained_on_sink = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
     Mesh mesh(26, 22);
-    constexpr Coord driver{15, 2}, retained{12, 8}, sibling{13, 9}, sink{12, 7};
+    constexpr Coord driver{15, 2}, sibling{13, 9}, sink{12, 7};
+    const Coord retained = retained_on_sink ? sink : Coord{12, 8};
     constexpr Coord west{7, 8}, relay{7, 5}, relay_end{8, 6}, departure{9, 7};
     constexpr int bridge_local = 140, requester_arrival = 70, taken_arrival = 71;
     auto request = connection(mesh, driver, sink);
@@ -26,6 +29,22 @@ static void checkPairedReverseGrounding(bool protect_owner)
     const auto paired = mesh.jump(departure, sink, requester_arrival, taken_arrival);
     expected.push_back(paired);
     mesh.ground(expected, sink, taken_arrival);
+
+    if (retained_on_sink)
+    {
+        constexpr Coord neighbor{11, 7};
+        constexpr int first_decoy_arrival = 80;
+        int departure_dst = landing_node;
+        for (int lane = 0; lane < pnr::COMBINATORIAL_TILE_VISIT_LIMIT + 1; ++lane)
+        {
+            const int neighbor_dst = first_decoy_arrival + 2 * lane;
+            mesh.jump(sink, neighbor, departure_dst, neighbor_dst, lane);
+            departure_dst = neighbor_dst + 1;
+            mesh.jump(neighbor, sink, neighbor_dst, departure_dst, lane);
+        }
+        Route decoy;
+        mesh.ground(decoy, sink, departure_dst, input_local, 61);
+    }
 
     constexpr Coord owner_start{9, 10}, owner_rejoin{13, 7}, owner_end{15, 8};
     constexpr int retained_owner = 72, following_owner = 73;
@@ -64,17 +83,33 @@ static void checkPairedReverseGrounding(bool protect_owner)
     expectPath(mesh.route(owner), protect_owner ? original : bypass);
     if (connected)
         expectPath(mesh.route(request), expected);
+    if (retained_on_sink)
+    {
+        const auto cut = std::ranges::find_if(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("RETAINED_GROUNDING_JOIN");
+        });
+        const auto deep = std::ranges::find_if(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("CONNECTION_BEGIN phase=retained_tree");
+        });
+        require(cut != router.failure_decisions.end() &&
+                std::ranges::distance(router.failure_decisions.begin(), cut) <
+                    std::ranges::distance(router.failure_decisions.begin(), deep),
+                "the paired Grounding waited for a deep trace of a free path that repeats Tiles");
+    }
     require(router.route_stats.preempt_success == (protect_owner ? 0 : 1),
             "the trace cut a route other than the paired transit");
     mesh.audit();
 }
-// Check a long retained approach to a paired final JUMP while preserving the incumbent's downstream route.
-// Called by case784() with an eligible and a protected incumbent.
+// Check a long retained approach to a paired final JUMP and its ordering against a free trace.
+// Called by case784() with an eligible incumbent, a protected incumbent and a retained arrival on the sink.
 
 void case784()
 {
     checkPairedReverseGrounding(false);
     checkPairedReverseGrounding(true);
+    checkPairedReverseGrounding(false, true);
 }
 // Confirm a retained Grounding can traverse a typed relay before a paired cut.
 // Called by runRoutingEngineRegression() for 7.84_moving_joins_retained_paired_grounding_past_two_jumps.
