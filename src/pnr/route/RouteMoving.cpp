@@ -3592,6 +3592,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Each output SRC can resolve to different Tiles and incoming DSTs.
     const bool immediate_moved_input = reconnecting_moved_input && !anchors.empty() &&
         std::ranges::any_of(source_starts, can_try_immediate_moved_input);
+    Tile *moved_input_driver = nullptr;
+    if (reconnecting_moved_input && !immediate_moved_input && !anchors.empty() &&
+        targets.size() == 1 && !source_starts.empty())
+    {
+        auto *source = std::get<0>(source_starts.front());
+        if (std::ranges::all_of(source_starts, [source](const auto &start)
+            { return std::get<0>(start) == source; }))
+            moved_input_driver = source;
+    }
     const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix || immediate_moved_input;
     const auto retained_phase = retained_landing_only ? "retained_landing" :
         probe_nearby_retained ? "retained_nearby" : "retained_tree";
@@ -3608,9 +3617,23 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     const size_t driver_grounding_reserve = share_placed_grounding ? 2 * full_search_states_per_hop : 0;
     docking_expansions -= driver_grounding_reserve;
     TraceRouteForward result;
+    bool placed_takeoff_tried = false;
     if (placed_grounding == PlacedGrounding::may_reach_start)
-        result = trace(retained_phase, anchors, prefixes,
-                       probe_nearby_retained || retained_landing_only);
+    {
+        result = trace(moved_input_driver ? "retained_nearby" : retained_phase, anchors, prefixes,
+                       moved_input_driver || probe_nearby_retained || retained_landing_only);
+        if (moved_input_driver && !result.success && !result.cancelled)
+        {
+            placed_takeoff_tried = true;
+            if (try_placed_takeoff_backward(result, *moved_input_driver))
+            {
+                result_starts = &source_starts;
+                result_prefixes = &source_prefixes;
+            }
+            else if (!probe_nearby_retained)
+                result = trace(retained_phase, anchors, prefixes, false, std::move(result));
+        }
+    }
     else
     {
         result = trace(retained_phase, anchors, prefixes, true);
@@ -3622,7 +3645,6 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
 
     bool source_nearby_tried = false;
     size_t remote_grounding_work = 0;
-    bool placed_takeoff_tried = false;
     if (probe_nearby_retained && placed_grounding == PlacedGrounding::may_reach_start &&
         !result.success && !result.cancelled)
     {
@@ -3940,7 +3962,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection and share free Grounding work before sink movement.
+// Finish a placed Moving connection and check the moved input's driver before a deep retained trace.
 // Called by traceMovingConnection() and traceMovingInputBeforeContinuation().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,

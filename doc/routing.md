@@ -454,6 +454,10 @@ Reserve two hops' Grounding work for the driver component check and trace.
 When the retained search finishes, its unused share stays available to the
 driver. This leaves more of the connection deadline for the sink move and
 for routing its affected inputs and outputs in the same recursive call.
+A moved input with one mapped Crossbar and a retained prefix first checks
+an immediate continuation. When its distant driver also maps to one
+Crossbar, a bounded backward search tries the placed Takeoff before
+deepening the retained trace. Both approaches share the Grounding allowance.
 A recursive input with a protected driver and a displaced output with a
 protected sink use the bounded
 placed forward allowance so the parent can try another placement. A bounded
