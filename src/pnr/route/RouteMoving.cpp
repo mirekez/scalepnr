@@ -2553,7 +2553,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (retained.empty())
             return false;
 
-        enum class GroundingApproach { shared_arrival, direct_jump, relay_jump, reverse_transit };
+        enum class GroundingApproach { shared_arrival, direct_jump, relay_jump, reverse_short, reverse_transit };
         struct GroundingHop
         {
             Tile &from;
@@ -2588,6 +2588,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             const auto reserved = fpga::packedInputJointReservations(*target, task.to, task.to_port);
             const auto incoming_dsts = incomingDstMaskForRouteTile(*target);
             auto index = router.backwardResolveIndex(target->coord, fpga::ROUTE_DIAGNOSTIC_RADIUS);
+            const auto nearest = std::ranges::min_element(retained, {}, [&](const auto &anchor)
+            { return routeDistance(anchor.first.first->coord, target->coord); });
             const auto may_reach_retained = [&](int arrival, int allowance)
             {
                 const size_t limit = std::min(docking_expansions / 2, full_search_states_per_hop);
@@ -2643,8 +2645,26 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             {
                 if (!terminal_available(*target, pin))
                     return false;
+                struct ReverseEntryWork
+                {
+                    bool needs_deeper_search = true;
+                    std::vector<std::vector<Wire>> refused;
+                };
+                const auto &entries = localSearchEntries(*target->cb_type, pin);
+                const auto reverse_candidate_count = pass == GroundingCutPass::short_routes ? 0 :
+                    std::ranges::count_if(entries, [&](const auto &entry)
+                    {
+                        return (target->cb.joint_busy.nodes.testBit(entry.joint) ||
+                                target->cb.joint_busy.nodes.testBit(entry.joint2)) &&
+                               incoming_dsts.testBit(entry.dst) &&
+                               !retained.contains({target, entry.dst}) &&
+                               terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2, reserved);
+                    });
+                const bool scan_short_first = reverse_candidate_count > 1;
+                std::vector<ReverseEntryWork> reverse_work(scan_short_first ? entries.size() : 0);
+                size_t short_work_left = 0, entry_work_limit = 0;
                 const auto try_entry = [&](const fpga::CBType::TerminalEntry &entry,
-                                           GroundingApproach approach_kind)
+                                           GroundingApproach approach_kind, ReverseEntryWork &entry_work)
                 {
                     const auto shared_anchor = retained.find({target, entry.dst});
                     if ((approach_kind == GroundingApproach::shared_arrival) !=
@@ -2842,15 +2862,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     trace.docking = &endpoints;
                     trace.retained_anchors = &retained;
                     trace.engine = RouteSearchEngine::backward_join;
-                    trace.moving_work_left = &docking_expansions;
+                    const bool short_reverse = approach_kind == GroundingApproach::reverse_short;
+                    const bool profile = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
+                    size_t search_work = short_reverse
+                        ? std::min(short_work_left, entry_work_limit) : docking_expansions;
                     bool wider_landing_seen = false;
                     trace.overshoot.wider_landing_seen = &wider_landing_seen;
-                    const auto nearest = std::ranges::min_element(retained, {}, [&](const auto &landing)
-                    { return routeDistance(landing.first.first->coord, target->coord); });
-                    std::vector<std::vector<Wire>> refused;
                     const TakeoffPathAccept accept = [&](std::span<const Wire> path)
                     {
-                        return std::ranges::none_of(refused, [&](const auto &old)
+                        return std::ranges::none_of(entry_work.refused, [&](const auto &old)
                         {
                             return std::ranges::equal(old, path, samePhysicalFragment);
                         });
@@ -2858,9 +2878,16 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     // Exclude the exact suffix whose owner could not be replaced.
                     // Called by TraceRouteBackward::next() at an eligible retained DST.
                     trace.accept_route = &accept;
-                    while (docking_expansions && !stop_trace())
+                    while (search_work && docking_expansions && !stop_trace())
                     {
-                        trace.max_expansions = docking_expansions;
+                        search_work = std::min(search_work, docking_expansions);
+                        const size_t allowance = search_work;
+                        trace.moving_work_left = &search_work;
+                        trace.max_expansions = search_work;
+                        if (profile)
+                            connection_event(std::format(
+                                "RETAINED_GROUNDING_REVERSE_BEGIN net=\"{}\" dst={} short={} overshoot={} work={}",
+                                task.net_name, entry.dst, short_reverse, trace.overshoot.tiles, allowance));
                         BackwardTakeoffRoute suffix;
                         {
                             const RouteSearchBudget::Pause pause{&budget};
@@ -2875,8 +2902,21 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                            << " incoming=" << suffix.incoming_edges
                                            << " joined=" << suffix.completed_from_anchor << '\n';
                         }
+                        const size_t spent = allowance - search_work;
+                        docking_expansions -= spent;
+                        if (short_reverse)
+                            short_work_left -= spent;
+                        if (profile)
+                            connection_event(std::format(
+                                "RETAINED_GROUNDING_REVERSE_END net=\"{}\" dst={} states_used={} joined={}",
+                                task.net_name, entry.dst, spent, suffix.completed_from_anchor));
                         if (!suffix.success || !suffix.completed_from_anchor || suffix.fragments.empty())
                         {
+                            if (short_reverse)
+                            {
+                                entry_work.needs_deeper_search = suffix.expansion_limit_reached || wider_landing_seen;
+                                break;
+                            }
                             if (trace.overshoot.tiles == route_overshoot_tiles && wider_landing_seen)
                             {
                                 if (!may_reach_retained(entry.dst, held_route_overshoot_tiles))
@@ -2893,7 +2933,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                             {target->coord, CB_NODE_SRC, -1}, false))
                             return true;
                         suffix.fragments.back() = original_pin;
-                        refused.push_back(std::move(suffix.fragments));
+                        entry_work.refused.push_back(std::move(suffix.fragments));
                     }
                     return false;
                 };
@@ -2902,17 +2942,29 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 for (const auto approach_kind : {GroundingApproach::shared_arrival,
                                                 GroundingApproach::direct_jump,
                                                 GroundingApproach::relay_jump,
+                                                GroundingApproach::reverse_short,
                                                 GroundingApproach::reverse_transit})
                 {
-                    const bool reverse = approach_kind == GroundingApproach::reverse_transit;
+                    const bool short_reverse = approach_kind == GroundingApproach::reverse_short;
+                    const bool reverse = short_reverse || approach_kind == GroundingApproach::reverse_transit;
                     if ((reverse && pass == GroundingCutPass::short_routes) ||
-                        (!reverse && pass == GroundingCutPass::reverse_routes))
+                        (!reverse && pass == GroundingCutPass::reverse_routes) ||
+                        (short_reverse && !scan_short_first))
                         continue;
-                    for (const auto &entry : localSearchEntries(*target->cb_type, pin))
+                    if (short_reverse)
+                    {
+                        // Give every eligible terminal a short reverse attempt before deepening any one.
+                        short_work_left = std::min(docking_expansions / 2, full_search_states_per_hop);
+                        entry_work_limit = std::min(full_search_states_per_hop / 8,
+                            std::max(size_t{1}, short_work_left / static_cast<size_t>(reverse_candidate_count)));
+                    }
+                    for (size_t entry = 0; entry < entries.size(); ++entry)
                     {
                         if (!docking_expansions || stop_trace() || RouteSearchBudget::expired(&budget))
                             return false;
-                        if (try_entry(entry, approach_kind))
+                        ReverseEntryWork single_entry;
+                        auto &work = reverse && scan_short_first ? reverse_work[entry] : single_entry;
+                        if (work.needs_deeper_search && try_entry(entries[entry], approach_kind, work))
                             return true;
                     }
                 }

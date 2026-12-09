@@ -249,6 +249,10 @@ for the active connection.
   Prove occupied Takeoff with its reserved Grounding allowance.
   For occupied Grounding, check direct JUMPs from retained DSTs across all
   compact entries before spending work on two-JUMP approaches.
+  When more than one entry needs a deeper reverse trace, give each a
+  small share of the work first. Deepen the entries that reached a
+  search limit or exposed a wider approach. Keep the already refused
+  suffixes for those entries so the deeper trace can skip them.
   If the placed sink's free component cannot reach a retained branch, skip
   its free trace and prove any occupied Grounding or Takeoff separately.
   For a held Fanout input without a partial path, try short occupied Grounding
