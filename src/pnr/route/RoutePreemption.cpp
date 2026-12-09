@@ -5371,7 +5371,8 @@ static bool replacePreemptionVictims(RouteDesign &router,
                 // Prove and record a replacement from one exact retained node.
                 // Called by the retained-origin scan and the early seven-Tile proof.
 
-                const auto try_retained_origins = [&](size_t max_hops)
+                const auto try_retained_origins = [&](size_t max_hops,
+                                                      size_t minimum_return_prefix = std::numeric_limits<size_t>::max())
                 {
                     size_t tried = 0;
                     auto previous_start = first;
@@ -5384,7 +5385,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                             continue;
                         previous_start = start;
                         if (!narrow && first.tile == last.tile &&
-                            (start.type != CB_NODE_DST || start.tile == last.tile))
+                            (start.type != CB_NODE_DST || (start.tile == last.tile && kept < minimum_return_prefix)))
                             continue;
                         auto *depth_progress = narrow ? &retained_depths[kept - 1]
                                                       : kept == keep ? &wider_first_depth : nullptr;
@@ -5411,7 +5412,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
                     tried_prefixes = std::max(tried_prefixes, tried);
                     return false;
                 };
-                // Trace retained prefixes, widening a sink-Tile cut only from an earlier DST on another Tile.
+                // Trace retained prefixes and allow wider returns after a proved earlier visit to the sink.
                 // Called by the quick, short, normal and wider replacement passes in replacePreemptionVictims().
                 // Each retained origin has its own exact node and remaining depths.
                 bool sibling_wider_landing_seen = false;
@@ -5509,14 +5510,29 @@ static bool replacePreemptionVictims(RouteDesign &router,
                         return false;
                     if (first.type == CB_NODE_DST && distances.wider_landing_seen)
                     {
+                        size_t minimum_return_prefix = std::numeric_limits<size_t>::max();
+                        if (first.tile == last.tile && victims.size() == 1 && has_original_sink &&
+                            std::ranges::any_of(cuts, [&](const auto &cut)
+                            {
+                                return cut.tile == last.tile && cut.type == CB_NODE_JOINT;
+                            }))
+                        {
+                            const auto prefix = std::span(original).first(keep);
+                            const auto departure = std::ranges::find_if(prefix, [&](const Wire &wire)
+                            {
+                                return wire.from == last.tile && wire.to != last.tile;
+                            });
+                            if (departure != prefix.end())
+                                minimum_return_prefix = static_cast<size_t>(departure - prefix.begin()) + 1;
+                        }
                         distances.overshoot_tiles = held_route_overshoot_tiles;
-                        if (try_retained_origins(full_replacement_hops))
+                        if (try_retained_origins(full_replacement_hops, minimum_return_prefix))
                             return true;
                     }
                     return sibling_wider_landing_seen && !stopped() &&
                         try_sibling_origins(full_replacement_hops, held_route_overshoot_tiles);
                 };
-                // Retry wider JUMPs from eligible prefixes, including earlier remote DSTs before a sink-Tile cut.
+                // Retry wider JUMPs from eligible retained or sibling prefixes, including a proved return to Grounding.
                 // Called after the ordinary replacement paths in replacePreemptionVictims().
                 const bool proved_short_retained_route =
                     !proved.empty() && try_retained_origins(quick_replacement_hops);
@@ -5591,7 +5607,7 @@ static bool replacePreemptionVictims(RouteDesign &router,
         publishVictimRoutes(proved);
     return true;
 }
-// Prove each victim's complete replacement, checking its short retained paths before searching proved branches.
+// Prove each victim's complete replacement, including bounded returns for a cut Grounding JOINT.
 // Called by endpoint preemption, replacePreemptedRoutes() and provePreemptionReplacements().
 
 } // namespace

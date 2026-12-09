@@ -1459,6 +1459,9 @@ ingress check rules out its forward trace, the placed driver can still try
 the occupied final JUMP using its reserved Grounding work. This search
 keeps both resource positions and proves every incumbent replacement
 before the Fanout takes the paired leases.
+For a held input trunk without a retained route, a failed placed Takeoff
+can also check paired Grounding. First verify that the free input component
+is disconnected, then run the bounded proof at the existing endpoints.
 
 For a held Fanout input in Moving Trunks, the retained reverse search can
 start before an eligible occupied final JUMP after the short approaches
@@ -1495,6 +1498,9 @@ When the physical JUMP spans are known, skip each replacement arrival
 that cannot cover the remaining distance within the current hop limit.
 The final retained DST can be on the sink Crossbar while an earlier
 retained DST still needs the wider corridor.
+When a single complete route owns the cut Grounding JOINT, a retained DST on
+its input Crossbar can retry within seven Tiles if its prefix already left
+and returned to that Crossbar. The input LOCAL and Tile visit cap still apply.
 A replacement that uses a surviving branch shares its source-connected
 prefix and owns its new suffix.
 A proved replacement from an earlier retained prefix can feed both logical

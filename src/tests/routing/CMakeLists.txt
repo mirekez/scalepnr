@@ -247,6 +247,7 @@ set(routing_engine_cases
     8.78_moving_checks_shallow_driver_placements_at_each_depth
     8.79_moving_reuses_declined_takeoff_previews
     8.80_moving_reconnects_held_fanout_through_paired_grounding
+    8.81_moving_checks_paired_grounding_for_held_input_trunk
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths
