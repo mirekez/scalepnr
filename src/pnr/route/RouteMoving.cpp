@@ -2190,6 +2190,18 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Charge every placed trace phase against the same connection's forward allowance.
     // Called after immediate, deep and occupied Takeoff traces in traceMovingConnection().
 
+    const auto all_starts_remote = [&](const RouteStartNodes &starts)
+    {
+        return !starts.empty() && std::ranges::none_of(starts, [&](const auto &start)
+        {
+            return withinSearchWindow(std::get<0>(start)->coord, sink_aim,
+                                      2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+        });
+    };
+    // Check whether every start lies beyond the short placement corridor.
+    // Called by trace() and try_takeoff() when the connection can relocate a sink.
+    // Each retained start has a different Crossbar coordinate.
+
     auto trace = [&](const char *phase, const RouteStartNodes &starts,
                      const auto &start_prefixes, bool immediate_only = false,
                      TraceRouteForward traced = {}, size_t hop_limit = fixed_trace_budget)
@@ -2259,12 +2271,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         const bool single_driver_takeoff = starts.size() == 1 && starts_at_driver_outputs;
         const bool placed_takeoff = has_relocation_fallback && !protected_endpoint && single_driver_takeoff;
         const bool remote_relocatable_start = has_relocation_fallback && !protected_endpoint &&
-            !starts.empty() && (single_driver_takeoff || !starts_at_driver_outputs) &&
-            std::ranges::none_of(starts, [&](const auto &start)
-            {
-                return withinSearchWindow(std::get<0>(start)->coord, sink_aim,
-                                          2 * fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
-            });
+            (single_driver_takeoff || !starts_at_driver_outputs) && all_starts_remote(starts);
         const bool short_trunk_takeoff = placed_takeoff && top_level_trunk &&
             withinSearchWindow(std::get<0>(starts.front())->coord, sink_aim,
                                fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
@@ -2499,8 +2506,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         suffix.docking = &docking;
         suffix.engine = RouteSearchEngine::moving_destination;
         suffix.max_hops = fixed_trace_budget;
-        const size_t work_limit = forward_expansion_limit ? forward_expansions_left
-                                                          : suffix.max_expansions;
+        size_t work_limit = forward_expansion_limit ? forward_expansions_left : suffix.max_expansions;
+        if (relocating_fanout && !direct_grounding_only && all_starts_remote(starts))
+            work_limit = std::min(work_limit, initial_moving_placement_states);
         size_t work_used = 0;
         for (bool short_probe : {true, false})
         {
@@ -2582,7 +2590,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             result.cancelled = true;
         return false;
     };
-    // Prove occupied Takeoffs with compact Grounding before deeper searches, inside the same forward bounds.
+    // Prove occupied Takeoffs and bound remote suffix work when the Fanout sink can move.
     // Called for retained branches and mapped driver outputs in traceMovingConnection().
 
     enum class GroundingCutPass { all, short_routes, reverse_routes };

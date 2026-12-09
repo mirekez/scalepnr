@@ -144,6 +144,7 @@ set(routing_engine_cases
     7.78_moving_tries_driver_before_deep_crossbar_return
     7.79_moving_shares_placed_fanout_grounding
     7.80_moving_checks_victim_grounding_before_reverse_trace
+    7.81_moving_bounds_remote_occupied_takeoffs
     8.1_moving_source_find_place_preemption
     8.2_moving_source_fix_inputs
     8.3_moving_trunks_move_grounding_preemption
