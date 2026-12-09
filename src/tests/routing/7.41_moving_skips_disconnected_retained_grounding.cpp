@@ -445,6 +445,50 @@ void checkOccupiedTakeoffGroundingComponent(bool direct_grounding_required)
 // Limit occupied Takeoffs to the sink Crossbar when all its free Grounding stays local.
 // Called by case741() with a blocked final DST and with a free JUMP from the occupied approach.
 
+static void checkPackedGroundingComponent()
+{
+    using namespace fpga;
+    Mesh mesh;
+    constexpr Coord source{1, 4}, branch{3, 4}, sibling{3, 2}, sink{8, 4}, other_source{8, 6};
+    constexpr int shared_joint = 35, other_dst = 33;
+    auto &driver = mesh.cell(source, "driver", {{"O", true}});
+    auto &target = mesh.cell(sink, "packed_sink", {{"I0", false}, {"I1", false}}, true);
+    auto &other_driver = mesh.cell(other_source, "other_driver", {{"O", true}});
+    auto &other_sink = mesh.cell(sibling, "sibling", {{"I0", false}});
+    auto &net = mesh.net(driver, "O", target, "I0", "request");
+    mesh.net(driver, "O", other_sink, "I0", "request");
+    mesh.net(other_driver, "O", target, "I1", "other_input");
+    auto request = mesh.task(net, driver, target);
+    request.fanout = true;
+    target.outline.fixed = driver.outline.fixed = true;
+    const auto retained = mesh.task(net, driver, other_sink);
+    const auto trunk = mesh.line({source, branch, sibling});
+    mesh.jump(branch, sink, landing_node);
+    mesh.jump(other_source, sink, output_local, other_dst, 1, true);
+    mesh.arc(sink, CB_NODE_DST, landing_node, CB_NODE_JOINT, shared_joint);
+    mesh.arc(sink, CB_NODE_DST, other_dst, CB_NODE_JOINT, shared_joint);
+    mesh.arc(sink, CB_NODE_JOINT, shared_joint, CB_NODE_LOCAL, input_local);
+    mesh.arc(sink, CB_NODE_JOINT, shared_joint, CB_NODE_LOCAL, secondary_local);
+    mesh.finalize();
+    mesh.store(retained, trunk);
+    require(packedInputJointReservations(mesh.tile(sink), &target, "I0").testBit(shared_joint),
+            "the other packed input must reserve the only Grounding JOINT");
+
+    auto &router = mesh.router;
+    router.moving_stage = router.moving_trunks_stage = true;
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, true);
+    require(!active.finish(pnr::route_detail::traceMovingConnection(router, request)),
+            "the Fanout used a JOINT reserved by the other input");
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding");
+    }), "the free component scan passed through the reserved Grounding JOINT");
+    expectPath(mesh.route(retained), trunk);
+    mesh.audit();
+}
+// Reject a Fanout component whose only connection shares a reserved packed-input JOINT.
+// Called by case741() for the placed Moving Grounding check.
+
 void case741()
 {
     checkRetainedGrounding(false);
@@ -462,6 +506,7 @@ void case741()
     checkLaterOccupiedGrounding(true);
     checkOccupiedTakeoffGroundingComponent(true);
     checkOccupiedTakeoffGroundingComponent(false);
+    checkPackedGroundingComponent();
 }
 // Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.
 // Called by runRoutingEngineRegression() for 7.41_moving_skips_disconnected_retained_grounding.
