@@ -314,6 +314,9 @@ for the active connection.
   For a held Fanout input without a partial path, try short occupied Grounding
   from the retained tree. Then try a short proof from the placed driver with
   bounded approach and replacement work before searching the retained tree deeper.
+  When a free direct Takeoff leads to the mapped input of a moved cell,
+  try it during the immediate driver check, including when the JUMP crosses
+  the direction-switch distance.
   When a retained DST on the sink Crossbar needs a return through other
   Tiles, check short returns first. If the placed driver is remote, try
   its free route before spending the remaining work on longer returns.

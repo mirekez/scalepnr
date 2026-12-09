@@ -3474,13 +3474,33 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (!*disconnected_placement)
             return false;
     }
-    const bool nearby_moved_input = reconnecting_moved_input && !anchors.empty() &&
-        std::ranges::any_of(source_starts, [&](const auto &start)
+    const auto can_try_immediate_moved_input = [&](const auto &start)
+    {
+        const auto *source = std::get<0>(start);
+        const int local = std::get<1>(start);
+        if (withinSearchWindow(source->coord, sink_aim, ROUTE_DIRECTION_SWITCH_DISTANCE))
+            return true;
+
+        const auto free_sources = source->cb_type->local_src.get(local).nodes & ~source->cb.src_busy.nodes;
+        return free_sources.for_each_set_bit([&](int src)
         {
-            return withinSearchWindow(std::get<0>(start)->coord, sink_aim,
-                                      fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
+            return std::ranges::any_of(fabric.resolveJumpTargets(*source, src), [&](const auto &jump)
+            {
+                auto *sink = jump.tile;
+                if (!sink || !sink->cb_type || std::ranges::find(targets, sink) == targets.end() ||
+                    sink->cb.dst_busy.nodes.testBit(jump.dst_node))
+                    return false;
+                const auto inputs = pins_for(*sink) & sink->cb_type->dst_local.get(jump.dst_node).nodes;
+                return inputs.for_each_set_bit([&](int pin) { return terminal_available(*sink, pin); });
+            });
         });
-    const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix || nearby_moved_input;
+    };
+    // Recognize a moved input reachable by a free direct JUMP from its mapped driver.
+    // Called for the mapped output LOCALs before choosing the retained trace.
+    // Each output SRC can resolve to different Tiles and incoming DSTs.
+    const bool immediate_moved_input = reconnecting_moved_input && !anchors.empty() &&
+        std::ranges::any_of(source_starts, can_try_immediate_moved_input);
+    const bool probe_nearby_retained = probe_nearby_source || resume_retained_prefix || immediate_moved_input;
     const auto retained_phase = retained_landing_only ? "retained_landing" :
         probe_nearby_retained ? "retained_nearby" : "retained_tree";
     // Leave enough work to trace the driver Takeoff after the retained scan.
@@ -3650,7 +3670,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     if (probe_nearby_retained && placed_grounding == PlacedGrounding::may_reach_start &&
         !result.success && !result.cancelled)
     {
-        if (probe_nearby_source || nearby_moved_input)
+        if (probe_nearby_source || immediate_moved_input)
         {
             // Try a free one-JUMP Takeoff before the deeper retained search.
             if (!source_gathered)
@@ -3853,7 +3873,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         const auto *source_crossbar = mapped_driver_crossbar();
         const bool single_remote_connection = mapped_driver_is_remote(source_crossbar);
         const bool nearby_held_takeoff = source_crossbar && targets.size() == 1 &&
-            !single_remote_connection && (nearby_moved_input || (protected_endpoint && anchors.empty()));
+            !single_remote_connection && (immediate_moved_input || (protected_endpoint && anchors.empty()));
         // Reaching a retained DST gives a branch a chance to route. A separate
         // free Takeoff from the driver cannot cross that DST's existing lease.
         const bool check_fanout_takeoff = probe_nearby_source && source_crossbar && !sink_held_by_parent;
