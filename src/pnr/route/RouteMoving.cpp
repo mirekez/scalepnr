@@ -1592,7 +1592,7 @@ static bool placedTakeoffHasSevenTileExit(const FixedDriverTakeoff &driver, Coor
 // The mapped LOCALs and SRCs can lead to different Tile coordinates and independently leased DSTs.
 
 
-enum class PlacedTakeoffArrivalPass { short_in_corridor, wider_first_jump };
+enum class PlacedTakeoffArrivalPass { short_in_corridor, wider_first_jump, wider_corridor };
 
 static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const RouteStartNodes &starts, Tile &target, const NodeMask &available_pins,
@@ -1610,7 +1610,11 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     RouteLandingOffsets arrivals;
     std::vector<DirectTakeoff> takeoffs;
     const bool wider_first_jump = pass == PlacedTakeoffArrivalPass::wider_first_jump;
-    const RouteOvershoot corridor{.tiles = wider_first_jump ? held_route_overshoot_tiles : route_overshoot_tiles};
+    const bool wider_corridor = pass == PlacedTakeoffArrivalPass::wider_corridor;
+    const bool wider_pass = wider_first_jump || wider_corridor;
+    const RouteOvershoot corridor{
+        .tiles = wider_pass ? held_route_overshoot_tiles : route_overshoot_tiles,
+        .bound_local_grounding = wider_corridor};
     auto &device = Device::current();
     for (size_t source_index = 0; source_index < starts.size() && !stop(); ++source_index)
     {
@@ -1627,7 +1631,8 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
             {
                 if (!arrival.tile || !arrival.tile->cb_type ||
                     arrival.tile->cb.dst_busy.nodes.testBit(arrival.dst_node) ||
-                    jumpOvershootsTarget(source->coord, arrival.tile->coord, target.coord) != wider_first_jump ||
+                    (!wider_corridor &&
+                     jumpOvershootsTarget(source->coord, arrival.tile->coord, target.coord) != wider_first_jump) ||
                     corridor.rejects(source->coord, source->coord, arrival.tile->coord, target.coord))
                     continue;
                 if (!arrivals.emplace(std::pair{arrival.tile, arrival.dst_node}, takeoffs.size()).second)
@@ -1683,12 +1688,12 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     // Called by TraceRouteBackward::next() when a suffix reaches a first Takeoff arrival.
     // Each physical JUMP has its own corridor bounds and can add a visit to the driver Tile.
     backward.accept_route = &accept_suffix;
-    const size_t phase_limit = wider_first_jump ? full_search_states_per_hop / 2 : full_search_states_per_hop;
+    const size_t phase_limit = wider_pass ? full_search_states_per_hop / 2 : full_search_states_per_hop;
     const size_t work_limit = std::min(remaining, phase_limit);
-    const size_t suffix_hops = wider_first_jump ? wider_suffix_hops : 3;
+    const size_t suffix_hops = wider_pass ? wider_suffix_hops : 3;
     size_t work_left = work_limit;
     backward.moving_work_left = &work_left;
-    backward.max_expansions = std::min(work_limit, route_detail::fixed_trace_budget / 4);
+    backward.max_expansions = wider_corridor ? work_limit : std::min(work_limit, fixed_trace_budget / 4);
     auto route = backward.run(target, available_pins, closest->first.first->coord, index,
         nullptr, nullptr, reserved, nullptr, suffix_hops);
     remaining -= work_limit - work_left;
@@ -3509,20 +3514,19 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         remaining += wider_work;
         if (!route.success && !stop_trace())
         {
-            const bool wider_short_trunk = short_trunk_probe &&
-                placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
-            const size_t available = wider_short_trunk
+            const size_t available = short_trunk_probe
                 ? docking_expansions - (allowance - remaining) : remaining;
-            if ((wider_work || wider_short_trunk) && available)
+            if ((wider_work || short_trunk_probe) && available)
             {
                 size_t wider_remaining = available;
-                const size_t suffix_hops = wider_short_trunk ? initial_moving_placement_hops
+                const auto pass = short_trunk_probe ? PlacedTakeoffArrivalPass::wider_corridor
+                    : PlacedTakeoffArrivalPass::wider_first_jump;
+                const size_t suffix_hops = short_trunk_probe ? initial_moving_placement_hops
                     : initial_moving_placement_hops - 1;
                 route = tracePlacedTakeoffArrivals(source_starts, target, available_pins, reserved,
-                    index, wider_remaining, stop_trace, PlacedTakeoffArrivalPass::wider_first_jump,
-                    suffix_hops);
+                    index, wider_remaining, stop_trace, pass, suffix_hops);
                 const size_t used = available - wider_remaining;
-                if (wider_short_trunk)
+                if (short_trunk_probe)
                     docking_expansions -= used;
                 else
                     remaining = wider_remaining;
@@ -3551,7 +3555,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         result.success = true;
         return true;
     };
-    // Join a placed connection from its input to the driver, including a short wider Takeoff.
+    // Join a placed connection from its input to the driver with a bounded wider arrival check.
     // Called before deep retained Grounding and by the placed Trunk and held-sink passes.
     // Check each mapped input lease because it affects which output LOCALs the reverse search can reach.
 
