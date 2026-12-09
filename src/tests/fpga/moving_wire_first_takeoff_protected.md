@@ -27,4 +27,5 @@ The competing driver owns a real protected Takeoff on a separate net.
 ## History
 
 Updated to preserve every incumbent when replacement proof fails.
+Read the failure stage from the exception after the Moving scope unwinds.
 Run `ctest --test-dir build-release -R '^fpga.moving_wire_first_takeoff_protected$'`.
