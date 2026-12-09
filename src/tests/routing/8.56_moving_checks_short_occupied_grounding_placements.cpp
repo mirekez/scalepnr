@@ -100,11 +100,13 @@ static void checkFreeTakeoffToOccupiedGrounding()
 // Check that a fixed retrace tries another single occupied Grounding after a refused replacement.
 // Called by case856().
 
-void case856()
+static void checkOccupiedGroundingPlacements(bool held_input)
 {
     using namespace fpga;
+    using namespace pnr::route_detail;
     Mesh mesh(12, 12);
-    constexpr Coord original_driver{8, 1}, new_driver{4, 8}, approach{4, 9}, sink{5, 9};
+    constexpr Coord original_driver{8, 1}, approach{4, 9}, sink{5, 9};
+    const Coord new_driver = held_input ? Coord{4, 6} : Coord{4, 8};
     constexpr Coord incumbent_driver{3, 9};
     constexpr std::array corridor{Coord{7, 2}, Coord{7, 3}, Coord{7, 4}, Coord{7, 5},
         Coord{7, 6}, Coord{7, 7}, Coord{7, 8}, Coord{6, 8}, Coord{6, 9}};
@@ -123,9 +125,16 @@ void case856()
         mesh.jump(corridor.back(), sink, first_lane_dst + lane, decoy_arrival);
     mesh.arc(sink, CB_NODE_DST, decoy_arrival, CB_NODE_JOINT, shared_joint);
 
-    Route requested{mesh.pin(new_driver, output_local, true),
-                    mesh.jump(new_driver, approach, output_local, landing_node, 0, true),
-                    mesh.jump(approach, sink, landing_node, short_arrival)};
+    Route requested{mesh.pin(new_driver, output_local, true)};
+    if (held_input)
+    {
+        requested.push_back(mesh.jump(new_driver, {4, 7}, output_local, landing_node, 0, true));
+        requested.push_back(mesh.jump({4, 7}, {4, 8}, landing_node));
+        requested.push_back(mesh.jump({4, 8}, approach, landing_node));
+    }
+    else
+        requested.push_back(mesh.jump(new_driver, approach, output_local, landing_node, 0, true));
+    requested.push_back(mesh.jump(approach, sink, landing_node, short_arrival));
     mesh.ground(requested, sink, short_arrival, input_local, shared_joint);
 
     auto &driver = mesh.cell(incumbent_driver, "occupying_driver", {{"O", true}});
@@ -143,11 +152,19 @@ void case856()
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
+    pnr::RouteDesign::MovingConnectionFailure parent;
+    if (held_input)
+    {
+        router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
+        router.moving_input_cells.insert(task.to);
+    }
     const auto before = work(Engine::moving_trunk);
     std::string reason;
-    require(router.routeWithDriverMoving(task, nullptr, &reason), reason);
+    require(router.routeWithDriverMoving(task, nullptr, &reason, nullptr, nullptr, nullptr,
+                                        held_input ? &parent : nullptr), reason);
     const auto expanded = work(Engine::moving_trunk) - before;
-    require(expanded < 64,
+    const size_t allowance = held_input ? full_search_states_per_hop + 400 : 64;
+    require(expanded < allowance,
             "Moving used " + std::to_string(expanded) + " reverse states to select and validate the driver");
     require(task.from->coord == new_driver && task.to->coord == sink,
             "Moving bypassed the expected driver placement or moved the sink");
@@ -156,6 +173,14 @@ void case856()
     require(router.route_stats.preempt_success == 1 && router.pending_route_todo.empty(),
             "Moving left an open incumbent or deferred work");
     mesh.audit();
+}
+// Compare the two-JUMP placement and a held input that needs a longer occupied Grounding route.
+// Called by case856().
+
+void case856()
+{
+    checkOccupiedGroundingPlacements(false);
+    checkOccupiedGroundingPlacements(true);
     checkFreeTakeoffToOccupiedGrounding();
 }
 // Test that an occupied Grounding with a short Takeoff can beat a dead corridor.

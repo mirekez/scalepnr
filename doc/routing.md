@@ -91,6 +91,8 @@ that can reach an entry requiring only one route binding to be replaced.
 An occupied Grounding scan checks routes of up to two JUMPs across all
 eligible entries before deepening. For a fixed retrace, the short pass
 checks the placed Takeoff directly from the reverse search.
+For a held Moving Trunks input with a movable driver, examine each occupied
+Grounding briefly at full depth before spending more work on any entry.
 When transit replacement spends its allowance, stop reverse approaches to
 occupied Grounding entries and occupied Takeoff approaches that need that
 work. Endpoints eligible for local Const replacement can still use their

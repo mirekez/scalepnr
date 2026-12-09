@@ -11798,7 +11798,9 @@ bool RouteDesign::driverMoving(
                                                           bool single_replacement_only = false)
                         {
                             constexpr size_t short_placement_work = 32;
-                            for (const size_t limit : {short_placement_work, full_search_states_per_hop,
+                            const size_t first_full_allowance = held_trunk_input && !fixed_placement &&
+                                    fixed_takeoffs.empty() ? fixed_trace_budget : full_search_states_per_hop;
+                            for (const size_t limit : {short_placement_work, first_full_allowance,
                                                        moving_trace_budget})
                             {
                                 const bool short_placement = limit == short_placement_work;
@@ -11837,7 +11839,7 @@ bool RouteDesign::driverMoving(
                                     break;
                             }
                         };
-                        // Check short Grounding paths across entries with the selected Takeoff policy before deepening.
+                        // Check short Grounding paths, then give each held input's relocation entry a bounded full-depth check.
                         // Called by search_trunk() during the in-place occupied Grounding scan.
                         // The deeper passes follow the results of earlier traces through individual lease masks.
                         const bool retrying_refused_grounding = fixed_placement && !rejected_grounding_cuts.empty();
