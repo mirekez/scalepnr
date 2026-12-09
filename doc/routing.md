@@ -1347,6 +1347,9 @@ to a single route and to branches that share the affected segment. Reserve
 all nodes in the requester and the common prefix while proving the detour.
 Keep the downstream leases and publish the detour after every affected route
 passes the visit checks.
+The same shared-return proof can replace a transit segment when the requester
+uses one occupied Grounding JOINT. Reserve the full requester and reconnect
+all owners to the existing downstream DST before transferring the JOINT.
 
 When an enclosing trunk move holds either Fanout endpoint and the free
 ingress check rules out its forward trace, the placed driver can still try
