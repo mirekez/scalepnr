@@ -467,6 +467,10 @@ Reserve two hops' Grounding work for the driver component check and trace.
 When the retained search finishes, its unused share stays available to the
 driver. This leaves more of the connection deadline for the sink move and
 for routing its affected inputs and outputs in the same recursive call.
+For a single moved register, check which LOCALs the current arrival can
+reach before packing any position in its mapped Crossbar. Skip positions
+whose input has no path from that arrival. A reachable position still
+needs legal packing and Grounding under the live leases.
 A moved input with one mapped Crossbar and a retained prefix first checks
 an immediate continuation. When its distant driver also maps to one
 Crossbar, a bounded backward search tries the placed Takeoff before

@@ -452,25 +452,18 @@ int routeDebugLineLimit()
 }
 
 
-// Map a placed port to its candidate endpoint nodes in a routing Tile.
-// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
-// RouteDesign::driverMoving(), RouteDesign::preemptTakeoff(), RouteDesign::routeInputSourceTry(),
-// RouteDesign::routeOutTry(), RouteDesign::routePlacedConnection(), anyFreeRoutableOutputCandidate(),
-// anyRoutableOutputCandidate(), auditMovingInputFailure(), dumpRouteTileCandidates(),
-// fixedInputHasUsablePredecessor(), movingConnectedPrefixSize(), routeTileCandidates(), routeTileInputNodes()
-// and traceMovingConnection().
-NodeMask routeTileEndpointNodes(const Tile &route_tile, rtl::Inst &inst,
-                                const std::string &port, bool output)
+NodeMask routeTileEndpointNodesAt(const Tile &route_tile, const Tile &resource,
+                                 rtl::Inst &inst, int pos, const std::string &port, bool output)
 {
-    if (!inst.tile.peer || !inst.cell_ref.peer || !route_tile.cb_type)
+    if (!inst.cell_ref.peer || !route_tile.cb_type)
     {
         return {};
     }
 
     Coord endpoint_cb_coord =
-        inst.tile->cb_coord.x >= 0 && inst.tile->cb_coord.y >= 0
-            ? inst.tile->cb_coord
-            : inst.tile->coord;
+        resource.cb_coord.x >= 0 && resource.cb_coord.y >= 0
+            ? resource.cb_coord
+            : resource.coord;
     bool canonical_cb = endpoint_cb_coord.x == route_tile.coord.x &&
                         endpoint_cb_coord.y == route_tile.coord.y;
     if (!canonical_cb && !isIoBuffer(inst, Tech::current().buffers_ports))
@@ -481,12 +474,12 @@ NodeMask routeTileEndpointNodes(const Tile &route_tile, rtl::Inst &inst,
     fpga::TilePinNameType dir =
         output ? fpga::TILE_PIN_OUTPUT : fpga::TILE_PIN_INPUT;
     NodeMask endpoint_nodes{};
-    if (canonical_cb && inst.tile->tile_type &&
-        !inst.tile->tile_type->name.empty())
+    if (canonical_cb && resource.tile_type &&
+        !resource.tile_type->name.empty())
     {
-        endpoint_nodes = inst.tile->getPinNodesForRouteType(
-            inst.cell_ref->type, port, inst.pos, dir,
-            inst.tile->tile_type->name, Coord{});
+        endpoint_nodes = resource.getPinNodesForRouteType(
+            inst.cell_ref->type, port, pos, dir,
+            resource.tile_type->name, Coord{});
     }
 
     bool supported = output
@@ -499,9 +492,9 @@ NodeMask routeTileEndpointNodes(const Tile &route_tile, rtl::Inst &inst,
 
     if (route_tile.tile_type && !route_tile.tile_type->name.empty())
     {
-        Coord route_delta = route_tile.coord - inst.tile->coord;
-        endpoint_nodes = inst.tile->getPinNodesForRouteType(
-            inst.cell_ref->type, port, inst.pos, dir,
+        Coord route_delta = route_tile.coord - resource.coord;
+        endpoint_nodes = resource.getPinNodesForRouteType(
+            inst.cell_ref->type, port, pos, dir,
             route_tile.tile_type->name, route_delta);
     }
 
@@ -509,10 +502,10 @@ NodeMask routeTileEndpointNodes(const Tile &route_tile, rtl::Inst &inst,
     {
         Coord route_delta =
             route_tile.cb_coord.x >= 0 && route_tile.cb_coord.y >= 0
-                ? route_tile.cb_coord - inst.tile->coord
-                : route_tile.coord - inst.tile->coord;
-        endpoint_nodes = inst.tile->getPinNodesForRouteType(
-            inst.cell_ref->type, port, inst.pos, dir, route_tile.cb_type->name,
+                ? route_tile.cb_coord - resource.coord
+                : route_tile.coord - resource.coord;
+        endpoint_nodes = resource.getPinNodesForRouteType(
+            inst.cell_ref->type, port, pos, dir, route_tile.cb_type->name,
             route_delta);
     }
 
@@ -532,8 +525,8 @@ NodeMask routeTileEndpointNodes(const Tile &route_tile, rtl::Inst &inst,
 
     endpoint_nodes =
         output
-            ? inst.tile->getOutputPinNodes(inst.cell_ref->type, port, inst.pos)
-            : inst.tile->getPinNodes(inst.cell_ref->type, port, inst.pos);
+            ? resource.getOutputPinNodes(inst.cell_ref->type, port, pos)
+            : resource.getPinNodes(inst.cell_ref->type, port, pos);
     supported = output ? supportsOutputLocalNodes(route_tile, endpoint_nodes)
                        : supportsLocalNodes(route_tile, endpoint_nodes);
     if (endpoint_nodes != NodeMask{} && supported)
@@ -543,6 +536,24 @@ NodeMask routeTileEndpointNodes(const Tile &route_tile, rtl::Inst &inst,
 
     return supported ? endpoint_nodes : NodeMask{};
 }
+
+// Resolve a port at a candidate resource position before changing its placement.
+// Called by routeTileEndpointNodes() and RouteDesign::sinkMoving().
+
+NodeMask routeTileEndpointNodes(const Tile &route_tile, rtl::Inst &inst,
+                                const std::string &port, bool output)
+{
+    if (!inst.tile.peer)
+        return {};
+    return routeTileEndpointNodesAt(route_tile, *inst.tile, inst, inst.pos, port, output);
+}
+// Map a placed port to its candidate endpoint nodes in a routing Tile.
+// Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
+// RouteDesign::driverMoving(), RouteDesign::preemptTakeoff(), RouteDesign::routeInputSourceTry(),
+// RouteDesign::routeOutTry(), RouteDesign::routePlacedConnection(), anyFreeRoutableOutputCandidate(),
+// anyRoutableOutputCandidate(), auditMovingInputFailure(), dumpRouteTileCandidates(),
+// fixedInputHasUsablePredecessor(), movingConnectedPrefixSize(), routeTileCandidates(), routeTileInputNodes()
+// and traceMovingConnection().
 
 // Resolve the input nodes for a placed sink on this routing Tile.
 // Called by RouteDesign::failRouting(), RouteDesign::sinkMoving(),
