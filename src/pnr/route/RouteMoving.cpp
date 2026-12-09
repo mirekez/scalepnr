@@ -3774,7 +3774,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Called before deep retained Grounding and by the placed Trunk and held-sink passes.
     // Check each mapped input lease because it affects which output LOCALs the reverse search can reach.
 
-    const auto try_nearby_wider_takeoff = [&](TraceRouteForward &result, size_t &work,
+    enum class PlacedTakeoffDistance { nearby, remote };
+    const auto try_wider_placed_takeoff = [&](TraceRouteForward &result, size_t &work,
+        PlacedTakeoffDistance distance,
         size_t suffix_hops = initial_moving_placement_hops,
         size_t suffix_states = full_search_states_per_hop / 2,
         size_t ingress_states = full_search_states_per_hop)
@@ -3783,7 +3785,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             return false;
         auto &target = *targets.front();
         auto *source = std::get<0>(source_starts.front());
-        if (!withinSearchWindow(source->coord, target.coord, ROUTE_DIRECTION_SWITCH_DISTANCE))
+        const bool nearby = distance == PlacedTakeoffDistance::nearby;
+        if (withinSearchWindow(source->coord, target.coord, ROUTE_DIRECTION_SWITCH_DISTANCE) != nearby)
             return false;
         NodeMask outputs;
         for (const auto &[tile, local, type] : source_starts)
@@ -3792,7 +3795,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 return false;
             outputs.setBit(local);
         }
-        if (!placedTakeoffHasSevenTileExit({source, outputs}, target.coord))
+        if (nearby && !placedTakeoffHasSevenTileExit({source, outputs}, target.coord))
             return false;
 
         auto index = router.backwardResolveIndex(target.coord, radius);
@@ -3802,11 +3805,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             index, work, stop_trace, PlacedTakeoffArrivalPass::wider_corridor,
             suffix_hops, suffix_states, ingress_states);
         connection_event(std::format(
-            "CONNECTION_END phase=source_nearby_wider_arrivals net=\"{}\" states_used={} success={}",
+            "CONNECTION_END phase={} net=\"{}\" states_used={} success={}",
+            nearby ? "source_nearby_wider_arrivals" : "source_remote_fanout_arrivals",
             task.net_name, before - work, route.success));
         return finish_placed_takeoff(result, target, route);
     };
-    // Check a nearby driver's free seven-Tile exit before a deep retained Fanout trace.
+    // Check a free Takeoff within the wider corridor before a deep retained Fanout trace.
     // Called before a nested destination placement and during the placed Fanout passes.
     // A LOCAL mask cannot show whether its mapped starts share a Crossbar, so check each start's Tile.
 
@@ -3892,7 +3896,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     {
         gather_source_starts();
         size_t work = full_search_states_per_hop / 4;
-        if (!try_nearby_wider_takeoff(result, work))
+        if (!try_wider_placed_takeoff(result, work, PlacedTakeoffDistance::nearby))
             return false;
         result_starts = &source_starts;
         result_prefixes = &source_prefixes;
@@ -4028,7 +4032,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         {
             // Keep the nearby suffix shallow so dead branches cannot obscure later Grounding entries.
             constexpr size_t nearby_output_suffix_hops = initial_moving_placement_hops - 1;
-            if (try_nearby_wider_takeoff(result, docking_expansions, nearby_output_suffix_hops,
+            if (try_wider_placed_takeoff(result, docking_expansions, PlacedTakeoffDistance::nearby,
+                    nearby_output_suffix_hops,
                     3 * full_search_states_per_hop / 2, full_search_states_per_hop / 2))
             {
                 result_starts = &source_starts;
@@ -4037,8 +4042,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
         if (!result.success && !result.cancelled && !join_same_crossbar())
         {
+            bool retained_component_used_allowance = false;
             if (probe_nearby_source && !anchors.empty() && docking_expansions)
+            {
+                const size_t before = docking_expansions;
                 placed_grounding = check_placed_grounding();
+                retained_component_used_allowance = before - docking_expansions == full_search_states_per_hop;
+            }
             if (placed_grounding != PlacedGrounding::may_reach_start)
             {
                 const auto *current = findBoundRoute(task.net, task.from, task.to, task.from_port,
@@ -4095,7 +4105,13 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     (!nearby_first && !remote_branches_only &&
                      join_retained_grounding(result, RetainedGroundingProbe::remote));
                 docking_expansions += forward_grounding;
-                if (!joined && try_nearby_wider_takeoff(result, driver_grounding_reserve))
+                constexpr size_t remote_fanout_suffix_hops = 3 * initial_moving_placement_hops / 2;
+                if (!joined && (try_wider_placed_takeoff(result, driver_grounding_reserve,
+                        PlacedTakeoffDistance::nearby) ||
+                    (nearby_first && retained_component_used_allowance &&
+                     try_wider_placed_takeoff(result, driver_grounding_reserve,
+                        PlacedTakeoffDistance::remote, remote_fanout_suffix_hops,
+                        2 * full_search_states_per_hop))))
                 {
                     result_starts = &source_starts;
                     result_prefixes = &source_prefixes;

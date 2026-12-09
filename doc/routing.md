@@ -298,6 +298,10 @@ for the active connection.
   a nearby sink and a free wider Takeoff tries its mapped arrivals after
   the shallow retained checks. This pass bounds the suffix to seven JUMPs
   and shares the connection's Grounding allowance across input arrivals.
+  If the initial Grounding walk uses its allowance while checking both
+  nearby and distant retained branches, the free placed Fanout probe can
+  check its remote driver before the deep retained search. The wider pass
+  uses the driver's reserved Grounding work for up to twelve suffix JUMPs.
   Omit JOINTs reserved by other packed inputs from the placed sink's free
   component. If it cannot reach a retained branch, skip the free trace and
   prove any occupied Grounding or Takeoff separately.
