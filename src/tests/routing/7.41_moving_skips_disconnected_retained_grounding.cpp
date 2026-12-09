@@ -303,7 +303,7 @@ void checkWiderOccupiedGrounding(bool connected)
 // Check the wider occupied Grounding with a dense disconnected corridor and its connected control.
 // Called by case741().
 
-void checkLaterOccupiedGrounding()
+void checkLaterOccupiedGrounding(bool protected_first)
 {
     using namespace fpga;
     Mesh mesh(10, 10);
@@ -332,7 +332,23 @@ void checkLaterOccupiedGrounding()
     const auto exit = mesh.jump(corridor.back(), sink, first_lane, decoy);
     for (int in = 1; in < lanes; ++in)
         mesh.arc(corridor.back(), CB_NODE_DST, first_lane + in, CB_NODE_SRC, exit.jump);
-    mesh.arc(sink, CB_NODE_DST, decoy, CB_NODE_JOINT, shared_joint);
+    constexpr int protected_joint = 64, protected_local = secondary_local + 1;
+    mesh.arc(sink, CB_NODE_DST, decoy, CB_NODE_JOINT, protected_first ? protected_joint : shared_joint);
+    std::optional<Task> protected_owner;
+    Route protected_route;
+    if (protected_first)
+    {
+        constexpr Coord protected_driver{7, 4};
+        auto &from = mesh.cell(protected_driver, "protected_driver", {{"O", true}});
+        auto &to = mesh.cell(sink, "protected_sink", {{"I2", false}});
+        auto &net = mesh.net(from, "O", to, "I2", "protected_grounding");
+        net.route_protected = true;
+        protected_owner = mesh.task(net, from, to, "I2");
+        protected_route = {mesh.pin(protected_driver, output_local, true),
+                           mesh.jump(protected_driver, sink, output_local, 76, 0, true)};
+        mesh.ground(protected_route, sink, 76, protected_local, protected_joint);
+        mesh.arc(sink, CB_NODE_JOINT, protected_joint, CB_NODE_LOCAL, input_local);
+    }
 
     auto &owner_from = mesh.cell(owner_driver, "grounding_owner", {{"O", true}});
     auto &owner_to = mesh.cell(sink, "grounding_sink", {{"I1", false}});
@@ -346,6 +362,8 @@ void checkLaterOccupiedGrounding()
     mesh.finalize();
     mesh.store(owner, original);
     mesh.store(sibling_task, trunk);
+    if (protected_owner)
+        mesh.store(*protected_owner, protected_route);
 
     auto &router = mesh.router;
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
@@ -353,15 +371,18 @@ void checkLaterOccupiedGrounding()
     const auto before = work(Engine::backward_join);
     const bool routed = active.finish(pnr::route_detail::traceMovingConnection(router, request));
     require(routed, "the disconnected occupied arrival hid the reachable later arrival");
-    require(work(Engine::backward_join) - before < 800,
-            "the router deepened the disconnected occupied arrival before checking the later arrival");
+    const auto expanded = work(Engine::backward_join) - before;
+    require(expanded < (protected_first ? 100 : 800),
+            "the first occupied arrival consumed " + std::to_string(expanded) + " reverse states");
     expectPath(mesh.route(request), expected);
     expectPath(mesh.route(owner), bypass);
     expectPath(mesh.route(sibling_task), trunk);
+    if (protected_owner)
+        expectPath(mesh.route(*protected_owner), protected_route);
     mesh.audit();
 }
-// Try the later occupied Grounding DST before a dense disconnected arrival spends the reverse allowance.
-// Called by case741().
+// Reach the later occupied DST after an early disconnected or protected Grounding entry.
+// Called by case741() with both owner policies.
 
 } // namespace
 
@@ -378,7 +399,8 @@ void case741()
     checkRetainedGroundingJumpBounds(6, true);
     checkWiderOccupiedGrounding(false);
     checkWiderOccupiedGrounding(true);
-    checkLaterOccupiedGrounding();
+    checkLaterOccupiedGrounding(false);
+    checkLaterOccupiedGrounding(true);
 }
 // Verify that the Moving Fanout skips disconnected branches and preserves reachable cuts.
 // Called by runRoutingEngineRegression() for 7.41_moving_skips_disconnected_retained_grounding.

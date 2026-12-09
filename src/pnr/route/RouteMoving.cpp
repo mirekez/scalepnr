@@ -2648,6 +2648,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 struct ReverseEntryWork
                 {
                     bool needs_deeper_search = true;
+                    bool owners_checked = false;
                     std::vector<std::vector<Wire>> refused;
                 };
                 const auto &entries = localSearchEntries(*target->cb_type, pin);
@@ -2854,6 +2855,26 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     if (short_jumps)
                         return approach(approach, *target, entry.dst, nullptr);
 
+                    if (!entry_work.owners_checked)
+                    {
+                        entry_work.owners_checked = true;
+                        const auto cuts = groundingTerminalCuts(*target, grounding);
+                        const auto owners = fpga::findNetRouteCutVictims(cuts);
+                        const bool needs_const_proof = allow_complete_victim &&
+                            std::ranges::any_of(owners, [](const auto &owner)
+                            { return owner.net && owner.net->distributed_source; });
+                        // The reverse suffix can reach this distinct arrival only through a free
+                        // incoming SRC. Its transit choices cannot change the terminal owners.
+                        std::vector<fpga::RouteCutNode> releases;
+                        if (!needs_const_proof && router.preemptGroundingTerminal(*target, pin,
+                                incoming_dsts, reserved, task, grounding, &releases,
+                                allow_complete_victim).dst < 0)
+                        {
+                            entry_work.needs_deeper_search = false;
+                            return false;
+                        }
+                    }
+
                     auto ingress = RouteEndpoints::compactIngress(*target, pin, entry);
                     RouteEndpoints endpoints;
                     endpoints.search_cancel = &stop_trace;
@@ -2937,7 +2958,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     }
                     return false;
                 };
-                // Prove one occupied terminal using the selected approach to its DST.
+                // Check terminal owner eligibility before proving a reverse path to the occupied entry.
                 // Called for each eligible entry in the occupied Grounding passes.
                 for (const auto approach_kind : {GroundingApproach::shared_arrival,
                                                 GroundingApproach::direct_jump,
