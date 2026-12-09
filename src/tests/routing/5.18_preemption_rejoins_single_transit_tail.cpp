@@ -5,7 +5,8 @@ namespace routing_engines
 {
 
 static void checkTransitReturn(bool has_return, bool typed_grounding,
-                               bool nested_in_destination_move = false)
+                               bool nested_in_destination_move = false,
+                               bool no_departure = false)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -28,7 +29,11 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
     original.insert(original.end(), tail.begin(), tail.end());
 
     auto bypass = prefix;
-    bypass.push_back(mesh.jump(departure, {5, 12}, departure_dst));
+    if (!no_departure)
+        bypass.push_back(mesh.jump(departure, {5, 12}, departure_dst));
+    if (no_departure)
+        for (int joint = 300; joint < 600; ++joint)
+            mesh.arc(contested, CB_NODE_JOINT, joint, CB_NODE_SRC, old_return.jump);
     bypass.push_back(mesh.jump({5, 12}, {5, 14}, landing_node));
     bypass.push_back(mesh.jump({5, 14}, {5, 21}, landing_node));
     bypass.push_back(mesh.jump({5, 21}, {5, 20}, landing_node));
@@ -102,6 +107,9 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
     });
     require(replaced == has_return, has_return ? "single transit did not rejoin its retained tail"
                                              : "unproved return displaced a completed route");
+    if (no_departure)
+        require(work(Engine::preemption_replacement) - before <= 32,
+                "the return traced a dense reverse component without a free departure");
     if (replaced)
     {
         require(work(Engine::preemption_replacement) - before <= 32,
@@ -118,7 +126,7 @@ static void checkTransitReturn(bool has_return, bool typed_grounding,
     active.finish(replaced);
 }
 // Validate a paired Grounding cut and its atomic return to a single incumbent's retained DST.
-// Called by case518() for both Grounding entry points in Moving Trunks and nested under Fanouts.
+// Called by case518() for both Grounding entry points, nested Trunks and a blocked departure.
 
 void case518()
 {
@@ -128,6 +136,7 @@ void case518()
     checkTransitReturn(false, true);
     checkTransitReturn(true, false, true);
     checkTransitReturn(true, true, true);
+    checkTransitReturn(false, false, false, true);
 }
 // Exercise the Moving Trunks replacement in either outer stage and preserve unproved incumbents.
 // Called by runRoutingEngineRegression() for 5.18_preemption_rejoins_single_transit_tail.

@@ -10093,6 +10093,7 @@ bool RouteDesign::driverMoving(
         int old_pos = source->pos;
         uintptr_t source_cluster_key = movingClusterKey(source);
         const bool selected_debug_source = routeTaskDebugMatches(task);
+        const bool profile_source = routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name);
         const auto debug_source = [&]()
         { return selected_debug_source || route_deadline_diagnostics; };
         if (debug_source())
@@ -10253,6 +10254,19 @@ bool RouteDesign::driverMoving(
                                       std::span<rtl::Inst *const> detached_cluster = {},
                                       bool local_grounding_only = false)
         {
+            const auto started = profile_source ? std::chrono::steady_clock::now()
+                                                : std::chrono::steady_clock::time_point{};
+            const on_return report_time([&]
+            {
+                if (profile_source && !route_stage_failed)
+                    PNR_LOG1("ROUT", "MOVING_TRUNK_SEARCH net='{}' fixed_placement={} local_only={} elapsed_us={} success={}",
+                        task.net_name, fixed_placement, local_grounding_only,
+                        std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - started).count(),
+                        backward_route.success);
+            });
+            // Report the complete search time, including packing checks outside each reverse scan.
+            // Called on return from search_trunk().
             const bool retracing_free_placement = fixed_placement && backward_route.success &&
                 !backward_route.takeoff_needs_preemption && !occupied_grounding;
             const bool retracing_occupied_endpoints = fixed_placement &&
@@ -10897,6 +10911,8 @@ bool RouteDesign::driverMoving(
                                               size_t hop_limit = std::numeric_limits<size_t>::max(),
                                               size_t trace_work_limit = std::numeric_limits<size_t>::max())
                 {
+                    const auto scan_started = profile_source ? std::chrono::steady_clock::now()
+                                                             : std::chrono::steady_clock::time_point{};
                     auto &scan_work = occupied_phase ? occupied_scan_work : free_scan_work;
                     const bool placed_only = placed_probe_limit != 0;
                     const size_t work_limit = std::min(placed_only ? placed_probe_limit : trace_work_limit,
@@ -10953,18 +10969,20 @@ bool RouteDesign::driverMoving(
                     reverse_near_source_edges += route.source_neighborhood_edges;
                     reverse_probe_calls += route.probe_calls;
                     reverse_tile_visit_rejects += route.tile_visit_reject_count;
-                    if (routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+                    if (profile_source)
                         std::cout << std::format(
                             "MOVING_TRUNK_TRACE net=\"{}\" target=({},{}) fixed={} original_heading={}"
                             " scan={} overshoot={} root_limit={} occupied_dst={} expanded={} states_used={}"
-                            " scan_work_left={} probes={} limit={} success={} occupied_takeoff={} hop_limit={}\n",
+                            " scan_work_left={} probes={} limit={} success={} occupied_takeoff={} hop_limit={} elapsed_us={}\n",
                             task.net_name, target_tile->coord.x, target_tile->coord.y, takeoffs.size(),
                             original_heading, occupied_phase ? "occupied" : "free", overshoot.tiles, expansion_limit,
                             grounding ? grounding->dst : -1, route.expanded,
                             route.expansions_used, scan_work, route.probe_calls, route.expansion_limit_reached,
                             route.success, route.takeoff_needs_preemption,
                             hop_limit == std::numeric_limits<size_t>::max()
-                                ? std::string{"full"} : std::to_string(hop_limit));
+                                ? std::string{"full"} : std::to_string(hop_limit),
+                            std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - scan_started).count());
                     if (grounding && debug_source())
                         PNR_LOG1("ROUT", "occupied Grounding trace: tile=({},{}) dst={} "
                                  "expanded={} incoming={} probes={} limit={} success={}",
@@ -10973,7 +10991,7 @@ bool RouteDesign::driverMoving(
                                  route.expansion_limit_reached, route.success);
                     return route;
                 };
-                // Trace Grounding and Takeoff within the requested corridor, hop and work limits.
+                // Trace and time Grounding and Takeoff within the requested corridor, hop and work limits.
                 // Called for placed probes, heading refinements, held Takeoff retries and occupied Grounding alternatives.
 
                 const BackwardBlockedTakeoffProbe blocked_takeoff =
@@ -11683,6 +11701,17 @@ bool RouteDesign::driverMoving(
         // Called by the fixed-placement and relocated-driver branches of driverMoving().
         const auto lease_trunk = [&](std::span<rtl::Inst *const> detached_source_cluster = {})
         {
+            const auto started = profile_source ? std::chrono::steady_clock::now()
+                                                : std::chrono::steady_clock::time_point{};
+            const on_return report_time([&]
+            {
+                if (profile_source && !route_stage_failed)
+                    PNR_LOG1("ROUT", "MOVING_TRUNK_LEASE net='{}' elapsed_us={} replacement_rejected={}",
+                        task.net_name, std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - started).count(), replacement_rejected);
+            });
+            // Measure lease validation and replacement work separately from tracing.
+            // Called on return from lease_trunk().
             replacement_rejected = false;
             const Wire &first = backward_route.fragments.front();
             if ((first.type == Wire::WIRE_ROUTE_EDGE && first.from_node_type == fpga::CB_NODE_LOCAL) ||

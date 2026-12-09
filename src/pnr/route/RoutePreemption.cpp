@@ -4595,6 +4595,39 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         .wider_landing_seen = distances.overshoot_tiles == route_overshoot_tiles
             ? &distances.wider_landing_seen : nullptr,
         .held_sink = std::nullopt};
+    const auto can_depart = [&]
+    {
+        auto *tile = device.getTile(first.tile.x, first.tile.y);
+        if (!tile || !tile->cb_type || first.node < 0)
+            return false;
+        auto locals = occupied(*tile, CB_NODE_LOCAL);
+        const auto joints = occupied(*tile, CB_NODE_JOINT) | fpga::packedInputJointReservations(*tile);
+        for (const auto &reservation : tile->input_local_reservations)
+            locals.setBit(reservation.first);
+        const auto usable_jump = [&](int src)
+        {
+            Device::JumpTargetCursor cursor;
+            TileJumpTarget target;
+            while (!stopped() && device.nextJumpTarget(*tile, src, cursor, target))
+            {
+                const ReplacementEndpoint arrival{target.tile->coord, CB_NODE_DST, target.dst_node};
+                if ((arrival == last || !occupied(*target.tile, CB_NODE_DST).testBit(arrival.node)) &&
+                    !overshoot.rejects(first.tile, first.tile, arrival.tile, last.tile))
+                    return true;
+            }
+            return false;
+        };
+        // Check one SRC against each of its resolved arrivals and the proposed lease changes.
+        // Called for direct or bridged exits in the departure check.
+        // Each arrival can have different occupancy and coordinates.
+        return pnr::fastSearch(*tile->cb_type, last.tile - first.tile, first.type, first.node,
+            locals, joints, occupied(*tile, CB_NODE_SRC),
+            [&](int src, const CrossbarPath *) { return usable_jump(src); },
+            stopped, CrossbarTransit::all, [] { return false; }, usable_jump);
+    };
+    // Reject an origin with no physical exit before measuring the wider reverse graph.
+    // Called by proveReplacementSuffix() after checking local Grounding.
+    // Each packed input reserves a separate LOCAL.
     const auto trace = [&](const auto &next, ReplacementEndpoint at, size_t depth,
                            bool &cutoff) -> bool
     {
@@ -4763,7 +4796,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     };
     // Trace eligible JUMPs under the predicted occupancy and count only accepted Tile reentries for bridge retries.
     // Called at the retained prefix and recursively for each resolved departure.
-    if (first.tile == last.tile && depth_progress.next_hops == 0)
+    const bool tries_local = first.tile == last.tile && depth_progress.next_hops == 0;
+    if (tries_local)
     {
         bool cutoff = false;
         if (trace(trace, first, 0, cutoff))
@@ -4771,6 +4805,11 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         if (stopped())
             return false;
         depth_progress.next_hops = 1;
+    }
+    if (wider && !distances.measured && !can_depart())
+        return false;
+    if (tries_local)
+    {
         if (max_hops > quick_replacement_hops && !distances.measured)
             distances.measure(router, last, released, reserved, terminal_reservations, work_left, stopped);
         if (distances.minimum(first) == std::numeric_limits<size_t>::max())
@@ -4811,8 +4850,8 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
         return false;
     }, stopped);
 }
-// Prove a suffix at unsearched depths and avoid building the reverse guide for a two-JUMP probe.
-// Called by the retained-origin, sibling-origin and shared-suffix searches in replacePreemptionVictims().
+// Check local Grounding and rule out blocked wider starts before measuring reverse reachability.
+// Called by proveTransitReturn() and the retained-origin, sibling-origin and shared-suffix searches in replacePreemptionVictims().
 
 bool samePreemptionVictim(const fpga::NetRouteRef &left,
                           const fpga::NetRouteRef &right)
