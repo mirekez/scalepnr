@@ -4,7 +4,7 @@
 namespace routing_engines
 {
 
-static void checkSharedTrunkReturn(bool detour_connected)
+static void checkSharedTrunkReturn(bool detour_connected, bool use_requester_prefix)
 {
     using namespace fpga;
     using namespace pnr::route_detail;
@@ -12,7 +12,8 @@ static void checkSharedTrunkReturn(bool detour_connected)
     constexpr Coord source{14, 12}, departure{12, 12}, contested{12, 13}, rejoin{12, 14};
     constexpr Coord first_end{16, 16}, second_end{17, 17};
     constexpr int departure_dst = 72, contested_dst = 73, shared_dst = 74;
-    auto request = connection(mesh, departure, contested);
+    const Coord requester = use_requester_prefix ? Coord{13, 12} : departure;
+    auto request = connection(mesh, requester, contested);
     auto &driver = mesh.cell(source, "shared_driver", {{"O", true}});
     auto &first_sink = mesh.cell(first_end, "first_sink", {{"I0", false}});
     auto &second_sink = mesh.cell(second_end, "second_sink", {{"I0", false}});
@@ -50,8 +51,18 @@ static void checkSharedTrunkReturn(bool detour_connected)
         bypass.push_back(final_jump);
     }
 
-    Route requested{mesh.pin(departure, output_local, true),
-        mesh.jump(departure, contested, output_local, contested_dst, 0, true)};
+    Route requested{mesh.pin(requester, output_local, true)};
+    if (use_requester_prefix)
+    {
+        constexpr int requester_dst = 76;
+        requested.push_back(mesh.jump(requester, departure, output_local, requester_dst, 0, true));
+        mesh.arc(departure, CB_NODE_DST, requester_dst, CB_NODE_SRC, contested_jump.jump);
+        auto final_jump = contested_jump;
+        final_jump.local = requester_dst;
+        requested.push_back(final_jump);
+    }
+    else
+        requested.push_back(mesh.jump(departure, contested, output_local, contested_dst, 0, true));
     mesh.ground(requested, contested, contested_dst);
     mesh.finalize();
     mesh.store(first, original_first);
@@ -102,12 +113,14 @@ static void checkSharedTrunkReturn(bool detour_connected)
     mesh.audit();
 }
 // Prove the same shared transit detour for two complete routes, or preserve both when it is disconnected.
-// Called by case519() for the connected and disconnected paths.
+// Called by case519() for connected and disconnected paths with direct and multi-JUMP requesters.
 
 void case519()
 {
-    checkSharedTrunkReturn(true);
-    checkSharedTrunkReturn(false);
+    checkSharedTrunkReturn(true, false);
+    checkSharedTrunkReturn(false, false);
+    checkSharedTrunkReturn(true, true);
+    checkSharedTrunkReturn(false, true);
 }
 // Exercise a timed trunk replacement from a common retained DST back to its two intact branches.
 // Called by runRoutingEngineRegression() for 5.19_preemption_preserves_shared_trunk_tail.

@@ -73,6 +73,7 @@ set(routing_engine_cases
     5.17_replacement_widens_earlier_retained_prefix
     5.18_replacement_checks_remaining_jump_distance
     5.19_preemption_preserves_shared_trunk_tail
+    5.20_preemption_rejoins_single_transit_tail
     7.0_moving_destination_find_branch
     7.1_moving_destination_find_place
     7.2_moving_destination_preempt_place
@@ -242,6 +243,7 @@ set(routing_engine_cases
     8.77_moving_relocates_driver_in_seven_tile_corridor
     8.78_moving_checks_shallow_driver_placements_at_each_depth
     8.79_moving_reuses_declined_takeoff_previews
+    8.80_moving_reconnects_moved_output_through_paired_grounding
     9.1_const_preemption_replacement
     9.2_transit_preserves_pending_const
     10.1_const_competing_local_paths

@@ -1427,6 +1427,18 @@ terminal before tracing the requester's approaches. An incomplete check
 leaves the terminal eligible for the complete replacement proof.
 The complete proof can repeat this check with the requester's exact leases
 included, before tracing a replacement from any retained prefix.
+When paired Grounding cuts a transit JUMP during Moving Trunks, first try a
+bounded detour to the exact DST where the affected routes rejoin their retained
+tails. This proof applies to a single route and to branches that share the
+affected segment. Reserve all nodes in the requester and the common prefix
+while proving the detour. Keep the downstream leases and publish the detour
+after every affected route passes the visit checks.
+
+When an enclosing trunk move holds a Fanout driver and the free ingress
+check rules out its forward trace, the placed driver can still try the
+occupied final JUMP using its reserved Grounding work. This search keeps
+both resource positions and proves every incumbent replacement before
+the Fanout takes the paired leases.
 
 For a retained arrival in the owner's input Crossbar, try exact local
 Grounding first, then check reverse reachability if Grounding fails. For other

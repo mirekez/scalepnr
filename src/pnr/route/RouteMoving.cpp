@@ -4151,7 +4151,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             !result.success && !stop_trace())
             try_mapped_takeoff(forward_expansions_left, MappedTakeoffProbe::wider_after_probe);
 
-        const auto has_occupied_joint_grounding = [&]
+        const auto has_occupied_grounding = [&](bool paired)
         {
             auto &tile = *targets.front();
             const auto reserved = fpga::packedInputJointReservations(tile, task.to, task.to_port);
@@ -4161,19 +4161,27 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 return terminal_available(tile, pin) &&
                     std::ranges::any_of(localSearchEntries(*tile.cb_type, pin), [&](const auto &entry)
                     {
-                        return incoming.testBit(entry.dst) && !tile.cb.dst_busy.nodes.testBit(entry.dst) &&
-                            (tile.cb.joint_busy.nodes.testBit(entry.joint) ||
-                             tile.cb.joint_busy.nodes.testBit(entry.joint2)) &&
+                        const bool busy_dst = tile.cb.dst_busy.nodes.testBit(entry.dst);
+                        return incoming.testBit(entry.dst) &&
+                            (paired ? busy_dst : !busy_dst &&
+                                (tile.cb.joint_busy.nodes.testBit(entry.joint) ||
+                                 tile.cb.joint_busy.nodes.testBit(entry.joint2))) &&
                             terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2, reserved);
                     });
             });
         };
-        // Check for a free arrival with an occupied JOINT at the held input LOCAL.
-        // Called before the long Forward Takeoff for a trunk without a retained anchor.
+        // Check a paired arrival or an occupied JOINT at the placed input LOCAL.
+        // Called before a remote placed driver probes occupied Grounding.
         // Each available LOCAL has its own compact Grounding entries and packed reservations.
-        if (!result.success && (protected_endpoint || distant_placed_trunk) &&
-            anchors.empty() && single_remote_connection && allow_complete_victim &&
-            occupied_takeoff_grounding && !stop_trace() && has_occupied_joint_grounding())
+        const bool moved_output_without_free_ingress = task.fanout &&
+            router.route_progress_stage == MOVING_TRUNKS_STAGE_INDEX &&
+            router.fanout_preemption_enabled && free_forward_disconnected &&
+            router.moving_input_cells.contains(movingSourcePlacementOwner(task.from));
+        const bool held_trunk = anchors.empty() && (protected_endpoint || distant_placed_trunk);
+        if (!result.success && single_remote_connection && allow_complete_victim &&
+            occupied_takeoff_grounding && !stop_trace() &&
+            ((moved_output_without_free_ingress && has_occupied_grounding(true)) ||
+             (held_trunk && has_occupied_grounding(false))))
         {
             const size_t before = occupied_takeoff_grounding;
             const bool routed = probePlacedDriverGrounding(router, task, occupied_takeoff_grounding);
@@ -4285,7 +4293,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Complete a placed Moving connection and check the mapped driver before deepening a moved input trace.
+// Complete placed Moving connections through retained branches or the mapped driver's Takeoff and Grounding.
 // Called by traceMovingConnection() and traceMovingInputBeforeContinuation().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
@@ -9216,7 +9224,7 @@ static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTa
     return request.finish(routed);
 }
 // Prove Grounding and any required cuts at the existing driver and sink positions.
-// Called by traceMovingConnectionImpl() for a held Fanout input or a held or distant placed Trunk.
+// Called by traceMovingConnectionImpl() for a held Fanout input, a moved output, or a held or distant placed Trunk.
 }
 
 // Prove a free local trunk and leave enough resources for the packing candidate's Const inputs.
