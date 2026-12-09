@@ -44,14 +44,14 @@ void checkWiderTakeoffAfterNarrowLimit(bool held_sink)
     using namespace pnr::route_detail;
     Mesh mesh(10, 10);
     constexpr Coord driver{1, 1}, sink{8, 1}, sibling{3, 0};
-    constexpr Coord first_arrival{2, 7}, final_approach{6, 7};
+    constexpr Coord first_arrival{2, 2}, wider_arrival{2, 7}, final_approach{6, 7};
     auto request = connection(mesh, driver, sink);
     request.fanout = true;
     auto &other = mesh.cell(sibling, "routed_sibling", {{"I0", false}});
     mesh.net(*request.from, "O", other, "I0", "request");
     const auto retained = mesh.task(*request.net, *request.from, other);
     const auto trunk = mesh.line({driver, {2, 1}, sibling});
-    const auto expected = mesh.line({driver, first_arrival, final_approach, sink});
+    const auto expected = mesh.line({driver, first_arrival, wider_arrival, final_approach, sink});
 
     constexpr int decoy_landing_base = 70, lane_base = 100, lanes = 15;
     mesh.arc(sink, CB_NODE_JOINT, 61, CB_NODE_JOINT, 62);
