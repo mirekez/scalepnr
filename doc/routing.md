@@ -1007,8 +1007,6 @@ A bounded free proof keeps the input in its current position.
 A remote placed trunk without retained branches can use the same
 first-arrival trace after its forward search fails. The seven-Tile
 retry uses the remaining Grounding allowance before occupied Takeoffs.
-When a first Takeoff JUMP shifts the reverse heading, predecessor JUMPs
-still have to fit the corridor of the original placed endpoints.
 Each terminal arrival receives at most one third of the full retry allowance.
 Moving retains its own cumulative time budget and reports a subtotal of the
 enclosing stage's work. The scheduler releases unattempted Fanouts after all trunks complete.

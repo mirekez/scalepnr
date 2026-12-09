@@ -1592,10 +1592,7 @@ static bool placedTakeoffHasSevenTileExit(const FixedDriverTakeoff &driver, Coor
 // Called by traceMovingConnection() and RouteDesign::driverMoving() before a placed Backward search.
 // The mapped LOCALs and SRCs can lead to different Tile coordinates and independently leased DSTs.
 
-enum class PlacedTakeoffArrivalPass
-{
-    short_in_corridor, in_corridor, wider_first_jump, wider_corridor, remote_trunk_wider_corridor
-};
+enum class PlacedTakeoffArrivalPass { short_in_corridor, in_corridor, wider_first_jump, wider_corridor };
 
 static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     const RouteStartNodes &starts, Tile &target, const NodeMask &available_pins,
@@ -1615,14 +1612,12 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     RouteLandingOffsets arrivals;
     std::vector<DirectTakeoff> takeoffs;
     const bool wider_first_jump = pass == PlacedTakeoffArrivalPass::wider_first_jump;
-    const bool remote_trunk = pass == PlacedTakeoffArrivalPass::remote_trunk_wider_corridor;
-    const bool wider_corridor = pass == PlacedTakeoffArrivalPass::wider_corridor || remote_trunk;
+    const bool wider_corridor = pass == PlacedTakeoffArrivalPass::wider_corridor;
     const bool wider_pass = wider_first_jump || wider_corridor;
     const bool full_corridor = pass == PlacedTakeoffArrivalPass::in_corridor || wider_corridor;
     const RouteOvershoot corridor{
         .tiles = wider_pass ? held_route_overshoot_tiles : route_overshoot_tiles,
         .bound_local_grounding = full_corridor};
-    RoutePlacementBounds takeoff_corridor{target.coord, target.coord};
     auto &device = Device::current();
     for (size_t source_index = 0; source_index < starts.size() && !stop(); ++source_index)
     {
@@ -1648,13 +1643,6 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
                 const BackwardResolveSource edge{source, src, arrival.jump_node};
                 const TraceRouteBackward::EdgeBuilder builder{*arrival.tile, arrival.dst_node, edge};
                 takeoffs.push_back({source_index, builder(local, -1, -1, true)});
-                if (remote_trunk)
-                {
-                    takeoff_corridor.minimum.x = std::min(takeoff_corridor.minimum.x, source->coord.x);
-                    takeoff_corridor.minimum.y = std::min(takeoff_corridor.minimum.y, source->coord.y);
-                    takeoff_corridor.maximum.x = std::max(takeoff_corridor.maximum.x, source->coord.x);
-                    takeoff_corridor.maximum.y = std::max(takeoff_corridor.maximum.y, source->coord.y);
-                }
             }
             return stop();
         });
@@ -1670,13 +1658,6 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     TraceRouteBackward backward;
     backward.docking = &endpoints;
     backward.retained_anchors = &arrivals;
-    if (remote_trunk)
-    {
-        const fpga::Coord margin{corridor.tiles, corridor.tiles};
-        takeoff_corridor.minimum = takeoff_corridor.minimum - margin;
-        takeoff_corridor.maximum = takeoff_corridor.maximum + margin;
-        backward.placed_takeoff_corridor = &takeoff_corridor;
-    }
     backward.engine = wider_first_jump ? RouteSearchEngine::backward_join : RouteSearchEngine::moving_trunk;
     backward.overshoot = corridor;
     const TakeoffPathAccept accept_suffix = [&](std::span<const Wire> suffix)
@@ -1743,7 +1724,7 @@ static BackwardTakeoffRoute tracePlacedTakeoffArrivals(
     route.used_fixed_takeoff = true;
     return route;
 }
-// Prove a placed route to a free first arrival, with placed bounds for the remote Trunk retry.
+// Prove a placed path to a free first arrival within the caller's bounds and state allowance.
 // Called by try_mapped_takeoff(), try_held_partial_takeoff(), traceMovingConnectionImpl() and search_trunk().
 
 static bool probePlacedDriverGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
@@ -4532,7 +4513,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             const size_t before = docking_expansions;
             // Give other terminal arrivals work when the first remote branch exhausts its trace.
             auto route = tracePlacedTakeoffArrivals(source_starts, target, placed_input_pins(target), reserved,
-                index, docking_expansions, stop_trace, PlacedTakeoffArrivalPass::remote_trunk_wider_corridor,
+                index, docking_expansions, stop_trace, PlacedTakeoffArrivalPass::wider_corridor,
                 2 * initial_moving_placement_hops, 3 * full_search_states_per_hop / 2,
                 full_search_states_per_hop / 2);
             connection_event(std::format(
