@@ -21,22 +21,41 @@ endif()
 
 SET (CMAKE_C_FLAGS_INIT                "-Wall -std=c11")
 SET (CMAKE_C_FLAGS_DEBUG_INIT          "-g")
-SET (CMAKE_C_FLAGS_MINSIZEREL_INIT     "-Os -DNDEBUG")
-SET (CMAKE_C_FLAGS_RELEASE_INIT        "-O3 -DNDEBUG")
-SET (CMAKE_C_FLAGS_RELWITHDEBINFO_INIT "-O2 -g")
+SET (CMAKE_C_FLAGS_MINSIZEREL_INIT     "-DNDEBUG")
+SET (CMAKE_C_FLAGS_RELEASE_INIT        "-DNDEBUG")
+SET (CMAKE_C_FLAGS_RELWITHDEBINFO_INIT "-g")
 
 SET (CMAKE_CXX_FLAGS_INIT                "-Wall -std=c++2c")
 SET (CMAKE_CXX_FLAGS_DEBUG_INIT          "-g")
-SET (CMAKE_CXX_FLAGS_MINSIZEREL_INIT     "-Os -DNDEBUG")
-SET (CMAKE_CXX_FLAGS_RELEASE_INIT        "-O3 -DNDEBUG")
-SET (CMAKE_CXX_FLAGS_RELWITHDEBINFO_INIT "-O2 -g")
+SET (CMAKE_CXX_FLAGS_MINSIZEREL_INIT     "-DNDEBUG")
+SET (CMAKE_CXX_FLAGS_RELEASE_INIT        "-DNDEBUG")
+SET (CMAKE_CXX_FLAGS_RELWITHDEBINFO_INIT "-g")
 
 set(CMAKE_CXX_FLAGS "-Wall -std=c++2c -g -fno-strict-aliasing ")
 
 project(
   scalepnr
   VERSION 1.0
-  LANGUAGES CXX)
+  LANGUAGES C CXX)
+
+# Keep the compiler's configuration defaults and older build caches from
+# selecting a different optimization level for any target in this build.
+set(scalepnr_build_configurations
+    Debug Release RelWithDebInfo MinSizeRel ${CMAKE_BUILD_TYPE} ${CMAKE_CONFIGURATION_TYPES})
+list(REMOVE_DUPLICATES scalepnr_build_configurations)
+foreach(language IN ITEMS C CXX)
+    set(flag_variables CMAKE_${language}_FLAGS)
+    foreach(configuration IN LISTS scalepnr_build_configurations)
+        string(TOUPPER "${configuration}" configuration_upper)
+        list(APPEND flag_variables CMAKE_${language}_FLAGS_${configuration_upper})
+    endforeach()
+    foreach(flags IN LISTS flag_variables)
+        string(REGEX REPLACE "(^|[ \t])(-O([0-9]+|fast|g|s|z)?[ \t]+)+" "\\1"
+            ${flags} "${${flags}} ")
+        string(STRIP "${${flags}}" ${flags})
+    endforeach()
+endforeach()
+add_compile_options(-O2)
 
 set(SCALEPNR_PNR_RUN_CELLS 1000 CACHE STRING "Target newly admitted cells per complete PnR run")
 if(NOT SCALEPNR_PNR_RUN_CELLS MATCHES "^[1-9][0-9]*$")
@@ -1212,13 +1231,6 @@ endfunction()
 
 configure_placing_puzzle_target(placing_puzzle_test)
 configure_placing_puzzle_target(placing_puzzle_100_test)
-
-# The 100x100 puzzle exercises 160,000 cells. Keep only that stress-test
-# executable optimized in a Debug build; the established smaller regressions
-# retain their original compilation and deterministic placement trajectory.
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(placing_puzzle_100_test PRIVATE -O2)
-endif()
 
 add_test(NAME puzzle.placing COMMAND placing_puzzle_test 12 50)
 set_tests_properties(puzzle.placing PROPERTIES TIMEOUT 300 LABELS "puzzle")
