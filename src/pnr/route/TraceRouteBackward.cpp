@@ -847,6 +847,21 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             const auto *masks = reverseMasks(index, *tile.cb_type);
             if (!masks)
                 continue;
+            const auto &direct_arrivals = masks->source_dsts.get(source->src).nodes;
+            if (retained_anchors && depth + 1 == limit && fixed_driver_tiles.empty() &&
+                !docking->hasDriver() && !docking->blocked_driver_probe)
+            {
+                const auto first = retained_anchors->lower_bound({&tile, 0});
+                if (first == retained_anchors->end() || first->first.first != &tile)
+                {
+                    // A deeper pass can use this Tile for transit.
+                    pass_cutoff |= direct
+                        ? (direct_arrivals & ~state.dst_busy.nodes) != NodeMask{}
+                        : masks->source_locals.get(source->src).nodes != NodeMask{} ||
+                          masks->source_joints.get(source->src).nodes != NodeMask{};
+                    continue;
+                }
+            }
             NodeMask blocked_locals, blocked_joints;
             if (transit == CrossbarTransit::bridged)
             {
@@ -864,7 +879,6 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
             bool tried_continuation = false;
             const bool remote_retained = direct && retained_anchors &&
                 !withinSearchWindow(ingress.tile->coord, source_hint, fpga::ROUTE_DIRECTION_SWITCH_DISTANCE);
-            const auto &direct_arrivals = masks->source_dsts.get(source->src).nodes;
             auto untried_direct_arrivals = remote_retained
                 ? direct_arrivals & ~state.dst_busy.nodes : NodeMask{};
             const auto visit_predecessor = [&](int dst, const CrossbarPath *path)
@@ -1027,7 +1041,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
 
         return false;
     };
-    // Follow all compatible incoming JUMPs for this phase and its branch limit.
+    // Follow compatible incoming JUMPs and skip final Crossbars without a retained arrival.
     // Called by the direct pass and each bridged pass in next().
 
     if (follow(CrossbarTransit::direct, depth_limit, cutoff))
