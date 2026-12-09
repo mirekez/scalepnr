@@ -255,6 +255,8 @@ for the active connection.
   If the retained route fails and the mapped driver has a usable output,
   try its free Takeoff before proving an occupied retained Grounding.
   Apply the same order to an input held by an enclosing Trunk move.
+  A placed Moving Fanout uses the full seven-Tile Takeoff allowance only
+  once for the same mapped endpoints.
   A retained DST on the sink Crossbar can reach a different Grounding
   DST on that Crossbar through a free detour. For that return,
   try five Tiles and then seven if a free JUMP requires the extra room.

@@ -3567,6 +3567,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
 
     enum class MappedTakeoffProbe { ordinary, prefer_wide, wide_only, allow_nearby, wider_after_probe };
     bool wider_takeoff_untried = false;
+    bool full_wider_fanout_takeoff_tried = false;
     const auto try_mapped_takeoff = [&](size_t &search_work,
                                        MappedTakeoffProbe probe = MappedTakeoffProbe::ordinary,
                                        size_t hop_limit = std::numeric_limits<size_t>::max())
@@ -3585,6 +3586,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             ((probe == MappedTakeoffProbe::prefer_wide || probe == MappedTakeoffProbe::wide_only) &&
              placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord));
         if (probe == MappedTakeoffProbe::wide_only && !wide_takeoff)
+            return false;
+        const bool short_trunk_probe = hop_limit != std::numeric_limits<size_t>::max();
+        const bool wider_fanout_takeoff = moving_fanout && wide_takeoff && !short_trunk_probe;
+        if (wider_fanout_takeoff && full_wider_fanout_takeoff_tried)
             return false;
         const auto pins = pins_for(target);
         NodeMask available_pins;
@@ -3606,10 +3611,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         backward.fixed_driver_tiles = takeoffs;
         backward.fixed_driver_position = source->coord;
         backward.engine = RouteSearchEngine::backward_join;
-        const bool short_trunk_probe = hop_limit != std::numeric_limits<size_t>::max();
         if (short_trunk_probe)
             search_work = std::min(search_work, initial_moving_placement_states);
         const size_t allowance = std::min(search_work, full_search_states_per_hop);
+        // A later Forward pass can leave this same full Backward Takeoff scheduled again.
+        full_wider_fanout_takeoff_tried |= wider_fanout_takeoff && allowance == full_search_states_per_hop;
         const bool reserve_wider = task.fanout && !short_trunk_probe && !wide_takeoff &&
             mapped_driver_is_remote(source) && placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
         const size_t wider_work = reserve_wider ? allowance / 2 : 0;
