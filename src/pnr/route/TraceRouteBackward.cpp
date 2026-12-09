@@ -10,6 +10,7 @@
 #include "RouteTaskTiming.h"
 #include "RouteTileVisit.h"
 #include "TraceRouteCommon.h"
+#include "on_return.h"
 
 #include <absl/container/flat_hash_set.h>
 
@@ -928,6 +929,7 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                 tried_continuation = depth + 1 < limit || occupied_dst || retained_dst ||
                     nearFixedDriver(tile);
                 const size_t path_size = reverse_edges.size();
+                const on_return restore_reverse_path([&] { reverse_edges.resize(path_size); });
                 HopLeases leases;
                 leases.lease(tile.cb.src_busy.nodes, source->src);
                 leases.lease(tile.cb.dst_busy.nodes, dst);
@@ -996,12 +998,9 @@ bool TraceRouteBackward::next(fpga::Tile &arrival_tile, int arrival_dst,
                     if (exhausted_share)
                         result.expansion_limit_reached = false;
                 }
-                if (joined_branch && !exhausted_share)
-                    return true;
-                reverse_edges.resize(path_size);
-                return false;
+                return joined_branch && !exhausted_share;
             };
-            // Test a direct or typed predecessor under its active leases, hop limit and work allowance.
+            // Test a predecessor and restore its temporary path and leases on every return.
             // Called for the preferred remote approach and by visitBackwardTransit().
 
             const int preferred = remote_retained && depth + 1 < limit
