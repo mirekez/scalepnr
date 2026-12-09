@@ -963,6 +963,8 @@ Moving checks that the packed inputs have compatible local Grounding paths
 with the selected Grounding or Takeoff in place. Inputs of different drivers
 need separate Crossbar nodes. The later routes can still fail if an input
 chooses a different path and blocks another input.
+During a Moving Trunks driver placement, this check can use a cuttable transit
+DST for an input. The recursive input route still has to prove and repair the cut.
 Placement searches use the old coordinates to rank JUMPs while the new
 endpoint is still unknown. Direction reversal uses the same ordered routing nodes and typed
 Crossbar arcs as the rest of the search. The five-Tile distance triggers

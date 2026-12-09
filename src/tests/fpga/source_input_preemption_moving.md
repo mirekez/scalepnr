@@ -23,8 +23,10 @@ The test uses the production routing and Moving entry points.
 ## Failure signal
 
 Stopping after the first failed trace can miss a legal input fallback.
+Rejecting the contested transit during placement skips the only legal bank.
 
 ## History
 
 The original fixture reproduced competition for the control input.
 Updated its assertions for blocking cut repair and hard Moving failure.
+It also guards the simultaneous input Grounding check during driver placement.

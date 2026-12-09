@@ -5130,15 +5130,25 @@ static bool placementInputsCanGround(
                 {
                     if (input.constant)
                         return owner.net->distributed_source && owner.net->distributed_one == (input.constant == -2);
-                    const auto &binding = owner.net->routes[owner.binding_index];
-                    return rtl::sameRouteSource(binding.from, binding.from_port,
-                        input.driver->inst_ref.peer, input.driver->port_ref->makeName());
+                    auto &binding = owner.net->routes[owner.binding_index];
+                    if (rtl::sameRouteSource(binding.from, binding.from_port,
+                        input.driver->inst_ref.peer, input.driver->port_ref->makeName()))
+                        return true;
+
+                    // A driver placement may need to cut a transit arrival when
+                    // the recursive input route proves its Grounding and repair.
+                    return !trigger && kind == CB_NODE_DST && router.moving_trunks_stage &&
+                        router.route_preemption_enabled && router.canCutRoutes() &&
+                        owner.net->routeCanBePreempted() && !owner.net->distributed_source &&
+                        !bindingGroundsInTile(binding, *tile) &&
+                        fpga::canPreemptNetRouteFromNodes(*owner.net, owner.binding_index,
+                                                       {{tile->coord, kind, id}});
                 });
             if (free)
                 usable[kind].setBit(id);
             return free;
         };
-        // Check each node once against the other paths and the live owners of its lease.
+        // Check each node once against other paths, live owners and eligible transit cuts.
         // Called by the compact and typed paths for the current input.
 
         const auto accept = [&](PlacementGroundingNodes path)
