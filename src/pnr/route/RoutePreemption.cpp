@@ -4815,6 +4815,7 @@ struct ProvedVictimRoute
     size_t replacement_start;
     std::vector<Wire> route;
     bool uses_sibling_prefix = false;
+    size_t retained_tail_size = 0;
 };
 
 static ReplacementEndpoint replacementStart(const Wire &previous)
@@ -4911,7 +4912,8 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
                 std::copy_n(live.begin(), proof.replacement_start, proof.route.begin());
         }
         old_routes[&net].push_back(std::exchange(live, std::move(proof.route)));
-        for (const auto &edge : std::span(live).subspan(proof.replacement_start))
+        const size_t replacement_size = live.size() - proof.replacement_start - proof.retained_tail_size;
+        for (const auto &edge : std::span(live).subspan(proof.replacement_start, replacement_size))
         {
             if (edge.type == Wire::WIRE_TILE_PIN)
                 Device::current().getTile(edge.from.x, edge.from.y)->leasePinNode(edge.local);
@@ -4938,13 +4940,135 @@ static void publishVictimRoutes(std::vector<ProvedVictimRoute> &proved)
     }
     clearRouteLeases(removed, true);
 }
-// Install complete replacement routes, then release only the old resources without surviving owners.
+// Install and lease new fragments, preserve each untouched tail, then release old unowned resources.
 // Called by replacePreemptionVictims() after every route has been proved.
+
+static bool proveSharedTransitReturn(RouteDesign &router, const std::vector<NetRouteRef> &victims,
+    const std::vector<RouteCutNode> &cuts, std::span<const Wire> requester,
+    size_t &work_left, absl::FunctionRef<bool()> interrupted, bool diagnose, bool publish)
+{
+    if (victims.size() < 2 || cuts.size() != 2)
+        return false;
+
+    const Wire *direct_jump = nullptr;
+    for (const auto &fragment : requester)
+    {
+        if (fragment.from == fragment.to)
+            continue;
+        if (direct_jump || fragment.type != Wire::WIRE_CROSSBAR || fragment.pos != route_detail::ROUTE_POS_SOURCE)
+            return false;
+        direct_jump = &fragment;
+    }
+    const auto has_cut = [&](Coord at, CBNodeNameType type, int node)
+    {
+        return std::ranges::any_of(cuts, [&](const auto &cut)
+        { return cut.tile == at && cut.type == type && cut.node == node; });
+    };
+    // Match each end of the direct JUMP to its cut.
+    // Called for the requesting SRC and DST in proveSharedTransitReturn().
+    // The cuts may be listed in either order and refer to separate Tiles.
+    if (!direct_jump || !has_cut(direct_jump->from, CB_NODE_SRC, direct_jump->jump) ||
+        !has_cut(direct_jump->to, CB_NODE_DST, direct_jump->dst))
+        return false;
+
+    struct Segment
+    {
+        const std::vector<Wire> *route;
+        size_t first, last;
+    };
+    std::vector<Segment> cuts_by_binding;
+    for (const auto &victim : victims)
+    {
+        if (interrupted() || victim.net != victims.front().net || victim.net->distributed_source)
+            return false;
+        auto &binding = victim.net->routes[victim.binding_index];
+        const auto *route = fpga::routeBindingStorage(binding);
+        if (!route || !fpga::isRouteComplete(*route))
+            return false;
+        size_t first = firstCutTileFragment(*route, cuts);
+        if (first == 0 || first >= route->size())
+            return false;
+        const size_t last = transitCutEnd(*route, first, cuts);
+        if (last <= first || last >= route->size())
+            return false;
+        if (!cuts_by_binding.empty())
+        {
+            const auto &reference = cuts_by_binding.front();
+            if (first != reference.first || last != reference.last ||
+                !std::ranges::equal(std::span(*reference.route).first(last),
+                                    std::span(*route).first(last), pnr::samePhysicalFragment))
+                return false;
+        }
+        cuts_by_binding.push_back({route, first, last});
+    }
+
+    const auto &segment = cuts_by_binding.front();
+    const auto start = replacementStart((*segment.route)[segment.first - 1]);
+    const auto end = replacementStart((*segment.route)[segment.last - 1]);
+    if (start.type != CB_NODE_DST || end.type != CB_NODE_DST || start == end)
+        return false;
+
+    const auto released_nodes = fpga::previewNetRouteCuts(victims, cuts, true);
+    if (!std::ranges::all_of(cuts, [&](const auto &cut)
+    {
+        return std::ranges::any_of(released_nodes, [&](const auto &released)
+        { return released.tile == cut.tile && released.type == cut.type && released.node == cut.node; });
+    }))
+        return false;
+    RouteMasksByTile released, reserved;
+    for (const auto &node : released_nodes)
+        released[node.tile][node.type].setBit(node.node);
+    for (const auto &node : cuts)
+        reserved[node.tile][node.type].setBit(node.node);
+    addRouteNodes(reserved, requester);
+    addRouteNodes(reserved, std::span(*segment.route).first(segment.first));
+    if (const auto at = reserved.find(end.tile);
+        at != reserved.end() && at->second[end.type].testBit(end.node))
+        return false;
+
+    const auto &victim = victims.front();
+    auto &binding = victim.net->routes[victim.binding_index];
+    std::vector<Wire> path(segment.route->begin(), segment.route->begin() + segment.first);
+    ReplacementDistances distances(end.tile, true);
+    distances.overshoot_tiles = held_route_overshoot_tiles;
+    distances.includeOrigin(start.tile);
+    size_t probe = std::min(work_left - work_left / 4,
+                            3 * route_detail::full_search_states_per_hop / 2);
+    const auto before = probe;
+    const auto stopped = [&] { return probe == 0 || interrupted(); };
+    const bool found = proveReplacementSuffix(router, start, end, binding, released, reserved,
+                                               distances, path, probe, stopped, 8);
+    work_left -= before - probe;
+    if (diagnose || found)
+        PNR_LOG1("ROUT", "PREEMPTION_SHARED_TRANSIT owners={} from=({},{})/DST_{} to=({},{})/DST_{} "
+                 "success={} states={}", victims.size(), start.tile.x, start.tile.y, start.node,
+                 end.tile.x, end.tile.y, end.node, found, before - probe);
+    if (!found || interrupted())
+        return false;
+
+    std::vector<ProvedVictimRoute> proofs;
+    for (size_t i = 0; i < victims.size(); ++i)
+    {
+        const auto &original = *cuts_by_binding[i].route;
+        ProvedVictimRoute proof{victims[i], start, end, segment.first, path, false,
+                                original.size() - segment.last};
+        std::copy_n(original.begin(), segment.first, proof.route.begin());
+        proof.route.insert(proof.route.end(), original.begin() + segment.last, original.end());
+        if (interrupted() || !combinatorialRouteVisitsValid(proof.route))
+            return false;
+        proofs.push_back(std::move(proof));
+    }
+    if (publish)
+        publishVictimRoutes(proofs);
+    return true;
+}
+// Prove one alternate between the shared transit's existing source prefix and all of its intact downstream routes.
+// Called by replacePreemptionVictims() for a paired Takeoff and Grounding cut in Moving Trunks.
 
 static bool replacePreemptionVictims(RouteDesign &router,
     const std::vector<NetRouteRef> &victims, const std::vector<RouteCutNode> &cuts,
     std::span<const Wire> requester, absl::FunctionRef<bool()> cancelled,
-    bool diagnose = false, bool publish_replacements = true)
+    bool diagnose = false, bool publish_replacements = true, bool preserve_shared_transit = false)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     const bool ordinary_fanouts = router.route_progress_stage == route_detail::FANOUT_STAGE_INDEX &&
@@ -4965,6 +5089,11 @@ static bool replacePreemptionVictims(RouteDesign &router,
     const auto stopped = [&] { return work_left == 0 || interrupted(); };
     // Charge reverse measurements and every victim prefix to the same replacement allowance.
     // Called while proving replacement routes and before starting the next victim.
+    if (preserve_shared_transit &&
+        proveSharedTransitReturn(router, victims, cuts, requester, work_left,
+                                 interrupted, diagnose, publish_replacements))
+        return true;
+
     const auto released_nodes = fpga::previewNetRouteCuts(victims, cuts, false);
     if (!std::ranges::all_of(cuts, [&](const auto &cut)
         {
@@ -5422,7 +5551,8 @@ bool RouteDesign::replacePreemptedRoutes(const RouteTask &task,
     const route_detail::RouteReplacementBudget replacement_budget(
         2 * route_detail::full_search_states_per_hop);
     if (victims.empty() || !replacePreemptionVictims(*this, victims, cuts, requester,
-            [&] { return routeStageSearchCancelled(); }, diagnose))
+            [&] { return routeStageSearchCancelled(); }, diagnose, /*publish_replacements=*/true,
+            /*preserve_shared_transit=*/route_progress_stage == route_detail::MOVING_TRUNKS_STAGE_INDEX))
         return false;
     for (const auto &victim : victims)
     {

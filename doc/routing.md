@@ -639,6 +639,11 @@ Backward Moving gives each complete endpoint candidate up to 4,000
 replacement states, shared across every affected binding. A refused
 candidate leaves its owners in place and the next candidate starts with a
 fresh allowance under the enclosing connection deadline.
+When a direct JUMP cuts a completed shared trunk at Takeoff and Grounding,
+first check for one bounded replacement between the existing prefix and
+the shared downstream DST. This check uses part of the candidate's
+replacement allowance. Keep each downstream branch leased and verify
+every complete path before publishing the new transit.
 After the one- and two-JUMP attempts, a bounded backward walk measures the
 minimum remaining JUMPs under the projected leases. The forward trace skips
 continuations that cannot fit its current depth. Earlier retained branch
