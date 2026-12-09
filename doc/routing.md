@@ -93,6 +93,8 @@ eligible entries before deepening. For a fixed retrace, the short pass
 checks the placed Takeoff directly from the reverse search.
 For a held Moving Trunks input with a movable driver, examine each occupied
 Grounding briefly at full depth before spending more work on any entry.
+For a held Fanout input with a movable driver, check the short placement depths
+during the first occupied pass. Use the existing work allowance for each trace.
 When transit replacement spends its allowance, stop reverse approaches to
 occupied Grounding entries and occupied Takeoff approaches that need that
 work. Endpoints eligible for local Const replacement can still use their

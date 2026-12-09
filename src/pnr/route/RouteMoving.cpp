@@ -11620,8 +11620,10 @@ bool RouteDesign::driverMoving(
                     if (blocked && !takeoffs.empty())
                         fixed_preemption = [&](const Wire &first, bool traced_landing)
                         { return preview_takeoff(first, traced_landing, false); };
-                    const bool prefer_shallow_placement = held_trunk_input &&
-                        !fixed_driver && !fixed_placement && !placed_only && !occupied_phase;
+                    // Try the short placement depths before exploring a held Fanout's occupied entry deeply.
+                    const bool prefer_shallow_placement = !fixed_driver && !fixed_placement && !placed_only &&
+                        ((held_trunk_input && !occupied_phase) ||
+                         (held_fanout_input && occupied_phase && grounding));
                     auto route = traceBackwardToTakeoff(
                         *target_tile, pin_nodes, original_heading ? old_coord : source_hint, backward_index,
                         [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
@@ -11669,7 +11671,7 @@ bool RouteDesign::driverMoving(
                                  route.expansion_limit_reached, route.success);
                     return route;
                 };
-                // Trace and time Grounding and Takeoff within the corridor, including shallow probes for held Trunk inputs.
+                // Trace and time Grounding and Takeoff within the corridor, with short placement depths for held inputs.
                 // Called for placed probes, heading refinements, held Takeoff retries and occupied Grounding alternatives.
 
                 const BackwardBlockedTakeoffProbe blocked_takeoff =

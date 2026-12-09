@@ -177,13 +177,87 @@ static void checkOccupiedGroundingPlacements(bool held_input)
 // Compare the two-JUMP placement and a held input that needs a longer occupied Grounding route.
 // Called by case856().
 
+static void checkHeldFanoutOccupiedGroundingDepth()
+{
+    using namespace fpga;
+    using namespace pnr::route_detail;
+    Mesh mesh;
+    constexpr Coord old_driver{1, 1}, new_driver{1, 9}, target{8, 8}, owner_driver{9, 8};
+    constexpr int early_dst = 27, reachable_dst = 68, joint = 63;
+    auto request = connection(mesh, old_driver, target);
+    request.fanout = true;
+    request.to->outline.fixed = true;
+    mesh.packable(new_driver);
+
+    constexpr std::array dead_corridor{Coord{0, 0}, Coord{0, 1}, Coord{0, 2},
+        Coord{1, 2}, Coord{2, 1}, Coord{2, 2}, Coord{3, 2}, Coord{3, 3}};
+    constexpr std::array dead_approach{Coord{3, 3}, Coord{4, 3}, Coord{4, 4}, Coord{5, 4},
+        Coord{5, 5}, Coord{6, 5}, Coord{6, 6}, Coord{7, 6}, Coord{7, 7}};
+    constexpr int first_lane = 92, lanes = 14;
+    for (size_t i = 1; i < dead_corridor.size(); ++i)
+        for (int lane = 0; lane < lanes; ++lane)
+        {
+            const auto edge = mesh.jump(dead_corridor[i - 1], dead_corridor[i], first_lane,
+                                        first_lane + lane, lane);
+            for (int previous = 1; previous < lanes; ++previous)
+                mesh.arc(edge.from, CB_NODE_DST, first_lane + previous, CB_NODE_SRC, edge.jump);
+        }
+    for (size_t i = 1; i < dead_approach.size(); ++i)
+        mesh.jump(dead_approach[i - 1], dead_approach[i], first_lane, first_lane);
+    mesh.jump(dead_approach.back(), target, first_lane, early_dst, 0);
+    mesh.jump(dead_approach.back(), target, first_lane, reachable_dst, 1);
+    mesh.arc(target, CB_NODE_DST, early_dst, CB_NODE_JOINT, joint);
+    mesh.arc(target, CB_NODE_DST, reachable_dst, CB_NODE_JOINT, joint);
+
+    Route expected{mesh.pin(new_driver, output_local, true),
+        mesh.jump(new_driver, {2, 9}, output_local, landing_node, 0, true)};
+    for (int x = 2; x < 8; ++x)
+        expected.push_back(mesh.jump({x, 9}, {x + 1, 9}, landing_node));
+    expected.push_back(mesh.jump({8, 9}, target, landing_node, reachable_dst));
+    mesh.ground(expected, target, reachable_dst, input_local, joint);
+
+    auto &owner_cell = mesh.cell(owner_driver, "joint_owner", {{"O", true}});
+    auto &owner_sink = mesh.cell(target, "joint_sink", {{"I1", false}});
+    auto &owner_net = mesh.net(owner_cell, "O", owner_sink, "I1", "joint_owner");
+    const auto owner = mesh.task(owner_net, owner_cell, owner_sink, "I1");
+    Route original{mesh.pin(owner_driver, output_local, true),
+        mesh.jump(owner_driver, target, output_local, 75, 0, true)};
+    mesh.ground(original, target, 75, secondary_local, joint);
+    Route bypass{original.front(), mesh.jump(owner_driver, target, output_local, 76, 1, true)};
+    mesh.ground(bypass, target, 76, secondary_local);
+    mesh.finalize();
+    mesh.store(owner, original);
+
+    auto &router = mesh.router;
+    router.moving_stage = router.route_preemption_enabled = true;
+    router.route_progress_stage = MOVING_DESTINATIONS_STAGE_INDEX;
+    router.moving_input_cells.insert(request.to);
+    pnr::RouteDesign::MovingConnectionFailure enclosing_move;
+    const auto before = work(Engine::moving_trunk);
+    std::string reason;
+    require(router.routeWithDriverMoving(request, nullptr, &reason, nullptr, nullptr, nullptr,
+                                        &enclosing_move), reason);
+    const auto states = work(Engine::moving_trunk) - before;
+    require(states < full_search_states_per_hop + 400,
+            "The occupied Fanout Grounding used " + std::to_string(states) + " backward states");
+    require(request.from->coord == new_driver && request.to->coord == target,
+            "The occupied Fanout Grounding must keep the sink in place");
+    expectPath(mesh.route(request), expected);
+    expectPath(mesh.route(owner), bypass);
+    require(router.route_stats.preempt_success == 1, "The owner must receive its single proved bypass");
+    mesh.audit();
+}
+// Find the eight-JUMP Takeoff through a second occupied Grounding before opening the deep dead corridor.
+// Called by case856().
+
 void case856()
 {
     checkOccupiedGroundingPlacements(false);
     checkOccupiedGroundingPlacements(true);
     checkFreeTakeoffToOccupiedGrounding();
+    checkHeldFanoutOccupiedGroundingDepth();
 }
-// Test that an occupied Grounding with a short Takeoff can beat a dead corridor.
+// Test short occupied Grounding and exact replacements for ordinary and held inputs.
 // Called by runRoutingEngineRegression() for 8.56_moving_checks_short_occupied_grounding_placements.
 
 } // namespace routing_engines
