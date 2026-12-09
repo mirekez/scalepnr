@@ -233,9 +233,9 @@ for the active connection.
   Crossbar. Both overshoot limits share up to 2,000 Grounding states.
   An input Fanout held by an enclosing move can use a three-JUMP return
   through a LOCAL relay within the same Grounding allowance.
-  Its nearby reverse probe gives each ingress a small initial share before
-  using the remaining allowance for deeper checks. An expensive first
-  entry leaves work for later Grounding arrivals.
+  If there are nearby retained branches, the short reverse probe can also
+  join a farther branch that fits within three JUMPs. Give each ingress a
+  small initial share before using the remaining allowance for deeper checks.
   A held input Trunk with a retained prefix can also use three JUMPs when
   its two-JUMP pass identifies an eligible seven-Tile retry.
   For a moved input with a nearby placed driver, check immediate retained
