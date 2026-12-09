@@ -86,7 +86,10 @@ void checkWiderBackwardTakeoff(bool occupied_grounding_probe)
     Mesh mesh(30, 16);
     constexpr Coord driver{1, 9}, sink{22, 4};
     auto task = connection(mesh, driver, sink);
-    const auto expected = mesh.line({driver, {6, 8}, {12, 7}, {18, 6}, {24, 5}, {28, 4}, sink});
+    const auto expected = occupied_grounding_probe
+        ? mesh.line({driver, {6, 8}, {8, 8}, {10, 8}, {12, 7}, {14, 7}, {16, 7},
+                     {18, 6}, {24, 5}, {28, 4}, sink})
+        : mesh.line({driver, {6, 8}, {12, 7}, {18, 6}, {24, 5}, {28, 4}, sink});
 
     constexpr int decoy_landing_base = 70, lane_base = 100, lanes = 14;
     mesh.arc(sink, CB_NODE_JOINT, 61, CB_NODE_JOINT, 62);
@@ -141,26 +144,38 @@ void checkWiderBackwardTakeoff(bool occupied_grounding_probe)
     router.moving_stage = router.moving_trunks_stage = router.route_preemption_enabled = true;
     router.route_progress_stage = MOVING_TRUNKS_STAGE_INDEX;
     pnr::RouteDesign::ActiveRouteRequest active(router, task, false);
+    const auto backward_before = work(Engine::backward_join);
+    const auto wider_before = work(Engine::moving_trunk);
     require(active.finish(traceMovingConnection(router, task, occupied_grounding_probe)),
             "the placed Trunk missed the wider Grounding identified by the short probe");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
-    {
-        return event.contains("phase=source_backward") && event.contains("wider_untried=true");
-    }), "the short placed proof did not report its wider Grounding approach");
-    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
-    {
-        return event.contains("phase=source_backward") && event.contains("wide_takeoff=true") &&
-               event.contains("success=true");
-    }), "the full placed proof did not use the wider corridor");
     if (owner)
     {
+        require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("phase=source_backward") && event.contains("wider_untried=true");
+        }), "the short placed proof did not report its remaining wider Grounding approach");
         const std::string spent = "states_used=" + std::to_string(full_search_states_per_hop / 4);
         require(std::ranges::any_of(router.failure_decisions, [&](const auto &event)
         {
             return event.contains("phase=source_occupied_grounding") && event.contains(spent) &&
                    event.contains("success=false");
         }), "the early occupied Grounding must spend its separate allowance");
+        require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("phase=source_backward") && event.contains("wide_takeoff=true") &&
+                   event.contains("success=true");
+        }), "the full placed proof did not use the wider corridor");
         expectPath(mesh.route(*owner), incumbent);
+    }
+    else
+    {
+        require(work(Engine::backward_join) - backward_before <= full_search_states_per_hop &&
+                work(Engine::moving_trunk) - wider_before <= full_search_states_per_hop / 2,
+                "the bounded wider retry exceeded its Grounding allowance");
+        require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("phase=source_wider_arrivals") && event.contains("success=true");
+        }), "the short placed proof skipped the wider first-arrival search");
     }
 
     require(router.route_stats.preempt_success == 0, "the free placed path preempted a route");
