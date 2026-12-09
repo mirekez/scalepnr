@@ -254,6 +254,7 @@ void case878();
 void case879();
 void case880();
 void case881();
+void case882();
 void case91();
 void case92();
 void case101();
@@ -522,6 +523,7 @@ void runRoutingEngineRegression(std::string_view name)
         Test{"8.79_moving_reuses_declined_takeoff_previews", case879},
         Test{"8.80_moving_reconnects_held_fanout_through_paired_grounding", case880},
         Test{"8.81_moving_checks_paired_grounding_for_held_input_trunk", case881},
+        Test{"8.82_moving_checks_wider_remote_trunk_after_forward_trace", case882},
         Test{"9.1_const_preemption_replacement", case91},
         Test{"9.2_transit_preserves_pending_const", case92},
         Test{"10.1_const_competing_local_paths", case101},
