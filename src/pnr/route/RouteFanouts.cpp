@@ -455,6 +455,20 @@ static bool freeFanoutGroundingDisconnected(RouteDesign &router, Tile &sink,
 
     using Node = std::tuple<Tile *, int, CBNodeNameType>;
     const absl::flat_hash_set<Node> origins(starts.begin(), starts.end());
+    RoutePlacementBounds corridor{sink.coord, sink.coord};
+    bool retained_return = false;
+    for (const auto &[tile, node, type] : starts)
+    {
+        const auto at = tile->coord;
+        corridor.minimum.x = std::min(corridor.minimum.x, at.x);
+        corridor.minimum.y = std::min(corridor.minimum.y, at.y);
+        corridor.maximum.x = std::max(corridor.maximum.x, at.x);
+        corridor.maximum.y = std::max(corridor.maximum.y, at.y);
+        retained_return |= tile == &sink && type == CB_NODE_DST;
+    }
+    const int overshoot = retained_return ? held_route_overshoot_tiles : route_overshoot_tiles;
+    corridor.minimum = corridor.minimum - Coord{overshoot, overshoot};
+    corridor.maximum = corridor.maximum + Coord{overshoot, overshoot};
     absl::flat_hash_set<Node> visited;
     const size_t limit = std::min(work_left, full_search_states_per_hop);
     RouteSearchBudget budget{"fanoutFreeGroundingComponent"};
@@ -481,12 +495,22 @@ static bool freeFanoutGroundingDisconnected(RouteDesign &router, Tile &sink,
         visitBackwardPhysicalSources(index, tile.coord, type, node,
             [&](Coord at, CBNodeNameType predecessor, int input)
             {
-                if (auto *before = fabric.getTile(at.x, at.y); before && !reached)
+                if (reached)
+                    return;
+                // A dedicated LOCAL can move the start of a backward return to another Crossbar.
+                if (retained_return && predecessor == CB_NODE_LOCAL && at != tile.coord)
+                {
+                    reached = true;
+                    return;
+                }
+                if (!corridor.contains(at) || jumpOvershootsTarget(at, tile.coord, sink.coord, overshoot))
+                    return;
+                if (auto *before = fabric.getTile(at.x, at.y))
                     reached = self(self, *before, input, predecessor);
             });
         return reached;
     };
-    // Walk free predecessors until they reach a connected start or the proof reaches its limit.
+    // Walk free predecessors in the widest corridor available to the fixed branch searches.
     // Called for each mapped sink LOCAL and recursively for each predecessor.
 
     const bool connected_or_unknown = pins.for_each_set_bit(
@@ -494,7 +518,7 @@ static bool freeFanoutGroundingDisconnected(RouteDesign &router, Tile &sink,
     work_left -= visited.size();
     return !connected_or_unknown && !router.routeStageSearchCancelled() && !RouteSearchBudget::expired(&budget);
 }
-// Prove that none of the current Fanout starts can reach a free sink input.
+// Prove that the current Fanout starts cannot reach a free sink input within their routing bounds.
 // Called by RouteDesign::routeFanoutConnection() before sharing work across branches.
 
 } // namespace pnr::route_detail
