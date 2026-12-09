@@ -161,7 +161,7 @@ void checkRetainedGrounding(bool occupied_approach, bool compact_component = fal
 // Check disconnected Grounding and keep remote LOCAL ingress available to the backward search.
 // Called by case741() for typed and compact disconnections and a Grounding preemption.
 
-void checkSeparateDriverGrounding()
+void checkSeparateDriverGrounding(bool occupied_exit = false)
 {
     Mesh mesh(10, 10);
     constexpr Coord driver{2, 4}, branch{6, 4}, sibling{6, 2}, sink{9, 4}, turn{7, 4};
@@ -185,9 +185,12 @@ void checkSeparateDriverGrounding()
     mesh.ground(terminal, sink, landing_node);
 
     constexpr int lanes = 8, decoy = 80;
+    std::optional<Transit> victim;
     for (int lane = 0; lane < lanes; ++lane)
     {
-        mesh.jump(driver, {3, 5}, output_local, decoy + lane, lane, true);
+        const auto takeoff = mesh.jump(driver, {3, 5}, output_local, decoy + lane, lane, true);
+        if (occupied_exit && lane == 0)
+            victim = occupyJump(mesh, takeoff);
         for (int x = 3; x < 8; ++x)
             for (int incoming = 0; incoming < lanes; ++incoming)
                 mesh.jump({x, 5}, {x + 1, 5}, decoy + incoming, decoy + lane, lane);
@@ -197,6 +200,7 @@ void checkSeparateDriverGrounding()
 
     auto &router = mesh.router;
     router.moving_stage = true;
+    router.route_preemption_enabled = occupied_exit;
     pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
     const auto before = work(Engine::backward_join);
     using pnr::route_detail::MovingForwardProbe;
@@ -210,12 +214,51 @@ void checkSeparateDriverGrounding()
     require(skipped_driver, "a retained DST made the disconnected driver eligible for a deep trace");
     require(work(Engine::backward_join) - before < 1000,
             "the disconnected driver still spent its deep Grounding budget");
+    if (victim)
+    {
+        require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+        {
+            return event.contains("phase=occupied_takeoff reason=disconnected_arrival");
+        }), "the occupied driver Takeoff traced the disconnected arrival");
+        expectPath(mesh.route(victim->task), victim->original);
+    }
     expectPath(mesh.route(trunk_task), trunk);
     mesh.audit();
 }
 // Check an input that can see a retained DST without having any free path to its driver LOCAL.
-// Called by case741() after its disconnected and occupied approaches.
+// Called by case741() with a free and an occupied driver exit to the disconnected corridor.
 // The loops form distinct physical visits and multi-lane detours through Tiles.
+
+static void checkSeparateDriverWiderGrounding()
+{
+    using namespace pnr::route_detail;
+    Mesh mesh(20, 10);
+    constexpr Coord driver{4, 4}, sibling{6, 2}, sink{11, 4}, turn{17, 4};
+    auto request = connection(mesh, driver, sink);
+    request.fanout = true;
+    auto &other = mesh.cell(sibling, "sibling", {{"I0", false}});
+    mesh.net(*request.from, "O", other, "I0", "request");
+    const auto retained = mesh.task(*request.net, *request.from, other);
+    const auto trunk = mesh.line({driver, sibling});
+    const auto wider = mesh.line({driver, turn, sink});
+    mesh.finalize();
+    mesh.store(retained, trunk);
+    auto &router = mesh.router;
+    router.moving_stage = true;
+    pnr::RouteDesign::ActiveRouteRequest active(router, request, false);
+    require(active.finish(traceMovingConnection(router, request, true,
+                                                MovingForwardProbe::before_endpoint_relocation)),
+            "the backward Takeoff missed the six-Tile overshoot");
+    require(std::ranges::any_of(router.failure_decisions, [](const auto &event)
+    {
+        return event.contains("CONNECTION_SKIP phase=source_exit reason=disconnected_grounding");
+    }), "the free Forward component included a JUMP outside its corridor");
+    expectPath(mesh.route(request), wider);
+    expectPath(mesh.route(retained), trunk);
+    mesh.audit();
+}
+// Exclude a six-Tile overshoot from the placed Forward component and keep its wider backward route.
+// Called by case741() for the separate driver Takeoff.
 
 void checkRetainedGroundingJumpBounds(int turn_x, bool expect_connection)
 {
@@ -498,6 +541,8 @@ void case741()
     checkRetainedGrounding(false, false, RemoteApproach::local_with_jump);
     checkRetainedGrounding(true);
     checkSeparateDriverGrounding();
+    checkSeparateDriverGrounding(true);
+    checkSeparateDriverWiderGrounding();
     checkRetainedGroundingJumpBounds(9, false);
     checkRetainedGroundingJumpBounds(6, true);
     checkWiderOccupiedGrounding(false);

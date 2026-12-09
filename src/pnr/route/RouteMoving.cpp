@@ -2510,6 +2510,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
 
     bool suffix_leased = false;
     std::optional<std::uint64_t> local_grounding_revision;
+    absl::flat_hash_map<const Tile *, NodeMask> takeoff_suffix_arrivals;
+    const Tile *checked_takeoff_source = nullptr;
+    std::uint64_t takeoff_suffix_revision = 0;
     const auto needs_direct_takeoff = [&]
     {
         return local_grounding_revision == fpga::routeMutationRevision();
@@ -2541,6 +2544,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (reconnecting_moved_output && !direct_grounding_only && all_starts_remote(starts))
             work_limit = std::min(work_limit, initial_moving_placement_states);
         size_t work_used = 0;
+        size_t disconnected_arrivals = 0;
         for (bool short_probe : {true, false})
         {
             if (short_probe && direct_grounding_only)
@@ -2570,6 +2574,18 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                 (needs_terminal_landing &&
                                  std::ranges::find(targets, &landing) == targets.end()))
                                 return false;
+                            if (!direct_grounding_only && tile == checked_takeoff_source &&
+                                type == CB_NODE_LOCAL &&
+                                takeoff_suffix_revision == fpga::routeMutationRevision())
+                            {
+                                const auto found = takeoff_suffix_arrivals.find(&landing);
+                                if (found == takeoff_suffix_arrivals.end() ||
+                                    !found->second.testBit(takeoff.dst))
+                                {
+                                    ++disconnected_arrivals;
+                                    return false;
+                                }
+                            }
                             std::vector<fpga::RouteCutNode> released;
                             if (!RouteDesign::preemptTakeoff(&router, takeoff, task,
                                     allow_complete_victim, &released))
@@ -2617,11 +2633,15 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
 
         charge_forward_work(work_used);
+        if (disconnected_arrivals)
+            connection_event(std::format(
+                "CONNECTION_SKIP phase=occupied_takeoff reason=disconnected_arrival net=\"{}\" arrivals={}",
+                task.net_name, disconnected_arrivals));
         if (suffix.cancelled && !suffix.budget_exhausted)
             result.cancelled = true;
         return false;
     };
-    // Prove occupied Takeoffs and bound remote suffix work while reconnecting a moved output.
+    // Prove occupied Takeoffs whose arrival can feed a live Grounding suffix.
     // Called for retained branches and mapped driver outputs in traceMovingConnection().
 
     enum class GroundingCutPass { all, short_routes, reverse_routes, paired_routes };
@@ -3428,7 +3448,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         absl::flat_hash_set<std::tuple<Tile *, CBNodeNameType, int, GroundingLinks, Tile *>> visited;
         const size_t limit = std::min(docking_expansions, disconnected_placement
             ? fixed_trace_budget : full_search_states_per_hop);
-        constexpr int margin = fpga::ROUTE_DIRECTION_SWITCH_DISTANCE + held_route_overshoot_tiles;
+        const bool bounded_forward_source = held_source && targets.size() == 1;
+        if (bounded_forward_source)
+        {
+            checked_takeoff_source = nullptr;
+            takeoff_suffix_arrivals.clear();
+        }
+        const int margin = bounded_forward_source ? route_overshoot_tiles
+            : fpga::ROUTE_DIRECTION_SWITCH_DISTANCE + held_route_overshoot_tiles;
         RoutePlacementBounds corridor{sink_aim, sink_aim};
         const auto include_in_corridor = [&](Coord at)
         {
@@ -3456,7 +3483,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         RouteSearchBudget budget{"placedGroundingComponent"};
         bool source_reachable = false;
         bool has_physical_predecessor = false;
-        bool has_external_local = false;
+        bool may_route_backward = false;
+        bool excluded_local_link = false;
         std::string_view component_end = "exhausted";
         Coord component_tile{-1, -1};
         int component_node = -1;
@@ -3475,6 +3503,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         {
             if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
                 return false;
+            // An occupied DST can still be the first arrival if its Takeoff proves the cut.
+            if (bounded_forward_source && type == CB_NODE_DST)
+                takeoff_suffix_arrivals[&tile].setBit(node);
             if (!held_source && type == CB_NODE_DST &&
                 retained_landings.contains({tile.coord.x, tile.coord.y, node}))
                 return record_component_end("retained_dst", tile, node);
@@ -3512,7 +3543,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     // resolved connection, including dedicated LOCALs.
                     if (outside && (forward_only || held_source))
                     {
-                        has_external_local |= !forward_only && previous != CB_NODE_SRC;
+                        excluded_local_link |= previous == CB_NODE_LOCAL;
+                        may_route_backward |= !forward_only &&
+                            (bounded_forward_source || previous != CB_NODE_SRC);
                         return;
                     }
                     auto previous_links = links;
@@ -3566,6 +3599,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (reachable_or_incomplete || stop_trace() || RouteSearchBudget::expired(&budget))
             return PlacedGrounding::may_reach_start;
         const auto &topology = index.shared_cache ? index.shared_cache->trace : index.trace;
+        if (bounded_forward_source && !excluded_local_link && topology.complete_local_topology)
+        {
+            checked_takeoff_source = held_source;
+            takeoff_suffix_revision = fpga::routeMutationRevision();
+        }
         if (!held_source && !has_physical_predecessor && topology.complete_local_topology)
             local_grounding_revision = fpga::routeMutationRevision();
         if (held_source)
@@ -3573,7 +3611,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             connection_event(std::format(
                 "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding net=\"{}\" expanded={}",
                 task.net_name, visited.size()));
-            return has_external_local ? PlacedGrounding::forward_disconnected : PlacedGrounding::disconnected;
+            return may_route_backward ? PlacedGrounding::forward_disconnected : PlacedGrounding::disconnected;
         }
         connection_event(std::format(
             "CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding net=\"{}\" anchors={} expanded={}",
@@ -3585,7 +3623,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             task.net_name));
         return PlacedGrounding::disconnected;
     };
-    // Check free reachability with packed input reservations and distinguish Forward from backward bounds.
+    // Check free reachability and apply the fixed driver's Forward bounds without excluding a backward route.
     // Called before the retained Fanout trace and before a separate Takeoff from a mapped output.
 
     const auto gather_source_starts = [&]
