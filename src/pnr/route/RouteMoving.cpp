@@ -10347,6 +10347,57 @@ bool RouteDesign::driverMoving(
                 ? std::span<const FixedDriverTakeoff>{placed_takeoffs}
                 : std::span<const FixedDriverTakeoff>{};
             size_t wider_placed_grounding_work = 2 * initial_moving_placement_states;
+            using TakeoffPreviewKey = std::tuple<std::pair<int, int>, std::pair<int, int>,
+                int, int, int, int, int, bool, unsigned>;
+            absl::flat_hash_set<TakeoffPreviewKey> refused_takeoffs;
+            auto preview_revision = fpga::routeMutationRevision();
+            size_t reused_preview_count = 0;
+            const bool retracing_held_sink = fixed_placement && !can_move_sink &&
+                (held_placement || moving_input_cells.contains(movingPlacementTarget(task.to)));
+            const auto preview_takeoff = [&](const Wire &first, bool traced_landing, bool preview_placement)
+            {
+                std::vector<fpga::RouteCutNode> released;
+                const auto preview = [&]
+                {
+                    return preemptTakeoff(this, first, task, true, &released,
+                                          preview_placement, traced_landing, {}, detached_cluster);
+                };
+                if (!retracing_held_sink)
+                    return preview();
+                const auto *departure = fpga->getTile(first.from.x, first.from.y);
+                const auto *arrival = fpga->getTile(first.to.x, first.to.y);
+                if (!departure || !arrival)
+                    return preview();
+                const bool busy_src = departure->cb.src_busy.nodes.testBit(first.jump);
+                const bool busy_dst = !traced_landing && arrival->cb.dst_busy.nodes.testBit(first.dst);
+                if (!busy_src && !busy_dst)
+                    return preview();
+                const auto revision = fpga::routeMutationRevision();
+                if (revision != preview_revision)
+                {
+                    refused_takeoffs.clear();
+                    preview_revision = revision;
+                }
+                // The reverse and forward traces can hold temporary JOINTs or the arrival.
+                const unsigned occupied = busy_src | (busy_dst << 1) |
+                    (departure->cb.joint_busy.nodes.testBit(first.joint) << 2) |
+                    (departure->cb.joint_busy.nodes.testBit(first.joint2) << 3);
+                const TakeoffPreviewKey key{{first.from.x, first.from.y}, {first.to.x, first.to.y},
+                    first.local, first.jump, first.dst, first.joint, first.joint2, preview_placement, occupied};
+                if (refused_takeoffs.contains(key))
+                {
+                    ++reused_preview_count;
+                    return false;
+                }
+                if (preview())
+                    return true;
+                // Only a JOINT-only cut can use the local Const replacement path.
+                if (!routeStageSearchCancelled())
+                    refused_takeoffs.insert(key);
+                return false;
+            };
+            // Reuse a declined Takeoff preview while retracing a fixed driver to a held sink.
+            // Called by placement_probe() and run_backward() when different Groundings reach that Takeoff.
 
             Coord source_hint = driver_resource->coord;
             // Probe each reached reverse layer before expanding another one.
@@ -10744,7 +10795,6 @@ bool RouteDesign::driverMoving(
                             first.joint = candidate_takeoff.joint;
                             first.joint2 = candidate_takeoff.joint2;
                             first.pos = ROUTE_POS_SOURCE;
-                            std::vector<fpga::RouteCutNode> released;
                             // A trace lease has no live owner. An occupied transit
                             // landing must appear in the cut, unless exact Grounding
                             // has already proved that it can release this same DST.
@@ -10753,8 +10803,7 @@ bool RouteDesign::driverMoving(
                                  projected_grounding->dst == landing_dst) ||
                                 fpga::findNetOwnersByNode(
                                     *takeoff_landing, fpga::CB_NODE_DST, landing_dst).empty();
-                            if (!preemptTakeoff(this, first, task, true, &released,
-                                                !fixed_placement, traced_landing, {}, detached_cluster))
+                            if (!preview_takeoff(first, traced_landing, !fixed_placement))
                                 continue;
                         }
 
@@ -10781,6 +10830,8 @@ bool RouteDesign::driverMoving(
 
                     return false;
                 };
+                // Select a packed driver position and validate its exact Takeoff, including any occupied entrance.
+                // Called by run_backward() for free placement and by its blocked Takeoff callbacks.
 
                 const NodeMask reserved = fpga::packedInputJointReservations(
                     *target_tile, task.to, task.to_port);
@@ -10897,11 +10948,7 @@ bool RouteDesign::driverMoving(
                     FixedTakeoffPreemptionProbe fixed_preemption;
                     if (blocked && !takeoffs.empty())
                         fixed_preemption = [&](const Wire &first, bool traced_landing)
-                        {
-                            std::vector<fpga::RouteCutNode> released;
-                            return preemptTakeoff(this, first, task, true, &released,
-                                                  false, traced_landing, {}, detached_cluster);
-                        };
+                        { return preview_takeoff(first, traced_landing, false); };
                     auto route = traceBackwardToTakeoff(
                         *target_tile, pin_nodes, original_heading ? old_coord : source_hint, backward_index,
                         [&](Tile &tile, int src, BackwardTakeoffChoice &choice)
@@ -11522,6 +11569,14 @@ bool RouteDesign::driverMoving(
 
             }
 
+            if (reused_preview_count)
+            {
+                auto summary = std::format("MOVING_TRUNK_TAKEOFF_PREVIEWS net=\"{}\" refused={} reused={}",
+                    task.net_name, refused_takeoffs.size(), reused_preview_count);
+                if (debug_source() || routeDebugMatches("SCALEPNR_PROFILE_TASK_NET", task.net_name))
+                    PNR_LOG1("ROUT", "{}", summary);
+                rememberFailureDecision(std::move(summary));
+            }
             return backward_route.success;
         };
         // Find and recheck an exact trunk, leaving occupied Grounding until after a possible free sink lane.

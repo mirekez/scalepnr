@@ -85,6 +85,10 @@ When transit replacement spends its allowance, stop reverse approaches to
 occupied Grounding entries and occupied Takeoff approaches that need that
 work. Endpoints eligible for local Const replacement can still use their
 separate proof.
+When retracing a fixed driver to a held sink, different Grounding attempts
+can reach the same occupied Takeoff. Moving reuses a declined preview
+while the Takeoff's typed cut and live route ownership match.
+JOINT-only cuts retain their local Const proof.
 If the proof runs out of states, the leases stay with
 their owners and Fanouts can try other branches or call Moving destinations
 for the active connection.
