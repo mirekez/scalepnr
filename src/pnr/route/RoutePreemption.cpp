@@ -4264,12 +4264,13 @@ struct ReplacementEndpoint
 struct ReplacementDistances
 {
     using Key = std::tuple<int, int, CBNodeNameType, int>;
-    static constexpr size_t work_limit = route_detail::full_search_states_per_hop;
+    static constexpr size_t max_measurement_states = route_detail::full_search_states_per_hop;
     Coord lowest, highest;
     absl::flat_hash_map<Key, size_t> hops;
     size_t explored = 0;
     size_t complete_layers = 0;
     bool exhausted = false;
+    bool corridor_clipped = false;
     bool measured = false;
     const bool use_origin_corridor;
     int overshoot_tiles = route_overshoot_tiles;
@@ -4305,15 +4306,16 @@ struct ReplacementDistances
     {
         const Coord minimum{std::min(origin.x, sink.x), std::min(origin.y, sink.y)};
         const Coord maximum{std::max(origin.x, sink.x), std::max(origin.y, sink.y)};
-        if (minimum == lowest && maximum == highest && overshoot_tiles == measured_overshoot_tiles)
+        if (overshoot_tiles == measured_overshoot_tiles &&
+            ((exhausted && !corridor_clipped) || (minimum == lowest && maximum == highest)))
             return;
         lowest = minimum;
         highest = maximum;
         hops.clear();
         explored = complete_layers = 0;
-        exhausted = measured = false;
+        exhausted = corridor_clipped = measured = false;
     }
-    // Use a reverse guide for this origin and reuse it while its bounds stay the same.
+    // Retain a guide inside its bounds or across origins when the corridor clipped no predecessors.
     // Called by proveReplacementSuffix() for Fanouts, Moving destinations and wider routes.
 
     // Return an optimistic JUMP distance, including for nodes beyond the completed layers.
@@ -4330,10 +4332,10 @@ struct ReplacementDistances
     {
         return exhausted && overshoot_tiles == measured_overshoot_tiles &&
                (origin.type == CB_NODE_DST || origin.type == CB_NODE_LOCAL) &&
-               insideCorridor(origin.tile, 0) &&
+               (!corridor_clipped || insideCorridor(origin.tile, 0)) &&
                minimum(origin) == std::numeric_limits<size_t>::max();
     }
-    // Check disconnection before copying a retained prefix inside the measured origin rectangle.
+    // Rule out disconnected prefixes within the scope of a completed reverse guide.
     // Called by the retained and sibling origin scans in replacePreemptionVictims().
 
     void measure(RouteDesign &router, ReplacementEndpoint finish, const RouteMasksByTile &released,
@@ -4379,8 +4381,9 @@ struct ReplacementDistances
         };
         // Exclude projected leases and packed input reservations from reverse transit.
         // Called once per newly reached node by the reverse walk.
+        const size_t work_limit = std::min(max_measurement_states, work_left / 2);
         // Bound the stored frontier separately because leased candidates do not expand the walk.
-        constexpr size_t discovery_limit = 8 * work_limit;
+        const size_t discovery_limit = 8 * work_limit;
         const auto visit = [&](const auto &walk, Tile &tile, CBNodeNameType type, int node, size_t distance) -> bool
         {
             if (hops.size() == discovery_limit || stopped())
@@ -4426,9 +4429,11 @@ struct ReplacementDistances
                             continue;
                         const Coord predecessor = source.tile->coord;
                         const Coord landing{arrival.x, arrival.y};
-                        if (!insideCorridor(predecessor, overshoot_tiles) ||
-                            jumpOvershootsTarget(predecessor, landing, finish.tile, overshoot_tiles))
+                        const bool admissible_jump =
+                            !jumpOvershootsTarget(predecessor, landing, finish.tile, overshoot_tiles);
+                        if (!admissible_jump || !insideCorridor(predecessor, overshoot_tiles))
                         {
+                            corridor_clipped |= admissible_jump;
                             if (!wider_landing_seen && overshoot_tiles == route_overshoot_tiles &&
                                 insideCorridor(predecessor, held_route_overshoot_tiles) &&
                                 !jumpOvershootsTarget(predecessor, landing, finish.tile, held_route_overshoot_tiles) &&
@@ -4442,7 +4447,7 @@ struct ReplacementDistances
             }
         }
     }
-    // Measure reverse reachability in the retained corridor and charge the replacement allowance.
+    // Measure reverse reachability within half the remaining work and track corridor exclusions.
     // Called by proveReplacementSuffix() after a failed local Grounding or a shallow trace.
 };
 
@@ -4565,10 +4570,10 @@ static bool proveReplacementSuffix(RouteDesign &router, ReplacementEndpoint firs
     // Called by the flight and Grounding recursion and by fastSearch().
     const auto measure_distances = [&]
     {
-        if (!distances.measured && (!wider || work_left > ReplacementDistances::work_limit))
+        if (!distances.measured && (!wider || work_left > ReplacementDistances::max_measurement_states))
             distances.measure(router, last, released, reserved, terminal_reservations, work_left, stopped);
     };
-    // Leave a widened trace free to try its JUMPs when a new reverse guide could spend its entire allowance.
+    // Use small widened allowances for the forward trace and share larger budgets with reverse measurement.
     // Called after the same-Crossbar attempt and before deeper passes in proveReplacementSuffix().
     const auto stop_transit = [&]
     {

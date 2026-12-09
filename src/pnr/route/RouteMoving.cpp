@@ -11914,6 +11914,7 @@ bool RouteDesign::driverMoving(
                 rtl::Net &net = net_ref;
                 for (size_t index = 0; index < net.routes.size(); ++index)
                 {
+                    RouteSearchBudget::expired(nullptr);
                     rtl::NetRouteBinding &binding = net.routes[index];
                     if (!should_snapshot_binding(net, binding))
                     {
@@ -11986,14 +11987,17 @@ bool RouteDesign::driverMoving(
         // Called by driverMoving() after a packing, fixed retrace or replacement proof fails before publishing a new route.
         // The bindings and lease masks belong to separate nets and Tiles, so each snapshot must be restored individually.
 
+        RouteSearchBudget::expired(nullptr);
         std::vector<RouteTask> displaced_outputs;
         for (auto &[net, endpoint] : source_ports)
         {
             unrouteSourceTree(*net, endpoint.first, endpoint.second,
                               displaced_outputs, false, true, false);
+            RouteSearchBudget::expired(nullptr);
         }
 
         fpga::invalidateMovedSinkRoutes(input_routes);
+        RouteSearchBudget::expired(nullptr);
         for (rtl::Inst *member : cluster)
         {
             unplaceInst(*member, "route-guided-source-cluster-move");
@@ -12012,6 +12016,7 @@ bool RouteDesign::driverMoving(
             choice.inst->coord = selected_resource->coord;
         }
 
+        RouteSearchBudget::expired(nullptr);
         route_first_states.clear();
         const auto lease_direct_placement_route = [&]
         {
@@ -12176,7 +12181,7 @@ bool RouteDesign::driverMoving(
     }
 
 }
-// Route a placed or relocated driver using live endpoint mappings, Grounding and Takeoff leases.
+// Route a placed or relocated driver and check the connection deadline through placement changes.
 // Called by RouteDesign::routeWithDriverMoving() and probePlacedDriverGrounding().
 
 // Find a new sink placement or use Moving Trunks for an eligible upstream driver.
