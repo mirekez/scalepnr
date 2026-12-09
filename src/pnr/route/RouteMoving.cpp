@@ -11762,18 +11762,14 @@ bool RouteDesign::driverMoving(
         const auto lease_direct_placement_route = [&]
         {
             const auto &route = backward_route.fragments;
-            if (route.size() != 3 || occupied_grounding || backward_route.takeoff_needs_preemption ||
+            if (route.size() < 3 || occupied_grounding || backward_route.takeoff_needs_preemption ||
                 routeStageSearchCancelled())
                 return false;
             const auto &takeoff = route.front();
-            const auto &grounding = route[1];
             const auto &pin = route.back();
             if (takeoff.type != Wire::WIRE_CROSSBAR || takeoff.pos != ROUTE_POS_SOURCE ||
-                takeoff.jump < 0 || takeoff.from == takeoff.to ||
-                grounding.type != Wire::WIRE_CROSSBAR || grounding.jump >= 0 ||
-                takeoff.to != grounding.from || grounding.from != grounding.to ||
-                grounding.local != takeoff.dst || pin.type != Wire::WIRE_TILE_PIN ||
-                pin.from != grounding.from)
+                takeoff.jump < 0 || takeoff.from == takeoff.to || pin.type != Wire::WIRE_TILE_PIN ||
+                takeoff.to != pin.from)
                 return false;
 
             auto *driver_crossbar = fpga->getTile(takeoff.from.x, takeoff.from.y);
@@ -11784,10 +11780,43 @@ bool RouteDesign::driverMoving(
                 sourceLocalOwnedByDifferentEndpoint(*driver_crossbar, takeoff.local, *task.from,
                                                    task.from_port, task.net) ||
                 !terminalEntryAvoidsReservedJoints(takeoff.joint, takeoff.joint2,
-                    fpga::packedInputJointReservations(*driver_crossbar)) ||
-                !terminalEntryAvoidsReservedJoints(grounding.joint, grounding.joint2,
-                    fpga::packedInputJointReservations(*sink_crossbar, task.to, task.to_port)))
+                    fpga::packedInputJointReservations(*driver_crossbar)))
                 return false;
+
+            const auto grounding = std::span(route).subspan(1, route.size() - 2);
+            const auto reserved = fpga::packedInputJointReservations(*sink_crossbar, task.to, task.to_port);
+            const auto &entry = grounding.front();
+            if (entry.type == Wire::WIRE_CROSSBAR)
+            {
+                if (grounding.size() != 1 || entry.jump >= 0 || entry.from != pin.from ||
+                    entry.to != pin.from || entry.local != takeoff.dst ||
+                    !terminalEntryAvoidsReservedJoints(entry.joint, entry.joint2, reserved))
+                    return false;
+            }
+            else
+            {
+                int node = takeoff.dst;
+                int type = fpga::CB_NODE_DST;
+                for (const auto &edge : grounding)
+                {
+                    if (edge.type != Wire::WIRE_ROUTE_EDGE || edge.from != pin.from || edge.to != pin.from ||
+                        edge.from_node_type != type || edge.from_node != node)
+                        return false;
+                    node = edge.to_node;
+                    type = edge.to_node_type;
+                    if (type == fpga::CB_NODE_JOINT)
+                    {
+                        if (reserved.testBit(node))
+                            return false;
+                    }
+                    else if (type != fpga::CB_NODE_LOCAL ||
+                        (node != pin.local && (sink_crossbar->isPinNodeLeased(node) ||
+                                               inputLocalReserved(*sink_crossbar, node))))
+                        return false;
+                }
+                if (type != fpga::CB_NODE_LOCAL || node != pin.local)
+                    return false;
+            }
 
             fillTilePinEndpoint(backward_route.fragments.back(), *task.to,
                                 task.to_port, fpga::TILE_PIN_INPUT);
@@ -11795,10 +11824,10 @@ bool RouteDesign::driverMoving(
                 return false;
             PNR_LOG1("ROUT", "Moving driver revalidated direct placement route: net='{}', source=({},{})/{}, "
                      "takeoff={} grounding={}", task.net_name, selected_resource->coord.x,
-                     selected_resource->coord.y, selected_pos, takeoff.jump, grounding.local);
+                     selected_resource->coord.y, selected_pos, takeoff.jump, takeoff.dst);
             return true;
         };
-        // Lease a direct placement route after verifying its endpoint mappings and live resources.
+        // Lease a direct JUMP and its compact or typed Grounding at the selected placement.
         // Called by driverMoving() before retracing from the selected placement.
         bool leased = lease_direct_placement_route();
         if (!leased && !search_trunk(true, cluster))

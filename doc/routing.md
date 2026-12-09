@@ -1071,7 +1071,8 @@ starts.
    whose endpoints change: moving a physical driver invalidates its source
    trees; moving an input invalidates its private suffix, preserving shared
    trunks and surviving branches. After moving the cluster, revalidate a
-   free one-JUMP route against the published endpoint mappings and leases.
+   free one-JUMP route against the published endpoint mappings and leases,
+   including typed Grounding within the sink Crossbar.
    Other routes use short fixed searches with the direction switch and the
    placement search's original heading before a deeper scan. Both searches
    use the same Grounding allowance. The early mapped driver searches apply
