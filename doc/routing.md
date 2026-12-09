@@ -1352,6 +1352,9 @@ A proved replacement from an earlier retained prefix can feed both logical
 inputs when they share the same physical input, driver and preceding route.
 A victim with a different input can also branch from the proved replacement
 when its retained route shares the earlier prefix from the same driver.
+Before searching those branches, try up to two JUMPs from the victim's own
+retained route. This pass skips reverse measurement and resumes at the next
+unsearched depth if a longer search is needed.
 
 Publish all proved replacements in the requesting call, then release old
 nodes which no route uses. If a replacement search fails, reject that
