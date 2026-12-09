@@ -3738,10 +3738,12 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         {
             const size_t available = short_trunk_probe
                 ? docking_expansions - (allowance - remaining) : remaining;
-            if ((wider_work || short_trunk_probe) && available)
+            // A later wider JUMP can need a retry even without reserved first-JUMP work.
+            const bool wider_suffix = short_trunk_probe || (!wider_work && held_fanout && wider_landing_seen);
+            if ((wider_work || wider_suffix) && available)
             {
                 size_t wider_remaining = available;
-                const auto pass = short_trunk_probe ? PlacedTakeoffArrivalPass::wider_corridor
+                const auto pass = wider_suffix ? PlacedTakeoffArrivalPass::wider_corridor
                     : PlacedTakeoffArrivalPass::wider_first_jump;
                 const size_t suffix_hops = short_trunk_probe ? initial_moving_placement_hops
                     : initial_moving_placement_hops - 1;
@@ -3753,8 +3755,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 else
                     remaining = wider_remaining;
                 connection_event(std::format(
-                    "CONNECTION_END phase=source_wider_arrivals net=\"{}\" states_used={} success={}",
-                    task.net_name, used, route.success));
+                    "CONNECTION_END phase=source_wider_arrivals net=\"{}\" states_used={} wider_suffix={} success={}",
+                    task.net_name, used, wider_suffix, route.success));
             }
         }
         const bool retry_with_overshoot = !route.success && wider_landing_seen && remaining && !stop_trace();
