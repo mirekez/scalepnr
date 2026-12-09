@@ -3774,7 +3774,10 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Called before deep retained Grounding and by the placed Trunk and held-sink passes.
     // Check each mapped input lease because it affects which output LOCALs the reverse search can reach.
 
-    const auto try_nearby_wider_takeoff = [&](TraceRouteForward &result, size_t &work)
+    const auto try_nearby_wider_takeoff = [&](TraceRouteForward &result, size_t &work,
+        size_t suffix_hops = initial_moving_placement_hops,
+        size_t suffix_states = full_search_states_per_hop / 2,
+        size_t ingress_states = full_search_states_per_hop)
     {
         if (!work || targets.size() != 1 || source_starts.empty() || stop_trace())
             return false;
@@ -3796,15 +3799,16 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
         const size_t before = work;
         auto route = tracePlacedTakeoffArrivals(source_starts, target, placed_input_pins(target), reserved,
-            index, work, stop_trace, PlacedTakeoffArrivalPass::wider_corridor, initial_moving_placement_hops);
+            index, work, stop_trace, PlacedTakeoffArrivalPass::wider_corridor,
+            suffix_hops, suffix_states, ingress_states);
         connection_event(std::format(
             "CONNECTION_END phase=source_nearby_wider_arrivals net=\"{}\" states_used={} success={}",
             task.net_name, before - work, route.success));
         return finish_placed_takeoff(result, target, route);
     };
     // Check a nearby driver's free seven-Tile exit before a deep retained Fanout trace.
-    // Called before a nested destination placement and after the shallow retained Fanout passes.
-    // The mapped LOCALs must all belong to the same driver Crossbar.
+    // Called before a nested destination placement and during the placed Fanout passes.
+    // A LOCAL mask cannot show whether its mapped starts share a Crossbar, so check each start's Tile.
 
     const RouteStartNodes *result_starts = &anchors;
     const auto *result_prefixes = &prefixes;
@@ -4017,9 +4021,21 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         };
         // Try shallow returns and the fixed driver before a deep return to the sink Crossbar.
         // Called after the short approaches to other retained Crossbars are exhausted.
-        if (!result.success && !result.cancelled &&
-            !join_retained_grounding(result, RetainedGroundingProbe::short_detour) &&
-            !join_same_crossbar())
+        if (!result.success && !result.cancelled)
+            join_retained_grounding(result, RetainedGroundingProbe::short_detour);
+        if (!result.success && !result.cancelled && reconnecting_moved_output &&
+            router.route_preemption_enabled)
+        {
+            // Keep the nearby suffix shallow so dead branches cannot obscure later Grounding entries.
+            constexpr size_t nearby_output_suffix_hops = initial_moving_placement_hops - 1;
+            if (try_nearby_wider_takeoff(result, docking_expansions, nearby_output_suffix_hops,
+                    3 * full_search_states_per_hop / 2, full_search_states_per_hop / 2))
+            {
+                result_starts = &source_starts;
+                result_prefixes = &source_prefixes;
+            }
+        }
+        if (!result.success && !result.cancelled && !join_same_crossbar())
         {
             if (probe_nearby_source && !anchors.empty() && docking_expansions)
                 placed_grounding = check_placed_grounding();
@@ -4318,7 +4334,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     router.fanout_branch_indexes.clear();
     return true;
 }
-// Finish a placed Moving connection, including occupied Grounding for held inputs during Moving Trunks.
+// Finish a placed Moving connection using bounded Takeoff and Grounding probes before relocation.
 // Called by traceMovingConnection(), traceMovingInputBeforeContinuation() and RouteDesign::sinkMoving().
 
 bool traceMovingConnection(RouteDesign &router, RouteDesign::RouteTask &task,
