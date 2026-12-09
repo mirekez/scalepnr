@@ -461,8 +461,16 @@ the driver Crossbar or an adjacent Crossbar. At the hop limit, expand only
 the exact DST. Leave other arrivals eligible when the search deepens.
 If the short attempt fails,
 the reverse distance guide rules out arrivals that cannot reach the exact
-DST within the remaining JUMPs. On a wider held route, apply this adjacent
-guide when the direction switch is at the held sink.
+DST within the remaining JUMPs. This applies when a wider held route
+switches direction before the held sink. Stop measuring when the reverse
+guide reaches the mapped output. The forward trace uses the completed
+distance layers to check the path within the same allowance.
+When the wider pass finds a long route, its unused work can trace a
+shorter path through the placed driver's exact first arrival.
+An occupied Takeoff can share a bounded reverse component across its
+candidate first arrivals. Record a busy DST as a possible first arrival
+and require free transit after it. A complete component rules out
+unconnected first arrivals before their occupied leases are evaluated.
 
 `localSearch()` supplies compact endpoint connections. Reverse Grounding
 checks the short sink arrivals that the anchor can reach in at most two physical
@@ -1400,6 +1408,8 @@ through local predecessors. Include the leases released by the cut and
 exclude the contested nodes. A closed predecessor graph rules out the
 terminal before tracing the requester's approaches. An incomplete check
 leaves the terminal eligible for the complete replacement proof.
+The complete proof can repeat this check with the requester's exact leases
+included, before tracing a replacement from any retained prefix.
 
 For a retained arrival in the owner's input Crossbar, try exact local
 Grounding first, then check reverse reachability if Grounding fails. For other

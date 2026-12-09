@@ -174,7 +174,8 @@ struct TraceRouteForward::TakeoffDistances
     // Read the shortest possible remaining JUMP count, including for an arrival outside the explored layers.
     // Called by TraceRouteForward::next() to skip continuations that cannot fit the current depth.
 
-    void measure(BackwardResolveIndex &index, BackwardResolveKey anchor, fpga::Coord driver,
+    void measure(BackwardResolveIndex &index, BackwardResolveKey anchor,
+                 const fpga::Tile &driver, int output,
                  size_t hop_limit, size_t exam_limit, size_t &examined,
                  const RouteOvershoot &overshoot, absl::FunctionRef<bool()> stopped)
     {
@@ -199,14 +200,14 @@ struct TraceRouteForward::TakeoffDistances
                 for (const auto &source : *sources)
                 {
                     if (!source.tile || !source.tile->cb_type ||
-                        overshoot.rejects(driver, driver, source.tile->coord, finish) ||
-                        overshoot.rejects(driver, source.tile->coord, reached, finish))
+                        overshoot.rejects(driver.coord, driver.coord, source.tile->coord, finish) ||
+                        overshoot.rejects(driver.coord, source.tile->coord, reached, finish))
                         continue;
                     auto &tile = *source.tile;
                     auto &seen_nodes = seen[&tile];
                     const auto predecessors = [&](const auto &walk, CBNodeNameType kind, int node) -> bool
                     {
-                        if (stopped())
+                        if (stopped() || (kind == CB_NODE_LOCAL && &tile == &driver && node == output))
                             return true;
                         if (seen_nodes[kind].testBit(node) || congestionNodeMask(tile.cb, kind).testBit(node))
                             return false;
@@ -234,7 +235,7 @@ struct TraceRouteForward::TakeoffDistances
         if (layer.empty())
             covered = hop_limit;
     }
-    // Compute a lower bound on remaining JUMPs using the live free graph and the forward overshoot checks.
+    // Measure the remaining JUMPs through the free graph until reaching the mapped driver output.
     // Called by TraceRouteForward::run() after the short exact Takeoff fails.
 };
 
@@ -375,7 +376,7 @@ bool TraceRouteForward::run(fpga::Tile *tile, fpga::CBNodeNameType type,
         size_t examined = 0;
         // Leave part of the current state allowance for validating the path forward.
         distances.measure(*join_incoming, {join_tile->coord.x, join_tile->coord.y, join_dst},
-                          tile->coord, limit, remaining - remaining / 8, examined,
+                          *tile, node, limit, remaining - remaining / 8, examined,
                           overshoot,
                           [&] { return RouteSearchBudget::expired(&budget); });
         expansions_used += examined;
