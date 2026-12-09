@@ -1604,6 +1604,98 @@ static rtl::Inst *movingSourcePlacementOwner(rtl::Inst *driver)
 // Called by traceMovingConnection(), movingSourceNeedsRelocation(), collectMovedConnections(),
 // moveInputSources(), driverMoving() and routeMovingConnections().
 
+static BackwardTakeoffRoute traceWiderTakeoffArrivals(
+    const RouteStartNodes &starts, Tile &target, const NodeMask &available_pins,
+    const NodeMask &reserved, BackwardResolveIndex &index, size_t &remaining,
+    const BackwardTakeoffCancel &stop)
+{
+    if (!remaining)
+        return {};
+    struct DirectTakeoff
+    {
+        size_t start_index;
+        Wire jump;
+    };
+    RouteLandingOffsets arrivals;
+    std::vector<DirectTakeoff> takeoffs;
+    const RouteOvershoot wider{.tiles = held_route_overshoot_tiles};
+    auto &device = Device::current();
+    for (size_t source_index = 0; source_index < starts.size() && !stop(); ++source_index)
+    {
+        const auto [source, local, type] = starts[source_index];
+        if (type != CB_NODE_LOCAL || !source->cb_type || source->isPinNodeLeased(local) ||
+            source->cb.local_busy.nodes.testBit(local))
+            continue;
+        const auto sources = source->cb_type->local_src.get(local).nodes & ~source->cb.src_busy.nodes;
+        sources.for_each_set_bit([&](int src)
+        {
+            Device::JumpTargetCursor cursor;
+            TileJumpTarget arrival;
+            while (!stop() && device.nextJumpTarget(*source, src, cursor, arrival))
+            {
+                if (!arrival.tile || !arrival.tile->cb_type ||
+                    arrival.tile->cb.dst_busy.nodes.testBit(arrival.dst_node) ||
+                    !jumpOvershootsTarget(source->coord, arrival.tile->coord, target.coord) ||
+                    wider.rejects(source->coord, source->coord, arrival.tile->coord, target.coord))
+                    continue;
+                if (!arrivals.emplace(std::pair{arrival.tile, arrival.dst_node}, takeoffs.size()).second)
+                    continue;
+                const BackwardResolveSource edge{source, src, arrival.jump_node};
+                const TraceRouteBackward::EdgeBuilder builder{*arrival.tile, arrival.dst_node, edge};
+                takeoffs.push_back({source_index, builder(local, -1, -1, true)});
+            }
+            return stop();
+        });
+    }
+    if (takeoffs.empty() || stop())
+        return {};
+    const auto closest = std::ranges::min_element(arrivals, {}, [&](const auto &entry)
+    {
+        return routeDistance(entry.first.first->coord, target.coord);
+    });
+    RouteEndpoints endpoints;
+    endpoints.search_cancel = &stop;
+    TraceRouteBackward backward;
+    backward.docking = &endpoints;
+    backward.retained_anchors = &arrivals;
+    backward.engine = RouteSearchEngine::backward_join;
+    backward.overshoot = wider;
+    const size_t work_limit = std::min(remaining, route_detail::full_search_states_per_hop / 2);
+    size_t work_left = work_limit;
+    backward.moving_work_left = &work_left;
+    backward.max_expansions = std::min(work_limit, route_detail::fixed_trace_budget / 4);
+    auto route = backward.run(target, available_pins, closest->first.first->coord, index,
+        nullptr, nullptr, reserved, nullptr, route_detail::initial_moving_placement_hops - 1);
+    remaining -= work_limit - work_left;
+    if (!route.success || !route.completed_from_anchor || route.fragments.empty() || route.anchor_id >= takeoffs.size())
+        return {};
+    const auto &chosen = takeoffs[route.anchor_id];
+    const auto [source, local, type] = starts[chosen.start_index];
+    if (routeUsesNode(route.fragments, *source, CB_NODE_SRC, chosen.jump.jump, false, false) ||
+        routeUsesNode(route.fragments, *source, type, local, false, false) ||
+        std::ranges::any_of(route.fragments, [&](const Wire &fragment)
+        {
+            return fragment.from != fragment.to &&
+                wider.rejects(source->coord, fragment.from, fragment.to, target.coord);
+        }))
+        return {};
+    // The arrival belongs to this route when the Takeoff starts at a free driver LOCAL.
+    auto &first = route.fragments.front();
+    if (first.type == Wire::WIRE_CROSSBAR)
+    {
+        first.pos = route_detail::ROUTE_POS_TRANSIT;
+        first.owns_dst = true;
+    }
+    route.fragments.insert(route.fragments.begin(), chosen.jump);
+    markGraphArrivals(route.fragments);
+    if (!combinatorialRouteVisitsValid(route.fragments))
+        return {};
+    route.anchor_id = chosen.start_index;
+    return route;
+}
+// Prove a free placed Fanout suffix to a direct Takeoff arrival inside the wider corridor.
+// Called by try_mapped_takeoff in traceMovingConnectionImpl().
+
 static bool probeHeldTrunkGrounding(RouteDesign &router, RouteDesign::RouteTask &task, size_t &work_left);
 
 static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTask &task,
@@ -3437,8 +3529,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         if (short_trunk_probe)
             search_work = std::min(search_work, initial_moving_placement_states);
         const size_t allowance = std::min(search_work, full_search_states_per_hop);
-        size_t remaining = allowance;
-        bool wider_landing_seen = false;
+        const bool reserve_wider = task.fanout && !short_trunk_probe && !wide_takeoff &&
+            mapped_driver_is_remote(source) && placedTakeoffHasSevenTileExit(takeoffs.front(), target.coord);
+        const size_t wider_work = reserve_wider ? allowance / 2 : 0;
+        size_t remaining = allowance - wider_work;
+        bool wider_landing_seen = reserve_wider;
         backward.overshoot = wide_takeoff
             ? RouteOvershoot{.tiles = held_route_overshoot_tiles}
             : RouteOvershoot{.wider_landing_seen = &wider_landing_seen};
@@ -3447,6 +3542,17 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         backward.moving_work_left = &remaining;
         auto route = backward.run(target, available_pins, source->coord, index, nullptr, nullptr,
                                   reserved, nullptr, hop_limit, ingress_limit);
+        remaining += wider_work;
+        if (!route.success && wider_work && !stop_trace())
+        {
+            const size_t before = remaining;
+            route = traceWiderTakeoffArrivals(source_starts, target, available_pins, reserved,
+                                              index, remaining, stop_trace);
+            connection_event(std::format(
+                "CONNECTION_END phase=source_wider_arrivals net=\"{}\" states_used={} success={}",
+                task.net_name, before - remaining, route.success));
+        }
+        const size_t wider_retry_allowance = remaining;
         const bool retry_with_overshoot = !short_trunk_probe && !route.success && wider_landing_seen &&
             remaining && !stop_trace();
         if (retry_with_overshoot)
@@ -3455,8 +3561,9 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             backward.max_expansions = remaining;
             route = backward.run(target, available_pins, source->coord, index, nullptr, nullptr, reserved, nullptr);
         }
-        wider_takeoff_untried = !route.success && wider_landing_seen && !retry_with_overshoot &&
-            (short_trunk_probe || !remaining);
+        wider_takeoff_untried = !route.success && wider_landing_seen &&
+            ((!retry_with_overshoot && (short_trunk_probe || !remaining)) ||
+             (reserve_wider && !remaining && wider_retry_allowance < allowance));
         search_work -= allowance - remaining;
         connection_event(std::format(
             "CONNECTION_END phase=source_backward net=\"{}\" states_used={} wide_takeoff={} wider_retry={} success={} wider_untried={}",
@@ -3467,10 +3574,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         route.fragments.back() = endpoint(target, route.fragments.back().local);
         result = {};
         result.fragments = std::move(route.fragments);
+        result.anchor = route.anchor_id;
         result.success = true;
         return true;
     };
-    // Prove a free connection to the mapped driver and report a discovered wider JUMP for the next probe.
+    // Prove a free connection to the mapped driver or its wider first arrival and report unfinished wider work.
     // Called for held sinks, moved inputs, distant placed Trunks and before occupied Takeoff in traceMovingConnection().
     // Each mapped input LOCAL must be checked against its driver-specific packing reservation.
 

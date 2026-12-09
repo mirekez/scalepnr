@@ -146,6 +146,10 @@ for the active connection.
   the output LOCAL to the input LOCAL on the sink Crossbar before tracing
   any JUMPs. It checks alternative driver positions for a local path
   before preemption.
+  For a remote placed Fanout with a free direct Takeoff that needs the
+  seven-Tile corridor, reserve part of the placed Grounding allowance
+  to trace back to its exact first arrival. Publish the complete path
+  with the mapped Takeoff and Grounding leases.
   When an enclosing move holds a sink within five Tiles of its mapped driver,
   a free first JUMP can land one Tile beyond the overshoot limit if one free
   return JUMP reaches the sink Crossbar and Grounding completes there.
