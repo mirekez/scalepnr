@@ -1143,6 +1143,9 @@ available endpoints. A path made of JUMPs must also fit the widest allowed
 overshoot on each JUMP toward its mapped sink. A dedicated LOCAL can move
 the Crossbar where the reverse JUMP search starts. A JUMP behind a dedicated
 LOCAL outside the combined bounds can leave the precheck inconclusive.
+For a separate Takeoff from the placed driver, measure the component
+inside its corridor. A resolved LOCAL outside that corridor can keep the
+backward Takeoff eligible after the Forward Takeoff has been ruled out.
 After a retained branch fails,
 check a separate free Forward Takeoff within the mapped driver's corridor.
 Its search must reach the output LOCAL through free resources. Reaching a

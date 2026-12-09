@@ -3258,6 +3258,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     {
         may_reach_start,
         retained_disconnected,
+        forward_disconnected,
         disconnected,
     };
     enum class GroundingLinks { jumps, dedicated_local, remote_local };
@@ -3298,6 +3299,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         RouteSearchBudget budget{"placedGroundingComponent"};
         bool source_reachable = false;
         bool has_physical_predecessor = false;
+        bool has_external_local = false;
         std::string_view component_end = "exhausted";
         Coord component_tile{-1, -1};
         int component_node = -1;
@@ -3349,8 +3351,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                     const bool outside = !corridor.contains(at);
                     // A Forward Grounding join bounds both ends of every
                     // resolved connection, including dedicated LOCALs.
-                    if (forward_only && outside)
+                    if (outside && (forward_only || held_source))
+                    {
+                        has_external_local |= !forward_only && previous != CB_NODE_SRC;
                         return;
+                    }
                     auto previous_links = links;
                     if (previous == CB_NODE_SRC)
                     {
@@ -3375,7 +3380,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 });
             return reachable;
         };
-        // Record reachable driver LOCALs and stop at a retained DST or an incomplete proof.
+        // Trace free predecessors and remember remote LOCALs that only the backward search can try.
         // Called recursively and for each input LOCAL below.
 
         const bool reachable_or_incomplete = std::ranges::any_of(targets, [&](Tile *tile)
@@ -3405,7 +3410,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             connection_event(std::format(
                 "CONNECTION_SKIP phase=source_exit reason=disconnected_grounding net=\"{}\" expanded={}",
                 task.net_name, visited.size()));
-            return PlacedGrounding::disconnected;
+            return has_external_local ? PlacedGrounding::forward_disconnected : PlacedGrounding::disconnected;
         }
         connection_event(std::format(
             "CONNECTION_SKIP phase=retained_tree reason=disconnected_grounding net=\"{}\" anchors={} expanded={}",
@@ -3417,7 +3422,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
             task.net_name));
         return PlacedGrounding::disconnected;
     };
-    // Check the sink's Grounding component and detect when a Takeoff must enter it directly.
+    // Check free reachability, distinguishing a disconnected Forward Takeoff from a possible backward route.
     // Called before the retained Fanout trace and before a separate Takeoff from a mapped output.
 
     const auto gather_source_starts = [&]
@@ -3852,12 +3857,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // Reaching a retained DST gives a branch a chance to route. A separate
         // free Takeoff from the driver cannot cross that DST's existing lease.
         const bool check_fanout_takeoff = probe_nearby_source && source_crossbar && !sink_held_by_parent;
-        const bool free_source_disconnected = placed_grounding == PlacedGrounding::disconnected ||
-            (((sink_held_by_parent && single_remote_connection) || check_fanout_takeoff) && docking_expansions &&
-             check_placed_grounding(source_crossbar, !single_remote_connection) ==
-                PlacedGrounding::disconnected);
+        const auto source_grounding = placed_grounding != PlacedGrounding::disconnected &&
+            ((sink_held_by_parent && single_remote_connection) || check_fanout_takeoff) && docking_expansions
+            ? check_placed_grounding(source_crossbar, !single_remote_connection) : placed_grounding;
+        const bool free_source_disconnected = source_grounding == PlacedGrounding::disconnected;
+        const bool free_forward_disconnected = free_source_disconnected ||
+            source_grounding == PlacedGrounding::forward_disconnected;
         // A spent retained search cannot cancel the driver's reserved occupied Takeoff.
-        if (free_source_disconnected)
+        if (free_forward_disconnected)
             result = {};
         // Check short detours only when the sink's Grounding range is within reach.
         constexpr int short_trunk_hops = 4;
@@ -3914,7 +3921,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         }
         const bool immediate_source_probe = immediate_source_only ||
             (reconnecting_moved_input && placed_grounding == PlacedGrounding::disconnected);
-        if (!result.success && (!free_source_disconnected || immediate_source_probe) &&
+        if (!result.success && (!free_forward_disconnected || immediate_source_probe) &&
             (!sink_held_by_parent || !router.routeStageSearchCancelled()))
             result = trace(immediate_source_probe ? "source_nearby" : "source_exit",
                            source_starts, source_prefixes, immediate_source_probe);
