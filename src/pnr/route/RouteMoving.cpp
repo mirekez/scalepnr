@@ -13073,6 +13073,25 @@ bool RouteDesign::driverMoving(
         }
 
         RouteSearchBudget::expired(nullptr);
+        // Packing can reserve additional input JOINTs at the selected site.
+        // Check the live reservations before leasing the new trunk or cutting its owners.
+        if (auto *crossbar = fpga->routeTile(*selected_resource))
+        {
+            const PlacementGroundingNodes unused;
+            if (!placementInputsCanGround(*this, *selected_resource, selected_placements,
+                                          *crossbar, &unused))
+            {
+                logRouteTaskDecision("source.packed_inputs_reject", task,
+                                     "the packed inputs cannot Ground together");
+                restore_rejected_driver_placement();
+                if (stop_backward())
+                    return fail("routing cancelled while validating packed driver inputs");
+                rejected_routes.clear();
+                rejected_grounding_cuts.clear();
+                continue;
+            }
+        }
+
         route_first_states.clear();
         const auto lease_direct_placement_route = [&]
         {

@@ -1,4 +1,10 @@
 #include "Mesh.h"
+#include "on_return.h"
+
+#include <cstdlib>
+#include <iostream>
+#include <optional>
+#include <sstream>
 
 namespace routing_engines
 {
@@ -44,6 +50,81 @@ void checkRecursiveInputs()
                 local_route.back().local == secondary_local && m.router.pending_route_todo.empty(),
             "distributed input did not finish locally in the same stack");
     m.audit();
+}
+
+// Reject a driver position where packing reserves a different input's only free Grounding JOINT.
+// Used by case82() to check the live reservations before Moving publishes a driver placement.
+void checkPackedInputReservations()
+{
+    using namespace fpga;
+    Mesh mesh;
+    const Coord old{0, 4}, blocked{6, 4}, selected{5, 6}, sink{8, 4}, control{4, 4};
+    constexpr int local_output = 40, first_arrival = 61, second_arrival = 62, shared_joint = 50;
+    auto &driver = mesh.cell(old, "driver", {{"I0", false}, {"I1", false}, {"O", true}}, true);
+    auto &near_input = mesh.cell(blocked, "near_input", {{"O", true}}, false, "LUT6", 11);
+    auto &far_input = mesh.cell(control, "far_input", {{"O", true}});
+    auto &load = mesh.cell(sink, "load", {{"I0", false}});
+    near_input.outline.fixed = far_input.outline.fixed = load.outline.fixed = true;
+    mesh.packable(blocked);
+    mesh.packable(selected);
+    auto &blocked_tile = mesh.tile(blocked);
+    blocked_tile.tile_type->pin_map.output_nodes[blocked_tile.getNodeNum("LUT6", "O", 11)]
+        .setBit(local_output);
+    blocked_tile.cb_type->local_output_nodes.setBit(local_output);
+
+    auto &out = mesh.net(driver, "O", load, "I0", "output");
+    auto &near_net = mesh.net(near_input, "O", driver, "I0", "near_input");
+    auto &far_net = mesh.net(far_input, "O", driver, "I1", "far_input");
+    auto output = mesh.task(out, driver, load);
+    mesh.line({blocked, sink});
+    const auto selected_output = mesh.line({selected, sink});
+
+    // I0 can use a local path before packing. Its fabric entry reserves the
+    // same JOINT that I1 needs because I1's other arrival belongs to the background.
+    mesh.arc(blocked, CB_NODE_LOCAL, local_output, CB_NODE_LOCAL, input_local);
+    mesh.jump(control, blocked, output_local, second_arrival, 1, true);
+    mesh.arc(blocked, CB_NODE_DST, second_arrival, CB_NODE_JOINT, shared_joint);
+    mesh.arc(blocked, CB_NODE_JOINT, shared_joint, CB_NODE_LOCAL, input_local);
+    mesh.arc(blocked, CB_NODE_JOINT, shared_joint, CB_NODE_LOCAL, secondary_local);
+    mesh.arc(blocked, CB_NODE_DST, background_dst, CB_NODE_LOCAL, secondary_local);
+
+    Route selected_near{mesh.pin(blocked, local_output, true),
+                        mesh.jump(blocked, selected, local_output, first_arrival, 1, true)};
+    mesh.ground(selected_near, selected, first_arrival, input_local);
+    Route selected_far{mesh.pin(control, output_local, true),
+                       mesh.jump(control, selected, output_local, second_arrival, 1, true)};
+    mesh.ground(selected_far, selected, second_arrival, secondary_local);
+    mesh.finalize();
+
+    auto far_task = mesh.task(far_net, far_input, driver, "I1");
+    std::string reason;
+    std::ostringstream profile;
+    const auto move = [&]
+    {
+        const char *previous = std::getenv("SCALEPNR_PROFILE_TASK_NET");
+        const auto filter = previous ? std::optional<std::string>{previous} : std::nullopt;
+        auto *stream = std::cout.rdbuf(profile.rdbuf());
+        const on_return restore([&]
+        {
+            std::cout.rdbuf(stream);
+            if (filter)
+                setenv("SCALEPNR_PROFILE_TASK_NET", filter->c_str(), 1);
+            else
+                unsetenv("SCALEPNR_PROFILE_TASK_NET");
+        });
+        setenv("SCALEPNR_PROFILE_TASK_NET", far_task.net_name.c_str(), 1);
+        return mesh.router.moveUnfinishedTrunk(output, nullptr, &reason);
+    };
+    // Record the far input's placed search endpoints during the driver move.
+    // Called by checkPackedInputReservations() before checking its completed routes.
+    require(move(), reason);
+    require(!profile.str().contains(" sink=(6,4)/3"),
+            "Moving tried routing the input at the blocked driver position");
+    require(driver.coord == selected, "Moving published a driver whose packed inputs could not Ground");
+    expectPath(mesh.route(output), selected_output);
+    expectPath(mesh.route(mesh.task(near_net, near_input, driver)), selected_near);
+    expectPath(mesh.route(far_task), selected_far);
+    mesh.audit();
 }
 
 // Route feedback while its driver placement and input work belong to a parent move.
@@ -212,6 +293,7 @@ void checkRetargetedSource()
 void case82()
 {
     checkRecursiveInputs();
+    checkPackedInputReservations();
     checkActiveFeedbackDriver(true);
     checkActiveFeedbackDriver(false);
     checkRetargetedSource();
