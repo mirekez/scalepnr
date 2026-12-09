@@ -2811,10 +2811,11 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Called by traceMovingConnection() after the retained component check or the deep trace fails.
 
     constexpr int retained_grounding_radius = 12;
-    enum class RetainedGroundingProbe { typed, partial_trunk, same_crossbar, nearby_detour, remote };
+    enum class RetainedGroundingProbe { typed, partial_trunk, same_crossbar, short_same_crossbar, nearby_detour, remote };
     const auto join_retained_grounding = [&](TraceRouteForward &result, RetainedGroundingProbe probe)
     {
-        const bool same_crossbar = probe == RetainedGroundingProbe::same_crossbar;
+        const bool short_return = probe == RetainedGroundingProbe::short_same_crossbar;
+        const bool same_crossbar = short_return || probe == RetainedGroundingProbe::same_crossbar;
         const bool nearby_detour = probe == RetainedGroundingProbe::nearby_detour;
         const bool remote = probe == RetainedGroundingProbe::remote;
         const bool bounded_trace = same_crossbar || nearby_detour || remote;
@@ -2891,7 +2892,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 backward.docking = &endpoints;
                 backward.retained_anchors = &retained;
                 backward.engine = RouteSearchEngine::backward_join;
-                const size_t limit = nearby_detour ? full_search_states_per_hop
+                const size_t limit = nearby_detour || short_return ? full_search_states_per_hop
                                                    : 2 * initial_moving_placement_states;
                 const size_t allowance = std::min(docking_expansions, limit);
                 size_t remaining = allowance;
@@ -2902,7 +2903,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 constexpr size_t held_input_return_hops = 3;
                 const bool held_input = router.moving_input_cells.contains(movingPlacementTarget(task.to));
                 const size_t nearby_return_hops = task.fanout && held_input ? held_input_return_hops : 2;
-                const size_t hop_limit = nearby_detour ? nearby_return_hops : std::numeric_limits<size_t>::max();
+                const size_t hop_limit = short_return ? held_input_return_hops :
+                    nearby_detour ? nearby_return_hops : std::numeric_limits<size_t>::max();
                 // Leave room for later ingresses before deepening any one approach.
                 constexpr size_t initial_ingress_work = full_search_states_per_hop / 16;
                 const bool check_other_ingresses_first =
@@ -2938,7 +2940,8 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 docking_expansions -= allowance - remaining;
                 connection_event(std::format(
                     "CONNECTION_END phase={} net=\"{}\" states_used={} wider_retry={} success={}",
-                    same_crossbar ? "retained_crossbar_grounding" : nearby_detour
+                    short_return ? "short_retained_crossbar_grounding" :
+                        same_crossbar ? "retained_crossbar_grounding" : nearby_detour
                         ? "nearby_retained_grounding" : "remote_retained_grounding",
                     task.net_name, allowance - remaining, retry_with_overshoot, suffix.success));
             }
@@ -3197,6 +3200,71 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
     // Find live driver LOCALs for a legal in-place Takeoff once for this connection.
     // Called by the immediate Fanout probe and the later driver trace in traceMovingConnection().
 
+    const auto try_placed_takeoff_backward = [&](TraceRouteForward &result, Tile &source,
+                                                   size_t hop_limit = std::numeric_limits<size_t>::max())
+    {
+        if (!docking_expansions)
+            return false;
+        auto &target = *targets.front();
+        const auto pins = pins_for(target);
+        NodeMask available_pins;
+        pins.for_each_set_bit([&](int pin)
+        {
+            if (terminal_available(target, pin))
+                available_pins.setBit(pin);
+            return false;
+        });
+        // Keep only the mapped input LOCALs the held sink can still lease.
+        // Called for each mapped pin in try_placed_takeoff_backward().
+        NodeMask output;
+        for (const auto &start : source_starts)
+            output.setBit(std::get<1>(start));
+        const std::array takeoffs{FixedDriverTakeoff{&source, output}};
+        auto index = router.backwardResolveIndex(target.coord, radius);
+        const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
+        RouteEndpoints endpoints;
+        endpoints.search_cancel = &stop_trace;
+        endpoints.placement_allowed = [](Tile &) { return false; };
+        TraceRouteBackward backward;
+        backward.docking = &endpoints;
+        backward.fixed_driver_tiles = takeoffs;
+        backward.fixed_driver_position = source.coord;
+        backward.engine = RouteSearchEngine::backward_join;
+        const bool short_trunk_probe = hop_limit != std::numeric_limits<size_t>::max();
+        if (short_trunk_probe)
+            docking_expansions = std::min(docking_expansions, initial_moving_placement_states);
+        const size_t allowance = std::min(docking_expansions, full_search_states_per_hop);
+        size_t remaining = allowance;
+        bool wider_landing_seen = false;
+        backward.overshoot.wider_landing_seen = short_trunk_probe ? nullptr : &wider_landing_seen;
+        const size_t ingress_limit = short_trunk_probe ? full_search_states_per_hop / 8 : allowance;
+        backward.max_expansions = std::min(allowance, ingress_limit);
+        backward.moving_work_left = &remaining;
+        auto route = backward.run(target, available_pins, source.coord, index, nullptr, nullptr,
+                                  reserved, nullptr, hop_limit, ingress_limit);
+        const bool retry_with_overshoot = !route.success && wider_landing_seen && remaining && !stop_trace();
+        if (retry_with_overshoot)
+        {
+            backward.overshoot = {.tiles = held_route_overshoot_tiles};
+            backward.max_expansions = remaining;
+            route = backward.run(target, available_pins, source.coord, index, nullptr, nullptr, reserved, nullptr);
+        }
+        docking_expansions -= allowance - remaining;
+        connection_event(std::format(
+            "CONNECTION_END phase=source_backward net=\"{}\" states_used={} wider_retry={} success={}",
+            task.net_name, allowance - remaining, retry_with_overshoot, route.success));
+        if (!route.success || route.fragments.empty())
+            return false;
+        route.fragments.back() = endpoint(target, route.fragments.back().local);
+        result = {};
+        result.fragments = std::move(route.fragments);
+        result.success = true;
+        return true;
+    };
+    // Prove the connection between placed Crossbars from its exact input to any mapped output LOCAL.
+    // Called before deep retained Grounding and by the placed Trunk and held-sink passes.
+    // Each mapped input has its own availability, and each mapped output LOCAL can have different exits.
+
     const RouteStartNodes *result_starts = &anchors;
     const auto *result_prefixes = &prefixes;
     const bool probe_nearby_source = task.fanout && has_relocation_fallback;
@@ -3253,6 +3321,7 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
 
     bool source_nearby_tried = false;
     size_t remote_grounding_work = 0;
+    bool placed_takeoff_tried = false;
     if (probe_nearby_retained && placed_grounding == PlacedGrounding::may_reach_start &&
         !result.success && !result.cancelled)
     {
@@ -3276,9 +3345,42 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                 }
             }
         }
+        const auto join_same_crossbar = [&]
+        {
+            const bool retained_on_sink = targets.size() == 1 &&
+                std::ranges::any_of(anchors, [&](const auto &start)
+                {
+                    const auto [tile, dst, type] = start;
+                    return tile == targets.front() && type == CB_NODE_DST &&
+                           tile->cb.dst_busy.nodes.testBit(dst);
+                });
+            auto *source = source_starts.empty() ? nullptr : std::get<0>(source_starts.front());
+            const bool can_try_driver = probe_nearby_source && retained_on_sink && source &&
+                docking_expansions >= 2 * full_search_states_per_hop &&
+                !withinSearchWindow(source->coord, targets.front()->coord, ROUTE_DIRECTION_SWITCH_DISTANCE) &&
+                std::ranges::all_of(source_starts, [&](const auto &start) { return std::get<0>(start) == source; });
+            if (can_try_driver)
+            {
+                if (join_retained_grounding(result, RetainedGroundingProbe::short_same_crossbar))
+                    return true;
+                if (!stop_trace() && docking_expansions >= full_search_states_per_hop)
+                {
+                    placed_takeoff_tried = true;
+                    if (try_placed_takeoff_backward(result, *source))
+                    {
+                        result_starts = &source_starts;
+                        result_prefixes = &source_prefixes;
+                        return true;
+                    }
+                }
+            }
+            return join_retained_grounding(result, RetainedGroundingProbe::same_crossbar);
+        };
+        // Try shallow returns and the fixed driver before a deep return to the sink Crossbar.
+        // Called after the short approaches to other retained Crossbars are exhausted.
         if (!result.success && !result.cancelled &&
             !join_retained_grounding(result, RetainedGroundingProbe::nearby_detour) &&
-            !join_retained_grounding(result, RetainedGroundingProbe::same_crossbar))
+            !join_same_crossbar())
         {
             if (probe_nearby_source && !anchors.empty() && docking_expansions)
                 placed_grounding = check_placed_grounding();
@@ -3414,70 +3516,6 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
         // A spent retained search cannot cancel the driver's reserved occupied Takeoff.
         if (free_source_disconnected)
             result = {};
-        const auto try_placed_takeoff_backward = [&](size_t hop_limit = std::numeric_limits<size_t>::max())
-        {
-            if (!single_remote_connection || !docking_expansions)
-                return false;
-            auto &source = *source_crossbar;
-            auto &target = *targets.front();
-            const auto pins = pins_for(target);
-            NodeMask available_pins;
-            pins.for_each_set_bit([&](int pin)
-            {
-                if (terminal_available(target, pin))
-                    available_pins.setBit(pin);
-                return false;
-            });
-            // Keep only the mapped input LOCALs the held sink can still lease.
-            // Called for each mapped pin in try_placed_takeoff_backward().
-            NodeMask output;
-            for (const auto &start : source_starts)
-                output.setBit(std::get<1>(start));
-            const std::array takeoffs{FixedDriverTakeoff{&source, output}};
-            auto index = router.backwardResolveIndex(target.coord, radius);
-            const auto reserved = fpga::packedInputJointReservations(target, task.to, task.to_port);
-            RouteEndpoints endpoints;
-            endpoints.search_cancel = &stop_trace;
-            endpoints.placement_allowed = [](Tile &) { return false; };
-            TraceRouteBackward backward;
-            backward.docking = &endpoints;
-            backward.fixed_driver_tiles = takeoffs;
-            backward.fixed_driver_position = source.coord;
-            backward.engine = RouteSearchEngine::backward_join;
-            const bool short_trunk_probe = hop_limit != std::numeric_limits<size_t>::max();
-            if (short_trunk_probe)
-                docking_expansions = std::min(docking_expansions, initial_moving_placement_states);
-            const size_t allowance = std::min(docking_expansions, full_search_states_per_hop);
-            size_t remaining = allowance;
-            bool wider_landing_seen = false;
-            backward.overshoot.wider_landing_seen = short_trunk_probe ? nullptr : &wider_landing_seen;
-            const size_t ingress_limit = short_trunk_probe ? full_search_states_per_hop / 8 : allowance;
-            backward.max_expansions = std::min(allowance, ingress_limit);
-            backward.moving_work_left = &remaining;
-            auto route = backward.run(target, available_pins, source.coord, index, nullptr, nullptr,
-                                      reserved, nullptr, hop_limit, ingress_limit);
-            const bool retry_with_overshoot = !route.success && wider_landing_seen && remaining && !stop_trace();
-            if (retry_with_overshoot)
-            {
-                backward.overshoot = {.tiles = held_route_overshoot_tiles};
-                backward.max_expansions = remaining;
-                route = backward.run(target, available_pins, source.coord, index, nullptr, nullptr, reserved, nullptr);
-            }
-            docking_expansions -= allowance - remaining;
-            connection_event(std::format(
-                "CONNECTION_END phase=source_backward net=\"{}\" states_used={} wider_retry={} success={}",
-                task.net_name, allowance - remaining, retry_with_overshoot, route.success));
-            if (!route.success || route.fragments.empty())
-                return false;
-            route.fragments.back() = endpoint(target, route.fragments.back().local);
-            result = {};
-            result.fragments = std::move(route.fragments);
-            result.success = true;
-            return true;
-        };
-        // Prove the connection between placed Crossbars from its exact input to any mapped output LOCAL.
-        // Called by the short placed Trunk and held-sink passes in traceMovingConnectionImpl().
-        // Each mapped input has its own availability, and each mapped output LOCAL can have different exits.
         // Check short detours only when the sink's Grounding range is within reach.
         constexpr int short_trunk_hops = 4;
         const bool distant_placed_trunk = routing_trunk && !task.fanout && anchors.empty() &&
@@ -3487,13 +3525,14 @@ static bool traceMovingConnectionImpl(RouteDesign &router, RouteDesign::RouteTas
                                 2 * ROUTE_DIRECTION_SWITCH_DISTANCE);
         if (distant_placed_trunk && !free_source_disconnected && !stop_trace() &&
             shortTakeoffCanReachGrounding(router, source_starts, targets, short_trunk_hops))
-            try_placed_takeoff_backward(short_trunk_hops);
+            try_placed_takeoff_backward(result, *source_crossbar, short_trunk_hops);
 
         const int short_takeoff_hops = movingSourceSearchDepth();
         if (!result.success && (sink_held_by_parent || check_fanout_takeoff) && !free_source_disconnected &&
             shortTakeoffCanReachGrounding(router, source_starts, targets, short_takeoff_hops))
         {
-            const bool joined = try_placed_takeoff_backward();
+            const bool joined = single_remote_connection && !placed_takeoff_tried &&
+                try_placed_takeoff_backward(result, *source_crossbar);
             if (!joined && sink_held_by_parent && task.fanout)
                 result = trace("source_short_detour", source_starts, source_prefixes,
                                false, {}, short_takeoff_hops);

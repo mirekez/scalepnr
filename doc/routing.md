@@ -250,6 +250,9 @@ for the active connection.
   For a held Fanout input without a partial path, try short occupied Grounding
   from the retained tree. Then try a short proof from the placed driver with
   bounded approach and replacement work before searching the retained tree deeper.
+  When a retained DST on the sink Crossbar needs a return through other
+  Tiles, check short returns first. If the placed driver is remote, try
+  its free route before spending the remaining work on longer returns.
   For a held sink, skip the ten-JUMP Takeoff pass when the resolved JUMP
   spans cannot reach Grounding range from any mapped driver output. Continue
   with the ordinary Forward pass.
