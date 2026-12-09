@@ -7,11 +7,14 @@
 #include "FastSearch.h"
 #include "RouteDiagnostic.h"
 #include "RoutePreemption.h"
+#include "RouteSearchBudget.h"
+#include "RouteSearchStack.h"
 #include "RouteSource.h"
 #include "Tech.h"
 #include "TraceRouteForward.h"
 #include "Wire.h"
 
+#include <absl/container/flat_hash_set.h>
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
@@ -438,6 +441,61 @@ bool rotateFanoutBranch(RouteDesign::RouteTask &task,
 }
 
 constexpr unsigned fanout_branch_retry_limit = 4;
+
+static bool freeFanoutGroundingDisconnected(RouteDesign &router, Tile &sink,
+                                             const NodeMask &pins, const RouteStartNodes &starts,
+                                             size_t &work_left)
+{
+    auto &fabric = Device::current();
+    auto index = router.backwardResolveIndex(sink.coord, std::max(fabric.size_width, fabric.size_height));
+    RouteEndpoints::prepareBackwardTrace(index);
+    const auto &topology = index.shared_cache ? index.shared_cache->trace : index.trace;
+    if (!topology.complete_local_topology)
+        return false;
+
+    using Node = std::tuple<Tile *, int, CBNodeNameType>;
+    const absl::flat_hash_set<Node> origins(starts.begin(), starts.end());
+    absl::flat_hash_set<Node> visited;
+    const size_t limit = std::min(work_left, full_search_states_per_hop);
+    RouteSearchBudget budget{"fanoutFreeGroundingComponent"};
+    const auto reaches_start = [&](const auto &self, Tile &tile, int node, CBNodeNameType type) -> bool
+    {
+        if (!tile.cb_type || node < 0 || node >= CB_MAX_NODES)
+            return false;
+        const Node key{&tile, node, type};
+        if (origins.contains(key))
+            return true;
+        if (fpga::congestionNodeMask(tile.cb, type).testBit(node) ||
+            (type == CB_NODE_LOCAL && tile.isPinNodeLeased(node)) || visited.contains(key))
+            return false;
+        if (visited.size() >= limit || router.routeStageSearchCancelled() ||
+            !routeSearchHasStackRoom() || !RouteSearchBudget::enterSearch(&budget))
+            return true;
+
+        visited.insert(key);
+        countRouteSearchExpansion(RouteSearchEngine::backward_join);
+        if (CrossbarTraversal::predecessors(*tile.cb_type, type, node,
+            [&](CBNodeNameType predecessor, int input) { return self(self, tile, input, predecessor); }))
+            return true;
+        bool reached = false;
+        visitBackwardPhysicalSources(index, tile.coord, type, node,
+            [&](Coord at, CBNodeNameType predecessor, int input)
+            {
+                if (auto *before = fabric.getTile(at.x, at.y); before && !reached)
+                    reached = self(self, *before, input, predecessor);
+            });
+        return reached;
+    };
+    // Walk free predecessors until they reach a connected start or the proof reaches its limit.
+    // Called for each mapped sink LOCAL and recursively for each predecessor.
+
+    const bool connected_or_unknown = pins.for_each_set_bit(
+        [&](int pin) { return reaches_start(reaches_start, sink, pin, CB_NODE_LOCAL); });
+    work_left -= visited.size();
+    return !connected_or_unknown && !router.routeStageSearchCancelled() && !RouteSearchBudget::expired(&budget);
+}
+// Prove that none of the current Fanout starts can reach a free sink input.
+// Called by RouteDesign::routeFanoutConnection() before sharing work across branches.
 
 } // namespace pnr::route_detail
 
@@ -1686,6 +1744,30 @@ bool RouteDesign::routeFanoutConnection(RouteTask &task, int depth, MovingForwar
         searchHopLimit(fpga::ROUTE_DIAGNOSTIC_RADIUS);
     const bool share_grounding_work = inFanoutRoutingStage() && complete_routes_only &&
                                      fanout_attempt_limit > 1;
+    constexpr size_t disconnected_grounding_budget = 2 * initial_moving_placement_states;
+    if (share_grounding_work &&
+        static_cast<size_t>(fanout_attempt_limit) > disconnected_grounding_budget / full_search_states_per_hop &&
+        !task.to->outline.fixed && !isIOBEndpoint(*task.to) && sink_crossbar && sink_crossbar->cb_type)
+    {
+        RouteStartNodes starts;
+        starts.reserve(branches.size());
+        for (const auto &branch : branches)
+            starts.emplace_back(branch.tile, branch.local, branch.start_from_dst ? CB_NODE_DST : CB_NODE_LOCAL);
+        const auto pins = routeTileInputNodes(*sink_crossbar, *task.to, task.to_port);
+        const size_t before = fanout_docking_budget;
+        const bool disconnected = freeFanoutGroundingDisconnected(*this, *sink_crossbar,
+            pins, starts, fanout_docking_budget);
+        const size_t component_work = before - fanout_docking_budget;
+        if (disconnected)
+        {
+            // Leave a bounded pass for occupied endpoints before the caller can move the sink.
+            fanout_docking_budget = std::min(fanout_docking_budget,
+                disconnected_grounding_budget - component_work);
+        }
+        if (profile_fanout)
+            PNR_LOG1("ROUT", "FANOUT_FREE_COMPONENT net='{}' states={} disconnected={} grounding_left={}",
+                     task.net_name, component_work, disconnected, fanout_docking_budget);
+    }
     size_t first_pass_work = share_grounding_work ? fanout_docking_budget / 2 : 0;
     std::vector<std::pair<size_t, size_t>> deeper_branches;
     const auto try_branch = [&](size_t branch_index, size_t target_index, bool deeper)
